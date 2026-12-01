@@ -1001,6 +1001,14 @@ an index: load only the rule whose hint matches the current action.
   co-movement, an account-level simulator valuing hedged books under per-position margin and the rule, coverage
   under joint sampling, crisis days, lone-position leverage, outages of one member, and the proposal in genesis
   format. Its `README.md` gives the method, results, limits and how to re-run.
+  `options-calibration/` (#640's groundwork) reports what a crypto options venue's public BTC and ETH data offers
+  and what its published terms say about using it (`results/vol_source.md`), and sets the options feature's inputs
+  from five years of expiry-level smiles rebuilt from that venue's trades: bounds on the three-parameter smile's
+  level, step and staleness and how often history hit each, the house's net delta, gamma and vega caps and the vol
+  spread that covers a hedging-free day's loss at them (a Monte Carlo of client flow on the cap study's hours,
+  read in place), the 30-minute settlement average against a single print, known-answer vectors from an
+  arbitrary-precision reference for exp, ln, the normal CDF and Black-Scholes (`vectors/`, for the fixed-point maths),
+  and the proposal in genesis format. Its `README.md` gives the method, results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
@@ -1924,6 +1932,11 @@ Run from the repo root:
   `research/portfolio-margin/requirements.txt`, in `research/portfolio-margin/`: `python -I run.py <stage>`
   (`fetch` and `derive` for the daily history, then `all`, or `horizon`, `comove`, `groups`, `coverage`, `checks`,
   `outage`, `proposal`, and `sensitivity`; minutes, run under `nice`), and its tests with `python -I -m pytest tests`
+- Options calibration research (#640), from a virtualenv outside the repo with
+  `research/options-calibration/requirements.txt`, in `research/options-calibration/`: `python -I fetch.py <stage>`
+  (`dvol`, `trades --currency BTC|ETH`, `index`, `hours`; public endpoints, no key, about three requests a second,
+  hours in all, run under `nice`), then `python -I run.py <stage>` (`smiles`, `bounds`, `house`, `settle`, `mathvec`,
+  `proposal`; minutes), and its tests with `python -I -m pytest tests`
 - Close-spread research, from a virtualenv with `research/close-spread-calibration/requirements.txt`:
   `python -I research/close-spread-calibration/run.py`, then
   `python -I research/close-spread-calibration/calibrate.py`, then

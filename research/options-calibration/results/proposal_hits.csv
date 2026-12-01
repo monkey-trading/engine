@@ -1,0 +1,11 @@
+currency,bound,value,observations,hits,share
+BTC,level floor,20.0,53149,0,0.0
+BTC,level ceiling,200.0,53149,0,0.0
+BTC,step per minute (index change times the weekly ratio),1.75,267329,11,4.114779915385162e-05
+BTC,step per hour (weekly fits),20.0,2223,2,0.000899685110211426
+BTC,staleness (gaps between near-ATM weekly trades),300.0,186327,22200,0.11914537345634288
+ETH,level floor,20.0,52981,0,0.0
+ETH,level ceiling,250.0,52981,0,0.0
+ETH,step per minute (index change times the weekly ratio),1.75,267332,17,6.359133960767885e-05
+ETH,step per hour (weekly fits),22.5,1575,1,0.0006349206349206349
+ETH,staleness (gaps between near-ATM weekly trades),900.0,143412,6959,0.04852453072267314

@@ -1,0 +1,32 @@
+# Proposed by research/options-calibration (#640) for the owner's decision; not applied. The section
+# and its keys are a proposal: the options feature fixes the table the engine reads.
+# Volatilities and spreads are in basis points of 1.0 (25 vol points is 2500). A cap is a share of house NAV in
+# tenths of a basis point: delta in dollars of the underlying, gamma as the change in that delta for a 1% move, and
+# vega in dollars per vol point. Steps are the largest change of a smile's ATM level the house accepts in
+# the window; a smile older than staleness_ms is refused.
+[genesis.params.options]
+settlement_window_ms = 1800000
+
+[[genesis.params.options.underlyings]]
+symbol = "BTC-USD"
+atm_vol_floor_bps = 2000
+atm_vol_ceiling_bps = 20000
+max_step_per_minute_bps = 175
+max_step_per_hour_bps = 2000
+staleness_ms = 300000
+vol_spread_bps = 400
+net_delta_cap_tenth_bps = 27434
+net_gamma_cap_tenth_bps = 3626
+net_vega_cap_tenth_bps = 85
+
+[[genesis.params.options.underlyings]]
+symbol = "ETH-USD"
+atm_vol_floor_bps = 2000
+atm_vol_ceiling_bps = 25000
+max_step_per_minute_bps = 175
+max_step_per_hour_bps = 2250
+staleness_ms = 900000
+vol_spread_bps = 550
+net_delta_cap_tenth_bps = 19020
+net_gamma_cap_tenth_bps = 1712
+net_vega_cap_tenth_bps = 72

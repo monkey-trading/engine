@@ -1,0 +1,24 @@
+{
+ "BTC": {
+  "level_floor_pts": 20.0,
+  "level_ceiling_pts": 200.0,
+  "step_minute_pts": 1.75,
+  "step_hour_pts": 20.0,
+  "staleness_ms": 300000,
+  "spread_pts": 4.0,
+  "delta_tenth_bps": 27434,
+  "gamma_tenth_bps": 3626,
+  "vega_tenth_bps": 85
+ },
+ "ETH": {
+  "level_floor_pts": 20.0,
+  "level_ceiling_pts": 250.0,
+  "step_minute_pts": 1.75,
+  "step_hour_pts": 22.5,
+  "staleness_ms": 900000,
+  "spread_pts": 5.5,
+  "delta_tenth_bps": 19020,
+  "gamma_tenth_bps": 1712,
+  "vega_tenth_bps": 72
+ }
+}

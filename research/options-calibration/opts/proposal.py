@@ -1,0 +1,73 @@
+"""The `proposal` stage: surface bounds, caps and the spread, in the genesis file's format."""
+
+import json
+import math
+
+from opts.bounds import round_down, round_up
+from opts.common import CURRENCIES, RESULTS
+
+STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30, 60)
+SPREAD_HORIZON_H = 1  # the unhedged window the proposed spread covers; the study's table gives 4 and 24
+
+
+def bps(points: float) -> int:
+    """Vol points (or percent) to basis points of 1.0: 25 points is 2,500 bps."""
+    return int(round(points * 100))
+
+
+def tenth_bps(share: float) -> int:
+    """A share of NAV in tenths of a basis point, rounded down: a cap errs tight."""
+    return int(math.floor(share * 100_000))
+
+
+def pick(bounds: dict, house: dict) -> dict:
+    """Round the studies' figures outward into the values proposed, per currency."""
+    out = {}
+    for cur in CURRENCIES:
+        b, h = bounds[cur], house[cur]
+        lv = b["level"]
+        lo = min(lv["weekly"]["q0"], lv["monthly"]["q0"], lv["dvol_hourly"]["q0"])
+        hi = max(lv["weekly"]["q100"], lv["monthly"]["q100"], lv["dvol_hourly"]["q100"])
+        half = h["spread_by_horizon_h"][str(SPREAD_HORIZON_H)]["q99"]
+        drift = {m: d for m, d in b["staleness_drift"].items()}
+        ok = [m for m in STALENESS_CANDIDATES_MIN if drift[str(m)] <= half]
+        out[cur] = {
+            "level_floor_pts": round_down(lo, 5.0), "level_ceiling_pts": round_up(1.1 * hi, 25.0),
+            "step_minute_pts": round_up(b["step_per_minute_weekly_q99.99"], 0.25),
+            "step_hour_pts": round_up(b["step_per_hour_weekly_q99.9"], 0.5),
+            "staleness_ms": (max(ok) if ok else 1) * 60_000,
+            "spread_pts": round_up(half, 0.5),
+            "delta_tenth_bps": tenth_bps(h["delta_share"]), "gamma_tenth_bps": tenth_bps(h["gamma_share"]),
+            "vega_tenth_bps": tenth_bps(h["vega_share"]),
+        }
+    return out
+
+
+def toml(vals: dict) -> str:
+    lines = [
+        "# Proposed by research/options-calibration (#640) for the owner's decision; not applied. The section",
+        "# and its keys are a proposal: the options feature fixes the table the engine reads.",
+        "# Volatilities and spreads are in basis points of 1.0 (25 vol points is 2500). A cap is a share of house NAV in",
+        "# tenths of a basis point: delta in dollars of the underlying, gamma as the change in that delta for a 1% move, and",
+        "# vega in dollars per vol point. Steps are the largest change of a smile's ATM level the house accepts in",
+        "# the window; a smile older than staleness_ms is refused.",
+        "[genesis.params.options]",
+        "settlement_window_ms = 1800000",
+        "",
+    ]
+    for cur, v in vals.items():
+        lines += [
+            "[[genesis.params.options.underlyings]]",
+            f'symbol = "{cur}-USD"',
+            f"atm_vol_floor_bps = {bps(v['level_floor_pts'])}",
+            f"atm_vol_ceiling_bps = {bps(v['level_ceiling_pts'])}",
+            f"max_step_per_minute_bps = {bps(v['step_minute_pts'])}",
+            f"max_step_per_hour_bps = {bps(v['step_hour_pts'])}",
+            f"staleness_ms = {v['staleness_ms']}",
+            f"vol_spread_bps = {bps(v['spread_pts'])}",
+            f"net_delta_cap_tenth_bps = {v['delta_tenth_bps']}",
+            f"net_gamma_cap_tenth_bps = {v['gamma_tenth_bps']}",
+            f"net_vega_cap_tenth_bps = {v['vega_tenth_bps']}",
+            "",
+        ]
+    return "\n".join(lines)
