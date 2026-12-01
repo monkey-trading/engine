@@ -65,7 +65,7 @@ use crate::sequencer::{self, Sequencer, SignedWithdrawal, replay, replay_with_si
 use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
 use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
 
-use bodies::{order, withdrawal};
+use bodies::{declaration, key, order, withdrawal};
 
 const NOW: i64 = 1_792_504_800_000;
 const VAULT: AccountId = AccountId([0xaa; 20]);
@@ -277,8 +277,7 @@ impl Node {
         Self::start_recording(name, mock_custody, trusted, gated, genesis, version, false).await
     }
 
-    /// `start_from`, with the dashboard record following the sequencer and serving the API when `stats` is set:
-    /// its reads then come from the stats worker's copy of the engine.
+    /// `start_from`, with the dashboard record following the sequencer and serving the API when `stats` is set.
     async fn start_recording(
         name: &str,
         mock_custody: bool,
@@ -497,17 +496,4 @@ impl Node {
         assert_eq!(status, StatusCode::OK, "{events}");
         events
     }
-}
-
-/// A signed professional declaration for `client`'s account at `nonce`.
-fn declaration(client: &SigningKey, nonce: u64) -> Value {
-    let account = eip712::address(client.verifying_key());
-    let class = EligibilityClass::Professional;
-    let hash = eip712::eligibility_hash(&eip712::domain(31_337, VAULT), account, class, nonce, NOW + 60_000);
-    let signature = eip712::sign(client, &hash);
-    json!(EligibilityRequest { account, class, auth: RequestAuth { nonce, expires_at: NOW + 60_000, signature } })
-}
-
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_slice(&[seed; 32]).unwrap()
 }

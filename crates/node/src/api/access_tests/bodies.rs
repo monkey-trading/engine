@@ -1,6 +1,7 @@
 //! The signed order and withdrawal bodies the access tests post.
 
 use engine_core::Fixed;
+use engine_core::access::{EligibilityClass, EligibilityRequest};
 use engine_core::auth::RequestAuth;
 use engine_core::command::{OrderKind, OrderRequest, WithdrawalRequest};
 use engine_core::eip712;
@@ -40,4 +41,17 @@ pub(super) fn withdrawal(key: &SigningKey, nonce: u64) -> Value {
         amount,
         auth: Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) })
     })
+}
+
+/// A signed professional declaration for `client`'s account at `nonce`.
+pub(super) fn declaration(client: &SigningKey, nonce: u64) -> Value {
+    let account = eip712::address(client.verifying_key());
+    let class = EligibilityClass::Professional;
+    let hash = eip712::eligibility_hash(&eip712::domain(31_337, VAULT), account, class, nonce, NOW + 60_000);
+    let signature = eip712::sign(client, &hash);
+    json!(EligibilityRequest { account, class, auth: RequestAuth { nonce, expires_at: NOW + 60_000, signature } })
+}
+
+pub(super) fn key(seed: u8) -> SigningKey {
+    SigningKey::from_slice(&[seed; 32]).unwrap()
 }
