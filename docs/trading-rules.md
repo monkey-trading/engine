@@ -306,7 +306,8 @@ screened and checked for its declaration as your wallet is.
 You move cash between your accounts with a transfer your wallet signs: at least 1 USDC and at most
 what the source account could withdraw, so a deposit the chain has not finalised, and the margin the
 source's positions need, stay where they are. A sub-account cannot withdraw: move its cash to your
-main account and withdraw from there. A deposit to a sub-account's address is credited to it. In the
+main account and withdraw from there. A deposit to a sub-account's address is credited to it once the
+sub-account is open, and waits until then. In the
 exit, a sub-account's claim is paid to its address, and anyone can then deploy the sub-account's
 contract there and sweep the USDC to your wallet.
 

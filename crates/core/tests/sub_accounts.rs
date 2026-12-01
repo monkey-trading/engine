@@ -10,6 +10,7 @@ mod transfers;
 use common::close_spread::{attest, evidence};
 use common::sub_accounts::{factory, harness, open, open_as, sub, trade, transfer, withdraw_as};
 use common::{BTC, Client, Harness, f};
+use engine_core::Engine;
 use engine_core::access::{AccessDeposit, AccessReject};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::eip712;
@@ -17,6 +18,7 @@ use engine_core::event::{Event, Reject};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::sub_accounts::{MAX_SUB_ACCOUNTS, SubAccount, SubAccountOpened, SubAccountRejected, TransferRejected};
 use engine_core::types::Side;
+use serde_json::{Value, json};
 
 /// The rejection `events` hold for an open request, its reason.
 fn open_refusal(events: &[Event]) -> Reject {
@@ -29,14 +31,12 @@ fn open_refusal(events: &[Event]) -> Reject {
 #[test]
 fn an_owner_opens_its_sub_accounts_in_order_at_their_derived_addresses() {
     let (mut h, owner, _) = harness();
-    let before = h.engine.state_root();
     for index in 0..MAX_SUB_ACCOUNTS {
         let events = open(&mut h, &owner, index);
         let opened = SubAccountOpened { account: owner.account, sub_account: sub(&owner, index), index };
         assert_eq!(events, [Event::SubAccountOpened(opened)]);
         assert_eq!(h.engine.sub_account(sub(&owner, index)), Some(SubAccount { owner: owner.account, index }));
     }
-    assert_ne!(h.engine.state_root(), before, "each link is in the state tree");
     let listed: Vec<_> = (0..MAX_SUB_ACCOUNTS).map(|index| (index, sub(&owner, index))).collect();
     assert_eq!(h.engine.sub_accounts_of(owner.account), listed);
     assert_eq!(h.engine.standing_account(sub(&owner, 3)), owner.account);
@@ -48,6 +48,32 @@ fn an_owner_opens_its_sub_accounts_in_order_at_their_derived_addresses() {
         Reject::TooManySubAccounts { max: MAX_SUB_ACCOUNTS }
     );
     assert_eq!(h.engine.next_request_nonce(owner.account), nonce + 1);
+}
+
+/// The state root binds each sub-account's owner and index and the factory: an engine decoded from an encoding
+/// that differs in one of them alone has another root.
+#[test]
+fn the_root_binds_each_link_and_the_factory() {
+    let (mut h, owner, other) = harness();
+    open(&mut h, &owner, 0);
+    let root = h.engine.state_root();
+    let encoded = serde_json::to_value(&h.engine).expect("the engine encodes");
+    let rooted = |change: &dyn Fn(&mut Value)| {
+        let mut changed = encoded.clone();
+        change(&mut changed);
+        serde_json::from_value::<Engine>(changed).expect("the engine decodes").state_root()
+    };
+    let link = sub(&owner, 0).to_string();
+    assert_eq!(rooted(&|_| {}), root, "an unchanged encoding has the same root");
+    let changes: [(&str, &dyn Fn(&mut Value)); 4] = [
+        ("owner", &|e| e["sub_accounts"][&link]["owner"] = json!(other.account)),
+        ("index", &|e| e["sub_accounts"][&link]["index"] = json!(1)),
+        ("factory", &|e| e["sub_account_factory"]["factory"] = json!(other.account)),
+        ("init-code hash", &|e| e["sub_account_factory"]["init_code_hash"] = json!(format!("0x{}", "11".repeat(32)))),
+    ];
+    for (what, change) in changes {
+        assert_ne!(rooted(change), root, "the root binds the {what}");
+    }
 }
 
 #[test]
@@ -101,10 +127,8 @@ fn the_factory_is_recorded_once_by_the_node_from_v94() {
     // The operator may not send it: only the node records it, from its config.
     let signed = h.operate(AdminCommand::SetSubAccountFactory(factory()));
     assert!(matches!(&signed[..], [Event::AdminRejected { reason }] if reason.contains("may not")), "{signed:?}");
-    let before = h.engine.state_root();
     h.admin(AdminCommand::SetSubAccountFactory(factory()));
     assert_eq!(h.engine.sub_account_factory(), Some(factory()));
-    assert_ne!(h.engine.state_root(), before, "the factory is in the remaining-state leaf");
     let again = h.cmd(Command::Admin(AdminCommand::SetSubAccountFactory(factory())));
     assert!(matches!(&again[..], [Event::AdminRejected { reason }] if reason.contains("already")), "{again:?}");
 }

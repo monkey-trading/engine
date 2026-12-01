@@ -23,6 +23,14 @@ const RECORDS: [&str; 4] = [
     "held_deposits/*/reason",
 ];
 
+/// The shapes of the sub-account state the root binds from `V94`: each link to its owner and the factory.
+const SUB_ACCOUNTS: [&str; 4] = [
+    "sub_accounts/*/owner",
+    "sub_accounts/*/index",
+    "sub_account_factory/factory",
+    "sub_account_factory/init_code_hash",
+];
+
 /// What changing one leaf showed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
@@ -56,8 +64,8 @@ fn every_leaf_of_the_encoding_moves_the_root() {
         }
     }
     assert!(unbound.is_empty(), "the root does not bind {unbound:#?}");
-    for shape in RECORDS {
-        assert_eq!(reached.get(shape), Some(&Verdict::Bound), "{shape}");
+    for shape in RECORDS.iter().chain(&SUB_ACCOUNTS) {
+        assert_eq!(reached.get(*shape), Some(&Verdict::Bound), "{shape}");
     }
     let unchecked: Vec<&String> =
         reached.iter().filter(|(_, verdict)| **verdict == Verdict::Undecodable).map(|(shape, _)| shape).collect();

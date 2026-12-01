@@ -28,7 +28,7 @@ const CLIENT_SEED: u8 = 0x94;
 /// The first of this part's proposal ids.
 const PROPOSAL: u64 = 320;
 
-/// Activates `V94` and records the factory by vote; then the sub-accounts described above.
+/// Activates `V94` by vote, then the node records the factory; then the sub-accounts described above.
 pub(crate) fn session(h: &mut Harness) {
     let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V94 };
     scheduled(h, PROPOSAL, &activation);

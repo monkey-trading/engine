@@ -11,7 +11,8 @@ use engine_core::sub_accounts::{SubAccountFactory, clone_init_code_hash};
 use engine_core::types::AccountId;
 
 use crate::config::CustodySection;
-use crate::custody::{ContractQuorum, read_final_on};
+use crate::custody::evm::VaultReader;
+use crate::custody::{ContractQuorum, Quorum, read_final_on};
 
 sol! {
     function implementation() external view returns (address);
@@ -19,7 +20,7 @@ sol! {
 }
 
 /// The owner and index whose address the check derives on both sides: any will do.
-const PROBE: (AccountId, u8) = (AccountId([0x5a; 20]), 9);
+pub(crate) const PROBE: (AccountId, u8) = (AccountId([0x5a; 20]), 9);
 
 /// What the factory answers at a final block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,16 +51,26 @@ impl FactoryReading {
 /// and vault token at the credit tag's final block.
 /// Error cases:
 /// - EVM custody without `[custody.evm]`, or the quorum cannot be built
-/// - the providers lack an identity, finality or call quorum, serve another chain or token, or name no final
-///   block; the factory has no code there, so its calls revert, or an answer does not decode
+/// - see `read_on`
 pub(crate) async fn read(custody: &CustodySection, factory: AccountId) -> anyhow::Result<FactoryReading> {
     let evm = custody.evm.as_ref().context("custody.provider = \"evm\" needs [custody.evm]")?;
-    let (chain_id, token) = (custody.chain_id, evm.usdc);
     let quorum = ContractQuorum::connect(custody, "sub_account_factory")?;
+    read_on(quorum.quorum(), factory, (custody.chain_id, evm.usdc)).await
+}
+
+/// `read` over `quorum`, whose providers must serve chain `chain_id` and the vault token `token`.
+/// Error cases:
+/// - the providers lack an identity, finality or call quorum, serve another chain or token, or name no final
+///   block; the factory has no code there, so its calls revert, or an answer does not decode
+pub(crate) async fn read_on<R: VaultReader + Sync>(
+    quorum: &Quorum<R>,
+    factory: AccountId,
+    (chain_id, token): (u64, Address),
+) -> anyhow::Result<FactoryReading> {
     let to = Address::from(factory.0);
     let probe = subAccountAddressCall { owner: Address::from(PROBE.0.0), index: U256::from(PROBE.1) };
     let (_, answers) = read_final_on(
-        quorum.quorum(),
+        quorum,
         |identity| {
             ensure!(
                 (identity.chain_id, identity.token) == (chain_id, Some(token)),

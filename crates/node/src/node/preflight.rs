@@ -115,10 +115,21 @@ fn refuse(source: &str, refused: StakingTermsRefused) -> anyhow::Error {
 ///   `sub_account_factory_mismatch`)
 pub(crate) async fn sub_account_preflight(cfg: &NodeConfig) -> anyhow::Result<()> {
     let Some(configured) = cfg.custody.sub_accounts.filter(|_| cfg.custody.evm.is_some()) else { return Ok(()) };
-    let reading = crate::custody::sub_accounts::read(&cfg.custody, configured.factory).await.inspect_err(|e| {
+    check_factory(&configured, crate::custody::sub_accounts::read(&cfg.custody, configured.factory).await)
+}
+
+/// Refuses the configured factory unless `read`, the chain's answers, is one and agrees with it.
+/// Error cases:
+/// - `read` failed (alert `checkpoint_startup_failed`)
+/// - it names another implementation's init-code hash or derivation (alert `sub_account_factory_mismatch`)
+pub(super) fn check_factory(
+    configured: &engine_core::sub_accounts::SubAccountFactory,
+    read: anyhow::Result<crate::custody::sub_accounts::FactoryReading>,
+) -> anyhow::Result<()> {
+    let reading = read.inspect_err(|e| {
         error!(alert = "checkpoint_startup_failed", "refusing to serve: reading the sub-account factory: {e:#}");
     })?;
-    if let Some(reason) = reading.refusal(&configured) {
+    if let Some(reason) = reading.refusal(configured) {
         error!(alert = "sub_account_factory_mismatch", "refusing to serve: {reason}");
         bail!(reason);
     }
@@ -252,6 +263,8 @@ mod emission_tests;
 mod governance_tests;
 #[cfg(test)]
 mod staking_tests;
+#[cfg(test)]
+mod sub_account_tests;
 #[cfg(test)]
 mod tests;
 

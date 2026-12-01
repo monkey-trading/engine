@@ -27,6 +27,7 @@ pub(super) async fn open_sub_account(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(request): Json<OpenSubAccountRequest>,
 ) -> ApiResult<Vec<Event>> {
+    available(&s).await?;
     let (owner, index) = (request.account, request.index);
     let hash = move |domain: &Eip712Domain, nonce: u64, expires_at: i64| {
         open_sub_account_hash(domain, owner, index, nonce, expires_at)
@@ -40,7 +41,6 @@ pub(super) async fn open_sub_account(
         debug!("request refused: a sub-account cannot open one");
         return Err(ApiError::Forbidden("a sub-account cannot open sub-accounts"));
     }
-    available(&s).await?;
     let request_hash = hash(&signature_domain(&s), request.auth.nonce, request.auth.expires_at);
     let evidence = api_screen(&s, peer, standing, request_hash, SlotFor::Kind(SlotKind::Opening)).await?;
     Ok(Json(s.submit(Command::AccessOpenSubAccount { request, evidence }).await?))
@@ -58,6 +58,7 @@ pub(super) async fn transfer(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(request): Json<TransferRequest>,
 ) -> ApiResult<Vec<Event>> {
+    available(&s).await?;
     let (from, to, amount) = (request.account, request.to, request.amount);
     let hash = move |domain: &Eip712Domain, nonce: u64, expires_at: i64| {
         transfer_hash(domain, from, to, amount, nonce, expires_at)
@@ -67,7 +68,6 @@ pub(super) async fn transfer(
             hash(domain, auth.nonce, auth.expires_at)
         })
         .await?;
-    available(&s).await?;
     if to == from || s.query(move |e| e.standing_account(to)).await? != standing {
         debug!(%to, "request refused: the destination is not another account of the source's owner");
         return Err(ApiError::BadRequest("a transfer moves cash between two accounts of one owner".into()));

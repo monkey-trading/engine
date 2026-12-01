@@ -296,7 +296,8 @@ Before a signed request reaches the log, the server checks it in the following w
   live session key of the account for a request that a session key may sign.
 - The account must have been credited at least once. An eligibility declaration and a session-key
   request are the exceptions, as [Funding an account](#funding-an-account) describes.
-- The nonce must be the signer's next, and the expiry must not have passed.
+- The nonce must be the next of the account the request names, or of the session key that signed it,
+  and the expiry must not have passed.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
 - For an order, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
@@ -1082,7 +1083,8 @@ signed `account` and the sub-account's own nonce from `/v1/accounts/{address}/no
 registered for a sub-account trades for that sub-account only. A sub-account's requests and the
 deposits to its address are screened as its owner's, and `/v1/accounts/{address}/eligibility`
 answers the owner's class for it. A sub-account cannot withdraw: the owner moves its cash to the main
-account and withdraws there. A deposit to a sub-account's address is credited to it.
+account and withdraws there. A deposit to a sub-account's address is credited to it once that sub-account
+is open; until then it waits as a pending deposit, which the opening lets the server retry.
 
 Both routes answer 501 `sub-accounts are not available` while the log records no sub-account factory.
 A server with no factory configured records none, and no production server takes one until

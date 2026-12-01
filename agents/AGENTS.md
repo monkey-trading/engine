@@ -1279,7 +1279,10 @@ an index: load only the rule whose hint matches the current action.
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
   scenario; `dev-exit.sh`, the exit against the last posted root on Anvil from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
-  log's; `dev-attestation-verifier.sh`,
+  log's; `dev-sub-accounts.sh`, the sub-accounts scenario on Anvil with `SubAccountFactory` deployed: an owner opens two
+  sub-accounts through the API, funds one by `depositFor` and one by a transfer, has the first closed out while the
+  second keeps its position, is refused a sub-account withdrawal, and after the exit the second's claim is paid to its
+  address and swept to the owner; `dev-attestation-verifier.sh`,
   the attestation verifier dev scenario against a loopback key-distribution stand-in, with no
   hardware or vendor access, also replaying a hand-built signed-withdrawal log through
   `engine replay --attestation`, and verifying from the collateral the node's route relays after
@@ -1339,7 +1342,8 @@ an index: load only the rule whose hint matches the current action.
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions and
   deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
-  scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the
+  scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
+  (`dev-sub-accounts`), the
   metrics and alert routing
   dev scenario, the alert outbox kill/restart scenario (with the metrics and alert routing, browser-origin, proxy protocol,
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
@@ -1896,6 +1900,8 @@ Run from the repo root:
   release once the vault makes the new one current; both need the vault's current release to be
   this one, and the mock TEE also needs `--mock-launch-digest <hex>`
 - Exit dev scenario: `./scripts/dev-exit.sh` (the withdrawal scenario's requirements)
+- Sub-accounts dev scenario: `./scripts/dev-sub-accounts.sh` (the withdrawal scenario's requirements; the vault and
+  `SubAccountFactory` on Anvil and a node naming the factory in `[custody.sub_accounts]`)
 - Carry a source log's state into a new log's genesis: `cargo run -p engine-node -- carry --log <source log>
   [--seq <the source vault's latestSeq>] [--out <file>]` writes the carry file `[genesis.carry]` names and prints what
   it carries and its SHA-256; `--check` only checks the checkpoint can be carried; `engine replay --log <new log>
