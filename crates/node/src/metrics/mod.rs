@@ -13,7 +13,7 @@ mod reasons;
 mod roots;
 mod snapshot_archive;
 mod storage;
-use crate::metrics::reasons::prices_reject_reason;
+use crate::metrics::reasons::{REJECT_KINDS, prices_reject_reason, reject_kind};
 pub use archive::ArchiveMetrics;
 pub use latency::{LATENCY_BUCKETS, LatencyMetrics};
 pub use listener::router;
@@ -33,47 +33,6 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::registry::Registry;
-/// Every `kind` a typed rejection reason can have; see `reject_kind`.
-const REJECT_KINDS: [&str; 38] = [
-    "access",
-    "payout_unavailable",
-    "unknown_market",
-    "unknown_order",
-    "invalid_order",
-    "market_closed",
-    "reduce_only",
-    "no_price",
-    "no_fx_price",
-    "slippage",
-    "insufficient_margin",
-    "weekend_margin",
-    "insufficient_funds",
-    "below_minimum_withdrawal",
-    "house_capacity",
-    "close_spread_ceiling",
-    "too_many_orders",
-    "tier_order_limit",
-    "invalid_amount",
-    "duplicate_reference",
-    "custody_receipt_required",
-    "missing_signature",
-    "invalid_signature",
-    "invalid_nonce",
-    "expired",
-    "expiry_too_far",
-    "staking_not_initialised",
-    "insufficient_stake",
-    "carried_frontier",
-    "invalid_session_key",
-    "session_key_revoked",
-    "session_key_expired",
-    "session_key_scope",
-    "session_key_unsupported",
-    "too_many_session_keys",
-    "batch_unsupported",
-    "level_too_close",
-    "levels_unsupported",
-];
 /// Every reason a price rejection can have; see `prices_reject_reason`.
 const PRICES_REJECT_REASONS: [&str; 6] =
     ["unknown_market", "malformed_quote", "quote_ahead", "market_closed", "contract_not_taken", "other"];
@@ -421,6 +380,12 @@ impl Metrics {
             Event::CorporateActionFailed { .. } => {
                 rejection("corporate_action_failed", "other");
             }
+            Event::SubAccountRejected(rejected) => {
+                rejection("sub_account_rejected", reject_kind(&rejected.reason));
+            }
+            Event::TransferRejected(rejected) => {
+                rejection("transfer_rejected", reject_kind(&rejected.reason));
+            }
             _ => {}
         }
     }
@@ -444,50 +409,6 @@ fn deposit_reject_kind(reason: &DepositReject) -> &'static str {
         DepositReject::UnknownReceipt => "unknown_receipt",
         DepositReject::ConflictingReceipt => "conflicting_receipt",
         DepositReject::SettledReceipt => "settled_receipt",
-    }
-}
-
-/// A rejection reason's `kind` in the public log.
-fn reject_kind(reason: &Reject) -> &'static str {
-    match reason {
-        Reject::Access { .. } => "access",
-        Reject::PayoutUnavailable => "payout_unavailable",
-        Reject::UnknownMarket => "unknown_market",
-        Reject::UnknownOrder => "unknown_order",
-        Reject::InvalidOrder { .. } => "invalid_order",
-        Reject::MarketClosed => "market_closed",
-        Reject::ReduceOnly => "reduce_only",
-        Reject::NoPrice { .. } => "no_price",
-        Reject::NoFxPrice { .. } => "no_fx_price",
-        Reject::Slippage { .. } => "slippage",
-        Reject::InsufficientMargin { .. } => "insufficient_margin",
-        Reject::WeekendMargin { .. } => "weekend_margin",
-        Reject::InsufficientFunds { .. } => "insufficient_funds",
-        Reject::BelowMinimumWithdrawal { .. } => "below_minimum_withdrawal",
-        Reject::HouseCapacity => "house_capacity",
-        Reject::CloseSpreadCeiling { .. } => "close_spread_ceiling",
-        Reject::TooManyOrders { .. } => "too_many_orders",
-        Reject::TierOrderLimit { .. } => "tier_order_limit",
-        Reject::InvalidAmount => "invalid_amount",
-        Reject::InvalidSessionKey => "invalid_session_key",
-        Reject::SessionKeyRevoked => "session_key_revoked",
-        Reject::SessionKeyExpired { .. } => "session_key_expired",
-        Reject::SessionKeyScope => "session_key_scope",
-        Reject::SessionKeyUnsupported => "session_key_unsupported",
-        Reject::TooManySessionKeys { .. } => "too_many_session_keys",
-        Reject::BatchUnsupported => "batch_unsupported",
-        Reject::DuplicateReference => "duplicate_reference",
-        Reject::CustodyReceiptRequired => "custody_receipt_required",
-        Reject::MissingSignature => "missing_signature",
-        Reject::InvalidSignature => "invalid_signature",
-        Reject::InvalidNonce { .. } => "invalid_nonce",
-        Reject::Expired { .. } => "expired",
-        Reject::ExpiryTooFar { .. } => "expiry_too_far",
-        Reject::StakingNotInitialised => "staking_not_initialised",
-        Reject::InsufficientStake => "insufficient_stake",
-        Reject::CarriedFrontier { .. } => "carried_frontier",
-        Reject::LevelTooClose { .. } => "level_too_close",
-        Reject::LevelsUnsupported => "levels_unsupported",
     }
 }
 

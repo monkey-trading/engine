@@ -50,7 +50,7 @@ use crate::sequencer::StreamBody;
 
 /// The `type` of every event that names an account: what the `kind` filter accepts. A kind's
 /// position is its authenticated history storage tag, so new kinds are only ever appended.
-pub const KINDS: [&str; 37] = [
+pub const KINDS: [&str; 42] = [
     "deposited",
     "deposit_rejected",
     "withdrawal_approved",
@@ -88,6 +88,11 @@ pub const KINDS: [&str; 37] = [
     "write_off_repaid",
     "award_approved",
     "award_paid",
+    "sub_account_opened",
+    "sub_account_rejected",
+    "funds_transferred",
+    "funds_received",
+    "transfer_rejected",
 ];
 /// The SQLite file of the index, in `history.dir`; SQLite keeps its `-wal` and `-shm` files beside it.
 pub const INDEX_FILE: &str = "history.sqlite";
@@ -444,6 +449,11 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         Event::Fill(fill) => Some(fill.account),
         Event::AwardApproved(approved) => Some(approved.account),
         Event::AwardPaid(paid) => Some(paid.account),
+        Event::SubAccountOpened(opened) => Some(opened.account),
+        Event::SubAccountRejected(rejected) => Some(rejected.account),
+        Event::FundsTransferred(transferred) => Some(transferred.account),
+        Event::FundsReceived(received) => Some(received.account),
+        Event::TransferRejected(rejected) => Some(rejected.account),
         Event::HouseCapitalMoved { .. }
         | Event::CorporateActionScheduled { .. }
         | Event::CorporateEntitlementsCaptured { .. }

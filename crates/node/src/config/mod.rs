@@ -221,6 +221,8 @@ pub struct CustodySection {
     pub vault: String,
     /// The chain connection; present exactly when `provider = "evm"`.
     pub evm: Option<EvmCustodySection>,
+    /// From `V94`, the sub-account factory the node records once, checked against the chain under EVM custody.
+    pub sub_accounts: Option<engine_core::sub_accounts::SubAccountFactory>,
 }
 
 /// Trusted time: the Roughtime servers the host clock is checked against.
@@ -357,8 +359,8 @@ impl NodeConfig {
     ///   access screening slots are below the production value, their shares above theirs or the
     ///   reserve below it (see `AccessSection::refuse_dev_screening_slots`),
     ///   a genesis market is quoted by fewer venues than its `min_sources` (see
-    ///   `refuse_unmet_min_sources`), or a field reads a secret from the environment (see
-    ///   `refuse_environment_secrets`)
+    ///   `refuse_unmet_min_sources`), a field reads a secret from the environment (see
+    ///   `refuse_environment_secrets`), or `[custody.sub_accounts]` is present (see `refuse_sub_accounts`)
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let mut cfg: NodeConfig = toml::from_str(&text)
@@ -376,6 +378,7 @@ impl NodeConfig {
             .with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_dev_quote_markets(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_wide_custody_scans(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
+        cfg.refuse_sub_accounts(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         if let Some(liveness) = &cfg.liveness {
             liveness
                 .refuse_slow_fallback_fixer(PRODUCTION_BUILD)
@@ -456,6 +459,7 @@ pub use request_bursts::RequestBursts;
 mod origins;
 mod test_keys;
 pub(crate) use test_keys::is_published_operator;
+mod sub_accounts;
 mod validation;
 mod volumes;
 

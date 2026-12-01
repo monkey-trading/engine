@@ -235,6 +235,7 @@ async fn serve_node(
         log_check: log_check_setup,
         governance: cfg.governance()?,
         fault_proof: cfg.fault_proof()?,
+        sub_account_factory: cfg.sub_account_factory(),
         governance_record: governance_record.as_ref().map(watch::Sender::subscribe),
     };
     let custody = Custody::connect(&cfg.custody, log.last_seq())

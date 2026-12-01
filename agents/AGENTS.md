@@ -145,6 +145,14 @@ an index: load only the rule whose hint matches the current action.
   `v92-carried.jsonl` and `v93-carried.jsonl` are logs whose genesis carries the reference session's frozen state, the
   newest of which `examples/reference_log` writes given a second
   path),
+  from `V94` sub-accounts (`sub_accounts.rs`: an owner's wallet opens up to ten by a signed, screened
+  `AccessOpenSubAccount`, each at `CREATE2(factory, keccak256(abi.encode(owner, index)), init-code hash)` under the
+  factory the node alone records once (`SetSubAccountFactory`, a passed vote's while votes govern), its link to the
+  owner a leaf of its own in `merkle/sub_accounts.rs`; the owner signs for each on the sub-account's own nonce
+  sequence (`auth.rs`), screening and declarations resolve through the owner (`Engine::standing_account`), a signed,
+  screened `AccessTransferFunds` moves at most `withdrawable(source)` between an owner's accounts, and a
+  sub-account's withdrawal is refused; the derivation vectors `tests/fixtures/sub_accounts.json` are shared with the
+  factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   protocol versions, and the
   state tree (a keccak-256 sparse Merkle tree over the state, with account and entitlement proofs, in
@@ -308,7 +316,7 @@ an index: load only the rule whose hint matches the current action.
   until its public opening; `image/init` passes it while `/data/frozen` exists),
   `engine admin` (the operator's signing client), the REST API with the operator's admin
   route, the browser-origin allowlist (`api.allowed_origins`, in `api/origin.rs`), the
-  `/v1/session-keys` registration and revocation a session key trades under (from `V41`), admission before a first deposit (`api/state.rs`: a never-credited account may declare, then manage its session keys, each within the fresh-account budgets in `limits/`, set by `[api.fresh_accounts]` apart from `api.per_ip` and `api.per_account` and capped in a production build (`config/fresh_accounts.rs`), with a declaration from an account with a pending deposit exempt from both, and nothing else; declarations hold at most half the API's screening slots), from `V66` a credited account's per-account and session-key buckets at its volume tier's request rate, read from the API's engine copy (`ApiState::read`), the bursts set in `[api.request_bursts]` as seconds of that rate and capped in a production build (`config/request_bursts.rs`), and a 429 naming the tier and its rate (`limits/`), `/v1/orders/cancel-all` and `/v1/positions/close-all` (from `V44`), `/v1/positions/levels` and an order's `take_profit` and `stop_loss` (from `V79`, `api/actions.rs`), screened and admitted as close-all is, the client address from a trusted pass-through proxy's PROXY protocol v2 header (`[api.proxy_protocol]`, in `tls/proxy.rs`), account proofs, exit proofs, MONKEY entitlement proofs, and MONKEY distribution proofs, and the resumable WebSocket stream (TLS from an attested in-enclave key,
+  `/v1/session-keys` registration and revocation a session key trades under (from `V41`), admission before a first deposit (`api/state.rs`: a never-credited account may declare, then manage its session keys, each within the fresh-account budgets in `limits/`, set by `[api.fresh_accounts]` apart from `api.per_ip` and `api.per_account` and capped in a production build (`config/fresh_accounts.rs`), with a declaration from an account with a pending deposit exempt from both, and nothing else; declarations hold at most half the API's screening slots), from `V66` a credited account's per-account and session-key buckets at its volume tier's request rate, read from the API's engine copy (`ApiState::read`), the bursts set in `[api.request_bursts]` as seconds of that rate and capped in a production build (`config/request_bursts.rs`), and a 429 naming the tier and its rate (`limits/`), `/v1/orders/cancel-all` and `/v1/positions/close-all` (from `V44`), `/v1/positions/levels` and an order's `take_profit` and `stop_loss` (from `V79`, `api/actions.rs`), screened and admitted as close-all is, `/v1/sub-accounts` and `/v1/transfers` (from `V94`, `api/sub_accounts.rs`), signed by the owner's wallet key, a sub-account's requests admitted on its owner's signature and screened as its owner (`ApiState::admit_screened`), the client address from a trusted pass-through proxy's PROXY protocol v2 header (`[api.proxy_protocol]`, in `tls/proxy.rs`), account proofs, exit proofs, MONKEY entitlement proofs, and MONKEY distribution proofs, and the resumable WebSocket stream (TLS from an attested in-enclave key,
   with rate limits and connection caps, and with `[api.tls.acme]` a public CA certificate for that
   key, obtained and renewed over ACME TLS-ALPN-01 answered on the API's listener, in `tls/acme/`,
   which a restart or the member's next daily turn under the same key serves again from the member's
@@ -751,7 +759,12 @@ an index: load only the rule whose hint matches the current action.
   proof before the exit and during it, as the exit scenario does with the API's proof), pays them pro
   rata, refunds deposits the root does not hold or holds pending to their payers, and, while claims register, one at an
   id whose held, pending or credited receipt in the root its records do not match, and releases the remainder
-  through the timelock; `src/StateTree.sol` is the shared proof check. `src/RegistryLens.sol` is a
+  through the timelock; `src/StateTree.sol` is the shared proof check. `src/SubAccountFactory.sol` deploys, for
+  anyone, an owner's sub-account at the CREATE2 address the engine derives from the owner and index, an EIP-1167 clone
+  of `src/SubAccount.sol` whose owner is set once in the same call and whose `sweep(token)` pays only the owner, so
+  the vault pays a sub-account's exit claim there unchanged; neither has an admin, an upgrade or an immutable, and
+  the factory finds its implementation at its own nonce-1 CREATE address (`test/SubAccountFactory.t.sol`,
+  `test/SubAccountVectors.t.sol`). `src/RegistryLens.sol` is a
   stateless read-only view over the registry and its staking contract, outside custody: the registry's switch,
   parameters and operators, and every listed candidate's registration, votes, eligibility and role, in pages,
   for the node's `/v1/operators`. `src/LogHeads.sol` (from #541) takes the enclave's
@@ -864,6 +877,10 @@ an index: load only the rule whose hint matches the current action.
   trusted-time halt only when it spans an unpaid rollover.
   The optional `[custody.evm.staking.registry.fault_proof]` names the FaultProof contract and the
   penalty (`initial_bps`, `decay`) the node records once `V70` is in force; it needs the schedule.
+  The optional `[custody.sub_accounts]` names the sub-account factory and its clone init-code hash, which the node
+  records once `V94` is in force after the custody quorum reads both from the chain (`custody/sub_accounts.rs`, Critical
+  `sub_account_factory_mismatch`); a log recording another is refused, and a `production` build refuses the section,
+  so sub-accounts stay off for customers until #1431.
   The optional `[log_heads]` (#541) names the LogHeads contract, a dedicated funded relayer distinct
   from the checkpoint relayer, the posting interval (an hour by default), and `read_interval`, how often
   the poster reads the posted head back (30 s by default, at most the posting interval, at least every

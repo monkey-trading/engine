@@ -403,7 +403,7 @@ impl Engine {
         }
         for (reference, deposit) in self.pending_deposits.iter() {
             indexes.pending.entry(deposit.account).or_default().insert(reference.clone());
-            if deposit.account.is_none_or(|account| self.eligibility.contains_key(&account)) {
+            if deposit.account.is_none_or(|account| self.declared(account)) {
                 indexes.retryable.insert(reference.clone());
             }
         }
@@ -416,7 +416,7 @@ impl Engine {
     /// Records a reference entering (`insert`) or leaving the pending set, at the same boundary as
     /// the authoritative map.
     pub(crate) fn index_pending(&mut self, deposit: &AccessDeposit, insert: bool) {
-        let declared = deposit.account.is_none_or(|account| self.eligibility.contains_key(&account));
+        let declared = deposit.account.is_none_or(|account| self.declared(account));
         let Some(indexes) = self.hot_indexes.as_mut() else { return };
         let reference = &deposit.chain_ref;
         if insert {

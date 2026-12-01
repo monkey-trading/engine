@@ -2,7 +2,7 @@
 //! requirements, withdrawable cash and maximum leverage in each market, positions, orders, toxicity,
 //! each position's close-out and close fee, from `V59` its volume tier, from `V60` the weekend
 //! margin each position needs, from `V79` each position's take profit and stop loss, and under a
-//! grid in force its portfolio requirement.
+//! grid in force its portfolio requirement, and from `V94` its owner, for a sub-account, or its sub-accounts.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use engine_core::account::{Position, RestingOrder};
 use engine_core::levels::PositionLevels;
 use engine_core::portfolio::PortfolioStanding;
+use engine_core::sub_accounts::SubAccount;
 use engine_core::types::{AccountId, MarketId, OrderId};
 use engine_core::{Engine, Fixed};
 use serde::Serialize;
@@ -57,6 +58,19 @@ pub(crate) struct AccountView {
     /// maintenance requirement and the close-outs read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     portfolio_margin: Option<PortfolioStanding>,
+    /// From `V94`, for a sub-account, its owner and index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<SubAccount>,
+    /// From `V94`, the sub-accounts the account owns, by index.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sub_accounts: Vec<SubAccountEntry>,
+}
+
+/// One of an owner's sub-accounts.
+#[derive(Serialize)]
+pub(crate) struct SubAccountEntry {
+    index: u8,
+    account: AccountId,
 }
 
 /// One account's balance, equity, margin, initial and maintenance requirements, withdrawable cash,
@@ -100,5 +114,11 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         weekend_margins: e.weekend_requirements(id),
         levels: acct.levels.clone(),
         portfolio_margin,
+        owner: e.sub_account(id),
+        sub_accounts: e
+            .sub_accounts_of(id)
+            .into_iter()
+            .map(|(index, account)| SubAccountEntry { index, account })
+            .collect(),
     })
 }

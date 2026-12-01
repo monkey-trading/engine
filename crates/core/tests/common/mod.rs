@@ -19,6 +19,7 @@ pub mod rerun;
 pub mod session_keys;
 pub mod spreads;
 pub mod stress;
+pub mod sub_accounts;
 pub mod toxicity;
 mod versions;
 pub mod weekend;

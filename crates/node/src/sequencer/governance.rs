@@ -21,12 +21,13 @@ impl Sequencer {
     /// Sequences `ApplyProposal` at `ts` for each passed change due by then, in the order mirrored,
     /// ahead of `next`, unless `next` is a benchmark snapshot or one is awaited: a change runs the
     /// catch-up a snapshot must precede, so it waits for the next command after the snapshot.
-    /// Then, once `V70` is in force, records the config's fault proof contract if the log has none.
+    /// Then, once `V70` is in force, records the config's fault proof contract if the log has none, and once
+    /// `V94` is, its sub-account factory.
     /// Error cases:
     /// - as `stamp`
     /// - the engine keeps a change due after applying it, which would sequence it forever
     /// - the schedule's governance record names another fault proof contract (see `check_governance_record`)
-    /// - the engine refuses the fault proof contract
+    /// - the engine refuses the fault proof contract or the sub-account factory
     pub(super) fn apply_due_changes(&mut self, ts: Millis, next: &Command) -> anyhow::Result<()> {
         if self.benchmark_sync || next.is_benchmark_batch() {
             return Ok(());
@@ -55,6 +56,17 @@ impl Sequencer {
             {
                 bail!("recording the fault proof contract: rejected: {reason}");
             }
+        }
+        // While votes govern, the factory waits for a passed vote, as at a start (see `sequence_queued`).
+        let factory = self.sub_account_factory_record().filter(|record| {
+            self.engine.protocol_version() >= ProtocolVersion::V94
+                && !matches!(record, Command::Admin(admin) if self.engine.governed_at(admin, ts))
+        });
+        if let Some(record) = factory
+            && let Some(events) = self.stamp(ts, record)?
+            && let Some(reason) = rejection(&events)
+        {
+            bail!("recording the sub-account factory: rejected: {reason}");
         }
         Ok(())
     }

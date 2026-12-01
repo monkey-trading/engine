@@ -554,4 +554,9 @@ pub enum ProtocolVersion {
     /// closes until that frontier is reached with the stakes summing to the source's total staked (`staking`).
     /// Reaching it records it as the carried frontier, at or below which `V92` refuses every mirror.
     V93,
+    /// Sub-accounts (`sub_accounts`): an owner's wallet opens up to ten, each at the address a recorded factory
+    /// derives for it, and signs for each on the sub-account's own nonce sequence; each holds its own cash, positions
+    /// and margin and is screened and checked for a declaration as its owner. A transfer moves an owner's cash between
+    /// its accounts, at most what the source could withdraw, and a sub-account's withdrawal is refused.
+    V94,
 }

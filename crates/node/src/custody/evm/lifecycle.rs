@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use tracing::{Instrument, debug, error, info, info_span};
 
 use crate::access::{ScreeningRequest, screen};
-use crate::custody::credit::{query, submit};
+use crate::custody::credit::{query, standing, submit};
 use crate::custody::evm::{
     Beneficiary, BlockRef, DepositWatcher, VaultDeposit, VaultIdentity, VaultReader, check_complete,
 };
@@ -256,7 +256,7 @@ impl<V: VaultReader> DepositWatcher<V> {
         let deposit = receipt_access_deposit(&receipt, payer);
         let request = ScreeningRequest {
             request_hash: Some(deposit_screening_hash(&deposit)),
-            account: deposit.account,
+            account: standing(tx, deposit.account).await.map_err(PollError::Fatal)?,
             payer,
             peer: None,
         };

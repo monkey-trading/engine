@@ -13,8 +13,8 @@ use engine_core::command::{
     WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, order_hash, position_levels_hash,
-    session_key_registration_hash, session_key_revocation_hash, withdrawal_hash,
+    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, open_sub_account_hash, order_hash,
+    position_levels_hash, session_key_registration_hash, session_key_revocation_hash, transfer_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};
 use k256::ecdsa::SigningKey;
@@ -39,6 +39,21 @@ struct SessionKeyBody {
     session_key: AccountId,
     #[serde(default)]
     expires_at: Millis,
+}
+
+/// An opening of a sub-account, as the API takes it but for its `auth`.
+#[derive(Deserialize)]
+struct OpenSubAccountBody {
+    account: AccountId,
+    index: u8,
+}
+
+/// A transfer, as the API takes it but for its `auth`.
+#[derive(Deserialize)]
+struct TransferBody {
+    account: AccountId,
+    to: AccountId,
+    amount: engine_core::Fixed,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +180,21 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     "sessionKey": body.session_key.to_string(),
                 });
                 (session_key_revocation_hash(&domain, body.account, body.session_key, nonce, expires_at), message)
+            }
+            "open_sub_account" => {
+                let body: OpenSubAccountBody = serde_json::from_value(vector.body.clone()).unwrap();
+                let message = json!({
+                    "account": body.account.to_string(), "nonce": nonce, "expiresAt": expires_at, "index": body.index,
+                });
+                (open_sub_account_hash(&domain, body.account, body.index, nonce, expires_at), message)
+            }
+            "transfer" => {
+                let body: TransferBody = serde_json::from_value(vector.body.clone()).unwrap();
+                let message = json!({
+                    "account": body.account.to_string(), "nonce": nonce, "expiresAt": expires_at,
+                    "to": body.to.to_string(), "amount": body.amount.raw().to_string(),
+                });
+                (transfer_hash(&domain, body.account, body.to, body.amount, nonce, expires_at), message)
             }
             other => panic!("unknown request kind {other}"),
         };

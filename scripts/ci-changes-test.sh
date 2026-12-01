@@ -18,11 +18,11 @@ EOF
 chmod +x "$tmp/bin/git"
 
 feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_load soak"
-anvil="vault_deposits daily_rotation short_turns"
+anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
   snapshot_restart signed_api production_secrets log_heads"
 node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
-api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak engine_build"
+api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 every="rust contracts image agent_scripts merge_approval ci_changes snp_host release $node wasm_verifier"
 
 failed=0
@@ -77,7 +77,7 @@ done
 for custody in crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs crates/node/src/exit.rs \
   crates/node/src/withdrawals.rs crates/node/src/sequencer/payouts.rs; do
   case_ pull_request \
-    "rust vault_deposits scenario_tests production_secrets log_heads snapshot_restart recovery_scale engine_build" \
+    "rust vault_deposits sub_accounts scenario_tests production_secrets log_heads snapshot_restart recovery_scale engine_build" \
     "$custody"
 done
 case_ pull_request "rust vault_deposits snapshot_restart $api" crates/node/src/access.rs crates/node/src/api/state.rs
@@ -130,6 +130,7 @@ case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
 case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json
 case_ pull_request "rust image $node" config/dev.toml
 case_ pull_request "toxicity" scripts/dev-toxicity.sh
+case_ pull_request "sub_accounts" scripts/dev-sub-accounts.sh
 case_ pull_request "signed_api engine_build" scripts/dev-status-notice.sh
 case_ pull_request "venue_load" scripts/dev-venue-load.sh
 case_ pull_request "node_load" scripts/dev-load.sh

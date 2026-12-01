@@ -42,6 +42,7 @@ use reads::markets;
 mod state;
 mod stats;
 mod stream;
+mod sub_accounts;
 mod withdrawal_queue;
 pub(crate) use stream::{Feed, MAX_BACKFILLS};
 
@@ -318,6 +319,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/positions/close-all", post(close_all))
         .route("/v1/positions/levels", post(set_position_levels))
         .route("/v1/session-keys", post(register_session_key).delete(revoke_session_key))
+        .route("/v1/sub-accounts", post(sub_accounts::open_sub_account))
+        .route("/v1/transfers", post(sub_accounts::transfer))
         .route("/v1/withdrawals", get(withdrawal_queue::queue).post(withdraw))
         .route("/v1/accounts/{address}/withdrawals", get(withdrawal_queue::account))
         .route("/v1/accounts/{address}/payouts", get(payouts::payouts))

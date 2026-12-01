@@ -272,7 +272,7 @@ impl Chain {
     /// Deploys compiled creation bytecode with actual ABI constructor arguments.
     /// Error cases:
     /// - the artifact is absent/malformed or contract creation reverts
-    async fn deploy(&self, from: Address, artifact: &str, args: &[u8]) -> anyhow::Result<Address> {
+    pub(super) async fn deploy(&self, from: Address, artifact: &str, args: &[u8]) -> anyhow::Result<Address> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/out").join(artifact);
         let value: Value = serde_json::from_slice(
             &std::fs::read(&path).with_context(|| format!("forge build first: {}", path.display()))?,

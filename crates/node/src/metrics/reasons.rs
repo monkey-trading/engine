@@ -1,4 +1,55 @@
-//! The reason a rejected price command is counted under.
+//! The reasons a rejection is counted under: a typed rejection's kind, and a rejected price command's reason.
+
+use engine_core::event::Reject;
+
+/// Every `kind` a typed rejection reason can have; see `reject_kind`.
+pub(super) const REJECT_KINDS: [&str; 45] = [
+    "access",
+    "payout_unavailable",
+    "unknown_market",
+    "unknown_order",
+    "invalid_order",
+    "market_closed",
+    "reduce_only",
+    "no_price",
+    "no_fx_price",
+    "slippage",
+    "insufficient_margin",
+    "weekend_margin",
+    "insufficient_funds",
+    "below_minimum_withdrawal",
+    "house_capacity",
+    "close_spread_ceiling",
+    "too_many_orders",
+    "tier_order_limit",
+    "invalid_amount",
+    "duplicate_reference",
+    "custody_receipt_required",
+    "missing_signature",
+    "invalid_signature",
+    "invalid_nonce",
+    "expired",
+    "expiry_too_far",
+    "staking_not_initialised",
+    "insufficient_stake",
+    "carried_frontier",
+    "invalid_session_key",
+    "session_key_revoked",
+    "session_key_expired",
+    "session_key_scope",
+    "session_key_unsupported",
+    "too_many_session_keys",
+    "batch_unsupported",
+    "level_too_close",
+    "levels_unsupported",
+    "sub_accounts_unavailable",
+    "sub_account_refused",
+    "not_credited",
+    "too_many_sub_accounts",
+    "sub_account_index",
+    "transfer_target",
+    "below_minimum_transfer",
+];
 
 /// A price rejection's reason, read from the engine's text. Tests sequence each rejection through
 /// the engine, so a changed text fails them rather than falling into `other`.
@@ -15,5 +66,56 @@ pub(super) fn prices_reject_reason(reason: &str) -> &'static str {
         "contract_not_taken"
     } else {
         "other"
+    }
+}
+
+/// A rejection reason's `kind` in the public log.
+pub(super) fn reject_kind(reason: &Reject) -> &'static str {
+    match reason {
+        Reject::Access { .. } => "access",
+        Reject::PayoutUnavailable => "payout_unavailable",
+        Reject::UnknownMarket => "unknown_market",
+        Reject::UnknownOrder => "unknown_order",
+        Reject::InvalidOrder { .. } => "invalid_order",
+        Reject::MarketClosed => "market_closed",
+        Reject::ReduceOnly => "reduce_only",
+        Reject::NoPrice { .. } => "no_price",
+        Reject::NoFxPrice { .. } => "no_fx_price",
+        Reject::Slippage { .. } => "slippage",
+        Reject::InsufficientMargin { .. } => "insufficient_margin",
+        Reject::WeekendMargin { .. } => "weekend_margin",
+        Reject::InsufficientFunds { .. } => "insufficient_funds",
+        Reject::BelowMinimumWithdrawal { .. } => "below_minimum_withdrawal",
+        Reject::HouseCapacity => "house_capacity",
+        Reject::CloseSpreadCeiling { .. } => "close_spread_ceiling",
+        Reject::TooManyOrders { .. } => "too_many_orders",
+        Reject::TierOrderLimit { .. } => "tier_order_limit",
+        Reject::InvalidAmount => "invalid_amount",
+        Reject::InvalidSessionKey => "invalid_session_key",
+        Reject::SessionKeyRevoked => "session_key_revoked",
+        Reject::SessionKeyExpired { .. } => "session_key_expired",
+        Reject::SessionKeyScope => "session_key_scope",
+        Reject::SessionKeyUnsupported => "session_key_unsupported",
+        Reject::TooManySessionKeys { .. } => "too_many_session_keys",
+        Reject::BatchUnsupported => "batch_unsupported",
+        Reject::DuplicateReference => "duplicate_reference",
+        Reject::CustodyReceiptRequired => "custody_receipt_required",
+        Reject::MissingSignature => "missing_signature",
+        Reject::InvalidSignature => "invalid_signature",
+        Reject::InvalidNonce { .. } => "invalid_nonce",
+        Reject::Expired { .. } => "expired",
+        Reject::ExpiryTooFar { .. } => "expiry_too_far",
+        Reject::StakingNotInitialised => "staking_not_initialised",
+        Reject::InsufficientStake => "insufficient_stake",
+        Reject::CarriedFrontier { .. } => "carried_frontier",
+        Reject::LevelTooClose { .. } => "level_too_close",
+        Reject::LevelsUnsupported => "levels_unsupported",
+        Reject::SubAccountsUnavailable => "sub_accounts_unavailable",
+        Reject::SubAccountRefused => "sub_account_refused",
+        Reject::NotCredited => "not_credited",
+        Reject::TooManySubAccounts { .. } => "too_many_sub_accounts",
+        Reject::SubAccountIndex { .. } => "sub_account_index",
+        Reject::TransferTarget => "transfer_target",
+        Reject::BelowMinimumTransfer { .. } => "below_minimum_transfer",
     }
 }

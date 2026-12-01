@@ -52,14 +52,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use engine_core::Engine;
-use engine_core::Fixed;
 use engine_core::auth::{ClientAuth, Operator};
 use engine_core::command::{Command, Sequenced};
 use engine_core::deposits::LegacyDeposit;
 use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Millis};
+use engine_core::{Engine, Fixed};
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::{info, info_span, warn};
 
@@ -131,6 +130,7 @@ pub struct Sequencer {
     log_check: log_check::LogCheck,
     governance: Option<engine_core::governance::GovernanceConfig>,
     fault_proof: Option<engine_core::operator_faults::FaultProofConfig>,
+    sub_account_factory: Option<engine_core::sub_accounts::SubAccountFactory>,
     governance_record: Option<watch::Receiver<crate::custody::GovernanceRecord>>,
     metrics: Arc<Metrics>,
     gate: Option<Gate>,

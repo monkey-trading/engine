@@ -46,7 +46,7 @@ pub(crate) fn session(h: &mut Harness) {
 }
 
 /// Completes the staking mirror's frontier past the vote this part mirrored, and closes the open emission period.
-fn freeze(alpha: &mut Harness) {
+pub(crate) fn freeze(alpha: &mut Harness) {
     let staking = alpha.engine.staking().expect("the session staked");
     let completed = staking.completed_through.map_or(0, |completed| completed.block);
     let block = staking.mirrored_through.unwrap_or(0).max(completed) + 1;

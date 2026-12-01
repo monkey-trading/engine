@@ -29,6 +29,8 @@ impl Engine {
             Command::AccessSetPositionLevels { request, evidence } => {
                 self.set_position_levels(request, evidence, events)
             }
+            Command::AccessOpenSubAccount { request, evidence } => self.open_sub_account(request, evidence, events),
+            Command::AccessTransferFunds { request, evidence } => self.transfer_funds(request, evidence, events),
             Command::AccessWithdraw { request, evidence, payout_available } => self.withdraw(
                 request.account,
                 request.amount,
@@ -97,9 +99,10 @@ impl Engine {
         self.screen_access(Some(account), None, request_hash, Some(evidence), false, now).err()
     }
 
-    /// The account's signed eligibility declaration, if recorded.
+    /// The account's signed eligibility declaration, if recorded: from `V94` a sub-account's owner's
+    /// (`Engine::standing_account`).
     pub fn eligibility(&self, account: AccountId) -> Option<EligibilityClass> {
-        self.eligibility.get(&account).copied()
+        self.eligibility.get(&self.standing_account(account)).copied()
     }
 
     /// Uncredited collateral held in custody, keyed by its unique chain reference.
@@ -153,7 +156,7 @@ impl Engine {
                 let deposit = self.pending_deposits.get(reference).expect("indexed references are pending");
                 deposit
                     .account
-                    .is_none_or(|account| self.eligibility.contains_key(&account))
+                    .is_none_or(|account| self.declared(account))
                     .then(|| (reference.clone(), deposit.clone()))
             })
             .take(limit)
@@ -211,8 +214,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether `account` has declared, from `V94` through its owner's declaration if it is a sub-account
+    /// (`Engine::standing_account`).
+    pub(crate) fn declared(&self, account: AccountId) -> bool {
+        self.eligibility(account).is_some()
+    }
+
     /// Checks all logged screening inputs, then, where `needs_declaration`, the declaration required
-    /// before an order or deposit.
+    /// before an order or deposit, a sub-account's its owner's.
     /// Error cases:
     /// - policy/evidence is missing, mismatched, stale, unknown, or excludes the action
     pub(crate) fn check_access(
@@ -228,7 +237,7 @@ impl Engine {
             return if evidence.is_some() { Err(AccessReject::ProtocolInactive) } else { Ok(()) };
         }
         self.screen_access(account, payer, request_hash, evidence, deposit, self.now).and_then(|()| {
-            if needs_declaration && account.is_some_and(|account| !self.eligibility.contains_key(&account)) {
+            if needs_declaration && account.is_some_and(|account| !self.declared(account)) {
                 Err(AccessReject::EligibilityRequired)
             } else {
                 Ok(())
@@ -238,7 +247,8 @@ impl Engine {
 
     /// Applies the source's recorded classifications at `now` without consulting external policy on
     /// replay. A deposit's evidence, and a client request's before `V85`, must name `request_hash`; a
-    /// client request's from `V85` names no request, or that one.
+    /// client request's from `V85` names no request, or that one. From `V94` a sub-account's evidence
+    /// names its owner, whose screening stands for it (`Engine::standing_account`).
     /// Error cases:
     /// - any missing, stale, mismatched or excluding classification
     fn screen_access(
@@ -253,6 +263,7 @@ impl Engine {
         if deposit && payer.is_none() {
             return Err(AccessReject::PayerMissing);
         }
+        let account = account.map(|account| self.standing_account(account));
         let evidence = evidence.ok_or(AccessReject::EvidenceMissing)?;
         let screening = match evidence {
             AccessEvidence::Screened(screening) => screening,

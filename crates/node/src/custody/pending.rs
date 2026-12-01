@@ -14,7 +14,7 @@ use tokio::time::sleep;
 use tracing::{Instrument, debug, info, info_span, warn};
 
 use crate::access::{AccessClient, ScreeningRequest, screen};
-use crate::custody::credit::{query, submit};
+use crate::custody::credit::{query, standing, submit};
 use crate::custody::stall::PollError;
 use crate::sequencer::Request;
 
@@ -118,7 +118,7 @@ pub(crate) async fn retry_batch(
         *after = Some(reference.clone());
         let span = info_span!("deposit_screening_retry", id = %reference);
         let attempt = async {
-            let evidence = screen_pending(access, &deposit).await;
+            let evidence = screen_pending(access, tx, &deposit).await?;
             // The engine's own checks decide, before anything is sequenced: evidence that does not
             // verify is a failing source, and only a real "unknown" classification waits quietly.
             match refusal(tx, &deposit, &evidence).await? {
@@ -151,18 +151,22 @@ pub(crate) async fn retry_batch(
     Ok(turn)
 }
 
-/// Screens a pending deposit's account and payer.
-async fn screen_pending(access: Option<&AccessClient>, deposit: &AccessDeposit) -> AccessEvidence {
-    screen(
-        access,
-        &ScreeningRequest {
-            request_hash: Some(deposit_screening_hash(deposit)),
-            account: deposit.account,
-            payer: deposit.payer,
-            peer: None,
-        },
-    )
-    .await
+/// Screens a pending deposit's account, a sub-account's as its owner, and payer.
+/// Error cases:
+/// - the sequencer stops
+async fn screen_pending(
+    access: Option<&AccessClient>,
+    tx: &mpsc::Sender<Request>,
+    deposit: &AccessDeposit,
+) -> anyhow::Result<AccessEvidence> {
+    let account = standing(tx, deposit.account).await?;
+    let request = ScreeningRequest {
+        request_hash: Some(deposit_screening_hash(deposit)),
+        account,
+        payer: deposit.payer,
+        peer: None,
+    };
+    Ok(screen(access, &request).await)
 }
 
 /// What the engine's screening checks (source, request, signer, signature, freshness, sanctions)
@@ -198,7 +202,7 @@ pub(super) async fn rescreen_undeclared(
     for (reference, deposit) in batch {
         let span = info_span!("undeclared_deposit_rescreen", id = %reference);
         async {
-            let evidence = screen_pending(access, &deposit).await;
+            let evidence = screen_pending(access, tx, &deposit).await?;
             match refusal(tx, &deposit, &evidence).await? {
                 Some(reason) if reason.holds_deposit() => {
                     match submit(tx, Command::RetryDepositScreening { chain_ref: reference, evidence }).await {

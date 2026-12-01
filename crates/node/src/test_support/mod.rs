@@ -345,6 +345,7 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         log_check: None,
         governance: None,
         fault_proof: None,
+        sub_account_factory: None,
         governance_record: None,
         chain_id: 31337,
         vault: AccountId([0; 20]),

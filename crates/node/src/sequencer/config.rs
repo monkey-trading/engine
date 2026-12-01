@@ -75,6 +75,9 @@ pub struct SequencerConfig<'a> {
     /// The fault proof contract and penalty the config names, which the node records once `V70` is in
     /// force (see `Sequencer::activate_protocol`); a log that records others is refused.
     pub(crate) fault_proof: Option<engine_core::operator_faults::FaultProofConfig>,
+    /// The sub-account factory the config names, which the node records once `V94` is in force (see
+    /// `Sequencer::activate_protocol`); a log that records another is refused.
+    pub(crate) sub_account_factory: Option<engine_core::sub_accounts::SubAccountFactory>,
     /// The schedule's governance record as last read through the custody quorum, at the start and by the
     /// custody watcher: the node records `governance` and `fault_proof` only while it names no others. `None`
     /// records them unchecked.

@@ -1129,6 +1129,41 @@ Known limits:
   withdrawal only once a check by another member covers its approval, as
   [the log check before withdrawals](#the-log-check-before-withdrawals) describes.
 
+## Sub-accounts
+
+A wallet may open up to 10 sub-accounts. A sub-account's address is
+`CREATE2(factory, keccak256(abi.encode(owner, index)), init-code hash)` under the factory recorded in
+the log, `SubAccountFactory`, whose clones are EIP-1167 minimal clones of one implementation. The
+vault and its exit pay a sub-account as any account, at that address, whether or not anything is
+deployed there. Anyone may deploy the owner's clone there through the factory, and only the factory
+can create code at that address: the clone takes its owner at creation, in the same call, and nothing
+changes it. Anyone may call the clone's `sweep(token)`, which pays its whole balance of the token to
+the owner. Neither contract has an admin or an upgrade.
+
+The owner's key signs every request for a sub-account, with the sub-account's address as the signed
+`account`, on the sub-account's own nonce sequence, so a signature for one of the owner's accounts
+never passes for another. The operator key in effect signs for no sub-account, as for no account. A
+sub-account is screened and checked for a declaration as its owner. A transfer moves at most what its
+source could withdraw, so unfinalised principal stays in the account it was credited to, and a
+reversal's write-offs fall on that account. A sub-account cannot withdraw through the vault's
+`withdraw`.
+
+The node records the factory once, from its configuration, after reading through the custody quorum,
+at a final block, that the minimal clone of the factory's implementation hashes to the configured
+init-code hash and that the factory derives the address the engine derives. While votes govern, only
+a passed vote records it.
+
+Known limits:
+
+- One sub-account can go bust while another of the same owner profits, and the house takes the
+  shortfall, as with two wallets. A report of this alone is not a new finding.
+- The node's check binds the factory's derivation and implementation address, not the bytes of its
+  code. A factory whose code differs from `SubAccountFactory` would be visible in the log's record of
+  it before anyone opens a sub-account.
+- Ether sent to a sub-account's address stays there, and a token the owner cannot receive stays in
+  the clone.
+- The production trading server records no factory, so it opens no sub-account.
+
 ## The vault's governance
 
 The deployment's multisig proposes changes through a timelock with a nonzero delay, which is three

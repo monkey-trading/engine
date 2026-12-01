@@ -20,7 +20,7 @@ use tracing::field::display;
 use tracing::{Span, debug};
 
 use crate::access::{AccessClient, Claim, ScreeningRequest, ScreeningSlot, SlotKind, SlotRefusal, screen};
-use crate::api::state::BeforeCredit;
+use crate::api::state::{Admitted, BeforeCredit};
 use crate::api::{AmountBody, ApiError, ApiResult, ApiState, SessionKeyRequest, SessionKeyRevocationRequest};
 use crate::clock::now_ms;
 
@@ -71,9 +71,10 @@ pub(super) async fn place_order(
     Json(mut req): Json<OrderRequest>,
 ) -> ApiResult<Vec<Event>> {
     let auth = req.auth.take();
-    req.auth = s
-        .authorise(req.account, auth, true, |domain, auth| order_hash(domain, &req, auth.nonce, auth.expires_at))
+    let admitted = s
+        .admit_screened(req.account, auth, true, |domain, auth| order_hash(domain, &req, auth.nonce, auth.expires_at))
         .await?;
+    req.auth = admitted.auth;
     let cmd = if s.access_enforced() {
         let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
         let hash = order_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
@@ -83,7 +84,7 @@ pub(super) async fn place_order(
         } else {
             SlotFor::Kind(SlotKind::Opening)
         };
-        let evidence = api_screen(&s, peer, req.account, hash, kind).await?;
+        let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
         Command::AccessOrder { request: req, evidence }
     } else {
         Command::PlaceOrder(req)
@@ -139,14 +140,17 @@ pub(super) async fn close_all(
         return Err(ApiError::BadRequest("more closes than listed markets".into()));
     }
     let auth = req.auth.take();
-    req.auth = s
-        .authorise(req.account, auth, true, |domain, auth| close_all_hash(domain, &req, auth.nonce, auth.expires_at))
+    let admitted = s
+        .admit_screened(req.account, auth, true, |domain, auth| {
+            close_all_hash(domain, &req, auth.nonce, auth.expires_at)
+        })
         .await?;
+    req.auth = admitted.auth;
     let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
     let hash = close_all_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
     let (account, markets) = (req.account, req.closes.iter().map(|close| close.market).collect::<Vec<_>>());
     let kind = SlotFor::reducing(move |engine| markets.iter().any(|&market| holds_position(engine, account, market)));
-    let evidence = api_screen(&s, peer, req.account, hash, kind).await?;
+    let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
     let cmd = Command::AccessCloseAll { request: req, evidence };
     Ok(Json(s.submit(cmd).await?))
 }
@@ -164,17 +168,18 @@ pub(super) async fn set_position_levels(
     Json(mut req): Json<PositionLevelsRequest>,
 ) -> ApiResult<Vec<Event>> {
     let auth = req.auth.take();
-    req.auth = s
-        .authorise(req.account, auth, true, |domain, auth| {
+    let admitted = s
+        .admit_screened(req.account, auth, true, |domain, auth| {
             position_levels_hash(domain, &req, auth.nonce, auth.expires_at)
         })
         .await?;
+    req.auth = admitted.auth;
     let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
     let hash = position_levels_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
     // A level arranges a close, so it takes a slot as a close does.
     let (account, market) = (req.account, req.market);
     let kind = SlotFor::reducing(move |engine| holds_position(engine, account, market));
-    let evidence = api_screen(&s, peer, req.account, hash, kind).await?;
+    let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
     Ok(Json(s.submit(Command::AccessSetPositionLevels { request: req, evidence }).await?))
 }
 
@@ -209,7 +214,8 @@ pub(super) async fn register_session_key(
             BeforeCredit::SessionKeys,
             client_ip(&peer),
         )
-        .await?;
+        .await?
+        .auth;
     Ok(Json(
         s.submit(Command::RegisterSessionKey {
             account: b.account,
@@ -242,7 +248,8 @@ pub(super) async fn revoke_session_key(
             BeforeCredit::SessionKeys,
             client_ip(&peer),
         )
-        .await?;
+        .await?
+        .auth;
     Ok(Json(s.submit(Command::RevokeSessionKey { account: b.account, session_key: b.session_key, auth }).await?))
 }
 
@@ -260,17 +267,22 @@ pub(super) async fn withdraw(
     if !access && !s.payouts_enabled {
         return Err(ApiError::NotImplemented("withdrawals require the finalized checkpoint service"));
     }
-    let auth = s
-        .authorise(b.account, b.auth.clone(), true, |domain, auth| {
+    let Admitted { auth, standing } = s
+        .admit_screened(b.account, b.auth.clone(), true, |domain, auth| {
             withdrawal_hash(domain, b.account, b.amount, auth.nonce, auth.expires_at)
         })
         .await?;
+    // A sub-account's cash leaves through its owner's main account; the engine refuses it too.
+    if standing != b.account {
+        debug!("request refused: a sub-account withdraws through its owner's account");
+        return Err(ApiError::Forbidden("a sub-account withdraws through its owner's account"));
+    }
     let cmd = if access {
         let auth = auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
         let hash = withdrawal_hash(&signature_domain(&s), b.account, b.amount, auth.nonce, auth.expires_at);
         let account = b.account;
         let kind = SlotFor::reducing(move |engine| engine.withdrawable(account).is_positive());
-        let evidence = api_screen(&s, peer, b.account, hash, kind).await?;
+        let evidence = api_screen(&s, peer, standing, hash, kind).await?;
         Command::AccessWithdraw { request: b, evidence, payout_available: s.payouts_enabled }
     } else {
         Command::Withdraw { account: b.account, amount: b.amount, auth }

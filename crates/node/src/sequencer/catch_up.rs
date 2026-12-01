@@ -95,6 +95,8 @@ fn carries_reply(cmd: &Command) -> bool {
             | Command::AccessWithdraw { .. }
             | Command::AccessCloseAll { .. }
             | Command::AccessSetPositionLevels { .. }
+            | Command::AccessOpenSubAccount { .. }
+            | Command::AccessTransferFunds { .. }
             | Command::PlaceOrder(_)
             | Command::CancelOrder { .. }
             | Command::CancelAll { .. }

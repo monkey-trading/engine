@@ -16,6 +16,13 @@ use tracing::{Span, debug};
 use crate::api::{ApiError, ApiState};
 use crate::sequencer;
 
+/// A request the API admits: the auth to sequence with it, and the account whose screening stands for it, the
+/// account's owner for a sub-account's (`Engine::standing_account`).
+pub(super) struct Admitted {
+    pub(super) auth: Option<RequestAuth>,
+    pub(super) standing: AccountId,
+}
+
 /// How the API admits a signed request from an account the engine has never credited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BeforeCredit {
@@ -59,6 +66,20 @@ impl ApiState {
         session: bool,
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
     ) -> Result<Option<RequestAuth>, ApiError> {
+        Ok(self.admit_screened(account, auth, session, hash).await?.auth)
+    }
+
+    /// `authorise`, also naming the account whose screening stands for the request, for a route that
+    /// screens it.
+    /// Error cases:
+    /// - as `authorise`
+    pub(super) async fn admit_screened(
+        &self,
+        account: AccountId,
+        auth: Option<RequestAuth>,
+        session: bool,
+        hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
+    ) -> Result<Admitted, ApiError> {
         self.authorise_request(account, auth, hash, session, BeforeCredit::Refused, None).await
     }
 
@@ -90,7 +111,7 @@ impl ApiState {
         session: bool,
         before_credit: BeforeCredit,
         peer: Option<IpAddr>,
-    ) -> Result<Option<RequestAuth>, ApiError> {
+    ) -> Result<Admitted, ApiError> {
         let mut seen = None;
         let admitted = self.admit(account, auth, hash, session, before_credit, peer, &mut seen).await;
         // A refusal states what the engine had taken in, a nonce a crash could still take back.
@@ -113,7 +134,7 @@ impl ApiState {
         before_credit: BeforeCredit,
         peer: Option<IpAddr>,
         seen: &mut Option<u64>,
-    ) -> Result<Option<RequestAuth>, ApiError> {
+    ) -> Result<Admitted, ApiError> {
         Span::current().record("id", display(account));
         let declaration = before_credit == BeforeCredit::Declaration;
         let access = self.access_enforced();
@@ -130,7 +151,7 @@ impl ApiState {
         if rules == ClientAuth::Unsigned {
             // An unsigned request may act for any account it names, so the named one is counted.
             self.limits.check_account(account)?;
-            return Ok(None);
+            return Ok(Admitted { auth: None, standing: account });
         }
         // The signature is recovered once, whether it is the account's or a session key's.
         let signer = rules
@@ -145,18 +166,36 @@ impl ApiState {
             .expect("signed rules recover a signer from every request they pass");
         let auth = auth.expect("signed rules refuse an unsigned request");
         if signer != account {
-            if declaration || !session {
+            if declaration {
                 debug!(reason = ?Reject::InvalidSignature, "request refused");
                 return Err(ApiError::Unauthorized("invalid signature"));
             }
-            return self.authorise_session_key(account, auth, signer, seen).await;
+            return self.authorise_other(account, auth, signer, session, before_credit, peer, seen).await;
         }
-        // Accounts and declarations are never removed and nonces only grow, so none of these checks
+        self.admit_signed(account, account, auth, before_credit, peer, seen).await
+    }
+
+    /// Admits `account`'s request signed by `owner`: the account itself, or from `V94` the owner of the
+    /// sub-account it is, which stands on the owner's screening and declaration and runs on its own nonce
+    /// sequence (`sub_accounts`). A sub-account's owner is credited and declared before it opens one.
+    /// Error cases:
+    /// - as `authorise_request` for a request its account's key signs
+    async fn admit_signed(
+        &self,
+        account: AccountId,
+        owner: AccountId,
+        auth: RequestAuth,
+        before_credit: BeforeCredit,
+        peer: Option<IpAddr>,
+        seen: &mut Option<u64>,
+    ) -> Result<Admitted, ApiError> {
+        let declaration = before_credit == BeforeCredit::Declaration;
+        // Accounts, links and declarations are never removed and nonces only grow, so none of these checks
         // can pass a request that the engine then sees ahead of its account's next nonce.
         let (credited, declared, paid, next, last_sequenced, last_seq) = self
             .query(move |e| {
-                let credited = e.accounts().contains_key(&account);
-                let declared = e.eligibility(account).is_some();
+                let credited = e.accounts().contains_key(&owner);
+                let declared = e.eligibility(owner).is_some();
                 let paid = declaration && !credited && !declared && e.has_pending_deposit(account);
                 (credited, declared, paid, e.next_request_nonce(account), e.now(), e.last_seq())
             })
@@ -201,30 +240,38 @@ impl ApiState {
         // or expiry check first and spends nothing.
         let limit = if credited { self.request_limit(account).await? } else { None };
         self.limits.check_account_at(account, limit)?;
-        Ok(Some(auth))
+        Ok(Admitted { auth: Some(auth), standing: owner })
     }
 
-    /// Admits a request signed by `signer`, a key other than the account's, when it is a registered,
-    /// live session key of the account: from `V41` a session key may act for its account through
-    /// orders, cancels, and the requests that carry them. The account must be credited, the key
-    /// registered for it and neither revoked nor expired at the sequenced time, and the request
-    /// fresh on the key's own nonce sequence. The engine re-checks everything it sequences and
-    /// refuses a session-key withdrawal as out of scope, in the log.
+    /// Admits a request signed by `signer`, a key other than the account's: from `V94` the owner of the
+    /// sub-account it is (`admit_signed`), or, where `session` allows one, a registered, live session key
+    /// of the account: from `V41` a session key may act for its account through orders, cancels, and the
+    /// requests that carry them. The account must be credited, the key registered for it and neither
+    /// revoked nor expired at the sequenced time, and the request fresh on the key's own nonce sequence.
+    /// The engine re-checks everything it sequences and refuses a session-key withdrawal as out of
+    /// scope, in the log.
     /// Error cases:
-    /// - the signer is no session key of the account, or the account was never credited
+    /// - as `admit_signed` for the owner of a sub-account
+    /// - the signer is no session key of the account, `session` admits none, or the account was never
+    ///   credited
     /// - the key is revoked or expired
     /// - a nonce other than the key's next, or a request expiry already past
     /// - the account's session keys are over their rate
-    async fn authorise_session_key(
+    #[allow(clippy::too_many_arguments)]
+    async fn authorise_other(
         &self,
         account: AccountId,
         auth: RequestAuth,
         signer: AccountId,
+        session: bool,
+        before_credit: BeforeCredit,
+        peer: Option<IpAddr>,
         seen: &mut Option<u64>,
-    ) -> Result<Option<RequestAuth>, ApiError> {
-        let (credited, key, next, last_sequenced, last_seq) = self
+    ) -> Result<Admitted, ApiError> {
+        let (owner, credited, key, next, last_sequenced, last_seq) = self
             .query(move |e| {
                 (
+                    e.sub_account(account).map(|sub| sub.owner),
                     e.accounts().contains_key(&account),
                     e.session_key(account, signer),
                     e.next_request_nonce(signer),
@@ -234,7 +281,14 @@ impl ApiState {
             })
             .await?;
         *seen = last_seq;
-        let Some(key) = key else { return Err(ApiError::Unauthorized("invalid signature")) };
+        if owner == Some(signer) {
+            return self.admit_signed(account, signer, auth, before_credit, peer, seen).await;
+        }
+        let key = key.filter(|_| session);
+        let Some(key) = key else {
+            debug!(reason = ?Reject::InvalidSignature, "request refused");
+            return Err(ApiError::Unauthorized("invalid signature"));
+        };
         if !credited {
             debug!("request refused: account never credited");
             return Err(ApiError::Forbidden("account has never been credited"));
@@ -256,7 +310,7 @@ impl ApiState {
         // starve the wallet's requests, its revocation above all.
         let limit = self.request_limit(account).await?;
         self.limits.check_session_account_at(account, limit)?;
-        Ok(Some(auth))
+        Ok(Admitted { auth: Some(auth), standing: owner.unwrap_or(account) })
     }
 
     /// The request rate `account`'s volume tier admits, read on the stats worker's copy of the engine

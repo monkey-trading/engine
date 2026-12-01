@@ -158,6 +158,8 @@ fn observed_at(cmd: &Command) -> Option<Millis> {
         | Command::AccessOrder { evidence, .. }
         | Command::AccessCloseAll { evidence, .. }
         | Command::AccessSetPositionLevels { evidence, .. }
+        | Command::AccessOpenSubAccount { evidence, .. }
+        | Command::AccessTransferFunds { evidence, .. }
         | Command::AccessWithdraw { evidence, .. }
         | Command::AccessDeposit { evidence, .. }
         | Command::AccessCustodyDeposit { evidence, .. }
@@ -215,6 +217,8 @@ pub(super) fn is_access_command(cmd: &Command) -> bool {
             | Command::AccessOrder { .. }
             | Command::AccessCloseAll { .. }
             | Command::AccessSetPositionLevels { .. }
+            | Command::AccessOpenSubAccount { .. }
+            | Command::AccessTransferFunds { .. }
             | Command::AccessWithdraw { .. }
             | Command::AccessDeposit { .. }
             | Command::AccessCustodyDeposit { .. }

@@ -307,6 +307,11 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::PositionLevelsRemoved { .. } => "position_levels_removed",
         Event::AwardApproved(_) => "award_approved",
         Event::AwardPaid(_) => "award_paid",
+        Event::SubAccountOpened(_) => "sub_account_opened",
+        Event::SubAccountRejected(_) => "sub_account_rejected",
+        Event::FundsTransferred(_) => "funds_transferred",
+        Event::FundsReceived(_) => "funds_received",
+        Event::TransferRejected(_) => "transfer_rejected",
         // Listed, not matched by a wildcard, so a new event does not compile until it is classified.
         Event::HouseCapitalMoved { .. }
         | Event::CorporateActionScheduled { .. }

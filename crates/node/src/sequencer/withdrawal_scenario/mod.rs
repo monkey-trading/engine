@@ -13,6 +13,7 @@ pub(crate) mod node;
 pub(crate) mod rpc;
 pub(crate) mod services;
 mod standby;
+mod sub_accounts;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -106,6 +107,14 @@ async fn dev_scenario_exit_against_the_last_posted_root() -> anyhow::Result<()> 
     timeout(Duration::from_secs(600), exit::exit_against_the_last_posted_root())
         .await
         .context("the exit scenario exceeded ten minutes")?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "local Anvil end-to-end; scripts/dev-sub-accounts.sh runs the parent only"]
+async fn dev_scenario_sub_accounts_and_the_exit() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(600), sub_accounts::sub_accounts_and_the_exit())
+        .await
+        .context("the sub-accounts scenario exceeded ten minutes")?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
