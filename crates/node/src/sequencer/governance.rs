@@ -57,12 +57,8 @@ impl Sequencer {
                 bail!("recording the fault proof contract: rejected: {reason}");
             }
         }
-        // While votes govern, the factory waits for a passed vote, as at a start (see `sequence_queued`).
-        let factory = self.sub_account_factory_record().filter(|record| {
-            self.engine.protocol_version() >= ProtocolVersion::V94
-                && !matches!(record, Command::Admin(admin) if self.engine.governed_at(admin, ts))
-        });
-        if let Some(record) = factory
+        if let Some(record) =
+            self.sub_account_factory_record().filter(|_| self.engine.protocol_version() >= ProtocolVersion::V94)
             && let Some(events) = self.stamp(ts, record)?
             && let Some(reason) = rejection(&events)
         {

@@ -1,5 +1,5 @@
-//! The session's `V94` part: sub-accounts. A vote activates the version, and a second records the sub-account
-//! factory, which only a vote records while votes govern. A client opens two sub-accounts and moves cash from
+//! The session's `V94` part: sub-accounts. A vote activates the version; a vote for the sub-account factory and
+//! the key in office's own record of it are refused, and the node records it, as only the node does. A client opens two sub-accounts and moves cash from
 //! its main account into each; a third index out of order, a withdrawal from a sub-account, a transfer to
 //! another wallet's account and one past what the source could withdraw are refused. Both sub-accounts buy BTC,
 //! the first near the most leverage it may take; BTC falls by more than the first holds and closes it out, while
@@ -19,6 +19,8 @@ use crate::common::close_spread::{attest, fund};
 use crate::common::events::only_fill;
 use crate::common::sub_accounts::{factory, open, sub, trade, transfer, withdraw_as};
 use crate::common::{BTC, Client, Harness};
+use crate::v56::pass;
+use crate::v76::office_seed;
 use crate::v81::{applied, mark, scheduled};
 
 /// The seed of the owner's key.
@@ -35,12 +37,13 @@ pub(crate) fn session(h: &mut Harness) {
     assert_eq!(h.engine.protocol_version(), ProtocolVersion::V94);
     // An activation leaves the rollovers its notice spanned to the next command.
     h.cmd(Command::Tick);
+    // Only the node records the factory, whether or not votes govern: no vote carries it.
     let record = AdminCommand::SetSubAccountFactory(factory());
-    let events = h.cmd(Command::Admin(record.clone()));
-    assert!(matches!(events.last(), Some(Event::AdminRejected { reason }) if reason.contains("vote")), "{events:?}");
-    scheduled(h, PROPOSAL + 1, &record);
-    h.advance(NOTICE_MS);
-    applied(h, PROPOSAL + 1, record);
+    let events = pass(h, PROPOSAL + 1, false, Some(record.clone()));
+    assert!(matches!(events.last(), Some(Event::ProposalRefused { .. })), "{events:?}");
+    let signed = h.operate_as(office_seed(h), record.clone());
+    assert!(matches!(signed.last(), Some(Event::AdminRejected { .. })), "{signed:?}");
+    h.admin(record);
     assert_eq!(h.engine.sub_account_factory(), Some(factory()));
 
     let btc = mark(h, BTC);

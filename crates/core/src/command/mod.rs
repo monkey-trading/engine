@@ -387,9 +387,9 @@ pub enum AdminCommand {
     SetAwardCap(AwardCap),
     /// From `V90`, one part of a carried genesis, which the node alone sequences, in genesis (`carry`).
     CarryState(crate::carry::CarryPart),
-    /// From `V94`, records the factory sub-account addresses derive from. The node sequences it from its config
-    /// once the custody quorum has read the factory, or, while votes govern, a passed vote applies it; a log
-    /// records it once (`sub_accounts`).
+    /// From `V94`, records the factory sub-account addresses derive from. The node alone sequences it, from its
+    /// config once the custody quorum has read the factory, whether or not votes govern; no vote carries it, and a
+    /// log records it once (`sub_accounts`).
     SetSubAccountFactory(SubAccountFactory),
 }
 

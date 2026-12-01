@@ -284,9 +284,8 @@ pub fn is_governed(command: &AdminCommand) -> bool {
 
 impl Engine {
     /// Whether a normal vote may carry `command` under the rules in force: a governed command
-    /// (`is_governed`), from `V76` a corporate action, from `V81` a relisting of several markets, from
-    /// `V89` an award or the award cap, which nothing else applies (`awards`), and from `V94` the sub-account
-    /// factory, which the node otherwise records from its config (`sub_accounts`).
+    /// (`is_governed`), from `V76` a corporate action, from `V81` a relisting of several markets, and from
+    /// `V89` an award or the award cap, which nothing else applies (`awards`).
     pub(crate) fn votes_carry(&self, command: &AdminCommand) -> bool {
         is_governed(command)
             || (self.protocol_version >= ProtocolVersion::V76
@@ -294,8 +293,6 @@ impl Engine {
             || (self.protocol_version >= ProtocolVersion::V81 && matches!(command, AdminCommand::RelistMarkets { .. }))
             || (self.protocol_version >= ProtocolVersion::V89
                 && matches!(command, AdminCommand::ApproveAward(_) | AdminCommand::SetAwardCap(_)))
-            || (self.protocol_version >= ProtocolVersion::V94
-                && matches!(command, AdminCommand::SetSubAccountFactory(_)))
     }
 
     /// The mirrored votes.

@@ -1150,8 +1150,8 @@ reversal's write-offs fall on that account. A sub-account cannot withdraw throug
 
 The node records the factory once, from its configuration, after reading through the custody quorum,
 at a final block, that the minimal clone of the factory's implementation hashes to the configured
-init-code hash and that the factory derives the address the engine derives. While votes govern, only
-a passed vote records it.
+init-code hash and that the factory derives the address the engine derives. No vote records it, so the
+release's configuration alone names it, and a production build refuses one.
 
 Known limits:
 
@@ -1160,6 +1160,9 @@ Known limits:
 - The node's check binds the factory's derivation and implementation address, not the bytes of its
   code. A factory whose code differs from `SubAccountFactory` would be visible in the log's record of
   it before anyone opens a sub-account.
+- Each sub-account keeps its own request rate, resting-order limit and session-key introduction
+  budget, so one wallet with ten sub-accounts has eleven of each. Its screening takes its owner's
+  share of the API's screening capacity.
 - Ether sent to a sub-account's address stays there, and a token the owner cannot receive stays in
   the clone.
 - The production trading server records no factory, so it opens no sub-account.

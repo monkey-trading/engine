@@ -147,7 +147,7 @@ an index: load only the rule whose hint matches the current action.
   path),
   from `V94` sub-accounts (`sub_accounts.rs`: an owner's wallet opens up to ten by a signed, screened
   `AccessOpenSubAccount`, each at `CREATE2(factory, keccak256(abi.encode(owner, index)), init-code hash)` under the
-  factory the node alone records once (`SetSubAccountFactory`, a passed vote's while votes govern), its link to the
+  factory the node alone records once from its config (`SetSubAccountFactory`, which no vote carries), its link to the
   owner a leaf of its own in `merkle/sub_accounts.rs`; the owner signs for each on the sub-account's own nonce
   sequence (`auth.rs`), screening and declarations resolve through the owner (`Engine::standing_account`), a signed,
   screened `AccessTransferFunds` moves at most `withdrawable(source)` between an owner's accounts, and a

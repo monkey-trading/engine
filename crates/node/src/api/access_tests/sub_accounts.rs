@@ -101,7 +101,10 @@ async fn an_owner_opens_sub_accounts_and_moves_cash_between_its_accounts() {
     ]);
     assert_eq!(events, moved);
     let read = node.get(&format!("/v1/accounts/{sub}")).await;
-    assert_eq!((read["balance"].as_str(), &read["owner"]), (Some("2500"), &json!({ "owner": id, "index": 0 })));
+    assert_eq!(
+        (read["balance"].as_str(), &read["sub_account_of"]),
+        (Some("2500"), &json!({ "owner": id, "index": 0 }))
+    );
 
     // A transfer to another wallet, or one another wallet signs, never reaches the log.
     let before = logged(&node, |cmd| matches!(cmd, Command::AccessTransferFunds { .. }));

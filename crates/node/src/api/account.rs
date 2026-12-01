@@ -60,7 +60,7 @@ pub(crate) struct AccountView {
     portfolio_margin: Option<PortfolioStanding>,
     /// From `V94`, for a sub-account, its owner and index.
     #[serde(skip_serializing_if = "Option::is_none")]
-    owner: Option<SubAccount>,
+    sub_account_of: Option<SubAccount>,
     /// From `V94`, the sub-accounts the account owns, by index.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sub_accounts: Vec<SubAccountEntry>,
@@ -114,7 +114,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         weekend_margins: e.weekend_requirements(id),
         levels: acct.levels.clone(),
         portfolio_margin,
-        owner: e.sub_account(id),
+        sub_account_of: e.sub_account(id),
         sub_accounts: e
             .sub_accounts_of(id)
             .into_iter()

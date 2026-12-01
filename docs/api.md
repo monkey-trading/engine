@@ -768,7 +768,7 @@ prices.
 | `weekend_margins` | By market, for each position in a market with a weekend margin: the market's `weekend_margin` fields and `required`, the margin requirement the account must meet over the gap at the current prices. Absent when there is none. The production trading settings give no market a weekend margin, so the production trading server leaves the field out of every account. |
 | `levels` | By market, each position's `take_profit` and `stop_loss`. A level that is not set is left out, and the field is absent while no position has one. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
-| `owner` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
+| `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
 
 Each entry of `closeouts` holds `market`, `reach` and `price`. A `reach` of `at` gives in `price`

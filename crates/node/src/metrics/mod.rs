@@ -24,7 +24,7 @@ pub use storage::{StorageMetrics, StoreLabel, VolumeLabel};
 
 use engine_core::Fixed;
 use engine_core::deposits::DepositReject;
-use engine_core::event::{Event, Reject};
+use engine_core::event::Event;
 use engine_core::types::MarketId;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
@@ -302,7 +302,14 @@ impl Metrics {
             metrics.tls_certificate_pending.clone(),
         );
         metrics.storage.register(r);
-        let typed = ["order_rejected", "withdrawal_rejected", "deposit_rejected", "staking_rejected"];
+        let typed = [
+            "order_rejected",
+            "withdrawal_rejected",
+            "deposit_rejected",
+            "staking_rejected",
+            "sub_account_rejected",
+            "transfer_rejected",
+        ];
         let rejections = typed
             .iter()
             .flat_map(|event| REJECT_KINDS.map(|reason| (*event, reason)))
