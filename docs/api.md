@@ -873,7 +873,8 @@ the retention holds no event before its first command, so its history begins the
 `session_key_revoked`, `session_key_rejected`, `emission_allocated`, `staked`, `unstaked`,
 `staking_rejected`, `distribution_allocated`, `operator_share_allocated`,
 `operator_share_withheld`, `award_approved`, `award_paid`, `sub_account_opened`, `sub_account_rejected`,
-`funds_transferred`, `funds_received` and `transfer_rejected`.
+`funds_transferred`, `funds_received` and `transfer_rejected`. `sub_account_opened` and
+`sub_account_rejected` are in the owner's history only, not the sub-account's.
 
 Each daily rollover logs a single `financing_applied` event that covers every position it charges,
 and a rollover that charges nothing logs none. That event names the time the rollover charged for,
