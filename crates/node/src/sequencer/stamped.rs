@@ -66,7 +66,8 @@ impl Stamped {
 impl Sequencer {
     /// Logs `sequenced`, just applied, with `events`, those it produced: encodes the events once,
     /// seals the entry at the command seal chain after it, extends the cumulative command prefix with
-    /// it and retains that, appends its line, and queues it for the stream, which takes the events.
+    /// it and retains that, appends its line, and queues it for the stream, which takes the events. `derived`, the
+    /// rows it derived, reaches the dashboard record.
     /// Error cases:
     /// - the command cannot be encoded, or the log cannot be written
     pub(super) fn log_command(

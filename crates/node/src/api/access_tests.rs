@@ -277,7 +277,7 @@ impl Node {
         Self::start_recording(name, mock_custody, trusted, gated, genesis, version, false).await
     }
 
-    /// `start_from`, with the dashboard record following the sequencer and serving the API when `stats` is set.
+    /// `start_from`, with the dashboard record the API serves following the sequencer when `stats` is set.
     async fn start_recording(
         name: &str,
         mock_custody: bool,

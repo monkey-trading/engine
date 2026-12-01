@@ -152,7 +152,8 @@ impl Sequencer {
     }
 
     /// Adds the command just logged, `stamped`, to the dashboard record and hands it to the stats worker
-    /// with its cumulative command prefix, for the replay state the worker folds.
+    /// with its cumulative command prefix, for the replay state the worker folds. The record sums a rollover's
+    /// financing from `derived`, the rows the command derived.
     pub(super) fn report_stats(&self, stamped: &super::Stamped, derived: Option<&crate::history::derived::Derived>) {
         if let (Some(stats), Some(entry)) = (&self.marks.stats, stamped.entry()) {
             stats.follow_logged(entry, engine_core::eip712::B256::from(self.command_prefix));

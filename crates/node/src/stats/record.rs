@@ -41,14 +41,14 @@ fn fill_usd(engine: &Engine, fill: &Fill) -> Option<Fixed> {
 }
 
 impl Stats {
-    /// Records command `ts` just applied to `engine`, which produced `events` and derived no rows.
+    /// Records command `ts` just applied to `engine`, which produced `events`, for a test; production records through `observe_derived`.
     #[cfg(test)]
     pub(crate) fn observe(&self, engine: &Engine, ts: Millis, events: &[Event]) {
         self.observe_derived(engine, ts, events, None);
     }
 
-    /// Records command `ts` as `observe` does, with the rows it derived, which a rollover's financing is summed from
-    /// by market: none for a command that derived none.
+    /// Records command `ts` just applied to `engine`, which produced `events` and derived `derived`, the rows a
+    /// rollover's financing is summed from by market: none for a command that derived none.
     pub(crate) fn observe_derived(&self, engine: &Engine, ts: Millis, events: &[Event], derived: Option<&Derived>) {
         // The sums are a pass over every row of a rollover, so they are taken before the lock.
         let rollovers = rollover_sums(derived);
