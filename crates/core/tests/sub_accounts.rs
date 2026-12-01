@@ -20,6 +20,9 @@ use engine_core::sub_accounts::{MAX_SUB_ACCOUNTS, SubAccount, SubAccountOpened, 
 use engine_core::types::Side;
 use serde_json::{Value, json};
 
+/// A change of the engine's encoding, and what it changes.
+type Change<'a> = (&'a str, &'a dyn Fn(&mut Value));
+
 /// The rejection `events` hold for an open request, its reason.
 fn open_refusal(events: &[Event]) -> Reject {
     match events {
@@ -65,7 +68,7 @@ fn the_root_binds_each_link_and_the_factory() {
     };
     let link = sub(&owner, 0).to_string();
     assert_eq!(rooted(&|_| {}), root, "an unchanged encoding has the same root");
-    let changes: [(&str, &dyn Fn(&mut Value)); 4] = [
+    let changes: [Change; 4] = [
         ("owner", &|e| e["sub_accounts"][&link]["owner"] = json!(other.account)),
         ("index", &|e| e["sub_accounts"][&link]["index"] = json!(1)),
         ("factory", &|e| e["sub_account_factory"]["factory"] = json!(other.account)),
