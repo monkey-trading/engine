@@ -1,0 +1,63 @@
+"""The proposal in genesis format, and `report.md`, from the earlier stages' results."""
+
+import math
+
+import numpy as np
+
+from gstops import io
+from gstops.common import RESULTS, genesis, launch_markets
+
+HEADER = """# PROPOSAL for the owner (#636). Nothing here is decided, and nothing reads it.
+#
+# Values from research/guaranteed-stops (results/report.md has the method and the limits):
+# - premium_bps: charged on the stop's notional only if it triggers; the mean cost per trigger of
+#   a book in which a quarter of the stops are timed to the next closure and the rest opened at
+#   random, at the minimum distance, plus the closing spread the fill at the level forgoes,
+#   loaded for tail error, rounded up to a tenth of a basis point.
+# - min_distance_bps: the least distance at which the premium is within a third of the distance (a wider
+#   share where none is, see share_used in premium.csv), and at least the market's min_level_distance_bps.
+#   max_distance_bps: the widest distance at which that premium still covers the stop's cost within 25%;
+#   wider stops cost the house more.
+# - min_distance_multiplier_bps: the minimum distance at stress levels 0, 1 and 2, by asset class.
+# - cap_bps and cap_floor: the market's guaranteed-stop notional cap, as the exposure cap's
+#   own pair (a share of house NAV, and a dollar floor under it); total_cap_* the same for all
+#   markets together. A quarter of level 1's acceptance of an ordinary gap loss (80% of the cap).
+"""
+
+
+def round_up(x: float, step: float) -> float:
+    return math.ceil(x / step - 1e-9) * step
+
+
+def three_figures(x: float) -> int:
+    """`x` rounded down to three significant figures."""
+    if x <= 0:
+        return 0
+    step = 10 ** (int(math.floor(math.log10(x))) - 2)
+    return int(math.floor(x / step) * step)
+
+
+def proposal_toml() -> str:
+    g = genesis()
+    prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
+    cap = {r["symbol"]: r for r in io.read_rows("caps_market.csv")}
+    total = io.read_json("caps_total.json")
+    stress = {(r["asset_class"], r["level"]): r["proposed_multiple"] for r in io.read_rows("stress_widening.csv")}
+    out = [HEADER, "[genesis.params.guaranteed_stops]"]
+    out.append(f"total_cap_bps = {int(total['total_cap_over_house_cap'] * g['params']['house_total_cap_bps'])}")
+    out.append(f'total_cap_floor = "{three_figures(total["total_cap_over_house_cap"] * float(g["params"]["house_total_cap_floor"]))}"')
+    out.append("")
+    for m in launch_markets():
+        s = m["symbol"]
+        p, c = prem[s], cap[s]
+        mult = [10000] + [int(round(stress.get((m["asset_class"], lv), 1.0) * 1e4)) if np.isfinite(stress.get((m["asset_class"], lv), np.nan)) else 10000 for lv in (1, 2)]
+        out.append(f"[[genesis.guaranteed_stops]]  # {s}")
+        out.append(f'symbol = "{s}"')
+        out.append(f'premium_bps = "{round_up(p["premium_bps"], 0.1):.1f}"')
+        out.append(f'min_distance_bps = {int(round(p["min_distance_bps"]))}')
+        out.append(f'max_distance_bps = {int(round(p["max_distance_bps"]))}')
+        out.append(f"min_distance_multiplier_bps = {mult}")
+        out.append(f'cap_bps = {int(c["cap_over_house_cap"] * m["house_cap_bps"])}')
+        out.append(f'cap_floor = "{three_figures(c["cap_over_house_cap"] * float(m["house_cap_floor"]))}"')
+        out.append("")
+    return "\n".join(out)

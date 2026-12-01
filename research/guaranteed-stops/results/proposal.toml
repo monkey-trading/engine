@@ -1,0 +1,325 @@
+# PROPOSAL for the owner (#636). Nothing here is decided, and nothing reads it.
+#
+# Values from research/guaranteed-stops (results/report.md has the method and the limits):
+# - premium_bps: charged on the stop's notional only if it triggers; the mean cost per trigger of
+#   a book in which a quarter of the stops are timed to the next closure and the rest opened at
+#   random, at the minimum distance, plus the closing spread the fill at the level forgoes,
+#   loaded for tail error, rounded up to a tenth of a basis point.
+# - min_distance_bps: the least distance at which the premium is within a third of the distance (a wider
+#   share where none is, see share_used in premium.csv), and at least the market's min_level_distance_bps.
+#   max_distance_bps: the widest distance at which that premium still covers the stop's cost within 25%;
+#   wider stops cost the house more.
+# - min_distance_multiplier_bps: the minimum distance at stress levels 0, 1 and 2, by asset class.
+# - cap_bps and cap_floor: the market's guaranteed-stop notional cap, as the exposure cap's
+#   own pair (a share of house NAV, and a dollar floor under it); total_cap_* the same for all
+#   markets together. A quarter of level 1's acceptance of an ordinary gap loss (80% of the cap).
+
+[genesis.params.guaranteed_stops]
+total_cap_bps = 4074
+total_cap_floor = "12400000"
+
+[[genesis.guaranteed_stops]]  # BTC-USD
+symbol = "BTC-USD"
+premium_bps = "8.1"
+min_distance_bps = 30
+max_distance_bps = 30
+min_distance_multiplier_bps = [10000, 70000, 150000]
+cap_bps = 611
+cap_floor = "6430000"
+
+[[genesis.guaranteed_stops]]  # ETH-USD
+symbol = "ETH-USD"
+premium_bps = "11.5"
+min_distance_bps = 50
+max_distance_bps = 50
+min_distance_multiplier_bps = [10000, 70000, 150000]
+cap_bps = 411
+cap_floor = "3650000"
+
+[[genesis.guaranteed_stops]]  # SOL-USD
+symbol = "SOL-USD"
+premium_bps = "11.8"
+min_distance_bps = 50
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 70000, 150000]
+cap_bps = 203
+cap_floor = "1140000"
+
+[[genesis.guaranteed_stops]]  # EUR-USD
+symbol = "EUR-USD"
+premium_bps = "4.5"
+min_distance_bps = 20
+max_distance_bps = 30
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 1178
+cap_floor = "2350000"
+
+[[genesis.guaranteed_stops]]  # GBP-USD
+symbol = "GBP-USD"
+premium_bps = "4.9"
+min_distance_bps = 20
+max_distance_bps = 30
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 1213
+cap_floor = "2420000"
+
+[[genesis.guaranteed_stops]]  # USD-JPY
+symbol = "USD-JPY"
+premium_bps = "6.6"
+min_distance_bps = 20
+max_distance_bps = 30
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 1180
+cap_floor = "2360000"
+
+[[genesis.guaranteed_stops]]  # AUD-USD
+symbol = "AUD-USD"
+premium_bps = "5.9"
+min_distance_bps = 20
+max_distance_bps = 50
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 1137
+cap_floor = "2270000"
+
+[[genesis.guaranteed_stops]]  # US500
+symbol = "US500"
+premium_bps = "12.6"
+min_distance_bps = 50
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 150000, 150000]
+cap_bps = 1303
+cap_floor = "4640000"
+
+[[genesis.guaranteed_stops]]  # US100
+symbol = "US100"
+premium_bps = "11.4"
+min_distance_bps = 50
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 150000, 150000]
+cap_bps = 1284
+cap_floor = "4570000"
+
+[[genesis.guaranteed_stops]]  # US30
+symbol = "US30"
+premium_bps = "16.1"
+min_distance_bps = 50
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 150000, 150000]
+cap_bps = 1153
+cap_floor = "2300000"
+
+[[genesis.guaranteed_stops]]  # JP225
+symbol = "JP225"
+premium_bps = "13.8"
+min_distance_bps = 50
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 150000, 150000]
+cap_bps = 1160
+cap_floor = "2320000"
+
+[[genesis.guaranteed_stops]]  # XAU-USD
+symbol = "XAU-USD"
+premium_bps = "13.7"
+min_distance_bps = 50
+max_distance_bps = 100
+min_distance_multiplier_bps = [10000, 100000, 100000]
+cap_bps = 774
+cap_floor = "2580000"
+
+[[genesis.guaranteed_stops]]  # XAG-USD
+symbol = "XAG-USD"
+premium_bps = "30.6"
+min_distance_bps = 100
+max_distance_bps = 150
+min_distance_multiplier_bps = [10000, 100000, 100000]
+cap_bps = 719
+cap_floor = "2390000"
+
+[[genesis.guaranteed_stops]]  # WTI
+symbol = "WTI"
+premium_bps = "97.0"
+min_distance_bps = 300
+max_distance_bps = 300
+min_distance_multiplier_bps = [10000, 100000, 100000]
+cap_bps = 673
+cap_floor = "2240000"
+
+[[genesis.guaranteed_stops]]  # AAPL
+symbol = "AAPL"
+premium_bps = "47.5"
+min_distance_bps = 150
+max_distance_bps = 200
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 226
+cap_floor = "714000"
+
+[[genesis.guaranteed_stops]]  # MSFT
+symbol = "MSFT"
+premium_bps = "179.0"
+min_distance_bps = 750
+max_distance_bps = 1000
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 524
+cap_floor = "1650000"
+
+[[genesis.guaranteed_stops]]  # NVDA
+symbol = "NVDA"
+premium_bps = "53.8"
+min_distance_bps = 175
+max_distance_bps = 300
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 214
+cap_floor = "677000"
+
+[[genesis.guaranteed_stops]]  # AMZN
+symbol = "AMZN"
+premium_bps = "62.0"
+min_distance_bps = 200
+max_distance_bps = 250
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 237
+cap_floor = "752000"
+
+[[genesis.guaranteed_stops]]  # GOOGL
+symbol = "GOOGL"
+premium_bps = "45.4"
+min_distance_bps = 150
+max_distance_bps = 200
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 229
+cap_floor = "724000"
+
+[[genesis.guaranteed_stops]]  # META
+symbol = "META"
+premium_bps = "133.3"
+min_distance_bps = 400
+max_distance_bps = 1000
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 238
+cap_floor = "755000"
+
+[[genesis.guaranteed_stops]]  # TSLA
+symbol = "TSLA"
+premium_bps = "77.1"
+min_distance_bps = 250
+max_distance_bps = 500
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 234
+cap_floor = "739000"
+
+[[genesis.guaranteed_stops]]  # AVGO
+symbol = "AVGO"
+premium_bps = "97.9"
+min_distance_bps = 300
+max_distance_bps = 400
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 238
+cap_floor = "755000"
+
+[[genesis.guaranteed_stops]]  # BRK.B
+symbol = "BRK.B"
+premium_bps = "23.1"
+min_distance_bps = 75
+max_distance_bps = 75
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 214
+cap_floor = "676000"
+
+[[genesis.guaranteed_stops]]  # JPM
+symbol = "JPM"
+premium_bps = "46.3"
+min_distance_bps = 150
+max_distance_bps = 250
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 218
+cap_floor = "689000"
+
+[[genesis.guaranteed_stops]]  # V
+symbol = "V"
+premium_bps = "29.9"
+min_distance_bps = 100
+max_distance_bps = 150
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 215
+cap_floor = "680000"
+
+[[genesis.guaranteed_stops]]  # MA
+symbol = "MA"
+premium_bps = "40.9"
+min_distance_bps = 125
+max_distance_bps = 200
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 220
+cap_floor = "698000"
+
+[[genesis.guaranteed_stops]]  # LLY
+symbol = "LLY"
+premium_bps = "54.9"
+min_distance_bps = 175
+max_distance_bps = 250
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 225
+cap_floor = "713000"
+
+[[genesis.guaranteed_stops]]  # JNJ
+symbol = "JNJ"
+premium_bps = "18.8"
+min_distance_bps = 75
+max_distance_bps = 125
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 220
+cap_floor = "697000"
+
+[[genesis.guaranteed_stops]]  # XOM
+symbol = "XOM"
+premium_bps = "32.4"
+min_distance_bps = 100
+max_distance_bps = 300
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 217
+cap_floor = "686000"
+
+[[genesis.guaranteed_stops]]  # WMT
+symbol = "WMT"
+premium_bps = "27.1"
+min_distance_bps = 100
+max_distance_bps = 125
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 220
+cap_floor = "695000"
+
+[[genesis.guaranteed_stops]]  # COST
+symbol = "COST"
+premium_bps = "21.2"
+min_distance_bps = 75
+max_distance_bps = 125
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 224
+cap_floor = "710000"
+
+[[genesis.guaranteed_stops]]  # NFLX
+symbol = "NFLX"
+premium_bps = "166.1"
+min_distance_bps = 500
+max_distance_bps = 500
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 240
+cap_floor = "760000"
+
+[[genesis.guaranteed_stops]]  # AMD
+symbol = "AMD"
+premium_bps = "133.3"
+min_distance_bps = 400
+max_distance_bps = 500
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 223
+cap_floor = "707000"
+
+[[genesis.guaranteed_stops]]  # ORCL
+symbol = "ORCL"
+premium_bps = "126.6"
+min_distance_bps = 400
+max_distance_bps = 500
+min_distance_multiplier_bps = [10000, 20000, 25000]
+cap_bps = 228
+cap_floor = "721000"

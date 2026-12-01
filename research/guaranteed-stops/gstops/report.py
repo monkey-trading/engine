@@ -1,0 +1,97 @@
+"""`results/report.md`: the stages' tables in one file."""
+
+from gstops import io
+from gstops.common import RESULTS, launch_markets
+
+
+def table(header: list[str], rows: list[list]) -> str:
+    out = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+    out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def f(x, digits=1) -> str:
+    return "" if x in ("", None) or x != x else f"{x:.{digits}f}"
+
+
+def gap_section() -> str:
+    gaps = io.read_rows("gaps.csv")
+    rows = []
+    for m in launch_markets():
+        s = m["symbol"]
+        mine = [r for r in gaps if r["symbol"] == s]
+        if m["asset_class"] == "equity":
+            for r in mine:
+                if r["kind"] in ("overnight", "weekend", "earnings", "all_but_earnings"):
+                    rows.append([s, r["source"], r["kind"], r["n"], f(r.get("down_q990")), f(r.get("down_q995")), f(r.get("down_max")), f(r.get("up_q990")), f(r.get("up_max"))])
+        else:
+            for r in mine:
+                if r["kind"] in ("weekend", "overnight", "holiday", "long_weekend") and r["n"] >= 5:
+                    rows.append([s, r["source"], r["kind"], r["n"], f(r.get("down_q990")), f(r.get("down_q995")), f(r.get("down_max")), f(r.get("up_q990")), f(r.get("up_max"))])
+    head = ["Market", "Source", "Kind", "n", "Down 99% bps", "Down 99.5% bps", "Down max bps", "Up 99% bps", "Up max bps"]
+    tail = [[r["symbol"], r["class"], r["n_long"], r["n_window"], f(r["q_long"] * 1e4), f(r["q_window"] * 1e4), f(r["ratio"], 2)] for r in io.read_rows("tail_ratio.csv")]
+    jumps = [[r["symbol"], r["open_hours"], f(r["median_range_bps"]), r["jump_hours"], f(r["jump_hours_per_year"]), f(r["q999_hour_move_bps"]), f(r["max_hour_range_bps"])] for r in io.read_rows("jumps.csv")]
+    return ("## Closure gaps\n\n" + table(head, rows) + "\n\n## Long-history tail ratio (daily closes, closure-spanning)\n\n"
+            + table(["Market", "Class", "n long", "n window", "99% long bps", "99% window bps", "Ratio"], tail)
+            + "\n\n## Intraday jumps (hourly bars)\n\n"
+            + table(["Market", "Open hours", "Median hour range bps", "Jump hours", "Jump hours a year", "99.9% hour move bps", "Max hour range bps"], jumps))
+
+
+def premium_section() -> str:
+    rows = [[r["symbol"], f(r["kappa"], 2), f(r["closing_spread_bps"]), f(r.get("min_distance_bps"), 0), f(r.get("premium_bps")), f(r.get("average_bps")), f(r.get("gap_timed_bps")),
+             f(r.get("earnings_timed_bps")), f(r.get("max_distance_bps"), 0), f(r.get("overcharge_at_next"), 2), f(r.get("worst_undercharge"), 2)] for r in io.read_rows("premium.csv")]
+    selection = io.read_rows("premium_selection.csv")
+    picks = sorted({r["gap_timed_share"] for r in selection})
+    sel_rows = []
+    for s in dict.fromkeys(r["symbol"] for r in selection):
+        cells = []
+        for sel in picks:
+            r = next(x for x in selection if x["symbol"] == s and x["gap_timed_share"] == sel)
+            cells.append(f"{f(r.get('min_distance_bps'), 0) or '-'} / {f(r.get('premium_bps')) or '-'}")
+        sel_rows.append([s, *cells])
+    sens = io.read_rows("premium_sensitivity.csv")
+    shares = sorted({r["share_of_distance"] for r in sens})
+    s_rows = []
+    for s in dict.fromkeys(r["symbol"] for r in sens):
+        cells = []
+        for sh in shares:
+            r = next(x for x in sens if x["symbol"] == s and x["share_of_distance"] == sh)
+            cells.append(f"{f(r.get('min_distance_bps'), 0) or '-'} / {f(r.get('premium_bps')) or '-'}")
+        s_rows.append([s, *cells])
+    hold = io.read_rows("premium_hold.csv")
+    holds = sorted({r["hold_days"] for r in hold})
+    hold_rows = []
+    for s in dict.fromkeys(r["symbol"] for r in hold):
+        cells = []
+        for h in holds:
+            r = next(x for x in hold if x["symbol"] == s and x["hold_days"] == h)
+            cells.append(f"{f(r.get('min_distance_bps'), 0) or '-'} / {f(r.get('premium_bps')) or '-'}")
+        hold_rows.append([s, *cells])
+    return ("## Premium and minimum distance\n\n"
+            + table(["Market", "Tail ratio", "Close spread bps", "Min distance bps", "Premium bps", "Random entries bps", "Gap-timed bps", "Earnings-timed bps", "Max distance bps", "Premium over cost at next distance", "Worst, wider"], rows)
+            + "\n\nMinimum distance (bps) and premium (bps) at each share of distance:\n\n" + table(["Market", *[f"{sh:.2f}" for sh in shares]], s_rows)
+            + "\n\nMinimum distance (bps) and premium (bps) at each share of stops timed to a gap:\n\n" + table(["Market", *[f"{p:.2f}" for p in picks]], sel_rows)
+            + "\n\nMinimum distance (bps) and premium (bps) with random entries held this many days:\n\n" + table(["Market", *[f"{h:g}" for h in holds]], hold_rows))
+
+
+def stress_section() -> str:
+    rows = [[r["asset_class"], r["level"], r["markets"], f(r["median_multiple"], 2), f(r["max_multiple"], 2), f(r["proposed_multiple"], 1)] for r in io.read_rows("stress_widening.csv")]
+    return "## Stress widening\n\n" + table(["Class", "Level", "Markets", "Median multiple", "Max", "Proposed"], rows)
+
+
+def caps_section() -> str:
+    rows = [[r["symbol"], f"{r['mix_share'] * 100:.2f}%", f(r["worst_gap_down_bps"], 0), f(r["worst_gap_up_bps"], 0), f(r["min_distance_bps"], 0),
+             f(r["worst_shortfall_bps"], 0), f(r["cap_over_house_cap"], 3)] for r in io.read_rows("caps_market.csv")]
+    nav = [[f"{r['nav'] / 1e6:.1f}M", r["book_share"], r["history"], r["side"], f"{r['gs_notional'] / 1e6:.1f}M", f"{r['unconstrained_notional'] / 1e6:.1f}M",
+            f"{r['worst_week_shortfall'] / 1e6:.2f}M", f"{r['worst_week_share_of_nav'] * 100:.2f}%"] for r in io.read_rows("caps_nav.csv") if r["book_share"] == 0.25 and r["side"] in ("long", "adverse")]
+    weeks = [[r["week"], f(r["mix_shortfall_bps"], 0), f(r["mix_ordinary_loss_bps"], 0)] for r in io.read_rows("caps_joint_weeks.csv")]
+    total = io.read_json("caps_total.json")
+    return ("## Caps\n\n" + table(["Market", "Mix", "Worst gap down bps", "Worst gap up bps", "Min distance bps", "Worst shortfall bps", "Cap over house cap"], rows)
+            + f"\n\nTotal cap over the total house cap: {total['total_cap_over_house_cap']:.3f}\n\n## Worst joint weeks (launch mix, long history)\n\n"
+            + table(["Week", "Guaranteed-stop shortfall bps of notional", "Ordinary gap loss bps of notional"], weeks)
+            + "\n\n## Worst week at the caps, share of positions with a stop 25%\n\n"
+            + table(["NAV", "Book share", "History", "Side", "Notional held", "Unconstrained", "Worst week", "Share of NAV"], nav))
+
+
+def write() -> None:
+    (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, stress_section, caps_section)) + "\n")
