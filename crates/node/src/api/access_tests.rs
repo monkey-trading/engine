@@ -274,6 +274,20 @@ impl Node {
         genesis: &Genesis,
         version: ProtocolVersion,
     ) -> Self {
+        Self::start_recording(name, mock_custody, trusted, gated, genesis, version, false).await
+    }
+
+    /// `start_from`, with the dashboard record following the sequencer and serving the API when `stats` is set:
+    /// its reads then come from the stats worker's copy of the engine.
+    async fn start_recording(
+        name: &str,
+        mock_custody: bool,
+        trusted: bool,
+        gated: bool,
+        genesis: &Genesis,
+        version: ProtocolVersion,
+        stats: bool,
+    ) -> Self {
         let (work, work_rx) = mpsc::channel(1024);
         let dir = scratch_dir(&format!("access-api-{name}"));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -323,8 +337,10 @@ impl Node {
         if trusted {
             sequencer.trust(sample_around(stamps.as_ref())).unwrap();
         }
-        let stats = crate::test_support::stats();
-        sequencer.track_stats(stats.clone());
+        let stats_record = crate::test_support::stats();
+        if stats {
+            sequencer.track_stats(stats_record.clone());
+        }
         let ((tx, rx), derived) = (mpsc::channel(64), sequencer.derived_rows());
         let sequencer_task = tokio::spawn(async move {
             sequencer.run(rx).await.unwrap();
@@ -362,7 +378,7 @@ impl Node {
             )),
             history: Reader::new(dir.join(INDEX_FILE), watch::channel(true).1).with_derived(derived, None),
             marks: crate::test_support::marks_reader(),
-            stats,
+            stats: stats_record,
             emission_budget: None,
             staking_terms: None,
             status: Default::default(),
