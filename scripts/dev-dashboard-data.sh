@@ -78,7 +78,7 @@ sed -e "s|127.0.0.1:8080|127.0.0.1:$api_port|" \
   -e 's|^stats_interval = .*|stats_interval = "1s"|' \
   -e 's|^per_account = .*|per_account = { per_second = 100, burst = 200 }|' \
   -e '/^symbol = "BTC-USD"$/,/^spread_tiers = / s|^spread_tiers = .*|spread_tiers = [{ tenth_bps = 35 }]|' \
-  -e "/^\\[genesis.params.rollover\\]\$/,/^minute = / { s|^tz = .*|tz = \"UTC\"|; s|^hour = .*|hour = $rollover_hour|; s|^minute = .*|minute = $rollover_minute| }" \
+  -e "/^\\[genesis.params.rollover\\]\$/,/^minute = / { s|^tz = .*|tz = \"UTC\"|; s|^hour = .*|hour = $rollover_hour|; s|^minute = .*|minute = $rollover_minute|; }" \
   "$root/config/dev.toml" > "$work/node.toml"
 cat >> "$work/node.toml" <<CONFIG
 
@@ -93,9 +93,11 @@ max_in_flight_per_account = 2
 max_in_flight_per_client = 4
 reserved_in_flight = 2
 CONFIG
-for edit in ":$api_port\"" 'stats_interval = "1s"' "$work/log\"" 'spread_tiers = [{ tenth_bps = 35 }]' "minute = $rollover_minute"; do
+for edit in ":$api_port\"" 'stats_interval = "1s"' "$work/log\"" 'spread_tiers = [{ tenth_bps = 35 }]'; do
   grep -qF "$edit" "$work/node.toml" || fail "config edit missing: $edit"
 done
+[[ "$(awk '/^\[genesis.params.rollover\]$/ { on = 1; next } on { print } on && /^minute = / { exit }' "$work/node.toml" | tr '\n' ' ')" \
+  == "tz = \"UTC\" hour = $rollover_hour minute = $rollover_minute " ]] || fail "the rollover edit missed"
 # Only BTC-USD's bands change.
 [[ "$(grep -cF 'spread_tiers = [{ tenth_bps = 35 }]' "$work/node.toml")" == 1 ]] \
   || fail "the spread band edit reached a market other than BTC-USD"

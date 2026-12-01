@@ -41,7 +41,8 @@ fn fill_usd(engine: &Engine, fill: &Fill) -> Option<Fixed> {
 }
 
 impl Stats {
-    /// Records command `ts` just applied to `engine`, which produced `events`.
+    /// Records command `ts` just applied to `engine`, which produced `events` and derived no rows.
+    #[cfg(test)]
     pub(crate) fn observe(&self, engine: &Engine, ts: Millis, events: &[Event]) {
         self.observe_derived(engine, ts, events, None);
     }
@@ -49,8 +50,29 @@ impl Stats {
     /// Records command `ts` as `observe` does, with the rows it derived, which a rollover's financing is summed from
     /// by market: none for a command that derived none.
     pub(crate) fn observe_derived(&self, engine: &Engine, ts: Millis, events: &[Event], derived: Option<&Derived>) {
-        self.lock().observe(&self.settings, engine, ts, events, derived);
+        // The sums are a pass over every row of a rollover, so they are taken before the lock.
+        let rollovers = rollover_sums(events, derived);
+        self.lock().observe(&self.settings, engine, ts, events, &rollovers);
     }
+}
+
+/// What each market's clients net-paid at each rollover `events` log, by the event's index: the sum of the
+/// rollover's derived rows, in raw `Fixed`. A rollover whose rows are not at hand sums to nothing.
+fn rollover_sums(events: &[Event], derived: Option<&Derived>) -> BTreeMap<usize, BTreeMap<MarketId, i128>> {
+    let Some(derived) = derived else { return BTreeMap::new() };
+    derived
+        .aggregates
+        .iter()
+        .map(|aggregate| {
+            let mut sums: BTreeMap<MarketId, i128> = BTreeMap::new();
+            for row in derived.rows_of(aggregate) {
+                let sum = sums.entry(row.market).or_insert(0);
+                *sum = sum.saturating_add(row.amount.raw());
+            }
+            (aggregate.index as usize, sums)
+        })
+        .filter(|(index, _)| matches!(events.get(*index), Some(Event::FinancingApplied { .. })))
+        .collect()
 }
 
 impl Inner {
@@ -60,7 +82,7 @@ impl Inner {
         engine: &Engine,
         ts: Millis,
         events: &[Event],
-        derived: Option<&Derived>,
+        rollovers: &BTreeMap<usize, BTreeMap<MarketId, i128>>,
     ) {
         let seq = engine.last_seq().unwrap_or(0);
         self.financing_begin.get_or_insert(Begin { ts, seq });
@@ -91,18 +113,8 @@ impl Inner {
                     self.series.add(Metric::Financing, Some(*market), ts, from_raw(amount.raw()));
                 }
                 Event::FinancingApplied { at, .. } => {
-                    let aggregate = derived.and_then(|derived| {
-                        let aggregate =
-                            derived.aggregates.iter().find(|aggregate| aggregate.index as usize == index)?;
-                        Some(derived.rows_of(aggregate))
-                    });
-                    let mut by_market: BTreeMap<MarketId, Amount> = BTreeMap::new();
-                    for row in aggregate.unwrap_or_default() {
-                        let sum = by_market.entry(row.market).or_insert(Amount::ZERO);
-                        *sum = sum.saturating_add(from_raw(row.amount.raw()));
-                    }
-                    for (market, sum) in by_market {
-                        self.series.add(Metric::Financing, Some(market), *at, sum);
+                    for (market, raw) in rollovers.get(&index).into_iter().flatten() {
+                        self.series.add(Metric::Financing, Some(*market), *at, from_raw(*raw));
                     }
                 }
                 Event::WithdrawalQueued { amount, .. } => self.queue_total += *amount,

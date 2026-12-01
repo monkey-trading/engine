@@ -323,6 +323,8 @@ impl Node {
         if trusted {
             sequencer.trust(sample_around(stamps.as_ref())).unwrap();
         }
+        let stats = crate::test_support::stats();
+        sequencer.track_stats(stats.clone());
         let ((tx, rx), derived) = (mpsc::channel(64), sequencer.derived_rows());
         let sequencer_task = tokio::spawn(async move {
             sequencer.run(rx).await.unwrap();
@@ -360,7 +362,7 @@ impl Node {
             )),
             history: Reader::new(dir.join(INDEX_FILE), watch::channel(true).1).with_derived(derived, None),
             marks: crate::test_support::marks_reader(),
-            stats: crate::test_support::stats(),
+            stats,
             emission_budget: None,
             staking_terms: None,
             status: Default::default(),

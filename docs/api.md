@@ -1442,7 +1442,7 @@ new notice.
 
 `financing` is the net financing the clients of a market paid at the daily rollovers in each bucket, in US
 dollars, summed: positive when they paid the house more than it credited them, negative when they received more.
-Each rollover counts at the time it charged for, and a bucket with no rollover has no entry. The sum covers the
+Each rollover counts at the time it charged for, except that a rollover logged before `V80` counts at the time of the command that applied it. A bucket with no rollover has no entry. The sum covers the
 rows the rollover charged, so a market with no open positions at a rollover has none.
 
 The answer names the `metric`, its `market` and `resolution`, and its `kind` and `unit`. It gives

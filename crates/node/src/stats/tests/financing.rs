@@ -75,9 +75,9 @@ fn a_rollover_sums_each_markets_charges_at_its_time() {
     assert_eq!(values(&eth), [(at - at % 3_600_000, "3".to_owned())], "{eth}");
 }
 
-/// Rollovers in one bucket add, and a catch-up command's rollovers each land at their own time.
+/// A catch-up command's rollovers each land at their own time, and rollovers that share a bucket add.
 #[test]
-fn rollovers_in_a_bucket_add_and_a_catch_up_lands_each_at_its_own_time() {
+fn a_catch_up_lands_each_rollover_at_its_own_time_and_rollovers_in_a_bucket_add() {
     let rig = Rig::new();
     let first = [row(1, BTC, "10")];
     let second = [row(1, BTC, "-3"), row(2, BTC, "1")];
@@ -88,6 +88,15 @@ fn rollovers_in_a_bucket_add_and_a_catch_up_lands_each_at_its_own_time() {
     assert_eq!(hourly.len(), 2);
     assert_eq!((hourly[0].1.as_str(), hourly[1].1.as_str()), ("10", "-2"));
     assert_eq!(hourly[1].0 - hourly[0].0, DAY);
+
+    // Two rollovers within one hour, as a later command's, are one bucket's sum.
+    let (third, fourth) = ([row(1, BTC, "1.5")], [row(2, BTC, "0.25")]);
+    let events = [aggregate(T0 + 3 * DAY, &third), aggregate(T0 + 3 * DAY + 60_000, &fourth)];
+    let derived = Derived::of(2, &events, [third.to_vec(), fourth.to_vec()].concat()).unwrap().expect("rows");
+    rig.stats.observe_derived(&rig.engine, T0 + 3 * DAY + 60_000, &events, Some(&derived));
+    let hourly = values(&page(&rig, Some(BTC), "1h").unwrap());
+    assert_eq!(hourly.len(), 3);
+    assert_eq!(hourly[2].1, "1.75");
 }
 
 /// A rollover before `V80` logs a `Financing` event per position, which the series sums as the rows do.
