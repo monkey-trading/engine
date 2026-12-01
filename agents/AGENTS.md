@@ -344,7 +344,7 @@ an index: load only the rule whose hint matches the current action.
   the bounded MONKEY feed, `view.rs` the answers) served signed from `api/stats.rs` and `/v1/house`:
   `/v1/house/positions`, `/v1/monkey`, `/v1/monkey/activity`, `/v1/monkey/distributions` (`distributions.rs`: the
   closed epochs, their operator-share recipients and skipped ranges, in a ring of `[stats] distribution_limit`) and
-  `/v1/stats/series`, each stating where its data begins (`stats::bench` measures the scan at 100k accounts),
+  `/v1/stats/series` (with, from the rollover's derived rows, each market's net `financing` by bucket, `stats/record.rs`), each stating where its data begins (`stats::bench` measures the scan at 100k accounts),
   dated benchmark ingestion (`benchmarks/` and the separate `admin/benchmark_feed.rs` signing worker
   with bounded durable schedule watches in `admin/benchmark_watch.rs` and `api/benchmark_schedule.rs`),
   optional checkpoint snapshots authenticated by pinned attested signers for suffix recovery, one due

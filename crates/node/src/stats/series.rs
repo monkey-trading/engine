@@ -40,6 +40,9 @@ pub(crate) enum Metric {
     Volume,
     MonkeyPerLoss,
     DistributedPerEpoch,
+    /// What the clients of a market net-paid the house at each rollover: positive when they paid, negative when
+    /// they received.
+    Financing,
 }
 
 /// How a metric's buckets combine the values recorded into them.
@@ -79,7 +82,7 @@ pub(crate) enum Scope {
 }
 
 impl Metric {
-    const ALL: [Metric; 11] = [
+    const ALL: [Metric; 12] = [
         Metric::Nav,
         Metric::Cash,
         Metric::WithdrawalQueue,
@@ -91,6 +94,7 @@ impl Metric {
         Metric::Volume,
         Metric::MonkeyPerLoss,
         Metric::DistributedPerEpoch,
+        Metric::Financing,
     ];
 
     /// The wire name.
@@ -107,6 +111,7 @@ impl Metric {
             Metric::Volume => "volume",
             Metric::MonkeyPerLoss => "monkey_per_loss",
             Metric::DistributedPerEpoch => "distributed_per_epoch",
+            Metric::Financing => "financing",
         }
     }
 
@@ -122,7 +127,7 @@ impl Metric {
 
     pub(crate) const fn kind(self) -> Kind {
         match self {
-            Metric::Volume | Metric::DistributedPerEpoch => Kind::Flow,
+            Metric::Volume | Metric::DistributedPerEpoch | Metric::Financing => Kind::Flow,
             Metric::MonkeyPerLoss => Kind::Ratio,
             _ => Kind::Level,
         }
@@ -139,7 +144,7 @@ impl Metric {
 
     pub(crate) const fn scope(self) -> Scope {
         match self {
-            Metric::Long | Metric::Short => Scope::Market,
+            Metric::Long | Metric::Short | Metric::Financing => Scope::Market,
             Metric::Volume => Scope::Either,
             _ => Scope::Global,
         }

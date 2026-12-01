@@ -34,6 +34,9 @@ pub(crate) struct Record {
     distributions: Distributions,
     turns: TurnHistory,
     begin: Option<Begin>,
+    /// Absent from a snapshot an older build wrote, which holds no financing series.
+    #[serde(default)]
+    financing_begin: Option<Begin>,
     next_scan: Option<Millis>,
     next_light: Option<Millis>,
     queue_total: Fixed,
@@ -244,6 +247,7 @@ impl Inner {
             distributions: self.distributions.clone(),
             turns: self.turns.clone(),
             begin: self.begin,
+            financing_begin: self.financing_begin,
             next_scan: self.next_scan,
             next_light: self.next_light,
             queue_total: self.queue_total,
@@ -261,6 +265,7 @@ impl Inner {
             mut distributions,
             turns,
             begin,
+            financing_begin,
             next_scan,
             next_light,
             queue_total,
@@ -272,7 +277,8 @@ impl Inner {
         activity.keep(settings.activity_limit);
         distributions.keep(settings.distribution_limit);
         (self.series, self.activity, self.distributions, self.turns) = (series, activity, distributions, turns);
-        (self.begin, self.next_scan, self.next_light) = (begin, next_scan, next_light);
+        (self.begin, self.financing_begin) = (begin, financing_begin);
+        (self.next_scan, self.next_light) = (next_scan, next_light);
         (self.queue_total, self.staked, self.stakers, self.distribution) = (queue_total, staked, stakers, distribution);
     }
 

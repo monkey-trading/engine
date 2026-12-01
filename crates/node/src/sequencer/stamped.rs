@@ -11,7 +11,7 @@ use engine_core::eip712::B256;
 use engine_core::event::Event;
 use tokio::sync::watch;
 
-use crate::history::derived::DerivedRows;
+use crate::history::derived::{Derived, DerivedRows};
 use crate::log::{
     CheckpointDomain, CommandEntry, EncodedCommand, LogEntry, Offset, encode_events, extend_command_prefix,
 };
@@ -69,7 +69,12 @@ impl Sequencer {
     /// it and retains that, appends its line, and queues it for the stream, which takes the events.
     /// Error cases:
     /// - the command cannot be encoded, or the log cannot be written
-    pub(super) fn log_command(&mut self, sequenced: Sequenced, events: Vec<Event>) -> anyhow::Result<Stamped> {
+    pub(super) fn log_command(
+        &mut self,
+        sequenced: Sequenced,
+        events: Vec<Event>,
+        derived: Option<&Derived>,
+    ) -> anyhow::Result<Stamped> {
         let raw = encode_events(&events)?;
         let mut encoded = EncodedCommand { sequenced: &sequenced, events: &raw, seal: None };
         let link = encoded.link(self.command_link)?;
@@ -83,7 +88,7 @@ impl Sequencer {
         let message = Arc::new(StreamMsg::new(offset, LogEntry::Command(entry)).stamped_at(self.time.stamped_at()));
         self.outbox.push(message.clone());
         let stamped = Stamped(Some(message));
-        self.report_stats(&stamped);
+        self.report_stats(&stamped, derived);
         // Before the stats worker starts, no fold takes the command, so the one recovery folded no longer stands.
         if self.marks.stats().is_none()
             && self.captures.fold.is_some()
