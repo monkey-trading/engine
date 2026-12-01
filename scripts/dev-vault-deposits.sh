@@ -127,7 +127,12 @@ log_commands() {
   echo "$n"
 }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
-send() { cast send "$@" --rpc-url "$rpc" >/dev/null; }
+# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+send() {
+  local out
+  out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "cast send $1 $2 reverted in $(jq -r .transactionHash <<<"$out")"
+}
 
 # Starts the node on config `$1` (default the scenario's), logging to `$2` (default node.log).
 start_node() {

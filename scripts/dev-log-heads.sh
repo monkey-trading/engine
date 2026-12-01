@@ -392,6 +392,7 @@ done
 junk_link="0x$(printf '11%.0s' $(seq 1 32))"
 junk_seq=$((ours + 1000))
 sent=""
+send_out=""
 for attempt in 1 2 3 4 5; do
   parent_head="$(posted_head)"
   parent_seq="$(sed -n 1p <<<"$parent_head" | tr -d '[:space:]')"
@@ -400,14 +401,21 @@ for attempt in 1 2 3 4 5; do
   digest="$(cast keccak "$data")"
   signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$digest")"
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the overtaking head"
-  if send_out="$(cast send "$logheads" "post(uint64,bytes32,uint64,bytes32,bytes)" "$junk_seq" "$junk_link" "$parent_seq" "$parent_link" "$signature" \
-    --private-key "$junk_relayer_key" --rpc-url "$rpc" 2>&1)"; then
+  # cast sends its estimate as the gas limit with no margin, and post() writes a slot (postedAt) whose
+  # cost is higher when mined in a later second than when estimated, so an estimated limit can run out
+  # of gas; a fixed limit well above what post() uses needs no estimate. cast also exits 0 on a mined
+  # receipt that reverted, so the receipt's status and the posted head decide whether the post landed.
+  send_out="$(cast send "$logheads" "post(uint64,bytes32,uint64,bytes32,bytes)" "$junk_seq" "$junk_link" "$parent_seq" "$parent_link" "$signature" \
+    --gas-limit 1000000 --private-key "$junk_relayer_key" --rpc-url "$rpc" --json 2>&1)" ||
+    fail "the overtaking post failed: $send_out"
+  if [[ "$(jq -r .status <<<"$send_out")" == 0x1 ]]; then
+    [[ "$(posted_seq)" == "$junk_seq" ]] || fail "the overtaking post succeeded but the posted head is not seq $junk_seq"
     sent=yes
     break
   fi
-  # Only the poster's own post landing between the read and the send is retried.
-  grep -q "e20becd3" <<<"$send_out" || fail "the overtaking post failed: $send_out"
-  echo "leg 4: the node's poster released a newer head than parent seq $parent_seq (attempt $attempt); reading the parent again"
+  # A reverted post is most likely the poster's own landing between the read and the send (NotParent,
+  # selector 0xe20becd3); read the parent again, within the bounded attempts.
+  echo "leg 4: the overtaking post reverted in $(jq -r .transactionHash <<<"$send_out") (attempt $attempt); reading the parent again"
 done
 [[ -n "$sent" ]] || fail "the overtaking head did not land in 5 attempts: $send_out"
 posted_ms="$(now_ms)"
