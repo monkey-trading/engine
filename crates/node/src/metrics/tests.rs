@@ -58,7 +58,8 @@ fn recorded_events_put_no_account_in_any_label_or_value() {
     });
     let text = metrics.encode();
     assert!(!text.contains(&ACCOUNT.to_string()), "{text}");
-    assert!(!text.contains("account"), "{text}");
+    // A label value may name a kind of account (`sub_account_rejected`), but no label is keyed by one.
+    assert!(!text.contains("account=\""), "{text}");
     assert!(!text.contains("0xdead"), "{text}");
 }
 
@@ -134,7 +135,8 @@ fn custody_receipt_identity_never_expands_rejection_label_cardinality() {
     }
     let text = metrics.encode();
     assert_eq!(labels(&text), initial);
-    assert!(!text.contains("account"), "{text}");
+    // A label value may name a kind of account (`sub_account_rejected`), but no label is keyed by one.
+    assert!(!text.contains("account=\""), "{text}");
     assert!(!text.contains("chain_ref"), "{text}");
     assert!(
         text.contains(
