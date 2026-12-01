@@ -143,10 +143,10 @@ jobs:
                   | crates/core/README.md | crates/node/README.md | crates/verify/README.md \
                   | crates/verify-wasm/README.md | crates/wire/README.md | scripts/seed-relay-fixtures.sh \
                   | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
-                # The contracts' tests read the engine's proof vectors and the withdrawal vector, which
-                # the node's tests also read.
+                # The contracts' tests read the engine's proof vectors, the sub-account derivation vectors and
+                # the withdrawal vector, which the engine's and the node's tests also read.
                 crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/exit.json \
-                  | contracts/test/fixtures/withdrawal.json)
+                  | crates/core/tests/fixtures/sub_accounts.json | contracts/test/fixtures/withdrawal.json)
                   areas+=" rust contracts" ;;
                 # Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`)
                 # compile under `cfg(test)` alone, into no binary a scenario or the image runs. A scenario
