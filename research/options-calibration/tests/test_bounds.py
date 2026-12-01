@@ -23,7 +23,7 @@ def test_step_table_and_exceed():
     t = B.step_table(v, 1, (1, 2))
     assert t[1]["q100"] == 4 and t[1]["n"] == 5
     assert t[2]["q100"] == 4 and t[2]["n"] == 4
-    assert B.exceed(v, 1, 1, 2.5) == (2, pytest.approx(0.4))
+    assert (B.changes(v, 1) > 2.5).sum() == 2
     assert B.step_table(v, 1, (10,)) == {}
 
 
@@ -43,3 +43,11 @@ def test_same_expiry_changes_pairs_consecutive_days_only():
     rows = [{"cls": "weekly", "expiry_ms": 1, "date": d, "atm": a} for d, a in
             [("2025-01-01", 50.0), ("2025-01-02", 52.0), ("2025-01-04", 60.0)]]
     assert B.same_expiry_changes(rows, "weekly", "atm") == [("2025-01-02", 2.0)]
+
+
+def test_changes_skip_windows_with_a_missing_bucket():
+    v = np.array([0.0, 1, 2, 10, 11, 12])
+    ts = np.array([0, 60, 120, 240, 300, 360])  # the bucket at 180 is missing
+    assert B.changes(v, 1, ts, 60).tolist() == [1, 1, 1, 1]  # the jump over the gap is not a one-minute change
+    assert B.changes(v, 2, ts, 60).tolist() == [2, 2]
+    assert B.step_table(v, 1, (1,), ts=ts, ts_step=60)[1]["n"] == 4

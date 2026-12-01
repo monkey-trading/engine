@@ -61,7 +61,7 @@ def run(derived):
         out[cur] = {"fits_dropped_for_rmse": len(daily) - len(good), "daily_fits": len(good)}
 
         # one index point a minute for months, one an hour for five years
-        for w, d in B.step_table(close_m, 1, MINUTE_WINDOWS).items():
+        for w, d in B.step_table(close_m, 1, MINUTE_WINDOWS, ts=ts_m, ts_step=60_000).items():
             steps.append({"currency": cur, "series": "dvol", "window_min": w, "source": "minute"} | d)
         for w, d in B.step_table(open_h, 1, HOUR_WINDOWS).items():
             steps.append({"currency": cur, "series": "dvol", "window_min": w * 60, "source": "hourly"} | d)
@@ -90,10 +90,10 @@ def run(derived):
             stale.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps)})
         gq = B.quantiles(gaps, (0.5, 0.9, 0.99, 0.999, 1.0))
         out[cur]["near_atm_gap_s"] = gq
-        for w, d in B.step_table(close_m, 1, (1, 2, 5, 10, 15, 30, 60)).items():
+        for w, d in B.step_table(close_m, 1, (1, 2, 5, 10, 15, 30, 60), ts=ts_m, ts_step=60_000).items():
             drift.append({"currency": cur, "age_min": w, "dvol_q99": d["q99"], "dvol_q99.9": d["q99.9"], "dvol_q99.99": d["q99.99"],
                           "weekly_q99": d["q99"] * ratio, "weekly_q99.9": d["q99.9"] * ratio, "weekly_q99.99": d["q99.99"] * ratio})
-        mn = {w: d for w, d in B.step_table(close_m, 1, MINUTE_WINDOWS).items()}
+        mn = B.step_table(close_m, 1, MINUTE_WINDOWS, ts=ts_m, ts_step=60_000)
         out[cur]["step_per_minute_weekly_q99.99"] = mn[1]["q99.99"] * ratio
         out[cur]["step_per_hour_weekly_q99.9"] = float(np.quantile(wk, 0.999))
         out[cur]["level"] = {r["series"]: {k: r[k] for k in r if k.startswith("q")} for r in level_q if r["currency"] == cur}
@@ -116,8 +116,8 @@ def proposal_hits(derived, vals, bounds):
         rows.append({"currency": cur, "bound": "level ceiling", "value": v["level_ceiling_pts"], "observations": len(levels),
                      "hits": int((levels > v["level_ceiling_pts"]).sum())})
         ratio = bounds[cur]["weekly_over_dvol_step_ratio_q99"]
-        _, _, close_m = io.dvol(cur, 60)
-        d = np.abs(np.diff(close_m)) * ratio
+        ts_m, _, close_m = io.dvol(cur, 60)
+        d = B.changes(close_m, 1, ts_m, 60_000) * ratio
         rows.append({"currency": cur, "bound": "step per minute (index change times the weekly ratio)", "value": v["step_minute_pts"],
                      "observations": len(d), "hits": int((d > v["step_minute_pts"]).sum())})
         look = {}

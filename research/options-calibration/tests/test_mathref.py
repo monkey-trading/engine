@@ -40,22 +40,24 @@ def test_black_scholes_parity_bounds_and_limits():
     assert ref.call(1.0, 0.5, 1e-12) < 1e-6
 
 
-def test_rounding_is_half_even_in_nine_places():
-    assert ref.raw9(mp.mpf("0.0000000005")) == 0
-    assert ref.raw9(mp.mpf("0.0000000015")) == 2
-    assert ref.raw9(mp.mpf("-0.0000000015")) == -2
+def test_raw_value_rounds_the_value_itself_to_nine_places():
+    assert ref.raw9(mp.mpf("0.00000000049")) == 0 and ref.raw9(mp.mpf("0.00000000051")) == 1
+    assert ref.raw9(mp.mpf("-0.0000000015000001")) == -2 and ref.raw9(mp.mpf("0.0000000025000001")) == 3
+    # digits past the 18th decide a value that sits just under a tie at nine places
+    assert ref.raw9(mp.mpf("0.0000000014999999999999999999")) == 1
     assert ref.dec(mp.mpf(1) / 3) == "0.333333333333333333"
+    assert ref.dec(mp.mpf("0.0000000000000000005000000000001")) == "0.000000000000000001"
 
 
 def test_domain_follows_the_bounds():
-    dom = vectors.domain(0.2, 3.0, 45, 1.6)
+    dom = vectors.domain(0.2, 3.0, 45)
     assert dom["t_min_years"] == pytest.approx(1 / 525_600)
     assert dom["s_max"] == pytest.approx(3.0 * (45 / 365) ** 0.5)
 
 
 def test_built_vectors_cover_the_domain_and_agree_with_the_reference():
     getcontext().prec = 120
-    vec = vectors.build(vectors.domain(0.2, 3.0, 45, 1.6))
+    vec = vectors.build(vectors.domain(0.2, 3.0, 45))
     xs = [float(e["x"]) for e in vec["ncdf"]]
     assert min(xs) <= -40 and max(xs) >= 40 and len(vec["call"]) == len(vec["put"]) > 500
     for e in vec["exp"][::40] + vec["ln"][::30] + vec["ncdf"][::50]:
@@ -80,7 +82,7 @@ def test_committed_vectors_reproduce():
 def test_score_finds_a_float_implementation_exact_and_a_coarse_cdf_wanting():
     import math
 
-    vec = vectors.build(vectors.domain(0.2, 3.0, 45, 1.6))
+    vec = vectors.build(vectors.domain(0.2, 3.0, 45))
 
     def cdf(d):
         return 0.5 * math.erfc(-d / math.sqrt(2))
@@ -95,3 +97,9 @@ def test_score_finds_a_float_implementation_exact_and_a_coarse_cdf_wanting():
     assert good["call"][0] < 1e-9
     coarse = vectors.score(vec, {"ncdf": lambda d: 0.5 * (1 + math.tanh(0.7978845608 * d * (1 + 0.044715 * d * d) / 1.41421356))})
     assert coarse["ncdf"][0] > vectors.TARGETS["ncdf"]
+
+
+def test_decimal_strings_carry_no_exponent():
+    for v in ("1e-9", "2.5e-12", "1e13", "-3.2e-7"):
+        text = ref.dec(mp.mpf(v))
+        assert "e" not in text.lower() and mp.mpf(text) == pytest.approx(mp.mpf(v), abs=1e-18)

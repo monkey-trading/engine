@@ -44,15 +44,15 @@ def put(strike, sigma, t_years):
 
 
 def dec(x, places=18) -> str:
-    """The value as a decimal string rounded half-even to `places`."""
+    """The value as a plain decimal string (no exponent) rounded half-even to `places`."""
     q = Decimal(1).scaleb(-places)
     with localcontext() as ctx:
         ctx.prec = 120
-        return str(Decimal(mp.nstr(x, 80, min_fixed=-100, max_fixed=100)).quantize(q, rounding=ROUND_HALF_EVEN))
+        return format(Decimal(mp.nstr(x, 80, min_fixed=-100, max_fixed=100)).quantize(q, rounding=ROUND_HALF_EVEN), "f")
 
 
 def raw9(x) -> int:
     """The value in the engine's units, round half even to 9 decimals."""
     with localcontext() as ctx:
         ctx.prec = 120
-        return int(Decimal(dec(x, 18)).scaleb(9).to_integral_value(rounding=ROUND_HALF_EVEN))
+        return int(Decimal(mp.nstr(x, 80, min_fixed=-100, max_fixed=100)).scaleb(9).to_integral_value(rounding=ROUND_HALF_EVEN))

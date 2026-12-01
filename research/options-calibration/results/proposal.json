@@ -4,11 +4,11 @@
   "level_ceiling_pts": 200.0,
   "step_minute_pts": 1.75,
   "step_hour_pts": 20.0,
-  "staleness_ms": 300000,
-  "spread_pts": 4.0,
-  "delta_tenth_bps": 27434,
-  "gamma_tenth_bps": 3626,
-  "vega_tenth_bps": 85
+  "staleness_ms": 600000,
+  "spread_pts": 5.0,
+  "delta_tenth_bps": 23360,
+  "gamma_tenth_bps": 3087,
+  "vega_tenth_bps": 73
  },
  "ETH": {
   "level_floor_pts": 20.0,
@@ -16,9 +16,9 @@
   "step_minute_pts": 1.75,
   "step_hour_pts": 22.5,
   "staleness_ms": 900000,
-  "spread_pts": 5.5,
-  "delta_tenth_bps": 19020,
-  "gamma_tenth_bps": 1712,
-  "vega_tenth_bps": 72
+  "spread_pts": 6.5,
+  "delta_tenth_bps": 18306,
+  "gamma_tenth_bps": 1647,
+  "vega_tenth_bps": 69
  }
 }

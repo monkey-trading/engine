@@ -28,7 +28,7 @@ def pick(bounds: dict, house: dict) -> dict:
         lv = b["level"]
         lo = min(lv["weekly"]["q0"], lv["monthly"]["q0"], lv["dvol_hourly"]["q0"])
         hi = max(lv["weekly"]["q100"], lv["monthly"]["q100"], lv["dvol_hourly"]["q100"])
-        half = h["spread_by_horizon_h"][str(SPREAD_HORIZON_H)]["q99"]
+        half = round_up(h["spread_by_horizon_h"][str(SPREAD_HORIZON_H)]["q99"], 0.5)
         drift = {m: d for m, d in b["staleness_drift"].items()}
         ok = [m for m in STALENESS_CANDIDATES_MIN if drift[str(m)] <= half]
         out[cur] = {
@@ -36,7 +36,7 @@ def pick(bounds: dict, house: dict) -> dict:
             "step_minute_pts": round_up(b["step_per_minute_weekly_q99.99"], 0.25),
             "step_hour_pts": round_up(b["step_per_hour_weekly_q99.9"], 0.5),
             "staleness_ms": (max(ok) if ok else 1) * 60_000,
-            "spread_pts": round_up(half, 0.5),
+            "spread_pts": half,
             "delta_tenth_bps": tenth_bps(h["delta_share"]), "gamma_tenth_bps": tenth_bps(h["gamma_share"]),
             "vega_tenth_bps": tenth_bps(h["vega_share"]),
         }

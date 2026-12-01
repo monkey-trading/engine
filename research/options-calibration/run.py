@@ -57,7 +57,7 @@ def stage_mathvec(args):
     prop = json.loads((RESULTS / "proposal.json").read_text())
     lo = min(v["level_floor_pts"] for v in prop.values()) / 100
     hi = max(v["level_ceiling_pts"] for v in prop.values()) / 100
-    dom = vectors.domain(lo, hi, tenor_max_days=45, listing_sd=1.6)
+    dom = vectors.domain(lo, hi, tenor_max_days=45)
     out = RESULTS.parent / "vectors"
     out.mkdir(exist_ok=True)
     vectors.write(out / "math_vectors.json", vectors.build(dom))

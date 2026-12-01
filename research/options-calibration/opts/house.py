@@ -79,10 +79,8 @@ def draw_book(rng, states, mix: Mix, paths: int) -> Book:
     t_w1 = rng.uniform(*mix.t_weekly_days, paths)
     t_days = np.stack([t_w1, t_w1 + 7.0, rng.uniform(*mix.t_monthly_days, paths)], axis=1)  # (P, 3)
     atm = np.stack([st[:, 0], st[:, 0], st[:, 3]], axis=1)
-    skew_c = np.stack([st[:, 1], st[:, 4]], axis=1)
     k = np.empty((paths, 3, 8))
     for e in range(3):
-        c = CLASS_OF[e]
         sd_list = atm[:, e] / 100.0 * math.sqrt(LIST_DAYS[e] / 365.0)
         drift = rng.standard_normal(paths) * (atm[:, e] / 100.0) * np.sqrt(np.maximum(LIST_DAYS[e] - t_days[:, e], 0.0) / 365.0)
         k[:, e, :] = np.exp(drift)[:, None] * np.exp(M_GRID[None, :] * sd_list[:, None])
@@ -93,7 +91,7 @@ def draw_book(rng, states, mix: Mix, paths: int) -> Book:
     w_call = rng.beta(*mix.call_tilt, paths)
     sw = np.where(is_call, w_call[:, None], 1 - w_call[:, None]) * np.tile(STRIKE_W, 3)[None, :] * np.repeat(EXPIRY_W, 8)[None, :]
     sw = sw / sw.sum(axis=1, keepdims=True)
-    n = rng.poisson(mix.trades, paths) + 1
+    n = rng.poisson(mix.trades - 1, paths) + 1
     qty = np.zeros((paths, 24))
     gross = np.zeros((paths, 24))
     for p in range(paths):
@@ -129,11 +127,10 @@ def greeks(book: Book):
 def gross_vega(book: Book):
     """Contracts traded times vega per vol point, summed: the vega clients traded with the house, unit scale."""
     s = book.state
-    one = np.ones(len(book.strike))
     ex = lambda a: np.repeat(a, 8, axis=1)  # noqa: E731
     base = price(1.0, ex(s["atm"]), ex(s["skew"]), ex(s["curv"]), book.t, book.strike, book.is_call)
     bump = price(1.0, ex(s["atm"] + 1.0), ex(s["skew"]), ex(s["curv"]), book.t, book.strike, book.is_call)
-    return (book.gross * (bump - base)).sum(axis=1) * one
+    return (book.gross * (bump - base)).sum(axis=1)
 
 
 def pnl(book: Book, spot_ret, d_atm, d_skew, d_curv, horizon_years):

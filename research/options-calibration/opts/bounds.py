@@ -24,23 +24,27 @@ def round_up(x, step):
     return float(np.ceil(x / step) * step)
 
 
-def step_table(values, spacing, windows, qs=(0.5, 0.9, 0.99, 0.999, 0.9999, 1.0)):
-    """Quantiles of |change| over each window (in samples), for a series sampled every `spacing`."""
+def changes(values, w, ts=None, spacing=None):
+    """|change| over w samples; with `ts` and `spacing` (same unit), only over windows with no missing bucket."""
+    v = np.asarray(values, float)
+    d = np.abs(v[w:] - v[:-w])
+    if ts is not None:
+        t = np.asarray(ts)
+        d = d[(t[w:] - t[:-w]) == w * spacing]
+    return d
+
+
+def step_table(values, spacing, windows, qs=(0.5, 0.9, 0.99, 0.999, 0.9999, 1.0), ts=None, ts_step=None):
+    """Quantiles of |change| over each window (in samples), for a series sampled every `spacing`; `ts` and
+    `ts_step` (the bucket length in the units of `ts`) drop windows that span a missing bucket."""
     v = np.asarray(values, float)
     out = {}
     for w in windows:
         if len(v) <= w:
             continue
-        d = np.abs(v[w:] - v[:-w])
+        d = changes(v, w, ts, ts_step)
         out[w * spacing] = {f"q{q * 100:g}": float(np.quantile(d, q)) for q in qs} | {"n": int(len(d))}
     return out
-
-
-def exceed(values, spacing, window, limit):
-    """Count and share of window-changes whose size is above a limit."""
-    v = np.asarray(values, float)
-    d = np.abs(v[window:] - v[:-window])
-    return int((d > limit).sum()), float((d > limit).mean())
 
 
 def regress_beta(y, x):

@@ -58,7 +58,8 @@ def fit(strike, fwd, iv, t_years, weight=None, iterations=3):
 
     Returns (atm, skew, curv, rmse, n_used) or None when the trades cannot pin the smile down: too few,
     too few strikes, or fewer than MIN_NEAR within half a standard deviation of the forward.
-    The moneyness scale uses the fitted ATM level, iterated from the median IV of the nearest trades.
+    The moneyness scale uses the fitted ATM level, iterated from the median IV of the nearest trades; the
+    skew and curvature returned are those of the last pass, fitted at the scale of the pass before it.
     """
     strike, fwd, iv, t_years = (np.asarray(a, float) for a in (strike, fwd, iv, t_years))
     w = np.ones_like(iv) if weight is None else np.asarray(weight, float)

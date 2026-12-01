@@ -55,3 +55,23 @@ def test_vector_domain_follows_the_proposal():
     dom = json.loads((HERE / "vectors" / "math_vectors.json").read_text())["domain"]
     assert dom["sigma_lo"] == min(v["level_floor_pts"] for v in prop.values()) / 100
     assert dom["sigma_hi"] == max(v["level_ceiling_pts"] for v in prop.values()) / 100
+
+
+@needs
+def test_proposal_is_what_the_committed_figures_give():
+    from opts import proposal
+    from opts.stage_bounds import read_csv
+
+    bounds = json.loads((RES / "bounds.json").read_text())
+    house = json.loads((RES / "house.json").read_text())
+    drift = read_csv(RES / "staleness_drift.csv")
+    for cur in bounds:
+        bounds[cur]["staleness_drift"] = {str(int(r["age_min"])): r["weekly_q99.9"] for r in drift if r["currency"] == cur}
+    assert proposal.pick(bounds, house) == json.loads((RES / "proposal.json").read_text())
+    assert proposal.toml(proposal.pick(bounds, house)).rstrip("\n") == (RES / "proposal.toml").read_text().rstrip("\n")
+
+
+@needs
+def test_readme_quotes_the_proposal_verbatim():
+    body = (RES / "proposal.toml").read_text().split("[genesis.params.options]", 1)[1]
+    assert body.strip() in (HERE / "README.md").read_text()

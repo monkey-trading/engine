@@ -37,7 +37,7 @@ def residuals(daily, cur):
     look = dict(zip(ts.tolist(), op.tolist()))
     res, beta = {}, {}
     good = [r for r in daily if r["rmse"] <= MAX_FIT_RMSE]
-    for ci, cls in enumerate(("weekly", "monthly")):
+    for cls in ("weekly", "monthly"):
         by = {}
         for r in good:
             if r["cls"] == cls:
@@ -65,7 +65,7 @@ def _ms(date):
     return int(datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
-def simulate(cur, daily, rng, mix, paths=PATHS, horizon_h=HORIZON_H, only_cap_hours=False):
+def simulate(cur, daily, rng, mix, paths=PATHS, horizon_h=HORIZON_H, only_cap_hours=False, stress_q=STRESS_Q):
     """Unit-scale outputs per path: Greeks, gross vega traded, and P&L over the horizon."""
     states = states_of(daily)
     beta, res = residuals(daily, cur)
@@ -75,25 +75,29 @@ def simulate(cur, daily, rng, mix, paths=PATHS, horizon_h=HORIZON_H, only_cap_ho
     pick = rng.integers(0, len(r_w), paths)
     scale = np.sqrt(horizon_h / 24.0)
     d_atm, d_skew, d_curv = (np.zeros((paths, 3)) for _ in range(3))
+    drawn = {c: res[c][rng.integers(0, len(res[c]), paths)] * scale for c in ("weekly", "monthly")}  # one triple a class
     for e, c in enumerate(("weekly", "weekly", "monthly")):
-        rr = res[c][rng.integers(0, len(res[c]), paths)] * scale
-        d_atm[:, e] = beta[c] * d_w[pick] + rr[:, 0]
-        d_skew[:, e], d_curv[:, e] = rr[:, 1], rr[:, 2]
+        d_atm[:, e] = beta[c] * d_w[pick] + drawn[c][:, 0]
+        d_skew[:, e], d_curv[:, e] = drawn[c][:, 1], drawn[c][:, 2]
     delta, gamma, vega = H.greeks(book)
     pl = H.pnl(book, r_w[pick], d_atm, d_skew, d_curv, horizon_h / 8760.0)
     return {"delta": delta, "gamma": gamma, "vega": vega, "gross_vega": H.gross_vega(book), "pnl": pl,
-            "z_spot": float(np.quantile(np.abs(r_w), STRESS_Q)),
-            "z_vol": float(np.quantile(np.abs(beta["weekly"] * d_w), STRESS_Q)), "beta": beta,
+            "z_spot": float(np.quantile(np.abs(r_w), stress_q)),
+            "z_vol": float(np.quantile(np.abs(beta["weekly"] * d_w), stress_q)), "beta": beta,
             "windows": len(r_w)}
 
 
-def caps_from(sim, budget=LOSS_BUDGET, quantile=QUANTILE):
-    """Scale the equal-loss caps until the loss quantile at the caps meets the budget."""
-    d0, g0, v0 = H.size_caps(sim["z_spot"], sim["z_vol"])
+def caps_from(sim, budget=LOSS_BUDGET, quantile=QUANTILE, sizing=None, lam=None):
+    """Scale the equal-loss caps until the loss quantile at the caps meets the budget.
+
+    `sizing` is (z_spot, z_vol) of the window the caps are sized on, by default the simulation's own; `lam`
+    fixes the scale of the caps, to read the loss and spread of another window at caps already chosen.
+    """
+    d0, g0, v0 = H.size_caps(*(sizing or (sim["z_spot"], sim["z_vol"])))
     s = np.minimum.reduce([d0 / np.maximum(np.abs(sim["delta"]), 1e-12), g0 / np.maximum(np.abs(sim["gamma"]), 1e-12),
                            v0 / np.maximum(np.abs(sim["vega"]), 1e-12)])
     loss = -s * sim["pnl"]
-    lam = budget / float(np.quantile(loss, quantile))
+    lam = budget / float(np.quantile(loss, quantile)) if lam is None else lam
     which = np.argmin(np.stack([d0 / np.maximum(np.abs(sim["delta"]), 1e-12), g0 / np.maximum(np.abs(sim["gamma"]), 1e-12),
                                 v0 / np.maximum(np.abs(sim["vega"]), 1e-12)]), axis=0)
     gv = float(np.mean(s * sim["gross_vega"]))  # vega clients traded to build a book at the caps, per vol point of spread
@@ -106,37 +110,45 @@ def caps_from(sim, budget=LOSS_BUDGET, quantile=QUANTILE):
 
 def run(derived):
     from opts.house import Mix
+    from opts.stage_bounds import write_csv
 
-    out, rows, spreads = {}, [], {}
+    out, rows = {}, []
     for ci, cur in enumerate(CURRENCIES):
         daily = read_csv(derived / f"daily_{cur}.csv")
-        base = None
-        cases = [("base", Mix(), HORIZON_H, False, LOSS_BUDGET),
-                 ("horizon 1h", Mix(), 1, False, LOSS_BUDGET), ("horizon 4h", Mix(), 4, False, LOSS_BUDGET),
-                 ("buyers 60%", Mix(buy_share=0.6), HORIZON_H, False, LOSS_BUDGET),
-                 ("buyers 95%", Mix(buy_share=0.95), HORIZON_H, False, LOSS_BUDGET),
-                 ("calls only", Mix(call_tilt=(30.0, 1.0)), HORIZON_H, False, LOSS_BUDGET),
-                 ("cap-study hours only", Mix(), HORIZON_H, True, LOSS_BUDGET),
-                 ("budget 2.5%", Mix(), HORIZON_H, False, 0.025), ("budget 10%", Mix(), HORIZON_H, False, 0.10)]
-        for name, mix, h, cap_only, budget in cases:
-            rng = np.random.default_rng(640 + ci)
-            sim = simulate(cur, daily, rng, mix, horizon_h=h, only_cap_hours=cap_only)
-            c = caps_from(sim, budget)
-            rows.append({"currency": cur, "case": name, "horizon_h": h, "budget": budget, "delta_share": c["delta_share"],
+
+        def sim_of(mix=Mix(), h=HORIZON_H, cap_only=False, stress_q=STRESS_Q):
+            return simulate(cur, daily, np.random.default_rng(640 + ci), mix, horizon_h=h, only_cap_hours=cap_only, stress_q=stress_q)
+
+        base_sim = sim_of()
+        base = caps_from(base_sim)
+        sizing = (base_sim["z_spot"], base_sim["z_vol"])
+        out[cur] = base | {"z_spot": sizing[0], "z_vol": sizing[1], "beta": base_sim["beta"], "windows": base_sim["windows"],
+                           "paths": PATHS, "budget": LOSS_BUDGET, "quantile": QUANTILE, "spread_by_horizon_h": {}}
+        cases = [("base", None, base_sim, LOSS_BUDGET)]
+        # the proposed caps over shorter windows: same books, same caps, the window's own shocks
+        for h in (1, 4):
+            cases.append((f"proposed caps over {h}h", h, sim_of(h=h), None))
+        for name, mix, cap_only, budget, sq in (
+                ("buyers 60%", Mix(buy_share=0.6), False, LOSS_BUDGET, STRESS_Q), ("buyers 95%", Mix(buy_share=0.95), False, LOSS_BUDGET, STRESS_Q),
+                ("calls only", Mix(call_tilt=(30.0, 1.0)), False, LOSS_BUDGET, STRESS_Q),
+                ("cap-study hours only", Mix(), True, LOSS_BUDGET, STRESS_Q), ("budget 2.5%", Mix(), False, 0.025, STRESS_Q),
+                ("budget 10%", Mix(), False, 0.10, STRESS_Q), ("stress move at 99.5%", Mix(), False, LOSS_BUDGET, 0.995)):
+            cases.append((name, HORIZON_H, sim_of(mix, cap_only=cap_only, stress_q=sq), budget))
+        for name, h, sim, budget in cases:
+            if name == "base":
+                c, h = base, HORIZON_H
+            elif budget is None:
+                c = caps_from(sim, sizing=sizing, lam=base["lambda"])
+                out[cur]["spread_by_horizon_h"][str(h)] = c["spread_pts"]
+            else:
+                c = caps_from(sim, budget)
+            rows.append({"currency": cur, "case": name, "horizon_h": h, "delta_share": c["delta_share"],
                          "gamma_share": c["gamma_share"], "vega_share": c["vega_share"],
                          "loss_q99": c["loss_q"]["q99"], "loss_q99.9": c["loss_q"]["q99.9"],
                          "spread_q99_pts": c["spread_pts"]["q99"], "spread_q99.9_pts": c["spread_pts"]["q99.9"],
                          "binding_delta": c["binding"]["delta"], "binding_gamma": c["binding"]["gamma"],
                          "binding_vega": c["binding"]["vega"], "z_spot": sim["z_spot"], "z_vol": sim["z_vol"]})
-            if name in ("base", "horizon 1h", "horizon 4h"):
-                spreads.setdefault(cur, {})[str(h)] = c["spread_pts"]
-            if name == "base":
-                out[cur] = c | {"z_spot": sim["z_spot"], "z_vol": sim["z_vol"], "beta": sim["beta"], "windows": sim["windows"],
-                                "paths": PATHS, "budget": budget, "quantile": QUANTILE}
-    from opts.stage_bounds import write_csv
-
-    for cur in out:
-        out[cur]["spread_by_horizon_h"] = spreads[cur]
+        out[cur]["spread_by_horizon_h"][str(HORIZON_H)] = base["spread_pts"]
     write_csv(RESULTS / "house_cases.csv", rows)
     (RESULTS / "house.json").write_text(json.dumps(out, indent=1))
     return out

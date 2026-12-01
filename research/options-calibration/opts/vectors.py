@@ -7,17 +7,17 @@ import numpy as np
 from opts import mathref as ref
 
 
-def domain(sigma_lo: float, sigma_hi: float, tenor_max_days: float, listing_sd: float):
+def domain(sigma_lo: float, sigma_hi: float, tenor_max_days: float):
     """The ranges the maths is called over, from the surface bounds.
 
     sigma is a volatility as a fraction. A quote's standard deviation s = sigma sqrt(T) ranges from one
-    minute at the floor to the longest tenor at the ceiling. A listed strike lies within `listing_sd`
-    of its own forward when listed, and the spot can then move by anything the house keeps quoting
-    through, so the CDF's argument is taken to 40, far past where it is zero at nine decimals.
+    minute at the floor to the longest tenor at the ceiling. A strike listed within a few standard deviations
+    of its forward is left far from the spot by a move before expiry, so the CDF's argument is taken to 40,
+    far past where it is zero at nine decimals.
     """
     t_min, t_max = 1.0 / ref.YEAR_MIN, tenor_max_days / 365.0
     return {"sigma_lo": sigma_lo, "sigma_hi": sigma_hi, "t_min_years": t_min, "t_max_years": t_max,
-            "s_min": sigma_lo * t_min**0.5, "s_max": sigma_hi * t_max**0.5, "listing_sd": listing_sd,
+            "s_min": sigma_lo * t_min**0.5, "s_max": sigma_hi * t_max**0.5,
             "ncdf_arg": 40.0, "exp_arg": [-30.0, 30.0], "ln_arg": [1e-3, 1e3]}
 
 
@@ -46,7 +46,7 @@ def build(dom: dict) -> dict:
         v = ref.ncdf(repr(d))
         out["ncdf"].append({"x": repr(d), "y": ref.dec(v), "raw": ref.raw9(v)})
     sig = grid(dom["sigma_lo"], dom["sigma_hi"], 6)
-    tens = [dom["t_min_years"], 60 / ref.YEAR_MIN, 1 / 365 / 24, 1 / 365, 7 / 365, 30 / 365, dom["t_max_years"]]
+    tens = [dom["t_min_years"], 10 / ref.YEAR_MIN, 1 / 365 / 24, 1 / 365, 7 / 365, 30 / 365, dom["t_max_years"]]
     for s in sig:
         for t in tens:
             width = s * t**0.5

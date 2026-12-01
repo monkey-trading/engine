@@ -1,6 +1,6 @@
 # Options calibration
 
-This study sets the inputs that the options feature (#640) needs before any of it is built: where the house
+This study sets the inputs that the options feature needs before any of it is built: where the house
 gets its volatilities, what bounds its smile, how large a book of options clients may build against it, how
 the settlement average behaves, and how accurate the fixed-point maths must be. The options are on BTC and ETH
 with weekly and monthly expiries, 6 to 10 strikes an expiry, European and cash-settled at the underlying's
@@ -48,7 +48,7 @@ benchmark"; OKX's API Agreement (28 July 2026, 9.4) allows "personal, non-commer
 management purposes" and says public availability "does not grant any right to redistribute, resell, or
 commercially exploit that data". [results/vol_source.md](results/vol_source.md) has the endpoints, the limits,
 every quote and the venues whose terms could not be read. Whether the house may use a venue's feed is the
-owner's call; this study only pulled it for research and commits none of it. If the answer is no, the house
+owner's call; this study only pulled it for research and commits no raw data and no fits, only aggregate statistics (quantiles, step and gap tables) that the owner should read against the same clause. If the answer is no, the house
 quotes from its own surface, with the level taken from realised volatility, and the bounds below apply to it
 unchanged.
 
@@ -67,7 +67,7 @@ parameters range as follows (vol points; the median, with the first and 99th per
 | ETH weekly | 64.9 (28.1 to 130.0) | -2.4 (-16.1 to 3.5) | 3.6 (1.5 to 9.5) |
 | ETH monthly | 65.9 (29.4 to 126.8) | -2.3 (-16.5 to 3.1) | 3.6 (1.8 to 9.3) |
 
-The curvature is positive on 99% of days, so a quadratic smile is a fair shape; the skew is mildly negative
+The curvature is positive on more than 99% of days, so a quadratic smile is a fair shape; the skew is mildly negative
 on most days and falls to -25 or worse on a crash day. The full quantiles are in
 `results/level_quantiles.csv` and `results/shape_quantiles.csv`.
 
@@ -77,9 +77,9 @@ on most days and falls to -25 or worse on a crash day. The full quantiles are in
 |---|---|---|---|
 | ATM level floor | 20 points | 20 points | lowest ATM seen 22.1 (BTC weekly) and 23.2 (ETH weekly); no hits in 53,000 observations each |
 | ATM level ceiling | 200 points | 250 points | highest ATM seen 166.4 (BTC index) and 212.1 (ETH weekly); no hits |
-| Step per minute | 1.75 points | 1.75 points | 11 of 267,000 minutes (BTC) and 17 (ETH) |
+| Step per minute | 1.75 points | 1.75 points | 11 of 267,312 minutes (BTC) and 17 of 267,316 (ETH) |
 | Step per hour | 20 points | 22.5 points | 2 of 2,223 hours (BTC) and 1 of 1,575 (ETH) |
-| Staleness | 5 minutes | 15 minutes | the weekly ATM level moves at most 2.9 (BTC) and 4.2 (ETH) points in that time in 999 of 1,000 windows |
+| Staleness | 10 minutes | 15 minutes | the weekly ATM level moves at most 4.4 (BTC) and 4.2 (ETH) points in that time in 999 of 1,000 windows |
 
 The floor is the lowest multiple of 5 not above the lowest ATM seen, and the ceiling the next multiple of 25
 above 1.1 times the highest, so neither would ever have fired. `results/level_hits.csv` gives the share of
@@ -87,14 +87,14 @@ history under each tighter floor and over each ceiling: a 30-point floor would h
 a 125-point ceiling on 0.3%. The steps are the 99.99th percentile of a minute's change and the 99.9th of an
 hour's: 11 minutes in six months, and about one hour in 45 days, would have been clamped, so the house would
 have lagged a real spike by a few minutes and caught up. The per-minute step scales the volatility index's
-minute change by 2.2, the ratio of the weekly ATM level's hourly change to the index's at the 99th
-percentile; the weekly level is not observed per minute. The per-hour step is the weekly fits' own change
+minute change by 2.2 (BTC) and 2.1 (ETH), the ratio of the weekly ATM level's hourly change to the index's at
+the 99th percentile, a rough conversion because the fits' estimation noise sits in the numerator and the weekly level is not observed per minute. The per-hour step is the weekly fits' own change
 between consecutive hours.
 
 The staleness limit is the longest age whose 99.9th-percentile drift in the weekly ATM level stays under the
 proposed spread (below). It is a drift limit, not an outage limit: the history cannot show how often the
 house's own feed would have stopped. As a pointer to how thin a trade-built surface is, the gap between
-consecutive near-ATM weekly trades exceeded 5 minutes 12% of the time on BTC and 15 minutes 5% of the time on
+consecutive near-ATM weekly trades exceeded 10 minutes in 6% of gaps on BTC and 15 minutes in 5% of gaps on
 ETH (`results/staleness_gaps.csv`); the house reads quotes, which update far more often than trades do.
 
 ### The house's book and its caps
@@ -106,41 +106,48 @@ first of the three caps binds, and held for a window with no hedging, through a 
 the spot's move and the volatility index's, plus residual shocks to each smile parameter.
 
 The caps are shares of house NAV, sized so that the loss at the 99.9th percentile of a 24-hour window is 5%
-of NAV, with delta, gamma and vega each taking an equal third of the loss at the 99.9th-percentile move
-(15% in BTC, 22% in ETH, and a weekly ATM move of 48 and 58 points):
+of NAV. Delta, gamma and vega each take an equal third of the loss at the 99.9th-percentile move (15% in BTC,
+22% in ETH, and a weekly ATM move of 48 and 58 points); at those moves the three caps together would lose
+10.6% of NAV (BTC) and 12.2% (ETH), against the 5% the Monte Carlo finds, because the three moves seldom
+coincide and a book seldom sits at all three caps.
 
 | Cap, as a share of NAV | BTC | ETH |
 |---|---|---|
-| Net delta, in dollars of the underlying | 27.4% | 19.0% |
-| Net gamma, the change in delta for a 1% move | 3.62% | 1.71% |
-| Net vega, per vol point | 0.086% | 0.073% |
+| Net delta, in dollars of the underlying | 23.4% | 18.3% |
+| Net gamma, dollar gamma: the change in net delta for a 1% move, as gamma times spot squared over 100 | 3.09% | 1.65% |
+| Net vega, per vol point | 0.073% | 0.069% |
 | Binds first: delta, gamma, vega | 27%, 62%, 11% | 23%, 73%, 3% |
 
-The spread is the vol points a client pays per vega traded so that the spread on the vega that built the
-book covers the loss quantile over the window:
+The spread is the vol points a client pays per vega traded, such that the spread on the vega that built the
+book covers the loss quantile over the window. It is measured on the books at the proposed 24-hour caps, over
+each window's own shocks:
 
 | Unhedged window | BTC at 99% | BTC at 99.9% | ETH at 99% | ETH at 99.9% |
 |---|---|---|---|---|
-| 1 hour | 3.9 | 9.7 | 5.2 | 12.3 |
-| 4 hours | 9.5 | 23.0 | 13.0 | 30.8 |
-| 24 hours | 27.3 | 58.3 | 40.3 | 92.5 |
+| 1 hour | 4.9 | 13.7 | 6.1 | 17.7 |
+| 4 hours | 11.2 | 24.7 | 13.2 | 31.7 |
+| 24 hours | 32.8 | 68.8 | 41.3 | 93.4 |
 
-A spread is independent of the caps, because the loss and the vega traded scale together with the book, so
-cutting caps cannot buy cover. At a spread of 4 to 5 points the book is covered for an hour
-unhedged, not a day. That is the finding for the owner: either the house hedges its delta and gamma within the
-hour, or a day's unhedged risk needs a spread no one will pay. The proposal takes the one-hour window at 99%,
-4.0 points for BTC and 5.5 for ETH. `results/house_cases.csv` repeats the run for a 1 and 4-hour window,
-60% and 95% buyers, calls only, the cap study's 102 weeks of hours alone, and budgets of 2.5% and 10%; the
-caps move roughly in proportion to the budget, from 0.5 to 2 times the base. Gamma binds in 62% (BTC) and 73% (ETH) of paths, and gamma risk
-is not a vega risk, so a spread in vol points is a rough yardstick for it.
+Scaling the caps up or down does not change the spread, because the loss and the vega traded scale together
+with the book; only the mix of the flow and the window do. At a spread of 5 to 6.5 points the book is covered
+for an hour unhedged, not a day. That is the finding for the owner: either the house hedges its delta and gamma
+within the hour, or a day's unhedged risk needs a spread no one will pay. The proposal takes the one-hour
+window at 99%, rounded up to half a point: 5.0 points for BTC and 6.5 for ETH. At the proposed caps the loss over
+that hour at the 99.9th percentile is 1.0% of NAV in both currencies (`results/house_cases.csv`).
+
+`results/house_cases.csv` repeats the run for 60% and 95% buyers, calls only, the cap study's 102 weeks of
+hours alone, budgets of 2.5% and 10%, and a stress move at the 99.5th percentile instead of the 99.9th. The
+caps are proportional to the budget. A stress move at the 99.5th percentile lowers BTC's delta cap by 19% and
+raises its gamma cap by 8%, the size of the sampling error in a tail read off about 2,000 independent days. Gamma binds in 62% (BTC) and 73% (ETH) of paths, and gamma risk is not a vega risk, so a
+spread in vol points is a rough yardstick for it.
 
 ### The settlement average
 
 On 714 settlements at 08:00 UTC, Coinbase one-minute candles of BTC-USD and ETH-USD, a 30-minute average
 differs from the last print by 0.065% of spot at the median and 0.50% at the 99th percentile for BTC (0.077%
-and 0.63% for ETH); the largest gap is 0.79% (BTC) and 1.11% (ETH). An at-the-money option's payoff differs
-by 0.048% of spot on average, and its in-the-money status by which measure is used on 1.8% of settlements
-(BTC call). `results/settlement_payoffs.csv` has the strikes from -10% to +10%.
+and 0.63% for ETH); the largest gap is 0.79% (BTC) and 1.11% (ETH). A call struck at the spot a day before settlement
+differs in payoff by 0.048% of spot on average between the two measures, and is in the money on one and not the
+other on 1.8% of settlements (BTC). `results/settlement_payoffs.csv` has the strikes from -10% to +10%.
 
 One bad quote moves a single print by its size divided by the number of sources (two) and the average by that
 times its duration over 30 minutes: a 10% error on one of two sources held 60 seconds moves the print by 5%
@@ -160,9 +167,9 @@ and as the engine's nine-decimal raw value rounded half to even, over the domain
 | exp | 245 | -30 to 30 |
 | ln | 186 | 0.001 to 1,000 |
 | normal CDF | 463 | -40 to 40, dense from -10 to 10 |
-| call and put | 622 each | volatility 0.2 to 2.5, T from one minute to 45 days, strike -12 to 12 standard deviations from the forward |
+| call and put | 622 each | volatility 0.2 to 2.5, T from one minute to 45 days, strikes from 0.0013 to 778 of the forward, out to 12 standard deviations either side |
 
-The call and put grid runs six volatilities by seven expiries from one minute to 45 days. `vectors.score`
+The call and put grid runs six volatilities by seven expiries (one minute, ten minutes, one hour, one day, a week, 30 days and 45 days), all distinct. `vectors.score`
 returns the worst absolute error of a candidate against them, and the study's tests show the harness passes
 float64 and fails a coarse CDF. The targets are 1e-9 on a unit-spot call price and 1e-7 on the CDF; the engine's
 `Fixed` has nine decimals, so the price target is one unit in the last place, which a fixed-point
@@ -182,11 +189,11 @@ atm_vol_floor_bps = 2000
 atm_vol_ceiling_bps = 20000
 max_step_per_minute_bps = 175
 max_step_per_hour_bps = 2000
-staleness_ms = 300000
-vol_spread_bps = 400
-net_delta_cap_tenth_bps = 27434
-net_gamma_cap_tenth_bps = 3626
-net_vega_cap_tenth_bps = 85
+staleness_ms = 600000
+vol_spread_bps = 500
+net_delta_cap_tenth_bps = 23360
+net_gamma_cap_tenth_bps = 3087
+net_vega_cap_tenth_bps = 73
 
 [[genesis.params.options.underlyings]]
 symbol = "ETH-USD"
@@ -195,15 +202,15 @@ atm_vol_ceiling_bps = 25000
 max_step_per_minute_bps = 175
 max_step_per_hour_bps = 2250
 staleness_ms = 900000
-vol_spread_bps = 550
-net_delta_cap_tenth_bps = 19020
-net_gamma_cap_tenth_bps = 1712
-net_vega_cap_tenth_bps = 72
+vol_spread_bps = 650
+net_delta_cap_tenth_bps = 18306
+net_gamma_cap_tenth_bps = 1647
+net_vega_cap_tenth_bps = 69
 ```
 
 The caps are in tenths of a basis point of NAV, rounded down. The proposal fixes three owner choices that the
 data does not: the loss budget (5% of NAV at the 99.9th percentile over 24 hours), the window the spread
-covers (one hour at the 99th percentile) and the equal split of the budget among delta, gamma and vega.
+covers (one hour at the 99th percentile, which also sets the staleness limit) and the equal split of the budget among delta, gamma and vega.
 
 ## Method
 
@@ -211,7 +218,7 @@ covers (one hour at the 99th percentile) and the equal split of the budget among
 expiry are fitted by iteratively reweighted least squares (a Huber loss, weights the square root of size
 capped at 5 contracts), on trades within 2.5 standard deviations of the forward, with the moneyness scale
 iterated on the fitted ATM level. A fit needs 12 trades, 4 strikes and 3 within half a standard deviation of
-the forward; fits with a root-mean-square error over 10 points (20 of 7,200) are dropped as a market moving
+the forward; fits with a root-mean-square error over 10 points (20 of 7,186) are dropped as a market moving
 inside the window. Every seventh day is fetched whole, and on those days a fit an hour for the weekly class
 gives the hourly steps, and the gaps between near-ATM trades give the quote ages.
 
@@ -225,7 +232,7 @@ random historical window of the spot's log return and the index's change, from t
 (read in place) joined to Coinbase hourly candles back to April 2021, 48,240 windows; each class's ATM
 shock is its regression slope on the index (1.53 for BTC's weekly, 0.87 for the monthly; 1.59 and 0.87 for
 ETH) plus a residual, and skew and curvature shocks are resampled from same-expiry day-to-day changes, all
-scaled by the square root of the window over a day. The caps come from the equal-loss sizing in
+scaled by the square root of the window over a day, one triple a class so the two weeklies move together. The caps come from the equal-loss sizing in
 `house.size_caps`, scaled to meet the budget.
 
 **The settlement.** 08:00 UTC each day over the cap study's 102 weeks: the close of the minute before 08:00
@@ -260,6 +267,13 @@ against the mean of the 30 closes ending there.
   hedging.
 - Gamma binds the book in most paths. A listing rule that stops opening
   strikes in the last hours would change the caps; the study does not model one.
+- The smile is sticky-moneyness: a spot shock moves each strike's standardised moneyness and so its
+  volatility. The book's gamma and the loss depend on that convention.
+- The 99.9th-percentile moves behind the caps and steps rest on about 2,000 independent days (48,240
+  overlapping hourly windows), and the per-hour step on two exceedances in each currency. The 99.5% case in
+  `house_cases.csv` shows the sensitivity; the per-minute step rests on six months.
+- The minute index series has a few dozen missing minutes; windows that span one are skipped. About 40% of its
+  minute changes are exactly zero, so its low quantiles are quantised.
 - The settlement figures use Coinbase alone; the engine's index averages two venues.
 - The reference maths is verified against an independent integral and against put-call parity in the tests,
   not against a second library.
