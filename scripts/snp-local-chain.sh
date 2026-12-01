@@ -47,19 +47,25 @@ die() {
   exit 1
 }
 
+# Sends `$1` with the remaining arguments to the timelock as its proposer, and dies unless the receipt's status is 1:
+# a mined receipt exits 0 whether the call took effect or reverted.
+timelock_send() {
+  local out
+  out="$(cast send "$timelock" "$@" --private-key "$proposer_key" --rpc-url "$rpc" --json)" || die "cast send $1 failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || die "cast send $1 reverted in $(jq -r .transactionHash <<<"$out")"
+}
+
 # Schedules `$2` on target `$1` through the timelock in $timelock, waits out its delay and executes it.
 timelock_call() {
   local target="$1" data="$2" salt delay op
   salt="$(cast keccak "snp-local-chain $(date +%s) $RANDOM$RANDOM $data")"
   delay="$(cast call "$timelock" 'getMinDelay()(uint256)' --rpc-url "$rpc")"
-  cast send "$timelock" 'schedule(address,uint256,bytes,bytes32,bytes32,uint256)' "$target" 0 "$data" "$zero32" "$salt" "$delay" \
-    --private-key "$proposer_key" --rpc-url "$rpc" > /dev/null
+  timelock_send 'schedule(address,uint256,bytes,bytes32,bytes32,uint256)' "$target" 0 "$data" "$zero32" "$salt" "$delay"
   op="$(cast call "$timelock" 'hashOperation(address,uint256,bytes,bytes32,bytes32)(bytes32)' "$target" 0 "$data" "$zero32" "$salt" --rpc-url "$rpc")"
   cast rpc evm_increaseTime "$((delay + 1))" --rpc-url "$rpc" > /dev/null
   cast rpc anvil_mine 1 --rpc-url "$rpc" > /dev/null
   [[ "$(cast call "$timelock" 'isOperationReady(bytes32)(bool)' "$op" --rpc-url "$rpc")" == true ]] || die "timelock operation $op is not ready"
-  cast send "$timelock" 'execute(address,uint256,bytes,bytes32,bytes32)' "$target" 0 "$data" "$zero32" "$salt" \
-    --private-key "$proposer_key" --rpc-url "$rpc" > /dev/null
+  timelock_send 'execute(address,uint256,bytes,bytes32,bytes32)' "$target" 0 "$data" "$zero32" "$salt"
   # Three more blocks make the call's block finalized under --slots-in-an-epoch 1.
   cast rpc anvil_mine 3 --rpc-url "$rpc" > /dev/null
 }

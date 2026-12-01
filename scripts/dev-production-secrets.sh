@@ -85,7 +85,12 @@ pending_deposits() { curl -sf "http://127.0.0.1:$metrics_port/metrics" | awk '$1
 secret_missing_alerts() { grep -c 'ERROR.*alert="secret_missing"' "$work/node.log" || true; }
 health() { curl -sk -o /dev/null -w '%{http_code}' "$api/v1/health" || true; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
-send() { cast send "$@" --rpc-url "$rpc" >/dev/null; }
+# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+send() {
+  local out
+  out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "cast send $1 $2 reverted in $(jq -r .transactionHash <<<"$out")"
+}
 deposit() { send "$vault" "deposit(uint256)" $(($1 * usdc_units)) --private-key "$trader_key"; mine 3; }
 
 # The pages a path of the webhook stand-in received, as `<alert> <status>` lines.
