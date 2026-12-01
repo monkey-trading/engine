@@ -51,14 +51,14 @@ impl Stats {
     /// by market: none for a command that derived none.
     pub(crate) fn observe_derived(&self, engine: &Engine, ts: Millis, events: &[Event], derived: Option<&Derived>) {
         // The sums are a pass over every row of a rollover, so they are taken before the lock.
-        let rollovers = rollover_sums(events, derived);
+        let rollovers = rollover_sums(derived);
         self.lock().observe(&self.settings, engine, ts, events, &rollovers);
     }
 }
 
-/// What each market's clients net-paid at each rollover `events` log, by the event's index: the sum of the
+/// What each market's clients net-paid at each rollover a command logged, by the event's index: the sum of the
 /// rollover's derived rows, in raw `Fixed`. A rollover whose rows are not at hand sums to nothing.
-fn rollover_sums(events: &[Event], derived: Option<&Derived>) -> BTreeMap<usize, BTreeMap<MarketId, i128>> {
+fn rollover_sums(derived: Option<&Derived>) -> BTreeMap<usize, BTreeMap<MarketId, i128>> {
     let Some(derived) = derived else { return BTreeMap::new() };
     derived
         .aggregates
@@ -71,7 +71,6 @@ fn rollover_sums(events: &[Event], derived: Option<&Derived>) -> BTreeMap<usize,
             }
             (aggregate.index as usize, sums)
         })
-        .filter(|(index, _)| matches!(events.get(*index), Some(Event::FinancingApplied { .. })))
         .collect()
 }
 

@@ -69,9 +69,10 @@ engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Car
 step "start the access source, which clears every client"
 start_access_fixture
 
-step "write the node config: a one-second account scan, an access source, the dev mocks, a rollover in four minutes"
-# The rollover falls four minutes from now, to the minute, in UTC: after the four positions open.
-read -r rollover_hour rollover_minute < <(python3 -c 'import datetime; t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=4); print(t.hour, t.minute)')
+step "write the node config: a one-second account scan, an access source, the dev mocks, a rollover in six minutes"
+# The rollover falls at the whole minute five to six minutes from now, in UTC, after the four positions open and
+# before the MONKEY period closes about eleven minutes in.
+read -r rollover_hour rollover_minute rollover_epoch < <(python3 -c 'import datetime; t = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=6)).replace(second=0, microsecond=0); print(t.hour, t.minute, int(t.timestamp()))')
 sed -e "s|127.0.0.1:8080|127.0.0.1:$api_port|" \
   -e "s|127.0.0.1:9464|127.0.0.1:$metrics_port|" \
   -e "s|data/dev|$work|g" \
@@ -207,6 +208,7 @@ sleep 9
 trade 2 buy 1 1
 trade 2 sell 1 1
 
+(( $(date +%s) < rollover_epoch )) || fail "the positions opened after the rollover at $rollover_hour:$rollover_minute UTC, so it charged none"
 btc="$(mark 1)"; eth="$(mark 2)"
 house="$work/house.json"
 for _ in $(seq 1 60); do

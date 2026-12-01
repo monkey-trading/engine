@@ -1,6 +1,6 @@
 //! Dashboard statistics: the series, position maps and MONKEY activity the House and MONKEY pages
 //! read, derived from the log and held in memory. The sequencer feeds them every command it applies,
-//! and recovery feeds them every command its replay re-applies through the same `observe`, so a
+//! and recovery feeds them every command its replay re-applies through the same `observe_derived`, so a
 //! restarted node serves the buckets it served before. The record is written to disk only inside a
 //! daily snapshot, under its signature (`carried`), which a start from that snapshot restores before
 //! its replay of the log after it, so a host has no unsigned file to roll back; a recovery from a

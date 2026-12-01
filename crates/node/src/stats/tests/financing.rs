@@ -65,7 +65,7 @@ fn a_rollover_sums_each_markets_charges_at_its_time() {
     let rows = [row(1, BTC, "12.5"), row(2, BTC, "-4.25"), row(1, ETH, "3"), row(3, BTC, "0.000000001")];
     let events = [aggregate(at, &rows)];
     let derived = Derived::of(1, &events, rows.to_vec()).unwrap().expect("rows");
-    rig.stats.observe_derived(&rig.engine, T0 + DAY + 5, &events, Some(&derived));
+    rig.stats.observe_derived(&rig.engine, T0 + DAY + 3_600_000, &events, Some(&derived));
 
     let btc = page(&rig, Some(BTC), "1d").unwrap();
     assert_eq!(values(&btc), [(T0 - T0 % DAY + DAY, "8.250000001".to_owned())], "{btc}");

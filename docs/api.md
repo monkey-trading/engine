@@ -1461,7 +1461,8 @@ whole log or from a daily snapshot, which carries them as they stood at its chec
 enclave's signature, and the log after it; either way it answers as it did before the start. A
 server that starts from a recovery snapshot holds only what came after that snapshot. Each answer
 therefore states where its data begins: `begins_ms`, `begins_seq`, and `from_genesis`, which is true
-when the data covers the whole log.
+when the data covers the whole log. The `financing` series of `/v1/stats/series` can begin later than the rest, as
+that route says.
 
 ### The operator
 
