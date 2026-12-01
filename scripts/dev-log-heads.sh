@@ -406,8 +406,8 @@ for attempt in 1 2 3 4 5; do
   # of gas; a fixed limit well above what post() uses needs no estimate. cast also exits 0 on a mined
   # receipt that reverted, so the receipt's status and the posted head decide whether the post landed.
   send_out="$(cast send "$logheads" "post(uint64,bytes32,uint64,bytes32,bytes)" "$junk_seq" "$junk_link" "$parent_seq" "$parent_link" "$signature" \
-    --gas-limit 1000000 --private-key "$junk_relayer_key" --rpc-url "$rpc" --json 2>&1)" ||
-    fail "the overtaking post failed: $send_out"
+    --gas-limit 1000000 --private-key "$junk_relayer_key" --rpc-url "$rpc" --json)" ||
+    fail "the overtaking post failed (cast's error is above)"
   if [[ "$(jq -r .status <<<"$send_out")" == 0x1 ]]; then
     [[ "$(posted_seq)" == "$junk_seq" ]] || fail "the overtaking post succeeded but the posted head is not seq $junk_seq"
     sent=yes
