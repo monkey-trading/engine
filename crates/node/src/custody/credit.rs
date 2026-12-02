@@ -114,6 +114,18 @@ pub(super) async fn sync(tx: &mpsc::Sender<Request>) -> anyhow::Result<Option<u6
     rx.await.map_err(|_| anyhow!("sequencer stopped"))
 }
 
+/// The account whose screening stands for a deposit to `account`: from `V94` its owner if it is a sub-account
+/// (`Engine::standing_account`), and the house's deposit, with none, stays with none.
+/// Error cases:
+/// - the sequencer has stopped
+pub(super) async fn standing(
+    tx: &mpsc::Sender<Request>,
+    account: Option<engine_core::types::AccountId>,
+) -> anyhow::Result<Option<engine_core::types::AccountId>> {
+    let Some(account) = account else { return Ok(None) };
+    query(tx, move |engine| Some(engine.standing_account(account))).await
+}
+
 /// Reads the engine between sequencer batches.
 /// Error cases:
 /// - the sequencer has stopped

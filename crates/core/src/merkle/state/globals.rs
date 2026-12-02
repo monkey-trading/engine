@@ -24,6 +24,7 @@ use crate::operator_faults::OperatorFaults;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::staking::Staking;
+use crate::sub_accounts::SubAccountFactory;
 use crate::turns::DailyTurns;
 use crate::types::{MarketId, Millis, OrderId};
 
@@ -93,6 +94,9 @@ pub(super) struct Globals<'a> {
     carried_from: &'a Option<CarrySource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     carry: &'a Option<CarryProgress>,
+    /// From `V94`; omitted until a factory is recorded, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sub_account_factory: &'a Option<SubAccountFactory>,
 }
 
 impl Engine {
@@ -157,6 +161,9 @@ impl Engine {
             award_cap,
             carried_from,
             carry,
+            sub_account_factory,
+            // Each sub-account has a leaf of its own (`merkle::sub_account_key`).
+            sub_accounts: _,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -210,6 +217,7 @@ impl Engine {
             award_cap,
             carried_from,
             carry,
+            sub_account_factory,
         }
     }
 }

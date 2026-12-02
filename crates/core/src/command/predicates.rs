@@ -46,7 +46,8 @@ impl AdminCommand {
             | AdminCommand::ActivateProtocol { .. }
             | AdminCommand::ApproveAward(_)
             | AdminCommand::SetAwardCap(_)
-            | AdminCommand::CarryState(_) => false,
+            | AdminCommand::CarryState(_)
+            | AdminCommand::SetSubAccountFactory(_) => false,
         }
     }
 }

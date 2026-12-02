@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tracing::{Instrument, info, info_span};
 
 use crate::access::{ScreeningRequest, screen};
-use crate::custody::credit::{query, submit};
+use crate::custody::credit::{query, standing, submit};
 use crate::custody::evm::lifecycle::revision::{observed_revision, refusal_stall, refused, replacement_update};
 use crate::custody::evm::lifecycle::{Orphaned, sequence_update};
 use crate::custody::evm::{DepositWatcher, VaultReader};
@@ -35,7 +35,7 @@ impl<V: VaultReader> DepositWatcher<V> {
                 Orphaned::Replaced(replacement) if self.access_enforced => {
                     let update = replacement_update(tx, recorded, replacement.clone()).await?;
                     let (subject, observed) = (update.subject().clone(), observed_revision(&update));
-                    let (payer, evidence) = self.screen_replacement(&replacement).await;
+                    let (payer, evidence) = self.screen_replacement(tx, &replacement).await?;
                     let command = Command::AccessCustodyReplacement { update: Box::new(update), payer, evidence };
                     let events = submit(tx, command).await?;
                     match refused(&events) {
@@ -100,7 +100,7 @@ impl<V: VaultReader> DepositWatcher<V> {
                 unreachable!("a replacement update is a `Replace`");
             };
             let (payer, evidence) = if self.access_enforced {
-                let (payer, evidence) = self.screen_replacement(&replacement).await;
+                let (payer, evidence) = self.screen_replacement(tx, &replacement).await?;
                 (payer, Some(evidence))
             } else {
                 (None, None)
@@ -134,18 +134,25 @@ impl<V: VaultReader> DepositWatcher<V> {
         .await
     }
 
-    /// The vault caller the scan read for `replacement`, and its screening by the access source.
-    async fn screen_replacement(&self, replacement: &DepositReceipt) -> (Option<AccountId>, AccessEvidence) {
+    /// The vault caller the scan read for `replacement`, and its screening by the access source, a sub-account's
+    /// as its owner.
+    /// Error cases:
+    /// - the sequencer stops
+    async fn screen_replacement(
+        &self,
+        tx: &mpsc::Sender<Request>,
+        replacement: &DepositReceipt,
+    ) -> Result<(Option<AccountId>, AccessEvidence), PollError> {
         let scan = self.confirmed.scan.as_ref().expect("scan retained");
         let payer = scan.payers.get(&replacement.reference()).copied().flatten();
         let deposit = receipt_access_deposit(replacement, payer);
         let request = ScreeningRequest {
             request_hash: Some(deposit_screening_hash(&deposit)),
-            account: deposit.account,
+            account: standing(tx, deposit.account).await.map_err(PollError::Fatal)?,
             payer,
             peer: None,
         };
-        (payer, screen(self.access.as_deref(), &request).await)
+        Ok((payer, screen(self.access.as_deref(), &request).await))
     }
 }
 

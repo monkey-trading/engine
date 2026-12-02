@@ -27,6 +27,9 @@ use crate::access::{AccessDeposit, EligibilityClass, Screening};
 use crate::command::{AdminCommand, CloseAllRequest, CloseEntry, OrderKind, OrderRequest, PositionLevelsRequest};
 use crate::types::{AccountId, Millis, OrderId, Side};
 
+mod sub_accounts;
+pub use sub_accounts::{open_sub_account_hash, transfer_hash};
+
 /// The domain name every request is signed under.
 pub const DOMAIN_NAME: &str = "monkeytrading";
 /// The version of the request types below, which `V3` signs under. A protocol version that

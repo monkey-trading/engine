@@ -96,7 +96,8 @@ impl Ready {
     /// - with a staking contract configured, the replica's or the genesis's staking config cannot be
     ///   checked against it or differs (see `staking_preflight`)
     /// - with a vote or fault proof contract configured, the schedule's governance record cannot be read or
-    ///   names another (see `governance_preflight`)
+    ///   names another (see `governance_preflight`), and with a sub-account factory configured, the chain's
+    ///   differs or cannot be read (see `sub_account_preflight`)
     /// - the registry's rotation switch is off, or names another API hostname (see `check_rotation`)
     /// - the checkpoint setup fails, the replica does not retain the vault's finalized checkpoint, or
     ///   the vault does not authenticate it (see `Poster::startup`)
@@ -119,6 +120,7 @@ impl Ready {
             cfg.genesis.staking.as_ref(),
         )
         .await?;
+        crate::node::preflight::sub_account_preflight(cfg).await?;
         let governance_record = governance_preflight(RecordReader::connect(&cfg.custody)?.as_ref()).await?;
         crate::node::handover::check_rotation_for(cfg, &mut false, Some(turn.candidate)).await?;
         let setup = crate::checkpoints::setup::connect_successor(cfg, signer, metrics).await?;
@@ -180,6 +182,7 @@ impl Ready {
             cfg.genesis.staking.as_ref(),
         )
         .await?;
+        crate::node::preflight::sub_account_preflight(cfg).await?;
         let governance_record = governance_preflight(RecordReader::connect(&cfg.custody)?.as_ref()).await?;
         crate::node::handover::check_rotation_for(cfg, &mut false, Some(candidate)).await?;
         let mut setup = crate::checkpoints::setup::connect_promoted(cfg, signer, metrics).await?;

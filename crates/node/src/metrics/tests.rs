@@ -7,7 +7,7 @@ use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::deposits::DepositBeneficiary;
 use engine_core::eip712::B256;
-use engine_core::event::{CancelReason, Fill};
+use engine_core::event::{CancelReason, Fill, Reject};
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Millis, Side};
@@ -58,7 +58,8 @@ fn recorded_events_put_no_account_in_any_label_or_value() {
     });
     let text = metrics.encode();
     assert!(!text.contains(&ACCOUNT.to_string()), "{text}");
-    assert!(!text.contains("account"), "{text}");
+    // A label value may name a kind of account (`sub_account_rejected`), but no label is keyed by one.
+    assert!(!text.contains("account=\""), "{text}");
     assert!(!text.contains("0xdead"), "{text}");
 }
 
@@ -134,7 +135,8 @@ fn custody_receipt_identity_never_expands_rejection_label_cardinality() {
     }
     let text = metrics.encode();
     assert_eq!(labels(&text), initial);
-    assert!(!text.contains("account"), "{text}");
+    // A label value may name a kind of account (`sub_account_rejected`), but no label is keyed by one.
+    assert!(!text.contains("account=\""), "{text}");
     assert!(!text.contains("chain_ref"), "{text}");
     assert!(
         text.contains(
@@ -228,7 +230,7 @@ fn every_rejection_and_delivery_series_starts_at_zero() {
     }
     assert_eq!(
         text.matches("engine_rejections_total{").count(),
-        4 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
+        6 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
     );
     assert_eq!(text.matches("engine_alert_deliveries_total{").count(), 2 * 3);
     assert!(text.contains("engine_alert_attempts_failed_total{severity=\"warning\"} 0\n"), "{text}");

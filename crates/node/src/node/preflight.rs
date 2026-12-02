@@ -105,6 +105,37 @@ fn refuse(source: &str, refused: StakingTermsRefused) -> anyhow::Error {
     anyhow::anyhow!("{source}: {refused}")
 }
 
+/// Refuses to start when the configured sub-account factory, read through the custody quorum at a final block,
+/// is not the one the config names: the node would record it in the log, and the engine would derive every
+/// sub-account's address, which the exit pays, from it. With mock custody the config's values stand. Runs before
+/// anything is written.
+/// Error cases:
+/// - the factory cannot be read (alert `checkpoint_startup_failed`)
+/// - its implementation's clone init-code hash, or an address it derives, differs from the config's (alert
+///   `sub_account_factory_mismatch`)
+pub(crate) async fn sub_account_preflight(cfg: &NodeConfig) -> anyhow::Result<()> {
+    let Some(configured) = cfg.custody.sub_accounts.filter(|_| cfg.custody.evm.is_some()) else { return Ok(()) };
+    check_factory(&configured, crate::custody::sub_accounts::read(&cfg.custody, configured.factory).await)
+}
+
+/// Refuses the configured factory unless `read`, the chain's answers, is one and agrees with it.
+/// Error cases:
+/// - `read` failed (alert `checkpoint_startup_failed`)
+/// - it names another implementation's init-code hash or derivation (alert `sub_account_factory_mismatch`)
+pub(super) fn check_factory(
+    configured: &engine_core::sub_accounts::SubAccountFactory,
+    read: anyhow::Result<crate::custody::sub_accounts::FactoryReading>,
+) -> anyhow::Result<()> {
+    let reading = read.inspect_err(|e| {
+        error!(alert = "checkpoint_startup_failed", "refusing to serve: reading the sub-account factory: {e:#}");
+    })?;
+    if let Some(reason) = reading.refusal(configured) {
+        error!(alert = "sub_account_factory_mismatch", "refusing to serve: {reason}");
+        bail!(reason);
+    }
+    Ok(())
+}
+
 /// Refuses to start when the schedule's governance record, read through the custody quorum as the custody
 /// watcher reads it, names another vote or fault proof contract than the config: the sequencer would record
 /// the config's in the log, and every start on that log would refuse the recorded one. Nothing is read without
@@ -138,7 +169,7 @@ pub(crate) async fn governance_preflight(reader: Option<&RecordReader>) -> anyho
 /// Error cases:
 /// - the staking contract's or the record's reader cannot be built (see `StakingTerms::connect` and
 ///   `RecordReader::connect`)
-/// - see `emission_preflight`, `staking_preflight` and `governance_preflight`
+/// - see `emission_preflight`, `staking_preflight`, `sub_account_preflight` and `governance_preflight`
 pub(super) async fn chain_terms(
     cfg: &NodeConfig,
     ready: Option<&Ready>,
@@ -162,10 +193,14 @@ pub(super) async fn chain_terms(
         }
         None => {}
     }
-    // Nor may it record a vote or fault proof contract the schedule's governance record does not name.
+    // Nor may it record a vote or fault proof contract the schedule's governance record does not name, nor a
+    // sub-account factory the chain does not hold; a member's start read both before it connected.
     let record = match ready {
         Some(ready) => ready.governance_record,
-        None => governance_preflight(RecordReader::connect(&cfg.custody)?.as_ref()).await?,
+        None => {
+            sub_account_preflight(cfg).await?;
+            governance_preflight(RecordReader::connect(&cfg.custody)?.as_ref()).await?
+        }
     };
     Ok((emission_budget, staking_terms, record.map(|record| watch::channel(record).0)))
 }
@@ -228,6 +263,8 @@ mod emission_tests;
 mod governance_tests;
 #[cfg(test)]
 mod staking_tests;
+#[cfg(test)]
+mod sub_account_tests;
 #[cfg(test)]
 mod tests;
 

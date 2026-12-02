@@ -296,6 +296,27 @@ or more. No market carries one. A weekend margin can be added to a market only a
 public notice. A market given one would raise only its own margin over its closures, and each offset
 group would keep its credit.
 
+## Sub-accounts
+
+A wallet may open up to 10 sub-accounts. Each holds its own cash, positions and margin, so a
+close-out in one never touches your other accounts. Your wallet signs for every sub-account, and a
+session key you register for a sub-account trades for that sub-account only. A sub-account is
+screened and checked for its declaration as your wallet is.
+
+You move cash between your accounts with a transfer your wallet signs: at least 1 USDC and at most
+what the source account could withdraw, so a deposit the chain has not finalised, and the margin the
+source's positions need, stay where they are. A sub-account cannot withdraw: move its cash to your
+main account and withdraw from there. A deposit to a sub-account's address is credited to it once the
+sub-account is open, and waits until then. In the
+exit, a sub-account's claim is paid to its address, and anyone can then deploy the sub-account's
+contract there and sweep the USDC to your wallet.
+
+Each sub-account is closed out on its own, so one of your sub-accounts can lose more than its cash,
+with the house taking the shortfall, while another profits. That is the same as trading from two
+wallets.
+
+The production trading server does not open sub-accounts yet.
+
 ## Deposits, withdrawals and the exit
 
 Collateral is USDC, held in the vault contract on Arbitrum One. A deposit must be between 10 and

@@ -25,6 +25,7 @@ mod quorum_diagnostics;
 mod rpc;
 mod staking;
 mod staking_terms;
+mod sub_accounts;
 mod user_agent;
 
 #[test]

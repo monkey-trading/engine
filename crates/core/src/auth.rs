@@ -9,7 +9,8 @@
 //! own rejections, and any registration or revocation not signed by the account key refuses as an
 //! invalid signature (see `session_keys`). Under `V24` and from `V26`, the rule sets that screen
 //! access, every client request needs a signature under the domain the log records, also in a dev log
-//! that records `Unsigned`.
+//! that records `Unsigned`. From `V94`, an owner's key signs every request for its sub-account, on the
+//! sub-account's nonce sequence (`sub_accounts`).
 
 use serde::{Deserialize, Serialize};
 
@@ -205,14 +206,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Checks a signed request's signature names `account`, or a session key of `account` allowed
-    /// by `scope`, and uses the signer's nonce. A request a registered session key signs spends
-    /// the key's nonce even when the key's state or the request's scope then refuses it, exactly as
-    /// an account-signed request a refusal cannot replay behaves.
+    /// Checks a signed request's signature names `account`, from `V94` its owner if it is a
+    /// sub-account, or a session key of `account` allowed by `scope`, and uses the nonce of the
+    /// signer, or of the sub-account its owner signs for. A request a registered session key signs
+    /// spends the key's nonce even when the key's state or the request's scope then refuses it,
+    /// exactly as an account-signed request a refusal cannot replay behaves.
     /// Error cases:
-    /// - `InvalidSignature`: not signed by `account` or, from `V41`, by one of its session keys
-    ///   within `scope`; from `V75` a session key whose address is the operator key in effect is
-    ///   none, and spends no nonce; from `V88` neither is an account whose address it is
+    /// - `InvalidSignature`: not signed by `account`, its owner, or, from `V41`, one of its session
+    ///   keys within `scope`; from `V75` a session key whose address is the operator key in effect is
+    ///   none, and spends no nonce; from `V88` neither is an account or owner whose address it is
     /// - the rejections of `use_nonce`
     /// - `SessionKeyRevoked` or `SessionKeyExpired`: the key's state refuses it
     /// - `SessionKeyScope`: a live session key signed a `Funds` request
@@ -226,6 +228,11 @@ impl Engine {
         let signer = eip712::recover(&hash(auth), &auth.signature).ok_or(Reject::InvalidSignature)?;
         self.refuse_operator_signer(signer)?;
         if signer == account {
+            return self.use_nonce(account, auth);
+        }
+        // From `V94` an owner signs for its sub-account in every scope, on the sub-account's own sequence, so
+        // no request it signs for one of its accounts passes for another.
+        if self.sub_accounts.get(&account).is_some_and(|sub| sub.owner == signer) {
             return self.use_nonce(account, auth);
         }
         if scope == RequestScope::Keys || self.protocol_version < ProtocolVersion::V41 {

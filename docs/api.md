@@ -151,6 +151,8 @@ maximum `limit`.
 | POST | `/v1/eligibility` | Records an account's eligibility declaration |
 | POST | `/v1/session-keys` | Registers a session key |
 | DELETE | `/v1/session-keys` | Revokes a session key |
+| POST | `/v1/sub-accounts` | Opens a sub-account |
+| POST | `/v1/transfers` | Moves cash between an owner's accounts |
 | GET | `/v1/access/pending/{chain_ref}` | A deposit waiting to be screened |
 | GET | `/v1/access/holds/{chain_ref}` | A deposit held by screening |
 | POST | `/v1/dev/deposit` | Credits an account without a chain deposit, on a server with simulated custody |
@@ -262,6 +264,8 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | `POST /v1/eligibility` | `EligibilityRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `string statement` |
 | `POST /v1/session-keys` | `RegisterSessionKey` | `address account`, `uint64 nonce`, `int64 expiresAt`, `address sessionKey`, `int64 sessionExpiresAt` |
 | `DELETE /v1/session-keys` | `RevokeSessionKey` | `address account`, `uint64 nonce`, `int64 expiresAt`, `address sessionKey` |
+| `POST /v1/sub-accounts` | `OpenSubAccount` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint8 index` |
+| `POST /v1/transfers` | `TransferFunds` | `address account`, `uint64 nonce`, `int64 expiresAt`, `address to`, `int128 amount` |
 | `POST /v1/admin` | `AdminRequest` | `uint64 nonce`, `int64 expiresAt`, `string command` |
 
 The values in the signed message relate to the request body as follows:
@@ -288,15 +292,18 @@ body as a client does.
 
 Before a signed request reaches the log, the server checks it in the following ways:
 
-- The signature must recover to the account's address, or to a live session key of the account for a
-  request that a session key may sign.
+- The signature must recover to the account's address, to its owner's for a sub-account, or to a
+  live session key of the account for a request that a session key may sign.
 - The account must have been credited at least once. An eligibility declaration and a session-key
   request are the exceptions, as [Funding an account](#funding-an-account) describes.
-- The nonce must be the signer's next, and the expiry must not have passed.
+- The nonce must be the next of the account the request names, or of the session key that signed it,
+  and the expiry must not have passed.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
-- For an order, a close-all, a take profit and stop loss request, a withdrawal or a declaration, the
-  server then screens the request, as [Screening](#screening) describes.
+- For an order, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
+  opening of a sub-account or a transfer, the server then screens the request, as
+  [Screening](#screening) describes. A sub-account's request is screened as its owner's, and takes
+  its owner's share of the screening capacity.
 
 A request refused by any of these checks never reaches the log and uses no nonce, so it remains
 valid until its expiry. When the engine processes a request, it checks the signature, the nonce and
@@ -762,6 +769,8 @@ prices.
 | `weekend_margins` | By market, for each position in a market with a weekend margin: the market's `weekend_margin` fields and `required`, the margin requirement the account must meet over the gap at the current prices. Absent when there is none. The production trading settings give no market a weekend margin, so the production trading server leaves the field out of every account. |
 | `levels` | By market, each position's `take_profit` and `stop_loss`. A level that is not set is left out, and the field is absent while no position has one. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
+| `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
+| `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
 
 Each entry of `closeouts` holds `market`, `reach` and `price`. A `reach` of `at` gives in `price`
 the market price at which the account would fall below its close-out level, with its other positions
@@ -863,7 +872,9 @@ the retention holds no event before its first command, so its history begins the
 `withdrawal_queue_updated`, `withdrawal_approved`, `withdrawal_rejected`, `session_key_registered`,
 `session_key_revoked`, `session_key_rejected`, `emission_allocated`, `staked`, `unstaked`,
 `staking_rejected`, `distribution_allocated`, `operator_share_allocated`,
-`operator_share_withheld`, `award_approved` and `award_paid`.
+`operator_share_withheld`, `award_approved`, `award_paid`, `sub_account_opened`, `sub_account_rejected`,
+`funds_transferred`, `funds_received` and `transfer_rejected`. `sub_account_opened` and
+`sub_account_rejected` are in the owner's history only, not the sub-account's.
 
 Each daily rollover logs a single `financing_applied` event that covers every position it charges,
 and a rollover that charges nothing logs none. That event names the time the rollover charged for,
@@ -1054,6 +1065,67 @@ When a level is reached, the engine produces `position_level_triggered`, naming 
 order that closed the position, followed by that order's `fill`. Closing or reversing the whole
 position, or a close-out, removes both levels with `position_levels_removed`.
 
+## Sub-accounts
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/v1/sub-accounts` | Opens a sub-account |
+| POST | `/v1/transfers` | Moves cash between an owner's accounts |
+
+A wallet, the owner, may open up to 10 sub-accounts. Each holds its own cash, positions and margin,
+so a close-out in one never touches another. A sub-account's address is the address the owner's
+clone of the sub-account factory takes, `CREATE2(factory, keccak256(abi.encode(owner, index)),
+init-code hash)`, which the owner's `sub_accounts` field lists once it is open. The vault pays a
+sub-account's exit claim to that address, and the clone deployed there pays only the owner, as
+[The exit](#the-exit) describes.
+
+The owner's wallet key signs every request for a sub-account, with the sub-account's address as the
+signed `account` and the sub-account's own nonce from `/v1/accounts/{address}/nonce`. A session key
+registered for a sub-account trades for that sub-account only. A sub-account's requests and the
+deposits to its address are screened as its owner's, and `/v1/accounts/{address}/eligibility`
+answers the owner's class for it. A sub-account cannot withdraw: the owner moves its cash to the main
+account and withdraws there. A deposit to a sub-account's address is credited to it once that sub-account
+is open; until then it waits as a pending deposit, which the opening lets the server retry.
+
+Both routes answer 501 `sub-accounts are not available` while the log records no sub-account factory.
+A server with no factory configured records none, and no production server takes one until
+sub-accounts open for customers.
+
+### Opening a sub-account
+
+`POST /v1/sub-accounts` takes the owner's `account`, the `index` it opens, and `auth`, signed by the
+owner's own key. The index must be the owner's next, from 0. The answer is `sub_account_opened`, with
+the owner's `account`, the new `sub_account` address and its `index`, or `sub_account_rejected` with
+one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `sub_account_index` | The index is not the owner's next, which the rejection gives as `expected`. |
+| `too_many_sub_accounts` | The owner already has 10. |
+| `not_credited` | The owner has never been credited. |
+| `sub_account_refused` | The account is itself a sub-account. |
+| `sub_accounts_unavailable` | No sub-account factory is recorded. |
+| `access` | Screening refused the owner, or the owner has not declared. |
+
+### Transfers
+
+`POST /v1/transfers` takes the source `account`, the destination `to`, the `amount` and `auth`,
+signed by the owner's own key on the source's nonce. Both accounts must be the owner's: its main
+account or its sub-accounts. The amount must be at least 1 USDC and at most the source's
+`withdrawable`, so a transfer never moves a deposit the chain has not finalised, nor the margin the
+source's positions need. The server refuses a destination that is not another account of the
+source's owner with 400 before the request reaches the log. The answer is `funds_transferred` for the
+source and `funds_received` for the destination, or `transfer_rejected` with one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `insufficient_funds` | The amount exceeds what the source could withdraw, which the rejection gives as `available`. |
+| `below_minimum_transfer` | The amount is less than 1 USDC. |
+| `invalid_amount` | The amount is zero, negative or too large. |
+| `transfer_target` | The destination is the source, or an account of another owner. |
+| `session_key_scope` | A session key signed the request. |
+| `access` | Screening refused the owner, or the owner has not declared. |
+
 ## Funding an account
 
 | Method | Path | Purpose |
@@ -1160,7 +1232,11 @@ the engine refuses produces `withdrawal_rejected` with one of these reasons:
 | `invalid_amount` | The amount is zero, negative or too large. |
 | `payout_unavailable` | The server cannot pay withdrawals, because its custody has no payout path. |
 | `session_key_scope` | A session key signed the request. |
+| `sub_account_refused` | The account is a sub-account, whose cash leaves through its owner's main account. |
 | `access` | Screening refused the account. |
+
+The server refuses a withdrawal signed for a sub-account before it reaches the log, with 403 `a
+sub-account withdraws through its owner's account`.
 
 ### The queue
 
@@ -1309,6 +1385,10 @@ proofs with the vault's `ExitVerifier`:
 - Each unpaid approval and queued remainder that the exit registers adds to that amount.
 - The other parts prove through `provesTerms`, `provesApproval`, `provesQueued`,
   `provesDistribution` and `provesReceipt`.
+
+A sub-account's claim is registered and paid like any account's, to the sub-account's address.
+Anyone may then call the sub-account factory's `deploy(owner, index)`, which puts the owner's clone at
+that address, and the clone's `sweep(token)`, which pays its whole balance of the token to the owner.
 
 The proofs serve the exit once the vault's latest checkpoint is the proof's `seq`. The route answers
 for any address, with `account` set to `null` for an account that the checkpoint does not hold, and

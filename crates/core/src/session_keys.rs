@@ -125,7 +125,7 @@ impl Engine {
     /// Error cases:
     /// - before `V41`
     /// - the signature, nonce, or request expiry fails (see `Engine::authorise`)
-    /// - the registration names the account's own key or the operator's
+    /// - the registration names the account's own key, from `V94` its owner's, or the operator's
     /// - `expires_at` is not in the future, or more than `MAX_SESSION_KEY_EXPIRY_MS` ahead
     /// - the account already holds `MAX_SESSION_KEYS_PER_ACCOUNT` live keys and `session_key`
     ///   is not one of them
@@ -151,7 +151,10 @@ impl Engine {
             events.push(rejected(reason));
             return;
         }
-        if session_key == account || self.operator.is_some_and(|operator| operator.address == session_key) {
+        if session_key == account
+            || self.sub_accounts.get(&account).is_some_and(|sub| sub.owner == session_key)
+            || self.operator.is_some_and(|operator| operator.address == session_key)
+        {
             events.push(rejected(Reject::InvalidSessionKey));
             return;
         }

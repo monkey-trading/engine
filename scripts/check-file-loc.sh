@@ -24,8 +24,8 @@ check_pkg() {
   fi
 }
 
-# The protocol versions are one documented enum, which a module split cannot divide.
-check_pkg crates/core 500 crates/core/src/protocol/versions.rs
+# The protocol versions and the engine's events are each one documented enum, which a module split cannot divide.
+check_pkg crates/core 500 crates/core/src/protocol/versions.rs crates/core/src/event/mod.rs
 check_pkg crates/node 500
 check_pkg crates/verify 500
 check_pkg crates/verify-wasm 500

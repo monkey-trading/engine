@@ -91,6 +91,7 @@ impl Engine {
     /// - `SetNotice` and `ClearNotice` with any error case of `Engine::set_notice` and `Engine::clear_notice`
     /// - `ApproveAward` and `SetAwardCap`, which only a passed vote applies (`Engine::apply_proposal`)
     /// - from `V90`, `CarryState` with any error case of `Engine::carry_state`
+    /// - from `V94`, `SetSubAccountFactory` with any error case of `Engine::set_sub_account_factory`
     /// - from `V79`, `UpsertMarket` naming no minimum level distance, or moving one past its bounds
     /// - `SetParams` naming a portfolio grid that does not fit the markets listed, and `UpsertMarket` that
     ///   would leave a group's listed members on different asset classes or schedules, or one quoted outside
@@ -377,6 +378,7 @@ impl Engine {
             AdminCommand::SetNotice { text } => self.set_notice(text)?,
             AdminCommand::ClearNotice => self.clear_notice()?,
             AdminCommand::CarryState(part) => self.carry_state(part, voted, events)?,
+            AdminCommand::SetSubAccountFactory(factory) => self.set_sub_account_factory(factory)?,
             // A passed vote applies these through `Engine::apply_proposal` alone, so every other path is refused.
             AdminCommand::ApproveAward(_) | AdminCommand::SetAwardCap(_) => {
                 return Err("only a passed vote approves an award or moves the award cap".into());

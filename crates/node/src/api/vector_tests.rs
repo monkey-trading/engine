@@ -3,6 +3,7 @@
 use engine_core::command::{
     CancelAllRequest, CancelRequest, CloseAllRequest, OrderRequest, PositionLevelsRequest, WithdrawalRequest,
 };
+use engine_core::sub_accounts::{OpenSubAccountRequest, TransferRequest};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../core/tests/fixtures/eip712.json");
@@ -23,6 +24,8 @@ fn the_published_signing_vectors_are_bodies_the_api_accepts() {
             "position_levels" => serde_json::from_value::<PositionLevelsRequest>(body).map(drop),
             "register_session_key" => serde_json::from_value::<crate::api::SessionKeyRequest>(body).map(drop),
             "revoke_session_key" => serde_json::from_value::<crate::api::SessionKeyRevocationRequest>(body).map(drop),
+            "open_sub_account" => serde_json::from_value::<OpenSubAccountRequest>(body).map(drop),
+            "transfer" => serde_json::from_value::<TransferRequest>(body).map(drop),
             other => panic!("unknown request kind {other}"),
         };
         assert!(parsed.is_ok(), "{}: {parsed:?}", vector["kind"]);

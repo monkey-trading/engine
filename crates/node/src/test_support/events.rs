@@ -11,6 +11,9 @@ use engine_core::emissions::TokenUnits;
 use engine_core::event::{CancelReason, Event, Fill, Reject};
 use engine_core::levels::{LevelKind, LevelsRemoved};
 use engine_core::price::PriceError;
+use engine_core::sub_accounts::{
+    FundsReceived, FundsTransferred, SubAccountOpened, SubAccountRejected, TransferRejected,
+};
 use engine_core::types::{AccountId, Side};
 
 /// One event of each kind, and an order rejection for each reason. The matches stop compiling when
@@ -58,6 +61,13 @@ pub fn every_event() -> Vec<Event> {
         Reject::BatchUnsupported,
         Reject::LevelTooClose { level: amount, min_distance_bps: 30, reference: amount },
         Reject::LevelsUnsupported,
+        Reject::SubAccountsUnavailable,
+        Reject::SubAccountRefused,
+        Reject::NotCredited,
+        Reject::TooManySubAccounts { max: 10 },
+        Reject::SubAccountIndex { expected: 1 },
+        Reject::TransferTarget,
+        Reject::BelowMinimumTransfer { minimum: amount },
     ];
     for reason in &reasons {
         match reason {
@@ -98,7 +108,14 @@ pub fn every_event() -> Vec<Event> {
             | Reject::InsufficientStake
             | Reject::CarriedFrontier { .. }
             | Reject::LevelTooClose { .. }
-            | Reject::LevelsUnsupported => {}
+            | Reject::LevelsUnsupported
+            | Reject::SubAccountsUnavailable
+            | Reject::SubAccountRefused
+            | Reject::NotCredited
+            | Reject::TooManySubAccounts { .. }
+            | Reject::SubAccountIndex { .. }
+            | Reject::TransferTarget
+            | Reject::BelowMinimumTransfer { .. } => {}
         }
     }
     let fill = Fill {
@@ -321,6 +338,20 @@ pub fn every_event() -> Vec<Event> {
             reason: LevelsRemoved::StopLoss,
         },
         Event::WriteOffRepaid { account, amount },
+        Event::SubAccountOpened(SubAccountOpened { account, sub_account: AccountId([2; 20]), index: 0 }),
+        Event::SubAccountRejected(SubAccountRejected {
+            account,
+            index: 1,
+            reason: Reject::SubAccountIndex { expected: 0 },
+        }),
+        Event::FundsTransferred(FundsTransferred { account, to: AccountId([2; 20]), amount }),
+        Event::FundsReceived(FundsReceived { account, from: AccountId([2; 20]), amount }),
+        Event::TransferRejected(TransferRejected {
+            account,
+            to: AccountId([2; 20]),
+            amount,
+            reason: Reject::TransferTarget,
+        }),
     ]);
     for event in &events {
         match event {
@@ -399,6 +430,11 @@ pub fn every_event() -> Vec<Event> {
             | Event::PositionLevelsSet { .. }
             | Event::PositionLevelTriggered { .. }
             | Event::PositionLevelsRemoved { .. }
+            | Event::SubAccountOpened(_)
+            | Event::SubAccountRejected(_)
+            | Event::FundsTransferred(_)
+            | Event::FundsReceived(_)
+            | Event::TransferRejected(_)
             | Event::CatchUpDeferred { .. } => {}
         }
     }

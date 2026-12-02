@@ -68,7 +68,8 @@ impl Engine {
     /// and no more than equity above the initial requirement (`Engine::withdrawable`). Approval bumps the account's
     /// withdrawal nonce, which the enclave signs with the payout. From V22, reserves whole USDC
     /// first; the bounded FIFO pass allocates each payable part its own nonce. From V34 a request
-    /// of less than `MIN_WITHDRAWAL` is refused.
+    /// of less than `MIN_WITHDRAWAL` is refused, and from `V94` a sub-account's, whose cash leaves through its
+    /// owner's main account (`sub_accounts`).
     pub(crate) fn withdraw(
         &mut self,
         account: AccountId,
@@ -97,6 +98,8 @@ impl Engine {
         let payable = if self.protocol_version >= ProtocolVersion::V22 { whole_usdc(amount) } else { amount };
         let reason = if let Err(reason) = authorised {
             Some(reason)
+        } else if self.sub_accounts.contains_key(&account) {
+            Some(Reject::SubAccountRefused)
         } else if !amount.is_valid_input() || !payable.is_positive() {
             Some(Reject::InvalidAmount)
         } else if self.protocol_version >= ProtocolVersion::V34 && payable < MIN_WITHDRAWAL {

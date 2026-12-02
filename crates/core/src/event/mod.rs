@@ -11,6 +11,7 @@ use crate::eip712::B256;
 use crate::emissions::TokenUnits;
 use crate::levels::{LevelKind, LevelsRemoved};
 use crate::staking::UsdcUnits;
+use crate::sub_accounts::{FundsReceived, FundsTransferred, SubAccountOpened, SubAccountRejected, TransferRejected};
 use crate::turns::TurnReason;
 use crate::types::{AccountId, MarketId, Millis, OrderId};
 
@@ -488,6 +489,16 @@ pub enum Event {
         session_key: AccountId,
         reason: Reject,
     },
+    /// From `V94`, an owner opened a sub-account (`sub_accounts`).
+    SubAccountOpened(SubAccountOpened),
+    /// From `V94`, an open request the engine refused.
+    SubAccountRejected(SubAccountRejected),
+    /// From `V94`, cash left an account for another of its owner's, which the paired `FundsReceived` names.
+    FundsTransferred(FundsTransferred),
+    /// From `V94`, cash reached an account from another of its owner's.
+    FundsReceived(FundsReceived),
+    /// From `V94`, a transfer the engine refused.
+    TransferRejected(TransferRejected),
     /// From `V33`, a command stamped more than `MAX_CATCH_UP_BOUNDARIES` rollover or corporate-action boundaries past
     /// the engine's schedule caught up on that many and did nothing else, but for the outcome of a benchmark batch it
     /// had already applied. `due` is the first boundary still waiting, which the next command passes.

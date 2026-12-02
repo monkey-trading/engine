@@ -107,8 +107,9 @@ pub enum Reject {
     ExpiryTooFar {
         latest: Millis,
     },
-    /// From `V41`, a registration naming a key that cannot be a session key: the account's own, the
-    /// recorded operator's, or, for a revocation, a key the account never registered.
+    /// From `V41`, a registration naming a key that cannot be a session key: the account's own, from `V94`
+    /// a sub-account's owner's, the recorded operator's, or, for a revocation, a key the account never
+    /// registered.
     InvalidSessionKey,
     /// From `V41`, a request signed by a session key the account revoked.
     SessionKeyRevoked,
@@ -140,4 +141,25 @@ pub enum Reject {
     },
     /// A take profit or stop loss named before `V79` activated.
     LevelsUnsupported,
+    /// A sub-account request before `V94` activated, or with no sub-account factory recorded.
+    SubAccountsUnavailable,
+    /// From `V94`, a request a sub-account cannot make: opening a sub-account, or an on-chain withdrawal,
+    /// which leaves through its owner's main account.
+    SubAccountRefused,
+    /// From `V94`, an open request from an account never credited.
+    NotCredited,
+    /// From `V94`, an open request from an owner that already has `max` sub-accounts.
+    TooManySubAccounts {
+        max: u8,
+    },
+    /// From `V94`, an open request naming another index than the owner's next, `expected`.
+    SubAccountIndex {
+        expected: u8,
+    },
+    /// From `V94`, a transfer to its source, or to an account of another owner.
+    TransferTarget,
+    /// From `V94`, a transfer of less than `minimum`.
+    BelowMinimumTransfer {
+        minimum: Fixed,
+    },
 }

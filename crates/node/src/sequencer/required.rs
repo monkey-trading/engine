@@ -189,6 +189,8 @@ impl Sequencer {
         }
         cmds.extend(governance.map(|config| Command::Admin(AdminCommand::SetGovernance(config))));
         cmds.extend(fault_proof);
+        // So is the sub-account factory, which waits at the stamp for `V94`.
+        cmds.extend(self.sub_account_factory_record());
         if cmds.is_empty() {
             return Ok(());
         }
@@ -200,6 +202,12 @@ impl Sequencer {
     pub(super) fn fault_proof_record(&self) -> Option<Command> {
         let config = self.fault_proof.filter(|_| self.engine.operator_faults().config.is_none())?;
         Some(Command::Admin(AdminCommand::SetFaultProof(config)))
+    }
+
+    /// `SetSubAccountFactory` with the config's factory, while the log records none.
+    pub(super) fn sub_account_factory_record(&self) -> Option<Command> {
+        let factory = self.sub_account_factory.filter(|_| self.engine.sub_account_factory().is_none())?;
+        Some(Command::Admin(AdminCommand::SetSubAccountFactory(factory)))
     }
 
     /// As `activate_protocol`, activating `version` instead of the latest, for tests of earlier rules,
@@ -348,6 +356,12 @@ impl Sequencer {
                     info!(seq = self.next_seq, "the fault proof contract waits for V70");
                     continue;
                 }
+                // The sub-account factory is recorded under `V94`, which a passed vote may activate later.
+                let factory = matches!(&cmd, Command::Admin(AdminCommand::SetSubAccountFactory(_)));
+                if factory && self.engine.protocol_version() < ProtocolVersion::V94 {
+                    info!(seq = self.next_seq, "the sub-account factory waits for V94");
+                    continue;
+                }
                 let Some(events) = self.stamp(ts, cmd.clone())? else {
                     // Frozen or fenced mid-request: this command and the rest wait, like stamps the
                     // clock refuses, for the fence to open or a restart.
@@ -368,10 +382,11 @@ impl Sequencer {
     }
 }
 
-/// Refuses a log that records another vote contract or fault proof contract than `cfg` names, before
-/// anything is written under it.
+/// Refuses a log that records another vote contract, fault proof contract or sub-account factory than `cfg`
+/// names, before anything is written under it.
 /// Error cases:
-/// - the log records a vote contract or a fault proof contract and penalty other than the config's
+/// - the log records a vote contract, a fault proof contract and penalty, or a sub-account factory other than
+///   the config's
 pub(super) fn refuse_other_contracts(
     engine: &Engine,
     cfg: &crate::sequencer::SequencerConfig<'_>,
@@ -381,6 +396,9 @@ pub(super) fn refuse_other_contracts(
     }
     if let Some(recorded) = engine.operator_faults().config.filter(|recorded| cfg.fault_proof != Some(*recorded)) {
         bail!("the log records fault proof contract {recorded:?}, but the config names {:?}", cfg.fault_proof);
+    }
+    if let Some(recorded) = engine.sub_account_factory().filter(|recorded| cfg.sub_account_factory != Some(*recorded)) {
+        bail!("the log records sub-account factory {recorded:?}, but the config names {:?}", cfg.sub_account_factory);
     }
     Ok(())
 }

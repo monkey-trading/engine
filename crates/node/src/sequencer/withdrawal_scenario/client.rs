@@ -56,9 +56,27 @@ impl User {
     pub fn address(&self) -> Address {
         Address::from(self.account.0)
     }
+
+    /// This key's request signature over `hash`, `nonce` and `expires_at`.
+    pub fn auth(&self, hash: &engine_core::eip712::B256, nonce: u64, expires_at: i64) -> RequestAuth {
+        RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, hash) }
+    }
 }
 
 impl Client {
+    /// The domain this client's requests are signed under.
+    pub fn domain(&self) -> &Eip712Domain {
+        &self.domain
+    }
+
+    /// Posts `body` and returns the HTTP status and JSON body whatever they are.
+    /// Error cases:
+    /// - transport or JSON decoding fails
+    pub async fn post_raw(&self, path: &str, body: &impl Serialize) -> anyhow::Result<(u16, Value)> {
+        let response = self.http.post(format!("{}{path}", self.base)).json(body).send().await?;
+        Ok((response.status().as_u16(), response.json().await?))
+    }
+
     /// Connects only to the local node's actual TLS API with its ephemeral self-signed test cert.
     /// Error cases:
     /// - HTTP client construction fails

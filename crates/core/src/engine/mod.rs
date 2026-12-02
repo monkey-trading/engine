@@ -49,6 +49,7 @@ use crate::protocol::ProtocolVersion;
 use crate::session_keys::AccountSessionKeys;
 use crate::staking::{Staking, UsdcUnits};
 pub use crate::stress::{MoveBucket, StressState};
+use crate::sub_accounts::{SubAccount, SubAccountFactory};
 use crate::toxicity::{MarkoutSpread, ToxicityScore};
 use crate::tracked::{TrackedMap, TrackedSet};
 use crate::turns::DailyTurns;
@@ -229,6 +230,12 @@ pub struct Engine {
     /// From `V62`, the house's trading result over the trailing day and the level its loss sets.
     #[serde(default, skip_serializing_if = "HouseLoss::is_default")]
     pub(crate) house_loss: HouseLoss,
+    /// From `V94`, the factory sub-account addresses derive from, recorded once (`sub_accounts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sub_account_factory: Option<SubAccountFactory>,
+    /// From `V94`, each sub-account's owner and index, by the sub-account's address (`sub_accounts`).
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
+    pub(crate) sub_accounts: TrackedMap<AccountId, SubAccount>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

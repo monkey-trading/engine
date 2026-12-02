@@ -1,0 +1,309 @@
+//! Sub-accounts on the actual vault and factory: an owner opens two through the TLS API, funds one by a
+//! deposit to its address and the other by a transfer, trades in both until the first is closed out while
+//! the second keeps its position, is refused a withdrawal from a sub-account, and, once the node stops and
+//! the exit starts against its last posted root, the second sub-account's claim is paid to its address and
+//! swept to the owner through a clone anyone deploys.
+
+use std::time::Duration;
+
+use alloy::primitives::{Address, B256, U256};
+use alloy::sol;
+use alloy::sol_types::SolCall;
+use anyhow::{Context, ensure};
+use engine_core::Fixed;
+use engine_core::command::{OrderKind, OrderRequest, WithdrawalRequest};
+use engine_core::eip712;
+use engine_core::event::Event;
+use engine_core::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, SubAccountOpened, TransferRequest};
+use engine_core::types::{AccountId, Side};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+
+use crate::clock::now_ms;
+use crate::exit::{ExitSubject, exit_bundle};
+use crate::sequencer::withdrawal_scenario::client::{Client, User};
+use crate::sequencer::withdrawal_scenario::flows::last_seq;
+use crate::sequencer::withdrawal_scenario::node::{Node, free_port, write_config};
+use crate::sequencer::withdrawal_scenario::rpc::{Chain, approveCall, balanceOfCall, latestSeqCall, mintCall};
+use crate::sequencer::withdrawal_scenario::services::Services;
+use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT};
+
+sol! {
+    function cloneInitCodeHash() external view returns (bytes32);
+    function subAccountAddress(address owner, uint256 index) external view returns (address);
+    function deploy(address owner, uint256 index) external returns (address);
+    function owner() external view returns (address);
+    function sweep(address token) external returns (uint256);
+    function depositFor(address account, uint256 amount) external returns (uint256);
+    function exitStartedAt() external view returns (uint64);
+}
+
+/// The scenario described above.
+/// Error cases:
+/// - any node, chain, API or balance step differs from it
+pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
+    let (mut node, factory) = start("sub-accounts").await?;
+    let owner = User::new(1)?;
+    node.chain.deposit(node.chain.funder, 50, true).await?;
+    node.client.wait_house_cash("50").await?;
+    node.chain.deposit(owner.address(), 100, false).await?;
+    node.client.declare(&owner).await?;
+    node.client.wait_balance(&owner, "100").await?;
+    node.client.wait_finalised(&owner).await?;
+    node.client.wait_mark(100).await?;
+
+    let mut subs = Vec::new();
+    for index in 0..2 {
+        let events = open(&node.client, &owner, index).await?;
+        let derived = factory.address(owner.account, index);
+        let opened = SubAccountOpened { account: owner.account, sub_account: derived, index };
+        ensure!(events == [Event::SubAccountOpened(opened)], "opening sub-account {index}: {events:?}");
+        let on_chain = subAccountAddressCall { owner: owner.address(), index: U256::from(index) };
+        let predicted = node.chain.read(Address::from(factory.factory.0), on_chain).await?;
+        ensure!(predicted == Address::from(derived.0), "the factory derives {predicted}, the engine {derived}");
+        subs.push(derived);
+    }
+    let [risky, safe] = subs[..] else { unreachable!("two sub-accounts opened") };
+    let owners = node.client.get(&format!("/v1/accounts/{}", owner.account)).await?;
+    ensure!(owners["sub_accounts"].as_array().map(Vec::len) == Some(2), "the owner's read lists both: {owners}");
+
+    // A deposit to the first sub-account's address is screened as the owner's and credited to it; the owner
+    // moves cash from its main account to the second.
+    deposit_for(&node.chain, &owner, risky, 20).await?;
+    wait_balance(&node.client, risky, "20").await?;
+    let events = transfer(&node.client, &owner, owner.account, safe, "30").await?;
+    ensure!(matches!(events[..], [Event::FundsTransferred(_), Event::FundsReceived(_)]), "transfer: {events:?}");
+    node.client.wait_balance(&owner, "70").await?;
+
+    // The first buys at about nine times its cash, the second at under twice.
+    for (account, qty) in [(risky, "1.8"), (safe, "0.5")] {
+        let events = order(&node.client, &owner, account, Side::Buy, qty).await?;
+        ensure!(events.iter().any(|event| matches!(event, Event::Fill(fill) if fill.account == account)), "{events:?}");
+    }
+    node.services.set_price(92);
+    node.client.wait_mark(92).await?;
+    let position = |read: &Value| read["positions"]["1"]["qty"].as_str().map(str::to_owned);
+    timeout(LOADED_WAIT, async {
+        while position(&node.client.get(&format!("/v1/accounts/{risky}")).await?).is_some() {
+            sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("the first sub-account's close-out")??;
+    let kept = node.client.get(&format!("/v1/accounts/{safe}")).await?;
+    ensure!(position(&kept).as_deref() == Some("0.5"), "the second sub-account keeps its position: {kept}");
+    node.client.wait_balance(&owner, "70").await?;
+
+    // A withdrawal the owner signs for a sub-account never reaches the log.
+    let (status, body) =
+        node.client.post_raw("/v1/withdrawals", &withdrawal(&node.client, &owner, safe, "10").await?).await?;
+    ensure!(status == 403, "a sub-account's withdrawal answered {status}: {body}");
+
+    // A checkpoint covering the close-out reaches the vault before the node stops.
+    let marked = last_seq(&node.dir.join("log"))?;
+    timeout(LOADED_WAIT, async {
+        while node.chain.read(node.chain.vault, latestSeqCall {}).await? < marked {
+            sleep(Duration::from_millis(200)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("a checkpoint covering the close-out reaching the vault")??;
+    node.stop().await?;
+    let posted = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
+    let bundle = exit_bundle(&node.dir.join("log"), posted, ExitSubject::Account(safe))?;
+    let proof = bundle.account.as_ref().and_then(|proof| proof.account.as_ref()).context("the sub-account's proof")?;
+    let claim = U256::from(proof.equity().context("a valued sub-account")?.raw() / 1_000);
+    ensure!(claim > U256::ZERO, "the second sub-account holds equity at the root");
+    let calls: Vec<Vec<u8>> = bundle.calls.iter().map(|call| call.calldata.to_vec()).collect();
+    let [start_exit, register, claim_exit] = &calls[..] else {
+        panic!("start, register, and claim: {:?}", bundle.calls)
+    };
+
+    warp(&node.chain, DEV_EXIT_SCHEDULE.0).await?;
+    node.chain.send(node.chain.payer, node.chain.vault, start_exit.clone()).await?;
+    ensure!(node.chain.read(node.chain.vault, exitStartedAtCall {}).await? != 0, "the exit did not start");
+    node.chain.send(node.chain.relayer, node.chain.vault, register.clone()).await?;
+    warp(&node.chain, DEV_EXIT_SCHEDULE.1).await?;
+    node.chain.send(node.chain.relayer, node.chain.vault, claim_exit.clone()).await?;
+    let safe_address = Address::from(safe.0);
+    ensure!(balance(&node.chain, safe_address).await? == claim, "the exit paid the sub-account's address its claim");
+
+    // Anyone deploys the owner's clone there and sweeps it; the USDC goes to the owner alone.
+    let before = balance(&node.chain, owner.address()).await?;
+    let factory_address = Address::from(factory.factory.0);
+    let deploy = deployCall { owner: owner.address(), index: U256::from(1) }.abi_encode();
+    node.chain.send(node.chain.relayer, factory_address, deploy).await?;
+    ensure!(node.chain.read(safe_address, ownerCall {}).await? == owner.address(), "the clone's owner");
+    node.chain.send(node.chain.relayer, safe_address, sweepCall { token: node.chain.token }.abi_encode()).await?;
+    ensure!(balance(&node.chain, owner.address()).await? == before + claim, "the sweep paid the owner the claim");
+    ensure!(balance(&node.chain, safe_address).await? == U256::ZERO, "the sweep left nothing behind");
+    println!(
+        "PASS: sub-accounts: two opened at the factory's addresses, one funded by a deposit to its address and one \
+         by a transfer, the first closed out alone, a sub-account withdrawal refused, and the second's exit claim \
+         of {claim} base units paid to its address and swept to the owner"
+    );
+    Ok(())
+}
+
+/// A fresh chain with the vault and `SubAccountFactory` deployed, and a node whose config names the factory,
+/// started once the factory is in the final block the node's start reads it at.
+/// Error cases:
+/// - a deployment, the config or the node's start fails
+async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory)> {
+    let root = std::env::var_os("SCENARIO_LOG_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("engine-sub-accounts-{}", std::process::id())));
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir)?;
+    let config = dir.join("node.toml");
+    ensure!(!config.exists(), "scenario needs a fresh artifact directory: {}", dir.display());
+    let chain = Chain::start(&dir).await?;
+    let address = chain.deploy(chain.deployer, "SubAccountFactory.sol/SubAccountFactory.json", &[]).await?;
+    let init_code_hash = chain.read(address, cloneInitCodeHashCall {}).await?;
+    timeout(LOADED_WAIT, async {
+        while chain.request::<String>("eth_getCode", json!([address, "finalized"])).await? == "0x" {
+            sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("the factory's deployment reaching the finalized block")??;
+    let factory =
+        SubAccountFactory { factory: AccountId(address.into()), init_code_hash: B256::from(init_code_hash.0) };
+    let domain = eip712::domain(31337, AccountId(chain.vault.into()));
+    let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
+    let (api, metrics) = (free_port()?, free_port()?);
+    write_config(&config, &dir, api, metrics, &chain, &services, |cfg| {
+        cfg["custody"]["sub_accounts"] =
+            json!({ "factory": factory.factory.to_string(), "init_code_hash": factory.init_code_hash.to_string() });
+        Ok(())
+    })?;
+    let client = Client::new(api, chain.vault)?;
+    let mut node = Node::uninitialized(dir, chain, services, client, config, metrics);
+    node.restart().await?;
+    Ok((node, factory))
+}
+
+/// `owner`'s signed request to open its sub-account `index`.
+/// Error cases:
+/// - the API refuses it
+async fn open(client: &Client, owner: &User, index: u8) -> anyhow::Result<Vec<Event>> {
+    let nonce = next_nonce(client, owner.account).await?;
+    let expires_at = now_ms() + 120_000;
+    let hash = eip712::open_sub_account_hash(client.domain(), owner.account, index, nonce, expires_at);
+    let request = OpenSubAccountRequest { account: owner.account, index, auth: owner.auth(&hash, nonce, expires_at) };
+    client.post("/v1/sub-accounts", &request).await
+}
+
+/// `owner`'s signed transfer of `amount` from `from` to `to`.
+/// Error cases:
+/// - the API refuses it
+async fn transfer(
+    client: &Client,
+    owner: &User,
+    from: AccountId,
+    to: AccountId,
+    amount: &str,
+) -> anyhow::Result<Vec<Event>> {
+    let (nonce, amount) = (next_nonce(client, from).await?, amount.parse::<Fixed>()?);
+    let expires_at = now_ms() + 120_000;
+    let hash = eip712::transfer_hash(client.domain(), from, to, amount, nonce, expires_at);
+    let request = TransferRequest { account: from, to, amount, auth: owner.auth(&hash, nonce, expires_at) };
+    client.post("/v1/transfers", &request).await
+}
+
+/// `owner`'s signed market order for its sub-account `account`, at the API's mark.
+/// Error cases:
+/// - the API refuses it
+async fn order(client: &Client, owner: &User, account: AccountId, side: Side, qty: &str) -> anyhow::Result<Vec<Event>> {
+    let nonce = next_nonce(client, account).await?;
+    let mut request = OrderRequest {
+        account,
+        client_id: nonce,
+        market: 1,
+        side,
+        qty: qty.parse()?,
+        kind: OrderKind::Market { quoted: client.mark().await?, max_slippage_bps: None },
+        reduce_only: false,
+        auth: None,
+        take_profit: None,
+        stop_loss: None,
+    };
+    let expires_at = now_ms() + 120_000;
+    let hash = eip712::order_hash(client.domain(), &request, nonce, expires_at);
+    request.auth = Some(owner.auth(&hash, nonce, expires_at));
+    client.post("/v1/orders", &request).await
+}
+
+/// `owner`'s signed withdrawal of `amount` for its sub-account `account`.
+/// Error cases:
+/// - the nonce cannot be read
+async fn withdrawal(
+    client: &Client,
+    owner: &User,
+    account: AccountId,
+    amount: &str,
+) -> anyhow::Result<WithdrawalRequest> {
+    let (nonce, amount) = (next_nonce(client, account).await?, amount.parse::<Fixed>()?);
+    let expires_at = now_ms() + 120_000;
+    let hash = eip712::withdrawal_hash(client.domain(), account, amount, nonce, expires_at);
+    Ok(WithdrawalRequest { account, amount, auth: Some(owner.auth(&hash, nonce, expires_at)) })
+}
+
+/// `account`'s next request nonce.
+/// Error cases:
+/// - the answer is unavailable or malformed
+async fn next_nonce(client: &Client, account: AccountId) -> anyhow::Result<u64> {
+    client.get(&format!("/v1/accounts/{account}/nonce")).await?["next_nonce"].as_u64().context("next nonce")
+}
+
+/// Waits for `account`'s balance to read `expected`.
+/// Error cases:
+/// - it does not past the deadline
+async fn wait_balance(client: &Client, account: AccountId, expected: &str) -> anyhow::Result<()> {
+    let expected: Fixed = expected.parse()?;
+    timeout(LOADED_WAIT, async {
+        loop {
+            if let Ok(read) = client.get(&format!("/v1/accounts/{account}")).await
+                && read["balance"].as_str().and_then(|text| text.parse::<Fixed>().ok()) == Some(expected)
+            {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("account {account} balance did not reach {expected}"))
+}
+
+/// `owner` deposits `units` USDC for `account` through the vault's `depositFor`.
+/// Error cases:
+/// - funding, the allowance or the deposit fails
+async fn deposit_for(chain: &Chain, owner: &User, account: AccountId, units: u64) -> anyhow::Result<()> {
+    let payer = owner.address();
+    let _: Value = chain.request("anvil_impersonateAccount", json!([payer])).await?;
+    let _: Value = chain.request("anvil_setBalance", json!([payer, "0xde0b6b3a7640000"])).await?;
+    let amount = U256::from(units) * U256::from(1_000_000);
+    chain.send(chain.deployer, chain.token, mintCall { to: payer, amount }.abi_encode()).await?;
+    chain.send(payer, chain.token, approveCall { spender: chain.vault, amount }.abi_encode()).await?;
+    chain.send(payer, chain.vault, depositForCall { account: Address::from(account.0), amount }.abi_encode()).await?;
+    Ok(())
+}
+
+/// Moves the chain's clock on by `seconds` and mines a block at it.
+/// Error cases:
+/// - the local RPC refuses either call
+async fn warp(chain: &Chain, seconds: u64) -> anyhow::Result<()> {
+    let _: Value = chain.request("evm_increaseTime", json!([seconds])).await?;
+    let _: Value = chain.request("evm_mine", json!([])).await?;
+    Ok(())
+}
+
+/// `holder`'s USDC balance.
+/// Error cases:
+/// - the read fails
+async fn balance(chain: &Chain, holder: Address) -> anyhow::Result<U256> {
+    chain.read(chain.token, balanceOfCall { owner: holder }).await
+}
