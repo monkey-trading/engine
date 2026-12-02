@@ -14,8 +14,10 @@ EPISODE_DAYS = (7, 14, 28)  # the below-floor runs counted: a week, the redempti
 
 
 def daily_results(run: dict) -> tuple[np.ndarray, np.ndarray]:
-    """From an unswept run: each lane's NAV change each day, (paths, lanes, days), and the most each path's
-    hourly NAV fell below its daily series, (paths, lanes)."""
+    """From an unswept run: each lane's NAV change each day, (paths, lanes, days), and how far each path's
+    lowest hourly NAV fell below its lowest daily close, (paths, lanes). The run records the path's hourly
+    low once, not each day's, so this is a measure of the path's deepest intraday fall only when that fall
+    came below every close, and an allowance, not a bound, otherwise (the README's Limits say so)."""
     capital = np.asarray(run["capitals"], float)
     nav = np.asarray(run["daily_nav"], float)
     start = np.broadcast_to(capital[None, :, None], nav.shape[:2] + (1,))

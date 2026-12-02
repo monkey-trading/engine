@@ -3,6 +3,7 @@
 import json
 
 from coupon import notice, propose
+from coupon.common import redemption_notice_days
 
 DAY_MS = 86_400_000
 STRESS_LOSSES = (10e6, 30.5e6, 45e6, 61e6, 91.5e6, 122e6)  # an instantaneous loss to the house, USD
@@ -12,7 +13,7 @@ def proposal(tranche: dict, boost: dict) -> dict:
     """The three values, in the genesis's names."""
     chosen = propose.coupon(tranche["runs"], tranche["coupons"])
     c = chosen["coupon_bps"]
-    cut_days = notice.cut_for_window(propose.WINDOW_DAYS, 28)
+    cut_days = notice.cut_for_window(propose.WINDOW_DAYS, redemption_notice_days())
     return {"coupon_bps": c, "tier_boosts_bps": boost["tables"]["whole tranche"][str(c)], "cut_notice_ms": int(cut_days * DAY_MS),
             "cut_notice_days": cut_days, "verdicts": chosen["verdicts"]}
 
@@ -90,6 +91,7 @@ def stress_table(floor: float) -> str:
 def boost_tables(boost: dict, coupon: int) -> str:
     guards = boost["guards"]
     rows = [[g, money(p), *boost["tables"][g][str(coupon)]] for g, p in guards.items()]
+    rows += [["whole tranche, coupon 2,000 bps", money(guards["whole tranche"]), *boost["tables"]["whole tranche"]["2000"]]]
     out = f"### The boost no holder of a given size profits from farming, at a coupon of {coupon} bps\n\n" + table(
         ["Largest holding guarded", "Principal", "Tier 0", "Tier 1", "Tier 2", "Tier 3"], rows)
     rows = [[f"{money(v)} a 30 days", money(a)] for v, a in zip(boost["volumes"][1:], boost["annual_cost"][1:])]
@@ -102,7 +104,7 @@ def boost_tables(boost: dict, coupon: int) -> str:
 
 def notice_tables(n: dict) -> str:
     rows = [[r["cut_days"], r["request_window_days"], r["stretch_days"], money(r["zero_income_shortfall"]), pct(r["zero_income_shortfall_share"])] for r in n["cuts"]]
-    out = f"### The cut notice, redemption notice 28 days, coupon {n['coupon_bps']} bps\n\n" + table(
+    out = f"### The cut notice, redemption notice {n['redemption_days']} days, coupon {n['coupon_bps']} bps\n\n" + table(
         ["Cut notice, days", "Days to ask to redeem after the vote is logged", "Days a coupon runs on after stakers decide", "Shortfall if the house earns nothing meanwhile", "Share of floor"], rows)
     rows = [[q["quiet_days"], q["income"], q["day"], money(q["daily_income"]), money(q["shortfall"]), pct(q["shortfall_share"]),
              "never" if q["recovery_days"] == float("inf") else f"{q['recovery_days']:.1f}"] for q in n["quiet"]]
@@ -118,7 +120,7 @@ def balance_table(tranche: dict, coupon: int) -> str:
         rows.append([label(name), money(none["stakers_mean"]), money(at["coupon_paid_mean"]), money(at["stakers_mean"]),
                      f"{at['coupon_paid_mean'] / (at['stakers_mean'] + at['coupon_paid_mean']):.1%}"])
     return "### Notes and stakers at the same flow (k = 3, a year)\n\n" + table(
-        ["Scenario", "Stakers' distributions, no notes", "Coupon paid", "Stakers' distributions with the notes", "Coupon as a share of what stakers and notes receive"], rows)
+        ["Scenario", "Stakers' distributions, no coupon", "Coupon paid", "Stakers' distributions, with the coupon", "Coupon as a share of what stakers and notes receive"], rows)
 
 
 def write(results, tranche: dict, income: dict, boost: dict, notice_result: dict) -> None:

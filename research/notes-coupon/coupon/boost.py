@@ -35,7 +35,7 @@ def sigma_1s_bps(vol_ann: float) -> float:
 
 def fee_at_hold(hold_s: float) -> float:
     """The profit fee at a hold, as a share of the gain: the launch hold curve, and no tier's discount
-    reaches below it at this hold (the discounted base is 8% to 10%, the curve 46% at 60 seconds)."""
+    reaches below it at this hold (the discounted base is 8% to 10%, the curve 64% at 60 seconds)."""
     use_spread_calibration()
     from calib.fee import fee_at
     from caps.pricing import fee_points

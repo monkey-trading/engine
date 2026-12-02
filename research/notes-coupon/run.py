@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from coupon.common import RESULTS, liquidity_floor  # noqa: E402
+from coupon.common import RESULTS, liquidity_floor, redemption_notice_days  # noqa: E402
 
 COVERAGE = (0, 1, 3, 5)  # k, in multiples of the junior equity: the lanes' gross capital is floor x (1 + k)
 SENSITIVITY_COVERAGE = (0, 3)
@@ -150,8 +150,8 @@ def stage_boost(args):
     tranche_cap = 3 * floor  # the claims the notes hold at k = 3 over the floor, the most one holder can have at launch
     owner_style = [0, 1000, 2500, 5000]  # the emissions boosts' shape, for comparison
     cap = bounds()["boost_bps"][1]
-    guards = {"whole tranche": tranche_cap, "a quarter": tranche_cap / 4, "a tenth": tranche_cap / 10, "$5M": 5e6, "$1M": 1e6}
-    coupons = (400, 600, 800, 1000, 1200)
+    guards = {"whole tranche": tranche_cap, "whole tranche at k = 5": 5 * floor, "a quarter": tranche_cap / 4, "a tenth": tranche_cap / 10, "$5M": 5e6, "$1M": 1e6}
+    coupons = (400, 600, 800, 1000, 1200, 2000)
     write("boost.json", {
         "hold_s": 60.0, "fee_at_hold": costs[0]["fee"], "volumes": volumes, "tranche_claims": tranche_cap,
         "farming": costs, "cheapest": costs[0]["symbol"], "cheapest_bps": cheapest,
@@ -167,7 +167,7 @@ def stage_notice(args):
     from coupon import notice, propose, tranche
 
     floor = liquidity_floor()
-    redemption = 28
+    redemption = redemption_notice_days()
     claims = propose.COVERAGE_MULTIPLE * floor
     coupon = propose.coupon(read("tranche.json")["runs"], read("tranche.json")["coupons"])["coupon_bps"]
     cuts = (35, 42, 56, 70, 90, 120, 180)

@@ -61,3 +61,9 @@ def bounds() -> dict:
     return {"coupon_bps": span("COUPON_BPS"), "boost_bps": span("BOOST_BPS"), "coverage_bps": span("COVERAGE_BPS"),
             "redemption_notice_days": span("REDEMPTION_NOTICE_MS"),
             "max_cut_notice_days": int(re.search(r"MAX_CUT_NOTICE_MS: Millis = (\d+) \* DAY_MS", text).group(1))}
+
+
+def redemption_notice_days() -> int:
+    """The redemption notice the production genesis sets, in days."""
+    with (REPO / "config" / "production-genesis.toml").open("rb") as fh:
+        return tomllib.load(fh)["genesis"]["notes"]["redemption_notice_ms"] // DAY_MS

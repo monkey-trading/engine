@@ -1494,7 +1494,7 @@
      "0": {
       "coupon_paid_mean": 0.0,
       "stakers_mean": 54714394.2752,
-      "held_days_share": 0.013678472222222222,
+      "held_days_share": 0.013624444444444444,
       "depth_p99": 0.008422819672131147,
       "depth_max": 0.008422819672131147,
       "episode_p99_days": 3.0,
@@ -2070,7 +2070,7 @@
      "0": {
       "coupon_paid_mean": 0.0,
       "stakers_mean": 274478715.1296,
-      "held_days_share": 0.07244541666666666,
+      "held_days_share": 0.07244513888888889,
       "depth_p99": 0.1776616393442623,
       "depth_max": 0.1776616393442623,
       "episode_p99_days": 8.0,

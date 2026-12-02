@@ -32,10 +32,11 @@ class Tranche:
 
 def run(t: Tranche, result: np.ndarray, dip: np.ndarray | None = None) -> dict:
     """Carries the tranche through `result`, (paths, days), the house's NAV change each day. The
-    house starts at the floor with every claim outstanding. `dip` (paths,) is the most the hourly NAV
-    fell below the daily series, taken against the deepest junior equity.
+    house starts at the floor with every claim outstanding. `dip` (paths,) is how far the path's lowest
+    hourly NAV fell below its lowest daily close (`analysis.daily_results`), taken against the deepest junior
+    equity.
 
-    Returns, per path: `paid` and `held` (days with nothing distributed), `episode` (the longest run of
+    Returns, per path: `paid` and `held` (days ending below the floor, so with nothing distributed), `episode` (the longest run of
     days ending below the floor), `depth` (the deepest shortfall below the floor, a share of it),
     `impaired` (the largest share of its claims the notes lost, at the daily closes and with `dip`) and
     the totals `coupon`."""
@@ -62,7 +63,7 @@ def run(t: Tranche, result: np.ndarray, dip: np.ndarray | None = None) -> dict:
         short = junior < t.floor * (1 - 1e-9)  # below the floor beyond float rounding
         below = np.where(short, below + 1, 0)
         episode = np.maximum(episode, below)
-        held += (out == 0.0)
+        held += short
         depth = np.maximum(depth, np.maximum(t.floor - junior, 0.0) / t.floor)
     deepest = lowest - (0.0 if dip is None else dip)
     impaired = np.where(claims > 0, np.clip(-deepest / np.maximum(claims, 1e-9), 0.0, 1.0), 0.0)

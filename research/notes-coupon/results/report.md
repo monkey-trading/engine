@@ -44,7 +44,7 @@ cut_notice_ms = 4838400000 # 56 days
 
 ### Notes and stakers at the same flow (k = 3, a year)
 
-| Scenario | Stakers' distributions, no notes | Coupon paid | Stakers' distributions with the notes | Coupon as a share of what stakers and notes receive |
+| Scenario | Stakers' distributions, no coupon | Coupon paid | Stakers' distributions, with the coupon | Coupon as a share of what stakers and notes receive |
 |---|---|---|---|---|
 | t0 current baseline | $575.9M | $5.6M | $571.5M | 1.0% |
 | t0 target baseline | $219.1M | $5.6M | $214.6M | 2.5% |
@@ -110,10 +110,12 @@ cut_notice_ms = 4838400000 # 56 days
 | Largest holding guarded | Principal | Tier 0 | Tier 1 | Tier 2 | Tier 3 |
 |---|---|---|---|---|---|
 | whole tranche | $91.5M | 0 | 1 | 28 | 289 |
+| whole tranche at k = 5 | $152.5M | 0 | 0 | 17 | 173 |
 | a quarter | $22.9M | 0 | 4 | 115 | 1159 |
 | a tenth | $9.2M | 0 | 11 | 289 | 2898 |
 | $5M | $5.0M | 0 | 21 | 530 | 5304 |
 | $1M | $1.0M | 0 | 106 | 2652 | 10000 |
+| whole tranche, coupon 2,000 bps | $91.5M | 0 | 0 | 8 | 86 |
 
 ### What each tier costs to hold by farming
 

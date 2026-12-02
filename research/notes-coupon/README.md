@@ -16,9 +16,9 @@ format. The trading server's genesis is unchanged.
 | Boost for volume tiers 0 to 3, in bps of the coupon | 0, 1, 28, 289 | `tier_boosts_bps = [0, 1, 28, 289]` |
 | Cut notice | 56 days | `cut_notice_ms = 4838400000` |
 
-- A coupon of 6% leaves the stakers at least 91.8% of the distributions they would receive without
-  the notes in every scenario the study runs, the worst being a quarter of the target client's flow at
-  tier 0. At the cap study's flow the coupon costs them 0.3% to 1%.
+- A coupon of 6% leaves the stakers at least 91.8% of the distributions they would receive with
+  the notes and no coupon in every scenario the study runs, the worst being a quarter of the target
+  client's flow at tier 0. At the cap study's flow the coupon costs them 0.3% to 0.8%.
 - No scenario impairs the notes. In 12 scenarios and 20,000 chained years each, at every coupon up to the
   protocol's 20%, the junior equity never goes below zero. The deepest shortfall below the floor is 29%
   of it, in a year with doubled volatility. The notes lose their first dollar only after a loss of
@@ -66,8 +66,9 @@ held-back days rises by more than 5 points, or when any year impairs the notes.
 
 Only the stakers' test binds. A quarter of the target client's flow at tier 0 is the worst scenario at
 every coupon, so a flow lower than the study's sensitivities would lower the coupon the same test
-allows. The coupon costs the stakers $5.6M in the first year, whatever the flow, because the claims are
-$91.5M at the start and grow with the coupon. Over the scenarios the stakers keep between 91.8% and
+allows. The coupon paid is $5.6M in the first year, whatever the flow, because the claims are $91.5M at
+the start and grow with the coupon. The stakers bear four fifths of it, $4.5M, and the operator in
+effect the rest. Over the scenarios the stakers keep between 91.8% and
 99.7% of their distributions at 600 bps.
 
 The coupon seldom holds the junior equity below the floor, because the house's days are almost always
@@ -85,9 +86,9 @@ of it.
 ### The stakers and the notes
 
 A staker is paid four fifths of each distribution, and the operator in effect a fifth. At the same
-flow, with the notes at k = 3 and a coupon of 600 bps, a year of results is:
+flow, with the notes at k = 3, a year of results with no coupon and with a coupon of 600 bps is:
 
-| Scenario | Stakers a year, no notes | Coupon paid | Stakers a year, with notes | Coupon as a share of the stakers' and the coupon |
+| Scenario | Stakers a year, no coupon | Coupon paid | Stakers a year, with the coupon | Coupon as a share of the stakers' and the coupon |
 |---|---|---|---|---|
 | Cap study's flow, tier 0 | $575.9M | $5.6M | $571.5M | 1.0% |
 | Target client, tier 0 | $219.1M | $5.6M | $214.6M | 2.5% |
@@ -110,8 +111,9 @@ the notes:
 
 The figures at tier 3 and at four times the flow rest on 150 to 200 paths and move by a factor of two
 between coverages, so they give an order of magnitude only. The conclusion does not depend on them: the
-6% coupon is above the notes' return at the flows the study measures, and below it once flow is a few
-times the target client's, which is when the caps bind. The notes stay closed in production until a
+6% coupon is above the notes' return at tier 0 at the flows the study measures, and below it once flow
+is a few times the target client's, which is when the caps bind. At tier 3 on the cap study's flow the
+return is already 14%. The notes stay closed in production until a
 vote raises k, so the stakers choose when to open them.
 
 ### What the notes lose
@@ -160,10 +162,23 @@ coupon of 600 bps, rounded down: 0, 1, 28 and 289 bps. The table shows the boost
 | $5M | 21 | 530 | 5,304 |
 | $1M | 106 | 2,652 | 10,000 |
 
-Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3, the shape of the emissions boosts, are worth
+The guarantee holds only for the terms the study runs. A vote that raises k to 5 or the coupon to its
+20% bound applies at once, because a change that helps holders waits for no notice, and it enlarges
+the largest holding or the extra coupon on it. The proposed boosts are then no longer safe against a
+holder of the whole tranche:
+
+| Terms | Tier 1 | Tier 2 | Tier 3 |
+|---|---|---|---|
+| k = 3 and a coupon of 600 bps, as proposed | 1 | 28 | 289 |
+| k = 5 ($152.5M) and 600 bps | 0 | 17 | 173 |
+| k = 3 and 2,000 bps | 0 | 8 | 86 |
+
+A vote that raises either term should lower the boosts with it, or accept that a holder of most of the
+tranche profits from farming tier 3 by the difference. Boosts of 1,000, 2,500 and 5,000 bps at tiers 1 to 3, the shape of the emissions boosts, are worth
 farming above holdings of $0.1M, $1.1M and $5.3M. The proposed boosts are small, and the reason to
 start there is the direction of the vote. A boost raised by a vote applies at once, and a boost cut
-waits out the cut notice, so the table can be raised once the tranche is spread over holders and no holding is large. If every claim sat at tier 3, the boosts would cost the stakers $159k a
+waits out the cut notice, so the table can be raised once the tranche is spread over holders and no
+holding is large. If every claim sat at tier 3, the boosts would cost the stakers $159k a
 year, 0.07% of their distributions at the target client's flow at tier 0.
 
 ### The cut notice
@@ -225,8 +240,10 @@ junior equity above the floor:
 A note is worth `min(1, max(0, NAV) / claims)`, so it loses only when the junior equity is negative, by
 the share of its claims the shortfall is. The tranche starts at the floor with every claim outstanding,
 the worst case for the coupon. A year is four 90-day paths chained, drawn at random from a run's paths,
-20,000 times. The hourly dip below each path's daily NAV is taken against the deepest junior equity, so a
-loss that fell and recovered within a day counts against the notes.
+20,000 times. The run records each path's lowest hourly NAV once, so the study takes how far that low
+fell below the path's lowest daily close against the path's deepest junior equity. It is an allowance for
+an intraday fall, not a bound on one: a fall inside a day that recovers by its close is seen only when
+it is the path's lowest.
 
 ### The coupon, the boosts and the cut notice
 
@@ -257,11 +274,13 @@ smaller of the two readings and so the cheaper to farm.
 - **The flow is the cap study's.** Income scales with the flow, and the study's flow is a reference
   venue's, not the trading server's. The coupon rule is stated as a share of the stakers' distributions
   so that it can be re-read at another flow: the coupon costs the stakers $4.5M a year, and they keep 90%
-  when their distributions without the notes are at least $45M.
+  when their distributions with the notes and no coupon are at least $45M.
 - **Few paths.** Unswept runs use 500 paths and the sensitivities 200, so a chained year draws from them
   and a loss rarer than a few in a thousand paths is not measured. The stress table covers it.
 - **Daily epochs.** The tranche reads the NAV at each day's end, and the hourly dip is an allowance, not a
-  path. The coupon accrues at epoch ends as the engine does, but the engine's close also needs house cash
+  path. The worst day in the study is a $6.3M loss and the deepest shortfall leaves $21.6M of junior
+  equity, so an intraday fall about three times the worst day's, on the deepest day, would be needed
+  before the notes lose. The coupon accrues at epoch ends as the engine does, but the engine's close also needs house cash
   to cover the distribution, which the model does not track.
 - **No exits.** The claims stay at k = 3 of the floor and compound. A holder who redeems lowers the coupon
   paid, and redemptions are paid from house cash, which the study does not constrain.

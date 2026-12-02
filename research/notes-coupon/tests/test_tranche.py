@@ -16,7 +16,7 @@ def run(result, claims=300.0, rate=1000.0, dip=None):
 def test_no_coupon_and_no_income_leaves_the_junior_equity_at_the_floor():
     out = run([0.0] * 10, rate=0.0)
     assert out["paid"][0] == 0 and out["episode"][0] == 0 and out["depth"][0] == 0
-    assert out["held"][0] == 10  # nothing to distribute
+    assert out["held"][0] == 0  # at the floor, not below it
 
 
 def test_income_above_the_coupon_is_distributed_and_the_coupon_is_not():
@@ -76,3 +76,8 @@ def test_quiet_stretch_recovery_is_the_coupon_owed_over_the_net_income():
     assert out["shortfall"] == pytest.approx(owed)
     assert out["recovery_days"] == pytest.approx(owed / (10_000.0 - out["claims"] * 0.1 / 365))
     assert tranche.quiet_recovery(1000.0, 3.0e6, 90, 100.0)["recovery_days"] == float("inf")
+
+
+def test_a_held_back_day_is_a_day_that_ends_below_the_floor():
+    out = run([0.0, 0.0, 5.0])
+    assert out["held"][0] == 2
