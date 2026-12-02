@@ -298,11 +298,15 @@ fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is
     assert!(line.summary.contains("6000000 USD more than house cash can pay"), "{}", line.summary);
     assert!(line.summary.contains("redemption 4 "), "{}", line.summary);
     assert_eq!(line.severity, Some(Severity::Warning));
-    // After a restart with nothing held, an episode from before it resolves, once.
-    let mut restarted = NotesAlert::default();
+    // After a restart on a log that queued a redemption, with nothing held, an episode from before it resolves, once.
+    let mut restarted = NotesAlert::after_start(true);
     let lines = capture(|| restarted.note(None));
     assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [resolved]);
     assert!(capture(|| restarted.note(None)).is_empty());
+    // A head still held after a restart pages again.
+    assert_eq!(capture(|| NotesAlert::after_start(true).note(held(4))).len(), 1);
+    // On a log that never queued one, nothing is open.
+    assert!(capture(|| NotesAlert::after_start(false).note(None)).is_empty());
 }
 
 // ── Helpers ──

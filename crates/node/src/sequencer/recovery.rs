@@ -272,6 +272,7 @@ impl Sequencer {
         let dedup_checkpoint_seq = last_signed_checkpoint.as_ref().map(|checkpoint| checkpoint.seq);
         let close_spread_ceilings = cfg.close_spread_ceilings.clone();
         let (last_ts, start) = (engine.now(), past_held_quotes(&engine));
+        let queued_redemptions = engine.notes().is_some_and(|notes| notes.next_ticket > 0);
         let mut sequencer = Self {
             legacy_deposits,
             legacy_approvals,
@@ -298,7 +299,7 @@ impl Sequencer {
             close_spread_ceilings,
             deficit: DeficitAlert::default(),
             loss: LossAlert::default(),
-            notes_alert: NotesAlert::default(),
+            notes_alert: NotesAlert::after_start(queued_redemptions),
             benchmark_alerts: BenchmarkAlerts::default(),
             access_alerts,
             operator: cfg.operator,

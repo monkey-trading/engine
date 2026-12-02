@@ -5,20 +5,21 @@ use tracing::{info, warn};
 
 /// The alert's state: whether an episode may be open, and the ticket whose page it is. Every ticket behind a held one
 /// waits for it, so the alert pages when a ticket is first held and resolves when it is paid or another is held, which
-/// is one episode for each held ticket. A new process holds an episode open without a ticket, since one may be from
-/// before a restart: a head held then pages again, which the router takes as a repeat, and no head held resolves it.
+/// is one episode for each held ticket.
+#[derive(Default)]
 pub(in crate::sequencer) struct NotesAlert {
     open: bool,
     ticket: Option<u64>,
 }
 
-impl Default for NotesAlert {
-    fn default() -> Self {
-        Self { open: true, ticket: None }
-    }
-}
-
 impl NotesAlert {
+    /// The alert of a process that starts on a log where `queued` says a redemption was ever queued: an episode from
+    /// before the start may be open, without a ticket this process knows, so a head held then pages again, which the
+    /// router takes as a repeat, and no head held resolves it. A log with no redemption ever queued has none open.
+    pub(in crate::sequencer) fn after_start(queued: bool) -> Self {
+        Self { open: queued, ticket: None }
+    }
+
     /// Takes the queue's head after a command: raises `notes_redemption_held` the first time `held` names a ticket,
     /// with the shortfall at that time in the message, pages nothing more however many commands find it still
     /// unpaid, and resolves the episode once no ticket is held, or a later one is.
