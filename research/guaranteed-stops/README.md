@@ -429,18 +429,21 @@ The gap and trigger statistics rest on these numbers of observations, also in th
   income on the opening fill. A stop that triggers pays the closing spread the house forgoes, at the
   first band.
 - **MSFT rests on two gaps.** Its minimum distance, 750 bps, is the first at which its loaded premium
-  falls within a third of the distance: at 150, 200, 300 and 500 bps the premium is 36%, 35%, 40% and 39% of
-  it. The inputs are right. The window's three largest closure gaps, +1,111 bps on 2026-07-30, +941 on
-  2025-05-01 and -909 on 2026-01-29, are earnings releases (`data/derived/earnings_gaps.csv`) that the
-  daily bars show within 73 bps (`largest_gaps.csv`), and EDGAR gives MSFT 43 releases on the right sessions. The window is noisier than the
-  history: its 8 releases average 649 bps against 393 bps over all 43, 1.65 times (LLY, AVGO and ORCL
-  are higher, at 1.95, 1.88 and 1.78; `earnings_window.csv`). The loading takes the tail ratio at no less than 1
-  (MSFT's is 0.88), so those gaps count in full. Leaving out either upward gap from the hourly window gives
-  175 bps and a premium of 53 to 56 bps, and leaving out all three 125 bps and 38 bps; the pooled gap-timed
-  curves, built from the daily history, keep them (`gap_sensitivity.csv`, `run.py events`). The row is therefore a threshold effect of two events, not
-  an input error, and the proposal keeps it. Its cap ratio of 0.52 follows from the distance, since `h` is the
-  worst gap less 750 bps; a book at the cap loses a fifth of what the exposure cap's ordinary positions lose in the worst gap
-  (0.52 x 463 bps over 1,213 bps), as in every other market.
+  falls within a third of the distance: at 150, 200, 300 and 500 bps the premium is 36%, 35%, 40% and
+  39% of it. The study checked the inputs and found them right. The window's three largest closure
+  gaps are earnings releases (`data/derived/earnings_gaps.csv`): +1,111 bps on 2026-07-30, +941 on
+  2025-05-01 and -909 on 2026-01-29, each a log return, and the daily bars show the same three within
+  73 bps (`largest_gaps.csv`). EDGAR gives MSFT 43 releases on the right sessions.
+  The window is noisier than the history. Its 8 releases average 649 bps against 393 bps over all 43,
+  1.65 times; LLY, AVGO and ORCL are higher, at 1.95, 1.88 and 1.78 (`earnings_window.csv`). The loading
+  takes the tail ratio at no less than 1, and MSFT's is 0.88, so those gaps count in full.
+  Leaving either upward gap out of the hourly window gives 175 bps and a premium of 53 to 56 bps, and
+  leaving out all three gives 125 bps and 38 bps. The pooled gap-timed curves, built from the daily
+  history, keep them (`gap_sensitivity.csv`, `run.py events`).
+  The row is therefore a threshold effect of two events, not an input error, and the proposal keeps it.
+  Its cap ratio of 0.52 follows from the distance, since `h` is the worst gap less 750 bps. A book at
+  the cap loses a fifth of what ordinary positions at the exposure cap lose in the worst gap, as in
+  every other market: 0.52 x 463 bps over 1,213 bps, where 1,213 bps is the worst gap as a simple return.
 - **Stress widening is noisy.** It rests on the top 2% and 0.5% of hours and the three after each, a few
   hundred entries a market, and the ratio multiplies a curve the data price at few distances. Eleven
   market-levels have no priced stressed distance.

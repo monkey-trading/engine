@@ -97,11 +97,11 @@ def events_section() -> str:
     window = [[r["symbol"], r["releases"], f(r["mean_abs_gap_bps"], 0), r["window_releases"], f(r["window_mean_abs_gap_bps"], 0), f(r["window_over_history"], 2)]
               for r in io.read_rows("earnings_window.csv")]
     largest = [[r["symbol"], r["date"], f(r["hourly_gap_bps"], 0), f(r["daily_gap_bps"], 0)] for r in io.read_rows("largest_gaps.csv")]
-    sens = [[r["scenario"], r["gaps_changed"], f(r["min_distance_bps"], 0), f(r["premium_bps"]), f(r["max_distance_bps"], 0)] for r in io.read_rows("gap_sensitivity.csv")]
+    sens = [[r["symbol"], r["scenario"], r["gaps_changed"], f(r["min_distance_bps"], 0), f(r["premium_bps"]), f(r["max_distance_bps"], 0)] for r in io.read_rows("gap_sensitivity.csv")]
     return ("## Earnings gaps in the window against the history\n\n"
             + table(["Share", "Releases", "Mean absolute gap bps", "In window", "Window mean bps", "Window over history"], window)
             + "\n\n## The checked share's largest gaps in the window\n\n" + table(["Share", "Date", "Hourly bars bps", "Daily bars bps"], largest)
-            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Max distance bps"], sens))
+            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Share", "Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Max distance bps"], sens))
 
 
 def write() -> None:

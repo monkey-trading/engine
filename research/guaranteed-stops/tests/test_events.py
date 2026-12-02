@@ -26,19 +26,40 @@ def test_earnings_window_skips_the_first_session_and_splits_history_from_window(
     assert np.isclose(row["window_over_history"], 1.25)
 
 
-def test_largest_gaps_takes_the_window_closures_by_size_and_leaves_out_breaks():
-    # 25 hourly steps with a 1-hour break after step 4 (a futures' daily break) and a weekend-sized closure after step 14
-    rows = []
-    for i in range(60):
-        rows.append([CLOSED] * 4 if i in (5, *range(15, 40)) else DAY)
-    rows[6] = [-30000, 1000, -1000, 0]    # after a 1-hour break: not a closure gap
-    rows[40] = [-20000, 1000, -1000, 0]   # after the 25-hour closure: a closure gap
-    rows[3] = [50000, 1000, -1000, 0]     # inside a session: not a closure gap
-    t = build("T", "fx", np.array(rows, dtype=np.int32), 1 / 24, 1.0, datetime(2025, 1, 6))
+def hourly_track(closures: list[tuple[int, float]]):
+    """A track of 3 open hours, then for each (closed hours, gap in bps) the closure and 3 open hours after it."""
+    rows = [DAY] * 3
+    for hours, gap in closures:
+        rows += [[CLOSED] * 4] * hours + [[round(gap * 100), 1000, -1000, 0]] + [DAY] * 2
+    return build("T", "fx", np.array(rows, dtype=np.int32), 1 / 24, 1.0, datetime(2025, 1, 6))
+
+
+def test_largest_gaps_ranks_window_closures_by_size_and_pairs_each_with_the_daily_gap():
+    # the 1-hour closure is a futures' daily break, not a closure; the signed order (+150, +60, +10) differs from the size order
+    t = hourly_track([(25, -200.0), (25, 150.0), (1, -300.0), (25, -40.0), (25, 60.0), (25, 10.0)])
     out = events.largest_gaps(t)
-    assert [e["step"] for e in out] == [40] and np.isclose(out[0]["hourly_gap_bps"], -200.0)
-    t.stamp = [datetime(2020, 1, 1)] * len(t.stamp)   # before the window
+    assert [round(e["hourly_gap_bps"]) for e in out] == [-200, 150, 60] and len(out) == events.LARGEST
+    assert all(np.isnan(e["daily_gap_bps"]) for e in out)
+    daily_gaps = {(date.fromisoformat(e["date"]) - date(2025, 1, 6)).days: g for e, g in zip(out, (-230.0, 170.0, 90.0), strict=True)}
+    paired = events.largest_gaps(t, share_track(date(2025, 1, 6), daily_gaps, set(), n=14))
+    assert [round(e["daily_gap_bps"]) for e in paired] == [-230, 170, 90]
+    t.stamp = [datetime(2020, 1, 1) + (x - t.stamp[0]) for x in t.stamp]   # before the window
     assert events.largest_gaps(t) == []
+
+
+def test_gap_sensitivity_removes_each_largest_gap_and_then_all_of_them(monkeypatch):
+    seen = []
+    monkeypatch.setattr(events, "repriced", lambda symbol, track, deltas, *rest: seen.append(deltas) or {"min_distance_bps": 1, "premium_bps": 2, "max_distance_bps": 3})
+    monkeypatch.setattr(events.io, "read_rows", lambda name: [{"symbol": "T", "sigma_gap_bps": 1.0}])
+    t = hourly_track([(25, -200.0), (25, 300.0), (25, 10.0), (25, -20.0)])
+    gaps = events.closure_gaps(t)
+    largest = events.largest_gaps(t)
+    out = events.gap_sensitivity("T", t, largest)
+    assert [r["gaps_changed"] for r in out] == [0, 1, 1, 1, 3]
+    assert out[0]["scenario"] == "committed" and out[-1]["scenario"] == f"without the {events.LARGEST} largest"
+    assert seen[0] == {} and [list(d) for d in seen[1:4]] == [[e["step"]] for e in largest]
+    assert all(d[e["step"]] == -gaps[e["step"]] for d, e in zip(seen[1:4], largest, strict=True))
+    assert seen[4] == {e["step"]: -gaps[e["step"]] for e in largest}
 
 
 def test_repriced_gives_the_committed_row_with_no_gap_changed_and_moves_with_a_removed_gap():
