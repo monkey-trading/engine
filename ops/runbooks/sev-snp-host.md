@@ -1046,6 +1046,14 @@ each, and give it the vCPUs at which step 5's load test stops being short of CPU
 soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
 ```
 
+Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and its
+days begin at even hours, so each restart, every two hours from the soak's start, then goes on from a
+daily snapshot a few minutes old. The load generator's clients give up once the trading server has been
+unreachable for 7 minutes. A restart from an older snapshot takes longer: in the guest at ten times
+launch flow, one that went on from a snapshot taken 1 hour 44 minutes earlier replayed 1.96 million
+instructions in 412 seconds. A trusted-time fault straight after it kept the clients out past their
+limit, which stopped the generator, and every later interval measured nothing.
+
 ### The log's own disk under the soak
 
 A flush of the derived stores' buffered writes on the log's disk can hold the log's batch syncs, which
