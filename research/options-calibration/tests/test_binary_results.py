@@ -32,7 +32,7 @@ def test_toml_matches_json():
         assert len(u["hour_factor_bps"]) == 24 and 0 < u["staleness_ms"] <= 3_600_000
         ratios = [r for _, r in u["vol_ratio_by_life_bps"]]
         assert ratios == sorted(ratios) and 0 < ratios[0] < 10_000
-        assert [e["kind"] for e in u["expiries"]] == list(P.KINDS)
+        assert [e["kind"] for e in u["expiries"]] == list(P.LAUNCH_KINDS)
 
 
 @needs

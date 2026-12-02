@@ -5,6 +5,8 @@ import math
 from opts.common import CURRENCIES
 
 KINDS = ("hourly", "daily", "weekly")
+LAUNCH_KINDS = ("daily", "weekly")  # the expiries the proposal lists: hourly is analysed here and deferred, its ceilings being a few dollars
+WEEKLY_OFFSET_OF_DAILY_RUNG = 0.5  # the weekly grid sits half a daily rung from the daily one, so that no strike is on both
 LIFE_MIN = {"hourly": 60, "daily": 1440, "weekly": 10_080}
 LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
@@ -64,6 +66,21 @@ def base_spread(tails):
     return max(BASE_SPREAD_FLOOR, math.ceil(2.0 * edge / BASE_SPREAD_STEP - 1e-9) * BASE_SPREAD_STEP)
 
 
+def daily_strikes_in_reach(push_usd, daily_rung_usd, offset_share=WEEKLY_OFFSET_OF_DAILY_RUNG):
+    """The most daily strikes a push of `push_usd` flips beside a weekly strike that lies `offset_share` of a daily rung from the
+    daily grid: on the nearer side the grid is that far away and on the other the rest of a rung, and the push goes one way."""
+    near = offset_share * daily_rung_usd
+    sides = (near, daily_rung_usd - near) if near > 0 else (0.0, daily_rung_usd)
+    return max(int((push_usd - d) // daily_rung_usd) + 1 if push_usd >= d else 0 for d in sides)
+
+
+def weekly_ceiling_net_of_daily(weekly_cost_usdc, daily_ceiling_usdc, push_usd, daily_rung_usd):
+    """The weekly strike's ceiling less the daily strikes the same push reaches, each at the daily ceiling, so that the payout of
+    everything one push flips stays within what the push costs (never below zero), as two significant figures."""
+    n = daily_strikes_in_reach(push_usd, daily_rung_usd)
+    return payout_ceiling(max(weekly_cost_usdc - n * daily_ceiling_usdc, 0.0))
+
+
 def payout_ceiling(cost_usd, window_min=1):
     """The most one strike may pay: the cheapest push that moves the settlement by `REACH` of a rung, once for each minute of
     the window it must be held through (the book refills at least that often), rounded down to two significant figures."""
@@ -103,7 +120,9 @@ def toml(p: dict) -> str:
         "# way: a spread is the width between what a client pays and what the client sells back at, and half of it is paid on the way in. A",
         "# bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is the round number in `strike_steps_tenths`",
         "# nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its listing, and it holds the rungs that cover",
-        "# `ladder_half_length_sd_bps` of them either side of the index.",
+        "# `ladder_half_length_sd_bps` of them either side of the index. Each expiry has a grid of its own: the weekly grid is shifted by",
+        "# `strike_offset_of_daily_rung_bps` of a daily rung, so that a daily push reaches no weekly strike and a weekly push reaches fewer daily ones, and the",
+        "# weekly ceiling is net of the daily strikes a weekly push still reaches. Hourly expiries are not listed.",
         "[genesis.params.binaries]",
         f"price_tick_bps = {bps(p['tick'])}",
         "",
@@ -132,7 +151,7 @@ def toml(p: dict) -> str:
                 f"down_bps = [{', '.join(f'[{bps(k)}, {bps(f)}]' for k, f in t['down'])}]",
                 "",
             ]
-        for kind in KINDS:
+        for kind in LAUNCH_KINDS:
             e = u["expiries"][kind]
             lines += [
                 "[[genesis.params.binaries.underlyings.expiries]]",
@@ -147,6 +166,7 @@ def toml(p: dict) -> str:
                 f"max_spread_bps = {bps(MAX_SPREAD)}",
                 f"max_strike_payout_tenth_bps = {e['cap_strike_tenth_bps']}",
                 f"max_expiry_payout_tenth_bps = {e['cap_expiry_tenth_bps']}",
+                f"strike_offset_of_daily_rung_bps = {bps(WEEKLY_OFFSET_OF_DAILY_RUNG) if kind == 'weekly' else 0}",
                 f"max_strike_payout_usdc = \"{e['payout_ceiling_usdc']:.0f}\"",
                 "",
             ]

@@ -144,3 +144,26 @@ def test_the_spot_band_ends_where_the_step_rounds_differently_or_the_window_fail
     assert P.bad_quote_shift_bps(5) <= P.REACH * 100.0 / hi * 1e4 + 1e-9
     assert B.round_step(0.5 * 0.002 * lo * 0.97) != 100.0
     assert B.round_step(0.5 * 0.002 * hi * 1.03) != 100.0 or P.bad_quote_shift_bps(5) > P.REACH * 100.0 / (hi * 1.03) * 1e4
+
+
+def test_a_weekly_push_reaches_fewer_daily_strikes_when_the_grids_are_offset():
+    assert P.daily_strikes_in_reach(500.0, 500.0, offset_share=0.0) == 2  # a strike on both grids: the daily one and the next
+    assert P.daily_strikes_in_reach(500.0, 500.0) == 1  # half a rung off: one within 500
+    assert P.daily_strikes_in_reach(100.0, 500.0) == 0  # a push under half a rung reaches none
+    assert P.daily_strikes_in_reach(1300.0, 500.0) == 3
+
+
+def test_the_weekly_ceiling_is_net_of_the_daily_strikes_its_push_reaches():
+    assert P.weekly_ceiling_net_of_daily(1_000_000.0, 130_000.0, 500.0, 500.0) == 870_000.0
+    assert P.weekly_ceiling_net_of_daily(100_000.0, 130_000.0, 500.0, 500.0) == 0.0  # never below zero
+
+
+def test_the_reference_index_is_the_one_given_else_the_last_candle(monkeypatch):
+    monkeypatch.setattr(L, "last_price", lambda cur: 83_678.29)
+    assert L.reference_spot("BTC") == 83_678.29
+    assert L.reference_spot("BTC", L.parse_spots(["BTC=105000", "ETH=3100"])) == 105_000.0
+    assert L.reference_spot("ETH", {"BTC": 1.0}) == 83_678.29
+    with pytest.raises(ValueError):
+        L.parse_spots(["XRP=1"])
+    with pytest.raises(ValueError):
+        L.reference_spot("BTC", {"BTC": -1.0})

@@ -1,6 +1,7 @@
 {
  "BTC": {
   "spot": 83678.29,
+  "spot_given": false,
   "dvol": {
    "q10": 36.22,
    "q50": 43.33,
@@ -20,6 +21,7 @@
  },
  "ETH": {
   "spot": 2534.22,
+  "spot_given": false,
   "dvol": {
    "q10": 51.17,
    "q50": 66.86,

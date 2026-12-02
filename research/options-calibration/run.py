@@ -11,7 +11,7 @@ Usage (from a virtualenv with requirements.txt, in this directory, after `python
 
 Binary options, in this order, after `fetch.py short`, `fetch.py depth` and the stages above:
     python -I run.py shortvol                short-dated levels, bounds and the index's tails by horizon
-    python -I run.py ladder                  strike spacing and length for each expiry
+    python -I run.py ladder [--spot BTC=P --spot ETH=P]   strike spacing and length for each expiry, at the index given
     python -I run.py window                  the settlement average's lag, flips and what moving it costs
     python -I run.py binrules                window, cut-off, base spread and payout ceiling for each expiry
     python -I run.py binhouse                the house's day against client flow, and the payout caps
@@ -100,7 +100,7 @@ def stage_shortvol(args):
 def stage_ladder(args):
     from opts import stage_ladder
 
-    stage_ladder.run(DERIVED)
+    stage_ladder.run(DERIVED, stage_ladder.parse_spots(args.spot))
 
 
 def stage_window(args):
@@ -135,6 +135,7 @@ STAGES = {"smiles": stage_smiles, "bounds": stage_bounds, "house": stage_house, 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stage", choices=list(STAGES))
+    ap.add_argument("--spot", action="append", default=[], metavar="CUR=PRICE", help="the index to derive the ladder at (ladder stage), once per currency")
     args = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     STAGES[args.stage](args)

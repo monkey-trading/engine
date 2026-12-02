@@ -2,17 +2,19 @@
 
 A binary is a yes/no bet on where the index settles: one USDC if it is at or above the strike at expiry,
 nothing otherwise. It is bought at a price between 0 and 1 that reads as a probability, and sold back at the
-live price less the spread. The study sizes the bets for BTC-USD and ETH-USD at hourly, daily and weekly
-expiries, on a fixed ladder of round strikes that the house lists for each expiry, settled European on the
-index. A bet is paid for in full up front, the price for yes and one less the price for no, so the house's
-risk is the net payout of the bets it holds. The values in [the binary proposal](#the-binary-proposal) are for
-the owner to confirm; nothing here is applied.
+live price less the spread. The study sizes the bets for BTC-USD and ETH-USD at daily and weekly expiries,
+with hourly ones analysed and deferred, on a fixed ladder of round strikes that the house lists for each
+expiry, each expiry's grid offset from the others, settled European on the index. A bet is paid for in full up
+front, the price for yes and one less the price for no, so the house's risk is the net payout of the bets it
+holds. The values in [the binary proposal](#the-binary-proposal) are for the owner to confirm; nothing here is
+applied.
 
 - [The quote](#the-quote): [short-dated volatility](#short-dated-volatility), [jumps](#jumps),
   [bounds](#bounds-on-the-quote)
 - [The settlement window](#the-settlement-window)
 - [The strike ladder](#the-strike-ladder)
 - [Spread, cut-off and payout caps](#spread-cut-off-and-payout-caps)
+- [The offset grids](#the-offset-grids) and [hourly expiries](#hourly-expiries)
 - [The binary proposal](#the-binary-proposal)
 
 ## The quote
@@ -247,14 +249,13 @@ cents apart.
 it above the mid on the way in, and sells back at half of it below. The base of a kind is the largest, over
 the tables of the lives it passes through (a weekly bet's include the daily's and the hourly's), of twice the
 largest gap between a normal's price and the share of history beyond a strike inside one deviation, taking the
-mean of the two sides so that the sample's drift is not priced. It is 2.5 cents for an hourly bet, 3.5 for a
-daily and 3.5 for a weekly for BTC, and 2.5, 3.5 and 3.5 for ETH. The lag term is what a client could win by
-acting on a move of the index the quote has not yet priced, which is the largest change of the whole quote,
-floors included, for the market's markout spread of index move either way (1.68 bps for BTC and 2.53 for ETH,
-the launch genesis's measure of the lag a fill can carry), and the width is twice it, so that the half the
-client pays covers it. A binary near expiry is very sensitive. At 15 minutes to an hourly expiry, with the
-quoted level at its median, a basis point at the money moves the price 3.4 cents, so the lag term is the
-larger part of the spread there.
+mean of the two sides so that the sample's drift is not priced. It is 3.5 cents for a daily bet and 3.5 for a
+weekly for BTC, and 3.5 and 3.5 for ETH. The lag term is what a client could win by acting on a move of the
+index the quote has not yet priced, which is the largest change of the whole quote, floors included, for the
+market's markout spread of index move either way (1.68 bps for BTC and 2.53 for ETH, the launch genesis's
+measure of the lag a fill can carry), and the width is twice it, so that the half the client pays covers it. A
+binary near expiry is very sensitive. At 15 minutes to an hourly expiry, with the quoted level at its median,
+a basis point at the money moves the price 3.4 cents, so the lag term is the larger part of the spread there.
 
 **Cut-off.** After it no new bet is taken. It is the shortest time before expiry at which the lag term at the
 money is within 10 cents wide at the median quoted level of the kind, and no shorter than the window. A daily
@@ -284,42 +285,63 @@ near the window is filled at the quote with that width. The study's days hold ev
 day, with both markets on the same days. A day is a 24-hour window of the index's history, drawn from 48,000
 hourly windows. Its loss is the change in the house's net worth over it: each bet it has sold is worth to it
 the price paid less the bet's value now, which is its payout once settled and its mid price while open. The
-series that matter are the 24 hourly bets, the daily bet that settles in the window and the next, and the
-weekly bet open at its start and, on a Friday, the next. Each series is filled by a Poisson flow, scaled to
-the largest size at which no fill, taken in time order, leaves it past a cap, with no hedging and no
-sell-backs. A bet is bought at the quote's price at its time (the core, the floors and the spread), and a
-series that settles does so on the average of its window, from one noise shared by every series that ends at
-that hour. The flow takes yes or no on a day-wide lean, with a habit of buying the cheaper side, and favours
-near strikes. Two caps bound a series: the per-expiry cap, the most the house can lose over all of an expiry's
-strikes whichever way it settles, and the per-strike cap, the most a single strike's net payout can be. Each
-market's and kind's standalone loss gets an equal share of the budget, and the caps scale together until the
-day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' budget for one market
-(`results/binary_ratio.csv`):
+series that matter are the daily bet that settles in the window and the next, and the weekly bet open at its
+start and, on a Friday, the next. Hourly bets are not in it: they are deferred. Each series is filled by a
+Poisson flow, scaled to the largest size at which no fill, taken in time order, leaves it past a cap, with no
+hedging and no sell-backs. A bet is bought at the quote's price at its time (the core, the floors and the
+spread), and a series that settles does so on the average of its window, from one noise shared by every series
+that ends at that hour. The flow takes yes or no on a day-wide lean, with a habit of buying the cheaper side,
+and favours near strikes. Two caps bound a series: the per-expiry cap, the most the house can lose over all of
+an expiry's strikes whichever way it settles, and the per-strike cap, the most a single strike's net payout
+can be. Each market's and kind's standalone loss gets an equal share of the budget, and the caps scale
+together until the day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' budget for
+one market (`results/binary_ratio.csv`):
 
 - The per-expiry cap does the work. A tighter per-strike cap only throttles volume at the same risk, so the
   proposal sets the tightest one that binds in at most 10% of series, 1.33 times the per-expiry cap. It binds
-  in 3% of series at most, and keeps 99.6% of the volume that a per-strike cap sixteen times the expiry's
+  in 2% of series at most, and keeps 99.2% of the volume that a per-strike cap sixteen times the expiry's
   allows.
 - The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is
-  0.16% to 0.26% of NAV for BTC's hourly bets, 0.82% to 1.16% for its daily ones and 1.20% to 1.67% for its
-  weekly ones. The proposal takes the lowest, so that the day's loss at the 99.9th percentile is within 5%
-  under each flow: 3.5% to 5.0% (`results/binary_flows.csv`).
+  1.14% to 1.50% of NAV for BTC's daily bets and 1.68% to 2.25% for its weekly ones. The proposal takes the
+  lowest, so that the day's loss at the 99.9th percentile is within 5% under each flow: 3.6% to 4.9%
+  (`results/binary_flows.csv`).
 - A budget of 2.5% halves every cap, and one of 10% doubles them. The budget is the binaries' own: the
   options' loss comes on top of it.
 
-The day's loss of both markets at the proposed caps and the base flow: a profit of 0.6% at the median, then
-0.9% at the 90th percentile, 2.6% at the 99th, 4.2% at the 99.9th and 5.3% at the 99.99th of NAV. BTC alone
-loses 2.4% at the 99.9th, ETH alone 2.4%. Spread income if every series filled to its cap each day would be
-about 0.79% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
+The day's loss of both markets at the proposed caps and the base flow: a profit of 0.4% at the median, then
+1.0% at the 90th percentile, 2.8% at the 99th, 4.5% at the 99.9th and 5.4% at the 99.99th of NAV. BTC alone
+loses 2.5% at the 99.9th, ETH alone 2.6%. Spread income if every series filled to its cap each day would be
+about 0.33% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
 simulated flow is uninformed. Against clients who bought the side that wins, the caps bound each series' loss
-from the premiums collected over its life, at most 16.1% of NAV over the series a window can hold. They do not
+from the premiums collected over its life, at most 11.3% of NAV over the series a window can hold. They do not
 bound a day's loss, which also takes the marks at its start: a bet bought before the window at 0.90 and marked
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
-The payout ceilings of [the window](#the-settlement-window) are in dollars and bind first for the hourly bets.
-A strike of an hourly BTC bet may pay at most $11, which is under 0.21% of NAV for any NAV above $6,000. For a
-daily bet the ceiling is $130,000, smaller than 1.09% of NAV above $11.9M. The hourly bets' size is bounded by
-what an attacker can move, not by the house's capital.
+The payout ceilings of [the window](#the-settlement-window) are in dollars. A strike of a daily BTC bet may
+pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $870,000: the
+ceiling its own push would allow, $1,000,000, less the 1 daily strike the same push still reaches (see [the
+offset grids](#the-offset-grids)).
+
+### The offset grids
+
+Every expiry has a grid of its own, offset so that a daily push reaches no weekly strike and a weekly push
+reaches fewer daily ones. A weekly strike is a multiple of the weekly step, and the daily step divides it
+($2,000 weekly and $500 daily for BTC at the median level), so with both grids on round numbers a weekly
+strike is also a daily one, and a push that flips it flips both and pays both ceilings. The weekly grid is
+shifted by half a daily rung, so a weekly strike lies half a daily rung from the nearest daily one: a push of
+a quarter of the daily rung that flips a daily strike does not reach a weekly one, and the weekly push, a
+quarter of a weekly rung, reaches 1 daily strike on the side it goes (against 2 with the grids aligned). The
+weekly ceiling is the cost of its push less the ceilings of those daily strikes, so that everything one push
+flips pays no more than the push costs. The shift is `strike_offset_of_daily_rung_bps` in the proposal.
+
+### Hourly expiries
+
+Hourly bets are not proposed. Their ceiling per strike is $11 for BTC and $110 for ETH at a 5-minute window: a
+rung of a few basis points is cheap to move against the depth of the two venues' books, and the shortest
+window that keeps a bad quote inside a quarter of a rung is 5 minutes. A strike that pays so little is not a
+product, and a longer window costs variance and answers (the table above). The analysis stays here as the
+reason, and the stages still compute the hourly rules (`results/binary_rules.json`); listing them needs a
+settlement source that is harder to move than two venues' books.
 
 ## The binary proposal
 
@@ -348,29 +370,30 @@ down_bps = [[10000, 1690], [12500, 1280], [15000, 980], [17500, 770], [20000, 60
 # ... the daily and weekly tail floors
 
 [[genesis.params.binaries.underlyings.expiries]]
-kind = "hourly"
-life_ms = 3600000
-settlement_window_ms = 300000
-cutoff_ms = 1200000
+kind = "daily"
+life_ms = 86400000
+settlement_window_ms = 1800000
+cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 250
+base_spread_bps = 350
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 211
-max_expiry_payout_tenth_bps = 158
-max_strike_payout_usdc = "11"
+max_strike_payout_tenth_bps = 1524
+max_expiry_payout_tenth_bps = 1143
+strike_offset_of_daily_rung_bps = 0
+max_strike_payout_usdc = "130000"
 # ... the daily and weekly expiries, and ETH-USD's section, in the same form
 ```
 
-| | BTC hourly | BTC daily | BTC weekly | ETH hourly | ETH daily | ETH weekly |
-|---|---|---|---|---|---|---|
-| Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
-| Cut-off | 20 minutes | 45 minutes | 45 minutes | 20 minutes | 45 minutes | 45 minutes |
-| Base spread | 2.5 cents | 3.5 cents | 3.5 cents | 2.5 cents | 3.5 cents | 3.5 cents |
-| Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.20% | 0.17% | 0.86% | 1.28% |
-| Per-strike cap, share of NAV | 0.21% | 1.09% | 1.60% | 0.22% | 1.15% | 1.71% |
-| Per-strike ceiling | $11 | $130,000 | $1,000,000 | $110 | $130,000 | $670,000 |
+| | BTC daily | BTC weekly | ETH daily | ETH weekly |
+|---|---|---|---|---|
+| Settlement window | 30 minutes | 30 minutes | 30 minutes | 30 minutes |
+| Cut-off | 45 minutes | 45 minutes | 45 minutes | 45 minutes |
+| Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
+| Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
+| Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
+| Per-strike ceiling | $130,000 | $870,000 | $130,000 | $540,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
 of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the

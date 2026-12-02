@@ -12,7 +12,7 @@ from opts import binproposal as P
 from opts.bounds import round_down, round_up
 from opts.common import CURRENCIES, RESULTS
 from opts.binproposal import FLOOR_FROM_K
-from opts.stage_binrules import LAG_BPS
+from opts.stage_binrules import ALPHA, HALF_WIDTH_SD, LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
 
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
@@ -71,27 +71,39 @@ def hits(cur, v, short):
     return rows
 
 
+def q10_step(ladder_rows, cur, kind):
+    """The strike step in dollars at the 10th percentile level, as the binary rules read it."""
+    return [r["step_usd"] for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10"
+            and r["alpha"] == ALPHA and r["half_width_sd"] == HALF_WIDTH_SD][0]
+
+
 def run(derived):
     short = json.loads((RESULTS / "short.json").read_text())
     rules = json.loads((RESULTS / "binary_rules.json").read_text())
     house = json.loads((RESULTS / "binary_house.json").read_text())
     floors = read_csv(RESULTS / "tail_floors.csv")
+    ladder_rows = read_csv(RESULTS / "ladder.csv")
     vals = {cur: bounds_for(cur, short[cur]) for cur in CURRENCIES}
     write_csv(RESULTS / "binary_hits.csv", [r for cur in CURRENCIES for r in hits(cur, vals[cur], short[cur])])
     prop = {"tick": P.TICK, "underlyings": {}}
     for cur in CURRENCIES:
         u = vals[cur] | {"lag_tenth_bps": math.ceil(LAG_BPS[cur] * 10 - 1e-9), "hour_factor": short[cur]["hour_profile"], "vol_ratio": short[cur]["ratios"], "expiries": {}}
-        for kind in P.KINDS:
+        for kind in P.LAUNCH_KINDS:
             r = rules[cur]["kinds"][kind]
             cs, ce = house[cur]["caps"][kind]
             u["expiries"][kind] = {k: r[k] for k in ("window_min", "cutoff_min", "alpha", "half_width_sd", "base_spread", "payout_ceiling_usdc")} | {
                 "cap_strike_tenth_bps": P.tenth_bps(cs), "cap_expiry_tenth_bps": P.tenth_bps(ce)}
+        steps = {k: q10_step(ladder_rows, cur, k) for k in P.LAUNCH_KINDS}
+        daily, weekly = u["expiries"]["daily"], u["expiries"]["weekly"]
+        weekly["payout_ceiling_gross_usdc"] = weekly["payout_ceiling_usdc"]
+        weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * steps["weekly"], steps["daily"])
+        weekly["payout_ceiling_usdc"] = P.weekly_ceiling_net_of_daily(weekly["payout_ceiling_gross_usdc"], daily["payout_ceiling_usdc"], P.REACH * steps["weekly"], steps["daily"])
         u["tail_floors"] = {h: {side: [(x["k"], x[f"floor_{side}"]) for x in floors if x["currency"] == cur and x["horizon"] == h and x["k"] >= FLOOR_FROM_K]
                                 for side in ("up", "down")} for h, _ in P.LIFE_KNOTS_MS}
         prop["underlyings"][cur] = u
     summary = []
     for cur in CURRENCIES:
-        for kind in P.KINDS:
+        for kind in P.LAUNCH_KINDS:
             e = prop["underlyings"][cur]["expiries"][kind]
             share = e["cap_strike_tenth_bps"] / 100_000
             summary.append({"currency": cur, "kind": kind, "window_min": e["window_min"], "cutoff_min": e["cutoff_min"], "base_spread": e["base_spread"],

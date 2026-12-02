@@ -70,6 +70,28 @@ def last_price(cur):
     return float(close[-1])
 
 
+def reference_spot(cur, given=None):
+    """The index the ladder, window and ceilings are derived at: the one given (`run.py ladder --spot BTC=105000`) or else the
+    last candle of the data, which is the cap study's last bar and does not follow the price."""
+    given = given or {}
+    if cur in given:
+        if not given[cur] > 0:
+            raise ValueError(f"spot for {cur} must be positive")
+        return float(given[cur])
+    return last_price(cur)
+
+
+def parse_spots(items):
+    """`["BTC=105000", "ETH=3100"]` as {"BTC": 105000.0, "ETH": 3100.0}."""
+    out = {}
+    for it in items or []:
+        cur, _, v = it.partition("=")
+        if cur not in CURRENCIES or not v:
+            raise ValueError(f"expected CUR=PRICE with CUR one of {CURRENCIES}, got {it!r}")
+        out[cur] = float(v)
+    return out
+
+
 def dvol_regimes(cur, days=730):
     _, _, close = io.dvol(cur, 3600)
     x = close[-24 * days:]
@@ -84,15 +106,15 @@ def level_quantiles(cur, short, kind, days=730):
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
 
 
-def run(derived):
+def run(derived, spots=None):
     short = json.loads((RESULTS / "short.json").read_text())
     rows, slope_rows, out = [], [], {}
     shapes = {(r["currency"], r["kind"]): r for r in read_csv(RESULTS / "short_shape_by_kind.csv")}
     tails = read_csv(RESULTS / "jump_tails.csv")
     for cur in CURRENCIES:
-        spot = last_price(cur)
+        spot = reference_spot(cur, spots)
         reg = dvol_regimes(cur)
-        out[cur] = {"spot": spot, "dvol": reg, "kinds": {}}
+        out[cur] = {"spot": spot, "spot_given": bool(spots and cur in spots), "dvol": reg, "kinds": {}}
         for kind, life in LIFE_H.items():
             z = np.load(derived / f"z_{cur}_{kind}.npy")
             for lab, atm in level_quantiles(cur, short[cur], kind).items():

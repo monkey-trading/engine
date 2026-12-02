@@ -41,16 +41,6 @@
     "weekly": 0.7254302502535367
    },
    "expiries": {
-    "hourly": {
-     "window_min": 5,
-     "cutoff_min": 20,
-     "alpha": 0.5,
-     "half_width_sd": 2.5,
-     "base_spread": 0.025,
-     "payout_ceiling_usdc": 11.0,
-     "cap_strike_tenth_bps": 211,
-     "cap_expiry_tenth_bps": 158
-    },
     "daily": {
      "window_min": 30,
      "cutoff_min": 45,
@@ -58,8 +48,8 @@
      "half_width_sd": 2.5,
      "base_spread": 0.035,
      "payout_ceiling_usdc": 130000.0,
-     "cap_strike_tenth_bps": 1094,
-     "cap_expiry_tenth_bps": 821
+     "cap_strike_tenth_bps": 1524,
+     "cap_expiry_tenth_bps": 1143
     },
     "weekly": {
      "window_min": 30,
@@ -67,9 +57,11 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 1000000.0,
-     "cap_strike_tenth_bps": 1604,
-     "cap_expiry_tenth_bps": 1203
+     "payout_ceiling_usdc": 870000.0,
+     "cap_strike_tenth_bps": 2242,
+     "cap_expiry_tenth_bps": 1682,
+     "payout_ceiling_gross_usdc": 1000000.0,
+     "daily_strikes_in_reach": 1
     }
    },
    "tail_floors": {
@@ -349,16 +341,6 @@
     "weekly": 0.8011224862290992
    },
    "expiries": {
-    "hourly": {
-     "window_min": 5,
-     "cutoff_min": 20,
-     "alpha": 0.5,
-     "half_width_sd": 2.5,
-     "base_spread": 0.025,
-     "payout_ceiling_usdc": 110.0,
-     "cap_strike_tenth_bps": 221,
-     "cap_expiry_tenth_bps": 166
-    },
     "daily": {
      "window_min": 30,
      "cutoff_min": 45,
@@ -366,8 +348,8 @@
      "half_width_sd": 2.5,
      "base_spread": 0.035,
      "payout_ceiling_usdc": 130000.0,
-     "cap_strike_tenth_bps": 1149,
-     "cap_expiry_tenth_bps": 861
+     "cap_strike_tenth_bps": 1526,
+     "cap_expiry_tenth_bps": 1145
     },
     "weekly": {
      "window_min": 30,
@@ -375,9 +357,11 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 670000.0,
-     "cap_strike_tenth_bps": 1711,
-     "cap_expiry_tenth_bps": 1283
+     "payout_ceiling_usdc": 540000.0,
+     "cap_strike_tenth_bps": 2245,
+     "cap_expiry_tenth_bps": 1684,
+     "payout_ceiling_gross_usdc": 670000.0,
+     "daily_strikes_in_reach": 1
     }
    },
    "tail_floors": {

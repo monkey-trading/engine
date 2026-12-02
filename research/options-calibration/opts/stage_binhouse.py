@@ -7,7 +7,7 @@ import numpy as np
 
 from opts import binhouse as H
 from opts import io
-from opts.binproposal import FLOOR_FROM_K
+from opts.binproposal import FLOOR_FROM_K, LAUNCH_KINDS
 from opts.common import CURRENCIES, RESULTS
 from opts.stage_binrules import LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
@@ -46,12 +46,12 @@ def simulate(rules_by, mix, seed, paths=PATHS):
     rng = np.random.default_rng(seed)
     u_all = rng.choice(np.array(starts, int), paths)
     tilt_all = rng.beta(*mix.tilt, paths)
-    parts = {(cur, k): [] for cur in rules_by for k in H.KINDS}
+    parts = {(cur, k): [] for cur in rules_by for k in LAUNCH_KINDS}
     for lo in range(0, paths, CHUNK):
         u, tilt = u_all[lo:lo + CHUNK], tilt_all[lo:lo + CHUNK]
         for cur, day in days.items():
             eps = rng.standard_normal((len(u), H.SETTLE_NOISE_SLOTS))  # one noise for every kind that settles at the same hour
-            for k in H.KINDS:
+            for k in LAUNCH_KINDS:
                 parts[(cur, k)].append(H.run_kind(day, u, k, rules_by[cur], mix, rng, tilt, eps))
     return {key: {f: np.concatenate([p[f] for p in v]) for f in v[0]} for key, v in parts.items()}
 
@@ -126,8 +126,8 @@ def run(derived):
     results = simulate(rules_by, H.Mix(), seed)
     best, table = choose_ratio(results)
     tables = [{"ratio": t["ratio"], "capacity_gross_per_day": t["capacity_gross_per_day"], "income_per_day": t["income_per_day"]}
-              | {f"loss_{k}": v for k, v in t["loss_q"].items()} | {f"cap_strike_{c}_{k}": t["caps"][(c, k)][0] for c in CURRENCIES for k in H.KINDS}
-              | {f"expiry_binds_{c}_{k}": t["expiry_cap_binds"][(c, k)] for c in CURRENCIES for k in H.KINDS} for t in table]
+              | {f"loss_{k}": v for k, v in t["loss_q"].items()} | {f"cap_strike_{c}_{k}": t["caps"][(c, k)][0] for c in CURRENCIES for k in LAUNCH_KINDS}
+              | {f"expiry_binds_{c}_{k}": t["expiry_cap_binds"][(c, k)] for c in CURRENCIES for k in LAUNCH_KINDS} for t in table]
     case_rows, case_caps, flows = [], [], {}
     for name, rl, mx, budget in cases(rules_by):
         res = results if name == "base" else simulate(rl, mx, seed)
@@ -137,7 +137,7 @@ def run(derived):
         if name in FLOW_CASES:
             case_caps.append(t["caps"])
         case_rows.append({"case": name, "budget": budget, "capacity_gross_per_day": t["capacity_gross_per_day"], "income_per_day": t["income_per_day"]}
-                         | {f"expiry_cap_{c}_{k}": t["caps"][(c, k)][1] for c in CURRENCIES for k in H.KINDS} | {f"loss_{k}": v for k, v in t["loss_q"].items()})
+                         | {f"expiry_cap_{c}_{k}": t["caps"][(c, k)][1] for c in CURRENCIES for k in LAUNCH_KINDS} | {f"loss_{k}": v for k, v in t["loss_q"].items()})
     safe = safe_caps(case_caps, best["ratio"])
     final = measure(results, safe)
     flow_rows = []
@@ -152,7 +152,7 @@ def run(derived):
     out = {"ratio": best["ratio"], "paths": PATHS, "budget": BUDGET, "quantile": QUANTILE, "joint": plain,
            "expiry_cap_binds": {f"{c}_{k}": v for (c, k), v in best["expiry_cap_binds"].items()}}
     for cur in CURRENCIES:
-        out[cur] = {"caps": {k: safe[(cur, k)] for k in H.KINDS}, "caps_base": {k: best["caps"][(cur, k)] for k in H.KINDS},
+        out[cur] = {"caps": {k: safe[(cur, k)] for k in LAUNCH_KINDS}, "caps_base": {k: best["caps"][(cur, k)] for k in LAUNCH_KINDS},
                     "loss_q_at_proposed_caps": final["loss_q_by_market"][cur], "ratio": best["ratio"], "budget": BUDGET}
     (RESULTS / "binary_house.json").write_text(json.dumps(out, indent=1, default=_plain))
     return out

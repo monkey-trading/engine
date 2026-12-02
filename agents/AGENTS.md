@@ -1050,7 +1050,7 @@ an index: load only the rule whose hint matches the current action.
   and the proposal in genesis format; it also sets the yes/no bets on BTC and ETH (#1487): the short-dated volatility of
   hourly and daily expiries and how often history broke each bound, the index's tails by horizon and the price floors they
   give, the settlement average of each expiry against the cost of moving it (public order books of both index venues), the
-  strike ladder, the spread, cut-off and payout caps that hold the house's worst day to the options' loss budget, and the
+  strike ladder (each expiry's grid offset, daily and weekly listed, hourly analysed and deferred), the spread, cut-off and payout caps that hold the house's worst day to the options' loss budget, and the
   proposal in genesis format (`results/binary_proposal.toml`). Its `README.md` gives the method, results, limits and how to re-run.
   `guaranteed-stops/` (#636) calibrates guaranteed stops: each launch market's closure gaps and intraday jumps with the
   observations behind each tail (the cap study's hourly bars, the portfolio-margin study's daily closes read in place, and
@@ -2019,7 +2019,7 @@ Run from the repo root:
   (`dvol`, `trades --currency BTC|ETH`, `index`, `hours`, and for the binary bets `short --currency BTC|ETH` and
   `depth`; public endpoints, no key, about three requests a second, hours in all, run under `nice`), then
   `python -I run.py <stage>` (`smiles`, `bounds`, `house`, `settle`, `mathvec`, `proposal`, and for the binary bets, in this
-  order, `shortvol`, `ladder`, `window`, `binrules`, `binhouse`, `binproposal`; minutes), and its tests with
+  order, `shortvol`, `ladder [--spot BTC=P --spot ETH=P]`, `window`, `binrules`, `binhouse`, `binproposal`; minutes), and its tests with
   `python -I -m pytest tests`
 - Guaranteed-stop research (#636), from a virtualenv outside the repo with
   `research/guaranteed-stops/requirements.txt`, in `research/guaranteed-stops/`: `python -I run.py <stage>` (`fetch` and
