@@ -167,3 +167,9 @@ def test_the_reference_index_is_the_one_given_else_the_last_candle(monkeypatch):
         L.parse_spots(["XRP=1"])
     with pytest.raises(ValueError):
         L.reference_spot("BTC", {"BTC": -1.0})
+
+
+def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top():
+    from opts import stage_binrules as R
+    assert R.ceiling_spacing_bps(12.0, 83_000.0, 99_600.0) == pytest.approx(10.0)  # $100 over $99,600 is 10.04 bps; 12 bps at 83,000 scales to 10
+    assert R.ceiling_spacing_bps(12.0, 83_000.0, 83_000.0) == 12.0  # a band that ends at the reference price changes nothing

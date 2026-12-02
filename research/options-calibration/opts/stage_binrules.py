@@ -46,6 +46,12 @@ def spot_band(cur, kind, ladder_rows, spot, window_min):
     return (min(inside), max(inside)) if inside else (spot, spot)
 
 
+def ceiling_spacing_bps(spacing_bps, spot, band_high):
+    """The tightest rung in bps the band allows, with the step fixed in dollars: the rung at the band's top. The payout ceilings are
+    priced on a push of a quarter of it, so that they hold anywhere in the band."""
+    return spacing_bps * spot / band_high
+
+
 def run():
     short = json.loads((RESULTS / "short.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
@@ -60,7 +66,7 @@ def run():
             spacing_bps = rung_spacing_bps(cur, kind, ladder_rows, ladder[cur]["spot"])
             w = P.pick_window(kind, spacing_bps)
             band = spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)
-            ceiling_spacing = spacing_bps * ladder[cur]["spot"] / band[1]  # the tightest rung in bps the band allows: the ceilings are priced there
+            ceiling_spacing = ceiling_spacing_bps(spacing_bps, ladder[cur]["spot"], band[1])
 
             def level(minutes, q):
                 """The quoted level, at the quantile q of the index's history, `minutes` before the expiry."""
