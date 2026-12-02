@@ -1,12 +1,12 @@
-//! The beacon node's API: the finalized block's header and its state. Both come from a node the host
-//! reaches, so neither is trusted. The header counts only once its root matches the EIP-4788 entry
-//! the Ethereum quorum reads, the state only once it hashes to the header's `state_root`, and
-//! `SeedRelay` checks both again on chain. Each read is bounded in time and size, TLS trusts only the
+//! The beacon node's API: the finalized block's header, a block's header by its root, a state's fork and
+//! the state. All come from a node the host reaches, so none is trusted. A header counts only once its
+//! root matches the EIP-4788 entry the Ethereum quorum reads, the fork only once the state names it, the
+//! state only once it hashes to the header's `state_root`, and `SeedRelay` checks them again on chain. Each read is bounded in time and size, TLS trusts only the
 //! roots compiled into this binary, and errors never carry the URL, which may hold a key.
 
 use std::time::Duration;
 
-use alloy::primitives::B256;
+use alloy::primitives::{B256, FixedBytes};
 use anyhow::{Context, anyhow, ensure};
 use reqwest::Url;
 use reqwest::header::ACCEPT;
@@ -44,6 +44,16 @@ struct HeaderData {
 #[derive(Deserialize)]
 struct SignedHeader {
     message: BeaconBlockHeader,
+}
+
+#[derive(Deserialize)]
+struct ForkAnswer {
+    data: ForkData,
+}
+
+#[derive(Deserialize)]
+struct ForkData {
+    current_version: FixedBytes<4>,
 }
 
 impl BeaconApi {
@@ -88,6 +98,18 @@ impl BeaconApi {
     /// - as `finalized_header`
     pub(crate) async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
         self.header(&root.to_string()).await.with_context(|| format!("the header of block {root}"))
+    }
+
+    /// The `fork.current_version` of the state after the block at `slot`, as the beacon node names it,
+    /// read without the state.
+    /// Error cases:
+    /// - the request fails, times out, answers other than 200, or answers more than 64 KiB or not a fork
+    pub(crate) async fn state_fork(&self, slot: u64) -> anyhow::Result<[u8; 4]> {
+        let url = self.url(&format!("eth/v1/beacon/states/{slot}/fork"));
+        let read = self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await;
+        let body = read.with_context(|| format!("the fork of the state at slot {slot}"))?;
+        let answer: ForkAnswer = serde_json::from_slice(&body).context("decoding a state's fork")?;
+        Ok(answer.data.current_version.0)
     }
 
     /// The header the beacon API names by `id`, a root or `finalized`.
@@ -267,6 +289,19 @@ mod tests {
         let api = BeaconApi::new(&cfg(&url)).unwrap();
         assert_eq!(api.block_header(root).await.unwrap(), header);
         let other = api.block_header(B256::repeat_byte(9)).await.unwrap_err();
+        assert!(format!("{other:#}").contains("the beacon API answered 404"), "{other:#}");
+    }
+
+    #[tokio::test]
+    async fn a_states_fork_is_read_at_its_slot_under_the_base_path() {
+        let body = r#"{"data":{"previous_version":"0x90000075","current_version":"0x90000076","epoch":"353024"}}"#;
+        let app = Router::new().route("/node/eth/v1/beacon/states/7/fork", get(move || async move { body }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/node/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = BeaconApi::new(&cfg(&url)).unwrap();
+        assert_eq!(api.state_fork(7).await.unwrap(), [0x90, 0, 0, 0x76]);
+        let other = api.state_fork(8).await.unwrap_err();
         assert!(format!("{other:#}").contains("the beacon API answered 404"), "{other:#}");
     }
 

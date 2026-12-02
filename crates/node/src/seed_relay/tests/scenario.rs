@@ -38,7 +38,7 @@ use crate::config::{FinalityTag, NodeConfig, RpcProviderSection};
 use crate::metrics::Metrics;
 use crate::seed_relay::abi::{ISeedReceiver, ISeedRelay};
 use crate::seed_relay::schedule::{draw_deadline, last_final_turn, seed_epoch};
-use crate::seed_relay::state::{Layout, prove_mix, synthetic_state};
+use crate::seed_relay::state::{Layout, fork_version, prove_mix, synthetic_state};
 use crate::seed_relay::{BeaconBlockHeader, witness};
 use crate::test_support::{ANVIL_CONFIG, Alert, capture_alerts_and_resolutions, wait_for};
 
@@ -276,6 +276,7 @@ impl Beacon {
     pub(crate) async fn serve(&self) -> (String, JoinHandle<()>) {
         let app = Router::new()
             .route("/eth/v1/beacon/headers/finalized", get(header))
+            .route("/eth/v1/beacon/states/{slot}/fork", get(fork))
             .route("/eth/v2/debug/beacon/states/{slot}", get(state))
             .with_state(self.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -294,6 +295,16 @@ async fn header(State(beacon): State<Beacon>) -> Response {
         "body_root": header.body_root,
     });
     axum::Json(json!({"data": {"root": header.root(), "header": {"message": message}}})).into_response()
+}
+
+async fn fork(State(beacon): State<Beacon>, Path(slot): Path<u64>) -> Response {
+    match beacon.finalized() {
+        Some((header, state, _)) if header.slot == slot => {
+            let version = FixedBytes::<4>::from(fork_version(&state).unwrap());
+            axum::Json(json!({"data": {"current_version": version}})).into_response()
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn state(State(beacon): State<Beacon>, Path(slot): Path<u64>) -> Response {

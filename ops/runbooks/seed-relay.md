@@ -30,7 +30,7 @@ of the trading server's keys.
 | --- | --- |
 | Three Ethereum execution providers | Each run by a different operator, listed in `seed_relay.providers`. The relayer acts only on a read that a strict majority of the providers answer identically. |
 | A signing endpoint and a relayer key | `seed_relay.rpc_url` signs and sends transactions as `seed_relay.relayer`, which must not be the checkpoint relayer. Keep about a week of relays in the relayer's balance. A relay is one Ethereum transaction. Its gas is set by the relay's checks and by Arbitrum's inbox, and the trading server logs each relay's transaction hash, so `cast receipt` shows what it paid. Each relay also pays a ticket deposit of 150,000 times `l2_max_fee_per_gas`, and the unspent part of the deposit is refunded to the relayer on Arbitrum. |
-| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/beacon/headers/finalized`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
+| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/beacon/headers/finalized`, `/eth/v1/beacon/states/{slot}/fork`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
 | Custody providers | The relayer reads the receiver on Arbitrum through `custody.evm.providers`. |
 
 ## Variables and checks

@@ -59,3 +59,16 @@ async fn a_state_that_is_not_the_headers_is_not_sent() {
         assert!(named(&mut alerts, "seed_relay_failed").iter().any(|a| a["message"].contains("hashes to")));
     }
 }
+
+#[tokio::test]
+async fn a_state_that_names_another_fork_than_its_beacon_node_did_is_not_sent() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    // The beacon node names Fulu, which the relay reads in the Electra layout, for a Gloas state.
+    let mut fake = Fake::of(Layout::Gloas, GLOAS, slot_past(FINAL + 2));
+    fake.fork = Some(FULU);
+    let fake = Arc::new(fake);
+    relayer(&fake).poll().await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+    let failed = named(&mut alerts, "seed_relay_failed");
+    assert!(failed.iter().any(|a| a["message"].contains("names fork 0x07000000, not the 0x06000000")), "{failed:?}");
+}

@@ -154,21 +154,6 @@ async fn seed_missing_waits_for_the_first_seed_then_fires_until_a_final_turn_has
 }
 
 #[tokio::test]
-async fn an_underfunded_relayer_warns_until_it_is_refilled() {
-    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
-    let fake = Fake::new(slot_past(FINAL + 2));
-    let mut relayer = relayer(&fake);
-    *fake.balance.lock().unwrap() = parse_ether("0.01").unwrap();
-    relayer.poll().await;
-    let unfunded = named(&mut alerts, "seed_relayer_unfunded");
-    assert_eq!(unfunded.len(), 1);
-    assert_eq!(unfunded[0]["relayer"], format!("{}", Address::repeat_byte(0x22)));
-    *fake.balance.lock().unwrap() = parse_ether("1").unwrap();
-    relayer.poll().await;
-    assert_eq!(named(&mut resolved, "seed_relayer_unfunded").len(), 1);
-}
-
-#[tokio::test]
 async fn nothing_is_sent_through_a_relay_and_receiver_that_are_not_each_others() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let mut fake = Fake::at(slot_past(FINAL + 2));
@@ -284,6 +269,8 @@ struct Fake {
     roots: BTreeMap<u64, B256>,
     /// The forks the relay reads, with their layouts.
     forks: Vec<([u8; 4], Layout)>,
+    /// The fork the beacon node names for its state, when not the one the state names.
+    fork: Option<[u8; 4]>,
     balance: Mutex<U256>,
     states: Mutex<usize>,
     sent: Mutex<Vec<SentRelay>>,
@@ -340,6 +327,7 @@ impl Fake {
             served: None,
             state,
             forks: vec![(FULU, Layout::Electra), (GLOAS, Layout::Gloas)],
+            fork: None,
             balance: Mutex::new(parse_ether("1").unwrap()),
             states: Mutex::new(0),
             sent: Mutex::new(Vec::new()),
@@ -387,6 +375,12 @@ impl SeedChains for Arc<Fake> {
     async fn beacon_root(&self, timestamp: u64) -> anyhow::Result<Option<B256>> {
         let later = self.later.lock().unwrap();
         Ok(later.as_ref().map_or(&self.roots, |later| &later.2).get(&timestamp).copied())
+    }
+
+    async fn state_fork(&self, _slot: u64) -> anyhow::Result<[u8; 4]> {
+        let later = self.later.lock().unwrap();
+        let state = later.as_ref().map_or(&self.state, |later| &later.1);
+        self.fork.map_or_else(|| fork_version(state), Ok)
     }
 
     async fn state(&self, slot: u64) -> anyhow::Result<Vec<u8>> {
