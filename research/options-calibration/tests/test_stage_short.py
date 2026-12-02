@@ -48,7 +48,7 @@ def test_estimates_skips_thin_buckets():
     assert SS.estimates(SS.daily_trades(ts, names, iv, idx, amt), S.BUCKETS_H) == []
 
 
-def test_a_day_with_a_short_pull_takes_its_early_hours_from_that_file_only(tmp_path, monkeypatch):
+def test_the_sample_is_each_days_two_hour_window_and_its_short_pull_whatever_else_a_file_holds(tmp_path, monkeypatch):
     monkeypatch.setattr(io, "RAW", tmp_path)
     day = ms(2026, 11, 20)
     ts, names, iv, idx, amt = trades(day, [3.0, 3.1], ["20NOV26"] * 2, [60_000, 60_100])
@@ -61,11 +61,11 @@ def test_a_day_with_a_short_pull_takes_its_early_hours_from_that_file_only(tmp_p
 
     rows = list(zip(ts, names, iv, idx, amt))
     write(tmp_path / "short" / "BTC" / "2026-11-20.csv.gz", rows)
-    # the other window's file, a whole day, holds the same trades and one at 20:00
-    extra = trades(day, [20.0], ["21NOV26"], [60_000])
+    # a whole day's file holds the same early trades, one at 12:30 in the window and one at 20:00 outside it
+    extra = trades(day, [12.5, 20.0], ["21NOV26", "21NOV26"], [60_000, 60_000])
     write(tmp_path / "trades" / "BTC" / "2026-11-20.csv.gz", rows + list(zip(*extra)))
     t = SS.load("BTC")
-    assert len(t["ts"]) == 3 and sorted(t["tte_h"]) == pytest.approx([4.9, 5.0, 12.0])
+    assert len(t["ts"]) == 3 and sorted(t["tte_h"]) == pytest.approx([4.9, 5.0, 19.5])
     assert (t["ts"] == ts[0]).sum() == 1  # not twice
 
 

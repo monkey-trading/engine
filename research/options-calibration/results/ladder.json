@@ -8,7 +8,7 @@
   },
   "kinds": {
    "hourly": {
-    "sd_bps_median": 26.63426472821237
+    "sd_bps_median": 27.05098166031795
    },
    "daily": {
     "sd_bps_median": 150.2840862695271
@@ -27,7 +27,7 @@
   },
   "kinds": {
    "hourly": {
-    "sd_bps_median": 43.79892340778643
+    "sd_bps_median": 44.53651429313959
    },
    "daily": {
     "sd_bps_median": 253.90856128624768

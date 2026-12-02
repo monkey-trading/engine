@@ -7,21 +7,21 @@
     "cutoff_min": 20,
     "alpha": 0.5,
     "half_width_sd": 2.5,
-    "vol_ratio": 0.5753128522607515,
+    "vol_ratio": 0.5843141372311252,
     "base_spread": 0.015,
-    "spacing_bps": 13.317132364106184,
-    "shift_bps": 3.329283091026546,
+    "spacing_bps": 13.525490830158976,
+    "shift_bps": 3.381372707539744,
     "attack_cost_usd": {
-     "one_venue": 522.9331693278265,
-     "both_venues": 116.39554499488113,
-     "cheapest": 116.39554499488113
+     "one_venue": 232.67479999998582,
+     "both_venues": 39.9626023856049,
+     "cheapest": 39.9626023856049
     },
-    "payout_ceiling_usdc": 500.0,
-    "payout_ceiling_one_sweep_usdc": 100.0,
+    "payout_ceiling_usdc": 190.0,
+    "payout_ceiling_one_sweep_usdc": 39.0,
     "bad_quote_shift_bps": 2.5,
-    "flip_mean": 0.030744091041727456,
-    "lag_spread_at_cutoff": 0.048000226600880797,
-    "max_spread": 0.1,
+    "flip_mean": 0.030604026845637584,
+    "lag_spread_at_cutoff": 0.09599807771160554,
+    "max_spread": 0.2,
     "level_at_cutoff": {
      "q10": 18.45337550640109,
      "q50": 24.774029100080625,
@@ -38,25 +38,25 @@
     "spacing_bps": 75.14204313476355,
     "shift_bps": 18.78551078369089,
     "attack_cost_usd": {
-     "one_venue": 11872.171964183073,
-     "both_venues": 10517.598477411064,
-     "cheapest": 10517.598477411064
+     "one_venue": null,
+     "both_venues": 10679.259365702259,
+     "cheapest": 10679.259365702259
     },
-    "payout_ceiling_usdc": 315500.0,
-    "payout_ceiling_one_sweep_usdc": 10500.0,
+    "payout_ceiling_usdc": 320000.0,
+    "payout_ceiling_one_sweep_usdc": 10000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.01935483870967742,
-    "lag_spread_at_cutoff": 0.03383155601302063,
-    "max_spread": 0.1,
+    "lag_spread_at_cutoff": 0.08033655342213596,
+    "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 24.000438928853562,
-     "q50": 28.711734367399913,
-     "q90": 37.77716796722448
+     "q10": 20.210247062192206,
+     "q50": 24.17752637230227,
+     "q90": 31.811330625694087
     }
    },
    "weekly": {
     "window_min": 30,
-    "cutoff_min": 30,
+    "cutoff_min": 45,
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.7254302502535367,
@@ -64,20 +64,20 @@
     "spacing_bps": 217.64913362308408,
     "shift_bps": 54.41228340577102,
     "attack_cost_usd": {
-     "one_venue": 47830.143883958124,
-     "both_venues": 50505.70252052629,
-     "cheapest": 47830.143883958124
+     "one_venue": null,
+     "both_venues": 56005.565696683785,
+     "cheapest": 56005.565696683785
     },
-    "payout_ceiling_usdc": 1434900.0,
-    "payout_ceiling_one_sweep_usdc": 47800.0,
+    "payout_ceiling_usdc": 1600000.0,
+    "payout_ceiling_one_sweep_usdc": 56000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.011764705882352941,
-    "lag_spread_at_cutoff": 0.0488390079960542,
-    "max_spread": 0.1,
+    "lag_spread_at_cutoff": 0.07338906793559088,
+    "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 26.275083664183096,
-     "q50": 31.432892743485745,
-     "q90": 41.35750399720438
+     "q10": 22.125675868140323,
+     "q50": 26.468954593222534,
+     "q90": 34.82625364214655
     }
    }
   }
@@ -90,21 +90,21 @@
     "cutoff_min": 20,
     "alpha": 0.5,
     "half_width_sd": 2.5,
-    "vol_ratio": 0.6131251293676074,
+    "vol_ratio": 0.6234503947352517,
     "base_spread": 0.015,
-    "spacing_bps": 21.899461703893216,
-    "shift_bps": 5.474865425973304,
+    "spacing_bps": 22.268257146569795,
+    "shift_bps": 5.567064286642449,
     "attack_cost_usd": {
-     "one_venue": 857.9005412762655,
-     "both_venues": 369.2331436613953,
-     "cheapest": 369.2331436613953
+     "one_venue": 757.0896300001822,
+     "both_venues": 312.5763534759109,
+     "cheapest": 312.5763534759109
     },
-    "payout_ceiling_usdc": 1800.0,
-    "payout_ceiling_one_sweep_usdc": 300.0,
+    "payout_ceiling_usdc": 1500.0,
+    "payout_ceiling_one_sweep_usdc": 310.0,
     "bad_quote_shift_bps": 2.5,
     "flip_mean": 0.031000875401225564,
-    "lag_spread_at_cutoff": 0.047030794402209385,
-    "max_spread": 0.1,
+    "lag_spread_at_cutoff": 0.09405929193680347,
+    "max_spread": 0.2,
     "level_at_cutoff": {
      "q10": 28.548972583560772,
      "q50": 38.0963375217535,
@@ -113,7 +113,7 @@
    },
    "daily": {
     "window_min": 30,
-    "cutoff_min": 30,
+    "cutoff_min": 45,
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.7255333909902062,
@@ -121,25 +121,25 @@
     "spacing_bps": 126.95428064312384,
     "shift_bps": 31.73857016078096,
     "attack_cost_usd": {
-     "one_venue": 15843.753424857206,
-     "both_venues": 11851.827941338597,
-     "cheapest": 11851.827941338597
+     "one_venue": null,
+     "both_venues": 13009.651645842427,
+     "cheapest": 13009.651645842427
     },
-    "payout_ceiling_usdc": 355500.0,
-    "payout_ceiling_one_sweep_usdc": 11800.0,
+    "payout_ceiling_usdc": 390000.0,
+    "payout_ceiling_one_sweep_usdc": 13000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.01514726507713885,
-    "lag_spread_at_cutoff": 0.04768280027375006,
-    "max_spread": 0.1,
+    "lag_spread_at_cutoff": 0.07129194569109412,
+    "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 37.125543616968855,
-     "q50": 48.509162521605184,
-     "q90": 54.03772696095056
+     "q10": 31.41339024977356,
+     "q50": 41.045520267732265,
+     "q90": 45.72345721718066
     }
    },
    "weekly": {
     "window_min": 30,
-    "cutoff_min": 30,
+    "cutoff_min": 45,
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.8011224862290992,
@@ -147,20 +147,20 @@
     "spacing_bps": 370.8838189863618,
     "shift_bps": 92.72095474659045,
     "attack_cost_usd": {
-     "one_venue": 64991.04149256222,
-     "both_venues": 66808.53819468217,
-     "cheapest": 64991.04149256222
+     "one_venue": null,
+     "both_venues": 61365.03920216107,
+     "cheapest": 61365.03920216107
     },
-    "payout_ceiling_usdc": 1949700.0,
-    "payout_ceiling_one_sweep_usdc": 64900.0,
+    "payout_ceiling_usdc": 1800000.0,
+    "payout_ceiling_one_sweep_usdc": 61000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.00392156862745098,
-    "lag_spread_at_cutoff": 0.04318662258270888,
-    "max_spread": 0.1,
+    "lag_spread_at_cutoff": 0.06456768083155157,
+    "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 40.99343762034301,
-     "q50": 53.56304942927757,
-     "q90": 59.667602774343315
+     "q10": 34.686168287081976,
+     "q50": 45.32181379078172,
+     "q90": 50.48711772565694
     }
    }
   }

@@ -26,8 +26,12 @@ def t_eff(t_years, window_years):
     return t - 2.0 * w / 3.0
 
 
-def price(spot, strike, atm, skew, curv, t_years, window_years=0.0):
+def price(spot, strike, atm, skew, curv, t_years, window_years=0.0, median=False):
     """Probability of settling at or above `strike`, on the smile (vol points), no carry, no spread, no floor.
+
+    The options' price is risk neutral, the index a martingale, so the log of the index drifts by minus half the variance. With
+    `median` the log does not drift and a strike at the index is worth one half: the convention of a move measured against its
+    own median, which the tail tables use.
 
     The smile is read at m = ln(K/S) / (atm sqrt(T')) with T' the average's effective life, clipped to
     +-M_CLAMP as the options' price does, and its slope is dropped beyond the clip where it is flat.
@@ -44,13 +48,13 @@ def price(spot, strike, atm, skew, curv, t_years, window_years=0.0):
     inside = (np.abs(m_raw) < M_CLAMP) & ((atm + skew * m + curv * m * m) > 5.0)
     dsig_dk = np.where(inside, (skew + 2.0 * curv * m) / 100.0 / (strike * atm / 100.0 * root), 0.0)
     vega = spot * npdf(d1) * root
-    return np.clip(ncdf(d2) - vega * dsig_dk, 0.0, 1.0)
+    return np.clip(ncdf(d2 + (0.5 * s if median else 0.0)) - vega * dsig_dk, 0.0, 1.0)
 
 
-def delta_per_bp(spot, strike, atm, skew, curv, t_years, window_years=0.0, bp=1.0):
+def delta_per_bp(spot, strike, atm, skew, curv, t_years, window_years=0.0, bp=1.0, median=False):
     """The price's change for an index move of `bp` basis points up (units of price, a probability)."""
-    up = price(np.asarray(spot, float) * (1 + bp / 1e4), strike, atm, skew, curv, t_years, window_years)
-    return up - price(spot, strike, atm, skew, curv, t_years, window_years)
+    up = price(np.asarray(spot, float) * (1 + bp / 1e4), strike, atm, skew, curv, t_years, window_years, median)
+    return up - price(spot, strike, atm, skew, curv, t_years, window_years, median)
 
 
 def distance_sd(spot, strike, atm, t_years, window_years=0.0):
@@ -63,13 +67,14 @@ def floored(p, z, floors):
     that far in the direction that pays it.
 
     `z` is the strike's signed distance from the index (positive above it) and `floors` has the tables "up" and "down",
-    each [(k, floor)] with k ascending (no floor inside the first k): the yes price of a strike above the index is at least the up table's floor at
+    each [(k, floor)] with k ascending, a floor holding at its first value inside the first k so that a price never rises with the
+    strike: the yes price of a strike above the index is at least the up table's floor at
     z, and the yes price of a strike below it at most 1 minus the down table's floor at |z|.
     """
     z = np.asarray(z, float)
     up, down = floors["up"], floors["down"]
-    f_up = np.interp(np.abs(z), [a for a, _ in up], [b for _, b in up], left=0.0)
-    f_dn = np.interp(np.abs(z), [a for a, _ in down], [b for _, b in down], left=0.0)
+    f_up = np.interp(np.abs(z), [a for a, _ in up], [b for _, b in up])
+    f_dn = np.interp(np.abs(z), [a for a, _ in down], [b for _, b in down])
     return np.where(z >= 0, np.maximum(p, f_up), np.minimum(p, 1.0 - f_dn))
 
 
@@ -110,6 +115,7 @@ def ladder(spot, step, half_rungs):
 
 
 def lag_spread(delta_bp, lag_bps):
-    """The price a client could win by acting on an index move the house has not yet priced: delta per basis point
-    times the move the price can lag by (bps)."""
-    return np.abs(delta_bp) * lag_bps
+    """The spread, as a width between the price a client pays and the price he sells back at, that covers what he could win
+    by acting on an index move the house has not yet priced: he pays half the width on the way in, and that half must equal
+    delta per basis point times the move the price can lag by (bps)."""
+    return 2.0 * np.abs(delta_bp) * lag_bps

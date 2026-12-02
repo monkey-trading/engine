@@ -37,7 +37,9 @@ def slope_prices(atm, skew, curv, life_h, zs):
     """The yes price on the smile and on a flat one at strikes `zs` standard deviations from the index (negative: below it)."""
     t = life_h / 8760.0
     k = np.exp(np.asarray(zs, float) * atm / 100.0 * math.sqrt(t))
-    return B.price(1.0, k, atm, skew, curv, t), B.price(1.0, k, atm, 0.0, 0.0, t)
+    flat = B.price(1.0, k, atm, 0.0, 0.0, t, median=True)
+    # the smile's own slope and level move the price by what it does on the risk-neutral price: added to the flat one's median price
+    return flat + (B.price(1.0, k, atm, skew, curv, t) - B.price(1.0, k, atm, 0.0, 0.0, t)), flat
 
 
 def slope_effect(atm, skew, curv, life_h, zs):

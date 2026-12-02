@@ -65,28 +65,28 @@ def run_books(cur):
     return rows
 
 
-def attack_cost(books, shift_bps):
-    """Cheapest way to move the index mean by `shift_bps` once: one venue by twice the shift, or both by the shift,
-    on the thinner snapshot (min over snapshots); USD, from the table `run_books` wrote. Depths are interpolated."""
-    out = {}
-    for cur in shift_bps:
-        rows = [r for r in books if r["currency"] == cur]
-        cost = {}
-        for venue in ("coinbase", "kraken"):
-            v = sorted((r["depth_bps"], r["sweep_cost_min"]) for r in rows if r["venue"] == venue)
-            if v:
-                cost[venue] = v
-        if not cost:
-            continue
-
-        def at(venue, bps):
-            xs, ys = zip(*cost[venue])
-            return float(np.interp(bps, xs, ys))
-
-        one = min(at(v, 2 * shift_bps[cur]) for v in cost)
-        both = sum(at(v, shift_bps[cur]) for v in cost)
-        out[cur] = {"one_venue": one, "both_venues": both, "cheapest": min(one, both)}
-    return out
+def push_costs(cur, shift_bps, divergence_bps):
+    """Cheapest way to move the index mean by `shift_bps` once, USD: one venue by twice the shift, which the engine's divergence
+    limit allows only up to `divergence_bps` between the venues, or both by the shift, each swept to its own depth in the thinnest
+    snapshot of its thinner side. Returns None when a venue has no snapshot, and no one-venue figure when the push is past that limit."""
+    per = {}
+    for venue in ("coinbase", "kraken"):
+        files = W.snapshots(venue, f"{cur}-USD")
+        if not files:
+            return None
+        per[venue] = {}
+        for d in (shift_bps, 2.0 * shift_bps):
+            costs = []
+            for f in files:
+                bids, asks = W.read_book(f)
+                mid = 0.5 * (bids[0][0] + asks[0][0])
+                costs.append(min(W.sweep(bids, mid, d)[1], W.sweep(asks, mid, d)[1]))
+            per[venue][d] = min(costs)
+    both = sum(c[shift_bps] for c in per.values())
+    if 2.0 * shift_bps > divergence_bps:  # one venue so far from the other and the engine gives no price
+        return {"one_venue": None, "both_venues": both, "cheapest": both}
+    one = min(c[2.0 * shift_bps] for c in per.values())
+    return {"one_venue": one, "both_venues": both, "cheapest": min(one, both)}
 
 
 def run():

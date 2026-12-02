@@ -26,19 +26,32 @@ def test_outside_share_counts_both_sides():
     assert L.outside_share(z, 0.0) == 1.0
 
 
-def test_attack_cost_takes_the_cheaper_of_one_venue_or_both():
-    books = []
+def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue_obeys_the_divergence_limit(tmp_path, monkeypatch):
+    import gzip
+
+    monkeypatch.setattr(W.W, "RAW", tmp_path)
+
+    def book(venue, stamp, depth):  # asks and bids at 1 and 11 bps of 100, `depth` contracts each
+        d = tmp_path / "depth" / venue / "BTC-USD"
+        d.mkdir(parents=True, exist_ok=True)
+        with gzip.open(d / f"{stamp}.csv.gz", "wt") as fh:
+            fh.write("side,price,size\n")
+            fh.write(f"b,99.99,{depth}\nb,99.89,{10 * depth}\na,100.01,{depth}\na,100.11,{10 * depth}\n")
+
     for venue, scale in (("coinbase", 1.0), ("kraken", 2.0)):
-        for d, c in ((2, 10.0), (10, 100.0), (20, 400.0)):
-            books.append({"currency": "BTC", "venue": venue, "depth_bps": d, "sweep_cost_min": c * scale})
-    a = W.attack_cost(books, {"BTC": 5.0, "ETH": 5.0})["BTC"]
-    # both venues at 5 bps: coinbase 10 + 3*(90/8)=43.75 -> interp(5)=10+ (3/8)*90=43.75; kraken twice that
-    assert a["both_venues"] == pytest.approx(43.75 + 87.5)
-    # one venue at 10 bps: coinbase 100
-    assert a["one_venue"] == pytest.approx(100.0)
-    assert a["cheapest"] == min(a["one_venue"], a["both_venues"])
-    assert "ETH" not in W.attack_cost(books, {"BTC": 5.0, "ETH": 5.0})  # no book for it
-    assert list(W.attack_cost(books, {"BTC": 5.0})) == ["BTC"]
+        book(venue, "20261202T000000", 5.0 * scale)
+        book(venue, "20261202T001500", 1.0 * scale)  # the thinner snapshot
+    # both venues by 1.5 bp of 100 reach their first level only (at 1 bp): 0.01 a contract there and back, the thin snapshot's 1 and 2 contracts
+    got = W.push_costs("BTC", 1.5, 25.0)
+    assert got["both_venues"] == pytest.approx(2 * 0.01 * 1.0 + 2 * 0.01 * 2.0)
+    # one venue by 3 bps reaches the same level: the cheaper venue's contract
+    assert got["one_venue"] == pytest.approx(2 * 0.01 * 1.0) and got["cheapest"] == got["one_venue"]
+    # at 10 bps one venue is pushed past the second level, which costs by the slippage of each level against the mid
+    far = W.push_costs("BTC", 6.0, 25.0)  # one venue by 12 bps: both levels, at 1 and 11 bps
+    assert far["one_venue"] == pytest.approx(2 * (0.01 * 1.0 + 0.11 * 10.0))
+    # twice the shift past the divergence limit: the engine would stop pricing, so only both venues can do it
+    limited = W.push_costs("BTC", 6.0, 10.0)
+    assert limited["one_venue"] is None and limited["cheapest"] == limited["both_venues"]
 
 
 def test_daily_and_weekly_windows_follow_the_option_series():
@@ -59,10 +72,10 @@ def test_bad_quote_shift_is_half_the_divergence_over_the_window():
 
 
 def test_cutoff_is_no_shorter_than_the_window_and_meets_the_spread():
-    spreads = {1: 0.09, 2: 0.07, 5: 0.045, 10: 0.03, 15: 0.02}
+    spreads = {1: 0.30, 2: 0.14, 5: 0.09, 10: 0.06, 15: 0.04}
     assert P.pick_cutoff(2, spreads) == 5
     assert P.pick_cutoff(10, spreads) == 10
-    assert P.pick_cutoff(2, {1: 0.2, 5: 0.1}) == 5  # nothing meets it: the longest listed
+    assert P.pick_cutoff(2, {1: 0.5, 5: 0.3}) == 5  # nothing meets it: the longest listed
 
 
 def test_base_spread_covers_twice_the_largest_edge_inside_the_floors():
@@ -77,8 +90,8 @@ def test_base_spread_covers_twice_the_largest_edge_inside_the_floors():
 
 
 def test_payout_ceiling_and_cap_units():
-    assert P.payout_ceiling(2_349.9) == 2300.0
-    assert P.payout_ceiling(2_349.9, window_min=5) == 11_700.0
+    assert P.payout_ceiling(2_349.9) == 2300.0 and P.payout_ceiling(39.9, window_min=5) == 190.0
+    assert P.payout_ceiling(315_512.0) == 310_000.0 and P.payout_ceiling(0.0) == 0.0
     assert P.tenth_bps(0.000123456) == 12
     assert P.bps(0.0225) == 225
 

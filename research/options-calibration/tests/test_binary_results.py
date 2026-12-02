@@ -60,11 +60,11 @@ def test_tail_floors_fall_with_distance_and_start_inside_the_normal_tail():
 
 
 @needs
-def test_hour_factors_average_to_one_and_the_busy_hour_is_the_us_open():
+def test_hour_factors_have_a_root_mean_square_of_one_and_the_busy_hour_is_the_us_open():
     _, prop = table()
     for cur, u in prop["underlyings"].items():
         f = u["hour_factor"]
-        assert sum(f) / 24 == pytest.approx(1.0, abs=1e-9)
+        assert (sum(x * x for x in f) / 24) ** 0.5 == pytest.approx(1.0, abs=1e-9)
         assert max(f) == f[14] and min(f) == f[4]
 
 
@@ -80,10 +80,11 @@ def test_history_met_the_level_bounds_never_and_the_steps_rarely():
 
 
 @needs
-def test_the_day_stays_within_the_budget_under_every_flow_tried():
+def test_the_day_of_both_markets_stays_within_the_budget_under_every_flow_tried():
     house = json.loads((RES / "binary_house.json").read_text())
-    for cur, h in house.items():
-        assert h["loss_q_at_proposed_caps"]["q99.9"] <= h["budget"] + 1e-9
+    assert house["joint"]["loss_q"]["q99.9"] <= house["budget"] + 1e-9
+    for cur in ("BTC", "ETH"):
+        assert house[cur]["loss_q_at_proposed_caps"]["q99.9"] <= house["joint"]["loss_q"]["q99.9"] + 1e-9  # a market alone loses less
     for r in csv.DictReader((RES / "binary_flows.csv").open()):
         assert float(r["loss_q99.9"]) <= 0.05 + 1e-9, r["case"]
 

@@ -85,8 +85,8 @@ def test_ladder_is_round_numbers_around_the_index():
     assert len(k) == 7 and k[3] <= 60_130.0 < k[4]
 
 
-def test_lag_spread_is_delta_times_lag():
-    assert float(B.lag_spread(0.04, 1.68)) == pytest.approx(0.0672)
+def test_lag_spread_is_twice_delta_times_lag():
+    assert float(B.lag_spread(0.04, 1.68)) == pytest.approx(2 * 0.0672)  # a width: half of it is paid on the way in
 
 
 def test_floors_follow_the_horizon_of_the_life_left():
@@ -96,3 +96,19 @@ def test_floors_follow_the_horizon_of_the_life_left():
     tables = {"hourly": t(0.10), "daily": t(0.05), "weekly": t(0.02)}
     got = B.floored_by_life(np.zeros(4), np.full(4, 2.0), [0.5, 2.0, 24.0, 100.0], tables)
     assert list(got) == pytest.approx([0.10, 0.10, 0.05, 0.02])
+
+
+def test_a_yes_price_never_rises_with_the_strike_across_a_floor():
+    floors = {"up": [(1.0, 0.175), (2.0, 0.059)], "down": [(1.0, 0.169), (2.0, 0.060)]}
+    z = np.linspace(-3, 3, 601)
+    k = np.exp(z * 0.01)
+    p = B.price(1.0, k, 25.0, 0.0, 0.0, 1 / 8760)
+    q = B.floored(p, z, floors)
+    assert np.all(np.diff(q) <= 1e-12)  # no strike dearer than a lower one
+    assert float(q[300]) == pytest.approx(0.5, abs=0.01)  # at the money the core stands
+
+
+def test_a_median_price_is_one_half_at_the_strike_where_the_risk_neutral_price_is_a_little_less():
+    at = dict(spot=100.0, strike=100.0, atm=60.0, skew=0.0, curv=0.0, t_years=7 / 365)
+    assert float(B.price(**at, median=True)) == pytest.approx(0.5)
+    assert float(B.price(**at)) == pytest.approx(0.5 - 0.5 * 0.6 * math.sqrt(7 / 365) * 0.3989, abs=2e-3) and float(B.price(**at)) < 0.5

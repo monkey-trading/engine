@@ -6,7 +6,7 @@ import numpy as np
 
 from opts import bounds as B
 from opts import io
-from opts.quote import all_ratios, quoted_levels
+from opts.quote import all_ratios, bound_levels
 from opts import binproposal as P
 from opts.bounds import round_down, round_up
 from opts.common import CURRENCIES, RESULTS
@@ -16,31 +16,43 @@ from opts.stage_bounds import read_csv, write_csv
 
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
 STALE_PRICE_ERROR = 0.01  # a quote's price may be wrong by a cent from a level that has moved since
-VEGA_PRICE_PER_POINT = 0.006  # a rung one standard deviation out at 40 points moves 0.6 cent for a vol point (phi(1) / 0.4 / 100)
+# a yes price moves phi(z) z / sigma per unit of the level's own size, the most (at one deviation) phi(1) = 0.242 of its relative change
+MOST_PRICE_PER_RELATIVE_MOVE = 0.2420
+
+
+def stale_drift_limit():
+    """The relative change of the level that moves a price by `STALE_PRICE_ERROR` at the strike it moves most."""
+    return STALE_PRICE_ERROR / MOST_PRICE_PER_RELATIVE_MOVE
+
+
+def relative_changes(close, w, ts, ts_step):
+    """|ln(level after / level before)| over `w` samples, for windows with no missing bucket."""
+    c = np.log(np.asarray(close, float))
+    d = np.abs(c[w:] - c[:-w])
+    return d[(np.asarray(ts)[w:] - np.asarray(ts)[:-w]) == w * ts_step]
 
 
 def bounds_for(cur, short):
-    """Bounds on the quoted level, as the options' smile has them: its floor and ceiling, its step a minute and an hour,
-    and the age at which a quote may still be used. The level is the volatility index times a ratio, so each is the index's
-    own figure times the largest ratio."""
-    lv = quoted_levels(cur, short)
+    """Bounds on the quoted level, as the options' smile has them: its floor and ceiling, its step a minute and an hour, and the
+    age at which a quote may still be used. The level is the volatility index times a ratio, so each is the index's own figure
+    times the largest ratio and factor, and the staleness is the relative drift of the index, which is the level's."""
+    lv = bound_levels(cur, short)
     hi = max(all_ratios(short))
     ts_m, _, close_m = io.dvol(cur, 60)
     ts_h, open_h, _ = io.dvol(cur, 3600)
     minute = B.step_table(close_m, 1, (1,), ts=ts_m, ts_step=60_000)[1]["q99.99"]
     hour = float(np.quantile(B.changes(open_h, 1, ts_h, 3_600_000), 0.999))
-    drift = B.step_table(close_m, 1, STALENESS_CANDIDATES_MIN, ts=ts_m, ts_step=60_000)
-    points = STALE_PRICE_ERROR / VEGA_PRICE_PER_POINT
-    ok = [m for m in STALENESS_CANDIDATES_MIN if drift[m]["q99.9"] * hi <= points]
-    return {"level_floor_pts": round_down(min(float(x.min()) for x in lv.values()), 5.0),
-            "level_ceiling_pts": round_up(1.1 * max(float(x.max()) for x in lv.values()), 25.0),
+    limit = stale_drift_limit()
+    ok = [m for m in STALENESS_CANDIDATES_MIN if float(np.quantile(relative_changes(close_m, m, ts_m, 60_000), 0.999)) <= limit]
+    return {"level_floor_pts": round_down(min(float(x.min()) for x in lv), 5.0),
+            "level_ceiling_pts": round_up(1.1 * max(float(x.max()) for x in lv), 25.0),
             "step_minute_pts": round_up(minute * hi, 0.25), "step_hour_pts": round_up(hour * hi, 0.5),
             "staleness_ms": (max(ok) if ok else 1) * 60_000, "ratio_max": hi}
 
 
 def hits(cur, v, short):
     """How often history met each proposed bound."""
-    lv = np.concatenate(list(quoted_levels(cur, short).values()))
+    lv = np.concatenate(bound_levels(cur, short))
     ts_m, _, close_m = io.dvol(cur, 60)
     ts_h, open_h, _ = io.dvol(cur, 3600)
     rows = [{"currency": cur, "bound": "level floor", "value": v["level_floor_pts"], "observations": len(lv), "hits": int((lv < v["level_floor_pts"]).sum())},
@@ -50,9 +62,9 @@ def hits(cur, v, short):
     d = B.changes(open_h, 1, ts_h, 3_600_000) * v["ratio_max"]
     rows.append({"currency": cur, "bound": "step per hour (index change times the largest ratio)", "value": v["step_hour_pts"], "observations": len(d), "hits": int((d > v["step_hour_pts"]).sum())})
     age = v["staleness_ms"] // 60_000
-    d = B.changes(close_m, age, ts_m, 60_000) * v["ratio_max"]
-    points = STALE_PRICE_ERROR / VEGA_PRICE_PER_POINT
-    rows.append({"currency": cur, "bound": f"staleness: level drift over {age} minutes against {points:.2f} points", "value": age, "observations": len(d), "hits": int((d > points).sum())})
+    d = relative_changes(close_m, age, ts_m, 60_000)
+    limit = stale_drift_limit()
+    rows.append({"currency": cur, "bound": f"staleness: relative drift of the level over {age} minutes against {limit:.1%}", "value": age, "observations": len(d), "hits": int((d > limit).sum())})
     for r in rows:
         r["share"] = r["hits"] / r["observations"]
     return rows

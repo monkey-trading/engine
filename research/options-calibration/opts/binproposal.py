@@ -13,8 +13,9 @@ MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life take
 REACH = 0.25  # of a rung's spacing: how far an attacker must move the settlement to flip the strike beside it
 DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
 BAD_QUOTE_S = 60
-CUTOFF_SPREAD = 0.05  # the widest spread the lag term may ask at the money at the median level, which sets the cut-off
-MAX_SPREAD = 0.10  # a bet whose spread would be wider is refused
+CUTOFF_SPREAD = 0.10  # the widest spread, a width, the lag term may ask at the money at the median level, which sets the cut-off
+MAX_SPREAD = 0.20  # a bet whose spread would be wider is refused
+REACHES = (1 / 16, 1 / 8, 1 / 4, 1 / 2)  # of a rung, tried for how far a push must move the settlement
 BASE_SPREAD_STEP = 0.005
 BASE_SPREAD_FLOOR = 0.01
 FLOOR_FROM_K = 1.0  # a tail floor holds from this many standard deviations out; inside it the normal price stands
@@ -62,10 +63,14 @@ def base_spread(tails):
     return max(BASE_SPREAD_FLOOR, math.ceil(2.0 * edge / BASE_SPREAD_STEP - 1e-9) * BASE_SPREAD_STEP)
 
 
-def payout_ceiling(cost_usd, window_min=1, step=100.0):
-    """The most one strike may pay: the cheapest sweep that moves the settlement by `REACH` of a rung, once for each minute
-    of the window it must be held through (the book refills at least that often), down to $100."""
-    return float(math.floor(cost_usd * window_min / step) * step)
+def payout_ceiling(cost_usd, window_min=1):
+    """The most one strike may pay: the cheapest push that moves the settlement by `REACH` of a rung, once for each minute of
+    the window it must be held through (the book refills at least that often), rounded down to two significant figures."""
+    x = cost_usd * window_min
+    if x <= 0:
+        return 0.0
+    scale = 10.0 ** (math.floor(math.log10(x)) - 1)
+    return float(math.floor(x / scale) * scale)
 
 
 def tenth_bps(share: float) -> int:
@@ -83,7 +88,8 @@ def toml(p: dict) -> str:
         "# The quoted level of a bet is the 30-day volatility index times `vol_ratio_bps`, and for an hourly bet times the factor",
         "# of the UTC hour it is struck in (the median move of the index is a normal's at that level). A yes price is then floored to",
         "# `tail_floors` by the strike's distance in standard deviations of it, and quoted with the larger of",
-        "# `base_spread_bps` and the lag term: the price's change for `lag_move_tenth_bps` of index move; a bet whose spread would exceed",
+        "# `base_spread_bps` and twice the lag term, the price's change for `lag_move_tenth_bps` of index move: a spread is the width between",
+        "# what a client pays and what he sells back at, and he pays half of it on the way in; a bet whose spread would exceed",
         "# `max_spread_bps` is refused, which ends a bet's life sooner than `cutoff_ms` in a quiet hour. A ladder's strike step is",
         "# the round number in `strike_steps_tenths` nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its",
         "# listing, and it holds the rungs that cover `ladder_half_length_sd_bps` of them either side of the index.",

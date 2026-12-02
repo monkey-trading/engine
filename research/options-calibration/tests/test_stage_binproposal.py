@@ -6,7 +6,8 @@ import pytest
 from opts import quote as Q
 from opts import stage_binproposal as SP
 
-SHORT = {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "ratios_by_hour": [0.5] * 12 + [0.7] * 12}
+PROFILE = [0.8] * 12 + [1.2] * 12  # the factor of each UTC hour
+SHORT = {"ratios": {"hourly": 0.5, "daily": 0.7, "weekly": 0.75}, "hour_profile": PROFILE}
 
 
 @pytest.fixture
@@ -29,27 +30,45 @@ def index(monkeypatch):
 def test_the_quoted_level_is_the_index_times_its_ratio_and_the_hourly_one_follows_the_hour(index):
     lv = Q.quoted_levels("BTC", SHORT)
     assert lv["daily"][0] == pytest.approx(35.0) and lv["weekly"][0] == pytest.approx(37.5)
-    assert lv["hourly"][0] == pytest.approx(25.0) and lv["hourly"][13] == pytest.approx(0.7 * 56.0)  # hour 13 of the day, index 50 + 13 % 7
+    assert lv["hourly"][0] == pytest.approx(50.0 * 0.5 * 0.8) and lv["hourly"][13] == pytest.approx(56.0 * 0.5 * 1.2)  # index 50 + 13 % 7
+    fin = Q.final_levels("BTC", SHORT)
+    assert fin["daily"][0] == pytest.approx(35.0 * 0.8)  # a daily bet ends in the hour from 07:00 to 08:00, factor 0.8
+    assert fin["hourly"][5] == lv["hourly"][5]
+
+
+def test_every_level_a_bound_must_hold_is_listed(index):
+    lv = Q.bound_levels("BTC", SHORT)
+    lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
+    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(max(56.0 * 0.75 * 1.2, 56.0 * 0.5 * 1.2))  # weekly at the busiest hour
 
 
 def test_bounds_are_rounded_outward_and_scaled_by_the_largest_ratio(index):
     v = SP.bounds_for("BTC", SHORT)
     close_h, close_m = index
-    assert v["ratio_max"] == 0.75 and v["level_floor_pts"] == 25.0 and v["level_ceiling_pts"] == 50.0  # min 0.5 * 50 = 25, max 1.1 * 0.75 * 56 = 46.2
-    assert v["step_minute_pts"] >= 0.2 * 0.75 and v["step_minute_pts"] % 0.25 == 0
-    assert v["step_hour_pts"] >= 6.0 * 0.75 and v["step_hour_pts"] % 0.5 == 0  # the index's largest hourly step is 6
+    assert v["ratio_max"] == pytest.approx(0.75 * 1.2) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 75.0  # 20 is 50 * 0.4; 1.1 * 50.4
+    assert v["step_minute_pts"] >= 0.2 * v["ratio_max"] and v["step_minute_pts"] % 0.25 == 0
+    assert v["step_hour_pts"] >= 6.0 * v["ratio_max"] and v["step_hour_pts"] % 0.5 == 0  # the index's largest hourly step is 6
     assert v["staleness_ms"] % 60_000 == 0 and v["staleness_ms"] >= 60_000
+
+
+def test_staleness_is_a_relative_drift_that_moves_a_price_a_cent(index):
+    assert SP.stale_drift_limit() == pytest.approx(0.01 / 0.2420)
+    close_h, close_m = index
+    d = SP.relative_changes(close_m, 5, np.arange(len(close_m)) * 60_000, 60_000)
+    assert d.max() == pytest.approx(np.log(50.2 / 50.0)) or d.max() <= np.log(50.2 / 50.0) + 1e-12
+    v = SP.bounds_for("BTC", SHORT)
+    assert v["staleness_ms"] == 30 * 60_000  # the drift of this index is far under 4%, so the longest age tried
 
 
 def test_history_never_breaks_the_bounds_it_set_and_the_hits_count_what_exceeds_them(index):
     v = SP.bounds_for("BTC", SHORT)
     rows = {r["bound"].split(" (")[0].split(":")[0]: r for r in SP.hits("BTC", v, SHORT)}
     assert rows["level floor"]["hits"] == 0 and rows["level ceiling"]["hits"] == 0
-    assert rows["step per minute"]["hits"] == 0 and rows["step per hour"]["hits"] == 0
+    assert rows["step per minute"]["hits"] == 0 and rows["step per hour"]["hits"] == 0 and rows["staleness"]["hits"] == 0
     tight = dict(v, step_hour_pts=1.0)
     again = {r["bound"].split(" (")[0].split(":")[0]: r for r in SP.hits("BTC", tight, SHORT)}
     assert again["step per hour"]["hits"] > 0 and again["step per hour"]["share"] == again["step per hour"]["hits"] / again["step per hour"]["observations"]
 
 
-def test_every_ratio_is_listed_once_for_the_largest(index):
-    assert sorted(Q.all_ratios(SHORT)) == sorted([0.5] * 12 + [0.7] * 12 + [0.7, 0.75])
+def test_the_largest_ratio_is_each_kinds_times_the_busiest_hour():
+    assert sorted(Q.all_ratios(SHORT)) == pytest.approx(sorted([0.5 * 1.2, 0.7 * 1.2, 0.75 * 1.2]))

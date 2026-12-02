@@ -3,6 +3,7 @@
 import csv
 import gzip
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import numpy as np
 
@@ -30,10 +31,11 @@ def complete_windows(ts_s, idx, need):
 
 
 def last_and_average(close, idx, w):
-    """For each expiry minute i: the close of the minute before it, and the mean of the `w` closes ending there."""
+    """For each expiry minute i: the close of the minute before it, and the mean of the `w` closes ending there (the close
+    itself for one, exactly)."""
     c = np.asarray(close, float)
-    csum = np.concatenate([[0.0], np.cumsum(c)])
-    return c[idx - 1], (csum[idx] - csum[idx - w]) / w
+    idx = np.asarray(idx, int)
+    return c[idx - 1], c[idx[:, None] + np.arange(-w, 0)[None, :]].mean(axis=1)
 
 
 def gap_quantiles(last, avg):
@@ -67,6 +69,7 @@ def bad_minute_shift(wick, sources, w):
     return wick / sources / w
 
 
+@lru_cache(maxsize=64)
 def read_book(path):
     with gzip.open(path, "rt", newline="") as fh:
         r = csv.reader(fh)

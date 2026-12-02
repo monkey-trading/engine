@@ -7,6 +7,7 @@ import pytest
 
 import numpy as np
 
+from opts import binproposal as P
 from opts import quote as Q
 from opts import stage_binrules as SR
 from opts import stage_bounds as SB
@@ -25,7 +26,7 @@ def write(path, rows):
 def tables(tmp_path, monkeypatch):
     for mod in (SR, SB):
         monkeypatch.setattr(mod, "RESULTS", tmp_path)
-    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "ratios_by_hour": [0.6] * 24} for c in ("BTC", "ETH")}
+    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "hour_profile": [0.8] * 12 + [1.2] * 12} for c in ("BTC", "ETH")}
     n = 24 * 800
     ts = 3_600_000 * np.arange(n, dtype=np.int64)
     close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
@@ -40,9 +41,14 @@ def tables(tmp_path, monkeypatch):
     tails = [{"currency": c, "horizon": h, "k": k, "up": 0.30 / (1 + k), "down": 0.30 / (1 + k), "normal_one_side": 0.30 / (1 + k)}
              for c in ("BTC", "ETH") for h in KINDS for k in (0.5, 1.0, 2.0)]
     write(tmp_path / "jump_tails.csv", tails)
-    books = [{"currency": c, "venue": v, "depth_bps": d, "snapshots": 3, "notional_median": 1e6, "notional_min": 1e6, "sweep_cost_median": 10.0 * d,
-              "sweep_cost_min": 10.0 * d} for c in ("BTC", "ETH") for v in ("coinbase", "kraken") for d in (2, 5, 10, 20, 50, 100)]
-    write(tmp_path / "book_depth.csv", books)
+
+    def push(cur, shift_bps, divergence_bps):  # a push costs 10 dollars a basis point at each venue; one venue is moved twice as far
+        if 2.0 * shift_bps > divergence_bps:
+            return {"one_venue": None, "both_venues": 20.0 * shift_bps, "cheapest": 20.0 * shift_bps}
+        one = 20.0 * shift_bps * 10.0
+        return {"one_venue": one, "both_venues": 20.0 * shift_bps, "cheapest": min(one, 20.0 * shift_bps)}
+
+    monkeypatch.setattr(SR, "push_costs", push)
     return tmp_path
 
 
@@ -67,9 +73,9 @@ def test_a_bad_quote_never_moves_the_hourly_average_by_more_than_a_quarter_rung(
 def test_the_payout_ceiling_is_the_cheapest_push_times_the_window_in_minutes(tables):
     k = SR.run()["BTC"]["kinds"]["daily"]
     cost = k["attack_cost_usd"]
-    assert cost["cheapest"] == min(cost["one_venue"], cost["both_venues"])
-    assert k["payout_ceiling_usdc"] == pytest.approx(int(cost["cheapest"] * k["window_min"] / 100) * 100)
-    assert k["payout_ceiling_one_sweep_usdc"] == pytest.approx(int(cost["cheapest"] / 100) * 100)
+    assert cost["one_venue"] is None and cost["cheapest"] == pytest.approx(cost["both_venues"])  # a daily rung's push is past the limit for one venue
+    assert k["payout_ceiling_usdc"] == P.payout_ceiling(cost["cheapest"], k["window_min"])
+    assert k["payout_ceiling_one_sweep_usdc"] == P.payout_ceiling(cost["cheapest"])
 
 
 def test_the_stage_writes_its_tables(tables):
@@ -78,7 +84,7 @@ def test_the_stage_writes_its_tables(tables):
     assert len(rows) == 6 and {r["kind"] for r in rows} == set(KINDS)
     cut = list(csv.DictReader((tables / "binary_cutoff.csv").open()))
     assert {int(r["cutoff_min"]) for r in cut} == set(SR.CUTOFF_GRID_MIN)
-    assert all(0 < float(r["lag_spread_at_the_money"]) < 1 for r in cut)
+    assert all(float(r["lag_spread_at_the_money"]) > 0 for r in cut)
     assert {r["level"] for r in cut} == {"q10", "q50", "q90"}
     by = {}
     for r in cut:
@@ -87,3 +93,6 @@ def test_the_stage_writes_its_tables(tables):
     assert by["q10"] > by["q50"] > by["q90"]  # a quieter level makes a binary more sensitive to a basis point
     trade = list(csv.DictReader((tables / "binary_window_tradeoff.csv").open()))
     assert all(float(r["variance_kept"]) <= 1 for r in trade)
+    reach = list(csv.DictReader((tables / "binary_reach.csv").open()))
+    by = {float(r["reach_of_a_rung"]): float(r["cheapest_push_usd"]) for r in reach if r["currency"] == "BTC" and r["kind"] == "hourly"}
+    assert by[0.5] > by[0.25] > by[0.125] > by[0.0625]  # a push that reaches further costs more

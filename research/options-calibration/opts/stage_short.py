@@ -50,27 +50,27 @@ def daily_trades(ts, names, iv, idx, amt):
 def load(cur):
     """Every daily-series trade of a currency as arrays, one row each.
 
-    A day with a short pull takes 02:00 to 08:00 from it and not from the other window's file, which may hold the
-    same trades.
+    The sample is each day's 12:00 to 14:00 window and its six hours before 08:00, from their own files, so that a pull that also
+    holds whole days gives the same trades.
     """
     short = {d: p for d, p in io.short_days(cur)}
     cols = {k: [] for k in ("ts", "expiry", "strike", "iv", "index", "amount", "tte_h")}
 
-    def take(path, mask_day=None):
+    def take(path, window=None):
         ts, names, iv, idx, amt = io.trades(path)
         if not len(ts):
             return
         d = daily_trades(ts, names, iv, idx, amt)
         keep = np.ones(len(d["ts"]), bool)
-        if mask_day is not None:
-            lo = int(mask_day.timestamp() * 1000) + 2 * HOUR_MS
-            keep = ~((d["ts"] >= lo) & (d["ts"] < lo + 6 * HOUR_MS))
+        if window is not None:
+            keep = (d["ts"] >= window[0]) & (d["ts"] < window[1])
         for k in cols:
             cols[k].append(d[k][keep])
 
     for day, path in io.trades_days(cur):
-        if day >= SHORT_FIRST:  # the sample is the one the short pull covers, whatever else a fuller pull holds
-            take(path, day if day in short else None)
+        if day >= SHORT_FIRST:  # the sample is the two-hour windows of the days the short pull covers, whatever a fuller pull holds
+            lo = int(day.timestamp() * 1000) + 12 * HOUR_MS
+            take(path, (lo, lo + 2 * HOUR_MS))
     for path in short.values():
         take(path)
     return {k: np.concatenate(v) for k, v in cols.items()}
@@ -97,6 +97,7 @@ def estimates(t, edges, min_trades=MIN_TRADES, collect=None):
         est = S.atm_estimate(t["strike"][sel], t["index"][sel], t["iv"][sel], tt, np.minimum(t["amount"][sel], 5.0) ** 0.5)
         if est:
             i = sel[0]
+            last = sel[np.argmax(t["ts"][sel])]
             if collect is not None:
                 m = np.log(t["strike"][sel] / t["index"][sel]) / (est[0] / 100.0 * np.sqrt(tt))
                 collect.setdefault("shape", []).append((int(b[i]), m, t["iv"][sel] - est[0]))
@@ -104,7 +105,8 @@ def estimates(t, edges, min_trades=MIN_TRADES, collect=None):
                 collect.setdefault("gaps", []).extend((int(b[i]), float(g) / 1000.0) for g in np.diff(near))
             out.append({"expiry_ms": int(t["expiry"][i]), "bucket": int(b[i]), "atm": est[0], "n": len(sel), "n_near": est[1],
                         "tte_h": float(np.mean(t["tte_h"][sel])), "ts_ms": int(np.mean(t["ts"][sel])),
-                        "spot": float(np.median(t["index"][sel]))})
+                        "spot": float(np.median(t["index"][sel])), "ts_end": int(t["ts"][last]), "spot_end": float(t["index"][last]),
+                        "tte_end_h": float(t["tte_h"][last])})
     return out
 
 
@@ -123,6 +125,7 @@ def attach(rows, cur):
     look = dict(zip(ts.tolist(), op.tolist()))
     for r in rows:
         r["dvol"] = look.get(hour_floor(r["ts_ms"]), float("nan"))
+        r["dvol_end"] = look.get(hour_floor(r["ts_end"]), float("nan"))
     return rows
 
 
@@ -211,23 +214,24 @@ def tails(cur, derived):
 
 
 def direct_tails(cur, rows, kappa, core_by_hour):
-    """The daily series' last hours: the index's move to the 30-minute average at 08:00 over the level each estimate quoted,
-    times `kappa` (the core over the implied level), by bucket of hours to expiry; and the same moves over the volatility
-    index times the core ratio of the hour. Returns ({bucket: z}, {bucket: log likelihood per observation of each base})."""
+    """The daily series' last hours, forecast from what was known when its last trade of the bucket was done: the index's move
+    from that trade to the 30-minute average at 08:00 over the level the bucket's trades quoted, times `kappa` (the core over the
+    implied level), by bucket of hours to expiry; and the same moves over the volatility index at that hour times the core
+    ratio of the hour. Returns ({bucket: z}, {bucket: log likelihood per observation of each base})."""
     ts_s, hi, lo, close = io.index_minutes(f"{cur}-USD")
     look = dict(zip(ts_s.tolist(), close.tolist()))
     z, ll = {}, {}
     for r in rows:
-        if r["bucket"] > 4:
+        if r["bucket"] > 4 or not np.isfinite(r["dvol_end"]):
             continue
         exp_s = r["expiry_ms"] // 1000
         mins = [look.get(exp_s - 60 * i) for i in range(1, 31)]
         if any(m is None for m in mins):
             continue
-        tau = max(r["tte_h"] / 8760.0 - 2 * (0.5 / 8760.0) / 3.0, 1e-12)
-        move = np.log(np.mean(mins) / r["spot"])
+        tau = max(r["tte_end_h"] / 8760.0 - 2 * (0.5 / 8760.0) / 3.0, 1e-12)
+        move = np.log(np.mean(mins) / r["spot_end"])
         s_iv = kappa * r["atm"] / 100.0 * np.sqrt(tau)
-        s_dv = core_by_hour[int(r["ts_ms"] // HOUR_MS % 24)] * r["dvol"] / 100.0 * np.sqrt(tau)
+        s_dv = core_by_hour[int(r["ts_end"] // HOUR_MS % 24)] * r["dvol_end"] / 100.0 * np.sqrt(tau)
         z.setdefault(r["bucket"], []).append(move / s_iv)
         ll.setdefault(r["bucket"], []).append((-np.log(s_iv) - 0.5 * (move / s_iv) ** 2, -np.log(s_dv) - 0.5 * (move / s_dv) ** 2))
     return z, {b: np.array(v) for b, v in ll.items()}
@@ -291,11 +295,12 @@ def run(derived):
         imp = {"hourly": float(np.mean(list(imp_h.values()))),
                "daily": float(np.median([r["atm"] / r["dvol"] for r in est if r["bucket"] == 7 and np.isfinite(r["dvol"])])),
                "weekly": _weekly_ratio(cur)[0]}
-        core_mean = {"hourly": float(np.mean(ratios["hourly"])), "daily": ratios["daily"], "weekly": ratios["weekly"]}
+        core_mean = {"hourly": float(np.sqrt(np.mean(np.square(ratios["hourly"])))), "daily": ratios["daily"], "weekly": ratios["weekly"]}
         hours_seen = sorted(imp_h)
         kappa = float(np.median([ratios["hourly"][h] / imp_h[h] for h in hours_seen]))
         o["ratios"] = core_mean
         o["ratios_by_hour"] = ratios["hourly"]
+        o["core_over_index_matched_hours"] = float(np.mean([ratios["hourly"][h] for h in hours_seen]))
         o["implied_ratios"] = imp
         o["core_over_implied"] = {"hourly": kappa, "daily": core_mean["daily"] / imp["daily"], "weekly": core_mean["weekly"] / imp["weekly"]}
         o["tails"] = info

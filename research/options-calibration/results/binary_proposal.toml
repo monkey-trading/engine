@@ -5,7 +5,8 @@
 # The quoted level of a bet is the 30-day volatility index times `vol_ratio_bps`, and for an hourly bet times the factor
 # of the UTC hour it is struck in (the median move of the index is a normal's at that level). A yes price is then floored to
 # `tail_floors` by the strike's distance in standard deviations of it, and quoted with the larger of
-# `base_spread_bps` and the lag term: the price's change for `lag_move_tenth_bps` of index move; a bet whose spread would exceed
+# `base_spread_bps` and twice the lag term, the price's change for `lag_move_tenth_bps` of index move: a spread is the width between
+# what a client pays and what he sells back at, and he pays half of it on the way in; a bet whose spread would exceed
 # `max_spread_bps` is refused, which ends a bet's life sooner than `cutoff_ms` in a quiet hour. A ladder's strike step is
 # the round number in `strike_steps_tenths` nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its
 # listing, and it holds the rungs that cover `ladder_half_length_sd_bps` of them either side of the index.
@@ -16,11 +17,11 @@ price_tick_bps = 10
 symbol = "BTC-USD"
 lag_move_tenth_bps = 17
 atm_vol_floor_bps = 1000
-atm_vol_ceiling_bps = 17500
-max_step_per_minute_bps = 75
-max_step_per_hour_bps = 650
-staleness_ms = 300000
-hour_factor_bps = [11628, 10429, 9325, 8354, 7742, 7996, 8129, 8553, 8960, 8585, 8053, 8626, 10088, 12468, 14828, 13295, 11236, 11708, 10624, 10514, 10326, 9482, 9653, 9398]
+atm_vol_ceiling_bps = 20000
+max_step_per_minute_bps = 100
+max_step_per_hour_bps = 800
+staleness_ms = 600000
+hour_factor_bps = [11449, 10268, 9181, 8225, 7623, 7873, 8003, 8421, 8822, 8453, 7929, 8493, 9933, 12276, 14599, 13090, 11063, 11528, 10461, 10352, 10167, 9336, 9504, 9253]
 
 [[genesis.params.binaries.underlyings.tail_floors]]
 remaining_up_to_ms = 7200000
@@ -42,15 +43,15 @@ kind = "hourly"
 life_ms = 3600000
 settlement_window_ms = 300000
 cutoff_ms = 1200000
-vol_ratio_bps = 5753
+vol_ratio_bps = 5843
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 150
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 456
-max_expiry_payout_tenth_bps = 228
-max_strike_payout_usdc = "500"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 203
+max_expiry_payout_tenth_bps = 152
+max_strike_payout_usdc = "190"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "daily"
@@ -62,35 +63,35 @@ rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 300
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 4508
-max_expiry_payout_tenth_bps = 2254
-max_strike_payout_usdc = "315500"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1067
+max_expiry_payout_tenth_bps = 800
+max_strike_payout_usdc = "320000"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "weekly"
 life_ms = 604800000
 settlement_window_ms = 1800000
-cutoff_ms = 1800000
+cutoff_ms = 2700000
 vol_ratio_bps = 7254
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 200
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 4508
-max_expiry_payout_tenth_bps = 2254
-max_strike_payout_usdc = "1434900"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1491
+max_expiry_payout_tenth_bps = 1118
+max_strike_payout_usdc = "1600000"
 
 [[genesis.params.binaries.underlyings]]
 symbol = "ETH-USD"
 lag_move_tenth_bps = 25
 atm_vol_floor_bps = 1000
-atm_vol_ceiling_bps = 22500
-max_step_per_minute_bps = 75
-max_step_per_hour_bps = 750
-staleness_ms = 600000
-hour_factor_bps = [11407, 10982, 9440, 8357, 7611, 7886, 8068, 8604, 8779, 8445, 7964, 8498, 9626, 12646, 14957, 13244, 11432, 11830, 10448, 10225, 10735, 9605, 10103, 9106]
+atm_vol_ceiling_bps = 27500
+max_step_per_minute_bps = 100
+max_step_per_hour_bps = 950
+staleness_ms = 900000
+hour_factor_bps = [11218, 10800, 9284, 8219, 7485, 7755, 7935, 8461, 8633, 8305, 7832, 8358, 9467, 12436, 14709, 13025, 11242, 11634, 10275, 10056, 10557, 9446, 9936, 8956]
 
 [[genesis.params.binaries.underlyings.tail_floors]]
 remaining_up_to_ms = 7200000
@@ -112,42 +113,42 @@ kind = "hourly"
 life_ms = 3600000
 settlement_window_ms = 300000
 cutoff_ms = 1200000
-vol_ratio_bps = 6131
+vol_ratio_bps = 6235
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 150
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 452
-max_expiry_payout_tenth_bps = 226
-max_strike_payout_usdc = "1800"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 212
+max_expiry_payout_tenth_bps = 159
+max_strike_payout_usdc = "1500"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "daily"
 life_ms = 86400000
 settlement_window_ms = 1800000
-cutoff_ms = 1800000
+cutoff_ms = 2700000
 vol_ratio_bps = 7255
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 250
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 4541
-max_expiry_payout_tenth_bps = 2270
-max_strike_payout_usdc = "355500"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1087
+max_expiry_payout_tenth_bps = 815
+max_strike_payout_usdc = "390000"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "weekly"
 life_ms = 604800000
 settlement_window_ms = 1800000
-cutoff_ms = 1800000
+cutoff_ms = 2700000
 vol_ratio_bps = 8011
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 150
-max_spread_bps = 1000
-max_strike_payout_tenth_bps = 4541
-max_expiry_payout_tenth_bps = 2270
-max_strike_payout_usdc = "1949700"
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1619
+max_expiry_payout_tenth_bps = 1214
+max_strike_payout_usdc = "1800000"

@@ -9,6 +9,7 @@ from opts import binproposal as P
 from opts import quote
 from opts.common import CURRENCIES, RESULTS
 from opts.stage_bounds import read_csv, write_csv
+from opts.stage_window import push_costs
 
 ALPHA = 0.5  # rung spacing, standard deviations of the bet's life
 HALF_WIDTH_SD = 2.5  # ladder half-length, standard deviations of the quoted level
@@ -17,22 +18,19 @@ CUTOFF_GRID_MIN = (1, 2, 5, 10, 15, 20, 30, 45, 60)
 
 
 def lag_spread_at_the_money(cur, cutoff_min, window_min, atm):
-    """The lag term of the spread at the money `cutoff_min` before the expiry, for a quoted level `atm` (vol points)."""
+    """The lag term of the spread, a width, at the money `cutoff_min` before the expiry, for a quoted level `atm` (vol points)."""
     tau = cutoff_min / 60.0 / 8760.0
-    d = B.delta_per_bp(1.0, 1.0, atm, 0.0, 0.0, tau, min(window_min / 60.0 / 8760.0, tau))
-    return float(abs(d) * LAG_BPS[cur])
+    d = B.delta_per_bp(1.0, 1.0, atm, 0.0, 0.0, tau, min(window_min / 60.0 / 8760.0, tau), median=True)
+    return float(B.lag_spread(d, LAG_BPS[cur]))
 
 
 def run():
-    from opts.stage_window import attack_cost
-
     short = json.loads((RESULTS / "short.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
     flips = read_csv(RESULTS / "window_flip.csv")
     tails = read_csv(RESULTS / "jump_tails.csv")
-    books = read_csv(RESULTS / "book_depth.csv")
-    out, rows, trade, cut_rows, refuse_rows = {}, [], [], [], []
-    levels = {cur: quote.quoted_levels(cur, short[cur]) for cur in CURRENCIES}
+    out, rows, trade, cut_rows, refuse_rows, reach_rows = {}, [], [], [], [], []
+    levels = {cur: quote.final_levels(cur, short[cur]) for cur in CURRENCIES}
     for cur in CURRENCIES:
         f = {k: {int(r["window_min"]): r["flip_mean"] for r in flips if r["currency"] == cur and r["kind"] == k} for k in P.KINDS}
         out[cur] = {"option_series_flip": f["daily"][P.OPTION_WINDOW_MIN], "kinds": {}}
@@ -49,24 +47,29 @@ def run():
                                      "lag_spread_at_the_money": lag_spread_at_the_money(cur, cm, w, x)})
                 reach = [cm for cm in CUTOFF_GRID_MIN if cm >= w and lag_spread_at_the_money(cur, cm, w, x) <= P.MAX_SPREAD]
                 refuse_rows.append({"currency": cur, "kind": kind, "level": lab, "atm_pts": x, "first_cutoff_min_within_max_spread": reach[0] if reach else None})
-            shift = P.REACH * spacing_bps
-            cost = attack_cost(books, {cur: shift})[cur]
-            e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": ratio,
-                 "base_spread": P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == kind]),
-                 "spacing_bps": spacing_bps, "shift_bps": shift, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w), "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]),
-                 "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w), "lag_spread_at_cutoff": spreads[c], "max_spread": P.MAX_SPREAD,
-                 "level_at_cutoff": lvl}
             for wm in P.WINDOW_GRID_MIN:
                 if wm <= P.LIFE_MIN[kind] // 2:
                     trade.append({"currency": cur, "kind": kind, "window_min": wm, "flip_mean": f[kind].get(wm), "bad_quote_shift_bps": P.bad_quote_shift_bps(wm),
-                                  "bad_quote_shift_over_rung": P.bad_quote_shift_bps(wm) / spacing_bps, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], wm),
+                                  "bad_quote_shift_over_rung": P.bad_quote_shift_bps(wm) / spacing_bps,
                                   "variance_kept": float(B.t_eff(P.LIFE_MIN[kind], wm) / P.LIFE_MIN[kind])})
+            costs = {rch: push_costs(cur, rch * spacing_bps, P.DIVERGENCE_BPS) for rch in P.REACHES}
+            for rch, cost in costs.items():
+                reach_rows.append({"currency": cur, "kind": kind, "reach_of_a_rung": rch, "shift_bps": rch * spacing_bps, "cheapest_push_usd": cost["cheapest"],
+                                   "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w)})
+            cost = costs[P.REACH]
+            e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": ratio,
+                 "base_spread": P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == kind]),
+                 "spacing_bps": spacing_bps, "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
+                 "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]), "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w),
+                 "lag_spread_at_cutoff": spreads[c], "max_spread": P.MAX_SPREAD, "level_at_cutoff": lvl}
             out[cur]["kinds"][kind] = e
-            rows.append({"currency": cur, "kind": kind} | {k: v for k, v in e.items() if not isinstance(v, dict)}
-                        | {f"attack_{k}": v for k, v in cost.items()})
+            rows.append({"currency": cur, "kind": kind} | {k: v for k, v in e.items() if not isinstance(v, dict)} | {f"attack_{k}": v for k, v in cost.items()})
+    for r in trade:
+        r["payout_ceiling_usdc"] = P.payout_ceiling(out[r["currency"]]["kinds"][r["kind"]]["attack_cost_usd"]["cheapest"], r["window_min"])
     write_csv(RESULTS / "binary_rules.csv", rows)
     write_csv(RESULTS / "binary_window_tradeoff.csv", trade)
     write_csv(RESULTS / "binary_cutoff.csv", cut_rows)
     write_csv(RESULTS / "binary_refusal.csv", refuse_rows)
+    write_csv(RESULTS / "binary_reach.csv", reach_rows)
     (RESULTS / "binary_rules.json").write_text(json.dumps(out, indent=1))
     return out

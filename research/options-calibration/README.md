@@ -1,25 +1,26 @@
 # Options calibration
 
-This study sets the inputs that the options feature needs before any of it is built: where the house
-gets its volatilities, what bounds its smile, how large a book of options clients may build against it, how
-the settlement average behaves, and how accurate the fixed-point maths must be. The options are on BTC and ETH
+This study sets the inputs that the options feature needs before any of it is built: where the house gets its
+volatilities, what bounds its smile, how large a book of options clients may build against it, how the
+settlement average behaves, and how accurate the fixed-point maths must be. The options are on BTC and ETH
 with weekly and monthly expiries, 6 to 10 strikes an expiry, European and cash-settled at the underlying's
 index averaged over the last 30 minutes. The house quotes each expiry from one smile of three parameters: the
 at-the-money (ATM) volatility, a skew and a curvature.
-
-The study also sizes yes/no bets on the same two markets, at hourly, daily and weekly expiries: the short-dated volatility they
-need, how jumps are priced, the settlement average, the strike ladder, and the spread, cut-off and payout caps that hold the
-house's worst day to the options' loss budget ([Binary options](#binary-options)).
 
 The study rebuilds that smile for every expiry from five years of one venue's option trades, and reads its
 bounds, steps and the book's risk off the history. The values in [the proposal](#the-proposal) are for the
 owner to confirm; nothing here is applied. Volatilities and spreads are in vol points, one point being one
 percentage point of annualised volatility, and a basis point (bps) is one hundredth of one percent.
 
+The study also sizes yes/no bets on the same two markets, at hourly, daily and weekly expiries: the
+short-dated volatility they need, how jumps are priced, the settlement average, the strike ladder, and the
+spread, cut-off and payout caps that hold the house's worst day to a loss budget ([Binary
+options](#binary-options)).
+
 - [Results](#results): [the volatility source](#the-volatility-source), [the smile](#the-smile),
-  [bounds](#bounds-on-the-smile), [the house's book and its caps](#the-houses-book-and-its-caps),
-  [the settlement average](#the-settlement-average), [the maths reference](#the-maths-reference),
-  [the proposal](#the-proposal)
+  [bounds](#bounds-on-the-smile), [the house's book and its caps](#the-houses-book-and-its-caps), [the
+  settlement average](#the-settlement-average), [the maths reference](#the-maths-reference), [the
+  proposal](#the-proposal)
 - [Binary options](#binary-options)
 - [Method](#method)
 - [Data and sources](#data-and-sources)
@@ -39,31 +40,31 @@ history.
 
 Deribit's Exchange Membership Terms (13 August 2026), clause 2.10, read:
 
-> The use of market data and/or derived data is for personal use only. You are not allowed to aggregate,
-> resell, publish, forward or in any other way process market data and/or derived data (except for personal
-> use) without prior written approval from us.
+> The use of market data and/or derived data is for personal use only. You are not allowed to aggregate, >
+resell, publish, forward or in any other way process market data and/or derived data (except for personal >
+use) without prior written approval from us.
 
 Clause 27.1(i) adds that a member will not "conduct any systematic or automated data collection activities
-(including without limitation scraping, data mining, data extraction and data harvesting) on our systems".
-The study found no separate data licence or commercial data agreement on Deribit's sites. The two other
-venues whose terms the study could read are stricter in words: Derive's Data Usage Policy (30 June 2026)
-allows "personal or internal trading, risk management, account monitoring, research and operational use" and
-bars use "in connection with any trading service, brokerage, exchange, venue, data product, index,
-benchmark"; OKX's API Agreement (28 July 2026, 9.4) allows "personal, non-commercial trading and account
-management purposes" and says public availability "does not grant any right to redistribute, resell, or
-commercially exploit that data". [results/vol_source.md](results/vol_source.md) has the endpoints, the limits,
-every quote and the venues whose terms could not be read. Whether the house may use a venue's feed is the
-owner's call; this study only pulled it for research and commits no raw data and no fits, only aggregate statistics (quantiles, step and gap tables) that the owner should read against the same clause. If the answer is no, the house
-quotes from its own surface, with the level taken from realised volatility, and the bounds below apply to it
-unchanged.
+(including without limitation scraping, data mining, data extraction and data harvesting) on our systems". The
+study found no separate data licence or commercial data agreement on Deribit's sites. The two other venues
+whose terms the study could read are stricter in words: Derive's Data Usage Policy (30 June 2026) allows
+"personal or internal trading, risk management, account monitoring, research and operational use" and bars use
+"in connection with any trading service, brokerage, exchange, venue, data product, index, benchmark"; OKX's
+API Agreement (28 July 2026, 9.4) allows "personal, non-commercial trading and account management purposes"
+and says public availability "does not grant any right to redistribute, resell, or commercially exploit that
+data". [results/vol_source.md](results/vol_source.md) has the endpoints, the limits, every quote and the
+venues whose terms could not be read. Whether the house may use a venue's feed is the owner's call; this study
+only pulled it for research and commits no raw data and no fits, only aggregate statistics (quantiles, step
+and gap tables) that the owner should read against the same clause. If the answer is no, the house quotes from
+its own surface, with the level taken from realised volatility, and the bounds below apply to it unchanged.
 
 ### The smile
 
-Each expiry's smile is `sigma(m) = ATM + skew * m + curvature * m^2`, where `m = ln(K / F) / (ATM *
-sqrt(T))` is the strike's distance from the forward in standard deviations of the expiry's own ATM
-volatility. Fitted to a two-hour window of every day's trades on the nearest Friday expiry two to nine days
-out (weekly) and the last-Friday expiry 20 to 45 days out (monthly), 3,667 BTC and 3,499 ETH fits, the
-parameters range as follows (vol points; the median, with the first and 99th percentiles):
+Each expiry's smile is `sigma(m) = ATM + skew * m + curvature * m^2`, where `m = ln(K / F) / (ATM * sqrt(T))`
+is the strike's distance from the forward in standard deviations of the expiry's own ATM volatility. Fitted to
+a two-hour window of every day's trades on the nearest Friday expiry two to nine days out (weekly) and the
+last-Friday expiry 20 to 45 days out (monthly), 3,667 BTC and 3,499 ETH fits, the parameters range as follows
+(vol points; the median, with the first and 99th percentiles):
 
 | | ATM | Skew | Curvature |
 |---|---|---|---|
@@ -72,8 +73,8 @@ parameters range as follows (vol points; the median, with the first and 99th per
 | ETH weekly | 64.9 (28.1 to 130.0) | -2.4 (-16.1 to 3.5) | 3.6 (1.5 to 9.5) |
 | ETH monthly | 65.9 (29.4 to 126.8) | -2.3 (-16.5 to 3.1) | 3.6 (1.8 to 9.3) |
 
-The curvature is positive on more than 99% of days, so a quadratic smile is a fair shape; the skew is mildly negative
-on most days and falls to -25 or worse on a crash day. The full quantiles are in
+The curvature is positive on more than 99% of days, so a quadratic smile is a fair shape; the skew is mildly
+negative on most days and falls to -25 or worse on a crash day. The full quantiles are in
 `results/level_quantiles.csv` and `results/shape_quantiles.csv`.
 
 ### Bounds on the smile
@@ -88,13 +89,14 @@ on most days and falls to -25 or worse on a crash day. The full quantiles are in
 
 The floor is the lowest multiple of 5 not above the lowest ATM seen, and the ceiling the next multiple of 25
 above 1.1 times the highest, so neither would ever have fired. `results/level_hits.csv` gives the share of
-history under each tighter floor and over each ceiling: a 30-point floor would have bound on 3% of BTC days and
-a 125-point ceiling on 0.3%. The steps are the 99.99th percentile of a minute's change and the 99.9th of an
-hour's: 11 minutes in six months, and about one hour in 45 days, would have been clamped, so the house would
-have lagged a real spike by a few minutes and caught up. The per-minute step scales the volatility index's
-minute change by 2.2 (BTC) and 2.1 (ETH), the ratio of the weekly ATM level's hourly change to the index's at
-the 99th percentile, a rough conversion because the fits' estimation noise sits in the numerator and the weekly level is not observed per minute. The per-hour step is the weekly fits' own change
-between consecutive hours.
+history under each tighter floor and over each ceiling: a 30-point floor would have bound on 3% of BTC days
+and a 125-point ceiling on 0.3%. The steps are the 99.99th percentile of a minute's change and the 99.9th of
+an hour's: 11 minutes in six months, and about one hour in 45 days, would have been clamped, so the house
+would have lagged a real spike by a few minutes and caught up. The per-minute step scales the volatility
+index's minute change by 2.2 (BTC) and 2.1 (ETH), the ratio of the weekly ATM level's hourly change to the
+index's at the 99th percentile, a rough conversion because the fits' estimation noise sits in the numerator
+and the weekly level is not observed per minute. The per-hour step is the weekly fits' own change between
+consecutive hours.
 
 The staleness limit is the longest age whose 99.9th-percentile drift in the weekly ATM level stays under the
 proposed spread (below). It is a drift limit, not an outage limit: the history cannot show how often the
@@ -105,16 +107,16 @@ ETH (`results/staleness_gaps.csv`); the house reads quotes, which update far mor
 ### The house's book and its caps
 
 The Monte Carlo draws 12,000 books a currency. Each has three expiries (a weekly with 0.1 to 7 days left, the
-next weekly and a monthly with 7 to 45 days), eight strikes an expiry, 60 client trades on average of which 80%
-are buys (the house is short what clients buy), over OTM calls and puts. It is scaled to the point where the
-first of the three caps binds, and held for a window with no hedging, through a random historical window of
-the spot's move and the volatility index's, plus residual shocks to each smile parameter.
+next weekly and a monthly with 7 to 45 days), eight strikes an expiry, 60 client trades on average of which
+80% are buys (the house is short what clients buy), over OTM calls and puts. It is scaled to the point where
+the first of the three caps binds, and held for a window with no hedging, through a random historical window
+of the spot's move and the volatility index's, plus residual shocks to each smile parameter.
 
-The caps are shares of house NAV, sized so that the loss at the 99.9th percentile of a 24-hour window is 5%
-of NAV. Delta, gamma and vega each take an equal third of the loss at the 99.9th-percentile move (15% in BTC,
-22% in ETH, and a weekly ATM move of 48 and 58 points); at those moves the three caps together would lose
-10.6% of NAV (BTC) and 12.2% (ETH), against the 5% the Monte Carlo finds, because the three moves seldom
-coincide and a book seldom sits at all three caps.
+The caps are shares of house NAV, sized so that the loss at the 99.9th percentile of a 24-hour window is 5% of
+NAV. Delta, gamma and vega each take an equal third of the loss at the 99.9th-percentile move (15% in BTC, 22%
+in ETH, and a weekly ATM move of 48 and 58 points); at those moves the three caps together would lose 10.6% of
+NAV (BTC) and 12.2% (ETH), against the 5% the Monte Carlo finds, because the three moves seldom coincide and a
+book seldom sits at all three caps.
 
 | Cap, as a share of NAV | BTC | ETH |
 |---|---|---|
@@ -135,31 +137,34 @@ each window's own shocks:
 
 Scaling the caps up or down does not change the spread, because the loss and the vega traded scale together
 with the book; only the mix of the flow and the window do. At a spread of 5 to 6.5 points the book is covered
-for an hour unhedged, not a day. That is the finding for the owner: either the house hedges its delta and gamma
-within the hour, or a day's unhedged risk needs a spread no one will pay. The proposal takes the one-hour
-window at 99%, rounded up to half a point: 5.0 points for BTC and 6.5 for ETH. At the proposed caps the loss over
-that hour at the 99.9th percentile is 1.0% of NAV in both currencies (`results/house_cases.csv`).
+for an hour unhedged, not a day. That is the finding for the owner: either the house hedges its delta and
+gamma within the hour, or a day's unhedged risk needs a spread no one will pay. The proposal takes the
+one-hour window at 99%, rounded up to half a point: 5.0 points for BTC and 6.5 for ETH. At the proposed caps
+the loss over that hour at the 99.9th percentile is 1.0% of NAV in both currencies
+(`results/house_cases.csv`).
 
 `results/house_cases.csv` repeats the run for 60% and 95% buyers, calls only, the cap study's 102 weeks of
 hours alone, budgets of 2.5% and 10%, and a stress move at the 99.5th percentile instead of the 99.9th. The
 caps are proportional to the budget. A stress move at the 99.5th percentile lowers BTC's delta cap by 19% and
-raises its gamma cap by 8%, the size of the sampling error in a tail read off about 2,000 independent days. Gamma binds in 62% (BTC) and 73% (ETH) of paths, and gamma risk is not a vega risk, so a
-spread in vol points is a rough yardstick for it.
+raises its gamma cap by 8%, the size of the sampling error in a tail read off about 2,000 independent days.
+Gamma binds in 62% (BTC) and 73% (ETH) of paths, and gamma risk is not a vega risk, so a spread in vol points
+is a rough yardstick for it.
 
 ### The settlement average
 
 On 714 settlements at 08:00 UTC, Coinbase one-minute candles of BTC-USD and ETH-USD, a 30-minute average
 differs from the last print by 0.065% of spot at the median and 0.50% at the 99th percentile for BTC (0.077%
-and 0.63% for ETH); the largest gap is 0.79% (BTC) and 1.11% (ETH). A call struck at the spot a day before settlement
-differs in payoff by 0.048% of spot on average between the two measures, and is in the money on one and not the
-other on 1.8% of settlements (BTC). `results/settlement_payoffs.csv` has the strikes from -10% to +10%.
+and 0.63% for ETH); the largest gap is 0.79% (BTC) and 1.11% (ETH). A call struck at the spot a day before
+settlement differs in payoff by 0.048% of spot on average between the two measures, and is in the money on one
+and not the other on 1.8% of settlements (BTC). `results/settlement_payoffs.csv` has the strikes from -10% to
++10%.
 
 One bad quote moves a single print by its size divided by the number of sources (two) and the average by that
 times its duration over 30 minutes: a 10% error on one of two sources held 60 seconds moves the print by 5%
 and the average by 0.17%; held 10 minutes, by 5% and 1.7%. The tape's largest one-minute range inside a
-settlement window was 2.7% of spot (BTC) and 2.3% (ETH), which sets a plausible size for a bad print.
-With a single source left (`min_sources` unmet), the single print takes the whole error and the average
-twice what these figures give. `results/settlement_bad_quote.csv` has the grid.
+settlement window was 2.7% of spot (BTC) and 2.3% (ETH), which sets a plausible size for a bad print. With a
+single source left (`min_sources` unmet), the single print takes the whole error and the average twice what
+these figures give. `results/settlement_bad_quote.csv` has the grid.
 
 ### The maths reference
 
@@ -174,11 +179,12 @@ and as the engine's nine-decimal raw value rounded half to even, over the domain
 | normal CDF | 463 | -40 to 40, dense from -10 to 10 |
 | call and put | 622 each | volatility 0.2 to 2.5, T from one minute to 45 days, strikes from 0.0013 to 778 of the forward, out to 12 standard deviations either side |
 
-The call and put grid runs six volatilities by seven expiries (one minute, ten minutes, one hour, one day, a week, 30 days and 45 days), all distinct. `vectors.score`
-returns the worst absolute error of a candidate against them, and the study's tests show the harness passes
-float64 and fails a coarse CDF. The targets are 1e-9 on a unit-spot call price and 1e-7 on the CDF; the engine's
-`Fixed` has nine decimals, so the price target is one unit in the last place, which a fixed-point
-implementation meets only by carrying extra digits internally.
+The call and put grid runs six volatilities by seven expiries (one minute, ten minutes, one hour, one day, a
+week, 30 days and 45 days), all distinct. `vectors.score` returns the worst absolute error of a candidate
+against them, and the study's tests show the harness passes float64 and fails a coarse CDF. The targets are
+1e-9 on a unit-spot call price and 1e-7 on the CDF; the engine's `Fixed` has nine decimals, so the price
+target is one unit in the last place, which a fixed-point implementation meets only by carrying extra digits
+internally.
 
 ### The proposal
 
@@ -215,37 +221,46 @@ net_vega_cap_tenth_bps = 69
 
 The caps are in tenths of a basis point of NAV, rounded down. The proposal fixes three owner choices that the
 data does not: the loss budget (5% of NAV at the 99.9th percentile over 24 hours), the window the spread
-covers (one hour at the 99th percentile, which also sets the staleness limit) and the equal split of the budget among delta, gamma and vega.
+covers (one hour at the 99th percentile, which also sets the staleness limit) and the equal split of the
+budget among delta, gamma and vega.
 
 ## Binary options
 
-A binary is a bet that pays one USDC if the index settles at or above a strike and nothing otherwise, bought at a price between 0 and 1 and
-sold back at the live price less the spread. [results/binary_options.md](results/binary_options.md) gives the evidence for each value
-below, for BTC-USD and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
+A binary is a bet that pays one USDC if the index settles at or above a strike and nothing otherwise, bought
+at a price between 0 and 1 and sold back at the live price less the spread.
+[results/binary_options.md](results/binary_options.md) gives the evidence for each value below, for BTC-USD
+and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
 
-- **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's (0.58 to 0.80 of the index, by UTC hour for
-  hourly bets), not the daily series' own level, which is 16% to 61% wider. The tails are not a normal's: a yes price is floored at history's share of
-  moves that far, from one deviation out, where a normal gives three deviations 0.13 cents against 2% in history.
-- **The settlement window** is 5 minutes for an hourly bet, the shortest under which a bad quote the engine admits moves the average by at most a
-  quarter of a rung, and the options' 30 minutes for daily and weekly bets.
-- **The spread** is the larger of a base (1.5 to 3 cents) and what a client could win by acting on a move of the index the quote has not yet priced, and no bet is
-  taken after a cut-off: 20 minutes before an hourly expiry and 30 to 45 before a daily or weekly one, where that term falls to 5 cents at the median level.
-- **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations either side: 13, 15 and 11 rungs at the
-  median level, and 114,000 hourly series a year for each market.
-- **The caps** are per expiry 0.23% of NAV (hourly) and 2.2% to 2.3% (daily, weekly), per strike twice that, the lowest of eight flows, so the day's loss at
-  the 99.9th percentile stays within the options' 5% of NAV under each. The cost of sweeping both venues' books bounds a strike's payout in dollars
-  below that, for any NAV above $110,000 on an hourly BTC bet and $7 million on a daily one.
+- **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's (0.58 to
+  0.80 of the index, and for the hours a bet has left their factors, which run from 0.76 to 1.46), not the
+  daily series' own level, which is 16% to 62% wider. The tails are not a normal's: a yes price is floored at
+  history's share of moves that far, from one deviation out, where a normal gives three deviations 0.13 cents
+  against 2% in history.
+- **The settlement window** is 5 minutes for an hourly bet, the shortest under which a bad quote the engine
+  admits moves the average by at most a quarter of a rung, and the options' 30 minutes for daily and weekly
+  bets.
+- **The spread** is the larger of a base (1.5 to 3 cents) and twice what a client could win by acting on a
+  move of the index the quote has not yet priced, and no bet is taken after a cut-off: 20 minutes before an
+  hourly expiry and 45 minutes before a daily or weekly one, where that width falls to 10 cents at the median
+  level.
+- **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
+  either side: 13, 15 and 11 rungs at the median level, and 113,880 hourly series a year for each market.
+- **The caps** are per expiry 0.15% to 0.16% of NAV for hourly bets, 0.80% to 0.81% for daily ones and 1.12%
+  to 1.21% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
+  the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under
+  each. The cost of sweeping both venues' books bounds a strike's payout in dollars below that, for any NAV
+  above $94,000 on an hourly BTC bet and $30.0M on a daily one.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:
 
 | | BTC hourly | BTC daily | BTC weekly | ETH hourly | ETH daily | ETH weekly |
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
-| Cut-off | 20 minutes | 45 minutes | 30 minutes | 20 minutes | 30 minutes | 30 minutes |
+| Cut-off | 20 minutes | 45 minutes | 45 minutes | 20 minutes | 45 minutes | 45 minutes |
 | Base spread | 1.5 cents | 3.0 cents | 2.0 cents | 1.5 cents | 2.5 cents | 1.5 cents |
-| Per-expiry cap, share of NAV | 0.23% | 2.25% | 2.25% | 0.23% | 2.27% | 2.27% |
-| Per-strike cap, share of NAV | 0.46% | 4.51% | 4.51% | 0.45% | 4.54% | 4.54% |
-| Per-strike ceiling | $500 | $315,500 | $1,434,900 | $1,800 | $355,500 | $1,949,700 |
+| Per-expiry cap, share of NAV | 0.15% | 0.80% | 1.12% | 0.16% | 0.81% | 1.21% |
+| Per-strike cap, share of NAV | 0.20% | 1.07% | 1.49% | 0.21% | 1.09% | 1.62% |
+| Per-strike ceiling | $190 | $320,000 | $1,600,000 | $1,500 | $390,000 | $1,800,000 |
 
 ## Method
 
@@ -262,27 +277,29 @@ gives the hourly steps, and the gaps between near-ATM trades give the quote ages
 drift by age from the same minute history.
 
 **The book.** `opts/house.py` documents the paths. Prices are Black-76 on the spot, with the smile clipped to
-3 standard deviations. Greeks are bumped through the pricing function. The shocks over the window are a
-random historical window of the spot's log return and the index's change, from the cap study's hourly bars
-(read in place) joined to Coinbase hourly candles back to April 2021, 48,240 windows; each class's ATM
-shock is its regression slope on the index (1.53 for BTC's weekly, 0.87 for the monthly; 1.59 and 0.87 for
-ETH) plus a residual, and skew and curvature shocks are resampled from same-expiry day-to-day changes, all
-scaled by the square root of the window over a day, one triple a class so the two weeklies move together. The caps come from the equal-loss sizing in
-`house.size_caps`, scaled to meet the budget.
+3 standard deviations. Greeks are bumped through the pricing function. The shocks over the window are a random
+historical window of the spot's log return and the index's change, from the cap study's hourly bars (read in
+place) joined to Coinbase hourly candles back to April 2021, 48,240 windows; each class's ATM shock is its
+regression slope on the index (1.53 for BTC's weekly, 0.87 for the monthly; 1.59 and 0.87 for ETH) plus a
+residual, and skew and curvature shocks are resampled from same-expiry day-to-day changes, all scaled by the
+square root of the window over a day, one triple a class so the two weeklies move together. The caps come from
+the equal-loss sizing in `house.size_caps`, scaled to meet the budget.
 
 **The settlement.** 08:00 UTC each day over the cap study's 102 weeks: the close of the minute before 08:00
 against the mean of the 30 closes ending there.
 
-**Binary options.** The daily series' ATM level is the size-weighted median IV of the trades within one standard deviation
-of the forward, for each 08:00 expiry and bucket of hours to expiry, at least 8 trades and 5 within the standard deviation. The
-moves are sums of 1, 24 and 168 hourly returns (the cap study's bars joined to Coinbase's hourly candles, 2021 to 2026), over the
-30-day index at the window's first hour; the core ratio is the median absolute move over 0.6745 (for the hourly horizon, one per UTC
-hour), and a tail share is the fraction of moves beyond k core deviations. A floor is that share rounded up to a tenth of a cent.
-The settlement tables use the minute candles of both markets over 102 weeks: expiries every hour, at 08:00 each day and at 08:00
-each Friday, the average against the last print, the share of strikes whose answer flips, and the range of every minute for a bad
-quote. A push is the slippage of walking each book to a depth, the thinner side of the thinnest snapshot, in both venues or one
-venue at twice the depth. The house's day is `opts/binhouse.py`: it documents the paths, and `opts/stage_binhouse.py` the sizing,
-over 20,000 days a currency and seeds fixed.
+**Binary options.** The daily series' ATM level is the size-weighted median IV of the trades within one
+standard deviation of the forward, for each 08:00 expiry and bucket of hours to expiry, from at least 8 trades
+with 5 within the deviation. The moves are sums of 1, 24 and 168 hourly returns (the cap study's bars joined
+to Coinbase's hourly candles, 2021 to 2026) over the 30-day index at the window's first hour. The core ratio
+is the median absolute move over 0.6745, one for each UTC hour for the hourly horizon, and a tail share is the
+fraction of moves beyond k core deviations. A floor is that share rounded up to a tenth of a cent. The
+settlement tables use the minute candles of both markets over 102 weeks: expiries every hour, at 08:00 each
+day and at 08:00 each Friday, the average against the last print, the share of strikes whose answer flips, and
+the range of every minute for a bad quote. A push is the slippage of walking each book to a depth, the thinner
+side of the thinnest snapshot, at each venue or at one venue by twice the depth. The house's day is
+`opts/binhouse.py`, which documents the paths, and `opts/stage_binhouse.py` the sizing, over 20,000 windows
+with both markets on the same ones and the seed fixed.
 
 ## Data and sources
 
@@ -291,10 +308,10 @@ over 20,000 days a currency and seeds fixed.
 - Coinbase Exchange public candles: one-minute BTC-USD and ETH-USD over the cap study's hours (2024-10-28 to
   2026-10-12) and hourly candles before them.
 - `research/cap-calibration/data/derived/hourly_bars.npz`, read in place.
-- Deribit trades on the daily series, from 2023-01-01: 884,000 on BTC and 574,000 on ETH, from the two-hour windows and the six hours
-  before each 08:00 expiry.
-- Coinbase's and Kraken's public order books for BTC-USD and ETH-USD, a snapshot of each every 15 minutes (the full Coinbase book,
-  500 levels a side of Kraken's).
+- Deribit trades on the daily series, from 2023-01-01: 884,000 on BTC and 574,000 on ETH, from the two-hour
+  windows and the six hours before each 08:00 expiry.
+- Coinbase's and Kraken's public order books for BTC-USD and ETH-USD, a snapshot of each every 15 minutes (the
+  full Coinbase book, 500 levels a side of Kraken's).
 - `results/vol_source.md`: the terms and the other venues. Raw pulls are in `data/raw/` and the fits in
   `data/derived/`; git ignores both, since the terms above limit what may be republished.
 
@@ -303,20 +320,20 @@ over 20,000 days a currency and seeds fixed.
 - The smile is fitted to trades, which are sparse near the wings and away from the money; quotes would be
   better, and the venue keeps no history of them. Each trade's forward is the index with no carry, so the
   monthly ATM level is read a little off by the funding basis.
-- The step per minute and the staleness drift rest on the volatility index, a 30-day measure, scaled to the weekly
-  class by a ratio measured on hourly fits. Six months of minute data hold fewer extreme events than five
-  years; the hourly figures use all five.
+- The step per minute and the staleness drift rest on the volatility index, a 30-day measure, scaled to the
+  weekly class by a ratio measured on hourly fits. Six months of minute data hold fewer extreme events than
+  five years; the hourly figures use all five.
 - Residual shocks are independent of the spot's move, so the skew does not fall with spot as it does in a
   sell-off, which understates the loss on puts. Intra-hour paths are not simulated: the hour's close is the
   window's end.
-- The client mix is assumed: Poisson flow, log-normal sizes, 80% buys, weights on near strikes and the
-  shorter expiries. The caps and the spread move with it (the cases table), and the first live weeks should
-  replace it.
-- The spread covers one window's loss from the spread paid on one build-up of the book. A book that turns
-  over earns it again, so the true cover is larger; the spread also ignores the half-spread the house gives up
+- The client mix is assumed: Poisson flow, log-normal sizes, 80% buys, weights on near strikes and the shorter
+  expiries. The caps and the spread move with it (the cases table), and the first live weeks should replace
+  it.
+- The spread covers one window's loss from the spread paid on one build-up of the book. A book that turns over
+  earns it again, so the true cover is larger; the spread also ignores the half-spread the house gives up
   hedging.
-- Gamma binds the book in most paths. A listing rule that stops opening
-  strikes in the last hours would change the caps; the study does not model one.
+- Gamma binds the book in most paths. A listing rule that stops opening strikes in the last hours would change
+  the caps; the study does not model one.
 - The smile is sticky-moneyness: a spot shock moves each strike's standardised moneyness and so its
   volatility. The book's gamma and the loss depend on that convention.
 - The 99.9th-percentile moves behind the caps and steps rest on about 2,000 independent days (48,240
@@ -327,19 +344,25 @@ over 20,000 days a currency and seeds fixed.
 - The settlement figures use Coinbase alone; the engine's index averages two venues.
 - The reference maths is verified against an independent integral and against put-call parity in the tests,
   not against a second library.
-- The binary quote's ratios and floors are fitted to the history they are read against, and the sample drifts up (BTC), so the
-  tails are in-sample; by year the shares beyond one deviation of the hourly moves run from 13% to 20%, and the base spread does not cover a change
-  of regime. The daily series' level scaled to the core, tried on the series' own last hours, finishes beyond one
-  deviation 17% to 28% of the time (119 to 619 estimates an hour bucket) against the table's 17%: a quote on that level needs its own table.
-- The shortest bucket (under half an hour to expiry) holds 43 BTC and 20 ETH estimates; the tape is thin there. The weekly tails rest
-  on 286 independent weeks and 102 Friday settlements.
-- A push's cost is the sweep of a visible book; the books refill at least once a minute is an assumption, as are a quarter of a rung
-  for a push to flip a strike and a minute for a bad quote. The snapshots are 8 books over 15:34 to 17:20 UTC on one day; Asian hours, when books are thinnest,
-  are not sampled. The lag term uses the CFD's markout spread, which a binary may not share.
-- The house's day fills every series to its cap, every day, with no hedging and no sell-backs: it bounds the loss, and overstates
-  the revenue. Positions open at random times in a series' life and are held to settlement; the flow's lean, longshot habit and
-  sizes are assumed, and the caps take the lowest of eight such flows.
-- The averaging inside an hour is a Brownian bridge on the core volatility; the ladder's round-number rounding is not simulated.
+- The binary quote's ratios and floors are fitted to the history they are read against, and the sample drifts
+  up (BTC), so the tails are in-sample. By year the shares beyond one deviation of the hourly moves run from
+  13% to 20%, and the base spread does not cover a change of regime. The daily series' level scaled to the
+  core, tried on the series' own last hours, finishes beyond one deviation 19% to 34% of the time (125 to 619
+  estimates a bucket) against the table's 17%: a quote on that level needs its own table.
+- The shortest bucket, under half an hour to expiry, holds 43 BTC and 20 ETH estimates, and the tape is thin
+  there. The weekly tails rest on 286 independent weeks and 102 Friday settlements.
+- A push's cost is the sweep of a visible book. That the books refill at least once a minute is an assumption,
+  as are a quarter of a rung for a push that flips a strike and a minute for a bad quote. The snapshots are 8
+  books over 15:34 to 17:20 UTC on one day, and Asian hours, when books are thinnest, are not sampled. The lag
+  term uses the markout spread of a CFD fill, which a binary may not share.
+- The house's day fills every series to its cap, every day, with no hedging and no sell-backs. It bounds the
+  loss and overstates the revenue. The 99.9th percentile of the loss rests on about 2,000 independent days. A
+  bet is taken at a uniformly random time in its open life, and the flow's lean, longshot habit and sizes are
+  assumed. The caps take the lowest of eight such flows, and none of them trades on information: the bound
+  against one that does is the sum of the caps.
+- The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
+  that ends at an hour; the ladder's round-number rounding is not simulated; and the series' own level, which
+  the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
 
@@ -358,8 +381,9 @@ python -I run.py settle && python -I run.py proposal && python -I run.py mathvec
 python -I -m pytest tests
 ```
 
-The binary options use the same pulls with the two-hour windows alone (the committed results read them from 2023-01-01), the
-last hours of each daily series and the order books. The books are taken over hours, so start them first:
+The binary options use the two-hour windows alone, from 2023-01-01, the last hours of each daily series and
+the order books. A pull that also fetched whole days gives the same results, since the stages read the windows
+only. The books are taken over hours, so start them first:
 
 ```shell
 python -I fetch.py depth --snapshots 24 --every 900 &
@@ -371,5 +395,5 @@ python -I run.py shortvol && python -I run.py ladder && python -I run.py window
 python -I run.py binrules && python -I run.py binhouse && python -I run.py binproposal
 ```
 
-The pulls need the network and no key, at about three requests a second. Each stage is deterministic given
-the pulls (the Monte Carlo seeds are fixed), and the tests need no pulled data.
+The pulls need the network and no key, at about three requests a second. Each stage is deterministic given the
+pulls (the Monte Carlo seeds are fixed), and the tests need no pulled data.
