@@ -8,7 +8,8 @@
 #
 # Usage: scripts/snp-launch.sh [options] <image-dir> <data-disk> <log-disk>
 # The log disk is the guest's second virtio disk, which init mounts at /data/log, apart from the data disk's
-# device. With --initrd, whose own init mounts what it needs, the data disk alone is attached.
+# device. With --initrd, whose own init mounts what it needs, the log disk is optional: the benchmark guest
+# mounts it at /log when it is given.
 #   --memory <size>          guest memory in QEMU's syntax (4G); the launch digest does not cover it
 #   --forward <host>:<guest> forward TCP from [address:]port on the host (address 127.0.0.1 unless
 #                            given) to the guest's port; repeatable
@@ -48,15 +49,13 @@ while [[ $# -gt 0 ]]; do
     *) args+=("$1"); shift ;;
   esac
 done
-want=3
-[[ -z "$initrd" ]] || want=2
-[[ ${#args[@]} -eq $want ]] || usage
+[[ ${#args[@]} -eq 3 || (-n "$initrd" && ${#args[@]} -eq 2) ]] || usage
 image=${args[0]}
 disk=${args[1]}
 log_disk=${args[2]-}
 [[ -z "$smp" || -n "$initrd" ]] || { echo "--smp changes the launch digest, so it needs --initrd" >&2; exit 2; }
 [[ -f "$disk" ]] || { echo "no data disk at $disk" >&2; exit 1; }
-if [[ -z "$initrd" && ! -f "$log_disk" ]]; then
+if [[ (-z "$initrd" || -n "$log_disk") && ! -f "$log_disk" ]]; then
   echo "no log disk at $log_disk" >&2
   exit 1
 fi

@@ -83,13 +83,19 @@ build() {
   cat > "$out/initramfs/init" << 'INIT'
 #!/bin/busybox sh
 # PID 1 of the benchmark guest: runs each benchmark of /data/bench.list from the source tree's build
-# path, its output to the console and to /data/results/<name>.txt, then powers the guest off.
+# path, its output to the console and to /data/results/<name>.txt, then powers the guest off. The data
+# disk is /data, and a second disk, when attached, /log.
 /bin/busybox --install -s /bin
 export PATH=/bin
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t ext4 /dev/vda /data
+# A second disk, when the launch attaches one, is the log's own drive: a soak names it with SOAK_LOG_DIR=/log/...
+if [ -b /dev/vdb ]; then
+  mkdir -p /log
+  mount -t ext4 /dev/vdb /log
+fi
 ip link set lo up 2> /dev/null || true
 src=$(cat /data/src-path)
 mkdir -p "${src%/*}" /data/results /data/tmp
@@ -102,6 +108,7 @@ cd "$src"
   echo "vcpus: $(nproc)"
   grep MemTotal /proc/meminfo
   dmesg | grep -E 'SEV: Status|Memory Encryption Features active'
+  df -h /data /log 2> /dev/null
 } | tee /data/results/guest.txt
 : > /data/results/status.txt
 awk '!/^[[:space:]]*(#|$)/' /data/bench.list > /data/tmp/bench.list
