@@ -1,8 +1,8 @@
 //! The screening reserve goes to requests the API's engine copy shows can reduce risk: a reduce-only
 //! order or a position's take profit and stop loss in a market the account holds a position in, a
-//! close-all naming one, and a withdrawal while the account has withdrawable cash. Every other request
-//! takes a slot outside the reserve, as an order does, and an account holds one of the reserve's slots
-//! at a time.
+//! close-all naming one, a pair of reduce-only orders in markets it holds, and a withdrawal while the account has
+//! withdrawable cash. Every other request takes a slot outside the reserve, as an order does, and an account
+//! holds one of the reserve's slots at a time.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -12,6 +12,7 @@ use futures_util::future::join_all;
 
 use super::batch::close_all;
 use super::levels::{levels, levels_body};
+use super::levels_scenario::oco_scenario::{breakout, exits, leg, limit, oco_body};
 use super::pre_deposit::{address, next_nonce, screened};
 use super::pre_deposit_budgets::send;
 use super::screening_slots::{fills, hold, production_slots, signed_order, until_in_flight};
@@ -75,8 +76,8 @@ async fn reduce_only_orders_from_wallets_with_no_position_leave_the_reserve_to_c
 
 /// While every slot outside the reserve is held, each kind of request that claims to reduce risk is
 /// told to retry from a wallet with no position and no withdrawable cash, and takes the reserve from a
-/// trader with both: a stop loss, a reduce-only order, a withdrawal, and a close-all naming one market
-/// the trader holds and one it does not.
+/// trader with both: a stop loss, a reduce-only order, a withdrawal, a close-all naming one market the trader
+/// holds and one it does not, and a pair of reduce-only exits. A breakout pair is told to retry from the trader too.
 #[tokio::test]
 async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_reduce() {
     let mut node = Node::start("screening-reserve-cases", true).await;
@@ -97,7 +98,27 @@ async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_red
     assert_eq!(cash, Fixed::ZERO, "the idle wallet has withdrawn all its cash");
     let (gate, held) = fill_outside_the_reserve(&node, &fillers, &[]).await;
 
-    let cases: [Case; 4] = [
+    // A pair with a leg that can open risk takes a slot outside the reserve from the trader too, while it still holds
+    // its position: a breakout, and an exit beside an entry.
+    let mixed = [leg(1, Side::Sell, "0.01", limit("110000"), true), breakout("101000", "99000")[0]];
+    for legs in [breakout("101000", "99000"), mixed] {
+        node.forget_decisions();
+        let nonce = next_nonce(&node, address(&trader)).await;
+        let body = oco_body(&trader, &trader, nonce, NOW + 60_000, legs);
+        let (status, refusal, _) = send(&node, 4, Method::POST, "/v1/orders/oco", body).await;
+        assert_eq!(
+            (status, refusal["error"].as_str()),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("screening is at capacity")),
+            "a pair that can open risk from the trader"
+        );
+    }
+
+    let cases: [Case; 5] = [
+        (
+            "/v1/orders/oco",
+            |wallet, nonce| oco_body(wallet, wallet, nonce, NOW + 60_000, exits("0.01", "110000", "90000")),
+            "order_accepted",
+        ),
         (
             "/v1/positions/levels",
             |wallet, nonce| levels_body(wallet, wallet, nonce, NOW + 60_000, 1, levels(None, Some("99000"))),

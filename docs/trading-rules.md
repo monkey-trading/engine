@@ -59,6 +59,21 @@ price, for example because the account has insufficient margin, the order is can
 Any order can be marked reduce-only, in which case it can only reduce an existing position. An order
 that opens or increases a position in a share must be worth at least $10.
 
+### Linked orders
+
+Two limit or stop orders in one market can be placed together as linked orders, on one signed request
+that places both or neither. When the price fills either order, the other is cancelled, and cancelling
+either cancels both. The usual pairs are a breakout, a buy stop above the price and a sell stop below it, so
+that whichever way the market breaks opens a position and the other order goes, and a pair of exits against a
+position, such as a take profit as a limit and a stop loss as a stop. A reduce-only order in a pair is limited
+to the position when it fills, as one alone is, so each exit can be sized to the whole position. The orders
+never rest part filled: when the price reaches one, it is filled in one piece, as a single order is, and the other
+is cancelled. If the price reaches both at once, the first of the two that can be filled is. If either order cannot be
+executed when the price reaches it, both are cancelled.
+
+Each order of a pair takes a place among your working orders, so a pair needs two free. A pair names no take
+profit or stop loss.
+
 ### Take profit and stop loss
 
 You can attach a take profit and a stop loss to a position. Either level can be set on the order

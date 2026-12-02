@@ -61,7 +61,7 @@ spread for a sell. A market order is rejected if its execution price would be wo
 you were quoted by more than your maximum slippage. Limit orders, stop orders, and the take profit
 and stop loss levels you can attach to a position are executed when the price reaches them, and a
 stop loss can trail the price at a fixed distance. A stop loss may be executed at a worse price than
-its level if the market gaps.
+its level if the market gaps. Two orders can be linked, so that a fill of either cancels the other.
 
 ### Costs
 

@@ -155,23 +155,7 @@ impl Engine {
             }
             OrderKind::Limit { .. } | OrderKind::Stop { .. } => {
                 let order_id = self.alloc_order_id();
-                let order = RestingOrder {
-                    order_id,
-                    client_id: req.client_id,
-                    market: req.market,
-                    side: req.side,
-                    qty: req.qty,
-                    kind: req.kind,
-                    reduce_only: req.reduce_only,
-                    take_profit: req.take_profit,
-                    stop_loss: req.stop_loss,
-                    trail_bps: req.trail_bps,
-                };
-                self.index_order(req.account, &order, true);
-                self.accounts.get_mut(&req.account).expect("validated").orders.insert(order_id, order);
-                self.markets.get_mut(&req.market).expect("validated").resting.insert(order_id, req.account);
-                self.record_order(req.account, order_id);
-                events.push(Event::OrderAccepted { account: req.account, client_id: req.client_id, order_id });
+                self.rest_order(req, order_id, None, events);
                 if self.protocol_version < ProtocolVersion::V14 {
                     self.trigger_resting(req.market, events);
                 } else if let Some(mid) = self.trigger_mid(req.market) {
@@ -179,6 +163,29 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Rests the limit or stop order `req` as `order_id`, paired with the order `link` from `V99`, and emits its
+    /// acceptance. The order has passed validation; it is not yet checked against the live price.
+    fn rest_order(&mut self, req: &OrderRequest, order_id: OrderId, link: Option<OrderId>, events: &mut Vec<Event>) {
+        let order = RestingOrder {
+            order_id,
+            client_id: req.client_id,
+            market: req.market,
+            side: req.side,
+            qty: req.qty,
+            kind: req.kind,
+            reduce_only: req.reduce_only,
+            take_profit: req.take_profit,
+            stop_loss: req.stop_loss,
+            trail_bps: req.trail_bps,
+            link,
+        };
+        self.index_order(req.account, &order, true);
+        self.accounts.get_mut(&req.account).expect("validated").orders.insert(order_id, order);
+        self.markets.get_mut(&req.market).expect("validated").resting.insert(order_id, req.account);
+        self.record_order(req.account, order_id);
+        events.push(Event::OrderAccepted { account: req.account, client_id: req.client_id, order_id });
     }
 
     /// Prices and risk-checks one fill, then books it. From `V13` the market's stress level is
@@ -485,6 +492,7 @@ impl Engine {
 
 mod batch;
 mod cancel;
+mod oco;
 mod quote;
 pub use quote::{OrderPreview, PreviewFill, Quote, Quoter};
 mod risk;

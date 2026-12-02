@@ -76,6 +76,7 @@ impl Engine {
             Ok(fill) => {
                 self.remove_order(account, order_id);
                 self.after_fill(fill, FillCause::Order, events);
+                self.cancel_linked(account, &order, events);
                 // From `V79` the position the fill leaves on the order's side takes its levels, which
                 // are checked against its closing price at once.
                 let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
@@ -89,6 +90,7 @@ impl Engine {
             Err(_) => {
                 self.remove_order(account, order_id);
                 events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable });
+                self.cancel_linked(account, &order, events);
             }
         }
     }
@@ -131,5 +133,6 @@ impl Engine {
             self.attach_levels(account, order.market, order.side, named, events);
         }
         events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable });
+        self.cancel_linked(account, order, events);
     }
 }

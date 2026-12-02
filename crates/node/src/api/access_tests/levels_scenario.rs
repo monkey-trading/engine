@@ -26,6 +26,7 @@
 //!     events, and a restarted node recovers it and reports the same levels.
 
 mod guaranteed_stops;
+pub(super) mod oco_scenario;
 mod trailing_scenario;
 
 use std::num::NonZeroU32;

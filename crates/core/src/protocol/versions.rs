@@ -579,4 +579,8 @@ pub enum ProtocolVersion {
     /// are still counted per account. The activation joins each sub-account's toxicity score, open period result
     /// and emission ledger to its owner's.
     V98,
+    /// One-cancels-other orders (`execution/oco`): one signed request rests two limit or stop orders in one
+    /// market on one nonce, both or neither, and a fill of either cancels the other, as does a cancel of
+    /// either. A pair takes two resting-order slots.
+    V99,
 }

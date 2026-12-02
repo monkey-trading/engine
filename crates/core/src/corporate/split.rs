@@ -30,6 +30,8 @@ struct ScaledAccount {
     /// Each resting order in the market, with its scaled kind, quantity and from `V79` levels, or `None`
     /// to cancel it.
     orders: Vec<(OrderId, Option<ScaledOrder>)>,
+    /// From `V99`, the orders in `orders` cancelled only because the other leg of their pair was.
+    linked: BTreeSet<OrderId>,
     /// From `V79`, the position's scaled levels, `None` when the split took them off; unset when it held
     /// none.
     levels: Option<Option<PositionLevels>>,
@@ -185,6 +187,17 @@ impl Engine {
                     }
                 }
             }
+            // From `V99` a pair stands or falls together: a leg cancelled takes its partner with it.
+            let leaving: BTreeSet<_> =
+                orders.iter().filter(|(_, change)| change.is_none()).map(|(id, _)| *id).collect();
+            let mut linked = BTreeSet::new();
+            for (order_id, change) in &mut orders {
+                if change.is_some() && state.orders[order_id].link.is_some_and(|partner| leaving.contains(&partner)) {
+                    market.resting.remove(order_id);
+                    *change = None;
+                    linked.insert(*order_id);
+                }
+            }
             let (position, levels) = (position_change, levels_change);
             scaled.push(ScaledAccount {
                 account,
@@ -192,6 +205,7 @@ impl Engine {
                 balance,
                 in_lieu,
                 orders,
+                linked,
                 levels,
                 dropped,
                 trail_lost: lost,
@@ -214,7 +228,8 @@ impl Engine {
             new_units: new,
             old_units: old,
         });
-        for ScaledAccount { account, position, balance, in_lieu, orders, levels, dropped, trail_lost } in scaled {
+        for ScaledAccount { account, position, balance, in_lieu, orders, linked, levels, dropped, trail_lost } in scaled
+        {
             let guaranteed_before = self.guaranteed_contribution(account, action.market);
             let state = self.accounts.get_mut(&account).expect("a scaled account exists");
             let held = state.positions.contains_key(&action.market);
@@ -281,10 +296,9 @@ impl Engine {
                     amount,
                 });
             }
-            events.extend(cancelled.into_iter().map(|order_id| Event::OrderCancelled {
-                account,
-                order_id,
-                reason: CancelReason::Split,
+            events.extend(cancelled.into_iter().map(|order_id| {
+                let reason = if linked.contains(&order_id) { CancelReason::Linked } else { CancelReason::Split };
+                Event::OrderCancelled { account, order_id, reason }
             }));
             if let Some(PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop }) = dropped {
                 let (market, reason) = (action.market, LevelsRemoved::Split);

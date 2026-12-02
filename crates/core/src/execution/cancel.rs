@@ -1,4 +1,5 @@
-//! Cancelling resting orders: one on a client's request, or from `V44` all of an account's on one.
+//! Cancelling resting orders: one on a client's request, or from `V44` all of an account's on one. From `V99`
+//! a cancel of one leg of a pair cancels both (`oco`).
 
 use crate::account::RestingOrder;
 use crate::auth::{RequestAuth, RequestScope};
@@ -21,8 +22,9 @@ impl Engine {
             cancel_hash(domain, account, order_id, auth.nonce, auth.expires_at)
         }) {
             events.push(Event::OrderRejected { account, client_id: 0, reason });
-        } else if self.remove_order(account, order_id).is_some() {
+        } else if let Some(order) = self.remove_order(account, order_id) {
             events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Client });
+            self.cancel_linked(account, &order, events);
         } else {
             events.push(Event::OrderRejected { account, client_id: 0, reason: Reject::UnknownOrder });
         }

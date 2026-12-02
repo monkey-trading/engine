@@ -25,7 +25,8 @@ use sha3::{Digest, Keccak256};
 use crate::Fixed;
 use crate::access::{AccessDeposit, EligibilityClass, Screening};
 use crate::command::{
-    AdminCommand, CloseAllRequest, CloseEntry, NotesRequest, OrderKind, OrderRequest, PositionLevelsRequest,
+    AdminCommand, CloseAllRequest, CloseEntry, NotesRequest, OcoLeg, OcoRequest, OrderKind, OrderRequest,
+    PositionLevelsRequest,
 };
 use crate::types::{AccountId, Millis, OrderId, Side};
 
@@ -207,6 +208,36 @@ pub fn position_levels_hash(
         takeProfit: take_profit.unwrap_or_default().raw(),
         hasStopLoss: stop_loss.is_some(),
         stopLoss: stop_loss.unwrap_or_default().raw(),
+    }
+    .eip712_signing_hash(domain)
+}
+
+/// The digest a client signs to rest the pair `req` names with `nonce`, until `expires_at`.
+pub fn oco_hash(domain: &Eip712Domain, req: &OcoRequest, nonce: u64, expires_at: Millis) -> B256 {
+    // Every field is named, so a field added to either struct fails to compile until it is signed.
+    let OcoRequest { account, legs, auth: _ } = req;
+    let leg = |leg: &OcoLeg| {
+        let OcoLeg { client_id, market, side, qty, kind, reduce_only } = leg;
+        let (kind, price) = match *kind {
+            OrderKind::Market { quoted, .. } => ("market", quoted),
+            OrderKind::Limit { price } => ("limit", price),
+            OrderKind::Stop { price } => ("stop", price),
+        };
+        typed::OcoLeg {
+            clientId: *client_id,
+            market: *market,
+            side: side_name(*side).into(),
+            qty: qty.raw(),
+            kind: kind.into(),
+            price: price.raw(),
+            reduceOnly: *reduce_only,
+        }
+    };
+    typed::OcoRequest {
+        account: Address::from(account.0),
+        nonce,
+        expiresAt: expires_at,
+        legs: [leg(&legs[0]), leg(&legs[1])],
     }
     .eip712_signing_hash(domain)
 }

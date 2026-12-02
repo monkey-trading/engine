@@ -197,6 +197,8 @@ pub enum Reject {
     GuaranteedStopCap {
         scope: GuaranteedStopCapScope,
     },
+    /// A one-cancels-other pair sequenced before `V99` activated.
+    OcoUnsupported,
 }
 
 /// Which cap a guaranteed stop would have passed.

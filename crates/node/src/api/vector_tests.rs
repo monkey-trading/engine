@@ -1,7 +1,7 @@
 //! The published signing vectors (`crates/core/tests/fixtures/eip712.json`) as bodies the API takes.
 
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OrderRequest, PositionLevelsRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OcoRequest, OrderRequest, PositionLevelsRequest,
     WithdrawalRequest,
 };
 use engine_core::sub_accounts::{OpenSubAccountRequest, TransferRequest};
@@ -18,6 +18,7 @@ fn the_published_signing_vectors_are_bodies_the_api_accepts() {
         body["auth"] = serde_json::json!({ "nonce": nonce, "expires_at": expires_at, "signature": signature });
         let parsed = match vector["kind"].as_str().unwrap() {
             "order" => serde_json::from_value::<OrderRequest>(body).map(drop),
+            "oco" => serde_json::from_value::<OcoRequest>(body).map(drop),
             "cancel" => serde_json::from_value::<CancelRequest>(body).map(drop),
             "withdrawal" => serde_json::from_value::<WithdrawalRequest>(body).map(drop),
             "cancel_all" => serde_json::from_value::<CancelAllRequest>(body).map(drop),

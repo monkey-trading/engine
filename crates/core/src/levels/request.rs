@@ -259,14 +259,21 @@ impl Engine {
     /// Error cases:
     /// - no slot free, as `Reject::TierOrderLimit` or `Reject::TooManyOrders`
     pub(crate) fn check_order_slot(&self, account: AccountId) -> Result<(), Reject> {
+        self.check_order_slots(account, 1)
+    }
+
+    /// Checks `account` has `needed` resting-order slots free, as `check_order_slot` counts them.
+    /// Error cases:
+    /// - fewer than `needed` slots free, as `Reject::TierOrderLimit` or `Reject::TooManyOrders`
+    pub(crate) fn check_order_slots(&self, account: AccountId, needed: usize) -> Result<(), Reject> {
         let max_resting_orders = self.params.as_ref().expect("callers check params are set").max_resting_orders;
         let acct = &self.accounts[&account];
         let levels = if self.protocol_version >= ProtocolVersion::V79 { acct.levels.len() } else { 0 };
-        let used = acct.orders.len() + levels;
+        let used = acct.orders.len() + levels + needed;
         match self.order_limit(account) {
-            Some((tier, max)) if used >= max => Err(Reject::TierOrderLimit { tier, max }),
+            Some((tier, max)) if used > max => Err(Reject::TierOrderLimit { tier, max }),
             Some(_) => Ok(()),
-            None if used >= max_resting_orders => Err(Reject::TooManyOrders { max: max_resting_orders }),
+            None if used > max_resting_orders => Err(Reject::TooManyOrders { max: max_resting_orders }),
             None => Ok(()),
         }
     }

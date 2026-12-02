@@ -104,6 +104,10 @@ pub struct RestingOrder {
     /// the encoding while absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i64>,
+    /// From `V99`, the order id of the other leg of the one-cancels-other pair this order rests with; left
+    /// out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<OrderId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
