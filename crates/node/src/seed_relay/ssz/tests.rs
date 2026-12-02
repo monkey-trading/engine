@@ -77,6 +77,10 @@ fn a_branch_is_valid_only_at_the_depth_of_its_generalized_index() {
     let longer: Vec<B256> = siblings.iter().copied().chain([B256::ZERO]).collect();
     assert!(!is_valid_merkle_branch(leaves[5], &longer, gindex, root));
     assert!(!is_valid_merkle_branch(leaves[5], &siblings, 0, root));
+    // A branch one level deeper than the index, whose low bits name its own leaf, is refused for its length.
+    let (deep_root, deep) = branch((0u8..16).map(|i| [i; 32]).collect(), 4, 13).unwrap();
+    assert!(is_valid_merkle_branch([13; 32], &deep, (1 << 4) | 13, deep_root));
+    assert!(!is_valid_merkle_branch([13; 32], &deep, 13, deep_root));
 }
 
 #[test]

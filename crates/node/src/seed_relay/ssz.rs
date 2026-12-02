@@ -219,8 +219,8 @@ pub(crate) fn branch(leaves: Vec<[u8; 32]>, depth: usize, index: usize) -> anyho
 
 /// The consensus specification's `is_valid_merkle_branch` at generalized index `gindex`, as `SeedRelay`
 /// checks it: `branch` runs from the leaf up with exactly one sibling per bit of `gindex` below its
-/// leading one, and each such bit, lowest first, puts the running hash on the right of its sibling. The
-/// tests check the witnesses with it.
+/// leading one, and each such bit, lowest first, puts the running hash on the right of its sibling when
+/// set and on its left when clear. The tests check the witnesses with it.
 #[cfg(test)]
 pub(crate) fn is_valid_merkle_branch(leaf: [u8; 32], branch: &[B256], gindex: usize, root: [u8; 32]) -> bool {
     if gindex == 0 || branch.len() != gindex.ilog2() as usize {
