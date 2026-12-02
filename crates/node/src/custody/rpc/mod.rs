@@ -287,6 +287,14 @@ impl VaultReader for VaultRpc {
         self.deadline("eth_call", self.client.request("eth_call", (request, BlockId::hash_canonical(at.hash)))).await
     }
 
+    /// The runtime code at `address` in the canonical block `at`, by hash as `contract_call` reads.
+    /// Error cases:
+    /// - the request fails or times out, or the endpoint does not hold the block as canonical
+    async fn contract_code(&self, at: BlockRef, address: Address) -> anyhow::Result<Bytes> {
+        let code = self.client.request("eth_getCode", (address, BlockId::hash_canonical(at.hash)));
+        self.deadline("eth_getCode", code).await
+    }
+
     /// The newest posted log head for the vault's current signer epoch, both calls in the canonical
     /// block `at`; `None` before the epoch's first post.
     /// Error cases:

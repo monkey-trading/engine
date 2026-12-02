@@ -149,6 +149,9 @@ jobs:
                 crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/exit.json \
                   | crates/core/tests/fixtures/sub_accounts.json | contracts/test/fixtures/withdrawal.json)
                   areas+=" rust contracts" ;;
+                # The sub-account contracts' code hashes, which the release's configurations pin and the writer
+                # of its configurations checks.
+                contracts/test/fixtures/sub_account_code.json) areas+=" rust contracts release" ;;
                 # Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`)
                 # compile under `cfg(test)` alone, into no binary a scenario or the image runs. A scenario
                 # that runs engine-node's lib tests takes each test module its tests reach.

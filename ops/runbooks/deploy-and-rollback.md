@@ -256,7 +256,8 @@ mirrors no turn.
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
 - `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
-- `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 6.
+- `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 6, beside the
+  code hashes the release configurations already pin.
 
 After each deployment, check that the address it printed is the planned one. **If one differs, stop:
 the release's configuration names a contract that does not exist, and the release must be prepared
@@ -335,10 +336,16 @@ again before the registry records it.**
    ```shell
    forge create src/SubAccountFactory.sol:SubAccountFactory --rpc-url $RPC --account <account> --broadcast
    cast call <factory address> 'cloneInitCodeHash()(bytes32)' --rpc-url $RPC
+   cast keccak $(cast code <factory address> --rpc-url $RPC)
+   cast keccak $(cast code $(cast call <factory address> 'implementation()(address)' --rpc-url $RPC) --rpc-url $RPC)
    ```
 
    Write the address to `custody.sub_accounts.factory` and the hash to
-   `custody.sub_accounts.init_code_hash`. A release that names them opens sub-accounts to customers:
+   `custody.sub_accounts.init_code_hash`. The last two hashes must be `factory_code_hash` and
+   `implementation_code_hash`, which the release configurations pin from
+   `contracts/test/fixtures/sub_account_code.json`. **If either differs, stop:** the factory was built from
+   other source or settings, and the trading server refuses to start on it. A release that names them opens
+   sub-accounts to customers:
    the trading server records the factory in its log once protocol V98 is in force, and a log that has
    recorded one refuses a configuration that names another.
 

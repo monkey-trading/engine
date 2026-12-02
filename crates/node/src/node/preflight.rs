@@ -107,11 +107,12 @@ fn refuse(source: &str, refused: StakingTermsRefused) -> anyhow::Error {
 
 /// Refuses to start when the configured sub-account factory, read through the custody quorum at a final block,
 /// is not the one the config names: the node would record it in the log, and the engine would derive every
-/// sub-account's address, which the exit pays, from it. With mock custody the config's values stand. Runs before
-/// anything is written.
+/// sub-account's address, which the exit pays, from it. Every start checks it, on a log that recorded the factory
+/// too. With mock custody the config's values stand. Runs before anything is written.
 /// Error cases:
 /// - the factory cannot be read (alert `checkpoint_startup_failed`)
-/// - its implementation's clone init-code hash, or an address it derives, differs from the config's (alert
+/// - the factory's or its implementation's runtime code hashes to another value than the config pins, or its
+///   implementation's clone init-code hash, or an address it derives, differs from the config's (alert
 ///   `sub_account_factory_mismatch`)
 pub(crate) async fn sub_account_preflight(cfg: &NodeConfig) -> anyhow::Result<()> {
     let Some(configured) = cfg.custody.sub_accounts.filter(|_| cfg.custody.evm.is_some()) else { return Ok(()) };
@@ -121,9 +122,10 @@ pub(crate) async fn sub_account_preflight(cfg: &NodeConfig) -> anyhow::Result<()
 /// Refuses the configured factory unless `read`, the chain's answers, is one and agrees with it.
 /// Error cases:
 /// - `read` failed (alert `checkpoint_startup_failed`)
-/// - it names another implementation's init-code hash or derivation (alert `sub_account_factory_mismatch`)
+/// - it names other code, another implementation's init-code hash or another derivation (alert
+///   `sub_account_factory_mismatch`)
 pub(super) fn check_factory(
-    configured: &engine_core::sub_accounts::SubAccountFactory,
+    configured: &crate::config::SubAccountsSection,
     read: anyhow::Result<crate::custody::sub_accounts::FactoryReading>,
 ) -> anyhow::Result<()> {
     let reading = read.inspect_err(|e| {
