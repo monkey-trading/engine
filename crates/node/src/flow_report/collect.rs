@@ -30,6 +30,8 @@ pub(super) struct Observed {
     base: Fixed,
     /// Each horizon's markout once it is settled.
     pub markouts: [Option<Markout>; HORIZONS.len()],
+    /// The time of the command each horizon settled at, which is when the index it was marked against was taken.
+    pub settled: [Option<Millis>; HORIZONS.len()],
 }
 
 /// The log's extent.
@@ -126,6 +128,7 @@ impl<'a> Collector<'a> {
                 increases,
                 base: fill.index,
                 markouts: [None; HORIZONS.len()],
+                settled: [None; HORIZONS.len()],
             });
         }
         Ok(())
@@ -142,6 +145,7 @@ impl<'a> Collector<'a> {
             let fill = &mut self.fills[at];
             if now - due > HORIZON_MS {
                 fill.markouts[horizon] = Some(Markout::MarketClosed);
+                fill.settled[horizon] = Some(now);
                 continue;
             }
             let market = self.resolved[fill.leg].expect("a leg with a fill is resolved");
@@ -149,6 +153,7 @@ impl<'a> Collector<'a> {
                 Some(index) => {
                     let side = self.legs[fill.leg].side;
                     fill.markouts[horizon] = Some(Markout::Bps(index_markout_bps(side, fill.base, index)));
+                    fill.settled[horizon] = Some(now);
                 }
                 None => waiting.push(Reverse((due, at, horizon))),
             }

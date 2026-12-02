@@ -230,6 +230,50 @@ fn a_market_without_an_index_is_waited_on_for_the_toxicity_horizon() {
     assert_eq!(marked, ["10", "market_closed"]);
 }
 
+/// A buy at 5001 ms before publication, whose 5 s horizon is due 1 ms before it, then `next`'s commands.
+fn baseline_5s(name: &str, next: impl FnOnce(&mut Session, Millis)) -> Value {
+    let mut s = Session::new();
+    let fill = P - 5_001;
+    s.trade(BTC, fill, A, Side::Buy, "1", 100_000);
+    next(&mut s, fill);
+    let report = report(&s.write(name), &["BTC-USD:buy"]);
+    report["legs"][0]["baseline"]["markout_bps"]["5s"].clone()
+}
+
+#[test]
+fn a_baseline_horizon_settled_before_publication_is_marked() {
+    let summary = baseline_5s("flow-report-settled-before", |s, _| {
+        s.price(BTC, P - 1, 100_100);
+        // The log must reach publication.
+        s.apply(P, Command::Tick);
+    });
+    assert_eq!((summary["marked"].clone(), summary["mean_bps"].clone()), (json!(1), json!("10")));
+    assert_eq!(summary["overlaps_publication"], 0);
+}
+
+#[test]
+fn a_baseline_horizon_settled_at_or_after_publication_is_set_aside() {
+    // The first command past the horizon is the publication's own time, or after it.
+    for (name, at) in [("flow-report-settled-at", P), ("flow-report-settled-after", P + 1)] {
+        let summary = baseline_5s(name, |s, _| s.price(BTC, at, 100_100));
+        assert_eq!((summary["marked"].clone(), summary["mean_bps"].clone()), (json!(0), Value::Null), "{at}");
+        assert_eq!(summary["overlaps_publication"], 1, "{at}");
+    }
+}
+
+#[test]
+fn a_baseline_horizon_waited_on_across_publication_is_set_aside() {
+    // No quote holds when the horizon falls due, 1 ms before publication, and the price that settles it comes after.
+    for (name, price_at) in [("flow-report-wait-marks", P + 1_000), ("flow-report-wait-closed", P + 6_000)] {
+        let summary = baseline_5s(name, |s, fill| {
+            s.apply(fill + 5_000, Command::Tick);
+            s.price(BTC, price_at, 100_100);
+        });
+        assert_eq!((summary["marked"].clone(), summary["market_closed"].clone()), (json!(0), json!(0)), "{name}");
+        assert_eq!(summary["overlaps_publication"], 1, "{name}");
+    }
+}
+
 #[test]
 fn a_reversal_grows_the_position_and_a_close_does_not() {
     let mut s = Session::new();
