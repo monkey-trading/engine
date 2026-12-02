@@ -30,6 +30,8 @@ def test_toml_matches_json():
         assert u["atm_vol_floor_bps"] == P.bps(v["level_floor_pts"] / 100) < u["atm_vol_ceiling_bps"] == P.bps(v["level_ceiling_pts"] / 100)
         assert 0 < u["max_step_per_minute_bps"] < u["max_step_per_hour_bps"] < u["atm_vol_ceiling_bps"] - u["atm_vol_floor_bps"]
         assert len(u["hour_factor_bps"]) == 24 and 0 < u["staleness_ms"] <= 3_600_000
+        ratios = [r for _, r in u["vol_ratio_by_life_bps"]]
+        assert ratios == sorted(ratios) and 0 < ratios[0] < 10_000
         assert [e["kind"] for e in u["expiries"]] == list(P.KINDS)
 
 
@@ -43,13 +45,14 @@ def test_each_expiry_is_ordered_and_inside_its_life():
             assert e["settlement_window_ms"] <= e["cutoff_ms"] < life  # no bet is taken once the average has begun
             assert 0 < e["base_spread_bps"] < 1000 and e["max_strike_payout_usdc"] and float(e["max_strike_payout_usdc"]) > 0
             assert 0 < e["max_expiry_payout_tenth_bps"] <= e["max_strike_payout_tenth_bps"] < 100_000
-            assert e["vol_ratio_bps"] < 10_000 and e["rung_spacing_sd_bps"] < e["ladder_half_length_sd_bps"]
+            assert e["rung_spacing_sd_bps"] < e["ladder_half_length_sd_bps"]
 
 
 @needs
 def test_tail_floors_fall_with_distance_and_start_inside_the_normal_tail():
     doc, _ = table()
-    assert [t["remaining_up_to_ms"] for t in doc["underlyings"][0]["tail_floors"]] == [h[1] for h in P.HORIZON_UP_TO_MS]
+    assert [t["life_ms"] for t in doc["underlyings"][0]["tail_floors"]] == [h[1] for h in P.LIFE_KNOTS_MS]
+    assert [r[0] for r in doc["underlyings"][0]["vol_ratio_by_life_bps"]] == [h[1] for h in P.LIFE_KNOTS_MS]
     for u in doc["underlyings"]:
         for t in u["tail_floors"]:
             for side in ("up_bps", "down_bps"):

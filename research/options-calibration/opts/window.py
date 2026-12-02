@@ -43,13 +43,18 @@ def gap_quantiles(last, avg):
     return {f"q{q * 100:g}": float(np.quantile(g, q)) for q in (0.5, 0.9, 0.99, 0.999)} | {"max": float(g.max())}
 
 
+def half_life_reference(close, idx, life_min):
+    """The index half a life before each expiry: the close of the minute that ends then. A candle is keyed by its opening time, so
+    the last print before an expiry is `close[idx - 1]` and the one `half` minutes earlier `close[idx - 1 - half]`."""
+    return np.asarray(close, float)[np.asarray(idx) - 1 - life_min // 2]
+
+
 def flip_share(close, idx, life_min, w, offsets_sd, sd):
     """The share of bets whose answer changes between the last print and the average, over strikes at the given
     distances (standard deviations `sd`, a fraction of the index) from the index half a life before the expiry."""
     c = np.asarray(close, float)
-    half = life_min // 2
     last, avg = last_and_average(c, idx, w)
-    ref = c[idx - half]
+    ref = half_life_reference(c, idx, life_min)
     out = {}
     for z in offsets_sd:
         k = ref * np.exp(z * sd)

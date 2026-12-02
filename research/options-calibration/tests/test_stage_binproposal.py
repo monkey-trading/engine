@@ -27,25 +27,32 @@ def index(monkeypatch):
     return close_h, close_m
 
 
-def test_the_quoted_level_is_the_index_times_its_ratio_and_the_hourly_one_follows_the_hour(index):
-    lv = Q.quoted_levels("BTC", SHORT)
-    assert lv["daily"][0] == pytest.approx(35.0) and lv["weekly"][0] == pytest.approx(37.5)
-    assert lv["hourly"][0] == pytest.approx(50.0 * 0.5 * 0.8) and lv["hourly"][13] == pytest.approx(56.0 * 0.5 * 1.2)  # index 50 + 13 % 7
-    fin = Q.final_levels("BTC", SHORT)
-    assert fin["daily"][0] == pytest.approx(35.0 * 0.8)  # a daily bet ends in the hour from 07:00 to 08:00, factor 0.8
-    assert fin["hourly"][5] == lv["hourly"][5]
+def test_the_ratio_of_the_life_left_runs_smoothly_between_the_hourly_daily_and_weekly_ones():
+    r = SHORT["ratios"]
+    assert float(Q.ratio_at(r, 0.25)) == 0.5 and float(Q.ratio_at(r, 1.0)) == 0.5 and float(Q.ratio_at(r, 24.0)) == 0.7 and float(Q.ratio_at(r, 168.0)) == 0.75
+    assert float(Q.ratio_at(r, 500.0)) == 0.75
+    assert float(Q.ratio_at(r, 24.0 ** 0.5)) == pytest.approx(0.6)  # half way between an hour and a day in the log
+    life = np.linspace(1.0, 168.0, 400)
+    assert np.all(np.diff(Q.ratio_at(r, life)) >= 0)
+
+
+def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_factor_of_its_hour(index):
+    lv = Q.levels_at("BTC", SHORT, "hourly", 0.5)
+    assert lv[0] == pytest.approx(50.0 * 0.5 * 0.8) and lv[13] == pytest.approx(56.0 * 0.5 * 1.2)  # hour 13 of the day, index 50 + 13 % 7
+    assert Q.levels_at("BTC", SHORT, "daily", 24.0)[0] == pytest.approx(50.0 * 0.7 * 0.8)  # a daily bet ends in the hour from 07:00 to 08:00, factor 0.8
+    assert Q.levels_at("BTC", SHORT, "daily", 0.5)[0] == pytest.approx(50.0 * 0.5 * 0.8)  # half an hour from the end it is the hourly ratio
 
 
 def test_every_level_a_bound_must_hold_is_listed(index):
     lv = Q.bound_levels("BTC", SHORT)
     lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
-    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(max(56.0 * 0.75 * 1.2, 56.0 * 0.5 * 1.2))  # weekly at the busiest hour
+    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75 * 1.2)  # the weekly ratio at the busiest hour
 
 
 def test_bounds_are_rounded_outward_and_scaled_by_the_largest_ratio(index):
     v = SP.bounds_for("BTC", SHORT)
     close_h, close_m = index
-    assert v["ratio_max"] == pytest.approx(0.75 * 1.2) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 75.0  # 20 is 50 * 0.4; 1.1 * 50.4
+    assert v["ratio_max"] == pytest.approx(0.75 * 1.2) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 75.0  # 50 * 0.4; 1.1 * 56 * 0.9
     assert v["step_minute_pts"] >= 0.2 * v["ratio_max"] and v["step_minute_pts"] % 0.25 == 0
     assert v["step_hour_pts"] >= 6.0 * v["ratio_max"] and v["step_hour_pts"] % 0.5 == 0  # the index's largest hourly step is 6
     assert v["staleness_ms"] % 60_000 == 0 and v["staleness_ms"] >= 60_000

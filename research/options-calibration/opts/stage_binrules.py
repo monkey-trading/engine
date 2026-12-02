@@ -24,29 +24,41 @@ def lag_spread_at_the_money(cur, cutoff_min, window_min, atm):
     return float(B.lag_spread(d, LAG_BPS[cur]))
 
 
+def rung_spacing_bps(cur, kind, ladder_rows, spot):
+    """The ladder's rung spacing at the 10th percentile level, in bps of the index: the strike step the rule rounds to there, which
+    is as tight a ladder as the quote lists in nine hours of ten. The window and the ceiling are set on it."""
+    row = [r for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
+           and r["half_width_sd"] == HALF_WIDTH_SD][0]
+    return row["step_usd"] / spot * 1e4
+
+
 def run():
     short = json.loads((RESULTS / "short.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
+    ladder_rows = read_csv(RESULTS / "ladder.csv")
     flips = read_csv(RESULTS / "window_flip.csv")
     tails = read_csv(RESULTS / "jump_tails.csv")
     out, rows, trade, cut_rows, refuse_rows, reach_rows = {}, [], [], [], [], []
-    levels = {cur: quote.final_levels(cur, short[cur]) for cur in CURRENCIES}
     for cur in CURRENCIES:
         f = {k: {int(r["window_min"]): r["flip_mean"] for r in flips if r["currency"] == cur and r["kind"] == k} for k in P.KINDS}
         out[cur] = {"option_series_flip": f["daily"][P.OPTION_WINDOW_MIN], "kinds": {}}
         for kind in P.KINDS:
-            ratio = short[cur]["ratios"][kind]
-            spacing_bps = ALPHA * ladder[cur]["kinds"][kind]["sd_bps_median"]
+            spacing_bps = rung_spacing_bps(cur, kind, ladder_rows, ladder[cur]["spot"])
             w = P.pick_window(kind, spacing_bps)
-            lvl = {lab: float(np.quantile(levels[cur][kind][-24 * 730:], q)) for lab, q in (("q10", 0.1), ("q50", 0.5), ("q90", 0.9))}
-            spreads = {c: lag_spread_at_the_money(cur, c, w, lvl["q50"]) for c in CUTOFF_GRID_MIN}
+
+            def level(minutes, q):
+                """The quoted level, at the quantile q of the index's history, `minutes` before the expiry."""
+                return float(np.quantile(quote.levels_at(cur, short[cur], kind, minutes / 60.0)[-24 * 730:], q))
+
+            spreads = {c: lag_spread_at_the_money(cur, c, w, level(c, 0.5)) for c in CUTOFF_GRID_MIN}
             c = P.pick_cutoff(w, spreads)
-            for lab, x in lvl.items():
+            for lab, q in (("q10", 0.1), ("q50", 0.5), ("q90", 0.9)):
                 for cm in CUTOFF_GRID_MIN:
-                    cut_rows.append({"currency": cur, "kind": kind, "level": lab, "atm_pts": x, "window_min": w, "cutoff_min": cm,
-                                     "lag_spread_at_the_money": lag_spread_at_the_money(cur, cm, w, x)})
-                reach = [cm for cm in CUTOFF_GRID_MIN if cm >= w and lag_spread_at_the_money(cur, cm, w, x) <= P.MAX_SPREAD]
-                refuse_rows.append({"currency": cur, "kind": kind, "level": lab, "atm_pts": x, "first_cutoff_min_within_max_spread": reach[0] if reach else None})
+                    cut_rows.append({"currency": cur, "kind": kind, "level": lab, "atm_pts": level(cm, q), "window_min": w, "cutoff_min": cm,
+                                     "lag_spread_at_the_money": lag_spread_at_the_money(cur, cm, w, level(cm, q))})
+                reach = [cm for cm in CUTOFF_GRID_MIN if cm >= w and lag_spread_at_the_money(cur, cm, w, level(cm, q)) <= P.MAX_SPREAD]
+                refuse_rows.append({"currency": cur, "kind": kind, "level": lab, "atm_pts": level(c, q), "first_cutoff_min_within_max_spread": reach[0] if reach else None})
+            lvl = {lab: level(c, q) for lab, q in (("q10", 0.1), ("q50", 0.5), ("q90", 0.9))}
             for wm in P.WINDOW_GRID_MIN:
                 if wm <= P.LIFE_MIN[kind] // 2:
                     trade.append({"currency": cur, "kind": kind, "window_min": wm, "flip_mean": f[kind].get(wm), "bad_quote_shift_bps": P.bad_quote_shift_bps(wm),
@@ -57,7 +69,7 @@ def run():
                 reach_rows.append({"currency": cur, "kind": kind, "reach_of_a_rung": rch, "shift_bps": rch * spacing_bps, "cheapest_push_usd": cost["cheapest"],
                                    "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w)})
             cost = costs[P.REACH]
-            e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": ratio,
+            e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": short[cur]["ratios"][kind],
                  "base_spread": P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == kind]),
                  "spacing_bps": spacing_bps, "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
                  "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]), "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w),

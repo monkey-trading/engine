@@ -17,8 +17,6 @@ from opts.stage_bounds import read_csv, write_csv
 EXPIRY_H = 8  # every daily series expires at 08:00 UTC
 MIN_TRADES = 8
 HORIZONS_H = {"hourly": 1, "daily": 24, "weekly": 168}
-# the horizon's quoted volatility is the index times the median ratio of the series' ATM level to it: these buckets
-RATIO_BUCKET = {"hourly": 1, "daily": 7, "weekly": None}  # S.BUCKETS_H index; the weekly class uses the weekly fits
 HOUR_STEP_EDGES = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
 
 

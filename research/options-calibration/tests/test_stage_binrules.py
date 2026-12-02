@@ -31,8 +31,11 @@ def tables(tmp_path, monkeypatch):
     ts = 3_600_000 * np.arange(n, dtype=np.int64)
     close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
     monkeypatch.setattr(Q.io, "dvol", lambda cur, resolution: (ts, close, close))
-    ladder = {c: {"dvol": {"q10": 35.0, "q50": 45.0, "q90": 60.0},
+    ladder = {c: {"spot": 10_000.0, "dvol": {"q10": 35.0, "q50": 45.0, "q90": 60.0},
                   "kinds": {"hourly": {"sd_bps_median": 28.0}, "daily": {"sd_bps_median": 150.0}, "weekly": {"sd_bps_median": 430.0}}} for c in ("BTC", "ETH")}
+    steps = {"hourly": 10.0, "daily": 80.0, "weekly": 200.0}  # dollars, so 10, 80 and 200 bps of 10,000
+    write(tmp_path / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k]}
+                                    for c in ("BTC", "ETH") for k in KINDS])
     (tmp_path / "short.json").write_text(json.dumps(short))
     (tmp_path / "ladder.json").write_text(json.dumps(ladder))
     flips = [{"currency": c, "kind": k, "window_min": w, "expiries": 100, "flip_mean": 0.002 * w}
@@ -66,6 +69,7 @@ def test_rules_pick_the_documented_windows_and_a_cutoff_no_shorter_than_them(tab
 
 def test_a_bad_quote_never_moves_the_hourly_average_by_more_than_a_quarter_rung(tables):
     k = SR.run()["BTC"]["kinds"]["hourly"]
+    assert k["spacing_bps"] == pytest.approx(10.0)  # the rounded step at the 10th percentile level, in bps of the index
     assert k["bad_quote_shift_bps"] <= 0.25 * k["spacing_bps"] + 1e-9
     assert k["shift_bps"] == pytest.approx(0.25 * k["spacing_bps"])
 

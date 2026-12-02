@@ -1,6 +1,7 @@
 """The `binproposal` stage: the stages' figures rounded into the binary proposal, and how often history met its bounds."""
 
 import json
+import math
 
 import numpy as np
 
@@ -79,14 +80,14 @@ def run(derived):
     write_csv(RESULTS / "binary_hits.csv", [r for cur in CURRENCIES for r in hits(cur, vals[cur], short[cur])])
     prop = {"tick": P.TICK, "underlyings": {}}
     for cur in CURRENCIES:
-        u = vals[cur] | {"lag_tenth_bps": int(round(LAG_BPS[cur] * 10)), "hour_factor": short[cur]["hour_profile"], "expiries": {}}
+        u = vals[cur] | {"lag_tenth_bps": math.ceil(LAG_BPS[cur] * 10 - 1e-9), "hour_factor": short[cur]["hour_profile"], "vol_ratio": short[cur]["ratios"], "expiries": {}}
         for kind in P.KINDS:
             r = rules[cur]["kinds"][kind]
             cs, ce = house[cur]["caps"][kind]
-            u["expiries"][kind] = {k: r[k] for k in ("window_min", "cutoff_min", "vol_ratio", "alpha", "half_width_sd", "base_spread", "payout_ceiling_usdc")} | {
+            u["expiries"][kind] = {k: r[k] for k in ("window_min", "cutoff_min", "alpha", "half_width_sd", "base_spread", "payout_ceiling_usdc")} | {
                 "cap_strike_tenth_bps": P.tenth_bps(cs), "cap_expiry_tenth_bps": P.tenth_bps(ce)}
         u["tail_floors"] = {h: {side: [(x["k"], x[f"floor_{side}"]) for x in floors if x["currency"] == cur and x["horizon"] == h and x["k"] >= FLOOR_FROM_K]
-                                for side in ("up", "down")} for h, _ in P.HORIZON_UP_TO_MS}
+                                for side in ("up", "down")} for h, _ in P.LIFE_KNOTS_MS}
         prop["underlyings"][cur] = u
     summary = []
     for cur in CURRENCIES:

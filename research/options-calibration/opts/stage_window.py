@@ -26,14 +26,13 @@ def run_prices(cur):
         for w in WINDOWS_MIN:
             if w > life // 2:
                 continue
-            need = max(w, life // 2)
+            need = max(w, life // 2 + 1)
             idx = W.complete_windows(ts, idx0, need)
             if len(idx) < 30:
                 continue
             last, avg = W.last_and_average(close, idx, w)
             g = W.gap_quantiles(last, avg)
-            half = life // 2
-            sd = float(np.std(np.log(close[idx - 1] / close[idx - half])))
+            sd = float(np.std(np.log(close[idx - 1] / W.half_life_reference(close, idx, life))))
             fl = W.flip_share(close, idx, life, w, OFFSETS_SD, sd)
             gap_rows.append({"currency": cur, "kind": kind, "window_min": w, "expiries": int(len(idx))} | {f"gap_{k}": v for k, v in g.items()}
                              | {"bad_minute_shift_q99.99": W.bad_minute_shift(wick["q99.99"], SOURCES, w),

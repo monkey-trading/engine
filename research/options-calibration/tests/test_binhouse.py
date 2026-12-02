@@ -150,3 +150,21 @@ def test_a_bet_taken_before_the_window_is_marked_at_its_start():
     assert 0 < r["gross"][:, 0].sum() < 0.3 * H.Mix().trades["weekly"] * len(r["gross"]) * np.mean(np.exp(day.level[:1])) * 6.0
     assert abs(r["pnl"].sum() / r["gross"].sum()) < 0.025  # and a fair quote leaves the mark a martingale
     assert r["pnl"][:, 0].std() > 0
+
+
+def test_window_pnl_marks_a_bet_taken_before_the_window_at_its_start():
+    size, paid = np.array([10.0, 10.0]), np.array([0.9, 0.9])
+    before = np.array([True, False])
+    pnl = H.window_pnl(size, before, paid, np.array([0.5, 0.5]), np.array([1.0, 1.0]))
+    # the earlier bet's gain or loss to its start was booked then: 10 * (0.5 - 1); the later one's is the premium: 10 * (0.9 - 1)
+    assert pnl == pytest.approx([-5.0, -1.0])
+
+
+def test_the_caps_read_the_worst_moment_of_a_series_not_its_end():
+    zero = np.zeros(2, int)
+    worst_e, worst_s = H.prefix_exposure(zero, np.array([0.0, 1.0]), zero, np.array([True, False]), np.array([10.0, 10.0]),
+                                         np.array([0.5, 0.5]), 1, 1)
+    # ten yes then ten no at the same strike leave the house flat, but after the first fill it could lose 10 - 5
+    assert worst_e[0] == pytest.approx(5.0)
+    assert worst_s[0] == pytest.approx(5.0)
+

@@ -89,13 +89,25 @@ def test_lag_spread_is_twice_delta_times_lag():
     assert float(B.lag_spread(0.04, 1.68)) == pytest.approx(2 * 0.0672)  # a width: half of it is paid on the way in
 
 
-def test_floors_follow_the_horizon_of_the_life_left():
+def test_floors_blend_by_the_log_of_the_life_left():
     def t(x):
         return {"up": [(2.0, x)], "down": [(2.0, x)]}
 
     tables = {"hourly": t(0.10), "daily": t(0.05), "weekly": t(0.02)}
-    got = B.floored_by_life(np.zeros(4), np.full(4, 2.0), [0.5, 2.0, 24.0, 100.0], tables)
-    assert list(got) == pytest.approx([0.10, 0.10, 0.05, 0.02])
+    got = B.floored_by_life(np.zeros(5), np.full(5, 2.0), [0.5, 1.0, 24.0, 168.0, 400.0], tables)
+    assert list(got) == pytest.approx([0.10, 0.10, 0.05, 0.02, 0.02])  # held at the ends, each table at its own life
+    mid = float(B.floored_by_life(0.0, 2.0, 24.0 ** 0.5, tables))  # half way between an hour and a day in the log
+    assert mid == pytest.approx(0.075)
+    wh, wd, ww = B.life_weights([1.0, 5.0, 24.0, 60.0, 168.0])
+    assert np.allclose(wh + wd + ww, 1.0) and np.all(np.diff(wh) <= 0) and np.all(np.diff(ww) >= 0)
+
+
+def test_a_floored_price_moves_smoothly_as_the_life_runs_out():
+    floors = {h: {"up": [(1.0, 0.18), (3.0, 0.02)], "down": [(1.0, 0.17), (3.0, 0.02)]} for h in ("daily", "weekly")}
+    floors["hourly"] = {"up": [(1.0, 0.15), (3.0, 0.04)], "down": [(1.0, 0.15), (3.0, 0.04)]}
+    life = np.linspace(1.0, 200.0, 800)
+    p = B.floored_by_life(np.zeros_like(life), np.full_like(life, 2.5), life, floors)
+    assert np.abs(np.diff(p)).max() < 0.0015  # no step as it crosses a day or a week
 
 
 def test_a_yes_price_never_rises_with_the_strike_across_a_floor():

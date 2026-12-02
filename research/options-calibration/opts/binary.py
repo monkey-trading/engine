@@ -62,37 +62,52 @@ def distance_sd(spot, strike, atm, t_years, window_years=0.0):
     return np.log(np.asarray(strike, float) / spot) / (atm / 100.0 * np.sqrt(np.maximum(t_eff(t_years, window_years), 1e-12)))
 
 
+def floor_at(z, floors):
+    """The up and down floors at signed distances `z` (in absolute value) from one table `floors` = {"up": [(k, floor)], "down": ...}
+    with k ascending: straight between its points, and held at its first value inside the first k so that a price never rises with
+    the strike."""
+    k = np.abs(np.asarray(z, float))
+    return (np.interp(k, [a for a, _ in floors["up"]], [b for _, b in floors["up"]]),
+            np.interp(k, [a for a, _ in floors["down"]], [b for _, b in floors["down"]]))
+
+
+def apply_floors(p, z, up, dn):
+    """Clamp a yes probability `p` to floors at signed distance `z` (positive above the index): the yes price of a strike above the
+    index is at least `up`, that of a strike below it at most one less `dn`."""
+    return np.where(np.asarray(z, float) >= 0, np.maximum(p, up), np.minimum(p, 1.0 - dn))
+
+
 def floored(p, z, floors):
-    """Clamp a probability to the tail floor of its distance: no side is worth less than the share of history that moved
-    that far in the direction that pays it.
-
-    `z` is the strike's signed distance from the index (positive above it) and `floors` has the tables "up" and "down",
-    each [(k, floor)] with k ascending, a floor holding at its first value inside the first k so that a price never rises with the
-    strike: the yes price of a strike above the index is at least the up table's floor at
-    z, and the yes price of a strike below it at most 1 minus the down table's floor at |z|.
-    """
-    z = np.asarray(z, float)
-    up, down = floors["up"], floors["down"]
-    f_up = np.interp(np.abs(z), [a for a, _ in up], [b for _, b in up])
-    f_dn = np.interp(np.abs(z), [a for a, _ in down], [b for _, b in down])
-    return np.where(z >= 0, np.maximum(p, f_up), np.minimum(p, 1.0 - f_dn))
+    """Clamp a probability to the tail floor of its distance: no side is worth less than the share of history that moved that far in
+    the direction that pays it. `z` is the strike's signed distance from the index (positive above it) and `floors` the table
+    {"up": [(k, floor)], "down": [...]} of `floor_at`."""
+    up, dn = floor_at(z, floors)
+    return apply_floors(np.asarray(p, float), z, up, dn)
 
 
-HORIZON_UP_TO_H = (("hourly", 2.0), ("daily", 48.0), ("weekly", float("inf")))
+LIFE_KNOTS_H = (1.0, 24.0, 168.0)  # the lives the hourly, daily and weekly floor tables belong to
+
+
+def life_weights(hours_left):
+    """Weights of the hourly, daily and weekly tables for a bet with `hours_left` of life: all on the hourly table at an hour or
+    less and the weekly at a week or more, and between two knots a straight line in the log of the life, so that a floor moves smoothly
+    as the life runs out."""
+    lt = np.log(np.clip(np.asarray(hours_left, float), LIFE_KNOTS_H[0], LIFE_KNOTS_H[-1]))
+    k = np.log(LIFE_KNOTS_H)
+    below = np.clip((k[1] - lt) / (k[1] - k[0]), 0.0, 1.0)  # the hourly table's weight, from 1 at an hour to 0 at a day
+    above = np.clip((lt - k[1]) / (k[2] - k[1]), 0.0, 1.0)  # the weekly table's weight, from 0 at a day to 1 at a week
+    return below, 1.0 - below - above, above
 
 
 def floored_by_life(p, z, hours_left, tables):
-    """`floored` with the table of the horizon the remaining life falls in: up to 2 hours the hourly table, up to 2 days
-    the daily one, else the weekly. `tables` maps horizon name to its floors."""
-    p, z, h = np.asarray(p, float), np.asarray(z, float), np.asarray(hours_left, float)
-    out = p.copy()
-    lo = 0.0
-    for name, hi in HORIZON_UP_TO_H:
-        sel = (h > lo) & (h <= hi) if lo > 0 else (h <= hi)
-        if sel.any():
-            out[sel] = floored(p[sel], z[sel], tables[name])
-        lo = hi
-    return out
+    """`floored` with the floors of the tables blended by the life left (`life_weights`). `tables` maps "hourly", "daily" and
+    "weekly" to their floors."""
+    wh, wd, ww = life_weights(hours_left)
+    up = dn = 0.0
+    for w, name in ((wh, "hourly"), (wd, "daily"), (ww, "weekly")):
+        u, d = floor_at(z, tables[name])
+        up, dn = up + w * u, dn + w * d
+    return apply_floors(np.asarray(p, float), z, up, dn)
 
 
 STEPS = (1.0, 2.0, 2.5, 5.0)

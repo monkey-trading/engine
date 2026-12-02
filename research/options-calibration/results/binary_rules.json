@@ -1,6 +1,6 @@
 {
  "BTC": {
-  "option_series_flip": 0.01935483870967742,
+  "option_series_flip": 0.01879382889200561,
   "kinds": {
    "hourly": {
     "window_min": 5,
@@ -9,17 +9,17 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.5843141372311252,
     "base_spread": 0.015,
-    "spacing_bps": 13.525490830158976,
-    "shift_bps": 3.381372707539744,
+    "spacing_bps": 11.950531015870425,
+    "shift_bps": 2.987632753967606,
     "attack_cost_usd": {
-     "one_venue": 232.67479999998582,
-     "both_venues": 39.9626023856049,
-     "cheapest": 39.9626023856049
+     "one_venue": 123.85679999999034,
+     "both_venues": 27.843781345802718,
+     "cheapest": 27.843781345802718
     },
-    "payout_ceiling_usdc": 190.0,
-    "payout_ceiling_one_sweep_usdc": 39.0,
+    "payout_ceiling_usdc": 130.0,
+    "payout_ceiling_one_sweep_usdc": 27.0,
     "bad_quote_shift_bps": 2.5,
-    "flip_mean": 0.030604026845637584,
+    "flip_mean": 0.030709074992704987,
     "lag_spread_at_cutoff": 0.09599807771160554,
     "max_spread": 0.2,
     "level_at_cutoff": {
@@ -35,23 +35,23 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.662629456898221,
     "base_spread": 0.03,
-    "spacing_bps": 75.14204313476355,
-    "shift_bps": 18.78551078369089,
+    "spacing_bps": 59.752655079352124,
+    "shift_bps": 14.938163769838031,
     "attack_cost_usd": {
      "one_venue": null,
-     "both_venues": 10679.259365702259,
-     "cheapest": 10679.259365702259
+     "both_venues": 9277.872550982705,
+     "cheapest": 9277.872550982705
     },
-    "payout_ceiling_usdc": 320000.0,
-    "payout_ceiling_one_sweep_usdc": 10000.0,
+    "payout_ceiling_usdc": 270000.0,
+    "payout_ceiling_one_sweep_usdc": 9200.0,
     "bad_quote_shift_bps": 0.4166666666666667,
-    "flip_mean": 0.01935483870967742,
-    "lag_spread_at_cutoff": 0.08033655342213596,
+    "flip_mean": 0.01879382889200561,
+    "lag_spread_at_cutoff": 0.09108841140356923,
     "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 20.210247062192206,
-     "q50": 24.17752637230227,
-     "q90": 31.811330625694087
+     "q10": 17.821624065207516,
+     "q50": 21.32001575774273,
+     "q90": 28.051590546149804
     }
    },
    "weekly": {
@@ -61,29 +61,29 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.7254302502535367,
     "base_spread": 0.02,
-    "spacing_bps": 217.64913362308408,
-    "shift_bps": 54.41228340577102,
+    "spacing_bps": 239.0106203174085,
+    "shift_bps": 59.752655079352124,
     "attack_cost_usd": {
      "one_venue": null,
-     "both_venues": 56005.565696683785,
-     "cheapest": 56005.565696683785
+     "both_venues": 63391.93111641224,
+     "cheapest": 63391.93111641224
     },
-    "payout_ceiling_usdc": 1600000.0,
-    "payout_ceiling_one_sweep_usdc": 56000.0,
+    "payout_ceiling_usdc": 1900000.0,
+    "payout_ceiling_one_sweep_usdc": 63000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
-    "flip_mean": 0.011764705882352941,
-    "lag_spread_at_cutoff": 0.07338906793559088,
+    "flip_mean": 0.00784313725490196,
+    "lag_spread_at_cutoff": 0.09108841140356923,
     "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 22.125675868140323,
-     "q50": 26.468954593222534,
-     "q90": 34.82625364214655
+     "q10": 17.821624065207516,
+     "q50": 21.32001575774273,
+     "q90": 28.051590546149804
     }
    }
   }
  },
  "ETH": {
-  "option_series_flip": 0.01514726507713885,
+  "option_series_flip": 0.015708274894810657,
   "kinds": {
    "hourly": {
     "window_min": 5,
@@ -92,17 +92,17 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.6234503947352517,
     "base_spread": 0.015,
-    "spacing_bps": 22.268257146569795,
-    "shift_bps": 5.567064286642449,
+    "spacing_bps": 19.729936627443557,
+    "shift_bps": 4.932484156860889,
     "attack_cost_usd": {
-     "one_venue": 757.0896300001822,
-     "both_venues": 312.5763534759109,
-     "cheapest": 312.5763534759109
+     "one_venue": 665.8234899999089,
+     "both_venues": 262.993224885321,
+     "cheapest": 262.993224885321
     },
-    "payout_ceiling_usdc": 1500.0,
-    "payout_ceiling_one_sweep_usdc": 310.0,
+    "payout_ceiling_usdc": 1300.0,
+    "payout_ceiling_one_sweep_usdc": 260.0,
     "bad_quote_shift_bps": 2.5,
-    "flip_mean": 0.031000875401225564,
+    "flip_mean": 0.02875984826378757,
     "lag_spread_at_cutoff": 0.09405929193680347,
     "max_spread": 0.2,
     "level_at_cutoff": {
@@ -118,23 +118,23 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.7255333909902062,
     "base_spread": 0.025,
-    "spacing_bps": 126.95428064312384,
-    "shift_bps": 31.73857016078096,
+    "spacing_bps": 98.64968313721778,
+    "shift_bps": 24.662420784304445,
     "attack_cost_usd": {
      "one_venue": null,
-     "both_venues": 13009.651645842427,
-     "cheapest": 13009.651645842427
+     "both_venues": 7701.009927813047,
+     "cheapest": 7701.009927813047
     },
-    "payout_ceiling_usdc": 390000.0,
-    "payout_ceiling_one_sweep_usdc": 13000.0,
+    "payout_ceiling_usdc": 230000.0,
+    "payout_ceiling_one_sweep_usdc": 7700.0,
     "bad_quote_shift_bps": 0.4166666666666667,
-    "flip_mean": 0.01514726507713885,
-    "lag_spread_at_cutoff": 0.07129194569109412,
+    "flip_mean": 0.015708274894810657,
+    "lag_spread_at_cutoff": 0.08295908927543932,
     "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 31.41339024977356,
-     "q50": 41.045520267732265,
-     "q90": 45.72345721718066
+     "q10": 26.993506838416756,
+     "q50": 35.270390213338764,
+     "q90": 39.290138544562836
     }
    },
    "weekly": {
@@ -144,23 +144,23 @@
     "half_width_sd": 2.5,
     "vol_ratio": 0.8011224862290992,
     "base_spread": 0.015,
-    "spacing_bps": 370.8838189863618,
-    "shift_bps": 92.72095474659045,
+    "spacing_bps": 394.5987325488711,
+    "shift_bps": 98.64968313721778,
     "attack_cost_usd": {
      "one_venue": null,
-     "both_venues": 61365.03920216107,
-     "cheapest": 61365.03920216107
+     "both_venues": 74340.22710759022,
+     "cheapest": 74340.22710759022
     },
-    "payout_ceiling_usdc": 1800000.0,
-    "payout_ceiling_one_sweep_usdc": 61000.0,
+    "payout_ceiling_usdc": 2200000.0,
+    "payout_ceiling_one_sweep_usdc": 74000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.00392156862745098,
-    "lag_spread_at_cutoff": 0.06456768083155157,
+    "lag_spread_at_cutoff": 0.08295908927543932,
     "max_spread": 0.2,
     "level_at_cutoff": {
-     "q10": 34.686168287081976,
-     "q50": 45.32181379078172,
-     "q90": 50.48711772565694
+     "q10": 26.993506838416756,
+     "q50": 35.270390213338764,
+     "q90": 39.290138544562836
     }
    }
   }

@@ -101,8 +101,8 @@ def series_table(day, u, kind):
 
 def spot_at(day, lb, t, rng=None, bridge_sd=None):
     """Log price at fractional hour `t` relative to the price at `lb`: straight between the hours' prices, and a Brownian bridge
-    of standard deviation `bridge_sd` over the hour inside the hour, so that the index at a time inside an hour has the variance of
-    a move to it and the quote at that time prices what the rest of the hour will do."""
+    of standard deviation `bridge_sd` over the hour inside the hour. The bridge is on the quote's core volatility, below the hour's
+    realised variance, and puts no jump at a random moment of it: a bet taken before a jump already sees a share of it."""
     b = np.minimum(np.floor(t).astype(int), day.n)
     fr = t - np.floor(t)
     nxt = np.minimum(b + 1, day.n)
@@ -119,15 +119,15 @@ def hour_sd(day, rules, t):
     return day.dvol[b] * rules.ratio["hourly"] * np.asarray(rules.profile)[day.hod[b]] / 100.0 * np.sqrt(1.0 / 8760.0)
 
 
-def level_at(day, rules, cum, kind, t, eb):
-    """The quoted level at fractional hour `t` of a series that ends at boundary `eb`: the index at the hour, times the kind's
-    ratio and the factor of the hours it has left."""
-    return day.dvol[np.minimum(np.floor(t).astype(int), day.n)] * rules.ratio[kind] * quote.remaining_factor(cum, t, eb)
+def level_at(day, rules, cum, t, eb):
+    """The quoted level at fractional hour `t` of a series that ends at boundary `eb`: the index at the hour, times the ratio of the
+    life left and the factor of the hours it has left."""
+    return day.dvol[np.minimum(np.floor(t).astype(int), day.n)] * quote.ratio_at(rules.ratio, eb - t) * quote.remaining_factor(cum, t, eb)
 
 
 def yes_mid(day, rules, cum, kind, t, eb, lvl, strike):
     """The yes price at `t` of a bet on `strike` (relative to the index at listing), without a spread: the core, then its floor."""
-    atm = level_at(day, rules, cum, kind, t, eb)
+    atm = level_at(day, rules, cum, t, eb)
     tau_h = eb - t
     tau_y = tau_h / 8760.0
     wy = rules.window_h[kind] / 8760.0
@@ -175,7 +175,7 @@ def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps):
     ser_of = np.repeat(flat % k, cnt.ravel()[flat])
     lbt, ebt = lb[path_of, ser_of], eb[path_of, ser_of]
     # the ladder, relative to the index at listing, spaced by the standard deviation of the whole life
-    atm_list = level_at(day, rules, cum, kind, lb.astype(float), eb)
+    atm_list = level_at(day, rules, cum, lb.astype(float), eb)
     sig_list = atm_list / 100.0 * np.sqrt(life / 8760.0)
     j = np.arange(-n, n + 1)
     strike = np.exp(j[None, None, :] * alpha * sig_list[:, :, None])
@@ -186,10 +186,11 @@ def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps):
     # entry: the price at the trade's time, with the spread the lag term and the base ask
     ebf = ebt.astype(float)
     lvl_e = spot_at(day, lbt, t_e, rng, hour_sd(day, rules, t_e))
-    pr, spot_e, atm_e, tau_y, wy = yes_mid(day, rules, cum, kind, t_e, ebf, lvl_e, kstrike)
-    skew, curv = rules.shape[kind]
-    delta = B.delta_per_bp(spot_e, kstrike, atm_e, skew, curv, tau_y, wy, median=True)
-    spread = np.maximum(rules.base_spread[kind], B.lag_spread(delta, rules.lag_bps))
+    pr = yes_mid(day, rules, cum, kind, t_e, ebf, lvl_e, kstrike)[0]
+    move = np.log1p(rules.lag_bps / 1e4)  # the move of the index the quote may not yet have priced, up or down
+    up = yes_mid(day, rules, cum, kind, t_e, ebf, lvl_e + move, kstrike)[0]
+    dn = yes_mid(day, rules, cum, kind, t_e, ebf, lvl_e - move, kstrike)[0]
+    spread = np.maximum(rules.base_spread[kind], 2.0 * np.maximum(np.abs(up - pr), np.abs(dn - pr)))  # the whole quote, floors included
     p_yes = np.clip(tilt[path_of] + mix.longshot * (0.5 - pr), 0.02, 0.98)
     yes = rng.random(tot) < p_yes
     size = rng.lognormal(0.0, mix.size_sigma, tot) * (spread <= rules.max_spread)  # a bet at a spread past the limit is refused
@@ -206,25 +207,51 @@ def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps):
     before = t_e < u[path_of]
     pr0, *_ = yes_mid(day, rules, cum, kind, u[path_of].astype(float), ebf, spot_at(day, lbt, u[path_of].astype(float)), kstrike)
     value0 = np.where(yes, pr0, 1.0 - pr0)
-    window = size * (np.where(before, value0, paid) - value1)
-    cell = (path_of * k + ser_of)
+    window = window_pnl(size, before, paid, value0, value1)
+    cell = path_of * k + ser_of
     pnl = np.bincount(cell, window, p * k).reshape(p, k)
     in_window = ~before
     income = np.bincount(cell, np.where(in_window, size * (paid - np.where(yes, pr, 1.0 - pr)), 0.0), p * k).reshape(p, k)
     traded = np.bincount(cell, np.where(in_window, size, 0.0), p * k).reshape(p, k)
-    # the book at the end of its open time: what the caps bound, whatever the window
-    book = cell * r_count + rung
-    shape3 = (p, k, r_count)
-    y_q = np.bincount(book, np.where(yes, size, 0.0), p * k * r_count).reshape(shape3)
-    n_q = np.bincount(book, np.where(yes, 0.0, size), p * k * r_count).reshape(shape3)
-    prem = np.bincount(book, size * paid, p * k * r_count).reshape(shape3)
-    cum_y = np.concatenate([np.zeros((p, k, 1)), np.cumsum(y_q, axis=2)], axis=2)  # yes paid if the settle is above rungs 0..j-1
-    suf_n = np.concatenate([np.cumsum(n_q[:, :, ::-1], axis=2)[:, :, ::-1], np.zeros((p, k, 1))], axis=2)
-    pnl_by_outcome = prem.sum(axis=2)[:, :, None] - cum_y - suf_n
+    # what the caps bound, at the worst moment of each series' flow
+    worst_expiry, worst_strike = prefix_exposure(cell, t_e, rung, yes, size, paid, p * k, r_count)
     m = exists.astype(float)
-    return {"pnl": pnl * m, "worst_expiry": np.maximum(-pnl_by_outcome.min(axis=2), 0.0) * m,
-            "worst_strike": np.maximum(np.maximum(y_q, n_q) - prem, 0.0).max(axis=2) * m, "gross": traded * m,
+    return {"pnl": pnl * m, "worst_expiry": worst_expiry.reshape(p, k) * m, "worst_strike": worst_strike.reshape(p, k) * m, "gross": traded * m,
             "spread_income": income * m, "exists": exists}
+
+
+def window_pnl(size, before, paid, value0, value1):
+    """A bet's change of the house's net worth over the window: the price paid less what the bet is worth at the window's end, and
+    for a bet taken before the window what it was worth at its start in place of the price paid, since that gain was booked then."""
+    return size * (np.where(before, value0, paid) - value1)
+
+
+def prefix_exposure(cell, t_e, rung, yes, size, paid, n_series, r_count):
+    """The most the house can lose over all of a series' strikes whichever way it settles, and over one strike, at the worst moment
+    of the series' flow: the fills of each series taken in time order and each measure read after every fill, so that a later
+    fill that offsets an earlier one does not hide how large the earlier book was. Arrays of length `n_series`, in units of a USDC
+    a contract pays; `cell` is the series of each fill."""
+    order = np.lexsort((t_e, cell))
+    c, r, y, sz, pd = cell[order], rung[order], yes[order], size[order], paid[order]
+    worst_e, worst_s = np.zeros(n_series), np.zeros(n_series)
+    if not len(c):
+        return worst_e, worst_s
+    index = np.arange(len(c))
+    rank = index - np.maximum.accumulate(np.where(np.concatenate([[True], c[1:] != c[:-1]]), index, 0))
+    net = np.zeros((n_series, r_count + 1))  # the house's net if the settlement is above rungs 0 .. j-1 and no others
+    yes_q, no_q, prem = (np.zeros((n_series, r_count)) for _ in range(3))
+    outcome = np.arange(r_count + 1)[None, :]
+    for step in range(int(rank.max()) + 1):
+        m = rank == step  # one fill of each series at most: the rows below are distinct
+        s, rr, yy, z, pp = c[m], r[m], y[m], sz[m], pd[m]
+        pays = np.where(yy[:, None], outcome > rr[:, None], outcome <= rr[:, None])  # yes at rung r pays when r < j, no when r >= j
+        net[s] += z[:, None] * (pp[:, None] - pays)
+        yes_q[s, rr] += np.where(yy, z, 0.0)
+        no_q[s, rr] += np.where(yy, 0.0, z)
+        prem[s, rr] += z * pp
+        worst_e[s] = np.maximum(worst_e[s], -net[s].min(axis=1))
+        worst_s[s] = np.maximum(worst_s[s], np.maximum(yes_q[s, rr], no_q[s, rr]) - prem[s, rr])
+    return worst_e, worst_s
 
 
 def scale_to_caps(res, cap_strike, cap_expiry):

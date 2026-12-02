@@ -99,16 +99,18 @@ def test_payout_ceiling_and_cap_units():
 def test_toml_round_trips_the_numbers_it_was_given():
     import tomllib
 
-    exp = {"window_min": 10, "cutoff_min": 10, "vol_ratio": 0.8, "alpha": 0.5, "half_width_sd": 2.0, "base_spread": 0.02,
+    exp = {"window_min": 10, "cutoff_min": 10, "alpha": 0.5, "half_width_sd": 2.0, "base_spread": 0.02,
            "cap_strike_tenth_bps": 5, "cap_expiry_tenth_bps": 10, "payout_ceiling_usdc": 2300.0}
     u = {"lag_tenth_bps": 17, "level_floor_pts": 20.0, "level_ceiling_pts": 200.0, "step_minute_pts": 1.0, "step_hour_pts": 8.0,
-         "staleness_ms": 300_000, "hour_factor": [1.0] * 24, "tail_floors": {h: {"up": [(1.0, 0.1)], "down": [(1.0, 0.12)]} for h, _ in P.HORIZON_UP_TO_MS}, "expiries": {k: exp for k in P.KINDS}}
+         "staleness_ms": 300_000, "hour_factor": [1.0] * 24, "vol_ratio": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75},
+         "tail_floors": {h: {"up": [(1.0, 0.1)], "down": [(1.0, 0.12)]} for h, _ in P.LIFE_KNOTS_MS}, "expiries": {k: exp for k in P.KINDS}}
     doc = tomllib.loads(P.toml({"tick": 0.001, "underlyings": {"BTC": u, "ETH": u}}))["genesis"]["params"]["binaries"]
     assert doc["price_tick_bps"] == 10
     b = doc["underlyings"][0]
     assert b["symbol"] == "BTC-USD" and b["atm_vol_floor_bps"] == 2000 and len(b["hour_factor_bps"]) == 24
     assert len(doc["underlyings"]) == 2
     assert doc["underlyings"][0]["tail_floors"][0]["down_bps"] == [[10000, 1200]]
+    assert doc["underlyings"][0]["vol_ratio_by_life_bps"] == [[3_600_000, 6000], [86_400_000, 7000], [604_800_000, 7500]]
     assert math.isclose(P.bps(0.8), 8000)
 
 

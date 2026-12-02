@@ -36,6 +36,16 @@ def test_complete_windows_skip_gaps():
     assert list(W.complete_windows(ts, np.array([30, 50, 80]), 20)) == [30, 80]
 
 
+def test_the_half_life_reference_is_the_close_of_the_minute_that_ends_then():
+    # candles are keyed by their opening time: an expiry at 01:00 is the candle opening then, the last print is the close of 00:59's
+    # and the index half an hour before is the close of the candle that opens at 00:29, which ends at 00:30
+    ts = minutes(180)
+    close = np.arange(180.0)
+    idx = np.array([int(np.nonzero(ts == 3600)[0][0])])
+    assert close[idx[0] - 1] == 59.0 and ts[idx[0] - 1] == 3540
+    assert float(W.half_life_reference(close, idx, 60)[0]) == 29.0 and ts[idx[0] - 31] == 29 * 60
+
+
 def test_flip_share_is_zero_far_from_the_money_and_positive_near_it():
     rng = np.random.default_rng(1)
     c = 100 * np.exp(np.cumsum(rng.normal(0, 0.001, 200_000)))

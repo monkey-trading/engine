@@ -21,7 +21,7 @@ BASE_SPREAD_FLOOR = 0.01
 FLOOR_FROM_K = 1.0  # a tail floor holds from this many standard deviations out; inside it the normal price stands
 TICK = 0.001
 STEP_TENTHS = [10, 20, 25, 50]  # a strike step is one of these tenths times a power of ten: 1, 2, 2.5 or 5 (opts.binary.STEPS)
-HORIZON_UP_TO_MS = (("hourly", 2 * 3_600_000), ("daily", 48 * 3_600_000), ("weekly", 0))  # the table that prices a bet with this much life left; 0: all longer
+LIFE_KNOTS_MS = (("hourly", 3_600_000), ("daily", 86_400_000), ("weekly", 604_800_000))  # the lives the ratios and the floor tables belong to
 
 
 def bps(x: float) -> int:
@@ -85,14 +85,17 @@ def toml(p: dict) -> str:
         "# a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is",
         "# 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of",
         "# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. Times are milliseconds.",
-        "# The quoted level of a bet is the 30-day volatility index times `vol_ratio_bps` of its kind (the median move of the index is a",
-        "# normal's at that level), times the root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a",
-        "# whole day. A yes price is then floored to `tail_floors` by the strike's distance in standard deviations of that level, from the",
-        "# first distance and holding at its floor inside it, and quoted with the larger of `base_spread_bps` and twice the lag term, the",
-        "# price's change for `lag_move_tenth_bps` of index move: a spread is the width between what a client pays and what he sells back",
-        "# at, and he pays half of it on the way in. A bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is",
-        "# the round number in `strike_steps_tenths` nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its",
-        "# listing, and it holds the rungs that cover `ladder_half_length_sd_bps` of them either side of the index.",
+        "# The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight",
+        "# between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the",
+        "# root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is then",
+        "# floored by `tail_floors` at the strike's distance in standard deviations of that level, the tables of the lives either side of the",
+        "# bet's life weighted by the log of it: `up_bps` is the least a yes price is worth above the index and `down_bps` is one less its",
+        "# greatest below it, each holding at its first value inside its first distance. The price is quoted with the larger of",
+        "# `base_spread_bps` and twice the lag term, the largest change of the floored price for `lag_move_tenth_bps` of index move either",
+        "# way: a spread is the width between what a client pays and what the client sells back at, and half of it is paid on the way in. A",
+        "# bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is the round number in `strike_steps_tenths`",
+        "# nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its listing, and it holds the rungs that cover",
+        "# `ladder_half_length_sd_bps` of them either side of the index.",
         "[genesis.params.binaries]",
         f"price_tick_bps = {bps(p['tick'])}",
         "",
@@ -108,14 +111,15 @@ def toml(p: dict) -> str:
             f"max_step_per_minute_bps = {bps(u['step_minute_pts'] / 100)}",
             f"max_step_per_hour_bps = {bps(u['step_hour_pts'] / 100)}",
             f"staleness_ms = {u['staleness_ms']}",
+            f"vol_ratio_by_life_bps = [{', '.join(f'[{life}, {bps(u['vol_ratio'][h])}]' for h, life in LIFE_KNOTS_MS)}]",
             f"hour_factor_bps = [{', '.join(str(bps(f)) for f in u['hour_factor'])}]",
             "",
         ]
-        for horizon, up_to in HORIZON_UP_TO_MS:
+        for horizon, life in LIFE_KNOTS_MS:
             t = u["tail_floors"][horizon]
             lines += [
                 "[[genesis.params.binaries.underlyings.tail_floors]]",
-                f"remaining_up_to_ms = {up_to}",
+                f"life_ms = {life}",
                 f"up_bps = [{', '.join(f'[{bps(k)}, {bps(f)}]' for k, f in t['up'])}]",
                 f"down_bps = [{', '.join(f'[{bps(k)}, {bps(f)}]' for k, f in t['down'])}]",
                 "",
@@ -128,7 +132,6 @@ def toml(p: dict) -> str:
                 f"life_ms = {LIFE_MS[kind]}",
                 f"settlement_window_ms = {e['window_min'] * 60_000}",
                 f"cutoff_ms = {e['cutoff_min'] * 60_000}",
-                f"vol_ratio_bps = {bps(e['vol_ratio'])}",
                 f"rung_spacing_sd_bps = {bps(e['alpha'])}",
                 f"strike_steps_tenths = {STEP_TENTHS}",
                 f"ladder_half_length_sd_bps = {bps(e['half_width_sd'])}",
