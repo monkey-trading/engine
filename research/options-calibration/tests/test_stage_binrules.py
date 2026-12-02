@@ -71,7 +71,7 @@ def test_a_bad_quote_never_moves_the_hourly_average_by_more_than_a_quarter_rung(
     k = SR.run()["BTC"]["kinds"]["hourly"]
     assert k["spacing_bps"] == pytest.approx(10.0)  # the rounded step at the 10th percentile level, in bps of the index
     assert k["bad_quote_shift_bps"] <= 0.25 * k["spacing_bps"] + 1e-9
-    assert k["shift_bps"] == pytest.approx(0.25 * k["spacing_bps"])
+    assert k["ceiling_spacing_bps"] <= k["spacing_bps"] and k["shift_bps"] == pytest.approx(0.25 * k["ceiling_spacing_bps"])  # priced at the band's tightest rung
 
 
 def test_the_payout_ceiling_is_the_cheapest_push_times_the_window_in_minutes(tables):

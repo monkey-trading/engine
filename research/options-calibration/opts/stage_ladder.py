@@ -47,7 +47,7 @@ def slope_prices(atm, skew, curv, life_h, zs):
     k = np.exp(np.asarray(zs, float) * atm / 100.0 * math.sqrt(t))
     flat = B.price(1.0, k, atm, 0.0, 0.0, t, median=True)
     # the smile's own slope and level move the price by what it does on the risk-neutral price: added to the flat one's median price
-    return flat + (B.price(1.0, k, atm, skew, curv, t) - B.price(1.0, k, atm, 0.0, 0.0, t)), flat
+    return np.clip(flat + (B.price(1.0, k, atm, skew, curv, t) - B.price(1.0, k, atm, 0.0, 0.0, t)), 0.0, 1.0), flat
 
 
 def slope_effect(atm, skew, curv, life_h, zs):
@@ -112,8 +112,9 @@ def run(derived):
             atm = level_quantiles(cur, short[cur], kind)["q50"]
             zs = [-3.0, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.0]
             smile, flat = slope_prices(atm, sh["skew"] * kappa, sh["curv"] * kappa, life, zs)
-            for z, a_, f_ in zip(zs, smile, flat):
+            for i, (z, a_, f_) in enumerate(zip(zs, smile, flat)):
                 slope_rows.append({"currency": cur, "kind": kind, "strike_sd": z, "flat_price": float(f_), "smile_price": float(a_),
+                                   "smile_price_falls_with_strike": bool(i == 0 or a_ <= smile[i - 1] + 1e-12),  # False: the fitted quadratic is past where it can be a price
                                    "history_price": history_price([r for r in tails if r["currency"] == cur and r["horizon"] == kind], z)})
             out[cur]["kinds"][kind] = {"sd_bps_median": 1e4 * atm / 100.0 * math.sqrt(life / 8760.0)}
     write_csv(RESULTS / "ladder.csv", rows)

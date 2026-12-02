@@ -244,7 +244,7 @@ and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
   to 1.28% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
   the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under
   each. The cost of sweeping both venues' books bounds a strike's payout in dollars below that, for any NAV
-  above $62,000 on an hourly BTC bet and $24.7M on a daily one.
+  above $6,000 on an hourly BTC bet and $11.9M on a daily one.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:
 
@@ -255,7 +255,7 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | Base spread | 2.5 cents | 3.5 cents | 3.5 cents | 2.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.20% | 0.17% | 0.86% | 1.28% |
 | Per-strike cap, share of NAV | 0.21% | 1.09% | 1.60% | 0.22% | 1.15% | 1.71% |
-| Per-strike ceiling | $130 | $270,000 | $1,900,000 | $1,300 | $230,000 | $2,200,000 |
+| Per-strike ceiling | $11 | $130,000 | $1,000,000 | $110 | $130,000 | $670,000 |
 
 ## Method
 

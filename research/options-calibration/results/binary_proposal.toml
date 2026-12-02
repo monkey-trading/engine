@@ -60,7 +60,7 @@ base_spread_bps = 250
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 211
 max_expiry_payout_tenth_bps = 158
-max_strike_payout_usdc = "130"
+max_strike_payout_usdc = "11"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "daily"
@@ -74,7 +74,7 @@ base_spread_bps = 350
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 1094
 max_expiry_payout_tenth_bps = 821
-max_strike_payout_usdc = "270000"
+max_strike_payout_usdc = "130000"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "weekly"
@@ -88,7 +88,7 @@ base_spread_bps = 350
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 1604
 max_expiry_payout_tenth_bps = 1203
-max_strike_payout_usdc = "1900000"
+max_strike_payout_usdc = "1000000"
 
 [[genesis.params.binaries.underlyings]]
 symbol = "ETH-USD"
@@ -128,7 +128,7 @@ base_spread_bps = 250
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 221
 max_expiry_payout_tenth_bps = 166
-max_strike_payout_usdc = "1300"
+max_strike_payout_usdc = "110"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "daily"
@@ -142,7 +142,7 @@ base_spread_bps = 350
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 1149
 max_expiry_payout_tenth_bps = 861
-max_strike_payout_usdc = "230000"
+max_strike_payout_usdc = "130000"
 
 [[genesis.params.binaries.underlyings.expiries]]
 kind = "weekly"
@@ -156,4 +156,4 @@ base_spread_bps = 350
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 1711
 max_expiry_payout_tenth_bps = 1283
-max_strike_payout_usdc = "2200000"
+max_strike_payout_usdc = "670000"

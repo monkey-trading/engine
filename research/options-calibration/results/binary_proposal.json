@@ -47,7 +47,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.025,
-     "payout_ceiling_usdc": 130.0,
+     "payout_ceiling_usdc": 11.0,
      "cap_strike_tenth_bps": 211,
      "cap_expiry_tenth_bps": 158
     },
@@ -57,7 +57,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 270000.0,
+     "payout_ceiling_usdc": 130000.0,
      "cap_strike_tenth_bps": 1094,
      "cap_expiry_tenth_bps": 821
     },
@@ -67,7 +67,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 1900000.0,
+     "payout_ceiling_usdc": 1000000.0,
      "cap_strike_tenth_bps": 1604,
      "cap_expiry_tenth_bps": 1203
     }
@@ -355,7 +355,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.025,
-     "payout_ceiling_usdc": 1300.0,
+     "payout_ceiling_usdc": 110.0,
      "cap_strike_tenth_bps": 221,
      "cap_expiry_tenth_bps": 166
     },
@@ -365,7 +365,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 230000.0,
+     "payout_ceiling_usdc": 130000.0,
      "cap_strike_tenth_bps": 1149,
      "cap_expiry_tenth_bps": 861
     },
@@ -375,7 +375,7 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 2200000.0,
+     "payout_ceiling_usdc": 670000.0,
      "cap_strike_tenth_bps": 1711,
      "cap_expiry_tenth_bps": 1283
     }

@@ -59,6 +59,8 @@ def run():
         for kind in P.KINDS:
             spacing_bps = rung_spacing_bps(cur, kind, ladder_rows, ladder[cur]["spot"])
             w = P.pick_window(kind, spacing_bps)
+            band = spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)
+            ceiling_spacing = spacing_bps * ladder[cur]["spot"] / band[1]  # the tightest rung in bps the band allows: the ceilings are priced there
 
             def level(minutes, q):
                 """The quoted level, at the quantile q of the index's history, `minutes` before the expiry."""
@@ -78,14 +80,14 @@ def run():
                     trade.append({"currency": cur, "kind": kind, "window_min": wm, "flip_mean": f[kind].get(wm), "bad_quote_shift_bps": P.bad_quote_shift_bps(wm),
                                   "bad_quote_shift_over_rung": P.bad_quote_shift_bps(wm) / spacing_bps,
                                   "variance_kept": float(B.t_eff(P.LIFE_MIN[kind], wm) / P.LIFE_MIN[kind])})
-            costs = {rch: push_costs(cur, rch * spacing_bps, P.DIVERGENCE_BPS) for rch in P.REACHES}
+            costs = {rch: push_costs(cur, rch * ceiling_spacing, P.DIVERGENCE_BPS) for rch in P.REACHES}
             for rch, cost in costs.items():
-                reach_rows.append({"currency": cur, "kind": kind, "reach_of_a_rung": rch, "shift_bps": rch * spacing_bps, "cheapest_push_usd": cost["cheapest"],
+                reach_rows.append({"currency": cur, "kind": kind, "reach_of_a_rung": rch, "shift_bps": rch * ceiling_spacing, "cheapest_push_usd": cost["cheapest"],
                                    "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w)})
             cost = costs[P.REACH]
             e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": short[cur]["ratios"][kind],
                  "base_spread": max(P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == h]) for h in P.LIFE_MIN if P.LIFE_MIN[h] <= P.LIFE_MIN[kind]),
-                 "spacing_bps": spacing_bps, "spot_band_low_usd": spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)[0], "spot_band_high_usd": spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)[1], "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
+                 "spacing_bps": spacing_bps, "spot_band_low_usd": band[0], "spot_band_high_usd": band[1], "ceiling_spacing_bps": ceiling_spacing, "shift_bps": P.REACH * ceiling_spacing, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
                  "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]), "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w),
                  "lag_spread_at_cutoff": spreads[c], "max_spread": P.MAX_SPREAD, "level_at_cutoff": lvl}
             out[cur]["kinds"][kind] = e

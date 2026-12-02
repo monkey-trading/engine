@@ -159,10 +159,11 @@ The rung spacing that protection is set on is the ladder's at the 10th percentil
 no tighter at today's price. The rounded step changes with the price, and a rung that is tighter in basis
 points lets a bad quote move the average further and a push cost less. So the window holds only while the
 index stays between $72,049 and $99,638 for BTC hourly bets ($2,328 and $4,634 for ETH), the prices at which
-the step and the quarter-rung rule hold, and the payout ceilings, which are priced at today's rung, are least
-safe at the top of it. Both are re-derived (`run.py binrules`) when the price leaves that band, for the daily
-and weekly series by the same rule (`spot_band_low_usd` and `spot_band_high_usd` in
-`results/binary_rules.json`).
+the step and the quarter-rung rule hold, and the payout ceilings are priced at the tightest rung the band
+allows (its top), so they hold across it and are higher than a push costs at its bottom. Both are re-derived
+when the price leaves that band, by rerunning `ladder`, `binrules`, `binhouse` and `binproposal` in turn on
+fresh candles, for the daily and weekly series by the same rule (`spot_band_low_usd` and `spot_band_high_usd`
+in `results/binary_rules.json`).
 
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
@@ -176,34 +177,34 @@ market's two books, 15:34 to 17:20 UTC on 2 December 2026; the thinnest snapshot
 | 50 bps | $4.0M | $17,507 | $7.2M | $28,269 |
 
 A sweep's cost is its slippage against the mid on the way in and again on the way out. To flip the strike
-beside the settlement, a push must move it by some part of a rung. The study takes a quarter, 3.0 bps of the
+beside the settlement, a push must move it by some part of a rung. The study takes a quarter, 2.5 bps of the
 index for an hourly BTC bet, and moves either both venues by that or one venue by twice that, the second only
-while the engine's 25 bps limit lets the venues differ by it. The cheapest costs $28. Holding the book there
+while the engine's 25 bps limit lets the venues differ by it. The cheapest costs $2. Holding the book there
 through the window costs at least that once for each minute, the books refilling at least that often. The most
-a strike may pay is that cost times the window's minutes, to two figures: $130 for an hourly BTC bet, and the
+a strike may pay is that cost times the window's minutes, to two figures: $11 for an hourly BTC bet, and the
 `max_strike_payout_usdc` of the proposal. It is the cost of that push and not a bound on every attack. An
 attacker who sees the average near a strike needs less, and the ceiling falls steeply with the reach (USDC):
 
 | Reach of a push, of a rung | 1/16 | 1/8 | 1/4 | 1/2 |
 |---|---|---|---|---|
-| BTC hourly | $0 | $7 | $130 | $2,200 |
-| ETH hourly | $1 | $15 | $1,300 | $6,900 |
-| BTC daily | $1,800 | $50,000 | $270,000 | $550,000 |
-| ETH daily | $14,000 | $69,000 | $230,000 | $670,000 |
-| BTC weekly | $270,000 | $550,000 | $1,900,000 | $3,500,000 |
-| ETH weekly | $230,000 | $670,000 | $2,200,000 | $4,200,000 |
+| BTC hourly | $0 | $0 | $11 | $1,700 |
+| ETH hourly | $0 | $10 | $110 | $1,500 |
+| BTC daily | $780 | $11,000 | $130,000 | $380,000 |
+| ETH daily | $6,000 | $32,000 | $130,000 | $400,000 |
+| BTC weekly | $110,000 | $340,000 | $1,000,000 | $2,400,000 |
+| ETH weekly | $76,000 | $250,000 | $670,000 | $2,200,000 |
 
 A longer window multiplies the ceiling and divides the bad quote's move, and costs variance and answers (BTC,
 hourly):
 
 | Window | Answers changed | Bad quote, in rungs | Variance kept | Strike ceiling |
 |---|---|---|---|---|
-| 1 minute | 0.0% | 1.05 | 99% | $27 |
-| 2 minutes | 1.4% | 0.52 | 98% | $55 |
-| 5 minutes | 3.1% | 0.21 | 94% | $130 |
-| 10 minutes | 4.8% | 0.10 | 89% | $270 |
-| 15 minutes | 6.4% | 0.07 | 83% | $410 |
-| 30 minutes | 9.5% | 0.03 | 67% | $830 |
+| 1 minute | 0.0% | 1.05 | 99% | $2 |
+| 2 minutes | 1.4% | 0.52 | 98% | $4 |
+| 5 minutes | 3.1% | 0.21 | 94% | $11 |
+| 10 minutes | 4.8% | 0.10 | 89% | $22 |
+| 15 minutes | 6.4% | 0.07 | 83% | $34 |
+| 30 minutes | 9.5% | 0.03 | 67% | $68 |
 
 The proposal takes the shortest window under which a bad quote moves the average by at most a quarter of a
 rung: 5 minutes for an hourly bet in both markets, and the options' 30 minutes for the daily and weekly bets.
@@ -273,7 +274,9 @@ its expiry. In the quietest tenth of hours the spread at the cut-off is wider (1
 bet), so the quote also refuses a bet whose spread would be over 20 cents. That guard is not reached at these
 cut-offs in history's quiet hours, and a collapse in volatility would reach it (`results/binary_refusal.csv`).
 Selling a bet back stays open until the window starts. It is a trade against the same quote, and against the
-same caps where it adds to the house's net payout. The study's days hold every bet to the window's end.
+same caps where it adds to the house's net payout. The limit on a spread applies to a new bet here; whether a
+sell-back is also refused once the spread passes it is for the owner to decide, and until then a sell-back
+near the window is filled at the quote with that width. The study's days hold every bet to the window's end.
 
 **Caps.** The study asks what clients could build under the caps and what the house would lose on its worst
 day, with both markets on the same days. A day is a 24-hour window of the index's history, drawn from 48,000
@@ -312,9 +315,9 @@ bound a day's loss, which also takes the marks at its start: a bet bought before
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars and bind first for the hourly bets.
-A strike of an hourly BTC bet may pay at most $130, which is under 0.21% of NAV for any NAV above $62,000. For
-a daily bet the ceiling is $270,000, smaller than 1.09% of NAV above $24.7M. The hourly bets' size is bounded
-by what an attacker can move, not by the house's capital.
+A strike of an hourly BTC bet may pay at most $11, which is under 0.21% of NAV for any NAV above $6,000. For a
+daily bet the ceiling is $130,000, smaller than 1.09% of NAV above $11.9M. The hourly bets' size is bounded by
+what an attacker can move, not by the house's capital.
 
 ## The binary proposal
 
@@ -354,7 +357,7 @@ base_spread_bps = 250
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 211
 max_expiry_payout_tenth_bps = 158
-max_strike_payout_usdc = "130"
+max_strike_payout_usdc = "11"
 # ... the daily and weekly expiries, and ETH-USD's section, in the same form
 ```
 
@@ -365,7 +368,7 @@ max_strike_payout_usdc = "130"
 | Base spread | 2.5 cents | 3.5 cents | 3.5 cents | 2.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.20% | 0.17% | 0.86% | 1.28% |
 | Per-strike cap, share of NAV | 0.21% | 1.09% | 1.60% | 0.22% | 1.15% | 1.71% |
-| Per-strike ceiling | $130 | $270,000 | $1,900,000 | $1,300 | $230,000 | $2,200,000 |
+| Per-strike ceiling | $11 | $130,000 | $1,000,000 | $110 | $130,000 | $670,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
 of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the

@@ -155,7 +155,15 @@ def test_a_bet_taken_before_the_window_is_marked_at_its_start():
 def test_weekly_bets_taken_before_the_window_are_marked_at_its_start_and_later_ones_are_not(monkeypatch):
     seen = []
     real = H.window_pnl
-    monkeypatch.setattr(H, "window_pnl", lambda size, before, *a: seen.append((np.asarray(before).copy(), *map(np.asarray, a))) or real(size, before, *a))
+    booked = []
+
+    def record(size, before, paid, value0, value1):
+        out = real(size, before, paid, value0, value1)
+        seen.append((np.asarray(before).copy(), np.asarray(paid), np.asarray(value0), np.asarray(value1)))
+        booked.append((out, size * (np.where(before, value0, paid) - value1)))  # what a bet booked from its mark at the start, or its premium, is
+        return out
+
+    monkeypatch.setattr(H, "window_pnl", record)
     day = market(n=24 * 800, vol=VOL, seed=11)
     paths = 300
     u = np.random.default_rng(1).choice(day.starts(), paths)
@@ -166,6 +174,7 @@ def test_weekly_bets_taken_before_the_window_are_marked_at_its_start_and_later_o
     assert np.all((value0 >= 0) & (value0 <= 1))
     assert np.mean(value0[before] != paid[before]) > 0.9  # the mark at the window's start, not the price paid
     assert np.mean(value0[before] != value1[before]) > 0.9  # and not the value at its end
+    assert all(np.array_equal(a, b) for a, b in booked)
 
 
 def test_the_worst_moment_and_per_strike_measures_on_three_fills():
