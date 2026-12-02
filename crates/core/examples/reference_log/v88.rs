@@ -97,6 +97,7 @@ pub(crate) fn session(h: &mut Harness) {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
         auth: None,
     };
     let events = h.cmd(trade_cmd_expiring(h, &office, nonce, order, office.expires_at));

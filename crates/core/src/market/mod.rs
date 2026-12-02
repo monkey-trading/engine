@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::fixed::Rounding;
 use crate::futures::{FuturesContract, validate_contracts};
+use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::session::Schedule;
 use crate::spread_tier::{SpreadTier, spread_floor_tenth_bps, validate_spread_tiers};
 use crate::toxicity::MARKOUT_FLOOR_BPS;
@@ -80,6 +81,10 @@ pub struct MarketSpec {
     /// bps (`levels`). Left out of the encoding while unset, as it is before `V79`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_level_distance_bps: Option<i64>,
+    /// From protocol `V97`, what the market offers guaranteed stops at (`guaranteed_stop`). Left out of the
+    /// encoding while unset, as it is before `V97`: the market offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guaranteed_stop: Option<GuaranteedStopSpec>,
 }
 
 /// The currency a market's prices are quoted in. Any other than USD names the FX market whose index
@@ -153,6 +158,7 @@ impl MarketSpec {
     /// - a markout floor outside `toxicity::MARKOUT_FLOOR_BPS`
     /// - a weekend margin outside 0..=10000 bps, or other than zero on a market that is always open
     /// - a minimum level distance outside 1..=10000 bps
+    /// - a guaranteed-stop spec `GuaranteedStopSpec::validate` refuses
     pub fn validate(&self) -> Result<(), String> {
         if self.symbol.is_empty() {
             return Err("symbol is empty".into());
@@ -195,6 +201,9 @@ impl MarketSpec {
         }
         if self.min_level_distance_bps.is_some_and(|bps| !(1..=MAX_RATE_BPS).contains(&bps)) {
             return Err("min_level_distance_bps must be in 1..=10000".into());
+        }
+        if let Some(spec) = &self.guaranteed_stop {
+            spec.validate()?;
         }
         validate_contracts(&self.contracts)
     }

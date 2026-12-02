@@ -249,6 +249,7 @@ fn order(h: &mut Harness, client: &Client, side: Side, qty: &str, kind: OrderKin
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let Command::PlaceOrder(request) = client.order(nonce, request) else { unreachable!("a signed order") };
     let auth = request.auth.as_ref().unwrap();
@@ -272,6 +273,7 @@ fn reduce(h: &mut Harness, client: &Client, qty: &str, quoted: &str) -> Vec<Even
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let Command::PlaceOrder(request) = client.order(nonce, request) else { unreachable!("a signed order") };
     let auth = request.auth.as_ref().unwrap();

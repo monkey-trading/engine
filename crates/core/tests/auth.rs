@@ -313,5 +313,6 @@ fn buy(account: AccountId) -> OrderRequest {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     }
 }

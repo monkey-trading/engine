@@ -52,6 +52,7 @@ async fn empty_windows_reach_confirmed_collateral_while_finality_is_frozen() {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }))
         .await;
     assert!(fills.iter().any(|event| matches!(event, Event::Fill(fill) if fill.qty == usdc("1"))));

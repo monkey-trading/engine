@@ -89,6 +89,12 @@ pub struct ProtocolParams {
     /// encoding while empty, so parameters that name none keep their roots, and their rules.
     #[serde(default, skip_serializing_if = "PortfolioGrid::is_empty")]
     pub portfolio_grid: PortfolioGrid,
+    /// From `V97`, the share of the house's total exposure cap (`Engine::total_cap`) the worst-case shortfall of
+    /// every market's guaranteed stops together may reach, in bps (`guaranteed_stop`), at most the headroom
+    /// below the utilisation stress level 1 starts at. Zero means none: no guaranteed stop is accepted. Left
+    /// out of the encoding while zero.
+    #[serde(default, skip_serializing_if = "crate::market::is_zero_bps")]
+    pub guaranteed_stop_total_cap_bps: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +209,8 @@ impl ProtocolParams {
     /// - volume tiers that fail `volume_tier::validate_volume_tiers`
     /// - corporate bounds that fail `CorporateBounds::validate`
     /// - a portfolio grid that fails `PortfolioGrid::validate`
+    /// - a guaranteed-stop total cap outside 0..=10000 bps, or past the headroom below the utilisation stress
+    ///   level 1 starts at
     pub fn validate(&self) -> Result<(), String> {
         let rate = 0..=MAX_RATE_BPS;
         if !(0..MAX_RATE_BPS).contains(&self.profit_fee_bps) {
@@ -261,6 +269,7 @@ impl ProtocolParams {
         validate_curve(&self.profit_fee_curve)?;
         validate_volume_tiers(&self.volume_tiers)?;
         self.corporate_bounds.validate()?;
+        self.check_guaranteed_cap()?;
         self.portfolio_grid.validate()
     }
 

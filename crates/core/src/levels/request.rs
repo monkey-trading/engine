@@ -10,6 +10,7 @@ use crate::engine::Engine;
 use crate::event::{Event, Reject};
 use crate::execution::Priced;
 use crate::fixed::Rounding;
+use crate::guaranteed_stop::moves_further;
 use crate::levels::{FillCause, LevelKind, LevelsRemoved, PositionLevels, Trail, TrailRefused};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Side};
@@ -17,7 +18,7 @@ use crate::types::{AccountId, MarketId, Side};
 impl OrderRequest {
     /// The levels the order names, if any.
     pub fn levels(&self) -> Option<PositionLevels> {
-        PositionLevels::named(self.take_profit, self.stop_loss, self.trail_bps)
+        PositionLevels::named_guaranteed(self.take_profit, self.stop_loss, self.trail_bps, self.guaranteed_stop)
     }
 }
 
@@ -29,9 +30,10 @@ impl Engine {
     /// - the signature, nonce, or request expiry fails (see `Engine::authorise`), or access screening
     ///   refuses the account
     /// - an unknown market, a level at or below zero or above `Fixed::MAX_INPUT`, or no position
-    /// - a new or moved level `Engine::check_level_distances` refuses against the position's closing
-    ///   price (`Engine::levels_reference`)
+    /// - a new or moved level, or a stop loss that becomes guaranteed, `Engine::check_level_distances` refuses
+    ///   against the position's closing price (`Engine::levels_reference`)
     /// - a first level on the position with no slot free (`Engine::check_order_slot`)
+    /// - a guaranteed stop `Engine::check_guaranteed_levels` refuses
     pub(crate) fn set_position_levels(
         &mut self,
         req: &PositionLevelsRequest,
@@ -57,6 +59,7 @@ impl Engine {
             take_profit: req.take_profit,
             stop_loss: req.stop_loss,
             trail: req.trail_bps.map(Trail::named),
+            guaranteed: req.guaranteed_stop,
         };
         if let Err(reason) = authorised.and_then(|()| {
             self.check_access(Some(account), None, request_hash, Some(evidence), false, true)
@@ -89,12 +92,26 @@ impl Engine {
         };
         let held = self.accounts[&account].levels.get(&market).copied().unwrap_or_default();
         let moved = levels.moved_from(held);
-        if !moved.is_empty() {
+        let long = pos.qty.is_positive();
+        // While the market cannot trade a guaranteed stop may only move further away, which is measured from no
+        // price; one set or moved nearer is refused whatever its last mark says.
+        let shut = self.live_closing_price(account, market).is_none();
+        let guaranteed_change = levels.guaranteed && !(held.guaranteed && held.stop_loss == levels.stop_loss);
+        let further = guaranteed_change && moves_further(held, levels, long);
+        if shut && guaranteed_change && !further {
+            let reason = "the market cannot trade: a guaranteed stop may only move further away".into();
+            return Err(Reject::GuaranteedStopUnavailable { reason });
+        }
+        // A stop that becomes guaranteed is measured against the ordinary distance too, though its level is
+        // unchanged; one that moves further while the market cannot trade is measured from no price.
+        let stop_loss =
+            if shut && further { None } else { levels.stop_loss.filter(|_| guaranteed_change).or(moved.stop_loss) };
+        let measured = PositionLevels { stop_loss, ..moved };
+        if !measured.is_empty() {
             let reference = self
                 .levels_reference(account, market)
                 .ok_or(Reject::InvalidOrder { reason: "no price to measure levels from".into() })?;
-            let long = pos.qty.is_positive();
-            self.check_level_distances(market, moved, long, reference)?;
+            self.check_level_distances(market, measured, long, reference)?;
             if let Some(trail) = moved.trail {
                 let mid = self
                     .trail_mid(market)
@@ -105,7 +122,7 @@ impl Engine {
         if held.is_empty() && !levels.is_empty() {
             self.check_order_slot(account)?;
         }
-        Ok(())
+        self.check_guaranteed_levels(account, market, pos, held, levels)
     }
 
     /// Checks the levels `req` names, at placement: from `V79`, named on an order that may open a position,
@@ -116,6 +133,7 @@ impl Engine {
     /// - a level at or below zero or above `Fixed::MAX_INPUT`
     /// - a resting order's level `Engine::check_level_distances` refuses against the order's price
     pub(crate) fn check_named_levels(&self, req: &OrderRequest) -> Result<(), Reject> {
+        self.check_named_guaranteed(req)?;
         let Some(levels) = req.levels() else { return Ok(()) };
         if self.protocol_version < ProtocolVersion::V79 {
             return Err(Reject::LevelsUnsupported);
@@ -153,7 +171,7 @@ impl Engine {
     /// Checks the levels a market order names against the position its priced fill leaves on the order's
     /// side, before anything is booked: each new or moved level beyond that position's closing price at
     /// the fill's index by the market's minimum distance (an add keeps the position's levels, so one it
-    /// names unchanged is not measured again), and a slot free for a position holding none. With no
+    /// names unchanged is not measured again, unless it becomes guaranteed), and a slot free for a position holding none. With no
     /// position left on the order's side there is nothing to check: the levels are dropped after the fill.
     /// Error cases:
     /// - a level `Engine::check_level_distances` refuses, or no slot free (`Engine::check_order_slot`)
@@ -173,6 +191,11 @@ impl Engine {
         let added = !held.qty.is_zero() && held.qty.signum() == qty.signum();
         let kept = self.accounts[&req.account].levels.get(&req.market).copied().filter(|_| added);
         let moved = levels.moved_from(kept.unwrap_or_default());
+        // An add that names the guaranteed stop the position already holds is not measured again.
+        let new_guarantee =
+            req.guaranteed_stop && !kept.is_some_and(|kept| kept.guaranteed && kept.stop_loss == req.stop_loss);
+        // A stop that becomes guaranteed is measured against the ordinary distance too, though its level is unchanged.
+        let moved = if new_guarantee { PositionLevels { stop_loss: req.stop_loss, ..moved } } else { moved };
         if !moved.is_empty() {
             let left = Position { qty, entry: priced.price };
             let level = self.markets[&req.market].stress.level;
@@ -185,6 +208,9 @@ impl Engine {
                 let replaces =
                     self.accounts[&req.account].levels.get(&req.market).is_some_and(|held| held.trail.is_some());
                 self.check_trail(req.market, trail.bps, qty.is_positive(), reference, priced.mid, replaces)?;
+            }
+            if new_guarantee {
+                self.check_order_guaranteed(req, qty.is_positive(), reference)?;
             }
         }
         if !self.accounts[&req.account].levels.contains_key(&req.market) {
@@ -257,9 +283,17 @@ impl Engine {
         let Some(levels) = named else { return };
         let qty = self.accounts[&account].position(market).qty;
         if qty.is_zero() || qty.signum() != side.sign() {
-            let PositionLevels { take_profit, stop_loss, trail } = levels;
+            let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
             let (trail_bps, reason) = (trail.map(|trail| trail.bps), LevelsRemoved::NotOpened);
-            events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, trail_bps, reason });
+            events.push(Event::PositionLevelsRemoved {
+                account,
+                market,
+                take_profit,
+                stop_loss,
+                trail_bps,
+                guaranteed_stop,
+                reason,
+            });
             return;
         }
         let held = self.accounts[&account].levels.get(&market).copied().unwrap_or_default();
@@ -296,21 +330,25 @@ impl Engine {
                         take_profit,
                         stop_loss,
                         trail_bps,
+                        guaranteed_stop: false,
                         reason,
                     });
                 }
             }
         }
+        let guaranteed_before = self.guaranteed_contribution(account, market);
         let acct = self.accounts.get_mut(&account).expect("a position's account exists");
         if levels.is_empty() {
             acct.levels.remove(&market);
         } else {
             acct.levels.insert(market, levels);
         }
+        let guaranteed_after = self.guaranteed_contribution(account, market);
+        self.move_guaranteed(market, guaranteed_before, guaranteed_after);
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss, trail } = levels;
+        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
         let trail_bps = trail.map(|trail| trail.bps);
-        events.push(Event::PositionLevelsSet { account, market, take_profit, stop_loss, trail_bps });
+        events.push(Event::PositionLevelsSet { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop });
     }
 
     /// After a fill took `account`'s position in `market` from `held` to `left`: removes its levels, with
@@ -347,14 +385,24 @@ impl Engine {
         let Some(levels) = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).copied() else {
             return;
         };
+        let guaranteed_before = self.guaranteed_contribution(account, market);
         self.accounts.get_mut(&account).expect("found above").levels.remove(&market);
         if let Some(trail) = levels.trail {
             self.release_trail(account, market, trail);
         }
+        self.move_guaranteed(market, guaranteed_before, Fixed::ZERO);
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss, trail } = levels;
+        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
         let trail_bps = trail.map(|trail| trail.bps);
-        events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, trail_bps, reason });
+        events.push(Event::PositionLevelsRemoved {
+            account,
+            market,
+            take_profit,
+            stop_loss,
+            trail_bps,
+            guaranteed_stop,
+            reason,
+        });
     }
 }
 

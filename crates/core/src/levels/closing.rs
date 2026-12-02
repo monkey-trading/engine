@@ -21,6 +21,7 @@ impl Engine {
             guard: PriceGuard::None,
             liquidation: false,
             close_checked: false,
+            named_stop: None,
         }
     }
 

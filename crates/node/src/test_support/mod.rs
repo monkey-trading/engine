@@ -4,6 +4,7 @@
 mod alerts;
 mod copy;
 pub(crate) mod events;
+mod guaranteed;
 mod ports;
 mod readers;
 mod rewrite;

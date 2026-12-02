@@ -142,6 +142,7 @@ impl Engine {
                 }
                 self.check_restricted_levels(params)?;
                 self.check_grid_listings(&params.portfolio_grid)?;
+                self.check_guaranteed_caps_fit(params)?;
                 let before = self.baseline_params().filter(|_| bounded);
                 self.next_rollover = Some(self.rescheduled_rollover(&params.rollover));
                 self.params = Some(params.clone());

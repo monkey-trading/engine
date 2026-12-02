@@ -47,6 +47,7 @@ pub fn spread_notice(h: &Harness, market: MarketId, spread_tiers: Vec<SpreadTier
         effective_at,
         min_level_distance_bps: None,
         contracts: None,
+        guaranteed_stop: None,
     };
     (AdminCommand::AnnounceListing { market, notice }, effective_at)
 }

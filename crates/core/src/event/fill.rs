@@ -45,3 +45,17 @@ pub struct Fill {
     pub position: Fixed,
     pub liquidation: bool,
 }
+
+/// From `V97`, a guaranteed stop's fill: the position closed at `level` where its closing price, `closing_price`,
+/// had reached it, `shortfall` USD, at the market's FX mark, better than that price for the account and worse for the house, and the account
+/// paid `premium` USD.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuaranteedStopFill {
+    pub account: AccountId,
+    pub market: MarketId,
+    pub level: Fixed,
+    pub closing_price: Fixed,
+    pub shortfall: Fixed,
+    pub premium: Fixed,
+    pub order_id: OrderId,
+}

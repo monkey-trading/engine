@@ -19,6 +19,8 @@ use engine_core::sub_accounts::{
 };
 use engine_core::types::{AccountId, Side};
 
+use super::guaranteed;
+
 /// One event of each kind, and an order rejection for each reason. The matches stop compiling when
 /// a variant is added, until it has a sample here.
 pub fn every_event() -> Vec<Event> {
@@ -76,6 +78,7 @@ pub fn every_event() -> Vec<Event> {
         Reject::TrailOutOfRange { bps: 5_001, min_bps: 30, max_bps: 5_000 },
         Reject::TooManyTrails { max: 100_000 },
     ];
+    let reasons: Vec<Reject> = reasons.into_iter().chain(guaranteed::rejects(amount)).collect();
     for reason in &reasons {
         match reason {
             Reject::Access { .. }
@@ -126,7 +129,10 @@ pub fn every_event() -> Vec<Event> {
             | Reject::NotesRefused { .. }
             | Reject::TrailsUnsupported
             | Reject::TrailOutOfRange { .. }
-            | Reject::TooManyTrails { .. } => {}
+            | Reject::TooManyTrails { .. }
+            | Reject::GuaranteedStopUnavailable { .. }
+            | Reject::GuaranteedStopTooClose { .. }
+            | Reject::GuaranteedStopCap { .. } => {}
         }
     }
     let fill = Fill {
@@ -361,7 +367,14 @@ pub fn every_event() -> Vec<Event> {
         Event::SessionKeyRegistered { account, session_key: account, expires_at: 1_500 },
         Event::SessionKeyRevoked { account, session_key: account },
         Event::SessionKeyRejected { account, session_key: account, reason: Reject::SessionKeyScope },
-        Event::PositionLevelsSet { account, market, take_profit: Some(amount), stop_loss: None, trail_bps: Some(50) },
+        Event::PositionLevelsSet {
+            account,
+            market,
+            take_profit: Some(amount),
+            stop_loss: None,
+            trail_bps: Some(50),
+            guaranteed_stop: false,
+        },
         Event::PositionLevelTriggered { account, market, level: LevelKind::StopLoss, price: amount, order_id: 9 },
         Event::PositionLevelsRemoved {
             account,
@@ -369,8 +382,10 @@ pub fn every_event() -> Vec<Event> {
             take_profit: Some(amount),
             stop_loss: Some(amount),
             trail_bps: None,
+            guaranteed_stop: true,
             reason: LevelsRemoved::StopLoss,
         },
+        guaranteed::filled(account, market, amount),
         Event::WriteOffRepaid { account, amount },
         Event::SubAccountOpened(SubAccountOpened { account, sub_account: AccountId([2; 20]), index: 0 }),
         Event::SubAccountRejected(SubAccountRejected {
@@ -469,6 +484,7 @@ pub fn every_event() -> Vec<Event> {
             | Event::SessionKeyRejected { .. }
             | Event::PositionLevelsSet { .. }
             | Event::PositionLevelTriggered { .. }
+            | Event::GuaranteedStopFilled(_)
             | Event::PositionLevelsRemoved { .. }
             | Event::SubAccountOpened(_)
             | Event::SubAccountRejected(_)

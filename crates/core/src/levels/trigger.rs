@@ -21,6 +21,13 @@ impl Engine {
     /// the round again from the first account, as every closing price has moved. Nothing fires while the
     /// market cannot trade.
     pub(crate) fn trigger_levels(&mut self, market: MarketId, events: &mut Vec<Event>) {
+        self.trigger_levels_of(market, false, events);
+    }
+
+    /// `trigger_levels`, or from `V97` with `guaranteed_only` only the guaranteed stops: a price fires them
+    /// before its resting orders fill, so units such an order buys at a gap price never inherit a guarantee
+    /// the price had already reached.
+    pub(crate) fn trigger_levels_of(&mut self, market: MarketId, guaranteed_only: bool, events: &mut Vec<Event>) {
         if self.protocol_version < ProtocolVersion::V79 || self.trigger_mid(market).is_none() {
             return;
         }
@@ -39,6 +46,10 @@ impl Engine {
             let level = self.markets[&market].stress.level;
             for account in self.level_candidates(market, mid) {
                 let Some(kind) = self.reached_level(account, market) else { continue };
+                let guaranteed = self.accounts[&account].levels[&market].guaranteed;
+                if guaranteed_only && !(guaranteed && kind == LevelKind::StopLoss) {
+                    continue;
+                }
                 self.fire_level(account, market, kind, events);
                 let nav = self.house_nav();
                 self.refresh_stress(market, nav, events);
@@ -74,10 +85,21 @@ impl Engine {
         if kind == LevelKind::TakeProfit {
             exec.guard = PriceGuard::Limit(price);
         }
+        // From `V97` a guaranteed stop fills at its level, whatever the closing price, and its premium is
+        // taken once it has.
+        let guaranteed = kind == LevelKind::StopLoss && self.accounts[&account].levels[&market].guaranteed;
+        let close = guaranteed
+            .then(|| self.guaranteed_close(account, market, price).expect("a reached level has a closing price"));
+        if close.is_some() {
+            exec.guard = PriceGuard::Guaranteed(price);
+        }
         // The close prices as it reached the level: nothing has moved since, and a pure close within
         // its ceiling always prices; a refusal leaves the level for the next price.
         if let Ok(fill) = self.execute(exec, events) {
             events.push(Event::PositionLevelTriggered { account, market, level: kind, price, order_id });
+            if let Some(close) = close {
+                self.charge_guaranteed_stop(account, market, order_id, close, events);
+            }
             self.after_fill(fill, FillCause::Level(kind), events);
         }
     }

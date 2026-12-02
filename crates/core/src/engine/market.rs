@@ -62,6 +62,11 @@ pub struct MarketState {
     /// of the encoding while the market holds none.
     #[serde(default, skip_serializing_if = "TrailPeaks::is_empty")]
     pub trail_peaks: TrailPeaks,
+    /// From `V97`, the sum over the market's guaranteed stops of the position's units times the stop's level, in
+    /// the market's quote currency (`guaranteed_stop`): what the caps on their worst-case shortfall read. Left
+    /// out of the encoding while zero.
+    #[serde(default, skip_serializing_if = "Fixed::is_zero")]
+    pub guaranteed_notional: Fixed,
 }
 
 impl MarketState {
@@ -84,6 +89,7 @@ impl MarketState {
             last_split_at: None,
             weekend: None,
             trail_peaks: TrailPeaks::default(),
+            guaranteed_notional: Fixed::ZERO,
         }
     }
 

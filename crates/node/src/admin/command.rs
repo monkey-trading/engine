@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use engine_core::command::AdminCommand;
 use engine_core::corporate::CorporateAction;
 use engine_core::emissions::EmissionSchedule;
@@ -93,6 +93,7 @@ impl AdminAction {
                 price_rules_from,
                 min_level_distance_bps,
                 contracts_from,
+                guaranteed_stop_from,
                 effective_at,
             } => {
                 let notice = ListingNotice {
@@ -110,6 +111,13 @@ impl AdminAction {
                     min_level_distance_bps,
                     contracts: contracts_from.map(|file| read_spec(&file).map(|spec| spec.contracts)).transpose()?,
                     effective_at: effective_at.timestamp_millis(),
+                    guaranteed_stop: guaranteed_stop_from
+                        .map(|file| {
+                            read_spec(&file)?
+                                .guaranteed_stop
+                                .ok_or_else(|| anyhow!("{} names no guaranteed_stop", file.display()))
+                        })
+                        .transpose()?,
                 };
                 AdminCommand::AnnounceListing { market, notice }
             }

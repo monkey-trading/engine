@@ -44,6 +44,7 @@ fn resting(index: u32, client_id: u64, price: i64) -> Command {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }
 

@@ -473,6 +473,7 @@ fn signed_order_until(key: &SigningKey, nonce: u64, qty: &str, expires_at: Milli
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let signature = eip712::sign(key, &order_hash(&eip712::domain(CHAIN_ID, VAULT), &req, nonce, expires_at));
     serde_json::to_value(OrderRequest { auth: Some(RequestAuth { nonce, expires_at, signature }), ..req }).unwrap()

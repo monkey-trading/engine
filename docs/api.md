@@ -262,6 +262,8 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | `POST /v1/orders`, naming a trailing stop | `OrderWithTrail` | The fields of `OrderWithLevels`, then `int64 trailBps` |
 | `POST /v1/positions/levels`, naming no trailing stop | `SetPositionLevels` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint32 market`, `bool hasTakeProfit`, `int128 takeProfit`, `bool hasStopLoss`, `int128 stopLoss` |
 | `POST /v1/positions/levels`, naming a trailing stop | `SetPositionTrail` | The fields of `SetPositionLevels`, then `int64 trailBps` |
+| `POST /v1/orders`, marking a guaranteed stop | `OrderWithGuaranteedStop` | The fields of `OrderWithLevels`, then `bool guaranteedStop` |
+| `POST /v1/positions/levels`, marking a guaranteed stop | `SetPositionLevelsGuaranteed` | The fields of `SetPositionLevels`, then `bool guaranteedStop` |
 | `POST /v1/orders/cancel` | `CancelRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint64 orderId` |
 | `POST /v1/orders/cancel-all` | `CancelAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt` |
 | `POST /v1/positions/close-all` | `CloseAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `CloseEntry[] closes`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `CloseEntry` is `uint32 market`, `int128 quoted` |
@@ -595,6 +597,7 @@ specification and its state.
 | `markout_floor_bps` | The least value, in basis points as a decimal string, of the typical short-term price move in whose units the toxicity score measures trades. |
 | `weekend_margin_bps`, `weekend_margin` | The margin rate over the market's weekend gap, and when it next applies, as described below. Both are absent for a market without a weekend margin. The production trading settings give no market a weekend margin. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
+| `guaranteed_stop` | Present only for a market that offers guaranteed stops: `premium_tenth_bps`, the premium in tenths of a basis point of the position's value at the stop's level; `min_distance_bps`, how far beyond the closing price a guaranteed stop must lie at stress level 0; `gap_budget_bps`, the gap the house assumes when it sizes its worst-case loss; and `cap_bps`, the share of the market's house cap that loss may reach. The distance widens by the market's stress level. |
 | `open` | Whether the market's exchange is open now. |
 | `reduce_only` | Whether the market accepts only trades that reduce a position, by its own setting or because every market is reduce-only. |
 | `mark` | The market's last reference price, or `null` before its first. |
@@ -774,7 +777,8 @@ prices.
 | `close_fees` | By market, the position's opening time `opened_at`, the profit fee `fee_bps` that closing it now would pay on a gain, and `falls_at`, when that rate next falls, or `null` once it has reached the base rate. |
 | `volume` | The account's volume tier and its progress, as described below. |
 | `weekend_margins` | By market, for each position in a market with a weekend margin: the market's `weekend_margin` fields and `required`, the margin requirement the account must meet over the gap at the current prices. Absent when there is none. The production trading settings give no market a weekend margin, so the production trading server leaves the field out of every account. |
-| `levels` | By market, each position's `take_profit` and `stop_loss`, and for a trailing stop its `trail_bps` and the `trailing_stop` it stands at now. A level that is not set is left out, and the field is absent while no position has one. |
+| `levels` | By market, each position's `take_profit` and `stop_loss`, and for a trailing stop its `trail_bps` and the `trailing_stop` it stands at now. `guaranteed_stop: true` on a stop loss that is guaranteed. A level that is not set is left out, and the field is absent while no position has one. |
+| `guaranteed_stops` | By market, the premium that each guaranteed stop would charge now on its position, in US dollars. The total is held back from `withdrawable` and counts in `initial_margin`. Absent while no position has one. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
@@ -874,7 +878,7 @@ the retention holds no event before its first command, so its history begins the
 `kind` takes any of the following event types: `deposited`, `deposit_rejected`, `deposit_pending`,
 `deposit_held`, `custody_deposit_changed`, `custody_deposit_rejected`, `eligibility_attested`,
 `eligibility_rejected`, `order_accepted`, `order_rejected`, `order_cancelled`, `fill`,
-`position_levels_set`, `position_level_triggered`, `position_levels_removed`, `close_out`,
+`position_levels_set`, `position_level_triggered`, `guaranteed_stop_filled`, `position_levels_removed`, `close_out`,
 `bad_debt`, `write_off_repaid`, `financing`, `corporate_dividend`, `corporate_cash_in_lieu`, `withdrawal_queued`,
 `withdrawal_queue_updated`, `withdrawal_approved`, `withdrawal_rejected`, `session_key_registered`,
 `session_key_revoked`, `session_key_rejected`, `emission_allocated`, `staked`, `unstaked`,
@@ -968,6 +972,7 @@ about other accounts. A client finds its own outcome by `account` and `client_id
 | `reduce_only` | Boolean, optional | When true, the order may only reduce an existing position. The default is false. |
 | `take_profit`, `stop_loss` | Decimal, optional | Levels that the position the order leaves on its side takes, in place of any it has. |
 | `trail_bps` | Integer, optional | A trailing stop, in basis points, that the position takes in place of its stop loss, as described under trailing stops. An order cannot name both `stop_loss` and `trail_bps`. |
+| `guaranteed_stop` | Boolean, optional | When true, the stop loss named is guaranteed, as described under [Guaranteed stop](#guaranteed-stop). Only a market order, in a market that offers guaranteed stops, can carry one. The default is false. |
 | `auth` | Object | The signature, nonce and expiry. |
 
 `kind` is one of the following objects:
@@ -1061,16 +1066,38 @@ side takes each level the order names, and keeps any level the order leaves out.
 order holds its levels until it is executed. A reduce-only order cannot set levels.
 
 `POST /v1/positions/levels` sets the levels of an existing position directly. Its body holds
-`account`, `market`, `take_profit`, `stop_loss` and `auth`, and both levels are optional. The
+`account`, `market`, `take_profit`, `stop_loss`, an optional `guaranteed_stop` and `auth`, and both levels are optional. The
 position takes exactly the levels the request names, so a level that the request leaves out is
 removed. The request produces `position_levels_set`, or `order_rejected` with `client_id` 0 and one
 of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
-| `level_too_close` | A new or moved level lies within the market's minimum distance of the current closing price. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
+| `level_too_close` | A new or moved level, or a stop loss that becomes guaranteed, lies within the market's minimum distance of the current closing price. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
 | `tier_order_limit`, `too_many_orders` | The position's first level needs a working-order place, and the account has none free. A position's two levels together take one place. |
 | `invalid_order` | The account has no position in the market, a level is out of range, or the market has no price to measure from. |
+
+### Guaranteed stop
+
+`position_levels_set` and `position_levels_removed` carry `guaranteed_stop: true` when the stop loss they name is
+guaranteed, and leave it out otherwise. `guaranteed_stop: true` on an order, or on a `POST /v1/positions/levels` request, marks the stop loss
+it names as guaranteed. When the closing price reaches a guaranteed stop, the position closes at
+exactly the stop's level, with no spread, and the account pays the market's premium. The engine
+produces `position_level_triggered`, `guaranteed_stop_filled` and the `fill`.
+`guaranteed_stop_filled` names the `level`, the `closing_price` an ordinary stop would have paid, the
+`shortfall` in US dollars between the two that the house took, the `premium` and the `order_id`.
+
+A request or order marking a guaranteed stop can be refused with these reasons, besides those above:
+
+| Reason | Meaning |
+| --- | --- |
+| `guaranteed_stop_unavailable` | The market offers no guaranteed stops, the order is not a market order, no stop loss is named, or the market is shut or has no price and the stop would be set or moved nearer. The rejection gives a `reason` text. |
+| `guaranteed_stop_too_close` | The stop lies within the minimum distance, which widens with the market's stress level. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
+| `guaranteed_stop_cap` | The stop, or the fill that adds to a position that has one, would take the house's worst-case loss on guaranteed stops past the cap of the market or the total cap. The rejection gives the `scope`, `market` or `total`. |
+| `insufficient_margin` | The account's equity would be below its initial requirement with the stop's premium held back. |
+
+A request signs `SetPositionLevelsGuaranteed`, and an order `OrderWithGuaranteedStop`, when it marks
+a guaranteed stop, as the table of signed requests shows.
 
 ### Trailing stops
 
@@ -1591,15 +1618,16 @@ widths and ranges are in `closeout_bucket_bps`, `closeout_range_bps`, `profit_bu
 | `seq` | The last command the answer reflects, or `null` on an empty log. |
 | `params` | The trading settings in force, with `seq`, the command that set them, or `null` before the first. They include `portfolio_grid`, the offset groups that close-outs read, while they name any. |
 | `params_notice` | A pending change to the trading settings, with the time it takes effect, `effective_at`, or `null`. A change to the offset groups' shocks or floor shares appears as its `portfolio_grid`. |
-| `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps` or futures `contracts`, with `effective_at`. |
+| `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps`, `guaranteed_stop` or futures `contracts`, with `effective_at`. |
 | `score_rules` | The toxicity score's fixed constants. |
 | `house_loss` | The house's loss to its clients over the trailing day, `loss`, from the start of its window, `since`, and the stress `level` that the loss sets in every market. |
 | `governance` | Present while votes of the operator rotation govern the settings. It names the vote contract, each passed change waiting with its `applies_at`, and each restriction in force with its `expires_at`. |
 | `pending_ceiling` | A pending change to a market's closing spread cap, with its time. |
 | `operator_faults` | The fault proof contract, its penalty, and when each penalised member's penalty started. |
+| `guaranteed_stops` | The house's guaranteed stops together: `worst_case`, their notional at their levels times each market's gap budget, in US dollars, and `cap`, the total cap it is held to. |
 | `checkpoint` | The latest checkpoint, in the form the stream carries it, or `null`. |
 
-`score_rules`, `governance`, `pending_ceiling`, `house_loss` and `operator_faults` are left out when
+`score_rules`, `governance`, `pending_ceiling`, `house_loss`, `operator_faults` and `guaranteed_stops` are left out when
 they do not apply. The other fields are always present, and are `null` or empty when nothing
 applies. A noticed change appears in `params_notice` or `listing_notices` until it takes effect, at
 least seven days after the notice, or another notice replaces it. It can take effect only within

@@ -22,12 +22,22 @@ pub fn funded() -> (Harness, Client, Client) {
 
 /// A take profit and a stop loss, each optional, written as decimals.
 pub fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLevels {
-    PositionLevels { take_profit: take_profit.map(f), stop_loss: stop_loss.map(f), trail: None }
+    PositionLevels { take_profit: take_profit.map(f), stop_loss: stop_loss.map(f), trail: None, guaranteed: false }
 }
 
 /// A take profit and a trailing stop of `trail_bps`, each optional.
 pub fn trailing(take_profit: Option<&str>, trail_bps: Option<i64>) -> PositionLevels {
-    PositionLevels { take_profit: take_profit.map(f), stop_loss: None, trail: trail_bps.map(Trail::named) }
+    PositionLevels {
+        take_profit: take_profit.map(f),
+        stop_loss: None,
+        trail: trail_bps.map(Trail::named),
+        guaranteed: false,
+    }
+}
+
+/// A stop loss written as a decimal, flagged guaranteed.
+pub fn guaranteed(stop_loss: &str) -> PositionLevels {
+    PositionLevels { take_profit: None, stop_loss: Some(f(stop_loss)), trail: None, guaranteed: true }
 }
 
 /// The client's signed, screened order of `kind` naming `levels`.
@@ -53,6 +63,7 @@ pub fn order_with(
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
         trail_bps: levels.trail.map(|trail| trail.bps),
+        guaranteed_stop: levels.guaranteed,
         auth: None,
     };
     let nonce = h.engine.next_request_nonce(client.account);
@@ -91,6 +102,7 @@ pub fn set_cmd(h: &Harness, client: &Client, market: MarketId, levels: PositionL
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
         trail_bps: levels.trail.map(|trail| trail.bps),
+        guaranteed_stop: levels.guaranteed,
         auth: None,
     };
     let nonce = h.engine.next_request_nonce(client.account);
@@ -109,10 +121,11 @@ pub fn held(h: &Harness, client: &Client, market: MarketId) -> Option<PositionLe
 /// The levels `events` set, for the one `PositionLevelsSet` they hold.
 pub fn set_event(events: &[Event]) -> PositionLevels {
     let mut set = events.iter().filter_map(|event| match event {
-        Event::PositionLevelsSet { take_profit, stop_loss, trail_bps, .. } => Some(PositionLevels {
+        Event::PositionLevelsSet { take_profit, stop_loss, trail_bps, guaranteed_stop, .. } => Some(PositionLevels {
             take_profit: *take_profit,
             stop_loss: *stop_loss,
             trail: trail_bps.map(Trail::named),
+            guaranteed: *guaranteed_stop,
         }),
         _ => None,
     });

@@ -25,6 +25,7 @@
 //! 11. The history serves the levels' events by kind; the public log replays to the same state and
 //!     events, and a restarted node recovers it and reports the same levels.
 
+mod guaranteed_stops;
 mod trailing_scenario;
 
 use std::num::NonZeroU32;
@@ -421,15 +422,23 @@ pub(super) fn triggered(client: &SigningKey, market: MarketId, level: LevelKind,
 }
 
 pub(super) fn removed(client: &SigningKey, market: MarketId, levels: PositionLevels, reason: LevelsRemoved) -> Event {
-    let PositionLevels { take_profit, stop_loss, trail } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
-    Event::PositionLevelsRemoved { account: id(client), market, take_profit, stop_loss, trail_bps, reason }
+    Event::PositionLevelsRemoved {
+        account: id(client),
+        market,
+        take_profit,
+        stop_loss,
+        trail_bps,
+        guaranteed_stop,
+        reason,
+    }
 }
 
 pub(super) fn set_event(client: &SigningKey, market: MarketId, levels: PositionLevels) -> Event {
-    let PositionLevels { take_profit, stop_loss, trail } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
-    Event::PositionLevelsSet { account: id(client), market, take_profit, stop_loss, trail_bps }
+    Event::PositionLevelsSet { account: id(client), market, take_profit, stop_loss, trail_bps, guaranteed_stop }
 }
 
 pub(super) fn id(client: &SigningKey) -> AccountId {

@@ -11,6 +11,7 @@ use crate::event::Reject;
 use crate::execution::validation::profit_fee;
 use crate::execution::{Exec, Priced};
 use crate::fixed::Rounding;
+use crate::levels::PositionLevels;
 use crate::portfolio::{Basis, PortfolioGrid};
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -65,10 +66,15 @@ impl Engine {
 
         let sim = self.account_after(exec, priced);
         let price_of = fill_prices(exec.market, priced);
+        // From `V97` the guaranteed stops the fill leaves hold their premiums back, and keep within the caps.
+        let held = self.accounts[&exec.account].position(exec.market).qty;
+        let guaranteed = self.guaranteed_stop_after(exec, held + priced.delta);
+        self.check_guaranteed_growth(exec.account, exec.market, held + priced.delta, guaranteed)?;
         match self.initial_portfolio_rules() {
             Some(grid) => {
                 let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
                 let (equity, required) = self.equity_and_portfolio_requirement(&sim, grid, basis, &[], price_of);
+                let required = required + self.guaranteed_reserve(&sim);
                 self.check_portfolio_initial(&sim, grid, floor_bps, price_of, equity, required)?;
             }
             None => self.check_initial(&sim, floor_bps, price_of)?,
@@ -110,11 +116,14 @@ impl Engine {
         let (_, before) = self.equity_and_portfolio_requirement(acct, grid, kept, &[], price_of);
         let sim = self.account_after(exec, priced);
         let (_, raised) = self.equity_and_portfolio_requirement(&sim, grid, kept, &[], price_of);
-        if raised <= before {
+        // From `V97` the premiums its guaranteed stops hold back count in the requirement.
+        let reserve = self.guaranteed_reserve(&sim);
+        if raised + reserve <= before + self.guaranteed_reserve(acct) {
             return Ok(());
         }
         let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
         let (equity, required) = self.equity_and_portfolio_requirement(&sim, grid, basis, &[], price_of);
+        let required = required + reserve;
         self.check_portfolio_initial(&sim, grid, floor_bps, price_of, equity, required)
     }
 
@@ -146,6 +155,13 @@ impl Engine {
         let mut sim = Account { balance: acct.balance, positions: acct.positions.clone(), ..Account::default() };
         let version = self.protocol_version;
         let realised = sim.positions.entry(exec.market).or_default().apply(priced.delta, priced.price, version);
+        // From `V97` the account's guaranteed stops, as the fill leaves them, hold their premiums back.
+        sim.levels = acct.levels.iter().filter(|(_, levels)| levels.guaranteed).map(|(id, l)| (*id, *l)).collect();
+        sim.levels.remove(&exec.market);
+        if let Some(level) = self.guaranteed_stop_after(exec, sim.position(exec.market).qty) {
+            sim.levels
+                .insert(exec.market, PositionLevels { stop_loss: Some(level), guaranteed: true, ..Default::default() });
+        }
         let realised = market.spec.quote_currency.to_usd(realised, priced.fx, Rounding::Down);
         // From `V55` the fee is the closing slice's, at its hold.
         let (_, fee_bps) = self.close_fee_terms(exec.account, exec.market);
@@ -165,6 +181,7 @@ impl Engine {
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
     ) -> Result<(), Reject> {
         let (equity, required) = self.equity_and_requirement_at(sim, floor_bps, price_of);
+        let required = required + self.guaranteed_reserve(sim);
         if equity < required {
             return Err(Reject::InsufficientMargin { equity, required });
         }
@@ -199,6 +216,7 @@ impl Engine {
         }
         let plain = Basis::Initial { floor_bps, weekend: false, shut_credited: false };
         let (_, without_weekend) = self.equity_and_portfolio_requirement(sim, grid, plain, &[], price_of);
+        let without_weekend = without_weekend + self.guaranteed_reserve(sim);
         if equity < without_weekend {
             return Err(Reject::InsufficientMargin { equity, required: without_weekend });
         }

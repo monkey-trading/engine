@@ -50,7 +50,12 @@ pub(crate) fn session(h: &mut Harness) {
     fund(h, &client, "1000000");
 
     // A buy naming both levels, 2% either side, and a stop loss moved inside the distance and then out.
-    let named = PositionLevels { take_profit: Some(away(start, 200)), stop_loss: Some(away(start, -200)), trail: None };
+    let named = PositionLevels {
+        take_profit: Some(away(start, 200)),
+        stop_loss: Some(away(start, -200)),
+        trail: None,
+        guaranteed: false,
+    };
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", market(start), false, named);
     assert_eq!(set_event(&events), named);
     let near = closing_price(h, &client, BTC) - Fixed::ONE;
@@ -64,7 +69,12 @@ pub(crate) fn session(h: &mut Harness) {
 
     // A resting limit naming its own levels; a cancel-all takes it and leaves the long's.
     let limit = OrderKind::Limit { price: away(start, -500) };
-    let below = PositionLevels { take_profit: Some(start), stop_loss: Some(away(start, -1_000)), trail: None };
+    let below = PositionLevels {
+        take_profit: Some(start),
+        stop_loss: Some(away(start, -1_000)),
+        trail: None,
+        guaranteed: false,
+    };
     order_with(h, &client, BTC, Side::Buy, "0.1", limit, false, below);
     let nonce = h.engine.next_request_nonce(client.account);
     let events = h.cmd(cancel_all(&client, client.account, nonce));
@@ -80,7 +90,12 @@ pub(crate) fn session(h: &mut Harness) {
     // A resting limit's fill gives the long it opens the limit's levels; an add keeps them, and a price
     // lifting the closing price past the take profit fills it at its level or better.
     let low = away(start, -400);
-    let entry = PositionLevels { take_profit: Some(away(low, 100)), stop_loss: Some(away(low, -300)), trail: None };
+    let entry = PositionLevels {
+        take_profit: Some(away(low, 100)),
+        stop_loss: Some(away(low, -300)),
+        trail: None,
+        guaranteed: false,
+    };
     order_with(h, &client, BTC, Side::Buy, "0.1", OrderKind::Limit { price: away(low, 10) }, false, entry);
     assert_eq!(h.engine.accounts()[&client.account].levels.get(&BTC), Some(&entry));
     only_fill(&trade(h, &client, BTC, Side::Buy, "0.1", &low.to_string()));

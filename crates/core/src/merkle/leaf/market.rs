@@ -60,6 +60,9 @@ struct MarketRest<'a> {
     /// Left out while the market holds no trailing stop, as it does before `V96`, so earlier roots stand.
     #[serde(skip_serializing_if = "TrailPeaks::is_empty")]
     trail_peaks: &'a TrailPeaks,
+    /// Left out while zero, as it is before `V97`, so earlier roots stand.
+    #[serde(skip_serializing_if = "Fixed::is_zero")]
+    guaranteed_notional: Fixed,
 }
 
 impl MarketLeaf {
@@ -83,6 +86,7 @@ impl MarketLeaf {
             last_split_at,
             weekend,
             trail_peaks,
+            guaranteed_notional,
         } = market;
         let rest = MarketRest {
             spec,
@@ -96,6 +100,7 @@ impl MarketLeaf {
             last_split_at,
             weekend,
             trail_peaks,
+            guaranteed_notional: *guaranteed_notional,
         };
         MarketLeaf {
             mark: *mark,

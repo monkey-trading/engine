@@ -83,6 +83,7 @@ fn lose(h: &mut Harness, source: &SigningKey, trader: AccountId, from: &str, to:
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         };
         let Command::PlaceOrder(request) = client.order(nonce, request) else { unreachable!("a signed order") };
         let hash = eip712::order_hash(&client.domain, &request, nonce, client.expires_at);

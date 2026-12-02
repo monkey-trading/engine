@@ -9,7 +9,7 @@
 //!   reference price, on its own side, or is refused as `level_too_close`: the closing price of the
 //!   whole position now (at the live index, or at the last mark while the market is shut), the
 //!   closing price of the position a market order leaves at its fill's index, or a resting entry
-//!   order's own price. Only a new or moved level is checked, and only when it is set.
+//!   order's own price. Only a new or moved level, or a stop loss that becomes guaranteed, is checked, and only when it is set.
 //! - **Trigger.** A level fires when the closing price of the whole position, as a reduce-only close
 //!   of it would fill now, reaches it: a long's stop loss at or below it and take profit at or above
 //!   it, mirrored for a short. Levels are checked on each price in their market, after its resting
@@ -56,6 +56,9 @@ pub struct PositionLevels {
     /// From `V96`, the stop loss held as a trail, in place of a fixed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail: Option<Trail>,
+    /// From `V97`, whether the stop loss is guaranteed (`guaranteed_stop`): set only with a stop loss.
+    #[serde(default, rename = "guaranteed_stop", skip_serializing_if = "std::ops::Not::not")]
+    pub guaranteed: bool,
 }
 
 /// Which of a position's levels.
@@ -113,7 +116,19 @@ impl PositionLevels {
             take_profit,
             stop_loss,
             trail,
+            guaranteed: false,
         })
+    }
+
+    /// `named`, with the stop loss guaranteed when `guaranteed` is set and a stop loss is named.
+    pub fn named_guaranteed(
+        take_profit: Option<Fixed>,
+        stop_loss: Option<Fixed>,
+        trail_bps: Option<i64>,
+        guaranteed: bool,
+    ) -> Option<Self> {
+        Self::named(take_profit, stop_loss, trail_bps)
+            .map(|levels| PositionLevels { guaranteed: guaranteed && stop_loss.is_some(), ..levels })
     }
 
     /// Whether no level is set.
@@ -122,13 +137,15 @@ impl PositionLevels {
     }
 
     /// These levels set over `held`: each level set here in place of `held`'s, and `held`'s other. A
-    /// stop loss and a trail replace each other, so one named here removes `held`'s of either kind.
+    /// stop loss and a trail replace each other, so one named here removes `held`'s of either kind, and a stop
+    /// loss keeps its guarantee with it.
     pub fn over(self, held: PositionLevels) -> PositionLevels {
         let names_stop = self.stop_loss.is_some() || self.trail.is_some();
         PositionLevels {
             take_profit: self.take_profit.or(held.take_profit),
             stop_loss: if names_stop { self.stop_loss } else { held.stop_loss },
             trail: if names_stop { self.trail } else { held.trail },
+            guaranteed: if names_stop { self.guaranteed } else { held.guaranteed },
         }
     }
 
@@ -139,6 +156,7 @@ impl PositionLevels {
             take_profit: self.take_profit.filter(|level| held.take_profit != Some(*level)),
             stop_loss: self.stop_loss.filter(|level| held.stop_loss != Some(*level)),
             trail: self.trail.filter(|trail| held.trail.map(|held| held.bps) != Some(trail.bps)),
+            guaranteed: self.guaranteed,
         }
     }
 

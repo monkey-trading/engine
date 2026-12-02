@@ -65,6 +65,7 @@ pub(super) fn order(account: AccountId, market: MarketId, side: Side, qty: Fixed
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }
 

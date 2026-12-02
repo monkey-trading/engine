@@ -110,6 +110,7 @@ fn check(version: &str, mut h: Harness, vector: Vector) {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }))
     };
     let fill = only_fill(&events);

@@ -109,6 +109,7 @@ fn a_noticed_weekend_margin_that_applies_inside_the_gap_closes_out_then_and_only
         effective_at: h.ts + NOTICE_MS,
         min_level_distance_bps: None,
         contracts: None,
+        guaranteed_stop: None,
     };
     let events = h.operate(AdminCommand::AnnounceListing { market: OIL, notice });
     assert_eq!(events.last(), Some(&Event::AdminApplied), "{events:?}");

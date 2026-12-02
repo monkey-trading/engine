@@ -273,6 +273,7 @@ benchmarks = [
 profit_fee_bps = 1000
 closeout_level_bps = 5000
 house_total_cap_bps = 20000
+guaranteed_stop_total_cap_bps = 1000 # labelled dev fixture, not a launch value
 house_total_cap_floor = "2000000"
 # A fast move counts within this trailing window, and up to a tenth of it further back.
 stress_move_window_ms = 60000
@@ -405,6 +406,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 [[genesis.markets]]
@@ -420,6 +422,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 # --- FX: Sun 17:00 to Fri 17:00 New York ------------------------------------
@@ -436,6 +439,7 @@ spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
 markout_floor_bps = "0.1"
 min_level_distance_bps = 17 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "ESTR", markup_bps = 80, day_basis = 360 }
 
 [genesis.markets.schedule]
@@ -458,6 +462,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 7 }, { up_to = "25000000", tent
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "0.5"
 min_level_distance_bps = 18 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 [genesis.markets.schedule]
@@ -486,6 +491,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 9 }, { up_to = "25000000", tent
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "0.5"
 min_level_distance_bps = 19 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "ESTR", markup_bps = 250, day_basis = 360 }
 
 [genesis.markets.schedule]
@@ -514,6 +520,7 @@ spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 [genesis.markets.schedule]
@@ -548,6 +555,7 @@ price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
 weekend_margin_bps = 750
+guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 [genesis.markets.schedule]
@@ -576,6 +584,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
+guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 2000 } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 [genesis.markets.schedule]

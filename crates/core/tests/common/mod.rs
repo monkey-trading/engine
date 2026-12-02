@@ -10,6 +10,7 @@ pub use client::*;
 pub mod close_spread;
 pub mod emissions;
 pub mod genesis;
+pub mod guaranteed;
 pub mod house_loss;
 pub mod launch_book;
 pub mod levels;
@@ -282,6 +283,7 @@ impl Harness {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }))
     }
 
@@ -374,6 +376,7 @@ pub fn params() -> ProtocolParams {
         volume_tiers: vec![],
         corporate_bounds: Default::default(),
         portfolio_grid: Default::default(),
+        guaranteed_stop_total_cap_bps: 0,
     }
 }
 
@@ -402,6 +405,7 @@ pub fn market(id: MarketId, symbol: &str, class: AssetClass, schedule: Schedule,
         markout_floor_bps: None,
         weekend_margin_bps: 0,
         min_level_distance_bps: None,
+        guaranteed_stop: None,
     }
 }
 

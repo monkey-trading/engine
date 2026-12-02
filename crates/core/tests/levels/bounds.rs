@@ -78,6 +78,7 @@ fn a_distance_moves_only_by_a_notice_from_its_launch_value_to_twice_it_and_level
         min_level_distance_bps: Some(bps),
         contracts: None,
         effective_at,
+        guaranteed_stop: None,
     };
     let at = h.ts + NOTICE_MS;
     for outside in [19, 41] {

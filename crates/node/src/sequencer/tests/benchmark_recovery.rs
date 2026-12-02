@@ -376,6 +376,7 @@ impl Fixture {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }));
         assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");
         f

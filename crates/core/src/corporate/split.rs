@@ -215,6 +215,7 @@ impl Engine {
             old_units: old,
         });
         for ScaledAccount { account, position, balance, in_lieu, orders, levels, dropped, trail_lost } in scaled {
+            let guaranteed_before = self.guaranteed_contribution(account, action.market);
             let state = self.accounts.get_mut(&account).expect("a scaled account exists");
             let held = state.positions.contains_key(&action.market);
             match position {
@@ -257,6 +258,8 @@ impl Engine {
             }
             let resting: Vec<_> =
                 state.orders.values().filter(|o| o.market == action.market).map(|o| o.order_id).collect();
+            let guaranteed_after = self.guaranteed_contribution(account, action.market);
+            self.move_guaranteed(action.market, guaranteed_before, guaranteed_after);
             self.scale_volume_lots(account, action.market, new, old);
             if held {
                 self.record_position(account, action.market);
@@ -283,7 +286,7 @@ impl Engine {
                 order_id,
                 reason: CancelReason::Split,
             }));
-            if let Some(PositionLevels { take_profit, stop_loss, trail }) = dropped {
+            if let Some(PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop }) = dropped {
                 let (market, reason) = (action.market, LevelsRemoved::Split);
                 if let Some(trail) = trail.filter(|_| !trail_lost) {
                     self.release_trail(account, market, trail);
@@ -295,6 +298,7 @@ impl Engine {
                     take_profit,
                     stop_loss,
                     trail_bps,
+                    guaranteed_stop,
                     reason,
                 });
             }
@@ -336,6 +340,7 @@ fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32) -> Optio
         take_profit: scaled(levels.take_profit, take)?,
         stop_loss: scaled(levels.stop_loss, stop)?,
         trail: levels.trail,
+        guaranteed: levels.guaranteed,
     })
 }
 

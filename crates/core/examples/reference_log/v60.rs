@@ -64,6 +64,7 @@ pub(crate) fn session(h: &mut Harness) {
         effective_at: h.ts + NOTICE_MS,
         min_level_distance_bps: None,
         contracts: None,
+        guaranteed_stop: None,
     };
     refused(&h.operate_as(TURN_SEED, AdminCommand::AnnounceListing { market: AAPL, notice }));
     h.advance(NOTICE_MS);

@@ -309,5 +309,6 @@ fn reduce_only(account: AccountId, market: MarketId, side: Side, qty: &str, quot
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }

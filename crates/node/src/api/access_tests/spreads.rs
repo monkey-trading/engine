@@ -115,6 +115,7 @@ pub(super) async fn order_events(
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
@@ -324,6 +325,7 @@ async fn dev_scenario_every_fill_pays_its_spread_and_curves_move_only_after_noti
         effective_at: due,
         min_level_distance_bps: None,
         contracts: None,
+        guaranteed_stop: None,
     };
     operator.applies(&node, AdminCommand::AnnounceListing { market: BTC, notice }).await;
     node.move_time((NOTICE_MS - 1) as u64).await;

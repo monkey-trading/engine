@@ -214,6 +214,9 @@ impl Engine {
             }
         }
         for (id, _) in &marked {
+            if self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero() {
+                self.trigger_levels_of(*id, true, events);
+            }
             self.trigger_resting(*id, events);
             self.trigger_levels(*id, events);
         }

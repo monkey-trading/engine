@@ -15,7 +15,12 @@ const BTC: MarketId = 1;
 /// A take profit and a stop loss, each optional, written as decimals.
 pub(super) fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLevels {
     let parse = |level: Option<&str>| level.map(|level| level.parse().unwrap());
-    PositionLevels { take_profit: parse(take_profit), stop_loss: parse(stop_loss), trail: None }
+    PositionLevels { take_profit: parse(take_profit), stop_loss: parse(stop_loss), trail: None, guaranteed: false }
+}
+
+/// A stop loss, written as a decimal, flagged guaranteed.
+pub(super) fn guaranteed(stop_loss: &str) -> PositionLevels {
+    PositionLevels { guaranteed: true, ..levels(None, Some(stop_loss)) }
 }
 
 /// A market order quoted at `quoted`.
@@ -48,6 +53,7 @@ async fn signed_order(
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
         trail_bps: levels.trail.map(|trail| trail.bps),
+        guaranteed_stop: levels.guaranteed,
         auth: None,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
@@ -80,9 +86,10 @@ pub(super) fn levels_body(
     levels: PositionLevels,
 ) -> Value {
     let account = eip712::address(client.verifying_key());
-    let PositionLevels { take_profit, stop_loss, trail } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
-    let mut request = PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, auth: None };
+    let mut request =
+        PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop, auth: None };
     let hash = eip712::position_levels_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) });
     json!(request)

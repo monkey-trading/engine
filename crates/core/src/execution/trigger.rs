@@ -7,6 +7,7 @@ use crate::command::OrderKind;
 use crate::engine::Engine;
 use crate::event::{CancelReason, Event, Reject};
 use crate::execution::{Exec, PriceGuard};
+use crate::guaranteed_stop::NamedStop;
 use crate::levels::{FillCause, PositionLevels};
 use crate::types::{AccountId, MarketId, OrderId, Side};
 
@@ -63,6 +64,8 @@ impl Engine {
             guard,
             liquidation: false,
             close_checked: false,
+            // An ordinary stop loss the order names replaces a guarantee the position holds.
+            named_stop: order.stop_loss.map(|level| NamedStop { level, guaranteed: false }),
         };
         match self.execute(exec, events) {
             Ok(fill) => {
@@ -111,6 +114,7 @@ impl Engine {
                 guard,
                 liquidation: false,
                 close_checked: false,
+                named_stop: None,
             };
             self.execute(exec, events).ok()
         };

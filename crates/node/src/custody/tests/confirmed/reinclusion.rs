@@ -182,5 +182,6 @@ fn buy(qty: &str) -> Command {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }
