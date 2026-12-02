@@ -405,7 +405,8 @@ fn take_slot(client: &AccessClient, claim: Claim) -> Result<ScreeningSlot<'_>, A
     })
 }
 
-/// Mock custody only: credits an account without a chain deposit, under a fresh reference.
+/// Mock custody only: credits an account without a chain deposit, under a fresh reference. A sub-account's
+/// deposit is screened as its owner, whose screening stands for it (`Engine::standing_account`).
 /// Error cases:
 /// - custody is not the mock provider
 /// - the sequencer has stopped, or sequencing is halted
@@ -418,13 +419,14 @@ pub(super) async fn dev_deposit(State(s): State<ApiState>, Json(b): Json<AmountB
     let cmd = if s.access_enforced() {
         let deposit = AccessDeposit { account: Some(b.account), payer: Some(b.account), amount: b.amount, chain_ref };
         let request_hash = deposit_screening_hash(&deposit);
-        let claim = Claim { account: b.account, client: None, request: request_hash, kind: SlotKind::Opening };
+        let standing = s.query(move |engine| engine.standing_account(b.account)).await?;
+        let claim = Claim { account: standing, client: None, request: request_hash, kind: SlotKind::Opening };
         let _slot = s.access.as_deref().map(|client| take_slot(client, claim)).transpose()?;
         let evidence = screen(
             s.access.as_deref(),
             &ScreeningRequest {
                 request_hash: Some(request_hash),
-                account: deposit.account,
+                account: Some(standing),
                 payer: deposit.payer,
                 peer: None,
             },

@@ -175,3 +175,25 @@ async fn a_sub_accounts_request_runs_on_its_owners_signature_and_screening_and_i
     let (status, events) = order(&node, &owner, 1, Side::Buy, "0.01", market("100000"), levels(None, None)).await;
     assert_eq!((status, of_type(&events, "fill").len()), (StatusCode::OK, 1), "the owner's own account: {events}");
 }
+
+#[tokio::test]
+async fn a_mock_deposit_to_a_sub_account_is_screened_as_its_owner_and_credits_on_the_first_request() {
+    let node = Node::start("sub-accounts-dev-deposit", true).await;
+    let owner = key(0x86);
+    let id = eip712::address(owner.verifying_key());
+    node.onboard(&owner).await;
+    node.state.submit(Command::Admin(AdminCommand::SetSubAccountFactory(factory()))).await.unwrap();
+    assert_eq!(open(&node, &owner, 0).await.0, StatusCode::OK);
+    let sub = factory().address(id, 0);
+
+    let screened = node.source.lock().unwrap().requests.len();
+    let (status, events) = node.post("/v1/dev/deposit", json!({ "account": sub, "amount": "700" })).await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    assert_eq!(events[0]["type"], "deposited", "{events}");
+    let requests = node.source.lock().unwrap().requests.clone();
+    assert_eq!(requests.len(), screened + 1, "{requests:?}");
+    let asked = &requests[screened];
+    assert_eq!((&asked["account"], &asked["payer"], &asked["peer"]), (&json!(id), &json!(sub), &Value::Null));
+    let read = node.get(&format!("/v1/accounts/{sub}")).await;
+    assert_eq!(read["balance"], "700", "{read}");
+}
