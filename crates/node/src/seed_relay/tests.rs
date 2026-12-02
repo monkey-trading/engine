@@ -277,6 +277,8 @@ struct Fake {
     view: Mutex<ReceiverView>,
     identity: RelayIdentity,
     header: BeaconBlockHeader,
+    /// The finalized header, when it is not `header`.
+    finalized: Option<BeaconBlockHeader>,
     state: Vec<u8>,
     roots: BTreeMap<u64, B256>,
     /// The forks the relay reads, with their layouts.
@@ -333,6 +335,7 @@ impl Fake {
             identity: RelayIdentity { receiver: cfg.receiver, inbox: Address::repeat_byte(0x77), genesis: GENESIS },
             roots: BTreeMap::from([(GENESIS + 12 * (slot + 1), header.root())]),
             header,
+            finalized: None,
             state,
             forks: vec![(FULU, Layout::Electra), (GLOAS, Layout::Gloas)],
             balance: Mutex::new(parse_ether("1").unwrap()),
@@ -371,7 +374,12 @@ impl SeedChains for Arc<Fake> {
     }
 
     async fn finalized_header(&self) -> anyhow::Result<BeaconBlockHeader> {
-        Ok(self.later.lock().unwrap().as_ref().map_or(self.header, |later| later.0))
+        Ok(self.later.lock().unwrap().as_ref().map_or(self.finalized.unwrap_or(self.header), |later| later.0))
+    }
+
+    async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
+        ensure!(root == self.header.root(), "the beacon API answered 404 Not Found");
+        Ok(self.header)
     }
 
     async fn beacon_root(&self, timestamp: u64) -> anyhow::Result<Option<B256>> {

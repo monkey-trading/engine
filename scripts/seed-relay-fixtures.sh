@@ -38,16 +38,20 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 get() { curl -sSf --max-time 60 --retry 3 "$@"; }
-# The execution block of the beacon block at `slot`, which must exist: the payload in a Fulu block, or
-# the one a Gloas block's bid commits to, which its builder must have revealed.
+rpc_block() {
+  get -X POST -H 'content-type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[\"$2\",false]}" "$rpc" | jq -c '.result'
+}
+# The execution block of the beacon block at `slot`, which must be canonical: the payload in a Fulu
+# block, or the one a Gloas block's bid commits to, which its builder must have revealed and the next
+# block must have kept.
 execution_at_slot() {
   local hash block
   hash="$(get "$beacon/eth/v2/beacon/blocks/$1" |
     jq -er '.data.message.body | .execution_payload.block_hash // .signed_execution_payload_bid.message.block_hash')"
-  block="$(get -X POST -H 'content-type: application/json' \
-    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByHash\",\"params\":[\"$hash\",false]}" "$rpc" |
-    jq -c '.result')"
-  [ "$block" != null ] || { echo "slot $1's execution block $hash is not on the execution chain" >&2; exit 1; }
+  block="$(rpc_block eth_getBlockByHash "$hash")"
+  [ "$block" != null ] && [ "$(rpc_block eth_getBlockByNumber "$(jq -er '.number' <<< "$block")" | jq -r '.hash')" = "$hash" ] ||
+    { echo "slot $1's execution block $hash is not on the canonical execution chain" >&2; exit 1; }
   echo "$block"
 }
 # The first existing slot at or after `$1`, within an epoch of it.

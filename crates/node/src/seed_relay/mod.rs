@@ -11,8 +11,8 @@
 //! - reads the relayer's balance and raises `seed_relayer_unfunded` (Warning) below `min_balance`, and
 //!   `seed_relayer_balance_unreadable` (Warning) once it has stayed unreadable for ten minutes;
 //! - relays the earlier of the two later turns that has no seed: from the beacon node's finalized
-//!   header, the EIP-4788 entry that holds its root, found through the Ethereum quorum, and its state's
-//!   proof, in the layout the relay reads the state's fork version in. A failure raises
+//!   header, or its child when the child carries no execution payload, the EIP-4788 entry that holds its
+//!   root, found through the Ethereum quorum, and its state's proof, in the layout the relay reads the state's fork version in. A failure raises
 //!   `seed_relay_failed` (Warning), which ends once both turns have seeds.
 //!
 //! One relay transaction is in flight at a time, so none queues behind another, and every send names
@@ -80,6 +80,8 @@ pub(crate) trait SeedChains {
     fn identity(&self) -> impl Future<Output = anyhow::Result<RelayIdentity>> + Send;
     /// The beacon node's finalized header.
     fn finalized_header(&self) -> impl Future<Output = anyhow::Result<BeaconBlockHeader>> + Send;
+    /// The beacon node's header of the block whose root is `root`.
+    fn block_header(&self, root: B256) -> impl Future<Output = anyhow::Result<BeaconBlockHeader>> + Send;
     /// The EIP-4788 entry for the block at `timestamp`.
     fn beacon_root(&self, timestamp: u64) -> impl Future<Output = anyhow::Result<Option<B256>>> + Send;
     /// The serialized state after the block at `slot`.
@@ -335,7 +337,7 @@ impl<C: SeedChains> SeedRelayer<C> {
         if serves {
             return Ok(());
         }
-        let timestamp = self.anchor(&header, header.root(), genesis).await?;
+        let (header, timestamp) = self.anchor(header, genesis).await?;
         let state = self.chains.state(header.slot).await?;
         // The state's fork version picks its layout as the relay picks it; the state root then holds the
         // state, version included, to the header.
@@ -361,11 +363,15 @@ impl<C: SeedChains> SeedRelayer<C> {
         Ok(())
     }
 
-    /// The time of the execution block whose EIP-4788 entry is `root`: the first block after
-    /// `header`, which may follow missed slots.
+    /// The block a relay anchors on, and the time of the execution block whose EIP-4788 entry is its
+    /// root: `header` and the first execution block after it, which may follow missed slots; or, when
+    /// that execution block names `header`'s child, the child, as under Gloas when the child's builder
+    /// withheld its payload. The child's state holds the same mixes.
     /// Error cases:
-    /// - the first block after it names another parent, or none does within an epoch
-    async fn anchor(&self, header: &BeaconBlockHeader, root: B256, genesis: u64) -> anyhow::Result<u64> {
+    /// - the first execution block after `header` names a block other than it or its child, or none does
+    ///   within an epoch
+    async fn anchor(&self, header: BeaconBlockHeader, genesis: u64) -> anyhow::Result<(BeaconBlockHeader, u64)> {
+        let root = header.root();
         for next in 1..=SLOTS_PER_EPOCH {
             // The slot is the beacon node's word until the EIP-4788 entry confirms its block.
             let timestamp = header
@@ -375,8 +381,16 @@ impl<C: SeedChains> SeedRelayer<C> {
                 .and_then(|elapsed| elapsed.checked_add(genesis))
                 .with_context(|| format!("slot {} is past the clock", header.slot))?;
             match self.chains.beacon_root(timestamp).await? {
-                Some(found) if found == root => return Ok(timestamp),
-                Some(found) => bail!("the block after slot {} names {found} as its parent, not {root}", header.slot),
+                Some(found) if found == root => return Ok((header, timestamp)),
+                Some(found) => {
+                    let foreign =
+                        || format!("the block after slot {} names {found} as its parent, not {root}", header.slot);
+                    let child = self.chains.block_header(found).await.with_context(foreign)?;
+                    // A child of `header`, after it and before the execution block that names the child.
+                    let between = child.slot > header.slot && child.slot < header.slot + next;
+                    ensure!(child.root() == found && child.parent_root == root && between, foreign());
+                    return Ok((child, timestamp));
+                }
                 None => continue,
             }
         }

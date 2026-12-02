@@ -150,6 +150,9 @@ A later Ethereum fork needs a release of the trading server whose relayer reads 
 state. It also needs a new relay and receiver, unless the new fork's version was listed at
 deployment with the layout its specification gives it.
 
+A turn length shorter than a day is for development stacks only, and a production build of the
+trading server refuses one.
+
 ## Replace the relay and receiver after a fork
 
 Use this procedure when Ethereum has forked to a version the relay does not list, once a release of
@@ -177,9 +180,6 @@ pair replaces them, and the timelock points the operator schedule at the new rec
 the new receiver, every check in [Variables and checks](#variables-and-checks) passes for the new
 pair, and the next turns' seeds arrive in the new receiver. Until the first one does, turns draw from
 the schedule's fallback.
-
-A turn length shorter than a day is for development stacks only, and a production build of the
-trading server refuses one.
 
 ## When `seed_relay_failed` fires
 

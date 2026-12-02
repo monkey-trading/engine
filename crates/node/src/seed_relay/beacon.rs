@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use alloy::primitives::B256;
 use anyhow::{Context, anyhow, ensure};
 use reqwest::Url;
 use reqwest::header::ACCEPT;
@@ -78,10 +79,24 @@ impl BeaconApi {
     /// - the request fails, times out, answers other than 200, or answers more than 64 KiB or not a
     ///   header
     pub(crate) async fn finalized_header(&self) -> anyhow::Result<BeaconBlockHeader> {
-        let url = self.url("eth/v1/beacon/headers/finalized");
-        let body =
-            self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await.context("the finalized header")?;
-        let answer: HeaderAnswer = serde_json::from_slice(&body).context("decoding the finalized header")?;
+        self.header("finalized").await.context("the finalized header")
+    }
+
+    /// The header of the block whose root is `root`, as the beacon node gives it: its caller checks that
+    /// it hashes to `root`.
+    /// Error cases:
+    /// - as `finalized_header`
+    pub(crate) async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
+        self.header(&root.to_string()).await.with_context(|| format!("the header of block {root}"))
+    }
+
+    /// The header the beacon API names by `id`, a root or `finalized`.
+    /// Error cases:
+    /// - as `finalized_header`
+    async fn header(&self, id: &str) -> anyhow::Result<BeaconBlockHeader> {
+        let url = self.url(&format!("eth/v1/beacon/headers/{id}"));
+        let body = self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await?;
+        let answer: HeaderAnswer = serde_json::from_slice(&body).context("decoding a header")?;
         Ok(answer.data.header.message)
     }
 

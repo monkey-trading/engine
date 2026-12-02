@@ -8,10 +8,15 @@ use crate::seed_relay::state::fields::{PENDING_DEPOSIT, VALIDATOR};
 
 const FULU_VERSION: [u8; 4] = [6, 0, 0, 0];
 const GLOAS_VERSION: [u8; 4] = [0x90, 0, 0, 0x76];
+const PTC_WINDOW_FIELD: usize = 45;
+const PTC_WINDOW_BYTES: usize = 96 * 512 * 8;
 /// Each layout with the generalized indices `SeedRelay` checks: `fork.current_version`'s and
 /// `randao_mixes`', and the lengths of the branches to them and to a mix.
-const LAYOUTS: [(Layout, [u8; 4], usize, usize, (usize, usize)); 2] =
+const LAYOUTS: [Indices; 2] =
     [(Layout::Electra, FULU_VERSION, 269, 77, (8, 22)), (Layout::Gloas, GLOAS_VERSION, 169, 360, (7, 24))];
+
+/// A layout, a fork version in it, its two generalized indices, and its two branches' lengths.
+type Indices = (Layout, [u8; 4], usize, usize, (usize, usize));
 
 #[test]
 fn a_proof_from_a_state_verifies_at_the_indices_the_relay_checks() {
@@ -131,7 +136,7 @@ fn mainnet_fields_hash_to_the_roots_their_state_gave_them() {
 
 /// Sepolia's Gloas state at slot 11706912, whose root matched its block's state root: every field's
 /// root, which together give the state root, and the bytes of each field whose type Gloas brought,
-/// non-empty where that state holds it so.
+/// non-empty where that state holds it so, `ptc_window`'s compressed apart.
 #[test]
 fn sepolia_gloas_fields_hash_to_the_roots_their_state_gave_them() {
     let fixture: serde_json::Value =
@@ -145,6 +150,9 @@ fn sepolia_gloas_fields_hash_to_the_roots_their_state_gave_them() {
         let index = field["index"].as_u64().unwrap() as usize;
         assert_eq!(GLOAS[index].root(&decode(&field["bytes"])).unwrap(), roots[index], "field {index}");
     }
+    let window = include_bytes!("../../../tests/fixtures/seed-relay-gloas-ptc-window.ssz.zst");
+    let window = zstd::bulk::decompress(window, PTC_WINDOW_BYTES).unwrap();
+    assert_eq!(GLOAS[PTC_WINDOW_FIELD].root(&window).unwrap(), roots[PTC_WINDOW_FIELD]);
     let state_root: [u8; 32] = decode(&fixture["stateRoot"]).try_into().unwrap();
     let (root, to_fork) = Layout::Gloas.branch(&roots, FORK_FIELD).unwrap();
     assert_eq!(root, state_root);
@@ -196,9 +204,10 @@ fn record_mainnet_fields() {
     println!("{}", serde_json::to_string_pretty(&fixture).unwrap());
 }
 
-/// Records the Gloas fixture from a downloaded Sepolia state, refusing one whose root is not the
-/// expected one: `SEED_RELAY_STATE=<state.ssz> SEED_RELAY_STATE_ROOT=<0x…> cargo test -p engine-node
-/// --lib seed_relay::state::tests::record_gloas_fields -- --ignored --nocapture > fields.json`.
+/// Records the Gloas fixtures from a downloaded Sepolia state, refusing one whose root is not the
+/// expected one: `SEED_RELAY_STATE=<state.ssz> SEED_RELAY_STATE_ROOT=<0x…>
+/// SEED_RELAY_PTC_WINDOW=tests/fixtures/seed-relay-gloas-ptc-window.ssz.zst cargo test -p engine-node --lib
+/// seed_relay::state::tests::record_gloas_fields -- --ignored --nocapture > fields.json`.
 #[test]
 #[ignore = "reads a downloaded Sepolia state; records tests/fixtures/seed-relay-gloas-state-fields.json"]
 fn record_gloas_fields() {
@@ -208,8 +217,10 @@ fn record_gloas_fields() {
     let roots: Vec<[u8; 32]> = GLOAS.iter().zip(&fields).map(|(field, bytes)| field.root(bytes).unwrap()).collect();
     let (state_root, _) = Layout::Gloas.branch(&roots, 0).unwrap();
     assert_eq!(format!("0x{}", hex::encode(state_root)), expected, "the state's root is not the block's");
+    let window = zstd::bulk::compress(fields[PTC_WINDOW_FIELD], 19).unwrap();
+    std::fs::write(std::env::var("SEED_RELAY_PTC_WINDOW").unwrap(), window).unwrap();
     // `fork`, `latest_block_header`, the progressive lists of integers, `latest_block_hash` and every
-    // field Gloas added but `ptc_window`, which takes 384 KiB.
+    // field Gloas added but `ptc_window`, which takes 384 KiB and is written apart.
     let recorded: Vec<_> = [3, 4, 12, 15, 24, 38, 39, 40, 41, 42, 43, 44]
         .into_iter()
         .map(|index| serde_json::json!({"index": index, "bytes": hex(fields[index])}))

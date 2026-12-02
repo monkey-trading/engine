@@ -62,6 +62,10 @@ impl SeedChains for Chains {
         self.beacon.finalized_header().await
     }
 
+    async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
+        self.beacon.block_header(root).await
+    }
+
     async fn beacon_root(&self, timestamp: u64) -> anyhow::Result<Option<B256>> {
         self.ethereum.beacon_root(timestamp).await
     }

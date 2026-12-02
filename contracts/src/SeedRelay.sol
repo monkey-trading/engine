@@ -59,9 +59,10 @@ contract SeedRelay is SeedSchedule {
         Gloas
     }
 
-    /// @notice Generalized indices in the state: `fork.current_version` (`fork`, field 3, then the second
-    /// of `Fork`'s 4 leaves), and `randao_mixes` (field 13). In the Electra layout field `i` is node
-    /// `64 + i`; in the Gloas layout field 3 is node 42 and field 13 node 360 of the progressive tree.
+    /// @notice Generalized indices in the state's tree: `fork.current_version` (`fork`, field 3, then the
+    /// second of `Fork`'s 4 leaves), and `randao_mixes` (field 13). In the Electra layout field `i` is node
+    /// `64 + i`. In the Gloas layout the root's left child is the fields' progressive tree and its right
+    /// child the active fields, and field 3 is node 42 and field 13 node 360.
     uint256 internal constant ELECTRA_FORK_VERSION_GINDEX = 269;
     uint256 internal constant ELECTRA_RANDAO_MIXES_GINDEX = 77;
     uint256 internal constant GLOAS_FORK_VERSION_GINDEX = 169;
