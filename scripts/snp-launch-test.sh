@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks the QEMU command scripts/snp-launch.sh builds, with --dry-run, on a fixture image: the launch
-# flags image/README.md gives for an SEV-SNP host, taken from measurement.json, and the refusals of an
-# image whose files do not match its SHA256SUMS, of a measurement without Secure TSC, and of a vCPU
-# count that would change the launch digest. Needs jq and sha256sum; touches nothing outside a
-# temporary directory.
+# flags image/README.md gives for an SEV-SNP host, taken from measurement.json, a guest on a TAP device,
+# and the refusals of an image whose files do not match its SHA256SUMS, of a measurement without Secure
+# TSC, of a vCPU count that would change the launch digest, and of a TAP device with a forward or without
+# a MAC. Needs jq and sha256sum; touches nothing outside a temporary directory.
 #
 # Usage: scripts/snp-launch-test.sh
 

@@ -137,9 +137,9 @@ listen = "0.0.0.0:9471"
 mirrors = []
 
 [operator]
-# On: staging's three members take daily turns from the first release. The trading server refuses to
-# start with it on while the registry's rotation is off, unless its admin key is a registered
-# candidate's, which prepares its standby key and waits for the switch.
+# On: staging's three members take daily turns from the first release. While the registry's rotation is
+# off, a start with new keys or a predecessor refuses, and a member's start whose admin key is a
+# registered candidate's prepares its standby key and waits for the switch.
 rotation_enabled = true
 # SEC1 public key of operator C's admin key (hex, 0x04 then 64 bytes).
 public_key = "0x04d183429e3bf77b24dc957ce7eeced79636ace04a23d42af0998e2aaf6748e6cafbf33486c129e19f3fc6d09802893422923b4026771b6d6c198623d3eb7ef08a"

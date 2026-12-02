@@ -83,7 +83,8 @@ touches a live system, but a tag and a published release need the owner's approv
    contracts' addresses are the ones that [Deploy the contracts](#deploy-the-contracts) plans. CI
    loads each configuration as a production build does. It also holds staging to production's
    values, apart from its chain, its contracts, accounts and providers, its archive's bucket, its
-   domain, its CPU floor and its rotation switch, as [Staging](#staging) describes. It holds each
+   domain, its CPU floor, the proxy in front of its guests' APIs and its rotation switch, as
+   [Staging](#staging) describes. It holds each
    staging member to `staging.toml` apart from its admin key, API name and relayers. It holds
    production to [production-node.toml](production-node.toml) in the same way, apart
    from the host's product names, the rotation contracts and `[snapshots]`. A value decided for every
@@ -934,20 +935,40 @@ host, A, B and C, take daily turns on Arbitrum Sepolia, with contracts of their 
 own configuration in the release: `staging.toml` for A, the registry's initial operator,
 `staging-b.toml` for B and `staging-c.toml` for C. The three differ only in each member's admin key,
 API name and relayers, so all three start on the same log. They differ from `production.toml` in the
-chain, the contracts, accounts and providers, the domain, the CPU floor and the rotation switch, which
-is on from staging's first release.
+chain, the contracts, accounts and providers, the domain, the CPU floor, the proxy in front of the
+guests' APIs and the rotation switch, which is on from staging's first release.
 
 The SEV-SNP host's firmware reports TCB[SNP] 0x1C, one below AMD's floor for EPYC 8004, until its
 provider updates it. Staging's configurations take 0x1C and production's take 0x1D, so a release has
-two manifests. Verify a staging guest's attestation against `release-staging.toml`, and a production
-trading server's against `release.toml`. **Production cannot run on this host until its firmware
-reports 0x1D.**
+two manifests. In staging, every `--release` argument and every `[config_hashes]` entry, in this
+runbook and the ones it links, is `release-staging.toml`'s, and in production `release.toml`'s.
+**Production cannot run on this host until its firmware reports 0x1D.**
 
-1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts),
-   [Deploy the rotation contracts](#deploy-the-rotation-contracts) and
-   [First deployment](#first-deployment) against Arbitrum Sepolia, with the release's `staging.toml`
-   as `node.toml` for A, and bring up B and C as
-   [Prepare a member](operator-candidate.md#prepare-a-member) describes.
+1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia. A
+   trading server started with new keys refuses to start while the registry's rotation is off, and
+   staging's configurations turn rotation on, so turn it on before A's first start:
+   1. Have the timelock set the registry's parameters for staging, within the bounds the deployment
+      set: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, and
+      a one-day epoch, the shortest a schedule allows, so that a rotation set is adopted a day after
+      the registry's deployment rather than two weeks.
+   2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
+      `staging.toml`, and approve each member's release for its candidate with
+      `setReleaseApproval`, using the hash of its own file.
+   3. Register each member as a candidate, as
+      [Stand for election](operator-candidate.md#stand-for-election) describes, with its API name
+      and its handover endpoint on the host's bridge. A's candidate account is its admin key, which
+      is the registry's initial operator.
+   4. Move A's candidacy to its release with `setRelease`. Check that the release in
+      `operatorInEffect()` equals the vault's `currentRelease()`.
+   5. Have the timelock turn rotation on with `setRotation(true)`, then call the vault's
+      `syncRelease()`.
+   6. Run [First deployment](#first-deployment) for A, with A's `staging.toml` as `node.toml`. With
+      rotation on, `setSigner` takes only the enclave that the operator's candidacy names, so A's
+      candidate account first calls the registry's `setEnclave` with the enclave address that A's
+      attestation names.
+   7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
+      describes, and deliver their secrets.
 2. **Run each release in staging first.** Follow
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
    production only once the release has run in staging for 24 hours.
@@ -994,5 +1015,22 @@ from the bridge's address alone. It routes every other name to Caddy.
   as `screening_key`. **It screens nothing. Never name its key in a production configuration.**
 
 To restart either, run `sudo systemctl restart staging-relay` or `sudo systemctl restart
-staging-screen`, and read its log with `sudo journalctl -u staging-relay`. To replace a token, write a
-new one to its file, restart the unit, and deliver the new value to the enclaves that use it.
+staging-screen`, and read its log with `sudo journalctl -u staging-relay`.
+
+A trading server keeps the token it started with until it restarts, as
+[Secrets](key-recovery.md#secrets) describes. To replace a member's relay token, add a file that
+holds the new token to `relay.json`'s `members`, with the same relayers as the old file's entry, and
+restart `staging-relay`, which then takes both. Deliver the new value to the member's enclave, restart the
+member, and then remove the old file from `relay.json` and restart `staging-relay`. The screening
+source takes one token, so a new `screen-token` refuses every member's screening until each member
+has the new value and has restarted.
+
+The host's own setup is the systemd unit `staging-net`, which runs `~/staging/net-up.sh` at boot. It
+creates the bridge and the TAP devices `snp-a`, `snp-b` and `snp-c`, attached to it, sets up NAT
+from the bridge, and lets forwarding past Docker's `FORWARD` policy. The unit `staging-dhcp` runs
+dnsmasq on the bridge, which gives each guest its fixed address by its MAC address,
+`52:54:00:77:00:11`, `52:54:00:77:00:12` and `52:54:00:77:00:13`, and resolves names through the
+host. Launch each guest with `scripts/snp-launch.sh --tap snp-a,52:54:00:77:00:11`, and likewise for
+B and C, so that it keeps the address its registered handover endpoint names.
+HAProxy's configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as
+`server a 10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.

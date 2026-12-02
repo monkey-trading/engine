@@ -366,8 +366,8 @@ alerts_critical_url = "https://..."
 ```
 
 `$SECRETS` is the delivery listener's address as the host forwards it, `tee.sealing.secrets.listen`.
-The delivery tool checks the enclave's quote against `release.toml`, and encrypts the bundle only
-after that check passes.
+The delivery tool checks the enclave's quote against `release.toml`, or a staging guest's against
+`release-staging.toml`, and encrypts the bundle only after that check passes.
 
 A real enclave accepts a bundle only under the signature of the operator key in effect:
 

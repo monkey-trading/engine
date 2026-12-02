@@ -3,7 +3,7 @@
 # for 24 hours before it runs in production. staging-b.toml and staging-c.toml are operators B's and C's.
 # They differ from this file only in each member's admin key, API name and relayers. This file differs
 # from config/release/production.toml in its chain, its contracts, accounts and providers, its domain,
-# its rotation switch and its CPU floor.
+# its rotation switch, its CPU floor and the proxy in front of its guests' APIs.
 #
 # Its keyed market-data connections need vendor accounts of their own: Massive, TraderMade and Alpaca
 # each allow one live connection per account, and production holds that connection.
@@ -139,9 +139,9 @@ listen = "0.0.0.0:9471"
 mirrors = []
 
 [operator]
-# On: staging's three members take daily turns from the first release. The trading server refuses to
-# start with it on while the registry's rotation is off, unless its admin key is a registered
-# candidate's, which prepares its standby key and waits for the switch.
+# On: staging's three members take daily turns from the first release. While the registry's rotation is
+# off, a start with new keys or a predecessor refuses, and a member's start whose admin key is a
+# registered candidate's prepares its standby key and waits for the switch.
 rotation_enabled = true
 # SEC1 public key of operator A's admin key (hex, 0x04 then 64 bytes), the registry's initial operator.
 public_key = "0x042228f16466ed07126b2b4a2c7592a070795fad7288af36e0dbc992e8a5fe4e85a0b7b595f627615060f1c67270e1af282d8d1e6a5174c82429afe2a8e46ca823"

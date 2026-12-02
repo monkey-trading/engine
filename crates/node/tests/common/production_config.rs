@@ -75,7 +75,7 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     assert!(cfg.api.allowed_origins.iter().all(|origin| origin.starts_with("https://")));
     assert!(cfg.alerts.critical.is_some(), "real attestation needs a Critical route");
     assert!(cfg.checkpoints.is_some() && cfg.tee.sealing.is_some(), "hardware custody needs both");
-    // The launch release takes quotes from Siena (EPYC 8004) alone, at AMD's floor for it.
+    // The launch release takes quotes from Siena (EPYC 8004) alone, at TCB[SNP] `snp_floor`.
     let models: Vec<_> = cfg.tee.cpu_models.iter().map(|model| (model.cpuid(), model.minimum_tcb)).collect();
     let siena = engine_verify::Cpuid { family: 0x19, model: 0xA0, stepping: 0x02 };
     let floor = engine_verify::MinimumTcb { boot_loader: 0, tee: 0, snp: snp_floor, microcode: 0x1B };

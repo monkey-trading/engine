@@ -99,7 +99,8 @@ chain. A production configuration is a deployment's node sections, which start f
 [`ops/runbooks/production-node.toml`](../../ops/runbooks/production-node.toml), followed by
 [`config/benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
 [`config/production-genesis.toml`](../../config/production-genesis.toml). A release ships one for
-production and one for staging, from [`config/release/`](../../config/release).
+production and one for each of staging's three operators, from
+[`config/release/`](../../config/release).
 
 The `[genesis]` section is part of the protocol. A log records the genesis it started with, and the
 server refuses to resume a log whose genesis differs from the configuration's. If you change
