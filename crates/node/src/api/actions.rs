@@ -70,6 +70,10 @@ pub(super) async fn place_order(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(mut req): Json<OrderRequest>,
 ) -> ApiResult<Vec<Event>> {
+    // A guaranteed trail is signed by no struct and can only be refused, so it is refused before it is admitted.
+    if req.guaranteed_stop && req.trail_bps.is_some() {
+        return Err(ApiError::BadRequest("a guaranteed stop needs a stop loss and no trail".into()));
+    }
     let auth = req.auth.take();
     let admitted = s
         .admit_screened(req.account, auth, true, |domain, auth| order_hash(domain, &req, auth.nonce, auth.expires_at))
@@ -167,6 +171,10 @@ pub(super) async fn set_position_levels(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(mut req): Json<PositionLevelsRequest>,
 ) -> ApiResult<Vec<Event>> {
+    // A guaranteed trail is signed by no struct and can only be refused, so it is refused before it is admitted.
+    if req.guaranteed_stop && req.trail_bps.is_some() {
+        return Err(ApiError::BadRequest("a guaranteed stop needs a stop loss and no trail".into()));
+    }
     let auth = req.auth.take();
     let admitted = s
         .admit_screened(req.account, auth, true, |domain, auth| {

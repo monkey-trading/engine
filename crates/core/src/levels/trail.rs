@@ -173,12 +173,27 @@ impl Engine {
         self.check_level_distances(market, levels, long, reference)
     }
 
-    /// Whether a new trail of `bps` on a position long when `long` would attach to `market` now, as
-    /// `Engine::settle_trail` decides it for an account holding none.
-    pub(crate) fn trail_would_attach(&self, market: MarketId, bps: i64, long: bool) -> bool {
-        let Some(mid) = self.trail_mid(market) else { return false };
+    /// Why a trail of `bps` on a position long when `long` cannot attach to `market` at `mid`, as an account
+    /// that holds `replaces` a trail now would find: `settle_trail`'s one rule, which `trail_would_attach` reads.
+    fn trail_refusal(
+        &self,
+        market: MarketId,
+        bps: i64,
+        long: bool,
+        mid: Fixed,
+        replaces: bool,
+    ) -> Option<TrailRefused> {
         let peaks = &self.markets[&market].trail_peaks;
-        peaks.held() < MAX_TRAILS_PER_MARKET && peaks.takes(long, mid) && stop_at(long, mid, bps).is_valid_input()
+        if (!replaces && peaks.held() >= MAX_TRAILS_PER_MARKET) || !peaks.takes(long, mid) {
+            return Some(TrailRefused::Full);
+        }
+        (!stop_at(long, mid, bps).is_valid_input()).then_some(TrailRefused::Unpriceable)
+    }
+
+    /// Whether a new trail of `bps` on a position long when `long` would attach to `market` now, for an account
+    /// holding none.
+    pub(crate) fn trail_would_attach(&self, market: MarketId, bps: i64, long: bool) -> bool {
+        self.trail_mid(market).is_some_and(|mid| self.trail_refusal(market, bps, long, mid, false).is_none())
     }
 
     /// Settles `account`'s trail in `market` from `held` to `named`, for a position long when `long`: a
@@ -201,12 +216,8 @@ impl Engine {
             (held, Some(named)) => {
                 // Replacing a held trail takes no place, so only a new one meets the cap, before any is released.
                 let mid = self.trail_mid(market).expect("a trail is checked against the market's price");
-                let peaks = &self.markets[&market].trail_peaks;
-                if (held.is_none() && peaks.held() >= MAX_TRAILS_PER_MARKET) || !peaks.takes(long, mid) {
-                    return Err(TrailRefused::Full);
-                }
-                if !stop_at(long, mid, named.bps).is_valid_input() {
-                    return Err(TrailRefused::Unpriceable);
+                if let Some(refused) = self.trail_refusal(market, named.bps, long, mid, held.is_some()) {
+                    return Err(refused);
                 }
                 held.inspect(|held| self.release_trail(account, market, *held));
                 Ok(Some(self.attach_trail(account, market, long, named.bps, mid)))

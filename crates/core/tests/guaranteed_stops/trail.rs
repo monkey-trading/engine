@@ -133,3 +133,31 @@ fn a_resting_orders_trail_that_attaches_replaces_the_guarantee_the_cap_would_hav
     assert!(now.trail.is_some() && !now.guaranteed, "{now:?}");
     assert_eq!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
 }
+
+#[test]
+fn a_resting_orders_trail_the_record_prices_cannot_take_is_held_to_the_cap_of_the_guarantee_it_leaves() {
+    let (mut h, a, _) = funded_with(SMALL, 1_000);
+    open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", guaranteed("98000"));
+    let limit = engine_core::command::OrderKind::Limit { price: f("99000") };
+    crate::common::levels::order_with(&mut h, &a, BTC, Side::Buy, "0.6", limit, false, trailing(None, Some(100)));
+    // The longs' side keeps as many record prices as it may, all above the price the order fills at.
+    let top = serde_json::to_value(f("99500")).expect("a price encodes");
+    let full: serde_json::Map<String, serde_json::Value> = (1..=engine_core::levels::MAX_PEAKS_PER_SIDE as u64)
+        .map(|seq| (seq.to_string(), serde_json::json!({ "price": top, "stops": 1 })))
+        .collect();
+    let mut state = serde_json::to_value(&h.engine).expect("the engine encodes");
+    state["markets"]["1"]["trail_peaks"] =
+        serde_json::json!({ "highs": full, "held": engine_core::levels::MAX_PEAKS_PER_SIDE });
+    h.engine = serde_json::from_value(state).expect("the patched state decodes");
+    h.engine.restore_indexes();
+    h.advance(61_000);
+    let events = h.price(BTC, "98980");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::OrderCancelled { reason: engine_core::event::CancelReason::Unfillable, .. })),
+        "{events:?}"
+    );
+    assert_eq!(held(&h, &a, BTC), Some(guaranteed("98000")));
+    assert!(h.engine.guaranteed_notional_matches());
+}
