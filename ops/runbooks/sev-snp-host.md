@@ -10,9 +10,12 @@ Commands, configuration keys and output call a running trading server a node. A 
 confidential virtual machine that runs the image. The host is the bare-metal server that runs the
 guests.
 
-**No step of this runbook has yet run on the host.** A step whose outcome depends on the server is
-marked **UNVERIFIED**, with the check that settles it. Record each check's result where the step
-says, and change the step once the server has answered it.
+Every procedure from [Set up the host](#set-up-the-host) to
+[Boot the production variant](#boot-the-production-variant) has run on an Advance-5 with an EPYC
+8224P, and the outputs this runbook quotes are that server's. [Measure inside the guest](#measure-inside-the-guest)
+has not yet run. A step whose outcome the server has not yet shown is marked **UNVERIFIED**, with
+the check that settles it. Record each check's result where the step says, and change the step once
+the server has answered it.
 
 - [Know before you start](#know-before-you-start)
 - [Order the server](#order-the-server)
@@ -29,47 +32,50 @@ says, and change the step once the server has answered it.
 
 - **The server is OVHcloud's Advance-5, with an AMD EPYC 8224P.** That processor is a Siena part:
   AMD's fourth EPYC generation, built on Zen 4c cores. OVHcloud lists the Advance-5 as its AMD
-  server for confidential computing. Another Siena part, the EPYC 8024P, reports the SEV-SNP and
-  Secure TSC CPUID bits, and AMD's key distribution service issues Siena's certificates under the
-  name `Genoa`. The guest's `tee.processor` and `engine verify-attestation --processor` therefore
-  take `Genoa`. **UNVERIFIED: that the EPYC 8224P reports Secure TSC,** which
-  [the host check](#run-the-host-check) reads.
+  server for confidential computing. The EPYC 8224P reports the SEV-SNP and Secure TSC CPUID bits,
+  and KVM on Ubuntu 26.04's kernel accepts Secure TSC for its guests. AMD's key distribution service
+  issues Siena's certificates under the name `Genoa`, so the guest's `tee.processor` and
+  `engine verify-attestation --processor` take `Genoa`.
 - **The release accepts one CPU model: Siena.** AMD numbers each firmware and microcode security
   version per CPU model, so a release lists each model it accepts with that model's own minimum,
   and refuses a quote from any other. Siena reports CPUID family 19h, model A0h and stepping 2 (the
-  A2 stepping of AMD's bulletins). Its VCEK names a product, such as `Genoa-A2`, that the release
-  lists beside the CPUID. **UNVERIFIED: the product name that the EPYC 8224P's VCEK carries,**
-  which [Verify each guest's attestation](#verify-each-guests-attestation) reads.
+  A2 stepping of AMD's bulletins). Its VCEK names the product `Genoa`, the product line alone with
+  no stepping, and the release lists that name beside the CPUID.
 - **The launch measurement does not depend on the host's processor generation.** The digest in
   `measurement.json` covers the firmware, kernel, initramfs, command line and each vCPU's state.
   That state carries the vCPU type that QEMU presents (`EPYC-v4`) and the SEV features `0x201`
   (SNPActive and SecureTSC), not the host's model. A host matters to the measurement only through
   whether it can launch those features at all, which [the host check](#run-the-host-check)
-  settles.
+  settles. On the EPYC 8224P, each guest's report carries the digest in `measurement.json`.
 - **A Turin server (EPYC 9005, which OVHcloud's Scale 2026 range uses) cannot be verified today.**
   `engine verify-attestation` implements the certificate layout of Milan, Genoa and Siena only, and
   refuses Turin's. Do not order a Scale 2026 server for this work.
 - **No QEMU release can launch a guest with Secure TSC.** The `secure-tsc` property of QEMU's
-  `sev-snp-guest` object is in the 11.2.0 release candidates, from `v11.2.0-rc0`, and in no release
-  up to 11.1.3. Ubuntu 26.04 ships QEMU 10.2.1, so [Build QEMU](#build-qemu) builds it from its
-  tagged source.
+  `sev-snp-guest` object is in the 11.2.0 release candidates, from `v11.2.0-rc0` to `v11.2.0-rc2`,
+  and in no release up to 11.1.3. Ubuntu 26.04 ships QEMU 10.2.1, so [Build QEMU](#build-qemu)
+  builds it from its tagged source.
 - **The host kernel must be Linux 6.18 or later.** KVM offers Secure TSC to SEV-SNP guests from
   6.18. Ubuntu 26.04 ships Linux 7.0, which includes that support.
-- **The BIOS must enable SEV-SNP, and leave room for at least three guests.** OVHcloud gives
-  access to the BIOS through the server's KVM console, but whether this board shows the SEV-SNP
-  settings is **UNVERIFIED**. If it hides them, OVHcloud support must enable them.
+- **The BIOS must enable SEV-SNP, and leave room for at least three guests.** The Advance-5's
+  BIOS shows every SEV-SNP setting, through the IPMI Serial over LAN console that OVHcloud gives
+  access to. As delivered, it enables SEV-SNP but leaves room for no SEV-SNP guest, so
+  [Enable SEV-SNP in the BIOS](#enable-sev-snp-in-the-bios) changes two settings.
 - **The SEV firmware's version decides whether a report verifies.** AMD's guide says that EPYC 9004
   servers take SEV firmware updates through BIOS updates, which OVHcloud controls on its servers.
   Whether the Advance-5 can load a newer firmware any other way is **UNVERIFIED**. OVHcloud's own
   attestation service, in its alpha, has not yet verified a Siena server, because the one it
-  measured reported a firmware version below that service's minimum. Read the version that the
+  measured reported a firmware version below that service's minimum. The Advance-5's BIOS 2.03.OV05
+  carries SEV firmware 1.58 build 2, whose SNP security version, 0x1C, is one below the floor that
+  AMD's bulletins set for EPYC 8004 processors. A release that holds this server to that floor
+  refuses its guests until OVHcloud ships a BIOS with a newer firmware. Read the version that the
   host reports in [Check SEV-SNP on the host](#check-sev-snp-on-the-host), and compare it with
   AMD's latest SEV security bulletin for the processor.
 - **`engine verify-attestation` accepts attestation reports of versions 3 to 6.** Revision 1.59
   of AMD's firmware specification defines versions 2, 3, 5 and 6, and the verifier reads the
-  unpublished version 4, which SEV firmware 1.55.31 issues, as version 3. From version 3 a report
-  names the processor's CPUID family, model and stepping. The verifier refuses version 2, which
-  names none, and every family but 19h, which covers Milan, Genoa, Bergamo and Siena. It also refuses a report signed
+  unpublished version 4, which SEV firmware 1.55.31 issues, as version 3. SEV firmware 1.58 issues
+  version 5. From version 3 a report names the processor's CPUID family, model and stepping. The
+  verifier refuses version 2, which names none, and every family but 19h, which covers Milan, Genoa,
+  Bergamo and Siena. It also refuses a report signed
   with a VLEK or with the chip-secret VCEK, because only the VCEK that AMD's key distribution
   service issues can be checked. [Verify each guest's attestation](#verify-each-guests-attestation)
   prints the version and the family. A guest reads its own report before it opens its keys, so
@@ -79,7 +85,9 @@ says, and change the step once the server has answered it.
 - **A guest with real attestation reaches the chain only over HTTPS, with a certificate that a
   public authority issued.** The trading server refuses plain HTTP to any address other than its own
   loopback, and it trusts only the public roots compiled into it. The local chain therefore sits
-  behind a TLS proxy on the host, under a DNS name that you control.
+  behind a TLS proxy on the host, under a public DNS name for the host. The name that OVHcloud gives
+  the server, of the form `ns<number>.ip-<a>-<b>-<c>.eu`, already resolves to its address, so it
+  serves without a DNS change.
 - **A guest with real attestation refuses the keys that the repository publishes for
   development.** The operator key is therefore a fresh key for each guest. The local screening
   source signs with a published key, so a guest runs without screening, and the trading server
@@ -107,9 +115,9 @@ Advance-5 configurator:
 - [ ] **No additional IP addresses yet.** The guests in this runbook reach the network through the
   host. Three production guests that each answer an ACME authority on port 443 need either three
   public addresses or a proxy on the host that routes by server name.
-- [ ] **Before ordering, the owner may ask OVHcloud** whether the Advance-5's BIOS shows the SEV-SNP
-  settings and which SEV firmware version its current BIOS carries. A "no" to the first means a
-  support ticket after delivery.
+- [ ] **Before ordering, the owner may ask OVHcloud** which SEV firmware version the Advance-5's
+  current BIOS carries. BIOS 2.03.OV05 carries SEV firmware 1.58 build 2, below AMD's floor for
+  EPYC 8004 processors.
 
 These options come from the following sizing. Each figure is the trading server's own, measured on
 a development machine at 100,000 accounts on the launch book.
@@ -338,10 +346,11 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
    cat /proc/cmdline
    ```
 
-   The first command prints a kernel from 6.18 on, such as Ubuntu 26.04's `7.0.0-42-generic`. The
+   The first command prints a kernel from 6.18 on, such as Ubuntu 26.04's `7.0.0-44-generic`. The
    command line must not contain `iommu=pt`, `iommu=off` or `amd_iommu=off`, because SEV-SNP needs
-   the IOMMU to translate. If one is there, remove it from `GRUB_CMDLINE_LINUX` in
-   `/etc/default/grub`, then run `sudo update-grub` and reboot. **Changes the host.**
+   the IOMMU to translate. OVHcloud's Ubuntu 26.04 template sets `iommu=pt` in `GRUB_CMDLINE_LINUX`
+   in `/etc/default/grub`. Remove it there, then run `sudo update-grub` and reboot.
+   **Changes the host.**
 
 2. Install the packages that the following steps use:
 
@@ -377,9 +386,47 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
    steps run from `~/engine` with the variables in `~/snp/env`, so start each new shell, including
    the one after the BIOS step's reboot, with `cd ~/engine && . ~/snp/env`.
 
+4. Make the guests' two volumes, one on each NVMe drive. Each guest's log disk goes on one volume
+   and its data disk, which holds the derived stores, on the other, so that their writes never share
+   a drive. First read each drive's free space:
+
+   ```shell
+   lsblk -o NAME,SIZE,TYPE,PARTLABEL,MOUNTPOINT
+   sudo parted -s /dev/nvme0n1 unit GB print free
+   sudo parted -s /dev/nvme1n1 unit GB print free
+   ```
+
+   On an Advance-5 whose root filesystem is mirrored across its two 960 GB drives, each drive has
+   about 740 GB of free space after the root, the EFI partition and the swap. The last partition of
+   `nvme0n1`, `nvme0n1p4`, is OVHcloud's 2 MB configuration drive. Leave it as it is. Make one
+   partition in each drive's largest free space, with the next unused partition number, which is 5
+   on `nvme0n1` and 4 on `nvme1n1` in that layout, then format and mount both:
+
+   **Changes the host.**
+
+   ```shell
+   sudo sgdisk -n 5:0:0 -t 5:8300 -c 5:snp-data /dev/nvme0n1
+   sudo sgdisk -n 4:0:0 -t 4:8300 -c 4:snp-log /dev/nvme1n1
+   sudo partprobe /dev/nvme0n1 /dev/nvme1n1
+   sudo mkfs.ext4 -q -L snp-data /dev/nvme0n1p5
+   sudo mkfs.ext4 -q -L snp-log /dev/nvme1n1p4
+   sudo mkdir -p /srv/snp-data /srv/snp-log
+   echo 'LABEL=snp-data /srv/snp-data ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+   echo 'LABEL=snp-log /srv/snp-log ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+   sudo systemctl daemon-reload && sudo mount /srv/snp-data && sudo mount /srv/snp-log
+   sudo chown ubuntu:ubuntu /srv/snp-data /srv/snp-log
+   echo "DATA_VOL=/srv/snp-data" >> ~/snp/env
+   echo "LOG_VOL=/srv/snp-log" >> ~/snp/env
+   df -h /srv/snp-data /srv/snp-log
+   ```
+
+   `sgdisk` warns that the kernel still uses the old partition table, which `partprobe` then
+   updates while the mirrored root stays mounted. The last command shows each volume at about 678 GB.
+
 ### Enable SEV-SNP in the BIOS
 
-1. In the OVHcloud Control Panel, open the server's **IPMI/KVM** tab and start the HTML KVM console.
+1. In the OVHcloud Control Panel, open the server's **IPMI/KVM** tab and start a console: the HTML
+   KVM console, or the Serial over LAN console over SSH, which shows the BIOS setup as text.
 2. Reboot into the BIOS setup. From the running host, OVHcloud's guide uses `ipmiutil reset -b`.
    Alternatively, press `DEL` in the console while the server starts.
 
@@ -390,24 +437,26 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
 
    **Changes the host's firmware settings.** The owner approves this step.
 
-   | Menu | Option | Value |
-   | --- | --- | --- |
-   | Advanced → AMD CBS → CPU Common Options | SMEE | Enable |
-   | Advanced → AMD CBS → CPU Common Options | SEV Control | Enable |
-   | Advanced → AMD CBS → CPU Common Options | SEV-ES ASID Space Limit | 99 |
-   | Advanced → AMD CBS → CPU Common Options | SNP Memory (RMP Table) Coverage | Enabled |
-   | Advanced → NBIO Common Options → IOMMU/Security | SEV-SNP Support | Enable |
+   | Menu | Option | Value | As the Advance-5 is delivered |
+   | --- | --- | --- | --- |
+   | Advanced → AMD CBS → CPU Common Options | SMEE | Enabled | Enabled |
+   | Advanced → AMD CBS → CPU Common Options | SEV Control | Enabled | Enabled |
+   | Advanced → AMD CBS → CPU Common Options | SEV-ES ASID Space Limit | 99 | 1 |
+   | Advanced → AMD CBS → CPU Common Options | SNP Memory (RMP Table) Coverage | Enabled | Auto |
+   | Advanced → AMD CBS → NBIO Common Options | SEV-SNP Support | Enabled | Enabled |
 
-   The ASID limit of 99 gives SEV-ES and SEV-SNP guests ASIDs 1 to 98. Three guests and a benchmark
-   guest need four. The IOMMU must also be enabled, which it usually is by default, and the host
-   check reads the kernel's verdict on it.
+   The ASID limit of 99 gives SEV-ES and SEV-SNP guests ASIDs 1 to 98. At its delivered value of 1,
+   it leaves them none. Three guests and a benchmark guest need four. The IOMMU must also be
+   enabled, which it is as delivered, and the host check reads the kernel's verdict on it. The
+   Advance-5's board, an ASRock Rack SIENAD8UD2-2Q with UEFI 2.03.OV05, also shows a Split RMP Table
+   option. Leave it at Auto.
 
 4. Save, and let the host boot.
 
-**UNVERIFIED: whether the Advance-5's BIOS shows these options.** If an option is missing or
-locked, open an OVHcloud support ticket. Ask them to enable SEV-SNP with the values above, and to
-update the BIOS to the newest version that the board's vendor ships. Name the SEV firmware version
-that you need, from AMD's latest SEV security bulletin for EPYC 8004 processors.
+If an option is missing or locked on another board, open an OVHcloud support ticket. Ask them to
+enable SEV-SNP with the values above, and to update the BIOS to the newest version that the board's
+vendor ships. Name the SEV firmware version that you need, from AMD's latest SEV security bulletin
+for EPYC 8004 processors.
 
 ### Check SEV-SNP on the host
 
@@ -418,25 +467,35 @@ that you need, from AMD's latest SEV security bulletin for EPYC 8004 processors.
    cat /sys/module/kvm_amd/parameters/sev_snp
    ```
 
-   The output includes a line `ccp ...: SEV-SNP API:<major>.<minor> build:<build>`, which is the SEV
-   firmware's version, and `kvm_amd: SEV-SNP enabled (ASIDs 1 - 98)`. The second command prints `Y`.
-   A line ending `SNP cannot be supported` names what is missing: the IOMMU, its SNP feature or the
-   RMP table.
+   On the Advance-5, the output includes these lines, of which the second gives the SEV firmware's
+   version:
+
+   ```text
+   SEV-SNP: RMP table physical range [0x0000000081e00000 - 0x000000009a3fffff]
+   ccp 0000:0b:00.5: SEV-SNP API:1.58 build:2
+   kvm_amd: SEV-SNP enabled (ASIDs 1 - 98)
+   ```
+
+   The second command prints `Y`. A line ending `SNP cannot be supported` names what is missing:
+   the IOMMU, its SNP feature or the RMP table.
 
 2. Record the firmware version, and compare it with the minimum in AMD's latest SEV security
-   bulletin for EPYC 8004 processors. **UNVERIFIED: the version this server ships.** A version
-   below the bulletin's minimum needs a BIOS update from OVHcloud, because the report's TCB would
-   fall below a release's minimum.
+   bulletin for EPYC 8004 processors. The Advance-5's BIOS 2.03.OV05 carries SEV firmware 1.58
+   build 2 and microcode `0x0aa0021c`. Its guests' reports give the TCB that these stand for:
+   TCB[SNP] 0x1C and TCB[MICROCODE] 0x1C. AMD-SB-3038 sets TCB[SNP] 0x1D for EPYC 8004, so this
+   firmware is one version below that bulletin's minimum. A version below the minimum needs a BIOS
+   update from OVHcloud, because the report's TCB falls below a release's minimum.
 
 ### Build QEMU
 
 1. Build QEMU's latest 11.2 tag, which has the `secure-tsc` property, and install it under
-   `/opt/qemu`. Use `v11.2.0` once it is tagged, and `v11.2.0-rc1` until then.
+   `/opt/qemu`. Use `v11.2.0` once it is tagged, and `v11.2.0-rc2` until then. The build takes
+   about two minutes on the Advance-5.
 
    **Changes the host.**
 
    ```shell
-   git clone --branch v11.2.0-rc1 --depth 1 https://gitlab.com/qemu-project/qemu.git ~/qemu
+   git clone --branch v11.2.0-rc2 --depth 1 https://gitlab.com/qemu-project/qemu.git ~/qemu
    cd ~/qemu
    ./configure --prefix=/opt/qemu --target-list=x86_64-softmmu --enable-kvm --enable-slirp \
      --disable-docs
@@ -451,7 +510,8 @@ that you need, from AMD's latest SEV security bulletin for EPYC 8004 processors.
    /opt/qemu/bin/qemu-system-x86_64 -object sev-snp-guest,help | grep secure-tsc
    ```
 
-   The command prints a line with `secure-tsc=<bool>`.
+   The command prints a line with `secure-tsc=<bool>`, and
+   `/opt/qemu/bin/qemu-system-x86_64 --version` prints `QEMU emulator version 11.1.92 (v11.2.0-rc2)`.
 
 ### Run the host check
 
@@ -469,10 +529,10 @@ sudo QEMU=/opt/qemu/bin/qemu-system-x86_64 scripts/snp-host-check.sh
 ```
 
 Every line starts with `ok`, the output ends with `PASSED`, and the line before it reads
-`tee.processor = "Genoa"; verify attestations with --processor Genoa`. A `FAIL` line names the
-missing piece and what supplies it. **UNVERIFIED: the check's verdict on this server.** If the
-processor reports no Secure TSC bit, no guest can launch with the image's measurement, and the
-server cannot be used for this work.
+`tee.processor = "Genoa"; verify attestations with --processor Genoa`. On the Advance-5, the check
+passes, and its KVM line reads `kvm: accepts SecureTSC (bit 9) in a guest's SEV features (0x220)`.
+A `FAIL` line names the missing piece and what supplies it. If the processor reports no Secure TSC
+bit, no guest can launch with the image's measurement, and the server cannot be used for this work.
 
 The `snphost ok` command, from the `virtee/snphost` project that AMD's SEV guide points to, checks
 the same platform settings, and can confirm a failure that this check reports.
@@ -480,7 +540,7 @@ the same platform settings, and can confirm a failure that this check reports.
 ## Build the image
 
 Build both variants from the same commit, as [the image's README](../../image/README.md#build)
-describes. Each build takes tens of minutes on this host.
+describes. Each build takes about 12 minutes on the Advance-5.
 
 **Changes the host.**
 
@@ -503,19 +563,26 @@ same real attestation, key sealing and launch flags as the production variant.
 
 ### Start the local chain
 
-1. Point a DNS name that you control at the host's public IPv4 address, for example
-   `chain.example.com`. Keep the name and the address in `~/snp/env`:
+1. Name the chain with the server's own name, which OVHcloud's DNS resolves to its public IPv4
+   address and which `hostname -f` prints. Keep the name and the address in `~/snp/env`, and have
+   the host resolve the name to that address too:
 
-   **Changes the deployment's DNS.** The owner approves this step.
+   **Changes the host.**
 
    ```shell
-   echo "CHAIN_HOST=chain.example.com" >> ~/snp/env
+   echo "CHAIN_HOST=$(hostname -f)" >> ~/snp/env
    echo "HOST_IP=$(hostname -I | awk '{ print $1 }')" >> ~/snp/env
    . ~/snp/env
+   sudo sed -i "s/^127\.0\.1\.1\([[:space:]]\+$CHAIN_HOST\)/$HOST_IP\1/" /etc/hosts
    getent hosts $CHAIN_HOST
    ```
 
-   The last command prints the address in `$HOST_IP`, then the name.
+   The last command prints the address in `$HOST_IP`, then the name. OVHcloud's template maps the
+   server's own name to `127.0.1.1` in `/etc/hosts`, and the host's resolver answers from that file.
+   QEMU's user networking passes each guest's DNS queries to that resolver, so without the `sed`
+   command a guest would look the chain up at `127.0.1.1`, which inside the guest is its own
+   loopback. A name of your own that points at the host serves as well, and needs a DNS change that
+   the owner approves.
 
 2. Start Anvil on the host's loopback, mining a block a second, in its own `tmux` session:
 
@@ -550,11 +617,14 @@ same real attestation, key sealing and launch flags as the production variant.
      -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
    ```
 
-   The last command prints `{"jsonrpc":"2.0","id":1,"result":"0x7a69"}`, which is chain 31337. If
-   Caddy has no certificate, `journalctl -u caddy` says why. A guest reaches the host's public
-   address through QEMU's user networking, so the proxy sees the guest's requests come from
-   `$HOST_IP`. **UNVERIFIED: that source address.** If a guest's requests are refused, read the
-   address from Caddy's log with `journalctl -u caddy` and add it to the matcher.
+   The last command prints `{"jsonrpc":"2.0","id":1,"result":"0x7a69"}`, which is chain 31337.
+   Caddy obtains the certificate over HTTP on port 80 within seconds of the reload. If Caddy has no
+   certificate, `journalctl -u caddy` says why. A guest reaches the host's public address through
+   QEMU's user networking, which connects from the host to its own address, so the proxy sees each
+   guest's requests come from `$HOST_IP`. While the guests run,
+   `sudo ss -tn state all '( dport >= :18545 and dport <= :18548 )'` lists those connections, each
+   from `$HOST_IP` to `$HOST_IP`. The same request from any other machine fails, because the proxy
+   aborts it.
 
    **Warning: Anvil signs any transaction for its published accounts.** Without the `remote_ip`
    matcher, anyone on the internet could send transactions on the chain. Keep the matcher.
@@ -582,14 +652,19 @@ files under `disk/`.
    Each run ends with `prepared ...: vault 0x..., release named`. The relayers are Anvil's
    accounts 3, 4 and 5.
 
-2. Make each guest's data disk and its log disk, which are the guest's first and second virtio disks and which belong on the host's two NVMe drives, one each. The file `new-key` on the disk makes the first boot seal new keys:
+2. Make each guest's data disk and its log disk, which are the guest's first and second virtio
+   disks, on the two volumes: the data disk on `$DATA_VOL` and the log disk on `$LOG_VOL`. The file
+   `new-key` on the data disk makes the first boot seal new keys:
 
    ```shell
    for guest in a b c; do
-     mke2fs -q -t ext4 -d $SNP/$guest/disk $SNP/$guest/data.img 64G
-     mke2fs -q -t ext4 $SNP/$guest/log.img 64G
+     mkdir -p $DATA_VOL/$guest $LOG_VOL/$guest
+     mke2fs -q -t ext4 -d $SNP/$guest/disk $DATA_VOL/$guest/data.img 64G
+     mke2fs -q -t ext4 $LOG_VOL/$guest/log.img 64G
    done
    ```
+
+   Each disk is a sparse file, which takes about 0.5 GB on its volume until the guest writes to it.
 
 ### Launch the guests
 
@@ -609,7 +684,7 @@ command without running it.
      sudo tmux new-session -d -s guest-$guest -c "$PWD" \
        "QEMU=/opt/qemu/bin/qemu-system-x86_64 scripts/snp-launch.sh --memory 16G \
         --forward $api:8080 --forward $metrics:9464 \
-        $SNP/image-dev $SNP/$guest/data.img $SNP/$guest/log.img 2>&1 | tee $SNP/$guest/console.log"
+        $SNP/image-dev $DATA_VOL/$guest/data.img $LOG_VOL/$guest/log.img 2>&1 | tee $SNP/$guest/console.log"
    done
    ```
 
@@ -628,9 +703,10 @@ command without running it.
    grep -h 'SEV: Status' $SNP/*/console.log
    ```
 
-   Each guest prints `SEV: Status: SEV SEV-ES SEV-SNP` followed by other features, including
-   `SecureTSC`. A guest whose kernel does not time on a protected TSC stops before its trading
-   server opens its keys, with the Critical alert `clocksource_unprotected`. A guest launched
+   Each guest prints `SEV: Status: SEV SEV-ES SEV-SNP SecureTSC`, and its console shows
+   `clocksource: Switched to clocksource tsc` a second later. A guest whose kernel does not time on a
+   protected TSC stops before its trading server opens its keys, with the Critical alert
+   `clocksource_unprotected`. A guest launched
    without Secure TSC also carries another launch digest, which the next procedure's step 2 shows.
    If QEMU exits at launch instead, its last lines in `console.log` name the cause:
    `VMSA contains unsupported sev_features` means that KVM does not offer Secure TSC, and a C-bit
@@ -643,7 +719,8 @@ command without running it.
    for api in 8081 8082 8083; do curl -sk https://127.0.0.1:$api/v1/attestation | jq -r .enclave_address; done
    ```
 
-   The command prints three enclave addresses.
+   The command prints three enclave addresses. Each guest serves its attestation within 30 seconds
+   of its launch.
 
 ### Verify each guest's attestation
 
@@ -667,39 +744,50 @@ report data's binding of the enclave address, the configuration and the TLS key.
      echo "$guest version $(xxd -p -l 4 $report) policy $(xxd -p -s 0x08 -l 8 $report) key $(xxd -p -s 0x48 -l 1 $report)"
      echo "$guest reported TCB $(xxd -p -s 0x180 -l 8 $report) CPUID $(xxd -p -s 0x188 -l 3 $report)"
      echo "$guest digest $(xxd -p -s 0x90 -l 48 $report | tr -d '\n')"
-     curl -sk https://127.0.0.1:${spec#*:}/v1/attestation/collateral | jq -r .vcek | cut -c3- | xxd -r -p \
-       | openssl x509 -inform der -noout -text | grep -A1 '1.3.6.1.4.1.3704.1.2'
+     echo "$guest report data $(xxd -p -s 0x50 -l 32 $report | tr -d '\n')"
+     echo "$guest bundle hash $(jq -r .bundle $SNP/$guest/attestation.json | cut -c3- | xxd -r -p | sha256sum | cut -c1-64)"
    done
    jq -r .launch_digest $SNP/image-dev/measurement.json
    ```
 
-   For each guest, the version is one of `02000000` to `06000000`, the policy is
-   `0000030000000000`, the key byte is `00`, which names the VCEK as the report's signing key, and
-   the digest equals the last line, which is `measurement.json`'s `launch_digest`. Record the reported TCB. Its bytes are, in order, the boot loader, the TEE, four
-   reserved bytes, the SNP firmware and the microcode security versions. Record the CPUID bytes,
-   which are the processor's family, model and stepping: `19a002` on a Siena host. Record the VCEK's
-   product name, which follows the extension `1.3.6.1.4.1.3704.1.2` after two characters of
-   encoding, such as `..Genoa-A2`.
+   On the Advance-5, each guest prints these values:
 
-   **UNVERIFIED: the report version, the CPUID, the product name, the key and the digest.** The
-   verifier refuses a version below `03000000` or above `06000000`, a family byte other than `19`,
-   and a key byte that names a VLEK, the chip-secret VCEK or no key, and needs a change before step
-   3 can pass. A CPUID other than `19a002` is not a Siena part, and the release does not accept it.
-   A product name other than `Genoa-A2` means the guests' `release.toml` and `node.toml` must name
-   it: prepare the guests again with `PRODUCT_NAME` set to it. A digest that differs from
-   `measurement.json` means that `sev-snp-measure` and this QEMU disagree about the launch. Record
-   the values and stop.
+   ```text
+   a version 05000000 policy 0000030000000000 key 00
+   a reported TCB 0c00000000001c1c CPUID 19a002
+   ```
 
-3. Run the verifier for each guest:
+   The version is 5. The policy is `0x30000` in little-endian order, and the key byte `00` names the
+   VCEK as the report's signing key. The reported TCB's bytes are, in order, the boot loader, the
+   TEE, four reserved bytes, the SNP firmware and the microcode security versions: 0x0C, 0, 0x1C and
+   0x1C. The CPUID bytes are the processor's family, model and stepping, `19a002`, which is Siena.
+   The digest equals the last line, which is `measurement.json`'s `launch_digest`. The report data
+   equals the bundle hash, which shows that the report binds the enclave address, the configuration
+   and the TLS key that the guest serves.
+
+   The verifier refuses a version below `03000000` or above `06000000`, a family byte other than
+   `19`, and a key byte that names a VLEK, the chip-secret VCEK or no key, and needs a change before
+   step 3 can pass. A CPUID other than `19a002` is not a Siena part, and the release does not accept
+   it. A digest that differs from `measurement.json` means that `sev-snp-measure` and this QEMU
+   disagree about the launch. If any of these holds, record the values and stop.
+
+3. Run the verifier for each guest, ten seconds apart:
 
    ```shell
    for guest in a b c; do
      target/release/engine verify-attestation --attestation $SNP/$guest/attestation.json \
        --release $SNP/$guest/release.toml --processor Genoa
+     sleep 10
    done
    ```
 
-   Each run prints `verified: release <guest>, enclave 0x..., config node.toml`.
+   Each run prints `verified: release <guest>, enclave 0x..., config node.toml`. The verifier
+   fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
+   The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
+   last, and answers each one ten seconds apart. Run a refused check again after the pause.
+
+   The same command verifies on any other machine with an `engine` built from the same commit. Copy
+   each guest's `attestation.json` and `release.toml` from the host, and run the loop there.
 
 4. Set the Siena entry's `minimum_tcb` in each `release.toml` to the floor that AMD's bulletins give
    for EPYC 8004 processors, and run step 3 again. Take each component's highest level across the
@@ -710,15 +798,14 @@ report data's binding of the enclave address, the configuration and the TLS key.
    and needs the BIOS update that [Check SEV-SNP on the host](#check-sev-snp-on-the-host) describes.
    The production configuration's `[[tee.cpu_models]]` carries the same entry.
 
-5. Check the collateral that each guest relays, which a browser verifier uses:
+   On the Advance-5 with BIOS 2.03.OV05, the check fails at TCB[SNP]:
 
-   ```shell
-   curl -sk https://127.0.0.1:8081/v1/attestation/collateral > $SNP/a/collateral.json
-   target/release/engine verify-attestation --attestation $SNP/a/attestation.json \
-     --release $SNP/a/release.toml --processor Genoa --collateral $SNP/a/collateral.json
+   ```text
+   Error: the quote's reported TCB Tcb { boot_loader: 12, tee: 0, snp: 28, microcode: 28 } is below the release minimum Tcb { boot_loader: 0, tee: 0, snp: 29, microcode: 27 } for Genoa
    ```
 
-   The command prints the same `verified:` line as step 3.
+   Tell the owner, who asks OVHcloud for that BIOS update. Put `minimum_tcb` back to zero in each
+   `release.toml` for the steps that follow.
 
 ### Register each guest's key and confirm it runs
 
@@ -748,19 +835,51 @@ report data's binding of the enclave address, the configuration and the TLS key.
    ```
 
    Each guest prints `health 200`, and its `latestSeq` rises above zero once its first checkpoint is
-   accepted. The vault accepts a checkpoint only under the signature of the key it names, so a
-   rising `latestSeq` shows that the enclave's sealed key signs. Each guest raises `secret_missing`
-   for `alerts_critical_url`, because no Critical alert route is delivered to it, and runs without
-   that route.
+   accepted, which takes under a minute. The vault accepts a checkpoint only under the signature of
+   the key it names, so a rising `latestSeq` shows that the enclave's sealed key signs. Each guest
+   raises `secret_missing` for `alerts_critical_url`, because no Critical alert route is delivered
+   to it, and runs without that route.
 
-3. Restart one guest, to show that its sealed keys open again. Stop QEMU with `Ctrl-A x` in the
+3. Check the collateral that each guest relays, which a browser verifier uses, and read the product
+   name that its VCEK carries:
+
+   ```shell
+   for spec in a:8081 b:8082 c:8083; do
+     guest=${spec%:*}
+     curl -sk https://127.0.0.1:${spec#*:}/v1/attestation/collateral > $SNP/$guest/collateral.json
+     jq -r .vcek $SNP/$guest/collateral.json | cut -c3- | xxd -r -p \
+       | openssl x509 -inform der -noout -text | grep -A1 '1.3.6.1.4.1.3704.1.2'
+     target/release/engine verify-attestation --attestation $SNP/$guest/attestation.json \
+       --release $SNP/$guest/release.toml --processor Genoa --collateral $SNP/$guest/collateral.json
+   done
+   ```
+
+   For each guest, the product name follows the extension `1.3.6.1.4.1.3704.1.2` after two
+   characters of encoding: `..Genoa`. The verifier then prints the same `verified:` line as in
+   [Verify each guest's attestation](#verify-each-guests-attestation), from the relayed collateral
+   alone, without calling AMD's service. A product name other than `Genoa` means the guests'
+   `release.toml` and `node.toml` must name it: prepare the guests again with `PRODUCT_NAME` set to
+   it.
+
+   A trading server fetches its collateral only once the vault names its key, and before that it
+   serves only `/v1/attestation`, so this step follows the registration. Three guests that are
+   registered together ask AMD's service for the same VCEK at once, and one of them can be refused
+   with `429 Too Many Requests`. Until its next attempt, five minutes later, that guest answers
+   with this error:
+
+   ```text
+   {"error":"attestation collateral not fetched yet"}
+   ```
+
+4. Restart one guest, to show that its sealed keys open again. Stop QEMU with `Ctrl-A x` in the
    guest's `tmux` session (`sudo tmux attach -t guest-a`), then launch it again with step 1 of
    [Launch the guests](#launch-the-guests) for that guest alone. The disk no longer holds `new-key`,
-   because the first boot removed it. The guest serves its whole API again, under the same enclave
-   address.
+   because the first boot removed it. The guest logs `opened this release's sealed keys`, serves
+   `health 200` within a minute of its launch, and serves the same enclave address and bundle.
 
 Record in the release notes the vCPU model and count that the guests launched with, `EPYC-v4` and 4,
-and the host's processor and SEV firmware version.
+and the host's processor and SEV firmware version: an AMD EPYC 8224P with SEV firmware 1.58 build 2
+on the Advance-5.
 
 ## Boot the production variant
 
@@ -781,10 +900,17 @@ grep -E 'SEV: Status|a production build refuses mock providers' $SNP/production-
 ```
 
 The guest prints its `SEV: Status` line with `SecureTSC`, refuses the simulated providers, and
-powers off, which ends QEMU. The production variant's own launch digest is checked when its first
-production configuration runs, as [First deployment](deploy-and-rollback.md#first-deployment)
-describes. Both variants are measured by the same tool for the same guest shape, so a `dev` digest
-that matches its report shows that the tool and this host agree.
+powers off, which ends QEMU:
+
+```text
+[    1.541021] SEV: Status: SEV SEV-ES SEV-SNP SecureTSC
+    a production build refuses mock providers: tee.provider, custody.provider, feeds.provider set to "mock"
+```
+
+The production variant's own launch digest is checked when its first production configuration runs,
+as [First deployment](deploy-and-rollback.md#first-deployment) describes. Both variants are measured
+by the same tool for the same guest shape, so a `dev` digest that matches its report shows that the
+tool and this host agree.
 
 ## Measure inside the guest
 
@@ -929,6 +1055,10 @@ The host is ready, and the image is proven on it, when each of these holds:
 - The production variant launches and refuses the simulated providers.
 - The benchmark figures are recorded for the guest and the host.
 
+On the Advance-5 with BIOS 2.03.OV05, every item holds but two. Its reported TCB is below AMD's floor
+for EPYC 8004, so a release that carries the floor refuses its guests, and the benchmark figures
+wait for [Measure inside the guest](#measure-inside-the-guest).
+
 Escalate to the owner, with the step and its output, when any of these holds:
 
 - the processor reports no Secure TSC, or the BIOS cannot enable SEV-SNP and OVHcloud will not;
@@ -939,7 +1069,8 @@ Escalate to the owner, with the step and its output, when any of these holds:
 
 ## Sources
 
-Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26.
+Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26, and QEMU's
+`v11.2.0-rc2` tag, read on 2026-12-02.
 
 - Cloudflare, R2's pricing: Standard storage at $0.015 a GB-month, a million Class A and ten million Class B
   operations free a month, and no charge for egress: https://developers.cloudflare.com/r2/pricing/
@@ -968,8 +1099,8 @@ Each source was read on 2026-11-22, except R2's prices, read on 2026-11-26.
   https://github.com/torvalds/linux/blob/v6.18/Documentation/virt/kvm/x86/amd-memory-encryption.rst
 - Linux v6.18, the AMD IOMMU's refusal of SEV-SNP in passthrough mode:
   https://github.com/torvalds/linux/blob/v6.18/drivers/iommu/amd/init.c
-- QEMU, the commit that adds `secure-tsc` (committed 2026-08-17), in `v11.2.0-rc0` (2026-11-10)
-  and `v11.2.0-rc1` (2026-11-18) and not in `v11.1.3`:
+- QEMU, the commit that adds `secure-tsc` (committed 2026-08-17), in `v11.2.0-rc0` (2026-11-10),
+  `v11.2.0-rc1` (2026-11-18) and `v11.2.0-rc2` (2026-11-25) and not in `v11.1.3`:
   https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c0690ac5828fadb6242bfee79c008
 - Ubuntu 26.04 packages, `linux-image-generic` 7.0.0-42.42 and `qemu-system-x86` 10.2.1:
   https://packages.ubuntu.com/resolute/linux-image-generic and

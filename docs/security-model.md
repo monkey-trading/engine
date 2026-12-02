@@ -1550,8 +1550,9 @@ does not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
-- The SEV-SNP sealing key, the hardware quotes exchanged in a handover and the image's Secure TSC
-  launch are built to the firmware's guest interface, but have not yet run on SEV-SNP hardware.
+- The hardware quotes exchanged in a handover, and the delivery of secrets to an enclave, are built
+  to the firmware's guest interface, but have not yet run on SEV-SNP hardware. The SEV-SNP sealing
+  key and the image's Secure TSC launch have run on one test host, an AMD EPYC 8224P.
 - A release sets its firmware floor only as a minimum of the reported firmware versions for each
   CPU model. The verifier reads a report's mitigation vectors, which record the vulnerability fixes
   the host has had the firmware verify, but requires none, so a fix that needs that host step rather
@@ -1634,7 +1635,9 @@ The guest kernel reads that frequency from the hardware.
 
 Known limits:
 
-- None of these steps has yet run on SEV-SNP hardware, which alone can confirm them.
+- These steps have run on one SEV-SNP host, an AMD EPYC 8224P, where every guest launched with
+  Secure TSC. The server's refusal of an unprotected clock has therefore not been seen on SEV-SNP
+  hardware.
 
 ## Public certificates
 

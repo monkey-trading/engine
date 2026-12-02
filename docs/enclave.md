@@ -85,5 +85,8 @@ with the same features. Under plain QEMU, which has no SEV-SNP, the guest times 
 QEMU provides, and the simulated enclave skips the server's check.
 
 The documentation of `crates/node/src/tee/clock.rs` cites the processor manual, the SEV-SNP firmware
-interface and the Linux sources for each of these steps. **None of the three has yet been confirmed
-on SEV-SNP hardware.**
+interface and the Linux sources for each of these steps. All three hold on an AMD EPYC 8224P host.
+Each guest's kernel reports `SEV: Status: SEV SEV-ES SEV-SNP SecureTSC` and switches to the `tsc`
+clocksource at the host's 2550 MHz, and the server's check passes, so the server opens its keys. The
+server's refusal of an unprotected clock has not been seen on SEV-SNP hardware, because every guest
+on that host launched with Secure TSC.

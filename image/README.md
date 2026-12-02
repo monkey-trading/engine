@@ -9,8 +9,11 @@ bytes, and therefore the same SEV-SNP launch measurement. The server's attestati
 measurement to a bundle of three values: the server's enclave address, the SHA-256 of its
 configuration file, and the hash of its TLS key.
 
-**The image has not yet run on SEV-SNP hardware.** Booting it in a confidential VM, the hardware's
-attestation report and the firmware's launch measurement on a real host are not yet verified.
+The image boots as an SEV-SNP guest with Secure TSC on an AMD EPYC 8224P host, an OVHcloud
+Advance-5. There, each guest's hardware attestation report carries the launch digest in the image's
+`measurement.json` and binds the bundle that the server serves, and `engine verify-attestation`
+verifies it up to AMD's root. [SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host
+reports.
 
 ## Build
 
@@ -101,7 +104,7 @@ relay's bounds and its refresh schedule.
 
 ## Boot on an SEV-SNP host
 
-**These steps have not yet been run on hardware.** The host needs:
+The host needs:
 
 - SEV-SNP enabled in its firmware, on a processor that reports Secure TSC (CPUID Fn8000_001F_EAX
   bit 8);
@@ -113,9 +116,11 @@ relay's bounds and its refresh schedule.
 `scripts/snp-host-check.sh`, and launches the image with `scripts/snp-launch.sh`, which builds the
 command below from `measurement.json`.
 
-The launch flags must match `measurement.json`. `cbitpos` is 51 on Milan and later processors, and
-KVM sets the guest's TSC frequency to the host's unless `tsc-frequency` names another. The guest
-kernel refuses virtio devices without `iommu_platform=on`.
+The launch flags must match `measurement.json`. The flags below, with 4 vCPUs of type `EPYC-v4` and
+`iommu_platform=on` on every virtio device, launch the image on an EPYC 8224P host under QEMU
+`v11.2.0-rc2`, and its report then carries `measurement.json`'s launch digest. `cbitpos` is 51 on
+Milan and later processors, and KVM sets the guest's TSC frequency to the host's unless
+`tsc-frequency` names another. The guest kernel refuses virtio devices without `iommu_platform=on`.
 
 The guest takes two disks. The data disk, the first, holds the configuration as `config.toml`, and the log
 disk, the second, is mounted at `/data/log` and holds the log alone, since the writes of the other stores
@@ -216,7 +221,7 @@ policy = "0x30000"           # measurement.json's policy
 guest_features = "0x201"     # measurement.json's guest_features: SNPActive and SecureTSC
 
 [[cpu_models]]               # one per CPU model the release accepts: Siena (EPYC 8004) at launch
-product_name = "Genoa-A2"    # the productName its VCEK carries, as read from the host's VCEK
+product_name = "Genoa"       # the productName its VCEK carries: Siena's names its product line alone
 family = 0x19                # the CPUID family, model and stepping its reports carry
 model = 0xA0
 stepping = 0x02
