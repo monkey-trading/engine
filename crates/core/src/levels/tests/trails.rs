@@ -263,7 +263,8 @@ fn a_split_that_leaves_a_record_price_valid_but_its_stop_not_drops_the_trail_and
     // At 600000000 a short's 5,000 bps stop, 900000000, is valid; scaled by 4/3 its record price, 800000000,
     // is still valid and its stop, 1200000000, is past the input bound.
     h.price(AAPL, "600000000");
-    let named = |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)) };
+    let named =
+        |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)), guaranteed: false };
     crate::common::levels::open_with(&mut h, &wide, AAPL, Side::Sell, "0.00000004", "600000000", named(5_000));
     crate::common::levels::open_with(&mut h, &narrow, AAPL, Side::Sell, "0.00000004", "600000000", named(1_000));
     assert_eq!(h.engine.markets()[&AAPL].trail_peaks.held(), 2);
@@ -286,7 +287,8 @@ fn a_split_that_rounds_a_trailing_position_to_nothing_drops_the_trail_and_releas
     attest(&mut h, &other);
     fund(&mut h, &other, "100000");
     h.price(AAPL, "80");
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)), guaranteed: false };
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "1", "80", named);
     crate::common::levels::open_with(&mut h, &other, AAPL, Side::Buy, "1", "80", named);
     // One raw unit is left, which the split's three for four rounds to nothing.
