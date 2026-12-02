@@ -17,7 +17,7 @@ the owner to confirm; nothing here is applied.
 
 ## The quote
 
-## Short-dated volatility
+### Short-dated volatility
 
 The venue lists a daily series that expires at 08:00 UTC and none shorter, so the shortest implied volatility
 the public data holds is the daily series' own in its last hours. Its ATM level is the size-weighted median IV
@@ -70,21 +70,21 @@ night to the US open. A daily or weekly bet always ends in the hour from 07:00 t
 for BTC and 0.85 for ETH. The ratio of the core to the index by hour runs from 0.45 to 0.85 for BTC and 0.47
 to 0.92 for ETH (`results/hour_profile.csv`).
 
-The series' level carries more about the next hours than the index does. On the 1,604 BTC estimates that have
-an 08:00 settlement behind them, forecast from the last trade of their bucket, its log likelihood is higher by
-0.14 to 0.81 nats an estimate, by two standard errors or more in 6 of the 8 buckets
+The series' level carries more about the next hours than the index does. On the 3,254 BTC and ETH estimates
+that have an 08:00 settlement behind them, forecast from the last trade of their bucket, its log likelihood is
+higher by 0.14 to 0.81 nats an estimate, by two standard errors or more in 6 of the 8 buckets
 (`results/quote_base.csv`). It exists only for the last six hours before 08:00, so the proposal keeps the
 index as the quote's one always-present input and leaves the series' level as a refinement the feature may
 add, whose tails would need their own table.
 
 The smile's slope matters less than it looks. A binary is minus the call's slope in strike, so on the pooled
 smile, scaled to the core, a yes half a deviation below the index is worth 4 cents more than on a flat one and
-half a deviation above it 2 cents less. History sits at the flat price: 0.691 flat, 0.731 on the smile and
-0.701 in history below the index, and 0.309, 0.287 and 0.308 above it (BTC, hourly;
+half a deviation above it 2 cents less. History sits at the flat price: 0.691 flat, 0.732 on the smile and
+0.701 in history below the index, and 0.309, 0.286 and 0.308 above it (BTC, hourly;
 `results/smile_slope.csv`). The proposal prices on a flat smile and lets the tail floors carry what the wings
 would.
 
-## Jumps
+### Jumps
 
 The tails are not a normal's. Beyond three deviations of the core a normal has 0.13% of moves on a side, and
 history has 2.0% to 2.6% on BTC at every horizon. Beyond four it has 0.8% to 1.3% where a normal has none. The
@@ -100,7 +100,7 @@ quote that makes the median move a normal's makes the 99th percentile of the mov
 | Weekly, up / down | 0.177 / 0.166 | 0.099 / 0.090 | 0.060 / 0.051 | 0.037 / 0.032 | 0.021 / 0.022 | 0.014 / 0.014 | 0.009 / 0.009 |
 
 The shares move with the year (`results/jump_tails_by_year.csv`). Beyond two deviations on BTC's hourly moves
-they were 4.2% to 4.7% in 2023 and 7.2% to 7.4% in 2026, and beyond one deviation 13% to 14% in 2023 and 19%
+they were 4.2% to 4.7% in 2023 and 7.2% to 7.5% in 2026, and beyond one deviation 13% to 14% in 2023 and 19%
 to 20% in 2026. The table is the five-year average, and a parameter to re-estimate on live fills.
 
 A normal prices a strike three deviations out at 0.13 cents, and a client would buy yes at that price for a 2%
@@ -110,25 +110,26 @@ price of a strike below it at most one less the down share. A floor starts at on
 first value inside it, so that a price never rises with the strike. A bet's floors are those of the three
 horizons' tables weighted by the log of its life left, as its ratio is (`tail_floors`). Inside one deviation a
 normal on the core stands. It is within 2.1 cents of history on either side there. The base spread (below)
-covers the gap the two sides share. The one-sided part that the sample's drift adds, up to 2.1 cents, is not
-priced. The hourly tails rest on 48,263 windows, the daily on 2,010 independent days and the weekly on 286
-weeks, so the weekly floors at three deviations rest on 6 events.
+covers the gap the two sides share. The one-sided part that the sample's drift adds, up to 1.3 cents on a
+side, is not priced. The hourly tails rest on 48,263 windows, the daily on 2,010 independent days and the
+weekly on 286 weeks, so the weekly floors at three deviations rest on 6 events.
 
-## Bounds on the quote
+### Bounds on the quote
 
 The quote is the index times a ratio, so its bounds are on the quoted level, as the smile's are on its ATM
-level. They are its floor and ceiling over the history of every kind and every factor the hours left can give
-it; its step a minute and an hour, which is the index's times the largest ratio and factor (1.06 for BTC and
-1.18 for ETH); and the age past which a quote's price may be a cent wrong from a level that has since moved. A
-price moves by at most 0.242 of the level's relative change, at a strike one deviation out, so a cent is a
-relative drift of the level of 4.1%. `results/binary_hits.csv` counts how often history broke each:
+level. They are its floor and ceiling over the history of every multiple a bet can be quoted at (an hourly
+bet's ratio at each hour's factor, a daily or weekly bet's at its last hour's factor up to the day's mean of
+1); its step a minute and an hour, which is the index's times the largest multiple (0.85 for BTC and 0.92 for
+ETH); and the age past which a quote's price may be a cent wrong from a level that has since moved. A price
+moves by at most 0.242 of the level's relative change, at a strike one deviation out, so a cent is a relative
+drift of the level of 4.1%. `results/binary_hits.csv` counts how often history broke each:
 
 | Bound | BTC | ETH | History against it |
 |---|---|---|---|
 | Level floor | 10 points | 10 points | no hits in 297,018 quoted levels each |
-| Level ceiling | 200 points | 275 points | no hits |
-| Step per minute | 1 point | 1 point | 1 of 267,312 minutes (BTC), 11 of 267,316 (ETH) |
-| Step per hour | 8 points | 9.5 points | 48 of 49,501 hours (BTC), 41 of 49,501 (ETH) |
+| Level ceiling | 175 points | 225 points | no hits |
+| Step per minute | 0.75 points | 0.75 points | 4 of 267,312 minutes (BTC), 17 of 267,316 (ETH) |
+| Step per hour | 6.5 points | 7.5 points | 48 of 49,501 hours (BTC), 41 of 49,501 (ETH) |
 | Staleness | 10 minutes | 15 minutes | 208 of 267,157 windows (BTC), 147 of 267,090 (ETH) |
 
 The floor is the lowest multiple of 5 under the lowest quoted level, and the ceiling the next multiple of 25
@@ -158,7 +159,7 @@ no tighter.
 
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
-market's two books, 15:34 to 17:20 UTC on 02.12.2026; the thinnest snapshot is used):
+market's two books, 15:34 to 17:20 UTC on 2 December 2026; the thinnest snapshot is used):
 
 | Depth | BTC Coinbase, notional | BTC Coinbase, sweep cost | BTC Kraken, notional | BTC Kraken, sweep cost |
 |---|---|---|---|---|
@@ -209,24 +210,24 @@ A rung is `alpha` standard deviations of the bet's life, in the quote's own devi
 out to `H` deviations either side of the index, as round numbers: the strike step is the one of 1, 2, 2.5 and
 5 times a power of ten nearest `alpha` times a deviation at listing, in dollars. At `alpha` 0.5 adjacent yes
 prices at the money differ by 15 to 22 cents at the median level, which a trader reads as a change of odds. At
-0.25 they differ by 8 to 12 and the ladder holds twice the markets, and at 0.75 by 21 to 34
+0.25 they differ by 8 to 12 and the ladder holds twice the markets, and at 0.75 by 21 to 37
 (`results/ladder.csv`). The length covers 2.5 deviations either side. History settles outside a ladder that
-long 4% to 6.7% of the time (the tails above), and the yes price at an end rung is its floor, 3% to 4%.
+long 4% to 7.1% of the time (the tails above), and the yes price at an end rung is its floor, 3% to 4%.
 
 | BTC at the minute data's last price, $83,678 | Hourly | Daily | Weekly |
 |---|---|---|---|
-| A deviation of the quote at the median level | 27.1 bps | 150 bps | 435 bps |
+| A deviation of the quote at the median level | 26.5 bps | 150 bps | 435 bps |
 | Strike step at the 10th, 50th and 90th percentile of the index | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,500 |
 | Rungs, same levels | 11, 13, 9 | 13, 15, 11 | 9, 11, 11 |
-| Yes price step at the money | 0.17 | 0.16 | 0.22 |
-| Settles outside the ladder | 6.6% | 5.1% | 5.5% |
+| Yes price step at the money | 0.18 | 0.16 | 0.22 |
+| Settles outside the ladder | 6.4% | 5.1% | 5.5% |
 | Series listed a year, one market | 113,880 | 5,475 | 572 |
 
 ETH's steps at $2,534 are $5, $25 and $100 at the median level, and its rungs at the three levels are hourly
-11, 13, 15; daily 11, 15, 9; weekly 9, 11, 13. The count of series is the cost of the ladder. Markets are
-never removed from the engine's state, and the hourly bets list 24 ladders a day: 113,880 series a year for
-each of the two markets. At `alpha` 0.75 the hourly ladder is 7 rungs and 61,320 series, with yes prices 34
-cents apart.
+9, 13, 17; daily 11, 15, 9; weekly 9, 11, 13. The count of series is the cost of the ladder. Markets are never
+removed from the engine's state, and the hourly bets list 24 ladders a day: 113,880 series a year for each of
+the two markets. At `alpha` 0.75 the hourly ladder is 7 rungs and 61,320 series, with yes prices 35 cents
+apart.
 
 ## Spread, cut-off and payout caps
 
@@ -281,7 +282,7 @@ day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' b
 
 - The per-expiry cap does the work. A tighter per-strike cap only throttles volume at the same risk, so the
   proposal sets the tightest one that binds in at most 10% of series, 1.33 times the per-expiry cap. It binds
-  in 3% of series at most, and keeps 100% of the volume that a per-strike cap sixteen times the expiry's
+  in 3% of series at most, and keeps 99.5% of the volume that a per-strike cap sixteen times the expiry's
   allows.
 - The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is
   0.15% to 0.24% of NAV for BTC's hourly bets, 0.81% to 1.12% for its daily ones and 1.22% to 1.68% for its
@@ -293,11 +294,11 @@ day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' b
 The day's loss of both markets at the proposed caps and the base flow: a profit of 0.5% at the median, then
 1.0% at the 90th percentile, 2.7% at the 99th, 4.2% at the 99.9th and 5.3% at the 99.99th of NAV. BTC alone
 loses 2.4% at the 99.9th, ETH alone 2.4%. Spread income if every series filled to its cap each day would be
-about 0.64% of NAV a day, a ceiling on the book's revenue and not an estimate of it. The simulated flow is
-uninformed. Against clients who bought the side that wins, the caps bound each series' loss from the premiums
-collected over its life, at most 15.9% of NAV over the series a window can hold. They do not bound a day's
-loss, which also takes the marks at its start: a bet bought before the window at 0.90 and marked at 0.50 when
-it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
+about 0.64% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
+simulated flow is uninformed. Against clients who bought the side that wins, the caps bound each series' loss
+from the premiums collected over its life, at most 15.9% of NAV over the series a window can hold. They do not
+bound a day's loss, which also takes the marks at its start: a bet bought before the window at 0.90 and marked
+at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars and bind first for the hourly bets.
 A strike of an hourly BTC bet may pay at most $130, which is under 0.20% of NAV for any NAV above $64,000. For
@@ -317,9 +318,9 @@ price_tick_bps = 10
 symbol = "BTC-USD"
 lag_move_tenth_bps = 17
 atm_vol_floor_bps = 1000
-atm_vol_ceiling_bps = 20000
-max_step_per_minute_bps = 100
-max_step_per_hour_bps = 800
+atm_vol_ceiling_bps = 17500
+max_step_per_minute_bps = 75
+max_step_per_hour_bps = 650
 staleness_ms = 600000
 vol_ratio_by_life_bps = [[3600000, 5843], [86400000, 6626], [604800000, 7254]]
 hour_factor_bps = [11449, 10268, 9181, 8225, 7623, 7873, 8003, 8421, 8822, 8453, 7929, 8493, 9933, 12276, 14599, 13090, 11063, 11528, 10461, 10352, 10167, 9336, 9504, 9253]

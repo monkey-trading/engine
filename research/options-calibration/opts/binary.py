@@ -130,7 +130,7 @@ def ladder(spot, step, half_rungs):
 
 
 def lag_spread(delta_bp, lag_bps):
-    """The spread, as a width between the price a client pays and the price he sells back at, that covers what he could win
-    by acting on an index move the house has not yet priced: he pays half the width on the way in, and that half must equal
+    """The spread, as a width between the price a client pays and the price the client sells back at, that covers what the client could win
+    by acting on an index move the house has not yet priced: the client pays half the width on the way in, and that half must equal
     delta per basis point times the move the price can lag by (bps)."""
     return 2.0 * np.abs(delta_bp) * lag_bps

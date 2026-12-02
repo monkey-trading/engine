@@ -152,6 +152,16 @@ def test_a_bet_taken_before_the_window_is_marked_at_its_start():
     assert r["pnl"][:, 0].std() > 0
 
 
+def test_weekly_bets_taken_before_the_window_are_marked_at_its_start_and_later_ones_are_not(monkeypatch):
+    seen = []
+    real = H.window_pnl
+    monkeypatch.setattr(H, "window_pnl", lambda size, before, *a: seen.append(np.asarray(before).copy()) or real(size, before, *a))
+    day = market(n=24 * 800, vol=VOL, seed=11)
+    results(day, rules(), tilt=0.5, paths=300)
+    before = np.concatenate([b.ravel() for b in seen])
+    assert before.any() and not before.all()
+
+
 def test_window_pnl_marks_a_bet_taken_before_the_window_at_its_start():
     size, paid = np.array([10.0, 10.0]), np.array([0.9, 0.9])
     before = np.array([True, False])

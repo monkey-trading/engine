@@ -3,11 +3,11 @@
  "underlyings": {
   "BTC": {
    "level_floor_pts": 10.0,
-   "level_ceiling_pts": 200.0,
-   "step_minute_pts": 1.0,
-   "step_hour_pts": 8.0,
+   "level_ceiling_pts": 175.0,
+   "step_minute_pts": 0.75,
+   "step_hour_pts": 6.5,
    "staleness_ms": 600000,
-   "ratio_max": 1.0590650042721452,
+   "ratio_max": 0.8530477658281794,
    "lag_tenth_bps": 17,
    "hour_factor": [
     1.1449116921760376,
@@ -311,11 +311,11 @@
   },
   "ETH": {
    "level_floor_pts": 10.0,
-   "level_ceiling_pts": 275.0,
-   "step_minute_pts": 1.0,
-   "step_hour_pts": 9.5,
+   "level_ceiling_pts": 225.0,
+   "step_minute_pts": 0.75,
+   "step_hour_pts": 7.5,
    "staleness_ms": 900000,
-   "ratio_max": 1.1783992618651633,
+   "ratio_max": 0.9170551290149016,
    "lag_tenth_bps": 26,
    "hour_factor": [
     1.1217957753454275,

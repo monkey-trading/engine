@@ -93,3 +93,8 @@ def test_tails_standardise_by_the_core_and_leave_the_excess_in_the_tails(tmp_pat
     assert len(ratios["hourly"]) == 24 and info["hourly"]["mult_q999"] > 1.5
     y = [r for r in by_year if r["horizon"] == "hourly" and r["k"] == 1.0]
     assert [r["year"] for r in y] == [1970, 1971] and y[0]["n"] > 8000  # the test's hours start at the epoch and run 400 days
+
+
+def test_a_timestamp_belongs_to_its_utc_calendar_year():
+    ms = np.array([1672531199999, 1672531200000, 1704067199999, 1704067200000], np.int64)  # the ends and starts of 2023 and 2024
+    assert SS.utc_year(ms).tolist() == [2022, 2023, 2023, 2024]

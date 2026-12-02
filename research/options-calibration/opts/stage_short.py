@@ -167,6 +167,11 @@ def hourly_implied(est):
     return {h: float(np.median(v)) for h, v in implied.items() if len(v) >= 20}
 
 
+def utc_year(ms):
+    """The UTC calendar year of each timestamp in milliseconds."""
+    return np.asarray(ms, np.int64).astype("datetime64[ms]").astype("datetime64[Y]").astype(int) + 1970
+
+
 def year_rows(cur, name, years, z, ks=(1.0, 2.0, 3.0)):
     """The share of moves beyond each k on each side, by calendar year of the move's first hour."""
     out = []
@@ -202,7 +207,7 @@ def tails(cur, derived):
             z = unit / rho
             ratios[name] = rho
         np.save(derived / f"z_{cur}_{name}.npy", z.astype(np.float32))
-        years = (hours[idx][ok] // 1000 // 31_556_952 + 1970).astype(int)
+        years = utc_year(hours[idx][ok])
         by_year += year_rows(cur, name, years, z)
         info[name] = {"n": int(ok.sum()), "n_independent": int(ok.sum() // h), "rms_z": float(np.sqrt(np.mean(z ** 2))),
                       "mult_q99": S.vol_multiplier(z, 0.99), "mult_q999": S.vol_multiplier(z, 0.999)}

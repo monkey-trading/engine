@@ -10,7 +10,7 @@ LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
 OPTION_WINDOW_MIN = 30  # the option series' settlement average (#640): the daily and weekly bets settle as they do
 MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life takes more than a tenth of its variance
-REACH = 0.25  # of a rung's spacing: how far an attacker must move the settlement to flip the strike beside it
+REACH = 0.25  # of a rung's spacing: the push a payout ceiling is priced at, an assumption (an attacker beside a strike needs less)
 DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
 BAD_QUOTE_S = 60
 CUTOFF_SPREAD = 0.10  # the widest spread, a width, the lag term may ask at the money at the median level, which sets the cut-off
@@ -84,7 +84,9 @@ def toml(p: dict) -> str:
         "# Proposed by research/options-calibration for the owner's decision; not applied. The section and its keys are",
         "# a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is",
         "# 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of",
-        "# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. Times are milliseconds.",
+        "# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. A payout cap bounds what the house",
+        "# could lose on a series, its payout less the premiums it collected, checked after every fill: over one strike for its larger",
+        "# side, or over all of an expiry's strikes whichever way it settles. Times are milliseconds.",
         "# The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight",
         "# between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the",
         "# root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is then",

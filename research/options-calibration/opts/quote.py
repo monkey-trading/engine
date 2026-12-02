@@ -37,15 +37,17 @@ def ratio_at(ratios, hours_left):
 
 
 def all_ratios(short):
-    """Every ratio of the quoted level to the volatility index, each times the largest factor the hours left can give it."""
-    top = max(short["hour_profile"])
-    return [short["ratios"][k] * top for k in ("hourly", "daily", "weekly")]
+    """The largest multiple of the volatility index a bet of each kind is quoted at: an hourly bet at the busiest hour's factor, a
+    daily or weekly one at the day's root mean square of 1, which no stretch of the hours left to 08:00 exceeds for a life of whole days."""
+    r = short["ratios"]
+    return [r["hourly"] * max(short["hour_profile"]), r["daily"], r["weekly"]]
 
 
 def levels_at(cur, short, kind, hours_left):
-    """The quoted level, at every hour of the index's history, of a bet of `kind` with `hours_left` of life: the index times the
-    ratio of that life and the factor of the hour it ends in, which for an hourly bet is the hour it is struck in and for a
-    daily or weekly bet is the hour from 07:00 to 08:00."""
+    """The quoted level, at every hour of the index's history, of a bet of `kind` with at most an hour of life left: the index times
+    the ratio of that life and the factor of the hour it ends in, which for an hourly bet is the hour it is struck in and for a
+    daily or weekly bet is the hour from 07:00 to 08:00. A longer life takes the root mean square of the factors of its hours
+    (`remaining_factor`), which this does not."""
     ts, _, close = io.dvol(cur, 3600)
     prof = np.array(short["hour_profile"])
     f = prof[((ts // 3_600_000) % 24).astype(int)] if kind == "hourly" else prof[EXPIRY_HOUR - 1]
@@ -53,8 +55,11 @@ def levels_at(cur, short, kind, hours_left):
 
 
 def bound_levels(cur, short):
-    """Every quoted level a bound must hold: the index at each of the three ratios, at the lowest and the highest factor of the
-    hours a bet can have left."""
+    """Every quoted level a bound must hold: the index times each multiple a bet can be quoted at, at the lowest and the highest of
+    them. An hourly bet takes its hour's factor; a daily or weekly bet the factor of its last hour (07:00 to 08:00) at the least and
+    the day's root mean square of 1 at the most."""
     _, _, close = io.dvol(cur, 3600)
-    lo, hi = min(short["hour_profile"]), max(short["hour_profile"])
-    return [close * short["ratios"][k] * f for k in ("hourly", "daily", "weekly") for f in (lo, hi)]
+    prof, r = short["hour_profile"], short["ratios"]
+    pairs = [(r["hourly"], min(prof)), (r["hourly"], max(prof)), (r["daily"], prof[EXPIRY_HOUR - 1]), (r["daily"], 1.0),
+             (r["weekly"], prof[EXPIRY_HOUR - 1]), (r["weekly"], 1.0)]
+    return [close * ratio * f for ratio, f in pairs]

@@ -226,10 +226,10 @@ at a price between 0 and 1 and sold back at the live price less the spread.
 and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
 
 - **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's (0.58 to
-  0.80 of the index, and for the hours a bet has left their factors, which run from 0.76 to 1.46), not the
-  daily series' own level, which is 16% to 62% wider. The tails are not a normal's: a yes price is floored at
-  history's share of moves that far, from one deviation out, where a normal gives three deviations 0.13 cents
-  against 2% in history.
+  0.80 of the index, and for the hours a bet has left their factors, which run from 0.76 to 1.46 for BTC and
+  0.75 to 1.47 for ETH), not the daily series' own level, which is 16% to 62% wider. The tails are not a
+  normal's: a yes price is floored at history's share of moves that far, from one deviation out, where a
+  normal gives three deviations 0.13 cents against 2% in history.
 - **The settlement window** is 5 minutes for an hourly bet, the shortest under which a bad quote the engine
   admits moves the average by at most a quarter of a rung, and the options' 30 minutes for daily and weekly
   bets.
@@ -349,16 +349,17 @@ with both markets on the same ones and the seed fixed.
   as are a quarter of a rung for a push that flips a strike and a minute for a bad quote. The snapshots are 8
   books over 15:34 to 17:20 UTC on one day, and Asian hours, when books are thinnest, are not sampled. The lag
   term uses the markout spread of a CFD fill, which a binary may not share.
-- The house's day fills every series to its cap, every day, with no hedging and no sell-backs. It bounds the
-  loss and overstates the revenue. The 99.9th percentile of the loss rests on about 2,000 independent days. A
-  bet is taken at a uniformly random time in its open life, and the flow's lean, longshot habit and sizes are
-  assumed. The caps take the lowest of eight such flows, and none of them trades on information: the bound
-  against one that does is the sum of the caps.
+- The house's day fills every series to its cap, every day, with no hedging and no sell-backs, which sets the
+  spread income it reports for those flows and no ceiling on revenue, since sell-backs release capacity and
+  collect the spread again. The 99.9th percentile of the loss rests on about 2,000 independent days. A bet is
+  taken at a uniformly random time in its open life, and the flow's lean, longshot habit and sizes are
+  assumed. The caps take the lowest of eight such flows, and none of them trades on information. The caps
+  bound each series' loss from the premiums it collected, not a day's loss, which also takes the marks at its
+  start, so against clients who trade on information the day's loss has no bound the caps give.
 - The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
-  that ends at an hour; the ladder's round-number rounding is not simulated; and the series' own level, which
-  the next hours' moves follow more closely, is not a quote input.
-- Inside an hour the bridge is on the core volatility and puts no jump at a random moment of it, and a jump
-  after the cut-off is not modelled, so the hourly bets' loss is understated.
+  that ends at an hour; the ladder's round-number rounding is not simulated, a jump at a random moment inside
+  an hour and one after the cut-off are not modelled, so the hourly bets' loss is understated; and the series'
+  own level, which the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
 
@@ -385,10 +386,12 @@ first:
 
 ```shell
 python -I fetch.py depth --snapshots 24 --every 900 &
+DEPTH=$!
 python -I fetch.py short --currency BTC && python -I fetch.py short --currency ETH
 python -I fetch.py trades --currency BTC --from 2023-01-01 --windows-only
 python -I fetch.py trades --currency ETH --from 2023-01-01 --windows-only
 python -I run.py smiles
+wait $DEPTH   # the books take six hours
 python -I run.py shortvol && python -I run.py ladder && python -I run.py window
 python -I run.py binrules && python -I run.py binhouse && python -I run.py binproposal
 ```

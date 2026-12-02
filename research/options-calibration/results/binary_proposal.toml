@@ -1,7 +1,9 @@
 # Proposed by research/options-calibration for the owner's decision; not applied. The section and its keys are
 # a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is
 # 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of
-# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. Times are milliseconds.
+# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. A payout cap bounds what the house
+# could lose on a series, its payout less the premiums it collected, checked after every fill: over one strike for its larger
+# side, or over all of an expiry's strikes whichever way it settles. Times are milliseconds.
 # The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight
 # between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the
 # root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is then
@@ -20,9 +22,9 @@ price_tick_bps = 10
 symbol = "BTC-USD"
 lag_move_tenth_bps = 17
 atm_vol_floor_bps = 1000
-atm_vol_ceiling_bps = 20000
-max_step_per_minute_bps = 100
-max_step_per_hour_bps = 800
+atm_vol_ceiling_bps = 17500
+max_step_per_minute_bps = 75
+max_step_per_hour_bps = 650
 staleness_ms = 600000
 vol_ratio_by_life_bps = [[3600000, 5843], [86400000, 6626], [604800000, 7254]]
 hour_factor_bps = [11449, 10268, 9181, 8225, 7623, 7873, 8003, 8421, 8822, 8453, 7929, 8493, 9933, 12276, 14599, 13090, 11063, 11528, 10461, 10352, 10167, 9336, 9504, 9253]
@@ -88,9 +90,9 @@ max_strike_payout_usdc = "1900000"
 symbol = "ETH-USD"
 lag_move_tenth_bps = 26
 atm_vol_floor_bps = 1000
-atm_vol_ceiling_bps = 27500
-max_step_per_minute_bps = 100
-max_step_per_hour_bps = 950
+atm_vol_ceiling_bps = 22500
+max_step_per_minute_bps = 75
+max_step_per_hour_bps = 750
 staleness_ms = 900000
 vol_ratio_by_life_bps = [[3600000, 6235], [86400000, 7255], [604800000, 8011]]
 hour_factor_bps = [11218, 10800, 9284, 8219, 7485, 7755, 7935, 8461, 8633, 8305, 7832, 8358, 9467, 12436, 14709, 13025, 11242, 11634, 10275, 10056, 10557, 9446, 9936, 8956]

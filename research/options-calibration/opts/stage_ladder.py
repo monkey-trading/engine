@@ -7,6 +7,7 @@ import numpy as np
 
 from opts import binary as B
 from opts import io
+from opts import quote as Q
 from opts.common import CURRENCIES, RESULTS
 from opts.house import ncdf
 from opts.stage_bounds import read_csv, write_csv
@@ -68,6 +69,14 @@ def dvol_regimes(cur, days=730):
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
 
 
+def level_quantiles(cur, short, kind, days=730):
+    """The 10th, 50th and 90th percentile of the level a bet of `kind` is quoted at when it is listed, in volatility points: the
+    index times the kind's ratio, and for an hourly bet the factor of the hour it is struck in, as the quote has them."""
+    _, _, close = io.dvol(cur, 3600)
+    x = (Q.levels_at(cur, short, "hourly", 1.0) if kind == "hourly" else close * short["ratios"][kind])[-24 * days:]
+    return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
+
+
 def run(derived):
     short = json.loads((RESULTS / "short.json").read_text())
     rows, slope_rows, out = [], [], {}
@@ -76,12 +85,10 @@ def run(derived):
     for cur in CURRENCIES:
         spot = last_price(cur)
         reg = dvol_regimes(cur)
-        ratios = short[cur]["ratios"]
         out[cur] = {"spot": spot, "dvol": reg, "kinds": {}}
         for kind, life in LIFE_H.items():
             z = np.load(derived / f"z_{cur}_{kind}.npy")
-            for lab, d in reg.items():
-                atm = d * ratios[kind]
+            for lab, atm in level_quantiles(cur, short[cur], kind).items():
                 sd = atm / 100.0 * math.sqrt(life / 8760.0)
                 for a in ALPHAS:
                     step = B.round_step(a * sd * spot)
@@ -94,13 +101,13 @@ def run(derived):
                                      "outside_share": outside_share(z, n * a_eff), "series_per_year": (2 * n + 1) * PER_YEAR[kind]})
             sh = shapes[(cur, kind)]
             kappa = short[cur]["core_over_implied"][kind]  # the shape was measured on the implied level; the quote is the core's
-            atm = reg["q50"] * ratios[kind]
+            atm = level_quantiles(cur, short[cur], kind)["q50"]
             zs = [-3.0, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.0]
             smile, flat = slope_prices(atm, sh["skew"] * kappa, sh["curv"] * kappa, life, zs)
             for z, a_, f_ in zip(zs, smile, flat):
                 slope_rows.append({"currency": cur, "kind": kind, "strike_sd": z, "flat_price": float(f_), "smile_price": float(a_),
                                    "history_price": history_price([r for r in tails if r["currency"] == cur and r["horizon"] == kind], z)})
-            out[cur]["kinds"][kind] = {"sd_bps_median": 1e4 * reg["q50"] * ratios[kind] / 100.0 * math.sqrt(life / 8760.0)}
+            out[cur]["kinds"][kind] = {"sd_bps_median": 1e4 * atm / 100.0 * math.sqrt(life / 8760.0)}
     write_csv(RESULTS / "ladder.csv", rows)
     write_csv(RESULTS / "smile_slope.csv", slope_rows)
     (RESULTS / "ladder.json").write_text(json.dumps(out, indent=1))

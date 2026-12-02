@@ -41,9 +41,7 @@ def test_caps_scale_linearly_with_the_budget_and_keep_the_ratio(book):
 
 
 def test_each_key_alone_loses_the_same_at_the_quantile_before_the_joint_scaling(book):
-    unit = H.day_totals(book, {key: (1.0, 1.0) for key in book})
-    a = {key: 1.0 / len(book) * 0.05 / float(np.quantile(-unit[key]["pnl"], 0.999)) for key in book}
-    alone = [float(np.quantile(-a[key] * unit[key]["pnl"], 0.999)) for key in book]
+    alone = list(SB.size(book, 2.0)["loss_q99.9_by_key"].values())  # one joint scaling keeps what the equal shares gave
     assert max(alone) == pytest.approx(min(alone), rel=1e-6)
 
 

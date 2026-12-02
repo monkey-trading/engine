@@ -46,13 +46,13 @@ def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_
 def test_every_level_a_bound_must_hold_is_listed(index):
     lv = Q.bound_levels("BTC", SHORT)
     lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
-    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75 * 1.2)  # the weekly ratio at the busiest hour
+    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75)  # the weekly ratio at the day's root mean square: no bet is quoted at 0.75 * 1.2
 
 
 def test_bounds_are_rounded_outward_and_scaled_by_the_largest_ratio(index):
     v = SP.bounds_for("BTC", SHORT)
     close_h, close_m = index
-    assert v["ratio_max"] == pytest.approx(0.75 * 1.2) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 75.0  # 50 * 0.4; 1.1 * 56 * 0.9
+    assert v["ratio_max"] == pytest.approx(0.75) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 50.0  # 50 * 0.4; 1.1 * 56 * 0.75
     assert v["step_minute_pts"] >= 0.2 * v["ratio_max"] and v["step_minute_pts"] % 0.25 == 0
     assert v["step_hour_pts"] >= 6.0 * v["ratio_max"] and v["step_hour_pts"] % 0.5 == 0  # the index's largest hourly step is 6
     assert v["staleness_ms"] % 60_000 == 0 and v["staleness_ms"] >= 60_000
@@ -77,5 +77,5 @@ def test_history_never_breaks_the_bounds_it_set_and_the_hits_count_what_exceeds_
     assert again["step per hour"]["hits"] > 0 and again["step per hour"]["share"] == again["step per hour"]["hits"] / again["step per hour"]["observations"]
 
 
-def test_the_largest_ratio_is_each_kinds_times_the_busiest_hour():
-    assert sorted(Q.all_ratios(SHORT)) == pytest.approx(sorted([0.5 * 1.2, 0.7 * 1.2, 0.75 * 1.2]))
+def test_the_largest_multiple_is_the_hourly_ratio_at_the_busiest_hour_and_the_others_at_the_days_mean():
+    assert sorted(Q.all_ratios(SHORT)) == pytest.approx(sorted([0.5 * 1.2, 0.7, 0.75]))
