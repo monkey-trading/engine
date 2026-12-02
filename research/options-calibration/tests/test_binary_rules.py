@@ -152,7 +152,7 @@ def test_daily_strikes_a_push_can_flip_beside_a_weekly_strike():
     assert P.daily_strikes_in_reach(100.0, 500.0) == 0  # a push under half a rung reaches none
     assert P.daily_strikes_in_reach(1300.0, 500.0) == 3
     assert P.daily_strikes_in_reach(125.0, 100.0) == 2  # a quarter of a $500 weekly rung over $100 daily: the push straddles the weekly strike
-    assert P.daily_strikes_in_reach(500.0, 500.0, compatible=False) == 2
+    assert P.daily_strikes_in_reach(100.0, 500.0, compatible=False) == 1  # grids that may coincide: the strike itself is a daily one
 
 
 def test_a_weekly_step_is_compatible_with_a_daily_step_that_divides_it():
@@ -182,3 +182,20 @@ def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top():
     from opts import stage_binrules as R
     assert R.ceiling_spacing_bps(12.0, 83_000.0, 99_600.0) == pytest.approx(10.0)  # $100 over $99,600 is 10.04 bps; 12 bps at 83,000 scales to 10
     assert R.ceiling_spacing_bps(12.0, 83_000.0, 83_000.0) == 12.0  # a band that ends at the reference price changes nothing
+
+
+def test_a_weekly_step_follows_the_daily_step_it_is_held_with():
+    assert L.ladder_step("daily", 0.5, 0.0027, 83_000.0) == B.round_step(0.5 * 0.0027 * 83_000.0)
+    d = L.ladder_step("daily", 0.5, 0.0027, 83_000.0)
+    w = L.ladder_step("weekly", 0.5, 0.0195, 83_000.0, d)
+    assert P.steps_compatible(w, d) and w >= d
+
+
+def test_the_weekly_band_uses_the_weekly_step_rule_and_holds_the_reference_price():
+    from opts import stage_binrules as R
+    rows = [{"currency": "BTC", "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": sd,
+             "step_usd": L.ladder_step(k, 0.5, sd / 1e4, 150_000.0, 1000.0 if k == "weekly" else None)} for k, sd in (("daily", 27.0), ("weekly", 195.0))]
+    rows[0]["step_usd"] = L.ladder_step("daily", 0.5, 0.0027, 150_000.0)
+    rows[1]["step_usd"] = L.ladder_step("weekly", 0.5, 0.0195, 150_000.0, rows[0]["step_usd"])
+    lo, hi = R.spot_band("BTC", "weekly", rows, 150_000.0, 30)
+    assert lo <= 150_000.0 <= hi

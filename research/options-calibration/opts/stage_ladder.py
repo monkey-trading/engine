@@ -36,6 +36,14 @@ def weekly_step(step, daily_step):
     return daily_step * max(1, round(step / daily_step))
 
 
+def ladder_step(kind, alpha, sd, spot, daily_step=None):
+    """The strike step in dollars of a bet of `kind` whose life has a deviation `sd` (a fraction of the index) at the index `spot`: the
+    round number nearest `alpha` of it, and for a weekly bet the whole number of daily steps nearest that (`daily_step` is the
+    daily step the week's days are held at)."""
+    step = B.round_step(alpha * sd * spot)
+    return weekly_step(step, daily_step) if kind == "weekly" else step
+
+
 def price_step_at_the_money(alpha_eff):
     """The yes price's drop from the rung just below the index to the one just above, for a flat smile."""
     return float(ncdf(alpha_eff / 2.0) - ncdf(-alpha_eff / 2.0))
@@ -127,11 +135,9 @@ def run(derived, spots=None):
             for lab, atm in level_quantiles(cur, short[cur], kind).items():
                 sd = atm / 100.0 * math.sqrt(life / 8760.0)
                 for a in ALPHAS:
-                    step = B.round_step(a * sd * spot)
+                    step = ladder_step(kind, a, sd, spot, daily_steps.get((lab, a)))  # a weekly step is a whole multiple of the daily step
                     if kind == "daily":
                         daily_steps[(lab, a)] = step
-                    elif kind == "weekly":
-                        step = weekly_step(step, daily_steps[(lab, a)])  # a whole multiple of the daily step, so the weekly grid can be offset from it
                     a_eff = step / (sd * spot)
                     for hw in HALF_WIDTHS:
                         n = rungs_each_side(hw, step, spot, sd)

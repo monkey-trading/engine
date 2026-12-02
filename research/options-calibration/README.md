@@ -258,7 +258,7 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
 | Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
-| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
+| Per-strike ceiling | $130,000 | $180,000 | $130,000 | $410,000 |
 
 ## Method
 

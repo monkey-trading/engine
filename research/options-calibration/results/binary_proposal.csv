@@ -1,5 +1,5 @@
 currency,kind,window_min,cutoff_min,base_spread,max_strike_payout_share,max_expiry_payout_share,max_strike_payout_usdc,nav_where_the_ceiling_binds
 BTC,daily,30,45,0.035,0.01524,0.01143,130000.0,8530183.72703412
-BTC,weekly,30,45,0.035,0.02242,0.01682,740000.0,33006244.424620874
+BTC,weekly,30,45,0.035,0.02242,0.01682,180000.0,8028545.941123997
 ETH,daily,30,45,0.035,0.01526,0.01145,130000.0,8519003.93184797
 ETH,weekly,30,45,0.035,0.02245,0.01684,410000.0,18262806.236080177

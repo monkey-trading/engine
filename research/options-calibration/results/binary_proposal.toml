@@ -19,7 +19,9 @@
 # way: a spread is the width between what a client pays and what the client sells back at, and half of it is paid on the way in. A
 # bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is the round number in `strike_steps_tenths`
 # nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its listing, and it holds the rungs that cover
-# `ladder_half_length_sd_bps` of them either side of the index. Each expiry has a grid of its own: the weekly grid is shifted by
+# `ladder_half_length_sd_bps` of them either side of the index. A weekly step is the whole number of daily steps nearest that round
+# number (it is then not always in `strike_steps_tenths`), and the days of a week keep the daily step the weekly was listed with,
+# so that the shift below holds all week. Each expiry has a grid of its own: the weekly grid is shifted by
 # `strike_offset_of_daily_rung_bps` of a daily rung, so that a daily push reaches no weekly strike (the weekly step is a whole multiple of the daily step), and the
 # weekly ceiling is net of the daily strikes a weekly push still reaches. Hourly expiries are not listed.
 [genesis.params.binaries]
@@ -72,14 +74,14 @@ life_ms = 604800000
 settlement_window_ms = 1800000
 cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
-strike_steps_tenths = [10, 20, 25, 50]
+strike_step_whole_multiple_of_daily = true
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 350
 max_spread_bps = 2000
 max_strike_payout_tenth_bps = 2242
 max_expiry_payout_tenth_bps = 1682
 strike_offset_of_daily_rung_bps = 5000
-max_strike_payout_usdc = "740000"
+max_strike_payout_usdc = "180000"
 
 [[genesis.params.binaries.underlyings]]
 symbol = "ETH-USD"
@@ -128,7 +130,7 @@ life_ms = 604800000
 settlement_window_ms = 1800000
 cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
-strike_steps_tenths = [10, 20, 25, 50]
+strike_step_whole_multiple_of_daily = true
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 350
 max_spread_bps = 2000

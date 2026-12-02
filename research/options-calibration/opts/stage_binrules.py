@@ -9,6 +9,7 @@ from opts import binproposal as P
 from opts import quote
 from opts.common import CURRENCIES, RESULTS
 from opts.stage_bounds import read_csv, write_csv
+from opts.stage_ladder import ladder_step
 from opts.stage_window import push_costs
 
 ALPHA = 0.5  # rung spacing, standard deviations of the bet's life
@@ -40,7 +41,15 @@ def spot_band(cur, kind, ladder_rows, spot, window_min):
            and r["half_width_sd"] == HALF_WIDTH_SD][0]
     step, sd = row["step_usd"], row["sd_bps"] / 1e4
     shift = P.bad_quote_shift_bps(window_min)
-    ok = lambda s: B.round_step(ALPHA * sd * s) == step and shift <= P.REACH * step / s * 1e4
+    daily_sd = None
+    if kind == "weekly":
+        daily_sd = [r for r in ladder_rows if r["currency"] == cur and r["kind"] == "daily" and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
+                    and r["half_width_sd"] == HALF_WIDTH_SD][0]["sd_bps"] / 1e4
+
+    def step_at(s):
+        return ladder_step(kind, ALPHA, sd, s, ladder_step("daily", ALPHA, daily_sd, s) if daily_sd else None)
+
+    ok = lambda s: step_at(s) == step and shift <= P.REACH * step / s * 1e4
     grid = [spot * 1.005 ** i for i in range(-200, 201)]
     inside = [s for s in grid if ok(s)]
     return (min(inside), max(inside)) if inside else (spot, spot)

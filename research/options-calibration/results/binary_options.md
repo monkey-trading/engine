@@ -195,7 +195,7 @@ attacker who sees the average near a strike needs less, and the ceiling falls st
 | ETH hourly | $0 | $10 | $110 | $1,500 |
 | BTC daily | $780 | $11,000 | $130,000 | $380,000 |
 | ETH daily | $6,000 | $32,000 | $130,000 | $400,000 |
-| BTC weekly | $110,000 | $340,000 | $1,000,000 | $2,400,000 |
+| BTC weekly | $17,000 | $240,000 | $440,000 | $1,400,000 |
 | ETH weekly | $76,000 | $250,000 | $670,000 | $2,200,000 |
 
 A longer window multiplies the ceiling and divides the bad quote's move, and costs variance and answers (BTC,
@@ -213,8 +213,8 @@ hourly):
 The proposal takes the shortest window under which a bad quote moves the average by at most a quarter of a
 rung: the options' 30 minutes for the daily and weekly bets (an hourly bet would need 5 minutes, in both
 markets). Their answers change for 1.9% and 0.8% of bets (BTC), as the options' do, and their rungs are wide
-enough that the same bad quote moves them 0.007 of one. The average of an hourly bet starts 5 minutes before
-expiry, so the quote at the cut-off still prices the whole of it.
+enough that the same bad quote moves them 0.007 of one. The average of an hourly bet would start 5 minutes
+before expiry, so the quote at the cut-off still prices the whole of it.
 
 ## The strike ladder
 
@@ -272,9 +272,9 @@ left is quoted at the hourly ratio. The width in cents, by minutes to expiry (`r
 | ETH daily, at the median level of its last hour (35.3) |  |  |  | 13.1 | 8.3 | 6.6 |
 | BTC weekly, at the median level of its last hour (21.3) |  |  |  | 14.4 | 9.1 | 7.2 |
 
-An hourly bet is therefore open for its first 40 minutes, and a daily or weekly bet closes 45 minutes before
-its expiry. In the quietest tenth of hours the spread at the cut-off is wider (12.9 cents for an hourly BTC
-bet), so the quote also refuses a bet whose spread would be over 20 cents. That guard is not reached at these
+An hourly bet would be open for its first 40 minutes, and a daily or weekly bet closes 45 minutes before its
+expiry. In the quietest tenth of hours the spread at the cut-off is wider (12.9 cents for an hourly BTC bet),
+so the quote also refuses a bet whose spread would be over 20 cents. That guard is not reached at these
 cut-offs in history's quiet hours, and a collapse in volatility would reach it (`results/binary_refusal.csv`).
 Selling a bet back stays open until the window starts. It is a trade against the same quote, and against the
 same caps where it adds to the house's net payout. The limit on a spread applies to a new bet here; whether a
@@ -318,8 +318,8 @@ bound a day's loss, which also takes the marks at its start: a bet bought before
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars. A strike of a daily BTC bet may
-pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $740,000: the
-ceiling its own push would allow, $1,000,000, less the 2 daily strikes the same push still reaches (see [the
+pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $180,000: the
+ceiling its own push would allow, $440,000, less the 2 daily strikes the same push still reaches (see [the
 offset grids](#the-offset-grids)).
 
 ### The offset grids
@@ -331,10 +331,13 @@ push that flips it flips both and pays both ceilings. The weekly grid is shifted
 every weekly strike lies half a daily rung from the nearest daily one, and a daily push, a quarter of a daily
 rung, reaches none. A weekly push, a quarter of a weekly rung, still sweeps up to 2 daily strikes around the
 weekly strike it flips, shifted or not, so the weekly ceiling is the cost of its push less those daily
-ceilings: everything one push flips pays no more than the push costs. Where the weekly step is not a whole
-multiple of the daily step the grids may coincide, and the stage nets as if they do. The shift is
-`strike_offset_of_daily_rung_bps` in the proposal. The house's simulated day lists its strikes at the series'
-listing index, with no rounding or shift (see the limits).
+ceilings: everything one push flips pays no more than the push costs. A weekly step is the whole number of
+daily steps nearest the round number its own rule gives, and the days of a week keep the daily step the weekly
+was listed with, whatever their own level, so the shift holds all week; a daily step held larger or smaller
+than a day's own only widens or narrows its rungs, and the ceilings are priced at the 10th percentile level's
+step. Where the weekly step is not a whole multiple of the daily step the grids may coincide, and the stage
+nets as if they do. The shift is `strike_offset_of_daily_rung_bps` in the proposal. The house's simulated day
+lists its strikes at the series' listing index, with no rounding or shift (see the limits).
 
 ### Hourly expiries
 
@@ -395,7 +398,7 @@ max_strike_payout_usdc = "130000"
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
 | Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
-| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
+| Per-strike ceiling | $130,000 | $180,000 | $130,000 | $410,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
 of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the

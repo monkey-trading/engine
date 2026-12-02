@@ -57,10 +57,10 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 740000.0,
+     "payout_ceiling_usdc": 180000.0,
      "cap_strike_tenth_bps": 2242,
      "cap_expiry_tenth_bps": 1682,
-     "payout_ceiling_gross_usdc": 1000000.0,
+     "payout_ceiling_gross_usdc": 440000.0,
      "daily_strikes_in_reach": 2
     }
    },
