@@ -226,12 +226,12 @@ fn growth(room: i128, at: i128, spread: i128) -> i128 {
 }
 
 /// The lowest mid `m` with `m - floor(m x ceiling / 100,000)` at least `price`, in raw units.
-fn sell_reach(price: i128, ceiling: i64) -> i128 {
+pub(crate) fn sell_reach(price: i128, ceiling: i64) -> i128 {
     reach(Fixed::from_raw(price), Side::Sell, ceiling).raw()
 }
 
 /// The highest mid `m` with `m + floor(m x ceiling / 100,000)` at most `price`, in raw units.
-fn buy_reach(price: i128, ceiling: i64) -> i128 {
+pub(crate) fn buy_reach(price: i128, ceiling: i64) -> i128 {
     if price < 0 {
         return -1;
     }

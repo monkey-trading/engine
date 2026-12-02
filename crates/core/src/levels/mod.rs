@@ -19,6 +19,9 @@
 //! - **Lifecycle.** Levels follow the whole position: an add or a partial close keeps them, and every
 //!   full close, a reversal and a split that rounds the position to zero removes them, each with an
 //!   event saying why.
+//! - **Trailing stop.** From `V96` the stop loss may be a trail in bps (`trail`, `peaks`): it follows the
+//!   index's best since it attached and fires as a stop loss does. A position holds a stop loss or a
+//!   trail, never both.
 //! - **Slots.** A market's levels use one slot of the account's resting-order limit; a first level
 //!   on a position needs a free one, and a falling tier never removes levels already set.
 
@@ -26,11 +29,17 @@ mod bounds;
 mod closing;
 mod index;
 mod keys;
+mod peaks;
 mod request;
+mod trail;
 mod trigger;
 
 pub use bounds::check_level_distance_range;
 pub(crate) use keys::LevelKey;
+pub(crate) use peaks::Merged;
+pub use peaks::{MAX_PEAKS_PER_SIDE, Peak, TrailPeaks};
+pub use trail::{MAX_TRAIL_BPS, MAX_TRAILS_PER_MARKET, Trail};
+pub(crate) use trail::{TrailRefused, stop_at, trail_reach};
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +53,9 @@ pub struct PositionLevels {
     pub take_profit: Option<Fixed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_loss: Option<Fixed>,
+    /// From `V96`, the stop loss held as a trail, in place of a fixed one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail: Option<Trail>,
 }
 
 /// Which of a position's levels.
@@ -76,6 +88,10 @@ pub enum LevelsRemoved {
     Reversed,
     /// The fill of the order naming them left no position on the order's side.
     NotOpened,
+    /// A trailing stop an entry order's fill would attach found its market holding the most it may.
+    TooManyTrails,
+    /// A trailing stop an entry order's fill would attach found its first stop no valid price.
+    TrailUnpriceable,
 }
 
 /// What a fill's booking is, which says why a full close removes the position's levels.
@@ -89,29 +105,40 @@ pub(crate) enum FillCause {
 }
 
 impl PositionLevels {
-    /// The levels `take_profit` and `stop_loss` name, or `None` when they name neither.
-    pub fn named(take_profit: Option<Fixed>, stop_loss: Option<Fixed>) -> Option<Self> {
-        (take_profit.is_some() || stop_loss.is_some()).then_some(PositionLevels { take_profit, stop_loss })
+    /// The levels `take_profit`, `stop_loss` and a trail of `trail_bps` name, or `None` when they name
+    /// none. A named trail has not attached, so its `since` is zero.
+    pub fn named(take_profit: Option<Fixed>, stop_loss: Option<Fixed>, trail_bps: Option<i64>) -> Option<Self> {
+        let trail = trail_bps.map(Trail::named);
+        (take_profit.is_some() || stop_loss.is_some() || trail.is_some()).then_some(PositionLevels {
+            take_profit,
+            stop_loss,
+            trail,
+        })
     }
 
-    /// Whether neither level is set.
+    /// Whether no level is set.
     pub fn is_empty(&self) -> bool {
-        self.take_profit.is_none() && self.stop_loss.is_none()
+        self.take_profit.is_none() && self.stop_loss.is_none() && self.trail.is_none()
     }
 
-    /// These levels set over `held`: each level set here in place of `held`'s, and `held`'s other.
+    /// These levels set over `held`: each level set here in place of `held`'s, and `held`'s other. A
+    /// stop loss and a trail replace each other, so one named here removes `held`'s of either kind.
     pub fn over(self, held: PositionLevels) -> PositionLevels {
+        let names_stop = self.stop_loss.is_some() || self.trail.is_some();
         PositionLevels {
             take_profit: self.take_profit.or(held.take_profit),
-            stop_loss: self.stop_loss.or(held.stop_loss),
+            stop_loss: if names_stop { self.stop_loss } else { held.stop_loss },
+            trail: if names_stop { self.trail } else { held.trail },
         }
     }
 
-    /// The levels set here that `held` does not already hold: those a change sets anew or moves.
+    /// The levels set here that `held` does not already hold: those a change sets anew or moves. A trail
+    /// of the bps `held` already trails at is not moved, and keeps its best.
     pub fn moved_from(self, held: PositionLevels) -> PositionLevels {
         PositionLevels {
             take_profit: self.take_profit.filter(|level| held.take_profit != Some(*level)),
             stop_loss: self.stop_loss.filter(|level| held.stop_loss != Some(*level)),
+            trail: self.trail.filter(|trail| held.trail.map(|held| held.bps) != Some(trail.bps)),
         }
     }
 

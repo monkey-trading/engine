@@ -259,7 +259,9 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | --- | --- | --- |
 | `POST /v1/orders`, naming no level | `OrderRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint64 clientId`, `uint32 market`, `string side`, `int128 qty`, `string kind`, `int128 price`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, `bool reduceOnly` |
 | `POST /v1/orders`, naming a take profit or stop loss | `OrderWithLevels` | The fields of `OrderRequest`, then `bool hasTakeProfit`, `int128 takeProfit`, `bool hasStopLoss`, `int128 stopLoss` |
-| `POST /v1/positions/levels` | `SetPositionLevels` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint32 market`, `bool hasTakeProfit`, `int128 takeProfit`, `bool hasStopLoss`, `int128 stopLoss` |
+| `POST /v1/orders`, naming a trailing stop | `OrderWithTrail` | The fields of `OrderWithLevels`, then `int64 trailBps` |
+| `POST /v1/positions/levels`, naming no trailing stop | `SetPositionLevels` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint32 market`, `bool hasTakeProfit`, `int128 takeProfit`, `bool hasStopLoss`, `int128 stopLoss` |
+| `POST /v1/positions/levels`, naming a trailing stop | `SetPositionTrail` | The fields of `SetPositionLevels`, then `int64 trailBps` |
 | `POST /v1/orders/cancel` | `CancelRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint64 orderId` |
 | `POST /v1/orders/cancel-all` | `CancelAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt` |
 | `POST /v1/positions/close-all` | `CloseAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `CloseEntry[] closes`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `CloseEntry` is `uint32 market`, `int128 quoted` |
@@ -772,7 +774,7 @@ prices.
 | `close_fees` | By market, the position's opening time `opened_at`, the profit fee `fee_bps` that closing it now would pay on a gain, and `falls_at`, when that rate next falls, or `null` once it has reached the base rate. |
 | `volume` | The account's volume tier and its progress, as described below. |
 | `weekend_margins` | By market, for each position in a market with a weekend margin: the market's `weekend_margin` fields and `required`, the margin requirement the account must meet over the gap at the current prices. Absent when there is none. The production trading settings give no market a weekend margin, so the production trading server leaves the field out of every account. |
-| `levels` | By market, each position's `take_profit` and `stop_loss`. A level that is not set is left out, and the field is absent while no position has one. |
+| `levels` | By market, each position's `take_profit` and `stop_loss`, and for a trailing stop its `trail_bps` and the `trailing_stop` it stands at now. A level that is not set is left out, and the field is absent while no position has one. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
@@ -965,6 +967,7 @@ about other accounts. A client finds its own outcome by `account` and `client_id
 | `kind` | Object | The order type, as described below. |
 | `reduce_only` | Boolean, optional | When true, the order may only reduce an existing position. The default is false. |
 | `take_profit`, `stop_loss` | Decimal, optional | Levels that the position the order leaves on its side takes, in place of any it has. |
+| `trail_bps` | Integer, optional | A trailing stop, in basis points, that the position takes in place of its stop loss, as described under trailing stops. An order cannot name both `stop_loss` and `trail_bps`. |
 | `auth` | Object | The signature, nonce and expiry. |
 
 `kind` is one of the following objects:
@@ -1002,6 +1005,8 @@ The most common rejection reasons are these:
 | `house_capacity` | The trade would take the house's exposure past its cap. |
 | `close_spread_ceiling` | A reversal's spread would exceed the market's closing spread cap. Closing the position alone stays possible. |
 | `tier_order_limit`, `too_many_orders` | The account already has as many working orders as its volume tier, or the trading settings, allow. |
+| `trail_out_of_range` | A trailing stop's `trail_bps` is below the market's minimum distance or above 5,000. The rejection gives `bps`, `min_bps` and `max_bps`. |
+| `too_many_trails` | The market already holds the most trailing stops it allows, or the record of its highs or lows has no room for a stop that attaches short of its newest entry. `max` gives the limit reached. |
 | `level_too_close` | A take profit or stop loss lies closer than the market's minimum distance, as described below. |
 | `invalid_order` | The order cannot be accepted as written, with the cause in `reason`, such as `qty out of range` or `below minimum order notional`. |
 | `invalid_nonce`, `expired`, `expiry_too_far` | The nonce or expiry failed when the engine processed the request. |
@@ -1066,6 +1071,21 @@ of these reasons:
 | `level_too_close` | A new or moved level lies within the market's minimum distance of the current closing price. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
 | `tier_order_limit`, `too_many_orders` | The position's first level needs a working-order place, and the account has none free. A position's two levels together take one place. |
 | `invalid_order` | The account has no position in the market, a level is out of range, or the market has no price to measure from. |
+
+### Trailing stops
+
+A position's stop loss can be a trailing stop instead: `trail_bps` on an order or on
+`POST /v1/positions/levels`, in place of `stop_loss`. For a long, the stop stands `trail_bps` basis
+points below the highest index the market has made since the trailing stop was set, and it only
+moves up; for a short, it stands that far above the lowest index and only moves down. A trailing
+stop fires as a stop loss does: when the price at which the whole position would close reaches it,
+the engine closes the position at that price, and produces `position_level_triggered` with the
+stop's price. `trail_bps` must be at least the market's `min_level_distance_bps` and at most 5,000,
+and the first stop must lie at least the minimum distance beyond the closing price. A position has a
+stop loss or a trailing stop, never both: naming one removes the other, and naming a trailing stop of
+the same `trail_bps` again leaves it as it is. A trailing stop uses the position's one working-order
+place. A limit or stop order that names one attaches it, measured from the index at its execution.
+The index it follows is the one the market trades at, so a high or low made while the market is shut, unpriced or without its FX price moves no stop. A market holds at most 100,000 trailing stops, and refuses a new one while the record of its prices holds 10,000 entries for the stop's side and the index is not at or beyond the newest. A limit or stop order whose trailing stop finds the market full when it fills, or its first stop no valid price, takes effect without it: `position_levels_removed` names `too_many_trails` or `trail_unpriceable`, and the position keeps the stop it held.
 
 When a level is reached, the engine produces `position_level_triggered`, naming the level and the
 order that closed the position, followed by that order's `fill`. Closing or reversing the whole

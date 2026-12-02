@@ -100,7 +100,7 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                         "stopLoss": levels.stop_loss.unwrap_or_default().raw().to_string(),
                     })
                 });
-                let message = match levels {
+                let mut message = match levels {
                     Some(Value::Object(levels)) => {
                         let mut message = message;
                         message.as_object_mut().expect("an object").extend(levels);
@@ -108,6 +108,10 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     }
                     _ => message,
                 };
+                // From `V96` an order naming a trailing stop signs `OrderWithTrail`: then the trail's bps.
+                if let Some(bps) = req.trail_bps {
+                    message["trailBps"] = json!(bps);
+                }
                 (order_hash(&domain, &req, nonce, expires_at), message)
             }
             "position_levels" => {
@@ -119,6 +123,10 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     "hasStopLoss": req.stop_loss.is_some(),
                     "stopLoss": req.stop_loss.unwrap_or_default().raw().to_string(),
                 });
+                let mut message = message;
+                if let Some(bps) = req.trail_bps {
+                    message["trailBps"] = json!(bps);
+                }
                 (position_levels_hash(&domain, &req, nonce, expires_at), message)
             }
             "cancel" => {

@@ -176,6 +176,7 @@ pub(crate) fn command(action: &Action, engine: &Engine, now: Millis) -> Command 
                 auth: None,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
             })
         }
         Action::Cancel { account, order_id } => {

@@ -404,6 +404,7 @@ impl Run {
             reduce_only: close.is_some(),
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
             auth: None,
         };
         self.sign(account, request)

@@ -51,6 +51,7 @@ fn quote_read_cost() {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     apply(&mut engine, Command::PlaceOrder(order));
     // A funded account that is declined at the first tier top, and one with 150 USD, whose ladder
@@ -119,6 +120,7 @@ async fn portfolio_quote_read_cost() {
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         })
     };
     let orders = [

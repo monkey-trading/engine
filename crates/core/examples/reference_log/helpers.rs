@@ -25,6 +25,7 @@ pub(super) fn reducing(account: AccountId, market: MarketId, side: Side, qty: &s
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     }
 }
 
@@ -41,6 +42,7 @@ pub(super) fn small_buy(account: AccountId) -> OrderRequest {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     }
 }
 

@@ -25,6 +25,8 @@ impl Engine {
             return;
         }
         self.ensure_hot_indexes();
+        self.sync_market_trails(market);
+        self.observe_trails(market);
         if !self.holds_levels(market) {
             return;
         }
@@ -65,7 +67,8 @@ impl Engine {
     /// that reached it, a take profit at its level or better. The fill removes both levels.
     fn fire_level(&mut self, account: AccountId, market: MarketId, kind: LevelKind, events: &mut Vec<Event>) {
         let pos = self.accounts[&account].positions[&market];
-        let price = self.accounts[&account].levels[&market].get(kind).expect("a reached level is set");
+        let levels = self.accounts[&account].levels[&market];
+        let price = self.level_price(market, &levels, kind).expect("a reached level is set");
         let order_id = self.alloc_order_id();
         let mut exec = Self::closing_exec(account, market, pos, order_id);
         if kind == LevelKind::TakeProfit {
@@ -105,6 +108,12 @@ impl Engine {
             return self.uncached_holders(market);
         }
         let index = &self.hot_indexes.as_ref().expect("built above").levels;
-        index.markets.get(&market).map(|levels| levels.reached(mid)).unwrap_or_default()
+        let mut accounts = index.markets.get(&market).map(|levels| levels.reached(mid)).unwrap_or_default();
+        if self.protocol_version >= ProtocolVersion::V96 {
+            accounts.extend(index.trails.reached(market, mid));
+            accounts.sort_unstable();
+            accounts.dedup();
+        }
+        accounts
     }
 }

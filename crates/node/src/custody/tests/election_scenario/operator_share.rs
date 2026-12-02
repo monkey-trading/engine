@@ -238,6 +238,7 @@ pub(super) async fn round_trip(node: &Node, key: &SigningKey, open: Side, qty: &
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         let nonce = node.query(move |engine| engine.next_request_nonce(account)).await;
         let expires_at = ts + 60_000;

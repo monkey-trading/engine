@@ -218,6 +218,7 @@ impl Trader {
                     reduce_only: false,
                     take_profit: None,
                     stop_loss: None,
+                    trail_bps: None,
                     auth: None,
                 };
                 order.auth = Some(sign(eip712::order_hash(&domain(), &order, nonce, expires_at)));

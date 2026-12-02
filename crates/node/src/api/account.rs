@@ -52,9 +52,10 @@ pub(crate) struct AccountView {
     /// margin requirement the account must meet when its weekend gap starts, at its marks now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     weekend_margins: BTreeMap<MarketId, engine_core::weekend::WeekendRequirement>,
-    /// From `V79`, each position's take profit and stop loss, by market, each left out while unset.
+    /// From `V79`, each position's take profit and stop loss, by market, each left out while unset; from
+    /// `V96` its trailing stop's bps and the stop it stands at now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    levels: BTreeMap<MarketId, PositionLevels>,
+    levels: BTreeMap<MarketId, LevelsView>,
     /// From `V81`, while the parameters name a grid, the portfolio requirement at the market's bands and
     /// at initial bands, the close-out level's share of it, and each offset group's part. The
     /// maintenance requirement and the close-outs read it.
@@ -77,6 +78,30 @@ pub(crate) struct AccountView {
 pub(crate) struct SubAccountEntry {
     index: u8,
     account: AccountId,
+}
+
+/// A position's levels as the account read gives them: a trailing stop as its bps and where it stands.
+#[derive(Serialize)]
+struct LevelsView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    take_profit: Option<Fixed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_loss: Option<Fixed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trail_bps: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trailing_stop: Option<Fixed>,
+}
+
+impl LevelsView {
+    fn of(e: &Engine, id: AccountId, market: MarketId, levels: &PositionLevels) -> Self {
+        LevelsView {
+            take_profit: levels.take_profit,
+            stop_loss: levels.stop_loss,
+            trail_bps: levels.trail.map(|trail| trail.bps),
+            trailing_stop: e.trailing_stop(id, market),
+        }
+    }
 }
 
 /// One account's balance, equity, margin, initial and maintenance requirements, withdrawable cash,
@@ -118,7 +143,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         close_fees: e.close_fees(id),
         volume: e.volume_standing(id),
         weekend_margins: e.weekend_requirements(id),
-        levels: acct.levels.clone(),
+        levels: acct.levels.iter().map(|(market, levels)| (*market, LevelsView::of(e, id, *market, levels))).collect(),
         portfolio_margin,
         sub_account_of: e.sub_account(id),
         sub_accounts: e

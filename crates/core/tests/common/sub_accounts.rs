@@ -94,6 +94,7 @@ pub fn order_as(
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let nonce = h.engine.next_request_nonce(nonce_account(h, signer, account));
     let expires_at = h.ts + 60_000;

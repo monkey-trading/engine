@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Fixed;
+use crate::hot_indexes::trails::TrailIndex;
 use crate::levels::LevelKey;
 use crate::spread_tier::SpreadTier;
 use crate::toxicity::ScoreTier;
@@ -23,6 +24,8 @@ pub(crate) struct LevelIndex {
     pub(crate) volume_due: BTreeSet<(Millis, AccountId)>,
     /// The tier tables the accounts' inputs were read under.
     pub(crate) tables: Option<(Vec<ScoreTier>, Vec<VolumeTier>)>,
+    /// From `V96`, the trailing stops by the record price covering them (`trails`).
+    pub(crate) trails: TrailIndex,
 }
 
 /// What a market's closing prices are computed from, apart from each account's own inputs and position.

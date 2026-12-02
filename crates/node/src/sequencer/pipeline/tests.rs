@@ -419,8 +419,7 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
     node.sync_started();
     let expires_at = api.clock.now_ms() + 60_000;
 
-    // A signed order from an account the engine has never credited: refused on the speculative
-    // engine's state, which the held sync could still take back.
+    // A signed order from a never-credited account is refused on the speculative state a held sync could take back.
     let stranger = SigningKey::from_slice(&[9; 32]).unwrap();
     let mut order = OrderRequest {
         account: eip712::address(stranger.verifying_key()),
@@ -433,6 +432,7 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let domain = eip712::domain(31337, AccountId([0; 20]));
     let signature = eip712::sign(&stranger, &order_hash(&domain, &order, 0, expires_at));

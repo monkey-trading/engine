@@ -132,6 +132,7 @@ async fn dev_scenario_checkpoint_work_follows_changes_a_proof_verifies_and_old_l
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     assert_eq!(node.post("/v1/orders", serde_json::to_value(order).unwrap()).await.0, StatusCode::OK);
     node.checkpoint().await;
@@ -226,6 +227,7 @@ async fn an_entitlement_is_provable_from_the_first_checkpoint_after_its_period()
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         assert_eq!(node.post("/v1/orders", serde_json::to_value(order).unwrap()).await.0, StatusCode::OK);
     }

@@ -311,6 +311,7 @@ fn order(
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let hash = eip712::order_hash(&key.domain, &request, nonce, key.expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) });
@@ -340,6 +341,7 @@ fn order_at(
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let hash = eip712::order_hash(&key.domain, &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash) });

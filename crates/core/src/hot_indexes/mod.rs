@@ -19,6 +19,7 @@ use crate::types::{AccountId, MarketId};
 
 mod levels;
 pub(crate) use levels::{AccountInputs, AccountLevels, LevelIndex, MarketInputs, MarketLevels};
+mod trails;
 mod triggers;
 use triggers::Triggers;
 pub(crate) use triggers::reach;

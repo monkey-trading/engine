@@ -337,6 +337,7 @@ jobs:
                   | scripts/dev-holding-fee.sh | scripts/dev-volume-tiers.sh | scripts/dev-weekend-margin.sh \
                   | scripts/dev-earned-leverage.sh | scripts/dev-tier-limits.sh | scripts/dev-volume-benefits.sh \
                   | scripts/dev-spreads.sh | scripts/dev-portfolio-margin.sh | scripts/dev-position-levels.sh \
+                  | scripts/dev-trailing-stops.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
@@ -928,6 +929,8 @@ jobs:
         run: ./scripts/dev-position-levels.sh
       - name: Run the senior notes dev scenario
         run: ./scripts/dev-senior-notes.sh
+      - name: Run the trailing stops dev scenario
+        run: ./scripts/dev-trailing-stops.sh
       - name: Run the spreads dev scenario
         run: ./scripts/dev-spreads.sh
       - name: Run the daily snapshots dev scenario

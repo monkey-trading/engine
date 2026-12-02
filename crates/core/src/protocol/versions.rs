@@ -562,4 +562,8 @@ pub enum ProtocolVersion {
     /// Senior notes (`notes`): outside USDC lent to the house for a coupon, senior to the junior equity, within k
     /// times it; distributions and the floor test take the notes' claims first, and their terms move only by vote.
     V95,
+    /// Trailing stops (`levels::trail`): a position's stop loss may be a trail of N bps that follows the index's
+    /// best in the position's favour and fires as a stop loss does, on the position's closing price. Trailing
+    /// stops of a market share its record highs and lows, which the market's leaf holds.
+    V96,
 }

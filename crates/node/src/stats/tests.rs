@@ -131,6 +131,7 @@ impl Rig {
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         self.apply(ts, Command::PlaceOrder(order))
     }

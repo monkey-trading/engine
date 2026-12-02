@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::engine::{MarketState, StressState};
 use crate::futures::FuturesState;
+use crate::levels::TrailPeaks;
 use crate::market::{MarketSpec, QuoteCurrency};
 use crate::merkle::keccak;
 use crate::merkle::leaf::{json_hash, typed};
@@ -56,6 +57,9 @@ struct MarketRest<'a> {
     /// Left out while `None`, as it is for every market before `V60`, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     weekend: &'a Option<WeekendGap>,
+    /// Left out while the market holds no trailing stop, as it does before `V96`, so earlier roots stand.
+    #[serde(skip_serializing_if = "TrailPeaks::is_empty")]
+    trail_peaks: &'a TrailPeaks,
 }
 
 impl MarketLeaf {
@@ -78,6 +82,7 @@ impl MarketLeaf {
             corporate_action_blocked,
             last_split_at,
             weekend,
+            trail_peaks,
         } = market;
         let rest = MarketRest {
             spec,
@@ -90,6 +95,7 @@ impl MarketLeaf {
             corporate_action_blocked: *corporate_action_blocked,
             last_split_at,
             weekend,
+            trail_peaks,
         };
         MarketLeaf {
             mark: *mark,

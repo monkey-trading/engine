@@ -167,6 +167,8 @@ pub enum Event {
         take_profit: Option<Fixed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_loss: Option<Fixed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trail_bps: Option<i64>,
     },
     /// From `V79`, a level the position's closing price reached, which closes it as `order_id`'s fill:
     /// `price` is the level, and the price the position closed at is that fill's.
@@ -186,6 +188,8 @@ pub enum Event {
         take_profit: Option<Fixed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_loss: Option<Fixed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trail_bps: Option<i64>,
         reason: LevelsRemoved,
     },
     CloseOut {
@@ -209,10 +213,9 @@ pub enum Event {
         market: MarketId,
         amount: Fixed,
     },
-    /// From `V80`, a rollover's financing in place of a `Financing` event per position: the rollover,
-    /// the time it charged for, the positions charged and the accounts holding them, what the accounts
-    /// paid the house net of what it credited them, and the root over each account's charges
-    /// (`financing`). The per-position rows are the command's derived output (`Engine::take_derived`).
+    /// From `V80`, a rollover's financing in place of a `Financing` event per position: the rollover, the time it
+    /// charged for, the positions and accounts charged, what the accounts paid the house net of what it credited
+    /// them, and the root over each account's charges (`financing`); the rows are `Engine::take_derived`'s.
     FinancingApplied {
         at: Millis,
         span: Millis,
@@ -255,9 +258,8 @@ pub enum Event {
         market: MarketId,
         level: usize,
     },
-    /// From `V62`, the stress level the house's marked loss over the trailing day sets in every market
-    /// changed after a command (`house_loss`): `level` is the highest whose loss threshold `loss` is
-    /// above, 0 when none.
+    /// From `V62`, the stress level the house's marked loss over the trailing day sets in every market changed
+    /// after a command (`house_loss`): the highest whose loss threshold `loss` is above, 0 when none.
     HouseLossChanged {
         level: usize,
         loss: Fixed,
@@ -323,11 +325,10 @@ pub enum Event {
         epoch: u64,
         amount: UsdcUnits,
     },
-    /// From `V47`, the operator's share of a closed distribution epoch: `amount` of USDC base units
-    /// added to the cumulative distribution of the candidate seated under the key in effect, or of the
-    /// key's address for an operator no election installed. An operator that also stakes has a `DistributionAllocated`
-    /// too, in the same leaf. From `V50` a close has one for each account whose time in office earned
-    /// a part, in account order.
+    /// From `V47`, the operator's share of a closed epoch: `amount` of USDC base units added to the cumulative
+    /// distribution of the candidate seated under the key in effect, or of the key's address for an operator no
+    /// election installed, in the leaf of its `DistributionAllocated` if it stakes. From `V50` one for each account
+    /// whose time in office earned a part, in account order.
     OperatorShareAllocated {
         account: AccountId,
         epoch: u64,
@@ -377,9 +378,8 @@ pub enum Event {
         awarded: UsdcUnits,
     },
     /// From `V25`, the distribution epochs from `first` to `last` whose end no command witnessed, and from `V75`
-    /// every unclosed epoch before the latest one both the sequenced time and the staking mirror have passed, which
-    /// includes ones the mirror passed only a day after their end; they allocate nothing themselves, and the close
-    /// after them distributes the whole excess then, to whoever is staked at that moment.
+    /// every unclosed epoch before the latest that sequenced time and the staking mirror have both passed, a day
+    /// late included; they allocate nothing, and the close after them distributes the whole excess then.
     DistributionEpochsSkipped {
         first: u64,
         last: u64,

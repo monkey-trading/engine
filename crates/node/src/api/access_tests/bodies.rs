@@ -25,6 +25,7 @@ pub(super) fn order(key: &SigningKey, nonce: u64) -> Value {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
     request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) });

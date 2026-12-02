@@ -292,6 +292,7 @@ endpoint = "{endpoint}/estr"
                 auth: None,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
             }))
             .await;
         assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "schedule position fills");

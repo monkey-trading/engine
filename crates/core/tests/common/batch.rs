@@ -122,6 +122,7 @@ pub fn singles(
                 auth: None,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
             };
             let nonce = h.engine.next_request_nonce(client.account);
             let expires_at = h.ts + 60_000;

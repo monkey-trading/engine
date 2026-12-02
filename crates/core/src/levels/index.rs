@@ -142,6 +142,9 @@ impl Engine {
             .flat_map(|(account, acct)| acct.levels.keys().map(|market| (*account, *market)))
             .collect();
         held.into_iter().for_each(|(account, market)| self.key_levels(account, market));
+        if self.protocol_version >= ProtocolVersion::V96 {
+            self.index_all_trails();
+        }
     }
 
     /// Reads `account`'s inputs again, re-keying its levels if they moved, and schedules its next read.

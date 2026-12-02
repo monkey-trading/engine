@@ -59,8 +59,9 @@ point is one hundredth of one percent.
 Every order is executed against the house at the reference price, plus a spread for a buy or less a
 spread for a sell. A market order is rejected if its execution price would be worse than the price
 you were quoted by more than your maximum slippage. Limit orders, stop orders, and the take profit
-and stop loss levels you can attach to a position are executed when the price reaches them. A stop
-loss may be executed at a worse price than its level if the market gaps.
+and stop loss levels you can attach to a position are executed when the price reaches them, and a
+stop loss can trail the price at a fixed distance. A stop loss may be executed at a worse price than
+its level if the market gaps.
 
 ### Costs
 

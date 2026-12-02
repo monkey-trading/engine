@@ -178,6 +178,7 @@ fn orders_before_genesis_or_for_unknown_markets_are_rejected() {
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         })
     };
     let ev = engine.apply(&Sequenced { seq: 0, ts: 0, cmd: order(BTC) }).unwrap();

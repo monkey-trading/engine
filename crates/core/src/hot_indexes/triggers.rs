@@ -223,6 +223,7 @@ mod tests {
             reduce_only: false,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         let (buy, sell) = (order(1, Side::Buy), order(2, Side::Sell));
         let mut indexes = HotIndexes::default();

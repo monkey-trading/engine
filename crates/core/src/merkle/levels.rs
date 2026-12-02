@@ -1,7 +1,8 @@
 //! The levels leaves, from `V79`: kind 29 holds a position's take profit and stop loss (`levels`), keyed
 //! by its account (`address`) and market (`uint32`) as the position's own leaf is, with the value hash
 //! `keccak256(abi.encode(bool hasTakeProfit, int128 takeProfit, bool hasStopLoss, int128 stopLoss))`,
-//! an absent level encoding as `false, 0`. A position without levels has no such leaf, and an account
+//! an absent level encoding as `false, 0`; from `V96` a position holding a trail appends `(int64 bps, uint64 since,
+//! bool long)`, and one without keeps the four-word encoding. A position without levels has no such leaf, and an account
 //! proof proves that absence for it (`NoLevelsProof`, checked with `verify_absent`).
 
 use std::collections::BTreeSet;
@@ -25,14 +26,20 @@ pub fn levels_key(account: AccountId, market: MarketId) -> B256 {
 /// The value hash of a levels leaf.
 pub fn levels_hash(levels: &PositionLevels) -> B256 {
     // Every field is named, so a field added to `PositionLevels` fails to compile until the leaf holds it.
-    let PositionLevels { take_profit, stop_loss } = levels;
+    let PositionLevels { take_profit, stop_loss, trail } = levels;
     let encoded = (
         take_profit.is_some(),
         take_profit.unwrap_or_default().raw(),
         stop_loss.is_some(),
         stop_loss.unwrap_or_default().raw(),
     );
-    keccak(&[&encoded.abi_encode()])
+    match trail {
+        None => keccak(&[&encoded.abi_encode()]),
+        Some(trail) => {
+            let (a, b, c, d) = encoded;
+            keccak(&[&(a, b, c, d, trail.bps, trail.since, trail.long).abi_encode()])
+        }
+    }
 }
 
 impl Engine {

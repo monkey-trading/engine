@@ -111,6 +111,7 @@ pub(super) fn generate(
                 auth: None,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
             };
             let signature = eip712::sign(&key, &eip712::order_hash(&domain, &order, nonce, expires_at));
             order.auth = Some(RequestAuth { nonce, expires_at, signature });

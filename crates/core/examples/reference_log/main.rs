@@ -91,6 +91,7 @@ mod v92;
 mod v93;
 mod v94;
 mod v95;
+mod v96;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
