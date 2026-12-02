@@ -1071,15 +1071,15 @@ Run both with the same `LOAD_ACCOUNTS` (100,000 unless set) and `SOAK_MULTIPLE` 
 reports. The soak prints these lines for each interval, and the figures to record come from them:
 
 - the `LOAD leg=… order_to_fill_us` line, which holds the interval's `p50`, `p99`, `p999` and `max`;
-- each `LOAD leg=… window=…` line, which holds that window's `batch_p99_us`, `batch_p999_us`, `busy_share`,
-  `host_io_wait_ms`, `host_cpu_wait_ms`, `host_disk_io` and `probe_blocked_ms`, and its `breaches` against #904's
-  bars (a window prints no order-to-fill figure unless it breaches one).
+- the `LOAD leg=… sequencer_batch_us` line, which holds the batch time, the log's write and sync among it,
+  since the trading server's last start;
+- each `SOAK interval_… window=…` line, which says whether a fault, a restart or the start excuses that
+  window and holds its `breaches` against the launch bar, with the figure of each one it breaks.
 
-Put the two legs side by side over the intervals both ran: each interval's `order_to_fill_us`, and each
-window's `batch_p99_us` and `batch_p999_us`, with the number of windows that breached and the worst window of
-each leg. State which leg has the lower order-to-fill tail and the lower batch tail, and by how much. The
-guest's kernel reports no pressure stall information, so `host_io_wait_ms` and `host_cpu_wait_ms` read `n/a`
-inside it.
+Put the two legs side by side over the intervals both ran: each interval's `order_to_fill_us` and
+`sequencer_batch_us`, and, over the windows nothing excuses, the median and the worst order-to-fill figure each
+window breached at p50, p99 and p999. State which leg has the lower order-to-fill tail and the lower batch tail,
+and by how much.
 
 ## How to tell it is done, and when to escalate
 
