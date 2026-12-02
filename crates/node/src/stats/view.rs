@@ -193,6 +193,12 @@ impl Inner {
         self.begin.is_some_and(|begin| begin.seq == 0)
     }
 
+    /// Where `metric`'s data begins: the record's first command, or for the financing series, which an older
+    /// build's snapshot does not carry, the first command recorded into it.
+    fn series_begin(&self, metric: Metric) -> Option<Begin> {
+        if metric == Metric::Financing { self.financing_begin } else { self.begin }
+    }
+
     /// The USD traded in the hourly buckets back from the one `now` falls in, and where that
     /// window starts: no earlier than the record began.
     fn volume(&self, market: Option<MarketId>, now: Millis) -> (Fixed, Millis) {
@@ -307,6 +313,7 @@ impl Stats {
             return Err("from_ms must not be after to_ms".to_owned());
         }
         let inner = self.lock();
+        let begin = inner.series_begin(metric);
         let (rows, next) = inner.series.page(metric, query.market, resolution, from, to, limit);
         let page = SeriesPage {
             metric: metric.name(),
@@ -318,9 +325,9 @@ impl Stats {
                 crate::stats::series::Kind::Ratio => "ratio",
             },
             unit: metric.unit().name(),
-            begins_ms: inner.begin.map(|begin| begin.ts),
-            begins_seq: inner.begin.map(|begin| begin.seq),
-            from_genesis: inner.begins_at_genesis(),
+            begins_ms: begin.map(|begin| begin.ts),
+            begins_seq: begin.map(|begin| begin.seq),
+            from_genesis: begin.is_some_and(|begin| begin.seq == 0),
             retained_from_ms: inner.series.retained_from(metric, query.market, resolution),
             entries: Vec::new(),
             next,

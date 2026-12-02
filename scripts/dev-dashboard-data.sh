@@ -10,8 +10,11 @@
 #   3. the operator records an emission schedule and a staking config, and one ten-minute MONKEY period
 #      closes: GET /v1/monkey/activity lists the losing account's allocation, GET /v1/monkey the
 #      totals, and GET /v1/stats/series the NAV, cash, long, short, volume and MONKEY-per-loss buckets;
-#   4. `engine verify-response` accepts every one of those answers;
-#   5. the node restarts on the same log, and the series, the activity and where each begins match.
+#   4. the daily rollover, set to fall a few minutes after the node starts and so while the four positions
+#      are open, charges them: GET /v1/stats/series?metric=financing gives each market's net charge in
+#      the rollover's bucket, which equals the `financing` events of the three accounts' histories;
+#   5. `engine verify-response` accepts every one of those answers;
+#   6. the node restarts on the same log, and the series, the activity and where each begins match.
 # The period is ten minutes of the engine's schedule, so the scenario runs about twelve.
 #
 # Needs python3, curl, and jq, and the public Roughtime servers config/dev.toml names. API_PORT,
@@ -66,13 +69,17 @@ engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Car
 step "start the access source, which clears every client"
 start_access_fixture
 
-step "write the node config: a one-second account scan, an access source, the dev mocks"
+step "write the node config: a one-second account scan, an access source, the dev mocks, a rollover in six minutes"
+# The rollover falls at the whole minute five to six minutes from now, in UTC, after the four positions open and
+# before the MONKEY period closes about eleven minutes in.
+read -r rollover_hour rollover_minute rollover_epoch < <(python3 -c 'import datetime; t = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=6)).replace(second=0, microsecond=0); print(t.hour, t.minute, int(t.timestamp()))')
 sed -e "s|127.0.0.1:8080|127.0.0.1:$api_port|" \
   -e "s|127.0.0.1:9464|127.0.0.1:$metrics_port|" \
   -e "s|data/dev|$work|g" \
   -e 's|^stats_interval = .*|stats_interval = "1s"|' \
   -e 's|^per_account = .*|per_account = { per_second = 100, burst = 200 }|' \
   -e '/^symbol = "BTC-USD"$/,/^spread_tiers = / s|^spread_tiers = .*|spread_tiers = [{ tenth_bps = 35 }]|' \
+  -e "/^\\[genesis.params.rollover\\]\$/,/^minute = / { s|^tz = .*|tz = \"UTC\"|; s|^hour = .*|hour = $rollover_hour|; s|^minute = .*|minute = $rollover_minute|; }" \
   "$root/config/dev.toml" > "$work/node.toml"
 cat >> "$work/node.toml" <<CONFIG
 
@@ -90,6 +97,8 @@ CONFIG
 for edit in ":$api_port\"" 'stats_interval = "1s"' "$work/log\"" 'spread_tiers = [{ tenth_bps = 35 }]'; do
   grep -qF "$edit" "$work/node.toml" || fail "config edit missing: $edit"
 done
+[[ "$(awk '/^\[genesis.params.rollover\]$/ { on = 1; next } on { print } on && /^minute = / { exit }' "$work/node.toml" | tr '\n' ' ')" \
+  == "tz = \"UTC\" hour = $rollover_hour minute = $rollover_minute " ]] || fail "the rollover edit missed"
 # Only BTC-USD's bands change.
 [[ "$(grep -cF 'spread_tiers = [{ tenth_bps = 35 }]' "$work/node.toml")" == 1 ]] \
   || fail "the spread band edit reached a market other than BTC-USD"
@@ -199,6 +208,7 @@ sleep 9
 trade 2 buy 1 1
 trade 2 sell 1 1
 
+(( $(date +%s) < rollover_epoch )) || fail "the positions opened after the rollover at $rollover_hour:$rollover_minute UTC, so it charged none"
 btc="$(mark 1)"; eth="$(mark 2)"
 house="$work/house.json"
 for _ in $(seq 1 60); do
@@ -295,6 +305,32 @@ per_loss="$(series "metric=monkey_per_loss&resolution=1h")"
 expect "per-loss unit" "$(jq -r .unit <<< "$per_loss")" monkey_base_units_per_usd
 expect "long without a market" "$(curl -sk -o /dev/null -w '%{http_code}' "$api/v1/stats/series?metric=long&resolution=1m")" 400
 
+step "GET /v1/stats/series: the rollover's financing, by market, against the accounts' own charges"
+# The rollover fell during the wait for the MONKEY period. Each market's series holds the net of what the accounts
+# were charged there: every account paid, since SOFR's 4% and the 5% markup leave a short a charge of 1% a year.
+for market in 1 2; do
+  for _ in $(seq 1 90); do
+    [[ "$(series "metric=financing&market=$market&resolution=1m" | jq '.entries | length')" -ge 1 ]] && break
+    sleep 2
+  done
+  financing="$(series "metric=financing&market=$market&resolution=1m")"
+  expect "market $market's rollover buckets" "$(jq '.entries | length' <<< "$financing")" 1
+  expect "financing kind" "$(jq -r .kind <<< "$financing")" flow
+  expect "financing unit" "$(jq -r .unit <<< "$financing")" usd
+  expect "financing begins at genesis" "$(jq -r '.from_genesis and .begins_ms > 0' <<< "$financing")" true
+  charged="$(jq -r '.entries[0].value' <<< "$financing")"
+  [[ "$(calc "$charged > 0")" == True ]] || fail "market $market's clients paid nothing: $financing"
+  # The same charges as the accounts' histories list them.
+  owed=0
+  for i in 0 1 2; do
+    part="$(get "/v1/accounts/${accounts[$i]}/history?kind=financing&limit=200" \
+      | jq "[.events[] | select(.market == $market) | .amount | tonumber] | add // 0")"
+    owed="$(calc "$owed + $part")"
+  done
+  expect_near "financing in market $market" "$charged" "$owed" 0.000001
+done
+expect "financing without a market" "$(curl -sk -o /dev/null -w '%{http_code}' "$api/v1/stats/series?metric=financing&resolution=1m")" 400
+
 step "restart the node on the same log and compare the series, the activity and where they begin"
 # Whole minutes at least two minutes old are final: no later command lands in them.
 before_ms="$(python3 -c 'import time; print((int(time.time() * 1000) - 120000) // 60000 * 60000)')"
@@ -303,6 +339,7 @@ compare=(
   "metric=volume&market=1&resolution=1m&to_ms=$before_ms" "metric=volume&resolution=1m&to_ms=$before_ms"
   "metric=long&market=1&resolution=1m&to_ms=$before_ms" "metric=short&market=2&resolution=1m&to_ms=$before_ms"
   "metric=withdrawal_queue&resolution=1m&to_ms=$before_ms" "metric=monkey_per_loss&resolution=1h"
+  "metric=financing&market=1&resolution=1h" "metric=financing&market=2&resolution=1d"
 )
 for i in "${!compare[@]}"; do series "${compare[$i]}" > "$work/before.$i"; done
 get "/v1/monkey/activity?limit=50" > "$work/before.activity"

@@ -227,7 +227,7 @@ impl Replay {
                     self.derived.keep(seq, derived);
                 }
                 marks::sample_marks(&mut self.marks, &mut self.last_marks, engine, c.sequenced.ts);
-                stats::record(self.stats.as_ref(), engine, &c.sequenced, &events);
+                stats::record(self.stats.as_ref(), engine, &c.sequenced, &events, self.derived.get(seq));
                 // A range of an audit folds no checkpoint accounting, which only a node's checkpoint work reads.
                 if self.range.is_none() {
                     self.accounting.apply(&c.sequenced.cmd, &events)?;

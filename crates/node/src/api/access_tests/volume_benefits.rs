@@ -36,8 +36,16 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
         tier.financing_discount_bps = ACTIVATION_FINANCING_DISCOUNTS_BPS[at];
         tier.emissions_boost_bps = ACTIVATION_EMISSIONS_BOOSTS_BPS[at];
     }
-    let mut node =
-        Node::start_from("volume-benefits-dev-scenario", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    let mut node = Node::start_recording(
+        "volume-benefits-dev-scenario",
+        true,
+        true,
+        false,
+        &genesis,
+        ProtocolVersion::LATEST,
+        true,
+    )
+    .await;
     let operator = Operator::serving(&node).await;
     let (a, b) = (key(0x87), key(0x88));
     let (wallet_a, wallet_b) = (eip712::address(a.verifying_key()), eip712::address(b.verifying_key()));
@@ -91,6 +99,14 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
         |wallet: AccountId| rows.iter().find(|row| row.account == wallet && row.market == BTC).map(|row| row.amount);
     assert_eq!(financing(wallet_a), Some("2.328767124".parse().unwrap()), "{events:?}");
     assert_eq!(financing(wallet_b), Some("2.465753425".parse().unwrap()), "{events:?}");
+    // The stats series sums those rows by market, at the rollover's day.
+    let day_ms = 86_400_000;
+    let btc_charged: Fixed = rows.iter().filter(|row| row.market == BTC).map(|row| row.amount).sum();
+    let series = node.get("/v1/stats/series?metric=financing&market=1&resolution=1d").await;
+    let at_rollover =
+        series["entries"].as_array().unwrap().iter().find(|entry| entry["ts"] == rollover - rollover % day_ms);
+    let charged: Fixed = at_rollover.expect("the rollover's bucket")["value"].as_str().unwrap().parse().unwrap();
+    assert_eq!(charged, btc_charged, "{series}");
     price(&node, BTC, "100000").await;
     for client in [&a, &b] {
         fill_event(&node, client, BTC, Side::Sell, "0.1", "100000").await;
@@ -157,6 +173,7 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
     assert_eq!(live, (replayed_accounts, [wallet_a, wallet_b].map(|account| replayed.entitlement(account))));
     let policy = node.state.query(|engine| engine.access_policy().cloned()).await.unwrap();
     let (operator, clock, dir) = (node.state.operator, node.clock.clone(), node.dir.clone());
+    let live_series = node.get("/v1/stats/series?metric=financing&market=1&resolution=1d").await;
     let sequencer = node.tasks.remove(1);
     sequencer.abort();
     let _ = sequencer.await;
@@ -171,6 +188,31 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
         ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
     };
     let enclave = Arc::new(EnclaveKey::test_key());
+    // A replay of the public log gives the series the sequencer recorded as it went.
+    let rebuilt = crate::test_support::stats();
+    Sequencer::read_log_with_authorities(
+        &dir,
+        Some(domain),
+        Some(signer),
+        None,
+        Default::default(),
+        |_| {},
+        None,
+        Some(rebuilt.clone()),
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let query = crate::stats::SeriesQuery {
+        metric: "financing".into(),
+        market: Some(BTC),
+        resolution: "1d".into(),
+        from_ms: None,
+        to_ms: None,
+        limit: None,
+    };
+    let replayed_series = serde_json::to_value(rebuilt.series(&replayed, &query).unwrap().finish()).unwrap();
+    assert_eq!(replayed_series["entries"], live_series["entries"]);
     let mut recovered =
         Sequencer::recover(cfg, enclave, broadcast::channel(16).0, mpsc::unbounded_channel().0).unwrap();
     assert_eq!(recovered.state_root(), { replayed }.state_root());

@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use engine_core::event::{Event, Fill};
 use engine_core::fixed::Rounding;
 use engine_core::staking::UsdcUnits;
-use engine_core::types::Millis;
+use engine_core::types::{MarketId, Millis};
 use engine_core::{Engine, Fixed};
 
+use crate::history::derived::Derived;
 use crate::stats::activity::{Entry, Kind, id};
 use crate::stats::background::{self, Background};
 use crate::stats::distributions::{EpochClose, OperatorShare, Skipped};
@@ -40,15 +41,50 @@ fn fill_usd(engine: &Engine, fill: &Fill) -> Option<Fixed> {
 }
 
 impl Stats {
-    /// Records command `ts` just applied to `engine`, which produced `events`.
+    /// Records command `ts` just applied to `engine`, which produced `events`, for a test; production records through `observe_derived`.
+    #[cfg(test)]
     pub(crate) fn observe(&self, engine: &Engine, ts: Millis, events: &[Event]) {
-        self.lock().observe(&self.settings, engine, ts, events);
+        self.observe_derived(engine, ts, events, None);
+    }
+
+    /// Records command `ts` just applied to `engine`, which produced `events` and derived `derived`, the rows a
+    /// rollover's financing is summed from by market: none for a command that derived none.
+    pub(crate) fn observe_derived(&self, engine: &Engine, ts: Millis, events: &[Event], derived: Option<&Derived>) {
+        // The sums are a pass over every row of a rollover, so they are taken before the lock.
+        let rollovers = rollover_sums(derived);
+        self.lock().observe(&self.settings, engine, ts, events, &rollovers);
     }
 }
 
+/// What each market's clients net-paid at each rollover a command logged, by the event's index: the sum of the
+/// rollover's derived rows, in raw `Fixed`. A rollover whose rows are not at hand sums to nothing.
+fn rollover_sums(derived: Option<&Derived>) -> BTreeMap<usize, BTreeMap<MarketId, i128>> {
+    let Some(derived) = derived else { return BTreeMap::new() };
+    derived
+        .aggregates
+        .iter()
+        .map(|aggregate| {
+            let mut sums: BTreeMap<MarketId, i128> = BTreeMap::new();
+            for row in derived.rows_of(aggregate) {
+                let sum = sums.entry(row.market).or_insert(0);
+                *sum = sum.saturating_add(row.amount.raw());
+            }
+            (aggregate.index as usize, sums)
+        })
+        .collect()
+}
+
 impl Inner {
-    fn observe(&mut self, settings: &Settings, engine: &Engine, ts: Millis, events: &[Event]) {
+    fn observe(
+        &mut self,
+        settings: &Settings,
+        engine: &Engine,
+        ts: Millis,
+        events: &[Event],
+        rollovers: &BTreeMap<usize, BTreeMap<MarketId, i128>>,
+    ) {
         let seq = engine.last_seq().unwrap_or(0);
+        self.financing_begin.get_or_insert(Begin { ts, seq });
         let first = self.begin.is_none();
         if first {
             self.begin = Some(Begin { ts, seq });
@@ -69,6 +105,15 @@ impl Inner {
                     if let Some(usd) = fill_usd(engine, fill) {
                         self.series.add(Metric::Volume, Some(fill.market), ts, from_raw(usd.raw()));
                         self.series.add(Metric::Volume, None, ts, from_raw(usd.raw()));
+                    }
+                }
+                // Before `V80` each charge is its own event, at the command's time.
+                Event::Financing { market, amount, .. } => {
+                    self.series.add(Metric::Financing, Some(*market), ts, from_raw(amount.raw()));
+                }
+                Event::FinancingApplied { at, .. } => {
+                    for (market, raw) in rollovers.get(&index).into_iter().flatten() {
+                        self.series.add(Metric::Financing, Some(*market), *at, from_raw(*raw));
                     }
                 }
                 Event::WithdrawalQueued { amount, .. } => self.queue_total += *amount,

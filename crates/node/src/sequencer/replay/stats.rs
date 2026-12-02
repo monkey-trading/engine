@@ -4,6 +4,7 @@ use engine_core::Engine;
 use engine_core::command::Sequenced;
 use engine_core::event::Event;
 
+use crate::history::derived::Derived;
 use crate::sequencer::replay::Replay;
 use crate::stats::Stats;
 
@@ -32,14 +33,20 @@ impl Replay {
     }
 }
 
-/// Records `sequenced`, just applied to `engine` with `events`, into `stats`, a replay's record if it keeps
+/// Records `sequenced`, just applied to `engine` with `events` and `derived`, the rows it derived, into `stats`, a replay's record if it keeps
 /// one, and hands its worker, if one runs, the command and the scans it made due. The worker takes each at
 /// once, not with a batch's sync as the sequencer's does: nothing reads a replica's record before its
 /// start, whose recovery syncs the log first.
-pub(super) fn record(stats: Option<&Stats>, engine: &Engine, sequenced: &Sequenced, events: &[Event]) {
+pub(super) fn record(
+    stats: Option<&Stats>,
+    engine: &Engine,
+    sequenced: &Sequenced,
+    events: &[Event],
+    derived: Option<&Derived>,
+) {
     if let Some(stats) = stats {
         stats.follow(sequenced);
-        stats.observe(engine, sequenced.ts, events);
+        stats.observe_derived(engine, sequenced.ts, events, derived);
         stats.deliver(stats.stage());
     }
 }

@@ -408,7 +408,7 @@ impl Sequencer {
         self.log_check.applied(sequenced.seq, sequenced.ts, &events);
         self.next_seq += 1;
         self.last_ts = ts;
-        let stamped = self.log_command(sequenced, events)?;
+        let stamped = self.log_command(sequenced, events, derived.as_ref().map(|(_, rows)| rows))?;
         let events: &[Event] = &stamped;
         if let Some((seq, derived)) = derived {
             self.derived.send_modify(|kept| kept.keep(seq, derived));

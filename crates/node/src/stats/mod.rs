@@ -1,6 +1,6 @@
 //! Dashboard statistics: the series, position maps and MONKEY activity the House and MONKEY pages
 //! read, derived from the log and held in memory. The sequencer feeds them every command it applies,
-//! and recovery feeds them every command its replay re-applies through the same `observe`, so a
+//! and recovery feeds them every command its replay re-applies through the same `observe_derived`, so a
 //! restarted node serves the buckets it served before. The record is written to disk only inside a
 //! daily snapshot, under its signature (`carried`), which a start from that snapshot restores before
 //! its replay of the log after it, so a host has no unsigned file to roll back; a recovery from a
@@ -99,6 +99,9 @@ pub(crate) struct Inner {
     /// The latest full scan: margin, the position maps and the distribution excess.
     full: Option<Snapshot>,
     begin: Option<Begin>,
+    /// The first command recorded into the financing series, which a record restored from a snapshot an older
+    /// build wrote begins after, as that snapshot carries no financing before it.
+    financing_begin: Option<Begin>,
     next_scan: Option<Millis>,
     next_light: Option<Millis>,
     queue_total: Fixed,
@@ -165,6 +168,7 @@ impl Inner {
             snapshot: None,
             full: None,
             begin: None,
+            financing_begin: None,
             next_scan: None,
             next_light: None,
             queue_total: Fixed::ZERO,
@@ -369,7 +373,7 @@ impl Stats {
             inner.series.rows(),
             activity,
             inner.distributions.page(None, usize::MAX),
-            inner.begin
+            (inner.begin, inner.financing_begin)
         )
     }
 }

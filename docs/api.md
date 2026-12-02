@@ -1514,16 +1514,23 @@ new notice.
 
 | Parameter | Meaning |
 | --- | --- |
-| `metric` | Required. One of `nav`, `cash`, `withdrawal_queue`, `total_staked`, `total_allocated`, `cumulative_distributed`, `long`, `short`, `volume`, `monkey_per_loss` and `distributed_per_epoch`. |
-| `market` | The market, which `long` and `short` require and `volume` accepts. Without it, `volume` covers every market. Every other metric takes no market, and a request that names one gets 400. |
+| `metric` | Required. One of `nav`, `cash`, `withdrawal_queue`, `total_staked`, `total_allocated`, `cumulative_distributed`, `long`, `short`, `volume`, `financing`, `monkey_per_loss` and `distributed_per_epoch`. |
+| `market` | The market, which `long`, `short` and `financing` require and `volume` accepts. Without it, `volume` covers every market. Every other metric takes no market, and a request that names one gets 400. |
 | `resolution` | Required. `1m`, `1h` or `1d`. |
 | `from_ms`, `to_ms` | Only buckets within this window. |
 | `limit` | Entries per page, from 1 to 2000. The default is 500. |
 
+`financing` is the net financing the clients of a market paid at the daily rollovers in each bucket, in US
+dollars, summed: positive when they paid the house more than it credited them, negative when they received more.
+Each rollover counts at the time it charged for, except that a rollover logged before `V80` counts at the time of the command that applied it. A bucket with no rollover has no entry. The sum covers the
+rows the rollover charged, so a market with no open positions at a rollover has none.
+
 The answer names the `metric`, its `market` and `resolution`, and its `kind` and `unit`. It gives
 `entries`, and `next`, the `from_ms` of the following page or `null` when the window is exhausted.
 It also gives `retained_from_ms`, the start of the oldest bucket still held once retention has
-pruned older ones, `max_limit`, which is 2000, and where the data begins. `[stats]` in the
+pruned older ones, `max_limit`, which is 2000, and where the data begins. The data of `financing` begins at the first
+command a server recorded into it, which is later than the other series' when the server started from a snapshot
+that an older release wrote. `[stats]` in the
 configuration sets how long each resolution is kept.
 
 ### Where dashboard data begins
@@ -1534,7 +1541,8 @@ whole log or from a daily snapshot, which carries them as they stood at its chec
 enclave's signature, and the log after it; either way it answers as it did before the start. A
 server that starts from a recovery snapshot holds only what came after that snapshot. Each answer
 therefore states where its data begins: `begins_ms`, `begins_seq`, and `from_genesis`, which is true
-when the data covers the whole log.
+when the data covers the whole log. The `financing` series of `/v1/stats/series` can begin later than the rest, as
+that route says.
 
 ### The operator
 
