@@ -124,6 +124,7 @@ pub mod levels;
 pub mod listing_bounds;
 pub mod market;
 mod markouts;
+pub use markouts::index_markout_bps;
 mod marks;
 pub mod merkle;
 pub mod notes;

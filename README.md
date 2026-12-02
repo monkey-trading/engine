@@ -161,6 +161,7 @@ yet.
 | `engine verify-attestation` | Checks an enclave's attestation against a release manifest. Example: `engine verify-attestation --attestation attestation.json --release release.toml --processor Genoa` |
 | `engine verify-response`, `engine verify-frames` | Check a signed API response, or a signed stream connection, against the attested key |
 | `engine exit-proof` | Builds, from a published log, the proofs an account needs to recover its funds through the vault's exit |
+| `engine flow-report` | Writes, from a published log, a static JSON report of the fills a research piece's markets drew after it was published, against the fills before it, with each fill's markout at 5 seconds, 1 hour and 1 day |
 | `engine admin`, `engine ct-watch` | The operator's tools, which sign administrative instructions and watch Certificate Transparency logs for a certificate that no attestation names |
 | [`contracts`](contracts/README.md) | The vault, the MONKEY token, staking and the operator registry, as a Foundry project |
 | [`crates/core`](crates/core/README.md) | The engine itself, a deterministic state machine that enforces the trading rules |

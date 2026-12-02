@@ -1,14 +1,13 @@
 //! The engine state machine: `apply(sequenced command) -> events`.
 //!
-//! Single-threaded and deterministic. Time comes only from the sequencer's stamp. This file holds
-//! the state, dispatch, time, sessions, and USD valuation; house NAV and the exposure caps set
-//! from it live in `house.rs`; per-market state lives in `market.rs`, the engine's read accessors
-//! in `reads.rs`, venue prices and marks in `marks.rs`, funds in `funds.rs`, the rollover's
-//! financing in `financing/`, admin in `admin/`, stress levels in `stress.rs`, client request auth
-//! in `auth.rs`, session-key registrations and revocations in `session_keys.rs`, orders and pricing
-//! in `execution/`, close-outs in `closeout.rs`, markouts in `markouts.rs`, reserved FIFO
-//! withdrawals in `withdrawal.rs`, MONKEY staking and USDC distributions in `staking.rs`, and the
-//! elected operator key in `election.rs`, and an account's equity and margin in `margin.rs`.
+//! Single-threaded and deterministic. Time comes only from the sequencer's stamp. This file holds the state, dispatch,
+//! time, sessions, and USD valuation; house NAV and the exposure caps set from it live in `house.rs`; per-market state
+//! lives in `market.rs`, the engine's read accessors in `reads.rs`, venue prices and marks in `marks.rs`, funds in
+//! `funds.rs`, the rollover's financing in `financing/`, admin in `admin/`, stress levels in `stress.rs`, client
+//! request auth in `auth.rs`, session-key registrations and revocations in `session_keys.rs`, orders and pricing in
+//! `execution/`, close-outs in `closeout.rs`, markouts in `markouts.rs`, reserved FIFO withdrawals in `withdrawal.rs`,
+//! MONKEY staking and USDC distributions in `staking.rs`, and the elected operator key in `election.rs`, and an
+//! account's equity and margin in `margin.rs`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -269,13 +268,14 @@ pub struct Engine {
     /// The state tree as of the last root under `V9`, or what remains of it once a node has taken it.
     #[serde(skip)]
     pub(crate) tree: Tree,
-    /// The stamp of the command being applied. `now` rewinds to a boundary during corporate
-    /// catch-up; this does not.
+    /// The stamp of the command being applied. `now` rewinds to a boundary during corporate catch-up; this does not.
     #[serde(skip)]
     pub(crate) command_ms: Millis,
     /// The last command's derived output, which the log does not carry (`Engine::take_derived`).
     #[serde(skip)]
     pub(crate) derived: Vec<crate::financing::FinancingRow>,
+    #[serde(skip)]
+    pub(crate) markouts_seq: Option<u64>,
 }
 
 impl Engine {

@@ -165,6 +165,8 @@ jobs:
                 # The log archive: its uploader, its bucket's stand-in, its readers' tests and its dev scenarios, which
                 # no other scenario turns on but the soak, whose node runs the archive beside its log.
                 crates/node/src/archive/*) areas+=" rust scenario_tests soak" ;;
+                # The flow report, read from a log on disk or an archive's URL, and its dev scenario.
+                crates/node/src/flow_report/*) areas+=" rust scenario_tests" ;;
                 crates/node/src/verify/tests/* | crates/node/src/api/tests.rs | crates/node/src/api/tests/* \
                   | crates/node/src/log/authenticated_tests*)
                   areas+=" rust attestation_verifier" ;;
@@ -341,7 +343,7 @@ jobs:
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
-                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh)
+                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh | scripts/dev-flow-report.sh)
                   areas+=" scenario_tests" ;;
                 scripts/dev-toxicity.sh) areas+=" toxicity" ;;
                 scripts/dev-venue-load.sh) areas+=" venue_load" ;;
@@ -953,6 +955,8 @@ jobs:
         run: ./scripts/dev-log-tail.sh
       - name: Run the log local window dev scenario
         run: ./scripts/dev-log-window.sh
+      - name: Run the flow report dev scenario
+        run: ./scripts/dev-flow-report.sh
       - name: Check the wait from a price entering the sequencer's channel to its stamp at 100k accounts
         run: cargo test -p engine-node --lib --locked sequencer::wait_bench::price_wait_budget -- --ignored --nocapture
       - name: Check the same wait over 100k accounts each holding a hedged pair under portfolio margin
