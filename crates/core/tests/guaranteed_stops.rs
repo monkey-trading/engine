@@ -12,6 +12,8 @@ mod common;
 mod grid;
 #[path = "guaranteed_stops/shut.rs"]
 mod shut;
+#[path = "guaranteed_stops/trail.rs"]
+mod trail;
 
 use common::close_spread::trade;
 use common::events::only_fill;

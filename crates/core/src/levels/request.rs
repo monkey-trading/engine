@@ -317,7 +317,7 @@ impl Engine {
                 Ok(trail) => levels.trail = trail,
                 Err(refused) => {
                     // The trail cannot attach: the position keeps the stop it held and drops the trail named.
-                    (levels.stop_loss, levels.trail) = (held.stop_loss, held.trail);
+                    (levels.stop_loss, levels.trail, levels.guaranteed) = (held.stop_loss, held.trail, held.guaranteed);
                     let trail_bps = named.map(|trail| trail.bps);
                     let reason = match refused {
                         TrailRefused::Full => LevelsRemoved::TooManyTrails,

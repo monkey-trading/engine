@@ -20,9 +20,14 @@ pub(crate) struct NamedStop {
 }
 
 impl OrderRequest {
-    /// The stop loss the order names, with whether it is guaranteed.
+    /// The stop the order names, with whether it is guaranteed. A trail replaces the stop the position holds
+    /// as an ordinary stop does, so it names one that is not guaranteed, at no level.
     pub(crate) fn named_stop(&self) -> Option<NamedStop> {
-        self.stop_loss.map(|level| NamedStop { level, guaranteed: self.guaranteed_stop })
+        match (self.stop_loss, self.trail_bps) {
+            (Some(level), None) => Some(NamedStop { level, guaranteed: self.guaranteed_stop }),
+            (_, Some(_)) => Some(NamedStop { level: Fixed::ZERO, guaranteed: false }),
+            (None, None) => None,
+        }
     }
 }
 

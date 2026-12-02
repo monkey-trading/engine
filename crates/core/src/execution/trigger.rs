@@ -65,7 +65,10 @@ impl Engine {
             liquidation: false,
             close_checked: false,
             // An ordinary stop loss the order names replaces a guarantee the position holds.
-            named_stop: order.stop_loss.map(|level| NamedStop { level, guaranteed: false }),
+            named_stop: match (order.stop_loss, order.trail_bps) {
+                (None, None) => None,
+                (level, _) => Some(NamedStop { level: level.unwrap_or(Fixed::ZERO), guaranteed: false }),
+            },
         };
         match self.execute(exec, events) {
             Ok(fill) => {
