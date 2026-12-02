@@ -39,6 +39,7 @@ fn rollover_fill(name: &str) -> (PathBuf, Millis) {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let events = s.apply(start, Command::PlaceOrder(order));
     assert!(matches!(events[..], [Event::OrderAccepted { .. }]), "{events:?}");
