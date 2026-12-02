@@ -972,7 +972,7 @@ about other accounts. A client finds its own outcome by `account` and `client_id
 | `reduce_only` | Boolean, optional | When true, the order may only reduce an existing position. The default is false. |
 | `take_profit`, `stop_loss` | Decimal, optional | Levels that the position the order leaves on its side takes, in place of any it has. |
 | `trail_bps` | Integer, optional | A trailing stop, in basis points, that the position takes in place of its stop loss, as described under trailing stops. An order cannot name both `stop_loss` and `trail_bps`. |
-| `guaranteed_stop` | Boolean, optional | When true, the stop loss named is guaranteed, as described under [Guaranteed stop](#guaranteed-stop). Only a market order, in a market that offers guaranteed stops, can carry one. The default is false. |
+| `guaranteed_stop` | Boolean, optional | When true, the stop loss named is guaranteed, as described under [Guaranteed stop](#guaranteed-stop). Only a market order, in a market that offers guaranteed stops, can carry one, and it cannot name `trail_bps`: an order or levels request marking both is refused with a 400 before it reaches the log. The default is false. |
 | `auth` | Object | The signature, nonce and expiry. |
 
 `kind` is one of the following objects:
@@ -1091,7 +1091,7 @@ A request or order marking a guaranteed stop can be refused with these reasons, 
 
 | Reason | Meaning |
 | --- | --- |
-| `guaranteed_stop_unavailable` | The market offers no guaranteed stops, the order is not a market order, no stop loss is named, or the market is shut or has no price and the stop would be set or moved nearer. The rejection gives a `reason` text. |
+| `guaranteed_stop_unavailable` | The market offers no guaranteed stops, the order is not a market order, no stop loss is named, a trailing stop is named with it, or the market is shut or has no price and the stop would be set or moved nearer. The rejection gives a `reason` text. |
 | `guaranteed_stop_too_close` | The stop lies within the minimum distance, which widens with the market's stress level. The rejection gives the `level`, the distance `min_distance_bps` and the closing price `reference`. |
 | `guaranteed_stop_cap` | The stop, or the fill that adds to a position that has one, would take the house's worst-case loss on guaranteed stops past the cap of the market or the total cap. The rejection gives the `scope`, `market` or `total`. |
 | `insufficient_margin` | The account's equity would be below its initial requirement with the stop's premium held back. |

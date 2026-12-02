@@ -141,9 +141,11 @@ fn a_resting_orders_trail_the_record_prices_cannot_take_is_held_to_the_cap_of_th
     let limit = engine_core::command::OrderKind::Limit { price: f("99000") };
     crate::common::levels::order_with(&mut h, &a, BTC, Side::Buy, "0.6", limit, false, trailing(None, Some(100)));
     // The longs' side keeps as many record prices as it may, all above the price the order fills at.
-    let top = serde_json::to_value(f("99500")).expect("a price encodes");
     let full: serde_json::Map<String, serde_json::Value> = (1..=engine_core::levels::MAX_PEAKS_PER_SIDE as u64)
-        .map(|seq| (seq.to_string(), serde_json::json!({ "price": top, "stops": 1 })))
+        .map(|seq| {
+            let price = f("99500") - engine_core::Fixed::from_raw(i128::from(seq));
+            (seq.to_string(), serde_json::json!({ "price": price, "stops": 1 }))
+        })
         .collect();
     let mut state = serde_json::to_value(&h.engine).expect("the engine encodes");
     state["markets"]["1"]["trail_peaks"] =
@@ -158,6 +160,7 @@ fn a_resting_orders_trail_the_record_prices_cannot_take_is_held_to_the_cap_of_th
             .any(|e| matches!(e, Event::OrderCancelled { reason: engine_core::event::CancelReason::Unfillable, .. })),
         "{events:?}"
     );
+    assert_eq!(h.engine.accounts()[&a.account].positions[&BTC].qty, f("0.5"));
     assert_eq!(held(&h, &a, BTC), Some(guaranteed("98000")));
     assert!(h.engine.guaranteed_notional_matches());
 }

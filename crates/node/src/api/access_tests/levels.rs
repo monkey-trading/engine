@@ -227,6 +227,32 @@ async fn levels_requests_are_refused_for_a_stale_nonce_a_forged_or_altered_signa
 }
 
 #[tokio::test]
+async fn a_guaranteed_stop_named_with_a_trail_is_refused_before_admission_on_both_routes() {
+    let node = Node::start("levels-guaranteed-trail", true).await;
+    let client = key(0x77);
+    let id = eip712::address(client.verifying_key());
+    node.onboard(&client).await;
+    let both = PositionLevels { trail: Some(engine_core::levels::Trail::named(100)), ..guaranteed("98000") };
+    let (entries, screened) = (node.entries().len(), node.source.lock().unwrap().requests.len());
+    let nonce = node.get(&format!("/v1/accounts/{id}/nonce")).await["next_nonce"].clone();
+
+    let (status, body) = order(&node, &client, BTC, Side::Buy, "1", market("100000"), both).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("a guaranteed stop needs a stop loss and no trail"))
+    );
+    let (status, body) = set_levels(&node, &client, &client, BTC, both).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("a guaranteed stop needs a stop loss and no trail"))
+    );
+
+    assert_eq!(node.entries().len(), entries, "neither reached the log");
+    assert_eq!(node.source.lock().unwrap().requests.len(), screened, "neither was screened");
+    assert_eq!(node.get(&format!("/v1/accounts/{id}/nonce")).await["next_nonce"], nonce, "neither used a nonce");
+}
+
+#[tokio::test]
 async fn a_levels_request_refused_by_screening_sets_nothing_and_uses_its_nonce() {
     let node = Node::start("levels-screening", true).await;
     let client = key(0x76);
