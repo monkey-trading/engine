@@ -64,6 +64,21 @@ fn every_leaf_has_a_branch_to_the_root_and_no_other_leaf_or_position_does() {
 }
 
 #[test]
+fn a_branch_is_valid_only_at_the_depth_of_its_generalized_index() {
+    // As `SeedRelay` checks it: one sibling per bit below the index's leading one, no more and no fewer.
+    let leaves: Vec<[u8; 32]> = (0u8..8).map(|i| [i; 32]).collect();
+    let (root, siblings) = branch(leaves.clone(), 3, 5).unwrap();
+    let gindex = (1 << 3) | 5;
+    assert!(is_valid_merkle_branch(leaves[5], &siblings, gindex, root));
+    // The same low bits under a deeper index name a node the branch does not reach.
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, (1 << 4) | gindex, root));
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, gindex >> 1, root));
+    let longer: Vec<B256> = siblings.iter().copied().chain([B256::ZERO]).collect();
+    assert!(!is_valid_merkle_branch(leaves[5], &longer, gindex, root));
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, 0, root));
+}
+
+#[test]
 fn a_progressive_tree_is_the_specifications_recursion() {
     // EIP-7916's definition, as written: the first `leaves` chunks beside the rest, four times wider.
     fn recursion(chunks: &[[u8; 32]], leaves: usize) -> [u8; 32] {
