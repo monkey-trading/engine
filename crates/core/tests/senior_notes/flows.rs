@@ -103,6 +103,71 @@ fn the_junior_equity_and_capacity_count_house_capital_only_once_it_is_final() {
     assert_eq!(h.engine.junior_nav(), junior + f("1000000"));
 }
 
+/// Writes the notes of `opened(seed, "30000000")` down to under their claims, credits a 1,000,000 USD house deposit
+/// that awaits finality and returns the harness, the holder, the deposit's receipt and the value before it.
+fn written_down_with_a_pending_house_deposit(seed: u8) -> (Harness, Client, DepositReceipt, Fixed) {
+    let (mut h, lp) = opened(seed, "30000000");
+    let trader = holder(&mut h, seed + 1, "10000000");
+    h.price(BTC, "100000");
+    let events = trade(&mut h, &trader, BTC, Side::Buy, "500", "100000");
+    assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
+    h.price(BTC, "320000");
+    let (claim, nav) = (h.engine.notes().unwrap().claims, h.engine.house_nav());
+    assert!(nav.is_positive() && nav < claim, "{nav} against {claim}");
+    let before = h.engine.note_value();
+    assert!(before < Fixed::ONE);
+    let receipt = DepositReceipt {
+        block: 9_000,
+        block_hash: B256::repeat_byte(50),
+        tx_hash: B256::repeat_byte(51),
+        log_index: 0,
+        transaction_deposit_index: 0,
+        deposit_id: 0,
+        beneficiary: DepositBeneficiary::House,
+        amount: f("1000000"),
+    };
+    let deposit = receipt_access_deposit(&receipt, Some(DONOR));
+    let ev = evidence(&h, eip712::deposit_screening_hash(&deposit), None, Some(DONOR));
+    let events = h.cmd(Command::AccessCustodyDeposit { receipt: receipt.clone(), payer: Some(DONOR), evidence: ev });
+    assert!(events.iter().any(|e| matches!(e, Event::CustodyDepositChanged { .. })), "{events:?}");
+    assert_eq!(h.engine.house_nav(), nav + f("1000000"), "the deposit raises gross NAV");
+    (h, lp, receipt, before)
+}
+
+/// The notes' value as the holder's account proof carries it: the market leaf's mark, which the exit pays at.
+fn marked(h: &mut Harness, lp: &Client) -> Option<Fixed> {
+    h.engine.state_root();
+    h.engine.account_proof(lp.account).expect("the holder's proof").markets.last().expect("the notes' market").leaf.mark
+}
+
+#[test]
+fn the_notes_value_reads_house_nav_at_final_over_the_claims_and_rises_only_once_a_pending_deposit_finalises() {
+    let (mut h, lp, receipt, before) = written_down_with_a_pending_house_deposit(0x90);
+    let claim = h.engine.notes().unwrap().claims;
+    assert_eq!(h.engine.note_value(), before, "a deposit a reorganisation could reverse backs no note");
+    assert_eq!(h.engine.holding_value(lp.account), claim.mul_div(before, Fixed::ONE, Rounding::Down));
+    assert_eq!(h.engine.notes_value(), claim.mul_div(before, Fixed::ONE, Rounding::Down));
+    assert_eq!(marked(&mut h, &lp), Some(before));
+    let observed_at_seq = h.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
+    h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Finalise { receipt, observed_at_seq })));
+    assert!(h.engine.house_nav() < claim);
+    let after = Fixed::ONE.mul_div(h.engine.house_nav(), claim, Rounding::Down);
+    assert!(after > before, "{after} against {before}");
+    assert_eq!(h.engine.note_value(), after);
+    assert_eq!(h.engine.holding_value(lp.account), claim.mul_div(after, Fixed::ONE, Rounding::Down));
+    assert_eq!(marked(&mut h, &lp), Some(after));
+}
+
+#[test]
+fn the_notes_value_is_unchanged_when_a_pending_house_deposit_is_reversed() {
+    let (mut h, lp, receipt, before) = written_down_with_a_pending_house_deposit(0x92);
+    assert_eq!((h.engine.note_value(), marked(&mut h, &lp)), (before, Some(before)), "unchanged while pending");
+    let observed_at_seq = h.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
+    h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Reverse { receipt, observed_at_seq })));
+    assert_eq!(h.engine.note_value(), before);
+    assert_eq!(marked(&mut h, &lp), Some(before));
+}
+
 #[test]
 fn an_owner_subscribes_and_redeems_for_its_sub_account_screened_as_itself() {
     let mut h = governed(ProtocolVersion::V95, "90000000");
