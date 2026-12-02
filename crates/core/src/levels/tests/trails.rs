@@ -228,6 +228,85 @@ fn a_split_that_scales_a_record_price_out_of_range_takes_the_trails_it_covered_w
     h.engine.assert_trails_indexed();
 }
 
+/// Runs a three-for-four split of AAPL, which scales every price by 4/3, and returns the events of the
+/// price that applies it.
+fn split_aapl(h: &mut Harness, id: &str, mid: &str) -> Vec<Event> {
+    let split = CorporateAction {
+        id: id.into(),
+        market: AAPL,
+        previous_close: ny(2026, 10, 28, 16, 0),
+        ex_open: ny(2026, 10, 29, 9, 30),
+        adjustment: Adjustment::Split { new_units: 3, old_units: 4 },
+    };
+    assert!(h.operate(AdminCommand::ScheduleCorporateAction(split)).contains(&Event::AdminApplied));
+    h.advance_to(ny(2026, 10, 29, 9, 30));
+    h.price(AAPL, mid)
+}
+
+/// What `events` removed from levels: the trail's bps and why.
+fn removal(events: &[Event]) -> Option<(Option<i64>, crate::levels::LevelsRemoved)> {
+    events.iter().find_map(|event| match event {
+        Event::PositionLevelsRemoved { trail_bps, reason, .. } => Some((*trail_bps, *reason)),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_split_that_leaves_a_record_price_valid_but_its_stop_not_drops_the_trail_and_keeps_the_entry_others_share() {
+    let (mut h, wide, narrow) = crate::common::session_keys::funded_at(ProtocolVersion::V96);
+    attest(&mut h, &narrow);
+    fund(&mut h, &narrow, "100000");
+    // At 600000000 a short's 5,000 bps stop, 900000000, is valid; scaled by 4/3 its record price, 800000000,
+    // is still valid and its stop, 1200000000, is past the input bound.
+    h.price(AAPL, "600000000");
+    let named = |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)) };
+    crate::common::levels::open_with(&mut h, &wide, AAPL, Side::Sell, "0.00000004", "600000000", named(5_000));
+    crate::common::levels::open_with(&mut h, &narrow, AAPL, Side::Sell, "0.00000004", "600000000", named(1_000));
+    assert_eq!(h.engine.markets()[&AAPL].trail_peaks.held(), 2);
+    let events = split_aapl(&mut h, "unpriceable", "800000000");
+    assert_eq!(removal(&events), Some((Some(5_000), crate::levels::LevelsRemoved::Split)), "{events:?}");
+    let accounts = h.engine.accounts();
+    assert!(!accounts[&wide.account].levels.contains_key(&AAPL), "the trail is dropped");
+    assert!(!accounts[&wide.account].positions.is_empty(), "the position stays");
+    assert!(accounts[&narrow.account].levels[&AAPL].trail.is_some(), "the narrower trail is kept");
+    // The dropped trail is released, and the record price the other still follows stays.
+    let peaks = &h.engine.markets()[&AAPL].trail_peaks;
+    assert_eq!((peaks.held(), peaks.side(false).len()), (1, 1));
+    assert_eq!(peaks.side(false).values().map(|entry| entry.price).collect::<Vec<_>>(), [f("800000000")]);
+    h.engine.assert_trails_indexed();
+}
+
+#[test]
+fn a_split_that_rounds_a_trailing_position_to_nothing_drops_the_trail_and_releases_it() {
+    let (mut h, long, other) = crate::common::session_keys::funded_at(ProtocolVersion::V96);
+    attest(&mut h, &other);
+    fund(&mut h, &other, "100000");
+    h.price(AAPL, "80");
+    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)) };
+    crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "1", "80", named);
+    crate::common::levels::open_with(&mut h, &other, AAPL, Side::Buy, "1", "80", named);
+    // One raw unit is left, which the split's three for four rounds to nothing.
+    crate::common::events::only_fill(&crate::common::close_spread::reduce(
+        &mut h,
+        &long,
+        AAPL,
+        Side::Sell,
+        "0.999999999",
+        "80",
+    ));
+    assert!(h.engine.accounts()[&long.account].levels[&AAPL].trail.is_some(), "a partial close keeps the trail");
+    assert_eq!(h.engine.markets()[&AAPL].trail_peaks.held(), 2);
+    let events = split_aapl(&mut h, "rounded", "106.666666667");
+    assert_eq!(removal(&events), Some((Some(500), crate::levels::LevelsRemoved::Split)), "{events:?}");
+    let accounts = h.engine.accounts();
+    assert!(accounts[&long.account].positions.is_empty() && !accounts[&long.account].levels.contains_key(&AAPL));
+    assert!(accounts[&other.account].levels[&AAPL].trail.is_some(), "the other holder's trail is kept");
+    // The released trail leaves the record price the other's trail follows, which it shared.
+    let peaks = &h.engine.markets()[&AAPL].trail_peaks;
+    assert_eq!((peaks.held(), peaks.side(true).len()), (1, 1));
+    h.engine.assert_trails_indexed();
+}
+
 #[test]
 fn a_resting_orders_trail_that_cannot_attach_leaves_the_trail_the_position_held() {
     let (mut h, clients) = setup_at(ProtocolVersion::V96);
