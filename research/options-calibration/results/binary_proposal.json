@@ -46,30 +46,30 @@
      "cutoff_min": 20,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.015,
+     "base_spread": 0.025,
      "payout_ceiling_usdc": 130.0,
-     "cap_strike_tenth_bps": 204,
-     "cap_expiry_tenth_bps": 153
+     "cap_strike_tenth_bps": 210,
+     "cap_expiry_tenth_bps": 157
     },
     "daily": {
      "window_min": 30,
      "cutoff_min": 45,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.03,
+     "base_spread": 0.035,
      "payout_ceiling_usdc": 270000.0,
-     "cap_strike_tenth_bps": 1080,
-     "cap_expiry_tenth_bps": 810
+     "cap_strike_tenth_bps": 1089,
+     "cap_expiry_tenth_bps": 817
     },
     "weekly": {
      "window_min": 30,
      "cutoff_min": 45,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.02,
+     "base_spread": 0.025,
      "payout_ceiling_usdc": 1900000.0,
-     "cap_strike_tenth_bps": 1629,
-     "cap_expiry_tenth_bps": 1221
+     "cap_strike_tenth_bps": 1635,
+     "cap_expiry_tenth_bps": 1226
     }
    },
    "tail_floors": {
@@ -354,30 +354,30 @@
      "cutoff_min": 20,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.015,
+     "base_spread": 0.025,
      "payout_ceiling_usdc": 1300.0,
-     "cap_strike_tenth_bps": 215,
-     "cap_expiry_tenth_bps": 161
+     "cap_strike_tenth_bps": 220,
+     "cap_expiry_tenth_bps": 165
     },
     "daily": {
      "window_min": 30,
      "cutoff_min": 45,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.025,
+     "base_spread": 0.035,
      "payout_ceiling_usdc": 230000.0,
-     "cap_strike_tenth_bps": 1133,
-     "cap_expiry_tenth_bps": 850
+     "cap_strike_tenth_bps": 1143,
+     "cap_expiry_tenth_bps": 857
     },
     "weekly": {
      "window_min": 30,
      "cutoff_min": 45,
      "alpha": 0.5,
      "half_width_sd": 2.5,
-     "base_spread": 0.015,
+     "base_spread": 0.025,
      "payout_ceiling_usdc": 2200000.0,
-     "cap_strike_tenth_bps": 1760,
-     "cap_expiry_tenth_bps": 1320
+     "cap_strike_tenth_bps": 1735,
+     "cap_expiry_tenth_bps": 1301
     }
    },
    "tail_floors": {

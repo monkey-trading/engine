@@ -39,7 +39,7 @@ def test_the_ratio_of_the_life_left_runs_smoothly_between_the_hourly_daily_and_w
 def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_factor_of_its_hour(index):
     lv = Q.levels_at("BTC", SHORT, "hourly", 0.5)
     assert lv[0] == pytest.approx(50.0 * 0.5 * 0.8) and lv[13] == pytest.approx(56.0 * 0.5 * 1.2)  # hour 13 of the day, index 50 + 13 % 7
-    assert Q.levels_at("BTC", SHORT, "daily", 24.0)[0] == pytest.approx(50.0 * 0.7 * 0.8)  # a daily bet ends in the hour from 07:00 to 08:00, factor 0.8
+    assert Q.levels_at("BTC", SHORT, "daily", 1.0)[0] == pytest.approx(50.0 * 0.5 * 0.8)  # a daily bet in its last hour, ending in the hour from 07:00 to 08:00 (factor 0.8), is at the hourly ratio
     assert Q.levels_at("BTC", SHORT, "daily", 0.5)[0] == pytest.approx(50.0 * 0.5 * 0.8)  # half an hour from the end it is the hourly ratio
 
 

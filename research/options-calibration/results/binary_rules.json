@@ -8,7 +8,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.5843141372311252,
-    "base_spread": 0.015,
+    "base_spread": 0.025,
     "spacing_bps": 11.950531015870425,
     "shift_bps": 2.987632753967606,
     "attack_cost_usd": {
@@ -34,7 +34,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.662629456898221,
-    "base_spread": 0.03,
+    "base_spread": 0.035,
     "spacing_bps": 59.752655079352124,
     "shift_bps": 14.938163769838031,
     "attack_cost_usd": {
@@ -60,7 +60,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.7254302502535367,
-    "base_spread": 0.02,
+    "base_spread": 0.025,
     "spacing_bps": 239.0106203174085,
     "shift_bps": 59.752655079352124,
     "attack_cost_usd": {
@@ -91,7 +91,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.6234503947352517,
-    "base_spread": 0.015,
+    "base_spread": 0.025,
     "spacing_bps": 19.729936627443557,
     "shift_bps": 4.932484156860889,
     "attack_cost_usd": {
@@ -117,7 +117,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.7255333909902062,
-    "base_spread": 0.025,
+    "base_spread": 0.035,
     "spacing_bps": 98.64968313721778,
     "shift_bps": 24.662420784304445,
     "attack_cost_usd": {
@@ -143,7 +143,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.8011224862290992,
-    "base_spread": 0.015,
+    "base_spread": 0.025,
     "spacing_bps": 394.5987325488711,
     "shift_bps": 98.64968313721778,
     "attack_cost_usd": {

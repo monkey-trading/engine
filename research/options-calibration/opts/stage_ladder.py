@@ -19,8 +19,9 @@ HALF_WIDTHS = (1.5, 2.0, 2.5, 3.0)  # ladder half-length in the same
 
 
 def rungs_each_side(half_width_sd, step, sigma_spot):
-    """Rungs on each side of the index that cover `half_width_sd` standard deviations at this spacing."""
-    return max(1, math.ceil(half_width_sd * sigma_spot / step - 1e-9))
+    """Rungs on each side of the multiple of `step` at or under the index that cover `half_width_sd` standard deviations at this
+    spacing from wherever in a step the index lies: the distance in steps and one more, since the index is up to a step above its rung."""
+    return max(1, math.ceil(half_width_sd * sigma_spot / step - 1e-9)) + 1
 
 
 def price_step_at_the_money(alpha_eff):

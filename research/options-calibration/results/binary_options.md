@@ -20,11 +20,12 @@ the owner to confirm; nothing here is applied.
 ### Short-dated volatility
 
 The venue lists a daily series that expires at 08:00 UTC and none shorter, so the shortest implied volatility
-the public data holds is the daily series' own in its last hours. Its ATM level is the size-weighted median IV
-of the trades within one standard deviation of the forward, a median and not a fit because the last hours hold
-two or three strikes. It is taken for each expiry and bucket of hours to expiry, from the 884,000 BTC and
-574,000 ETH trades on a daily series since 2023 (`results/short_levels.csv`). It is lower than the 30-day
-index in the quiet hours before 08:00 and close to it across a day:
+the public data holds is the daily series' own in its last hours. Its ATM level is the median IV, weighted by
+the square root of the trade size capped at 5, of the trades within one standard deviation of the forward, a
+median and not a fit because the last hours hold two or three strikes. It is taken for each expiry and bucket
+of hours to expiry, from the 884,000 BTC and 574,000 ETH trades on a daily series since 2023
+(`results/short_levels.csv`). It is lower than the 30-day index in the quiet hours before 08:00 and close to
+it across a day:
 
 | Hours to expiry | BTC estimates | BTC ATM, median | BTC over the index | ETH estimates | ETH ATM, median | ETH over the index |
 |---|---|---|---|---|---|---|
@@ -118,11 +119,11 @@ weekly on 286 weeks, so the weekly floors at three deviations rest on 6 events.
 
 The quote is the index times a ratio, so its bounds are on the quoted level, as the smile's are on its ATM
 level. They are its floor and ceiling over the history of every multiple a bet can be quoted at (an hourly
-bet's ratio at each hour's factor, a daily or weekly bet's at its last hour's factor up to the day's mean of
-1); its step a minute and an hour, which is the index's times the largest multiple (0.85 for BTC and 0.92 for
-ETH); and the age past which a quote's price may be a cent wrong from a level that has since moved. A price
-moves by at most 0.242 of the level's relative change, at a strike one deviation out, so a cent is a relative
-drift of the level of 4.1%. `results/binary_hits.csv` counts how often history broke each:
+bet's ratio at each hour's factor, which sets the extremes, and a daily or weekly bet's, which lies between
+them); its step a minute and an hour, which is the index's times the largest multiple (0.85 for BTC and 0.92
+for ETH); and the age past which a quote's price may be a cent wrong from a level that has since moved. A
+price moves by at most 0.242 of the level's relative change, at a strike one deviation out, so a cent is a
+relative drift of the level of 4.1%. `results/binary_hits.csv` counts how often history broke each:
 
 | Bound | BTC | ETH | History against it |
 |---|---|---|---|
@@ -212,30 +213,30 @@ out to `H` deviations either side of the index, as round numbers: the strike ste
 prices at the money differ by 15 to 22 cents at the median level, which a trader reads as a change of odds. At
 0.25 they differ by 8 to 12 and the ladder holds twice the markets, and at 0.75 by 21 to 37
 (`results/ladder.csv`). The length covers 2.5 deviations either side. History settles outside a ladder that
-long 4% to 7.1% of the time (the tails above), and the yes price at an end rung is its floor, 3% to 4%.
+long 2% to 4.4% of the time (the tails above), and the yes price at an end rung is its floor, 3% to 4%.
 
 | BTC at the minute data's last price, $83,678 | Hourly | Daily | Weekly |
 |---|---|---|---|
 | A deviation of the quote at the median level | 26.5 bps | 150 bps | 435 bps |
-| Strike step at the 10th, 50th and 90th percentile of the index | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,500 |
-| Rungs, same levels | 11, 13, 9 | 13, 15, 11 | 9, 11, 11 |
+| Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,500 |
+| Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 13 |
 | Yes price step at the money | 0.18 | 0.16 | 0.22 |
-| Settles outside the ladder | 6.4% | 5.1% | 5.5% |
-| Series listed a year, one market | 113,880 | 5,475 | 572 |
+| Settles outside the ladder | 4.4% | 3.3% | 3.4% |
+| Series listed a year, one market | 131,400 | 6,205 | 676 |
 
 ETH's steps at $2,534 are $5, $25 and $100 at the median level, and its rungs at the three levels are hourly
-9, 13, 17; daily 11, 15, 9; weekly 9, 11, 13. The count of series is the cost of the ladder. Markets are never
-removed from the engine's state, and the hourly bets list 24 ladders a day: 113,880 series a year for each of
-the two markets. At `alpha` 0.75 the hourly ladder is 7 rungs and 61,320 series, with yes prices 35 cents
-apart.
+11, 15, 19; daily 13, 17, 11; weekly 11, 13, 15. The count of series is the cost of the ladder. Markets are
+never removed from the engine's state, and the hourly bets list 24 ladders a day: 131,400 series a year for
+each of the two markets. At `alpha` 0.75 the hourly ladder is 9 rungs and 78,840 series, with yes prices 35
+cents apart.
 
 ## Spread, cut-off and payout caps
 
 **Spread.** The quote has two parts, a base spread and a lag term. A spread is a width: a client pays half of
 it above the mid on the way in, and sells back at half of it below. The base is twice the largest gap between
 a normal's price and the share of history beyond a strike inside one deviation, taking the mean of the two
-sides so that the sample's drift is not priced. It is 1.5 cents for an hourly bet, 3.0 for a daily and 2.0 for
-a weekly for BTC, and 1.5, 2.5 and 1.5 for ETH. The lag term is what a client could win by acting on a move of
+sides so that the sample's drift is not priced. It is 2.5 cents for an hourly bet, 3.5 for a daily and 2.5 for
+a weekly for BTC, and 2.5, 3.5 and 2.5 for ETH. The lag term is what a client could win by acting on a move of
 the index the quote has not yet priced, which is the largest change of the whole quote, floors included, for
 the market's markout spread of index move either way (1.68 bps for BTC and 2.53 for ETH, the launch genesis's
 measure of the lag a fill can carry), and the width is twice it, so that the half the client pays covers it. A
@@ -285,24 +286,24 @@ day's loss of both markets at the 99.9th percentile is 5% of NAV, the options' b
   in 3% of series at most, and keeps 99.5% of the volume that a per-strike cap sixteen times the expiry's
   allows.
 - The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is
-  0.15% to 0.24% of NAV for BTC's hourly bets, 0.81% to 1.12% for its daily ones and 1.22% to 1.68% for its
+  0.16% to 0.25% of NAV for BTC's hourly bets, 0.82% to 1.16% for its daily ones and 1.23% to 1.70% for its
   weekly ones. The proposal takes the lowest, so that the day's loss at the 99.9th percentile is within 5%
-  under each flow: 3.6% to 5.0% (`results/binary_flows.csv`).
+  under each flow: 3.5% to 5.0% (`results/binary_flows.csv`).
 - A budget of 2.5% halves every cap, and one of 10% doubles them. The budget is the binaries' own: the
   options' loss comes on top of it.
 
-The day's loss of both markets at the proposed caps and the base flow: a profit of 0.5% at the median, then
-1.0% at the 90th percentile, 2.7% at the 99th, 4.2% at the 99.9th and 5.3% at the 99.99th of NAV. BTC alone
+The day's loss of both markets at the proposed caps and the base flow: a profit of 0.6% at the median, then
+0.9% at the 90th percentile, 2.6% at the 99th, 4.2% at the 99.9th and 5.3% at the 99.99th of NAV. BTC alone
 loses 2.4% at the 99.9th, ETH alone 2.4%. Spread income if every series filled to its cap each day would be
-about 0.64% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
+about 0.77% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
 simulated flow is uninformed. Against clients who bought the side that wins, the caps bound each series' loss
-from the premiums collected over its life, at most 15.9% of NAV over the series a window can hold. They do not
+from the premiums collected over its life, at most 16.1% of NAV over the series a window can hold. They do not
 bound a day's loss, which also takes the marks at its start: a bet bought before the window at 0.90 and marked
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars and bind first for the hourly bets.
-A strike of an hourly BTC bet may pay at most $130, which is under 0.20% of NAV for any NAV above $64,000. For
-a daily bet the ceiling is $270,000, smaller than 1.08% of NAV above $25.0M. The hourly bets' size is bounded
+A strike of an hourly BTC bet may pay at most $130, which is under 0.21% of NAV for any NAV above $62,000. For
+a daily bet the ceiling is $270,000, smaller than 1.09% of NAV above $24.8M. The hourly bets' size is bounded
 by what an attacker can move, not by the house's capital.
 
 ## The binary proposal
@@ -339,10 +340,10 @@ cutoff_ms = 1200000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 150
+base_spread_bps = 250
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 204
-max_expiry_payout_tenth_bps = 153
+max_strike_payout_tenth_bps = 210
+max_expiry_payout_tenth_bps = 157
 max_strike_payout_usdc = "130"
 # ... the daily and weekly expiries, and ETH-USD's section, in the same form
 ```
@@ -351,14 +352,16 @@ max_strike_payout_usdc = "130"
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
 | Cut-off | 20 minutes | 45 minutes | 45 minutes | 20 minutes | 45 minutes | 45 minutes |
-| Base spread | 1.5 cents | 3.0 cents | 2.0 cents | 1.5 cents | 2.5 cents | 1.5 cents |
-| Per-expiry cap, share of NAV | 0.15% | 0.81% | 1.22% | 0.16% | 0.85% | 1.32% |
-| Per-strike cap, share of NAV | 0.20% | 1.08% | 1.63% | 0.21% | 1.13% | 1.76% |
+| Base spread | 2.5 cents | 3.5 cents | 2.5 cents | 2.5 cents | 3.5 cents | 2.5 cents |
+| Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.23% | 0.17% | 0.86% | 1.30% |
+| Per-strike cap, share of NAV | 0.21% | 1.09% | 1.64% | 0.22% | 1.14% | 1.74% |
 | Per-strike ceiling | $130 | $270,000 | $1,900,000 | $1,300 | $230,000 | $2,200,000 |
 
-The proposal fixes six choices that the data does not: the loss budget (5% of NAV at the 99.9th percentile
-over a day, for both markets together) and its equal split among the markets and kinds of expiry; the reach of
-a push (a quarter of a rung) and the length of a bad quote (a minute); the 10 cents of spread the lag term may
-ask at the money at the cut-off and the 20 past which a bet is refused; the books' refill (once a minute); the
-index, not the series' level, as the quote's base; and the lag a price may carry, which is the markout spread
-of a CFD fill.
+The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
+of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the
+window at most a sixth of a bet's life, and the loss budget (5% of NAV at the 99.9th percentile over a day,
+for both markets together) and its equal split among the markets and kinds of expiry; the reach of a push (a
+quarter of a rung) and the length of a bad quote (a minute); the 10 cents of spread the lag term may ask at
+the money at the cut-off and the 20 past which a bet is refused; the books' refill (once a minute); the index,
+not the series' level, as the quote's base; and the lag a price may carry, which is the markout spread of a
+CFD fill.

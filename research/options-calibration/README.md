@@ -233,17 +233,17 @@ and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
 - **The settlement window** is 5 minutes for an hourly bet, the shortest under which a bad quote the engine
   admits moves the average by at most a quarter of a rung, and the options' 30 minutes for daily and weekly
   bets.
-- **The spread** is the larger of a base (1.5 to 3 cents) and twice what a client could win by acting on a
+- **The spread** is the larger of a base (2.5 to 3.5 cents) and twice what a client could win by acting on a
   move of the index the quote has not yet priced, and no bet is taken after a cut-off: 20 minutes before an
   hourly expiry and 45 minutes before a daily or weekly one, where that width falls to 10 cents at the median
   level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
-  either side: 13, 15 and 11 rungs at the median level, and 113,880 hourly series a year for each market.
-- **The caps** are per expiry 0.15% to 0.16% of NAV for hourly bets, 0.81% to 0.85% for daily ones and 1.22%
-  to 1.32% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
+  either side: 15, 17 and 13 rungs at the median level, and 131,400 hourly series a year for each market.
+- **The caps** are per expiry 0.16% to 0.17% of NAV for hourly bets, 0.82% to 0.86% for daily ones and 1.23%
+  to 1.30% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
   the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under
   each. The cost of sweeping both venues' books bounds a strike's payout in dollars below that, for any NAV
-  above $64,000 on an hourly BTC bet and $25.0M on a daily one.
+  above $62,000 on an hourly BTC bet and $24.8M on a daily one.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:
 
@@ -251,9 +251,9 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
 | Cut-off | 20 minutes | 45 minutes | 45 minutes | 20 minutes | 45 minutes | 45 minutes |
-| Base spread | 1.5 cents | 3.0 cents | 2.0 cents | 1.5 cents | 2.5 cents | 1.5 cents |
-| Per-expiry cap, share of NAV | 0.15% | 0.81% | 1.22% | 0.16% | 0.85% | 1.32% |
-| Per-strike cap, share of NAV | 0.20% | 1.08% | 1.63% | 0.21% | 1.13% | 1.76% |
+| Base spread | 2.5 cents | 3.5 cents | 2.5 cents | 2.5 cents | 3.5 cents | 2.5 cents |
+| Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.23% | 0.17% | 0.86% | 1.30% |
+| Per-strike cap, share of NAV | 0.21% | 1.09% | 1.64% | 0.22% | 1.14% | 1.74% |
 | Per-strike ceiling | $130 | $270,000 | $1,900,000 | $1,300 | $230,000 | $2,200,000 |
 
 ## Method
@@ -282,18 +282,19 @@ scaled by the square root of the window over a day, one triple a class so the tw
 **The settlement.** 08:00 UTC each day over the cap study's 102 weeks: the close of the minute before 08:00
 against the mean of the 30 closes ending there.
 
-**Binary options.** The daily series' ATM level is the size-weighted median IV of the trades within one
-standard deviation of the forward, for each 08:00 expiry and bucket of hours to expiry, from at least 8 trades
-with 5 within the deviation. The moves are sums of 1, 24 and 168 hourly returns (the cap study's bars joined
-to Coinbase's hourly candles, 2021 to 2026) over the 30-day index at the window's first hour. The core ratio
-is the median absolute move over 0.6745, one for each UTC hour for the hourly horizon, and a tail share is the
-fraction of moves beyond k core deviations. A floor is that share rounded up to a tenth of a cent. The
-settlement tables use the minute candles of both markets over 102 weeks: expiries every hour, at 08:00 each
-day and at 08:00 each Friday, the average against the last print, the share of strikes whose answer flips, and
-the range of every minute for a bad quote. A push is the slippage of walking each book to a depth, the thinner
-side of the thinnest snapshot, at each venue or at one venue by twice the depth. The house's day is
-`opts/binhouse.py`, which documents the paths, and `opts/stage_binhouse.py` the sizing, over 20,000 windows
-with both markets on the same ones and the seed fixed.
+**Binary options.** The daily series' ATM level is the median IV, weighted by the square root of the trade
+size capped at 5, of the trades within one standard deviation of the forward, for each 08:00 expiry and bucket
+of hours to expiry, from at least 8 trades with 5 within the deviation. The moves are sums of 1, 24 and 168
+hourly returns (the cap study's bars joined to Coinbase's hourly candles, 2021 to 2026) over the 30-day index
+at the window's first hour. The core ratio is the median absolute move over 0.6745, one for each UTC hour for
+the hourly horizon, and a tail share is the fraction of moves beyond k core deviations. A floor is that share
+rounded up to a tenth of a cent. The settlement tables use the minute candles of both markets over 102 weeks:
+expiries every hour, at 08:00 each day and at 08:00 each Friday, the average against the last print, the share
+of strikes whose answer flips, and the range of every minute for a bad quote. A push is the slippage of
+walking each book to a depth, the thinner side of the thinnest snapshot, at each venue or at one venue by
+twice the depth. The house's day is `opts/binhouse.py`, which documents the paths, and
+`opts/stage_binhouse.py` the sizing, over 20,000 windows with both markets on the same ones and the seed
+fixed.
 
 ## Data and sources
 
@@ -358,8 +359,10 @@ with both markets on the same ones and the seed fixed.
   start, so against clients who trade on information the day's loss has no bound the caps give.
 - The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
   that ends at an hour; the ladder's round-number rounding is not simulated, a jump at a random moment inside
-  an hour and one after the cut-off are not modelled, so the hourly bets' loss is understated; and the series'
-  own level, which the next hours' moves follow more closely, is not a quote input.
+  an hour and one after the cut-off are not modelled, each fill draws its own point of the bridge, and the
+  settlement average is taken over the log path, which differs from the arithmetic one by about a basis point
+  for an hour's move of 10%, so the hourly bets' loss is understated; and the series' own level, which the
+  next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
 

@@ -3,7 +3,8 @@
 # 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of
 # house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. A payout cap bounds what the house
 # could lose on a series, its payout less the premiums it collected, checked after every fill: over one strike for its larger
-# side, or over all of an expiry's strikes whichever way it settles. Times are milliseconds.
+# side, or over all of an expiry's strikes whichever way it settles. A USDC ceiling bounds the gross payout of a strike's
+# larger side, whatever the premiums. Times are milliseconds.
 # The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight
 # between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the
 # root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is then
@@ -52,10 +53,10 @@ cutoff_ms = 1200000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 150
+base_spread_bps = 250
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 204
-max_expiry_payout_tenth_bps = 153
+max_strike_payout_tenth_bps = 210
+max_expiry_payout_tenth_bps = 157
 max_strike_payout_usdc = "130"
 
 [[genesis.params.binaries.underlyings.expiries]]
@@ -66,10 +67,10 @@ cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 300
+base_spread_bps = 350
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 1080
-max_expiry_payout_tenth_bps = 810
+max_strike_payout_tenth_bps = 1089
+max_expiry_payout_tenth_bps = 817
 max_strike_payout_usdc = "270000"
 
 [[genesis.params.binaries.underlyings.expiries]]
@@ -80,10 +81,10 @@ cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 200
+base_spread_bps = 250
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 1629
-max_expiry_payout_tenth_bps = 1221
+max_strike_payout_tenth_bps = 1635
+max_expiry_payout_tenth_bps = 1226
 max_strike_payout_usdc = "1900000"
 
 [[genesis.params.binaries.underlyings]]
@@ -120,10 +121,10 @@ cutoff_ms = 1200000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 150
+base_spread_bps = 250
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 215
-max_expiry_payout_tenth_bps = 161
+max_strike_payout_tenth_bps = 220
+max_expiry_payout_tenth_bps = 165
 max_strike_payout_usdc = "1300"
 
 [[genesis.params.binaries.underlyings.expiries]]
@@ -134,10 +135,10 @@ cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 250
+base_spread_bps = 350
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 1133
-max_expiry_payout_tenth_bps = 850
+max_strike_payout_tenth_bps = 1143
+max_expiry_payout_tenth_bps = 857
 max_strike_payout_usdc = "230000"
 
 [[genesis.params.binaries.underlyings.expiries]]
@@ -148,8 +149,8 @@ cutoff_ms = 2700000
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
-base_spread_bps = 150
+base_spread_bps = 250
 max_spread_bps = 2000
-max_strike_payout_tenth_bps = 1760
-max_expiry_payout_tenth_bps = 1320
+max_strike_payout_tenth_bps = 1735
+max_expiry_payout_tenth_bps = 1301
 max_strike_payout_usdc = "2200000"

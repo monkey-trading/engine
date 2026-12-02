@@ -12,7 +12,7 @@ from opts.house import ncdf
 
 # Hours to the daily expiry. The first five come from the six hours before 08:00 UTC; the rest from the other windows.
 BUCKETS_H = (0.0, 0.5, 1.0, 2.0, 4.0, 6.0, 12.0, 18.0, 24.0)
-KS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0)
+KS = (0.25, 0.5, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0)
 
 
 def bucket_of(tte_h):
