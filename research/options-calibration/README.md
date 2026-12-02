@@ -228,6 +228,8 @@ below, for BTC-USD and ETH-USD at hourly, daily and weekly expiries; nothing her
   moves that far, from one deviation out, where a normal gives three deviations 0.13 cents against 2% in history.
 - **The settlement window** is 5 minutes for an hourly bet, the shortest under which a bad quote the engine admits moves the average by at most a
   quarter of a rung, and the options' 30 minutes for daily and weekly bets.
+- **The spread** is the larger of a base (1.5 to 3 cents) and what a client could win by acting on a move of the index the quote has not yet priced, and no bet is
+  taken after a cut-off: 20 minutes before an hourly expiry and 30 to 45 before a daily or weekly one, where that term falls to 5 cents at the median level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations either side: 13, 15 and 11 rungs at the
   median level, and 114,000 hourly series a year for each market.
 - **The caps** are per expiry 0.23% of NAV (hourly) and 2.2% to 2.3% (daily, weekly), per strike twice that, the lowest of eight flows, so the day's loss at
@@ -239,10 +241,10 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | | BTC hourly | BTC daily | BTC weekly | ETH hourly | ETH daily | ETH weekly |
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
-| Cut-off | 15 minutes | 30 minutes | 30 minutes | 15 minutes | 30 minutes | 30 minutes |
+| Cut-off | 20 minutes | 45 minutes | 30 minutes | 20 minutes | 30 minutes | 30 minutes |
 | Base spread | 1.5 cents | 3.0 cents | 2.0 cents | 1.5 cents | 2.5 cents | 1.5 cents |
 | Per-expiry cap, share of NAV | 0.23% | 2.25% | 2.25% | 0.23% | 2.27% | 2.27% |
-| Per-strike cap, share of NAV | 0.46% | 4.49% | 4.49% | 0.46% | 4.53% | 4.53% |
+| Per-strike cap, share of NAV | 0.46% | 4.51% | 4.51% | 0.45% | 4.54% | 4.54% |
 | Per-strike ceiling | $500 | $315,500 | $1,434,900 | $1,800 | $355,500 | $1,949,700 |
 
 ## Method

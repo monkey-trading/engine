@@ -13,7 +13,8 @@ MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life take
 REACH = 0.25  # of a rung's spacing: how far an attacker must move the settlement to flip the strike beside it
 DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
 BAD_QUOTE_S = 60
-MAX_SPREAD = 0.05  # the widest spread the lag term may ask at the money, which sets the cut-off
+CUTOFF_SPREAD = 0.05  # the widest spread the lag term may ask at the money at the median level, which sets the cut-off
+MAX_SPREAD = 0.10  # a bet whose spread would be wider is refused
 BASE_SPREAD_STEP = 0.005
 BASE_SPREAD_FLOOR = 0.01
 FLOOR_FROM_K = 1.0  # a tail floor holds from this many standard deviations out; inside it the normal price stands
@@ -43,9 +44,9 @@ def pick_window(kind, spacing_bps):
 
 
 def pick_cutoff(window_min, lag_spreads):
-    """The shortest cut-off, minutes, no shorter than the window, whose lag spread at the money is within `MAX_SPREAD`.
+    """The shortest cut-off, minutes, no shorter than the window, whose lag spread at the money is within `CUTOFF_SPREAD`.
     `lag_spreads` maps cut-off minutes to that spread."""
-    ok = sorted(c for c, s in lag_spreads.items() if s <= MAX_SPREAD and c >= window_min)
+    ok = sorted(c for c, s in lag_spreads.items() if s <= CUTOFF_SPREAD and c >= window_min)
     return ok[0] if ok else max(lag_spreads)
 
 
@@ -82,7 +83,8 @@ def toml(p: dict) -> str:
         "# The quoted level of a bet is the 30-day volatility index times `vol_ratio_bps`, and for an hourly bet times the factor",
         "# of the UTC hour it is struck in (the median move of the index is a normal's at that level). A yes price is then floored to",
         "# `tail_floors` by the strike's distance in standard deviations of it, and quoted with the larger of",
-        "# `base_spread_bps` and the lag term: the price's change for `lag_move_tenth_bps` of index move. A ladder's strike step is",
+        "# `base_spread_bps` and the lag term: the price's change for `lag_move_tenth_bps` of index move; a bet whose spread would exceed",
+        "# `max_spread_bps` is refused, which ends a bet's life sooner than `cutoff_ms` in a quiet hour. A ladder's strike step is",
         "# the round number in `strike_steps_tenths` nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its",
         "# listing, and it holds the rungs that cover `ladder_half_length_sd_bps` of them either side of the index.",
         "[genesis.params.binaries]",
@@ -125,6 +127,7 @@ def toml(p: dict) -> str:
                 f"strike_steps_tenths = {STEP_TENTHS}",
                 f"ladder_half_length_sd_bps = {bps(e['half_width_sd'])}",
                 f"base_spread_bps = {bps(e['base_spread'])}",
+                f"max_spread_bps = {bps(MAX_SPREAD)}",
                 f"max_strike_payout_tenth_bps = {e['cap_strike_tenth_bps']}",
                 f"max_expiry_payout_tenth_bps = {e['cap_expiry_tenth_bps']}",
                 f"max_strike_payout_usdc = \"{e['payout_ceiling_usdc']:.0f}\"",

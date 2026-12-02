@@ -5,6 +5,9 @@ import json
 
 import pytest
 
+import numpy as np
+
+from opts import quote as Q
 from opts import stage_binrules as SR
 from opts import stage_bounds as SB
 
@@ -22,7 +25,11 @@ def write(path, rows):
 def tables(tmp_path, monkeypatch):
     for mod in (SR, SB):
         monkeypatch.setattr(mod, "RESULTS", tmp_path)
-    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}} for c in ("BTC", "ETH")}
+    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "ratios_by_hour": [0.6] * 24} for c in ("BTC", "ETH")}
+    n = 24 * 800
+    ts = 3_600_000 * np.arange(n, dtype=np.int64)
+    close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
+    monkeypatch.setattr(Q.io, "dvol", lambda cur, resolution: (ts, close, close))
     ladder = {c: {"dvol": {"q10": 35.0, "q50": 45.0, "q90": 60.0},
                   "kinds": {"hourly": {"sd_bps_median": 28.0}, "daily": {"sd_bps_median": 150.0}, "weekly": {"sd_bps_median": 430.0}}} for c in ("BTC", "ETH")}
     (tmp_path / "short.json").write_text(json.dumps(short))
@@ -72,5 +79,11 @@ def test_the_stage_writes_its_tables(tables):
     cut = list(csv.DictReader((tables / "binary_cutoff.csv").open()))
     assert {int(r["cutoff_min"]) for r in cut} == set(SR.CUTOFF_GRID_MIN)
     assert all(0 < float(r["lag_spread_at_the_money"]) < 1 for r in cut)
+    assert {r["level"] for r in cut} == {"q10", "q50", "q90"}
+    by = {}
+    for r in cut:
+        if r["currency"] == "BTC" and r["kind"] == "hourly" and r["cutoff_min"] == "15":
+            by[r["level"]] = float(r["lag_spread_at_the_money"])
+    assert by["q10"] > by["q50"] > by["q90"]  # a quieter level makes a binary more sensitive to a basis point
     trade = list(csv.DictReader((tables / "binary_window_tradeoff.csv").open()))
     assert all(float(r["variance_kept"]) <= 1 for r in trade)

@@ -181,21 +181,27 @@ markets. At `alpha` 0.75 the hourly ladder is 7 rungs and 61,000 series, with ye
 share of history beyond a strike inside one deviation (the two sides' mean, so the sample's drift is not priced): 1.5 cents for an hourly bet, 3.0 for a
 daily and 2.0 for a weekly for BTC, and 1.5, 2.5 and 1.5 for ETH. The lag term is what a client could win by acting on a move of the index
 the quote has not yet priced: the price's change for the market's markout spread (1.68 bps for BTC and 2.53 for ETH, the launch
-genesis's measure of the lag a fill can carry). A binary near expiry is very sensitive: at 15 minutes to an hourly expiry, with the index at its 90th percentile level, a basis point at the money
-moves the price 2.6 cents, so the lag term is the larger part of the spread there.
+genesis's measure of the lag a fill can carry). A binary near expiry is very sensitive: at 15 minutes to an hourly expiry, with the quoted level at its median (24.8 points for BTC), a basis point at the money
+moves the price 3.4 cents, so the lag term is the larger part of the spread there.
 
-**Cut-off.** After it no new bet is taken. It is the shortest time before expiry at which the lag term at the money, at the index's 90th percentile
-level, is within 5 cents, and no shorter than the window (`results/binary_cutoff.csv`, cents):
+**Cut-off.** After it no new bet is taken. It is the shortest time before expiry at which the lag term at the money, at the median quoted level
+of the kind, is within 5 cents, and no shorter than the window (`results/binary_cutoff.csv`, cents):
 
-| Minutes to expiry | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
-|---|---|---|---|---|---|---|---|
-| BTC hourly, 5-minute window | 11.4 | 5.7 | 4.3 | 3.6 | 2.9 | 2.3 | 2.0 |
-| ETH hourly, 5-minute window | 12.4 | 6.2 | 4.7 | 3.9 | 3.1 | 2.5 | 2.1 |
-| BTC daily or weekly, 30-minute window | | | | | 4.1 | 2.6 | 2.0 |
+| Minutes to expiry | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|
+| BTC hourly, 5-minute window, at the 10th percentile level (18.5) | 10.2 | 7.7 | 6.4 | 5.1 | 4.1 | 3.5 |
+| BTC hourly, at the median level (24.8) | 7.6 | 5.7 | 4.8 | 3.8 | 3.0 | 2.6 |
+| BTC hourly, at the 90th percentile level (34.7) | 5.4 | 4.1 | 3.4 | 2.7 | 2.2 | 1.9 |
+| ETH hourly, at the median level (38.1) | 7.4 | 5.6 | 4.7 | 3.7 | 3.0 | 2.6 |
+| BTC daily, 30-minute window, at the median level (28.7) | | | | 5.3 | 3.4 | 2.7 |
+| ETH daily, at the median level (48.5) | | | | 4.8 | 3.0 | 2.4 |
+| BTC weekly, at the median level (31.4) | | | | 4.9 | 3.1 | 2.4 |
 
-An hourly bet is therefore open for its first 45 minutes, and a daily or weekly bet closes 30 minutes before its expiry. Selling a bet back stays
-open until the window starts. It is a trade against the same quote, and against the same caps where it adds to the house's net payout; the study's days
-hold every bet to settlement.
+An hourly bet is therefore open for its first 40 minutes. A daily bet closes 45 minutes before its expiry for BTC and 30 for ETH, and a
+weekly bet 30. In the quietest tenth of hours the spread at the cut-off is wider (6.4 cents for an hourly BTC bet), so the quote also refuses a bet whose
+spread would be over 10 cents, a guard that history's quiet hours do not reach at these cut-offs and a collapse in volatility would
+(`results/binary_refusal.csv`). Selling a bet back stays open until the window starts. It is a trade against the same quote, and against the same caps
+where it adds to the house's net payout; the study's days hold every bet to settlement.
 
 **Caps.** The study asks what clients could build under the caps and what the house would lose on its worst day. A day is a draw from the
 48,000 hourly windows of the index's history: the 24 hourly bets that settle in it, the daily one and, on a Friday, the weekly. Each series is filled by a Poisson flow to
@@ -206,14 +212,14 @@ strike's net payout can be. Each kind's standalone loss gets an equal share of t
 the 99.9th percentile is 5% of NAV, the options' own budget (`results/binary_ratio.csv`):
 
 - The per-expiry cap does the work. Capacity, the contracts clients could trade a day, is 100% with the per-strike cap at four times the per-expiry one
-  (BTC), 93% at twice, 86% at equal and 82% at half, so a tight per-strike cap only throttles one strike. The proposal sets it at twice the per-expiry cap.
-- The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is 0.23% to 0.37% of NAV for hourly bets and 2.2% to
-  2.8% for daily and weekly ones (BTC). The proposal takes the lowest, so the day's loss at the 99.9th percentile is within 5% under each flow: 3.8% to 5.0%
+  (BTC), 93% at twice, 86% at equal and 83% at half (ETH 93%, 87% and 81%), so a tight per-strike cap only throttles one strike. The proposal sets it at twice the per-expiry cap.
+- The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is 0.23% to 0.37% of NAV for hourly bets and 2.25% to
+  2.7% for daily and weekly ones (BTC). The proposal takes the lowest, so the day's loss at the 99.9th percentile is within 5% under each flow: 3.9% to 5.0%
   (`results/binary_flows.csv`).
 - A budget of 2.5% halves every cap, and one of 10% doubles them.
 
-The day's loss at the proposed caps and the base flow, BTC: a profit of 0.4% at the median, then 1.5% at the 90th percentile, 3.1% at the 99th, 4.3% at the 99.9th and 5.2% at the 99.99th
-of NAV (ETH 1.5%, 3.1%, 4.5%, 5.5%). Spread income if every series filled to its cap each day would be about 0.45% of NAV a day, a ceiling on the book's
+The day's loss at the proposed caps and the base flow, BTC: a profit of 0.4% at the median, then 1.5% at the 90th percentile, 3.1% at the 99th, 4.4% at the 99.9th and 5.4% at the 99.99th
+of NAV (ETH 1.5%, 3.2%, 4.5%, 5.6%). Spread income if every series filled to its cap each day would be about 0.45% of NAV a day, a ceiling on the book's
 revenue and not an estimate of it.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars and bind first. A strike of an hourly BTC bet may pay at most $500, which is
@@ -248,13 +254,14 @@ down_bps = [[10000, 1690], [12500, 1280], [15000, 980], [17500, 770], [20000, 60
 kind = "hourly"
 life_ms = 3600000
 settlement_window_ms = 300000
-cutoff_ms = 900000
+cutoff_ms = 1200000
 vol_ratio_bps = 5753
 rung_spacing_sd_bps = 5000
 strike_steps_tenths = [10, 20, 25, 50]
 ladder_half_length_sd_bps = 25000
 base_spread_bps = 150
-max_strike_payout_tenth_bps = 457
+max_spread_bps = 1000
+max_strike_payout_tenth_bps = 456
 max_expiry_payout_tenth_bps = 228
 max_strike_payout_usdc = "500"
 # ... the daily and weekly expiries, and ETH-USD's section, in the same form
@@ -263,12 +270,12 @@ max_strike_payout_usdc = "500"
 | | BTC hourly | BTC daily | BTC weekly | ETH hourly | ETH daily | ETH weekly |
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
-| Cut-off | 15 minutes | 30 minutes | 30 minutes | 15 minutes | 30 minutes | 30 minutes |
+| Cut-off | 20 minutes | 45 minutes | 30 minutes | 20 minutes | 30 minutes | 30 minutes |
 | Base spread | 1.5 cents | 3.0 cents | 2.0 cents | 1.5 cents | 2.5 cents | 1.5 cents |
 | Per-expiry cap, share of NAV | 0.23% | 2.25% | 2.25% | 0.23% | 2.27% | 2.27% |
-| Per-strike cap, share of NAV | 0.46% | 4.49% | 4.49% | 0.46% | 4.53% | 4.53% |
+| Per-strike cap, share of NAV | 0.46% | 4.51% | 4.51% | 0.45% | 4.54% | 4.54% |
 | Per-strike ceiling | $500 | $315,500 | $1,434,900 | $1,800 | $355,500 | $1,949,700 |
 
 The proposal fixes five choices that the data does not: the loss budget (5% of NAV at the 99.9th percentile over a day) and its equal split among the three
-kinds of expiry; the reach of a push (a quarter of a rung) and the length of a bad quote (a minute); the 5 cents the lag term may ask at the money at the cut-off;
+kinds of expiry; the reach of a push (a quarter of a rung) and the length of a bad quote (a minute); the 5 cents the lag term may ask at the money at the cut-off and the 10 cents past which a bet is refused;
 the books' refill (once a minute); and the index, not the series' level, as the quote's base.

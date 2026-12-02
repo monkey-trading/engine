@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from opts import quote as Q
 from opts import stage_binproposal as SP
 
 SHORT = {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "ratios_by_hour": [0.5] * 12 + [0.7] * 12}
@@ -21,11 +22,12 @@ def index(monkeypatch):
         return (ts_h, close_h, close_h) if resolution == 3600 else (ts_m, close_m, close_m)
 
     monkeypatch.setattr(SP.io, "dvol", dvol)
+    monkeypatch.setattr(Q.io, "dvol", dvol)
     return close_h, close_m
 
 
 def test_the_quoted_level_is_the_index_times_its_ratio_and_the_hourly_one_follows_the_hour(index):
-    lv = SP.quoted_levels("BTC", SHORT)
+    lv = Q.quoted_levels("BTC", SHORT)
     assert lv["daily"][0] == pytest.approx(35.0) and lv["weekly"][0] == pytest.approx(37.5)
     assert lv["hourly"][0] == pytest.approx(25.0) and lv["hourly"][13] == pytest.approx(0.7 * 56.0)  # hour 13 of the day, index 50 + 13 % 7
 
@@ -50,4 +52,4 @@ def test_history_never_breaks_the_bounds_it_set_and_the_hits_count_what_exceeds_
 
 
 def test_every_ratio_is_listed_once_for_the_largest(index):
-    assert sorted(SP.all_ratios(SHORT)) == sorted([0.5] * 12 + [0.7] * 12 + [0.7, 0.75])
+    assert sorted(Q.all_ratios(SHORT)) == sorted([0.5] * 12 + [0.7] * 12 + [0.7, 0.75])

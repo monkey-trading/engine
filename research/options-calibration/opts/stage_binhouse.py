@@ -33,7 +33,7 @@ def rules_for(cur, rules_json, short):
     k = rules_json[cur]["kinds"]
     return H.Rules(alpha={x: k[x]["alpha"] for x in H.KINDS}, half_rungs={x: math.ceil(k[x]["half_width_sd"] / k[x]["alpha"]) for x in H.KINDS},
                    window_h={x: k[x]["window_min"] / 60.0 for x in H.KINDS}, cutoff_h={x: k[x]["cutoff_min"] / 60.0 for x in H.KINDS},
-                   base_spread={x: k[x]["base_spread"] for x in H.KINDS}, lag_bps=LAG_BPS[cur], floors=floors, ratio=short["ratios"],
+                   base_spread={x: k[x]["base_spread"] for x in H.KINDS}, lag_bps=LAG_BPS[cur], max_spread=k["hourly"]["max_spread"], floors=floors, ratio=short["ratios"],
                    shape=shape, profile=tuple(short["hour_profile"]))
 
 

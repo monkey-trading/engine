@@ -36,6 +36,7 @@ class Rules:
     cutoff_h: dict = field(default_factory=lambda: {"hourly": 30 / 60, "daily": 30 / 60, "weekly": 30 / 60})
     base_spread: dict = field(default_factory=lambda: {"hourly": 0.02, "daily": 0.02, "weekly": 0.02})
     lag_bps: float = 1.68
+    max_spread: float = 1.0  # a bet whose spread would be wider is refused
     floors: dict = field(default_factory=dict)  # horizon of the remaining life -> [(k, floor)], starting at (0, 0.5)
     ratio: dict = field(default_factory=dict)  # kind -> quoted ATM over the volatility index
     shape: dict = field(default_factory=dict)  # kind -> (skew, curvature)
@@ -140,7 +141,7 @@ def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, fixed=None):
     spread = np.maximum(rules.base_spread[kind], B.lag_spread(delta, rules.lag_bps))
     p_yes = np.clip(tilt[path_of] + mix.longshot * (0.5 - pr), 0.02, 0.98)
     yes = rng.random(tot) < p_yes
-    size = rng.lognormal(0.0, mix.size_sigma, tot)
+    size = rng.lognormal(0.0, mix.size_sigma, tot) * (spread <= rules.max_spread)  # a bet at a spread past the limit is refused
     paid = np.where(yes, pr, 1.0 - pr) + spread / 2.0
     paid = np.minimum(paid, 0.999)
     # settlement: the last print at the expiry boundary, moved to the average of its window

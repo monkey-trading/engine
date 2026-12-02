@@ -6,6 +6,7 @@ import numpy as np
 
 from opts import bounds as B
 from opts import io
+from opts.quote import all_ratios, quoted_levels
 from opts import binproposal as P
 from opts.bounds import round_down, round_up
 from opts.common import CURRENCIES, RESULTS
@@ -16,19 +17,6 @@ from opts.stage_bounds import read_csv, write_csv
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
 STALE_PRICE_ERROR = 0.01  # a quote's price may be wrong by a cent from a level that has moved since
 VEGA_PRICE_PER_POINT = 0.006  # a rung one standard deviation out at 40 points moves 0.6 cent for a vol point (phi(1) / 0.4 / 100)
-
-
-def all_ratios(short):
-    """Every ratio of the quoted level to the volatility index: the hourly one of each UTC hour, the daily and the weekly."""
-    return list(short["ratios_by_hour"]) + [short["ratios"]["daily"], short["ratios"]["weekly"]]
-
-
-def quoted_levels(cur, short):
-    """The quoted level of every hour of the index's history, for each kind: DVOL times its ratio (hourly: its hour's)."""
-    ts, _, close = io.dvol(cur, 3600)
-    hod = ((ts // 3_600_000) % 24).astype(int)
-    return {"hourly": close * np.array(short["ratios_by_hour"])[hod], "daily": close * short["ratios"]["daily"],
-            "weekly": close * short["ratios"]["weekly"]}
 
 
 def bounds_for(cur, short):

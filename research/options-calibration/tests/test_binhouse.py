@@ -78,3 +78,17 @@ def test_averaging_window_does_not_change_the_fair_price_of_its_own_settlement()
     mean = np.mean([r["pnl"].sum(axis=1).mean() for r in res.values()])
     gross = np.mean([r["gross"].sum(axis=1).mean() for r in res.values()])
     assert abs(mean) < 0.03 * gross
+
+
+def test_a_bet_at_a_spread_past_the_limit_is_refused():
+    day = market(vol=50.0, seed=9)
+    rl = rules(spread=0.02)
+    _, open_ = results(day, rl, paths=500)
+    rl.max_spread = 0.015  # under the base spread: every bet is refused
+    _, shut = results(day, rl, paths=500)
+    assert all(r["gross"].sum() > 0 for r in open_.values())
+    assert all(r["gross"].sum() == 0 and np.all(r["pnl"] == 0) for r in shut.values())
+    rl.max_spread = 0.05  # over the base but under the lag term near the strike: only those bets are refused
+    rl.lag_bps = 5.0
+    _, some = results(day, rl, paths=500)
+    assert 0 < some["hourly"]["gross"].sum() < results(day, H.Rules(**{**rl.__dict__, "max_spread": 1.0}), paths=500)[1]["hourly"]["gross"].sum()
