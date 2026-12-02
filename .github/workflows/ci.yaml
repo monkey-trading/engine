@@ -340,7 +340,7 @@ jobs:
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
-                  | scripts/dev-log-window.sh)
+                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh)
                   areas+=" scenario_tests" ;;
                 scripts/dev-toxicity.sh) areas+=" toxicity" ;;
                 scripts/dev-venue-load.sh) areas+=" venue_load" ;;
@@ -926,6 +926,8 @@ jobs:
         run: ./scripts/dev-portfolio-margin.sh
       - name: Run the position levels dev scenario
         run: ./scripts/dev-position-levels.sh
+      - name: Run the senior notes dev scenario
+        run: ./scripts/dev-senior-notes.sh
       - name: Run the spreads dev scenario
         run: ./scripts/dev-spreads.sh
       - name: Run the daily snapshots dev scenario

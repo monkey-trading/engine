@@ -162,4 +162,8 @@ pub enum Reject {
     BelowMinimumTransfer {
         minimum: Fixed,
     },
+    /// From `V95`, a senior notes request the notes' rules refuse (`notes`).
+    NotesRefused {
+        reason: String,
+    },
 }

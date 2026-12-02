@@ -312,6 +312,10 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::FundsTransferred(_) => "funds_transferred",
         Event::FundsReceived(_) => "funds_received",
         Event::TransferRejected(_) => "transfer_rejected",
+        Event::NotesSubscribed(_) => "notes_subscribed",
+        Event::NotesRedemptionQueued(_) => "notes_redemption_queued",
+        Event::NotesRedeemed(_) => "notes_redeemed",
+        Event::NotesRejected { .. } => "notes_rejected",
         // Listed, not matched by a wildcard, so a new event does not compile until it is classified.
         Event::HouseCapitalMoved { .. }
         | Event::CorporateActionScheduled { .. }
@@ -351,6 +355,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::OperatorFaultProven { .. }
         | Event::OperatorFaultRefused { .. }
         | Event::StateCarried(_)
+        | Event::NotesAccrued(_)
+        | Event::NoteTermsSet(_)
         | Event::CatchUpDeferred { .. } => bail!("event is not an account-history kind"),
     };
     kind_id(kind)

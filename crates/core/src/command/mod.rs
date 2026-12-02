@@ -19,6 +19,7 @@ use crate::emissions::{EmissionSchedule, TokenUnits};
 use crate::governance::{GovernanceConfig, PassedProposal, VotedChange};
 use crate::listing_bounds::ListingNotice;
 use crate::market::MarketSpec;
+use crate::notes::NoteTerms;
 use crate::operator_bounds::ParamsNotice;
 use crate::operator_faults::{FaultProofConfig, ProvenFault};
 use crate::params::{NotionalWeighting, ProtocolParams};
@@ -151,6 +152,16 @@ pub enum Command {
     /// the owner (`sub_accounts`).
     AccessTransferFunds {
         request: TransferRequest,
+        evidence: AccessEvidence,
+    },
+    /// From `V95`, subscribes cash to the senior notes, with the API's actual screening input (`notes`).
+    AccessSubscribeNotes {
+        request: NotesRequest,
+        evidence: AccessEvidence,
+    },
+    /// From `V95`, queues a redemption of senior notes, with the API's actual screening input (`notes`).
+    AccessRedeemNotes {
+        request: NotesRequest,
         evidence: AccessEvidence,
     },
     Admin(AdminCommand),
@@ -391,6 +402,11 @@ pub enum AdminCommand {
     /// config once the custody quorum has read the factory, whether or not votes govern; no vote carries it, and a
     /// log records it once (`sub_accounts`).
     SetSubAccountFactory(SubAccountFactory),
+    /// From `V95`, starts the senior notes under the genesis's terms, which the node alone sequences, in genesis
+    /// (`notes`).
+    InitNotes(NoteTerms),
+    /// From `V95`, only by a passed vote: sets the senior notes' terms (`notes`).
+    SetNoteTerms(NoteTerms),
 }
 
 /// An admin command with the operator's signature, nonce, and expiry, as `engine admin` signs and

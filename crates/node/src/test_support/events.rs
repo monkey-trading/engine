@@ -10,6 +10,9 @@ use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositReject, D
 use engine_core::emissions::TokenUnits;
 use engine_core::event::{CancelReason, Event, Fill, Reject};
 use engine_core::levels::{LevelKind, LevelsRemoved};
+use engine_core::notes::{
+    NoteTerms, NoteTermsSet, NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed,
+};
 use engine_core::price::PriceError;
 use engine_core::sub_accounts::{
     FundsReceived, FundsTransferred, SubAccountOpened, SubAccountRejected, TransferRejected,
@@ -68,6 +71,7 @@ pub fn every_event() -> Vec<Event> {
         Reject::SubAccountIndex { expected: 1 },
         Reject::TransferTarget,
         Reject::BelowMinimumTransfer { minimum: amount },
+        Reject::NotesRefused { reason: "the senior notes are closed".into() },
     ];
     for reason in &reasons {
         match reason {
@@ -115,7 +119,8 @@ pub fn every_event() -> Vec<Event> {
             | Reject::TooManySubAccounts { .. }
             | Reject::SubAccountIndex { .. }
             | Reject::TransferTarget
-            | Reject::BelowMinimumTransfer { .. } => {}
+            | Reject::BelowMinimumTransfer { .. }
+            | Reject::NotesRefused { .. } => {}
         }
     }
     let fill = Fill {
@@ -276,6 +281,28 @@ pub fn every_event() -> Vec<Event> {
             owed: engine_core::UsdcUnits(49_999_999_800),
         }),
         Event::DistributionEpochsSkipped { first: 4, last: 9 },
+        Event::NotesSubscribed(NotesSubscribed { account, amount, claim: amount }),
+        Event::NotesRedemptionQueued(NotesRedemptionQueued { account, ticket: 0, amount, due: 1_795_000_000_000 }),
+        Event::NotesRedeemed(NotesRedeemed {
+            account,
+            ticket: 0,
+            amount,
+            value: Fixed::ONE,
+            paid: amount,
+            claim: Fixed::ZERO,
+        }),
+        Event::NotesAccrued(NotesAccrued { epoch: 3, until: 1_793_000_000_000, accrued: amount, claims: amount }),
+        Event::NoteTermsSet(NoteTermsSet {
+            terms: NoteTerms {
+                coupon_bps: 500,
+                tier_boosts_bps: vec![0, 2_000],
+                coverage_bps: 30_000,
+                redemption_notice_ms: 2_419_200_000,
+                cut_notice_ms: 3_024_000_000,
+            },
+            applies_at: Some(1_796_000_000_000),
+        }),
+        Event::NotesRejected { account, amount, reason: Reject::InsufficientFunds { available: Fixed::ZERO } },
         Event::StateCarried(StateCarried {
             source: CarrySource { chain_id: 42_161, vault: account, seq: 70, root: B256::repeat_byte(7) },
             accounts: 3,
@@ -410,6 +437,12 @@ pub fn every_event() -> Vec<Event> {
             | Event::DistributionEpochsSkipped { .. }
             | Event::AwardApproved(_)
             | Event::AwardPaid(_)
+            | Event::NotesSubscribed(_)
+            | Event::NotesRedemptionQueued(_)
+            | Event::NotesRedeemed(_)
+            | Event::NotesAccrued(_)
+            | Event::NoteTermsSet(_)
+            | Event::NotesRejected { .. }
             | Event::StateCarried(_)
             | Event::RotationSwitched { .. }
             | Event::OperatorElected { .. }

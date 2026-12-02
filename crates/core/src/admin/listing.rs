@@ -11,6 +11,7 @@ use crate::event::Event;
 use crate::futures::FuturesState;
 use crate::listing_bounds::ListingChange;
 use crate::market::MarketSpec;
+use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
@@ -91,8 +92,12 @@ impl Engine {
     ///   `check_weekend_listing` or `check_listing_change`
     /// - from `V13`, a divergence bound no divergence share in force can be reached at
     /// - from `V14`, once any benchmark has a rate, a listing that names a benchmark with none
+    /// - from `V95`, the senior notes' market id (`notes::NOTES_MARKET`)
     pub(super) fn check_listing(&self, spec: &MarketSpec, voted: bool) -> Result<CheckedListing, String> {
         spec.validate()?;
+        if spec.id == NOTES_MARKET && self.protocol_version >= ProtocolVersion::V95 {
+            return Err(format!("market id {} is the senior notes' own", spec.id));
+        }
         self.check_corporate_listing(spec)?;
         self.check_listing_ceilings(spec)?;
         self.check_markout_floor(spec)?;

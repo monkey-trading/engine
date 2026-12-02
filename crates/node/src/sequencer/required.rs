@@ -286,9 +286,25 @@ impl Sequencer {
     /// - parts that apply but leave the carry unfinished; at the stamp it takes, a carried genesis the engine
     ///   would refuse there, before any of it is written
     pub fn carried_genesis(&mut self, genesis: &Genesis, carry: &[CarryPart]) -> anyhow::Result<()> {
-        let cmds = carried_genesis_commands(genesis, carry);
+        let mut cmds = carried_genesis_commands(genesis, carry);
+        // A log activated below `V95`, as a historical fixture is, starts no notes, which `ensure_matches` takes as
+        // the config's genesis; a passed vote sets their terms once the log has the version.
+        if self.queued_version() < ProtocolVersion::V95 {
+            cmds.retain(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))));
+        }
         check_carried_genesis_at(&self.client_auth, self.operator, cmds.clone(), 0)?;
         self.sequence_required("genesis", cmds)
+    }
+
+    /// The protocol version in force once the required commands queued so far have applied.
+    fn queued_version(&self) -> ProtocolVersion {
+        let queued = self.required.iter().flat_map(|(_, cmds)| cmds).filter_map(|cmd| match cmd {
+            Command::Admin(
+                AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. },
+            ) => Some(*version),
+            _ => None,
+        });
+        queued.fold(self.engine.protocol_version(), Ord::max)
     }
 
     /// Queues commands the engine must accept, `what` they are for, and sequences everything queued

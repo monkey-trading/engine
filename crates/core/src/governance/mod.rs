@@ -66,6 +66,7 @@ use crate::eip712::B256;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::market::Tier;
+use crate::notes::check_note_terms;
 use crate::operator_bounds::NOTICE_MS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis};
@@ -284,8 +285,9 @@ pub fn is_governed(command: &AdminCommand) -> bool {
 
 impl Engine {
     /// Whether a normal vote may carry `command` under the rules in force: a governed command
-    /// (`is_governed`), from `V76` a corporate action, from `V81` a relisting of several markets, and from
-    /// `V89` an award or the award cap, which nothing else applies (`awards`).
+    /// (`is_governed`), from `V76` a corporate action, from `V81` a relisting of several markets, from
+    /// `V89` an award or the award cap, which nothing else applies (`awards`), and from `V95` the senior notes'
+    /// terms, which nothing else sets either (`notes`).
     pub(crate) fn votes_carry(&self, command: &AdminCommand) -> bool {
         is_governed(command)
             || (self.protocol_version >= ProtocolVersion::V76
@@ -293,6 +295,7 @@ impl Engine {
             || (self.protocol_version >= ProtocolVersion::V81 && matches!(command, AdminCommand::RelistMarkets { .. }))
             || (self.protocol_version >= ProtocolVersion::V89
                 && matches!(command, AdminCommand::ApproveAward(_) | AdminCommand::SetAwardCap(_)))
+            || (self.protocol_version >= ProtocolVersion::V95 && matches!(command, AdminCommand::SetNoteTerms(_)))
     }
 
     /// The mirrored votes.
@@ -378,7 +381,7 @@ impl Engine {
     /// Records a normal change to apply seven days from now.
     /// Error cases:
     /// - a command no normal vote may carry, or `MAX_PENDING_CHANGES` already waiting
-    /// - an award or award cap `check_award_vote` refuses
+    /// - an award or award cap `check_award_vote` refuses, or notes' terms `check_note_terms` refuses
     fn schedule_change(
         &mut self,
         proposal: u64,
@@ -389,6 +392,9 @@ impl Engine {
             return Err("a normal vote changes only the governed parameters, listings, toxicity weighting, close-spread ceilings, the access policy or the protocol version".into());
         }
         check_award_vote(command)?;
+        if let AdminCommand::SetNoteTerms(terms) = command {
+            check_note_terms(terms)?;
+        }
         if self.governance.pending.len() >= MAX_PENDING_CHANGES {
             return Err(format!("{MAX_PENDING_CHANGES} changes already wait out their notice"));
         }
@@ -408,7 +414,7 @@ impl Engine {
     /// - a `SetParams`, `UpsertMarket` or `RelistMarkets` whose baseline has moved since it was mirrored,
     ///   which it would otherwise undo, or a ceiling adoption while another waits, which it would replace
     /// - any error case of the command (`Engine::admin`), with the notices the vote's own replaces, or of
-    ///   `Engine::approve_award` and `Engine::set_award_cap`
+    ///   `Engine::approve_award`, `Engine::set_award_cap` and `Engine::set_note_terms`
     pub(crate) fn apply_proposal(&mut self, voted: &VotedChange, events: &mut Vec<Event>) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V56 {
             return Err(format!("parameter votes need protocol {:?}", ProtocolVersion::V56));
@@ -437,6 +443,7 @@ impl Engine {
         match &voted.command {
             AdminCommand::ApproveAward(approval) => self.approve_award(voted.proposal, approval, events),
             AdminCommand::SetAwardCap(cap) => self.set_award_cap(cap),
+            AdminCommand::SetNoteTerms(terms) => self.set_note_terms(terms, events),
             command => self.admin(command, true, events),
         }
     }

@@ -97,6 +97,8 @@ fn carries_reply(cmd: &Command) -> bool {
             | Command::AccessSetPositionLevels { .. }
             | Command::AccessOpenSubAccount { .. }
             | Command::AccessTransferFunds { .. }
+            | Command::AccessSubscribeNotes { .. }
+            | Command::AccessRedeemNotes { .. }
             | Command::PlaceOrder(_)
             | Command::CancelOrder { .. }
             | Command::CancelAll { .. }

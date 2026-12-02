@@ -559,4 +559,7 @@ pub enum ProtocolVersion {
     /// and margin and is screened and checked for a declaration as its owner. A transfer moves an owner's cash between
     /// its accounts, at most what the source could withdraw, and a sub-account's withdrawal is refused.
     V94,
+    /// Senior notes (`notes`): outside USDC lent to the house for a coupon, senior to the junior equity, within k
+    /// times it; distributions and the floor test take the notes' claims first, and their terms move only by vote.
+    V95,
 }

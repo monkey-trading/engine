@@ -7,6 +7,7 @@ use engine_core::access::{AccessEvidence, AccessReject};
 use engine_core::command::Command;
 use engine_core::deposits::{DepositReceipt, DepositUpdate, RecordedDeposit};
 use engine_core::event::{Event, Reject};
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Millis};
 use tracing::{info, warn};
 
@@ -86,6 +87,8 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
         | Event::OrderAccepted { .. }
         | Event::PositionLevelsSet { .. }
         | Event::WithdrawalQueued { .. }
+        | Event::NotesSubscribed(_)
+        | Event::NotesRedemptionQueued(_)
         | Event::Deposited { .. }
         | Event::HouseCapitalMoved { .. } => Some(SourceHealth::Verified),
         // A receipt credited on screening; adoption moves no principal and screens nothing.
@@ -98,8 +101,13 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
         Event::DepositHeld { reason, .. } | Event::DepositPending { reason, .. } => source_result(*reason),
         Event::EligibilityRejected { reason, .. }
         | Event::OrderRejected { reason, .. }
-        | Event::WithdrawalRejected { reason, .. } => match reason {
+        | Event::WithdrawalRejected { reason, .. }
+        | Event::NotesRejected { reason, .. } => match reason {
             Reject::Access { reason } => source_result(*reason),
+            // From `V95` the notes' rules refuse a request only once it is authorised and screened.
+            Reject::NotesRefused { .. } if engine.protocol_version() >= ProtocolVersion::V95 => {
+                Some(SourceHealth::Verified)
+            }
             Reject::MissingSignature
             | Reject::InvalidSignature
             | Reject::InvalidNonce { .. }
@@ -113,6 +121,7 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
             | Reject::SessionKeyUnsupported
             | Reject::BatchUnsupported
             | Reject::LevelsUnsupported
+            | Reject::NotesRefused { .. }
             | Reject::TooManySessionKeys { .. } => None,
             _ => Some(SourceHealth::Verified),
         },
@@ -160,6 +169,8 @@ fn observed_at(cmd: &Command) -> Option<Millis> {
         | Command::AccessSetPositionLevels { evidence, .. }
         | Command::AccessOpenSubAccount { evidence, .. }
         | Command::AccessTransferFunds { evidence, .. }
+        | Command::AccessSubscribeNotes { evidence, .. }
+        | Command::AccessRedeemNotes { evidence, .. }
         | Command::AccessWithdraw { evidence, .. }
         | Command::AccessDeposit { evidence, .. }
         | Command::AccessCustodyDeposit { evidence, .. }
@@ -219,6 +230,8 @@ pub(super) fn is_access_command(cmd: &Command) -> bool {
             | Command::AccessSetPositionLevels { .. }
             | Command::AccessOpenSubAccount { .. }
             | Command::AccessTransferFunds { .. }
+            | Command::AccessSubscribeNotes { .. }
+            | Command::AccessRedeemNotes { .. }
             | Command::AccessWithdraw { .. }
             | Command::AccessDeposit { .. }
             | Command::AccessCustodyDeposit { .. }

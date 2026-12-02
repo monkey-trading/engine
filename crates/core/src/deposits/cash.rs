@@ -45,6 +45,10 @@ impl Engine {
                 self.house_cash = Fixed::from_raw(balance);
                 self.unfinalised_house_deposits = Fixed::from_raw(locked);
                 self.note_house_capital(Fixed::from_raw(delta));
+                // The notes' capacity counts house capital once it is final (`unlock_deposit`).
+                if !lock {
+                    self.note_donation(Fixed::from_raw(delta));
+                }
             }
         }
         Ok(())
@@ -60,6 +64,9 @@ impl Engine {
         };
         assert!(*locked >= receipt.amount, "a live receipt's principal is locked");
         *locked -= receipt.amount;
+        if receipt.beneficiary == DepositBeneficiary::House {
+            self.note_donation(receipt.amount);
+        }
         // Final principal is physical payout capacity from V22; a reversal never released it.
         if let Some(cash) = &mut self.withdrawal_cash {
             *cash += receipt.amount;

@@ -309,6 +309,7 @@ impl Metrics {
             "staking_rejected",
             "sub_account_rejected",
             "transfer_rejected",
+            "notes_rejected",
         ];
         let rejections = typed
             .iter()
@@ -392,6 +393,9 @@ impl Metrics {
             }
             Event::TransferRejected(rejected) => {
                 rejection("transfer_rejected", reject_kind(&rejected.reason));
+            }
+            Event::NotesRejected { reason, .. } => {
+                rejection("notes_rejected", reject_kind(reason));
             }
             _ => {}
         }

@@ -26,6 +26,8 @@ mod store;
 pub use reader::Reader;
 #[cfg(test)]
 pub(crate) use reader::transient;
+mod kinds;
+pub use kinds::KINDS;
 pub mod marks;
 pub(crate) mod rebuild;
 pub(crate) mod runtime;
@@ -48,52 +50,6 @@ use crate::history::store::{Writer, discard};
 use crate::log::{CommandEntry, LogEntry, Offset};
 use crate::sequencer::StreamBody;
 
-/// The `type` of every event that names an account: what the `kind` filter accepts. A kind's
-/// position is its authenticated history storage tag, so new kinds are only ever appended.
-pub const KINDS: [&str; 42] = [
-    "deposited",
-    "deposit_rejected",
-    "withdrawal_approved",
-    "withdrawal_rejected",
-    "order_accepted",
-    "order_rejected",
-    "order_cancelled",
-    "fill",
-    "close_out",
-    "bad_debt",
-    "financing",
-    "emission_allocated",
-    "custody_deposit_changed",
-    "custody_deposit_rejected",
-    "withdrawal_queued",
-    "withdrawal_queue_updated",
-    "corporate_dividend",
-    "corporate_cash_in_lieu",
-    "eligibility_attested",
-    "eligibility_rejected",
-    "deposit_pending",
-    "deposit_held",
-    "staked",
-    "unstaked",
-    "staking_rejected",
-    "distribution_allocated",
-    "session_key_registered",
-    "session_key_revoked",
-    "session_key_rejected",
-    "operator_share_allocated",
-    "operator_share_withheld",
-    "position_levels_set",
-    "position_level_triggered",
-    "position_levels_removed",
-    "write_off_repaid",
-    "award_approved",
-    "award_paid",
-    "sub_account_opened",
-    "sub_account_rejected",
-    "funds_transferred",
-    "funds_received",
-    "transfer_rejected",
-];
 /// The SQLite file of the index, in `history.dir`; SQLite keeps its `-wal` and `-shm` files beside it.
 pub const INDEX_FILE: &str = "history.sqlite";
 /// Commands queued between the log feed and the index writer.
@@ -454,6 +410,10 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         Event::FundsTransferred(transferred) => Some(transferred.account),
         Event::FundsReceived(received) => Some(received.account),
         Event::TransferRejected(rejected) => Some(rejected.account),
+        Event::NotesSubscribed(subscribed) => Some(subscribed.account),
+        Event::NotesRedemptionQueued(queued) => Some(queued.account),
+        Event::NotesRedeemed(redeemed) => Some(redeemed.account),
+        Event::NotesRejected { account, .. } => Some(*account),
         Event::HouseCapitalMoved { .. }
         | Event::CorporateActionScheduled { .. }
         | Event::CorporateEntitlementsCaptured { .. }
@@ -492,6 +452,8 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::OperatorFaultProven { .. }
         | Event::OperatorFaultRefused { .. }
         | Event::StateCarried(_)
+        | Event::NotesAccrued(_)
+        | Event::NoteTermsSet(_)
         | Event::CatchUpDeferred { .. } => None,
     }
 }

@@ -123,9 +123,10 @@ impl GenesisProgress {
     /// compared in the form a config gives it under the latest protocol (see `restated`): parameters
     /// set before `V11` take the config's toxicity notional weighting, or, once the node has carried
     /// one into the log, that one, and a log from before `V40` takes `ceilings`, the config's
-    /// close-spread ceilings, and a carried genesis leaves out its parts. A genesis that form leaves one
-    /// config load refuses, under rules newer than the log, is refused first: no config can name it, so
-    /// the log needs replacing.
+    /// close-spread ceilings, a carried genesis leaves out its parts, and a genesis that started no senior notes, as
+    /// one before `V95` did not, matches a config that names their terms, which a vote then sets on the log. A
+    /// genesis that form leaves one config load refuses, under rules newer than the log, is refused first: no config
+    /// can name it, so the log needs replacing.
     /// Error cases:
     /// - genesis started, and config load under `client_auth` and `operator` would refuse it (see
     ///   `check_genesis`)
@@ -166,7 +167,16 @@ impl GenesisProgress {
             .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::SetCloseSpreadCeilings { .. })))
             .cloned()
             .collect();
-        if ran == genesis || ran == without_install {
+        // A genesis that started no notes, as one before `V95` did not, leaves their terms to a passed vote.
+        let without_notes: Vec<_> =
+            genesis.iter().filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_)))).cloned().collect();
+        let without_either: Vec<_> = without_install
+            .iter()
+            .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))))
+            .cloned()
+            .collect();
+        let forms: [&[Command]; 4] = [genesis, &without_install, &without_notes, &without_either];
+        if forms.contains(&ran.as_slice()) {
             return Ok(());
         }
         let index = ran.iter().zip(genesis).take_while(|(got, want)| got == want).count();
@@ -253,6 +263,9 @@ pub fn carried_genesis_commands(genesis: &Genesis, carry: &[CarryPart]) -> Vec<C
         cmds.push(Command::Admin(AdminCommand::InitStaking(*staking)));
     }
     cmds.extend(carry.iter().map(|part| Command::Admin(AdminCommand::CarryState(part.clone()))));
+    if let Some(terms) = &genesis.notes {
+        cmds.push(Command::Admin(AdminCommand::InitNotes(terms.clone())));
+    }
     // Always, so a log with no markets still installs the registry: from `V40` a listing needs an
     // adopted ceiling, and a log that never installs one would list uncapped markets.
     cmds.push(Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: genesis.close_spread_ceilings.clone() }));
@@ -271,6 +284,7 @@ fn is_genesis_command(cmd: &Command) -> bool {
                 | AdminCommand::InitStaking(_)
                 | AdminCommand::SetCloseSpreadCeilings { .. }
                 | AdminCommand::CarryState(_)
+                | AdminCommand::InitNotes(_)
         )
     ) || is_genesis_credit(cmd)
 }
@@ -374,6 +388,7 @@ fn config_entry(cmd: &Command) -> String {
         Command::Admin(AdminCommand::InitStaking(_)) => "genesis.staking".into(),
         Command::Admin(AdminCommand::SetCloseSpreadCeilings { .. }) => "genesis.close_spread_ceilings".into(),
         Command::Admin(AdminCommand::CarryState(_)) => "genesis.carry".into(),
+        Command::Admin(AdminCommand::InitNotes(_)) => "genesis.notes".into(),
         Command::HouseCapital { .. } => "genesis.house_capital".into(),
         _ => "protocol activation".into(),
     }

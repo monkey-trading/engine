@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use engine_core::Engine;
 use engine_core::command::{AdminCommand, Command, Sequenced};
-use engine_core::deposits::DepositBeneficiary;
+use engine_core::deposits::{DepositBeneficiary, DepositReject};
 use engine_core::eip712::B256;
 use engine_core::event::{CancelReason, Fill, Reject};
 use engine_core::price::SourceQuote;
@@ -230,7 +230,7 @@ fn every_rejection_and_delivery_series_starts_at_zero() {
     }
     assert_eq!(
         text.matches("engine_rejections_total{").count(),
-        6 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
+        7 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
     );
     assert_eq!(text.matches("engine_alert_deliveries_total{").count(), 2 * 3);
     assert!(text.contains("engine_alert_attempts_failed_total{severity=\"warning\"} 0\n"), "{text}");

@@ -154,6 +154,19 @@ an index: load only the rule whose hint matches the current action.
   sub-account's withdrawal is refused; the derivation vectors `tests/fixtures/sub_accounts.json` are shared with the
   factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
+  from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
+  holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'
+  value, which the closes alone distribute above the floor while the caps read gross NAV; a subscription of
+  withdrawable cash within k times the junior equity, counted from the floor up and below it only as far as donated
+  capital, and a redemption paid in ticket order after its notice, each due no earlier than the one before it, at a note's
+  value then on the claim as last accrued, both signed and screened requests; the
+  terms (`notes/terms.rs`) from `[genesis.notes]`'s `InitNotes` and after it only by a passed normal vote's
+  `SetNoteTerms`, refused for the operator's and the node's own commands in every state and on the fast path as
+  awards are, a change worse for holders waiting out the cut notice, and the last queued redemption's due, while
+  notes are outstanding; a redemption's signed `whole` taking the whole claim; each holding a
+  position leaf at `NOTES_MARKET`, entry 0, counted in its account leaf, beside the notes' market leaf every root
+  writes, marked at a note's value, so the vault's exit pays it (`merkle/notes.rs`); no trading path reads them;
+  `tests/senior_notes.rs` and `tests/senior_notes/`),
   protocol versions, and the
   state tree (a keccak-256 sparse Merkle tree over the state, with account and entitlement proofs, in
   `merkle/`; from `V38` `merkle/exit.rs` commits and proves what the vault's exit checks, and from `V77` `merkle/credits.rs`
@@ -557,7 +570,7 @@ an index: load only the rule whose hint matches the current action.
   score's constants), the pending parameter and listing notices, from V56 the recorded vote contract with the
   passed changes waiting and the restrictions in force, from `V62` the house's loss over the trailing day, and the
   latest checkpoint (`api/house_state.rs`,
-  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the toxicity score, tier and add-on from `V54` and the
+  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), the senior notes' signed and screened `POST /v1/notes/subscribe` and `/v1/notes/redeem` and the `/v1/notes` read of their terms, totals, capacity and queue, with each holding in the account read (from `V95`, `api/notes.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the toxicity score, tier and add-on from `V54` and the
   volume tier, counted and pending volume, each tier's progress and each market's best-price bound from `V59`, the
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
@@ -937,7 +950,11 @@ an index: load only the rule whose hint matches the current action.
   rejects unknown keys. The optional `[genesis.carry]` names a source log's vault and the carry file `engine carry`
   wrote, whose state the genesis carries after `[genesis.staking]` (EVM custody with `[custody.evm.staking]` only,
   whose `deployment_block`, the block that deployed the staking contract, it requires, as the new log mirrors the
-  stakes again from there).
+  stakes again from there). The optional `[genesis.notes]` holds the senior notes' terms, sequenced as `InitNotes`
+  after any carry; production's are closed (k zero) with the coupon, tier boosts and cut notice marked `OWNER` for
+  #1435, so a tag is refused until they are set, `anvil.toml`'s open labelled fixtures, and `dev.toml` none, so its
+  logs keep their genesis. A log whose genesis started no notes still matches a config that names them, which a vote
+  then sets.
   `access-source.md` documents the optional signed screening source,
   declaration API, held collateral, local fixture scenario and promotion requirements.
 - **image/** — the reproducible confidential VM image for AMD SEV-SNP, launched with Secure TSC:
@@ -1069,6 +1086,11 @@ an index: load only the rule whose hint matches the current action.
   position 45 minutes and paying 9% and 10% of the gain, one over a rollover with the tier 2 wallet's markup a tenth
   lower, one closed after 2 minutes at the curve's rate for both, and a loss in one MONKEY period weighed 1.25 times
   for the tier 2 wallet, restart and replay;
+  `dev-senior-notes.sh`, the V95 senior notes on a dev node: the operator's and the node's own change of terms
+  refused and a vote opening them at k = 3 applied seven days after it is logged, only donated capital counting below
+  the floor until a donation takes the junior equity to it, a subscription and one past k refused, an epoch close accruing the
+  coupon before the excess the stakers share, a trader's win writing the notes down, a redemption paid after its
+  28-day notice at a note's value then, and a replay;
   `dev-portfolio-margin.sh`, portfolio margin as a read on a dev node under `dev.toml`'s fixture group: a $1M BTC
   long and $1M ETH short taking its matched exposure's credit, above the group's floor share of its bands, a
   BTC long alone at its bands, both after a 2% move in BTC and after the pair's ETH leg closes, each account
@@ -1277,7 +1299,7 @@ an index: load only the rule whose hint matches the current action.
   copy);
   `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal,
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
-  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil from the stopped node's
+  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenario on Anvil with `SubAccountFactory` deployed: an owner opens two
   sub-accounts through the API, funds one by `depositFor` and one by a transfer, has the first closed out while the
@@ -1349,7 +1371,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts and history retention), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, senior notes, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts and history retention), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -1770,6 +1792,9 @@ Run from the repo root:
   deterministic time, restart and public replay)
 - Volume benefits dev scenario: `./scripts/dev-volume-benefits.sh` (runs the isolated access-screened BTC
   fee, financing and MONKEY emissions scenario at tiers 2 and 0 with deterministic time, restart and public replay)
+- Senior notes dev scenario: `./scripts/dev-senior-notes.sh` (runs the isolated access-screened subscription,
+  vote, epoch close, write-down and redemption scenario through the signed notes routes and reads on deterministic
+  time, then a public replay); `./scripts/dev-exit.sh` pays a holding through the vault's exit
 - Portfolio margin dev scenario: `./scripts/dev-portfolio-margin.sh` (runs the isolated access-screened BTC
   and ETH trading and signed account reads under `config/dev.toml`'s fixture group on deterministic time); the
   requirement's cost at 100k holders: `cargo test -p engine-core --test portfolio_margin_benchmark --locked --

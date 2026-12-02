@@ -283,3 +283,12 @@ max_close_spread_bps = 30
 [[genesis.close_spread_ceilings]]
 market = 2
 max_close_spread_bps = 30
+
+# The senior notes' terms (`engine_core::notes`), labelled fixtures: open at k = 3, so the vault scenarios can hold
+# notes without a vote, with a 5% coupon, a 28-day redemption notice and a 35-day cut notice.
+[genesis.notes]
+coupon_bps = 500
+tier_boosts_bps = []
+coverage_bps = 30000
+redemption_notice_ms = 2419200000
+cut_notice_ms = 3024000000

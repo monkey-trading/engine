@@ -9,6 +9,7 @@ use engine_core::command::{AdminCommand, Command};
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
 use engine_core::market::MarketSpec;
+use engine_core::notes::NoteTerms;
 use engine_core::params::ProtocolParams;
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
@@ -46,6 +47,8 @@ struct Genesis {
     params: ProtocolParams,
     markets: Vec<MarketSpec>,
     close_spread_ceilings: Vec<CloseSpreadCeiling>,
+    #[serde(default)]
+    notes: Option<NoteTerms>,
 }
 
 /// The launch deployment's one-time inputs the node's two initialisations carry
@@ -81,9 +84,9 @@ fn load() -> File {
 
 /// An engine at `ProtocolVersion::LATEST` with the production genesis sequenced as the node does:
 /// signed requests and the harness operator recorded, then the version activated, then the genesis's
-/// parameters, markets and close-spread ceilings and its zero house capital, then the operator's two
-/// initialisations at the launch deployment's values, whose time origin is still ahead. The clock is
-/// at `BOOK_TIME`.
+/// parameters, markets and close-spread ceilings, from `V95` its closed notes, and its zero house
+/// capital, then the operator's two initialisations at the launch deployment's values, whose time
+/// origin is still ahead. The clock is at `BOOK_TIME`.
 pub fn production_harness() -> Harness {
     production_harness_at(ProtocolVersion::LATEST, None, BOOK_TIME, false, &[])
 }
@@ -118,6 +121,10 @@ pub fn production_harness_at(
         h.admin(AdminCommand::UpsertMarket(market));
     }
     h.admin(AdminCommand::SetCloseSpreadCeilings { ceilings: genesis.close_spread_ceilings });
+    // From `V95` the node starts the notes before anything is credited.
+    if let Some(terms) = genesis.notes.filter(|_| version >= ProtocolVersion::V95) {
+        h.admin(AdminCommand::InitNotes(terms));
+    }
     let events = h.cmd(Command::HouseCapital { amount: genesis.house_capital, chain_ref: "genesis".into() });
     let text = std::fs::read_to_string(DEPLOYMENT).expect("ops/runbooks/production-deployment.toml");
     let deployment: Deployment = toml::from_str(&text).expect("the deployment's inputs parse");

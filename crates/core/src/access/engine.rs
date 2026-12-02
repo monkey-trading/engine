@@ -31,6 +31,8 @@ impl Engine {
             }
             Command::AccessOpenSubAccount { request, evidence } => self.open_sub_account(request, evidence, events),
             Command::AccessTransferFunds { request, evidence } => self.transfer_funds(request, evidence, events),
+            Command::AccessSubscribeNotes { request, evidence } => self.subscribe_notes(request, evidence, events),
+            Command::AccessRedeemNotes { request, evidence } => self.redeem_notes(request, evidence, events),
             Command::AccessWithdraw { request, evidence, payout_available } => self.withdraw(
                 request.account,
                 request.amount,

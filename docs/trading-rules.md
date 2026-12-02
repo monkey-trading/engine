@@ -361,6 +361,38 @@ operator share what the awards leave. A day that distributes nothing pays no awa
 [security model](security-model.md#monkey-staking-and-distributions) sets out the awards and how they
 are approved.
 
+## Senior notes
+
+Senior notes lend USDC to the house for a coupon. They are for anyone, trader or not, who wants a
+fixed return rather than a share of the house's profit, which belongs to MONKEY's stakers.
+
+- **Subscribing.** You move cash you could withdraw into notes, at least 10 USD at a time. Your
+  holding is a claim in USD. It is not margin: your account's equity leaves it out.
+- **Coupon.** Your claim grows by the coupon at the end of each day, raised by your volume tier's
+  boost then. The coupon is owed before anything is distributed to stakers, the operator or bug
+  bounty awards.
+- **Losses.** Your notes lose value only once the house's own equity, its net asset value less what
+  the notes are worth, is gone. They then share what is left of the house's net asset value in
+  proportion to their claims, and recover with it.
+- **Capacity.** The notes' claims can be at most k times the house's own equity. Below the stakers'
+  reserve of $30.5 million, only house capital given with no claim since the notes started counts
+  toward it. The notes are closed at launch: k is zero until a vote raises it.
+- **Redeeming.** You can queue part or all of your claim, one request at a time, and subscribe no
+  more until it is paid. It is paid into your cash 28 days after the request, or with the request
+  before it if that one is due later, at the notes' value on the day it is paid, in the order
+  requests were made, while the house's cash covers it. Asking for at least your claim as shown
+  redeems all of it, with the coupon it earns while it waits. The part of a day's coupon not yet
+  added when it is paid is not paid.
+- **Terms.** Only a vote of the rotation set, weighted by the MONKEY staked with its members, changes
+  the coupon, the tier boosts, k or the notices, within limits that the protocol version sets. A
+  change that is worse for holders, while anyone holds notes, takes effect only after the cut notice,
+  which is longer than the redemption notice, and no earlier than the last queued request is due, so
+  you can redeem before it applies.
+- **The exit.** The vault's exit pays your notes at their value in the last checkpoint, with your
+  other claims.
+
+The coupon, the tier boosts and the cut notice at launch are still to be set.
+
 ## Changes to the rules
 
 The operator lists markets, publishes benchmark interest rates, schedules dividends and share

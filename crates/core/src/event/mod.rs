@@ -10,6 +10,7 @@ use crate::deposits::{DepositReceipt, DepositReject, DepositStatus};
 use crate::eip712::B256;
 use crate::emissions::TokenUnits;
 use crate::levels::{LevelKind, LevelsRemoved};
+use crate::notes::{NoteTermsSet, NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed};
 use crate::staking::UsdcUnits;
 use crate::sub_accounts::{FundsReceived, FundsTransferred, SubAccountOpened, SubAccountRejected, TransferRejected};
 use crate::turns::TurnReason;
@@ -346,9 +347,26 @@ pub enum Event {
     AwardPaid(AwardPaid),
     /// From `V90`, a carried genesis applied in full (`carry`).
     StateCarried(crate::carry::StateCarried),
+    /// From `V95`, cash an account moved into the senior notes (`notes`).
+    NotesSubscribed(NotesSubscribed),
+    /// From `V95`, a redemption of senior notes queued until its notice has run.
+    NotesRedemptionQueued(NotesRedemptionQueued),
+    /// From `V95`, a queued redemption paid into its account's balance at a note's value then.
+    NotesRedeemed(NotesRedeemed),
+    /// From `V95`, the coupon an epoch close accrued into every holding before it measured its excess.
+    NotesAccrued(NotesAccrued),
+    /// From `V95`, the senior notes' terms: in force, or with `applies_at` waiting out the cut notice.
+    NoteTermsSet(NoteTermsSet),
+    /// From `V95`, a subscription or redemption the engine refused.
+    NotesRejected {
+        account: AccountId,
+        amount: Fixed,
+        reason: Reject,
+    },
     /// From `V25`, a closed distribution epoch: the NAV and floor it measured, the excess above the floor in whole
-    /// USDC base units, and what was allocated of it: from `V89` to awards first (`awarded`, left out at zero), to
-    /// stakers, and from `V47` to the operator. House cash fell by the allocated total; the dust is the house's.
+    /// USDC base units, from `V95` measured after the senior notes' value, which `nav` includes, and what was
+    /// allocated of it: from `V89` to awards first (`awarded`, left out at zero), to stakers, and from `V47` to the
+    /// operator. House cash fell by the allocated total; the dust is the house's.
     DistributionEpochClosed {
         epoch: u64,
         nav: Fixed,

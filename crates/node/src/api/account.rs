@@ -2,7 +2,8 @@
 //! requirements, withdrawable cash and maximum leverage in each market, positions, orders, toxicity,
 //! each position's close-out and close fee, from `V59` its volume tier, from `V60` the weekend
 //! margin each position needs, from `V79` each position's take profit and stop loss, and under a
-//! grid in force its portfolio requirement, and from `V94` its owner, for a sub-account, or its sub-accounts.
+//! grid in force its portfolio requirement, from `V94` its owner, for a sub-account, or its sub-accounts, and
+//! from `V95` its senior notes.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,7 @@ use serde::Serialize;
 use tracing::Span;
 use tracing::field::display;
 
+use crate::api::notes::{self, HoldingView};
 use crate::api::{ApiError, ApiResult, ApiState};
 
 #[derive(Serialize)]
@@ -64,6 +66,10 @@ pub(crate) struct AccountView {
     /// From `V94`, the sub-accounts the account owns, by index.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sub_accounts: Vec<SubAccountEntry>,
+    /// From `V95`, the account's senior notes: its claim, what it is worth now and any part a queued redemption
+    /// names. They are not margin collateral, so `equity` leaves them out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notes: Option<HoldingView>,
 }
 
 /// One of an owner's sub-accounts.
@@ -120,5 +126,6 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
             .into_iter()
             .map(|(index, account)| SubAccountEntry { index, account })
             .collect(),
+        notes: notes::holding(e, id),
     })
 }

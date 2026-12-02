@@ -65,6 +65,7 @@ following parts says so where it does:
   deployment and rollback procedures have been checked against the parts that run locally, but not
   end to end.
 - **The values marked `OWNER` in [config/release/](../../config/release)** wait on the vendor
-  accounts and the screening source. The contracts' launch values are set in
-  [production-deployment.toml](production-deployment.toml), and only the opening day is still to be
-  confirmed.
+  accounts and the screening source, and the senior notes' coupon, tier boosts and cut notice in
+  [production-genesis.toml](../../config/production-genesis.toml) wait on a study of the coupon.
+  The contracts' launch values are set in [production-deployment.toml](production-deployment.toml),
+  and only the opening day is still to be confirmed.

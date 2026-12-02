@@ -168,6 +168,9 @@ maximum `limit`.
 | GET | `/v1/monkey/activity` | The newest loss allocations, stakes and unstakes |
 | GET | `/v1/monkey/distributions` | Closed distribution epochs |
 | GET | `/v1/awards` | Bug bounty awards, the queue they are paid from and the cap on each payment |
+| GET | `/v1/notes` | The senior notes' terms, totals, capacity and redemption queue |
+| POST | `/v1/notes/subscribe` | Moves an account's cash into senior notes |
+| POST | `/v1/notes/redeem` | Queues a redemption of an account's senior notes |
 | GET | `/v1/house` | The house's cash, net asset value, exposure and client positions |
 | GET | `/v1/house/positions` | One market's client positions by close-out price and by profit |
 | GET | `/v1/house/state` | The trading settings in force, pending notices and the latest checkpoint |
@@ -261,6 +264,8 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | `POST /v1/orders/cancel-all` | `CancelAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt` |
 | `POST /v1/positions/close-all` | `CloseAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `CloseEntry[] closes`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `CloseEntry` is `uint32 market`, `int128 quoted` |
 | `POST /v1/withdrawals` | `WithdrawalRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `int128 amount` |
+| `POST /v1/notes/subscribe` | `SubscribeNotes` | `address account`, `uint64 nonce`, `int64 expiresAt`, `int128 amount` |
+| `POST /v1/notes/redeem` | `RedeemNotes` | `address account`, `uint64 nonce`, `int64 expiresAt`, `int128 amount`, `bool whole` |
 | `POST /v1/eligibility` | `EligibilityRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `string statement` |
 | `POST /v1/session-keys` | `RegisterSessionKey` | `address account`, `uint64 nonce`, `int64 expiresAt`, `address sessionKey`, `int64 sessionExpiresAt` |
 | `DELETE /v1/session-keys` | `RevokeSessionKey` | `address account`, `uint64 nonce`, `int64 expiresAt`, `address sessionKey` |
@@ -873,8 +878,9 @@ the retention holds no event before its first command, so its history begins the
 `session_key_revoked`, `session_key_rejected`, `emission_allocated`, `staked`, `unstaked`,
 `staking_rejected`, `distribution_allocated`, `operator_share_allocated`,
 `operator_share_withheld`, `award_approved`, `award_paid`, `sub_account_opened`, `sub_account_rejected`,
-`funds_transferred`, `funds_received` and `transfer_rejected`. `sub_account_opened` and
-`sub_account_rejected` are in the owner's history only, not the sub-account's.
+`funds_transferred`, `funds_received`, `transfer_rejected`, `notes_subscribed`, `notes_redemption_queued`,
+`notes_redeemed` and `notes_rejected`. `sub_account_opened` and `sub_account_rejected` are in the owner's history
+only, not the sub-account's.
 
 Each daily rollover logs a single `financing_applied` event that covers every position it charges,
 and a rollover that charges nothing logs none. That event names the time the rollover charged for,
@@ -1447,6 +1453,77 @@ for, its `amount`, what the closes have `paid` of it and what is still `owed`, a
 units, and `approved_at`, the sequenced time in milliseconds at which the vote applied it. The
 `award_approved` and `award_paid` events in the recipient's history record each approval and each
 payment, with the epoch that paid it.
+
+## Senior notes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/v1/notes` | The senior notes' terms, totals, capacity and redemption queue |
+| POST | `/v1/notes/subscribe` | Moves an account's cash into senior notes |
+| POST | `/v1/notes/redeem` | Queues a redemption of an account's senior notes |
+
+Senior notes lend USDC to the house for a coupon. A holding is a claim in USD that grows by the
+coupon, raised by the holder's volume-tier boost. It takes losses only once the house's junior
+equity, its net asset value less the notes' value, is gone, and then in proportion. Notes earn no
+MONKEY and no share of the house's profit, and they are not margin collateral: an account's
+`equity` leaves them out. Only a passed vote of the rotation set changes their terms.
+[Senior notes](trading-rules.md#senior-notes) gives the rules.
+
+### Subscribing and redeeming
+
+`POST /v1/notes/subscribe` and `POST /v1/notes/redeem` each take `account`, `amount` and `auth`, a
+redemption also `whole`, and must be signed by the account's own key: as for a withdrawal, a session key's signature is refused
+with `session_key_scope`. Both are screened, and a subscription needs the account's eligibility
+declaration.
+
+A subscription moves `amount` of the account's withdrawable cash into its notes at par. The answer
+holds `notes_subscribed`, with the holding's `claim` after it. A redemption queues `amount` of the
+claim until the redemption notice has run. `whole: true`, or an amount of at least the claim as last
+accrued, takes the whole claim, with the coupon of each epoch's end it waits through; a client that
+means the whole claim sets `whole`, since an epoch's end can accrue the claim between the account
+read and the request. A subscription with `whole` is refused. An account with a redemption queued
+cannot subscribe until it is paid. The answer holds `notes_redemption_queued`, with its `ticket` and
+the time it is `due`: the notice in force after the request, and no earlier than the ticket before
+it. The first command at or after that time pays the queue in ticket order, at a note's value then,
+into the account's cash, while house cash covers it. The account's history then holds `notes_redeemed`, with
+the claim it took, the note's `value`, the cash `paid` and the `claim` left.
+
+A request that the engine refuses produces `notes_rejected` with one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `notes_refused` | The notes' rules refuse it, as its `reason` says: the notes are not initialised or are closed, the subscription is below 10 USD or past the notes' capacity, the account has a redemption queued, the account holds no notes, or a redemption is below 10 USD and below the claim. |
+| `insufficient_funds` | A subscription exceeds the account's withdrawable cash, which the rejection gives as `available`. |
+| `session_key_scope` | A session key signed the request. |
+| `access` | Screening refused the account. |
+
+### The notes
+
+`GET /v1/notes` returns the notes as the server's durable state holds them:
+
+| Field | Meaning |
+| --- | --- |
+| `terms` | The terms in force, or `null` before the notes are initialised: `coupon_bps`, the coupon in bps a year; `tier_boosts_bps`, the share each volume tier adds to it, a tier past the list taking its last entry; `coverage_bps`, k in bps of the junior equity, where 0 closes the notes; `redemption_notice_ms`; and `cut_notice_ms`. |
+| `waiting` | A change of terms that a vote applied and that waits out the cut notice, with the time it `applies_at`. Present only when one waits. |
+| `claims` | Every holding's claim, summed, in USD. |
+| `value` | What a note is worth as a share of its claim: 1 while the junior equity is positive. |
+| `notes_value` | The claims at that value. |
+| `nav` | The house's net asset value with the notes' cash, which the exposure caps read. |
+| `junior_nav` | `nav` less the claims while `nav` covers them, 0 while `nav` is positive and short of them, and `nav` at or below zero: the junior equity, which epoch closes distribute above the liquidity floor. |
+| `capacity` | The most the claims may be now: `coverage_bps` of the junior equity, counted in full from the liquidity floor up and below it only as far as donated house capital covers it. |
+| `available` | What a subscription may add now. |
+| `holders` | How many accounts hold notes. |
+| `queued` | How many redemptions are queued. |
+| `queue` | The first 100 queued redemptions in the order they are paid, each with its `ticket`, `account`, `amount`, `due` time and whether it takes the `whole` claim. An account's own queued redemption is in its holding's `redeeming`. |
+
+`GET /v1/accounts/{address}` gives an account's holding as `notes`: its `claim`, the time it is
+`accrued_to`, its `value` now and the part a queued redemption is `redeeming`. Every holding
+accrues to each staking epoch's end in the first command at or after it, before that epoch's close
+measures its excess. A redemption pays the claim as last accrued, and no coupon since.
+
+A holding is a position in market `4294967295` at entry 0, in a market marked at a note's value, in
+the state tree. An account's proof, `GET /v1/accounts/{address}/proof`, and its exit proofs include
+it, and the vault's exit pays it with the account's other claims.
 
 ## The house and the operator
 

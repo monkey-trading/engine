@@ -1316,6 +1316,67 @@ Known limits:
   Reading every block's header, whose logs bloom flags any mirrored event, would catch this, at one
   header read per Arbitrum block.
 
+## Senior notes
+
+From protocol V95, outside USDC can enter the house as senior notes: a claim in USD that grows by a
+coupon and takes losses only after the house's junior equity, its net asset value less the notes'
+value, is gone. Notes earn no MONKEY and no share of profit.
+
+What the engine guarantees:
+
+- A subscription moves only cash its account could withdraw, on the account key's signature and a
+  screening, and moves it to house cash at par, so it changes neither the junior equity nor the
+  cash a staker can be paid.
+- A note's value is `min(1, max(0, NAV) / claims)`, so notes lose only once the junior equity is
+  gone, and then in proportion to their claims. A holding is worth its claim at that value, rounded
+  down.
+- An epoch close measures its distributable excess after the notes' value, from net asset value and
+  from cash alike, after the coupon has accrued into every holding to the epoch's end, which the first
+  command at or after that end does however late the staking mirror lets the epoch close. No note
+  principal or accrued coupon is distributed, to stakers, the operator or bug bounty awards.
+- New claims, with the coupon the subscriber's holding has accrued, stay within k times the junior
+  equity, counted in full from the liquidity floor up and below it only as far as house capital given
+  with no claim since the notes started covers it. An account with a redemption queued cannot
+  subscribe, so no subscription is paid out without its own notice.
+- A redemption is paid in ticket order, no earlier than the notice in force when it was asked for,
+  at a note's value when it is paid, and only from house cash. A redemption that falls due while
+  house cash cannot pay it waits with the queue behind it, and keeps the coupon it earns while it
+  waits. A payment takes the claim as last accrued and accrues nothing, as every other claim stands
+  in a note's value, so holders redeeming together are paid pro rata.
+- Only a passed normal vote sets the terms after genesis: the operator's own commands, the trading
+  server's own commands and the fast path are refused in every state. Each term stays within bounds
+  the protocol version fixes. While notes are outstanding, a change worse for holders waits out the
+  cut notice in force, which is always longer than the redemption notice, and until the last queued
+  redemption is due, so a holder who asks to redeem as the vote applies is due before it.
+- Each holding is a position in the state tree, at entry 0, in a market marked at a note's value,
+  so the vault's exit pays it from the last posted root with no contract change. No market can be
+  listed at that market's id, and no pricing, margin, close-out, exposure, financing, toxicity,
+  volume or corporate action path reads the notes.
+- `engine carry` refuses a log in which any notes are held, so a move to a new vault cannot lose them.
+
+Known limits:
+
+- Seniority rests on the junior equity, which the daily distributions hold near the liquidity floor.
+  Once a loss takes it, the notes take the next loss. At launch the junior equity starts at zero,
+  which is why the notes open only at the floor or on donated capital.
+- The coupon accrues whether or not the house earns. Through a quiet stretch it can hold the junior
+  equity below the floor, and so hold every distribution back, for a long time.
+- Stakers, through the members they elect, vote on the coupon they pay. The cut notice is the
+  holders' only protection against a vote that lowers it.
+- A redemption is paid at a note's value on the marks of the command that pays it. One that falls
+  due while the notes are written down, however briefly, takes that value, and the claim it names is
+  gone.
+- A run of redemptions is paid in ticket order as house cash allows. While house cash is short, every
+  holder behind the first unpaid redemption waits, however small its own.
+- The exit pays a holding from the client pool, beside every client's equity, at the value in the
+  last posted root. When the vault holds less than the root's claims, the holding shares the
+  shortfall in proportion with clients, rather than ranking after them.
+- An account's notes count in the exit's claim for the account, so they cover its own unpaid
+  trading losses there, though the engine does not count them as margin.
+- The holding's position counts in the account leaf's `openPositions`, as a market leaf at the
+  notes' id does in the root. A path that read either as a tradable market would misread the
+  account; the engine reads the notes only through their own state.
+
 ## The move to a new vault
 
 A deployment can move to a new vault and start a new log whose genesis carries, from the old log's

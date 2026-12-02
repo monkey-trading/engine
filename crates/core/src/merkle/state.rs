@@ -159,6 +159,7 @@ impl Engine {
         });
         let mut updates = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
+        updates.extend(self.notes_market_update());
         // A seq has been applied: `V9` takes effect through a sequenced `ActivateProtocol`.
         let seq = self.last_seq.expect("a state root under V9 follows a command");
         CommitInputs { updates, seq, protocol, terms }
