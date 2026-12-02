@@ -1,13 +1,14 @@
 //! Builds a `SeedRelay` witness from a beacon state and its block header, with the seed relayer's
-//! own code, for `scripts/seed-relay-fixtures.sh`: `seed_witness <state.ssz> <header.json> <epoch>`,
-//! where the header is a beacon API `/eth/v1/beacon/headers` answer. It prints the witness as JSON
-//! and refuses a state whose root is not the header's `state_root`.
+//! own code, for `scripts/seed-relay-fixtures.sh`: `seed_witness <state.ssz> <header.json> <epoch>
+//! <layout>`, where the header is a beacon API `/eth/v1/beacon/headers` answer and the layout is the
+//! state's, `electra` for a Fulu state or `gloas` for a Gloas one. It prints the witness as JSON and
+//! refuses a state whose root is not the header's `state_root`.
 
 use std::path::PathBuf;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use engine_node::seed_relay::BeaconBlockHeader;
-use engine_node::seed_relay::state::prove_mix;
+use engine_node::seed_relay::state::{Layout, prove_mix};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,18 +29,23 @@ struct Signed {
 
 /// Reads the state and header, proves the epoch's mix, and prints the witness.
 /// Error cases:
-/// - the arguments, files or epoch do not parse, the state is not a Fulu state past the epoch, or its
-///   root is not the header's state root
+/// - the arguments, files, epoch or layout do not parse, the state is not one of the layout past the
+///   epoch, or its root is not the header's state root
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: seed_witness <state.ssz> <header.json> <epoch>";
+    let usage = "usage: seed_witness <state.ssz> <header.json> <epoch> <electra|gloas>";
     let state = PathBuf::from(args.next().context(usage)?);
     let header = PathBuf::from(args.next().context(usage)?);
     let epoch: u64 = args.next().context(usage)?.parse().context("epoch")?;
+    let layout = match args.next().context(usage)?.as_str() {
+        "electra" => Layout::Electra,
+        "gloas" => Layout::Gloas,
+        other => bail!("layout {other}: {usage}"),
+    };
     let state = std::fs::read(&state).with_context(|| format!("reading {}", state.display()))?;
     let answer: Answer = serde_json::from_slice(&std::fs::read(&header).context("reading the header")?)?;
     let header = answer.data.header.message;
-    let proof = prove_mix(&state, epoch)?;
+    let proof = prove_mix(&state, layout, epoch)?;
     ensure!(
         proof.state_root == header.state_root && proof.slot == header.slot,
         "the state hashes to {} at slot {}, but the header names {} at slot {}",

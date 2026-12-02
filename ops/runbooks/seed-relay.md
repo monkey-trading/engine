@@ -9,6 +9,7 @@ running trading server a node.
 - [What a member needs](#what-a-member-needs)
 - [Variables and checks](#variables-and-checks)
 - [Deploy the relay and receiver](#deploy-the-relay-and-receiver)
+- [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
 - [When `seed_relay_failed` fires](#when-seed_relay_failed-fires)
 - [When `seed_relayer_unfunded` fires](#when-seed_relayer_unfunded-fires)
 - [When `seed_relayer_balance_unreadable` fires](#when-seed_relayer_balance_unreadable-fires)
@@ -69,14 +70,15 @@ Use this procedure when you set up a member's relayer, and again before you rely
 
    Both commands print the same time, which is `1606824023` on mainnet.
 
-4. Check that the relay accepts the current fork:
+4. Check that the relay reads the current fork's states:
 
    ```shell
-   cast call $SEED_RELAY 'acceptedFork(bytes4)(bool)' <fork version> --rpc-url $L1_RPC
+   cast call $SEED_RELAY 'forkLayout(bytes4)(uint8)' <fork version> --rpc-url $L1_RPC
    ```
 
    `<fork version>` is the `fork.current_version` of the beacon state, which is `0x06000000` for
-   Fulu on mainnet. The command prints `true`.
+   Fulu on mainnet and `0x90000076` for Gloas on Sepolia. The command prints `1` for a Fulu state's
+   version and `2` for a Gloas state's. It prints `0` for a fork the relay refuses.
 
 5. Check that the beacon node serves the finalized header:
 
@@ -130,9 +132,11 @@ the address the relay will have.
    **Changes the live system.** The owner must approve each deployment.
 
    Give the relay the same beacon genesis time and turn length as the receiver. Give it the fork
-   versions whose states it reads. Each version must be one whose `BeaconState` keeps the layout
-   used from Electra onward, with its fields filling a tree of 64 leaves. On mainnet the versions
-   are `0x05000000` for Electra and `0x06000000` for Fulu.
+   versions whose states it reads, in two lists. The first holds the versions whose `BeaconState`
+   fills a tree of 64 leaves, as Electra's and Fulu's do. The second holds the versions whose
+   `BeaconState` is a progressive container, as Gloas's is. List a version only once its fork's
+   specification fixes its layout. On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
+   `0x07000000`. On Sepolia, Electra is `0x90000074`, Fulu `0x90000075` and Gloas `0x90000076`.
 
 4. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
    time and the turn length from the receiver.
@@ -144,10 +148,38 @@ in [Variables and checks](#variables-and-checks) passes.
 
 A later Ethereum fork needs a release of the trading server whose relayer reads the new fork's
 state. It also needs a new relay and receiver, unless the new fork's version was listed at
-deployment because its specification keeps the layout.
+deployment with the layout its specification gives it.
 
 A turn length shorter than a day is for development stacks only, and a production build of the
 trading server refuses one.
+
+## Replace the relay and receiver after a fork
+
+Use this procedure when Ethereum has forked to a version the relay does not list, once a release of
+the trading server reads the new fork's state. The relay and the receiver are immutable, so a new
+pair replaces them, and the timelock points the operator schedule at the new receiver.
+
+1. Deploy a new receiver and relay as steps 1 to 3 of
+   [Deploy the relay and receiver](#deploy-the-relay-and-receiver) describe, with the schedule's
+   beacon genesis time and turn length, and with the new fork's version in the list of its layout.
+
+   **Changes the live system.** The owner must approve each deployment.
+
+2. Point the schedule at the new receiver, calling
+   `setSeedReceiver(address)` on `$SCHEDULE` with the new receiver's address, as
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   describes.
+
+   **Changes the live system.** The owner must approve the timelock call.
+
+3. Set `seed_relay.relay` and `seed_relay.receiver` to the new addresses in each member's
+   configuration, which is a new release, as [Deploy and rollback](deploy-and-rollback.md)
+   describes.
+
+**How to tell it is resolved.** `cast call $SCHEDULE 'seedReceiver()(address)' --rpc-url $RPC` prints
+the new receiver, every check in [Variables and checks](#variables-and-checks) passes for the new
+pair, and the next turns' seeds arrive in the new receiver. Until the first one does, turns draw from
+the schedule's fallback.
 
 ## When `seed_relay_failed` fires
 
@@ -179,11 +211,13 @@ relay succeeds.
      relayer builds a new one at its next poll. If the revert repeats, the next attempt's gas
      estimate fails with the relay's reason, which the message names.
 
-   - **The message says `this node reads Fulu states only` or `the relay refuses fork`, or names
-     `ForkNotAccepted`.** Ethereum has forked. Relaying resumes only with a release of the trading
+   - **The message says `this node reads Fulu and Gloas states only` or `the relay refuses fork`,
+     or names `ForkNotAccepted`.** Ethereum has forked. Relaying resumes only with a release of the trading
      server that reads the new fork's state. Unless the relay was deployed with the new fork's
-     version, it also needs a new relay and a new receiver that names it. Both must have the
-     schedule's turn length and beacon genesis time, which you read with:
+     version, it also needs a new relay and a new receiver that names it, as
+     [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
+     describes. Both must have the schedule's turn length and beacon genesis time, which you read
+     with:
 
      ```shell
      cast call $SCHEDULE 'turnLength()(uint64)' --rpc-url $RPC

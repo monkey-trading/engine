@@ -24,13 +24,16 @@ interface IInbox {
 /// proof alone decides what is sent, so every relay of a turn sends the same seed.
 /// @dev The proof, against a beacon block root the EIP-4788 contract holds:
 /// - the header hashes to that root (`hash_tree_root` of a `BeaconBlockHeader`);
-/// - its state's `fork.current_version` is one this relay was deployed to accept, each a fork whose
-///   `BeaconState` is the 64-leaf tree below; any other fork is refused, since one that changed the
-///   layout would make the same generalized index name another field, so a fork whose version was not
-///   listed at deployment stops relays until a new relay and receiver are deployed;
+/// - its state's `fork.current_version` is one this relay was deployed to accept, each with the layout of
+///   its `BeaconState`, which fixes where `fork` and `randao_mixes` sit; any other fork is refused, since
+///   one that changed the layout would make the same generalized index name another field, so a fork whose
+///   version was not listed at deployment stops relays until a new relay and receiver are deployed;
 /// - its slot is past the epoch's last slot, and before the slot at which `randao_mixes` reuses the
 ///   epoch's index, so the state holds that epoch's final mix;
 /// - `randao_mixes[epoch % 65536]` is the seed.
+/// The layouts are those of the consensus specifications at v1.7.0-beta.5: from Electra, the state's
+/// fields fill a 64-leaf tree; from Gloas, the state is a progressive container (EIP-7495) whose fields
+/// sit in subtrees of 1, 4, 16 and 64 leaves, beside the root of its active fields.
 /// Each branch is checked with the consensus specification's `is_valid_merkle_branch` over SHA-256.
 ///
 /// What it trusts:
@@ -48,22 +51,24 @@ contract SeedRelay is SeedSchedule {
     /// @notice The EIP-4788 beacon block root contract, at the same address on every network that has it.
     address public constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
 
-    /// @notice The `BeaconState`'s fields fill a 64-leaf tree from Electra on; `fork` is field 3 and
-    /// `randao_mixes` field 13.
-    uint256 internal constant STATE_DEPTH = 6;
-    uint256 internal constant FORK_FIELD = 3;
-    uint256 internal constant RANDAO_MIXES_FIELD = 13;
-    /// @notice `Fork` is `(previous_version, current_version, epoch)`, a 4-leaf tree.
-    uint256 internal constant FORK_DEPTH = 2;
-    uint256 internal constant CURRENT_VERSION_FIELD = 1;
+    /// @notice How a fork's `BeaconState` is merkleized: `Electra` for Electra and Fulu, whose fields fill
+    /// a 64-leaf tree; `Gloas` for Gloas, a progressive container. `None` marks a fork not accepted.
+    enum Layout {
+        None,
+        Electra,
+        Gloas
+    }
+
+    /// @notice Generalized indices in the state's tree: `fork.current_version` (`fork`, field 3, then the
+    /// second of `Fork`'s 4 leaves), and `randao_mixes` (field 13). In the Electra layout field `i` is node
+    /// `64 + i`. In the Gloas layout the root's left child is the fields' progressive tree and its right
+    /// child the active fields, and field 3 is node 42 and field 13 node 360.
+    uint256 internal constant ELECTRA_FORK_VERSION_GINDEX = 269;
+    uint256 internal constant ELECTRA_RANDAO_MIXES_GINDEX = 77;
+    uint256 internal constant GLOAS_FORK_VERSION_GINDEX = 169;
+    uint256 internal constant GLOAS_RANDAO_MIXES_GINDEX = 360;
     /// @notice `randao_mixes` holds `EPOCHS_PER_HISTORICAL_VECTOR` mixes, a 2^16-leaf tree.
     uint256 internal constant EPOCHS_PER_HISTORICAL_VECTOR = 65536;
-    uint256 internal constant MIXES_DEPTH = 16;
-
-    /// @notice Siblings from the state root to `fork.current_version`.
-    uint256 public constant FORK_PROOF_LENGTH = STATE_DEPTH + FORK_DEPTH;
-    /// @notice Siblings from the state root to a mix.
-    uint256 public constant SEED_PROOF_LENGTH = STATE_DEPTH + MIXES_DEPTH;
 
     /// @notice A beacon block header, whose `hash_tree_root` is its block's root.
     struct BeaconBlockHeader {
@@ -97,8 +102,8 @@ contract SeedRelay is SeedSchedule {
     IInbox public immutable inbox;
     /// @notice The `SeedReceiver` on Arbitrum.
     address public immutable receiver;
-    /// @notice The fork versions whose states this relay reads.
-    mapping(bytes4 version => bool) public acceptedFork;
+    /// @notice The layout of each fork version's states this relay reads; `None` for any other version.
+    mapping(bytes4 version => Layout) public forkLayout;
 
     event SeedRelayed(uint64 indexed turn, uint64 epoch, bytes32 seed, uint256 ticket);
 
@@ -110,20 +115,28 @@ contract SeedRelay is SeedSchedule {
     error EpochNotEnded(uint64 epoch, uint64 slot);
     error MixOverwritten(uint64 epoch, uint64 slot);
     error ForkNotAccepted(bytes4 version);
+    error ForkListedTwice(bytes4 version);
     error InvalidForkProof();
     error InvalidSeedProof();
 
-    constructor(IInbox inbox_, address receiver_, uint64 genesisTime, uint64 turnLength_, bytes4[] memory forks)
-        SeedSchedule(genesisTime, turnLength_)
-    {
-        if (address(inbox_) == address(0) || receiver_ == address(0)) revert ZeroAddress();
-        if (forks.length == 0) revert NoForks();
+    /// @param electraForks The fork versions whose states have the Electra layout.
+    /// @param gloasForks The fork versions whose states have the Gloas layout.
+    constructor(
+        IInbox inbox_,
+        address receiver_,
+        uint64 genesisTime,
+        uint64 turnLength_,
+        bytes4[] memory electraForks,
+        bytes4[] memory gloasForks
+    ) SeedSchedule(genesisTime, turnLength_) {
+        if (address(inbox_) == address(0) || receiver_ == address(0)) {
+            revert ZeroAddress();
+        }
+        if (electraForks.length + gloasForks.length == 0) revert NoForks();
         inbox = inbox_;
         receiver = receiver_;
-        for (uint256 i = 0; i < forks.length; ++i) {
-            if (forks[i] == bytes4(0)) revert ForkNotAccepted(forks[i]);
-            acceptedFork[forks[i]] = true;
-        }
+        accept(electraForks, Layout.Electra);
+        accept(gloasForks, Layout.Gloas);
     }
 
     /// @notice Proves turn `turn`'s seed and sends it to the receiver; `msg.value` pays the ticket.
@@ -140,6 +153,16 @@ contract SeedRelay is SeedSchedule {
         verify(epoch, witness);
         ticket = send(abi.encodeCall(SeedReceiver.receiveSeed, (turn, epoch, witness.seed)), fees);
         emit SeedRelayed(turn, epoch, witness.seed, ticket);
+    }
+
+    /// @dev Records `versions` as forks whose states have layout `tree`; a version is listed once, never zero.
+    function accept(bytes4[] memory versions, Layout tree) internal {
+        for (uint256 i = 0; i < versions.length; ++i) {
+            bytes4 version = versions[i];
+            if (version == bytes4(0)) revert ForkNotAccepted(version);
+            if (forkLayout[version] != Layout.None) revert ForkListedTwice(version);
+            forkLayout[version] = tree;
+        }
     }
 
     /// @dev Sends `data` to the receiver as a retryable ticket paid with `msg.value`. The caller gets
@@ -162,15 +185,16 @@ contract SeedRelay is SeedSchedule {
         if (header.slot >= (uint256(epoch) + EPOCHS_PER_HISTORICAL_VECTOR) * SLOTS_PER_EPOCH) {
             revert MixOverwritten(epoch, header.slot);
         }
-        if (!acceptedFork[witness.forkVersion]) revert ForkNotAccepted(witness.forkVersion);
+        Layout tree = forkLayout[witness.forkVersion];
+        if (tree == Layout.None) revert ForkNotAccepted(witness.forkVersion);
+        (uint256 forkIndex, uint256 mixesIndex) = tree == Layout.Gloas
+            ? (GLOAS_FORK_VERSION_GINDEX, GLOAS_RANDAO_MIXES_GINDEX)
+            : (ELECTRA_FORK_VERSION_GINDEX, ELECTRA_RANDAO_MIXES_GINDEX);
         // An SSZ `Version` is four bytes, left-aligned in its chunk.
-        uint256 forkIndex = (FORK_FIELD << FORK_DEPTH) | CURRENT_VERSION_FIELD;
-        if (witness.forkProof.length != FORK_PROOF_LENGTH) revert InvalidForkProof();
         if (!isValidMerkleBranch(bytes32(witness.forkVersion), witness.forkProof, forkIndex, header.stateRoot)) {
             revert InvalidForkProof();
         }
-        uint256 seedIndex = (RANDAO_MIXES_FIELD << MIXES_DEPTH) | (epoch % EPOCHS_PER_HISTORICAL_VECTOR);
-        if (witness.seedProof.length != SEED_PROOF_LENGTH) revert InvalidSeedProof();
+        uint256 seedIndex = mixesIndex * EPOCHS_PER_HISTORICAL_VECTOR + epoch % EPOCHS_PER_HISTORICAL_VECTOR;
         if (!isValidMerkleBranch(witness.seed, witness.seedProof, seedIndex, header.stateRoot)) {
             revert InvalidSeedProof();
         }
@@ -210,20 +234,23 @@ contract SeedRelay is SeedSchedule {
         return bytes32(reversed << 192);
     }
 
-    /// @dev The consensus specification's `is_valid_merkle_branch`: `branch` runs from the leaf up,
-    /// and bit `i` of `index`, the leaf's position at depth `branch.length`, puts the running hash on
-    /// the right of `branch[i]`. The callers fix the depth and index.
-    function isValidMerkleBranch(bytes32 leaf, bytes32[] calldata branch, uint256 index, bytes32 root)
+    /// @dev The consensus specification's `is_valid_merkle_branch` at generalized index `gindex`: `branch`
+    /// runs from the leaf up and holds exactly one sibling per level below the root, and each bit of
+    /// `gindex` below its leading one, lowest first, puts the running hash on the right of its sibling.
+    function isValidMerkleBranch(bytes32 leaf, bytes32[] calldata branch, uint256 gindex, bytes32 root)
         internal
         pure
         returns (bool)
     {
         bytes32 value = leaf;
-        for (uint256 i = 0; i < branch.length; ++i) {
-            value = (index >> i) & 1 == 1
-                ? sha256(abi.encodePacked(branch[i], value))
-                : sha256(abi.encodePacked(value, branch[i]));
+        uint256 level = 0;
+        for (; gindex > 1; gindex >>= 1) {
+            if (level == branch.length) return false;
+            value = gindex & 1 == 1
+                ? sha256(abi.encodePacked(branch[level], value))
+                : sha256(abi.encodePacked(value, branch[level]));
+            ++level;
         }
-        return value == root;
+        return level == branch.length && value == root;
     }
 }

@@ -24,6 +24,7 @@ use tokio::time::timeout;
 
 use crate::config::{SecretUrl, SeedRelaySection, redact};
 use crate::seed_relay::abi::{IInbox, ISeedRelay};
+use crate::seed_relay::state::Layout;
 
 /// The EIP-4788 beacon block root contract.
 pub(crate) const BEACON_ROOTS: Address = address!("000F3df6D732807Ef1319fB7B8bB8522d0Beac02");
@@ -178,11 +179,18 @@ impl Ethereum {
         .await
     }
 
-    /// Whether the relay accepts states of fork `version`.
+    /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
     /// Error cases:
-    /// - the providers do not agree
-    pub(crate) async fn accepts_fork(&self, version: [u8; 4]) -> anyhow::Result<bool> {
-        self.view("accepted fork", ISeedRelay::acceptedForkCall { version: version.into() }).await
+    /// - the providers do not agree, or agree on a layout this node does not know
+    pub(crate) async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {
+        match self.view("fork layout", ISeedRelay::forkLayoutCall { version: version.into() }).await? {
+            0 => Ok(None),
+            1 => Ok(Some(Layout::Electra)),
+            2 => Ok(Some(Layout::Gloas)),
+            other => {
+                bail!("the relay reads fork {} in layout {other}, which this node does not know", Bytes::from(version))
+            }
+        }
     }
 
     /// The Inbox's submission fee for a `length`-byte message at `base_fee` wei per gas.

@@ -62,3 +62,78 @@ fn every_leaf_has_a_branch_to_the_root_and_no_other_leaf_or_position_does() {
     assert!(branch(leaves.clone(), 5, 0).is_err());
     assert!(branch(leaves, 6, 64).is_err());
 }
+
+#[test]
+fn a_progressive_tree_is_the_specifications_recursion() {
+    // EIP-7916's definition, as written: the first `leaves` chunks beside the rest, four times wider.
+    fn recursion(chunks: &[[u8; 32]], leaves: usize) -> [u8; 32] {
+        if chunks.is_empty() {
+            return [0; 32];
+        }
+        let (first, rest) = chunks.split_at(leaves.min(chunks.len()));
+        hash(&merkleize(first.to_vec(), leaves as u64).unwrap(), &recursion(rest, leaves * 4))
+    }
+    let chunks: Vec<[u8; 32]> = (0u8..90).map(|i| [i; 32]).collect();
+    for count in [0, 1, 2, 5, 6, 20, 21, 22, 46, 85, 86, 90] {
+        assert_eq!(merkleize_progressive(&chunks[..count]).unwrap(), recursion(&chunks[..count], 1), "{count}");
+    }
+    let (a, b) = ([1u8; 32], [2u8; 32]);
+    assert_eq!(merkleize_progressive(&[a]).unwrap(), hash(&a, &[0; 32]));
+    let four = hash(&hash(&b, &[0; 32]), &ZERO_HASHES[1]);
+    assert_eq!(merkleize_progressive(&[a, b]).unwrap(), hash(&a, &hash(&four, &[0; 32])));
+}
+
+#[test]
+fn every_chunk_of_a_progressive_tree_has_a_branch_at_its_own_index_only() {
+    let chunks: Vec<[u8; 32]> = (0u8..46).map(|i| [i ^ 0x5a; 32]).collect();
+    for count in [1, 2, 5, 6, 21, 46] {
+        let root = merkleize_progressive(&chunks[..count]).unwrap();
+        for index in 0..count {
+            let (branch_root, siblings) = progressive_branch(&chunks[..count], index).unwrap();
+            assert_eq!(branch_root, root);
+            let gindex = progressive_gindex(index);
+            assert_eq!(siblings.len(), gindex.ilog2() as usize, "chunk {index} of {count}");
+            assert!(is_valid_merkle_branch(chunks[index], &siblings, gindex, root), "chunk {index} of {count}");
+            assert!(!is_valid_merkle_branch(chunks[index], &siblings, gindex ^ 1, root), "moved chunk {index}");
+            assert!(!is_valid_merkle_branch([0xee; 32], &siblings, gindex, root), "forged chunk {index}");
+        }
+        assert!(progressive_branch(&chunks[..count], count).is_err());
+    }
+}
+
+#[test]
+fn progressive_lists_mix_in_their_length_and_refuse_partial_elements() {
+    let bytes: Vec<u8> = (1u64..=5).flat_map(u64::to_le_bytes).collect();
+    let expected = mix_in_length(merkleize_progressive(&pack(&bytes)).unwrap(), 5);
+    assert_eq!(progressive_packed_root(&bytes, 8).unwrap(), expected);
+    assert!(progressive_packed_root(&bytes[..39], 8).is_err());
+    let element = |part: &[u8]| Ok(pack(part)[0]);
+    let roots: Vec<[u8; 32]> = bytes.chunks(8).map(|part| pack(part)[0]).collect();
+    let expected = mix_in_length(merkleize_progressive(&roots).unwrap(), 5);
+    assert_eq!(progressive_element_root(&bytes, 8, element).unwrap(), expected);
+    assert!(progressive_element_root(&bytes[..39], 8, element).is_err());
+    assert_eq!(progressive_packed_root(&[], 8).unwrap(), mix_in_length([0; 32], 0));
+}
+
+#[test]
+fn active_fields_set_one_bit_per_field_from_the_lowest() {
+    let mut expected = [0u8; 32];
+    expected[..5].fill(0xff);
+    expected[5] = 0x3f;
+    assert_eq!(active_fields(46), expected);
+    assert_eq!(active_fields(12)[..2], [0xff, 0x0f]);
+}
+
+// ── Helpers ──
+
+/// Chunk `index`'s generalized index in a progressive tree: the group it is in is the left child of
+/// the node after one right step per group before it.
+fn progressive_gindex(index: usize) -> usize {
+    let (mut node, mut start, mut depth) = (1, 0, 0);
+    while index >= start + (1 << depth) {
+        start += 1 << depth;
+        depth += 2;
+        node = 2 * node + 1;
+    }
+    ((2 * node) << depth) + index - start
+}

@@ -1811,9 +1811,10 @@ Known limits:
 - Nothing relays by itself, and `[seed_relay]` is optional. A relayer raises the Critical alert
   `seed_missing` when a turn whose draw deadline has passed has no seed, once the receiver holds an
   earlier one.
-- The relay's indices are those of the `BeaconState` from the Electra fork onwards, whose fields
-  fill a 64-leaf tree, and it counts epochs from 12-second slots. It accepts only the fork versions
-  it was deployed with, and the relayer hashes only Fulu states.
+- The relay reads each fork's `BeaconState` at the indices of one of two layouts: Electra's, whose
+  fields fill a 64-leaf tree, as Electra's and Fulu's do, and Gloas's progressive container. It
+  counts epochs from 12-second slots. It accepts only the fork versions it was deployed with, each in
+  the layout it was deployed with, and the relayer hashes only Fulu and Gloas states.
 - A later fork stops relays until a release of the trading server reads its state and, unless its
   version was listed at deployment, a new relay and receiver are deployed. Turns draw from the
   fallback meanwhile.

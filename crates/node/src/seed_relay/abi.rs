@@ -29,7 +29,7 @@ alloy::sol! {
         function receiver() external view returns (address);
         function inbox() external view returns (address);
         function beaconGenesisTime() external view returns (uint64);
-        function acceptedFork(bytes4 version) external view returns (bool);
+        function forkLayout(bytes4 version) external view returns (uint8);
 
         error DrawDeadlinePassed(uint64 turn, uint64 deadline);
         error BeaconRootUnavailable(uint64 timestamp);

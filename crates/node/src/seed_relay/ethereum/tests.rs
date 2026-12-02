@@ -49,6 +49,30 @@ async fn a_revert_reads_as_no_beacon_root_and_any_other_error_as_a_failure() {
 }
 
 #[tokio::test]
+async fn the_relays_layout_for_a_fork_reads_as_its_number_and_an_unknown_one_is_refused() {
+    for (number, layout) in [(0u8, None), (1, Some(Layout::Electra)), (2, Some(Layout::Gloas))] {
+        let answer = format!("0x{}", hex::encode(B256::with_last_byte(number)));
+        let providers = [
+            Stub::answering([("eth_call", ok(&answer))]).await,
+            Stub::answering([("eth_call", ok(&answer))]).await,
+            Stub::answering([("eth_call", ok(&answer))]).await,
+        ];
+        let ethereum = client(&providers, &Stub::answering([]).await);
+        assert_eq!(ethereum.fork_layout([7, 0, 0, 0]).await.unwrap(), layout, "{number}");
+        let call = ISeedRelay::forkLayoutCall { version: [7, 0, 0, 0].into() }.abi_encode();
+        assert_eq!(providers[0].last("eth_call")["input"].as_str(), Some(format!("0x{}", hex::encode(call)).as_str()));
+    }
+    let answer = format!("0x{}", hex::encode(B256::with_last_byte(3)));
+    let providers = [
+        Stub::answering([("eth_call", ok(&answer))]).await,
+        Stub::answering([("eth_call", ok(&answer))]).await,
+        Stub::answering([("eth_call", ok(&answer))]).await,
+    ];
+    let error = ethereum_err(client(&providers, &Stub::answering([]).await).fork_layout([7, 0, 0, 0]).await);
+    assert!(error.contains("layout 3, which this node does not know"), "{error}");
+}
+
+#[tokio::test]
 async fn every_send_names_its_nonce_and_a_replacement_outbids_the_fees_of_the_pending_one() {
     let pending = json!({
         "from": "0x2222222222222222222222222222222222222222",

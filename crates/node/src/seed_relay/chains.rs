@@ -10,6 +10,7 @@ use crate::seed_relay::abi::ISeedReceiver;
 use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
 use crate::seed_relay::schedule::last_final_turn;
+use crate::seed_relay::state::Layout;
 use crate::seed_relay::{BeaconBlockHeader, MESSAGE_LENGTH, ReceiverView, SeedChains};
 
 /// The node's chains: Ethereum and the beacon node through the relayer's endpoints, and Arbitrum
@@ -61,6 +62,10 @@ impl SeedChains for Chains {
         self.beacon.finalized_header().await
     }
 
+    async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
+        self.beacon.block_header(root).await
+    }
+
     async fn beacon_root(&self, timestamp: u64) -> anyhow::Result<Option<B256>> {
         self.ethereum.beacon_root(timestamp).await
     }
@@ -69,8 +74,8 @@ impl SeedChains for Chains {
         self.beacon.state(slot).await
     }
 
-    async fn accepts_fork(&self, version: [u8; 4]) -> anyhow::Result<bool> {
-        self.ethereum.accepts_fork(version).await
+    async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {
+        self.ethereum.fork_layout(version).await
     }
 
     async fn submission_cost(&self, inbox: Address) -> anyhow::Result<U256> {

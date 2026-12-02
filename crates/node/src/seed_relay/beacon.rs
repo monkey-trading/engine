@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use alloy::primitives::B256;
 use anyhow::{Context, anyhow, ensure};
 use reqwest::Url;
 use reqwest::header::ACCEPT;
@@ -78,14 +79,29 @@ impl BeaconApi {
     /// - the request fails, times out, answers other than 200, or answers more than 64 KiB or not a
     ///   header
     pub(crate) async fn finalized_header(&self) -> anyhow::Result<BeaconBlockHeader> {
-        let url = self.url("eth/v1/beacon/headers/finalized");
-        let body =
-            self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await.context("the finalized header")?;
-        let answer: HeaderAnswer = serde_json::from_slice(&body).context("decoding the finalized header")?;
+        self.header("finalized").await.context("the finalized header")
+    }
+
+    /// The header of the block whose root is `root`, as the beacon node gives it: its caller checks that
+    /// it hashes to `root`.
+    /// Error cases:
+    /// - as `finalized_header`
+    pub(crate) async fn block_header(&self, root: B256) -> anyhow::Result<BeaconBlockHeader> {
+        self.header(&root.to_string()).await.with_context(|| format!("the header of block {root}"))
+    }
+
+    /// The header the beacon API names by `id`, a root or `finalized`.
+    /// Error cases:
+    /// - as `finalized_header`
+    async fn header(&self, id: &str) -> anyhow::Result<BeaconBlockHeader> {
+        let url = self.url(&format!("eth/v1/beacon/headers/{id}"));
+        let body = self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await?;
+        let answer: HeaderAnswer = serde_json::from_slice(&body).context("decoding a header")?;
         Ok(answer.data.header.message)
     }
 
-    /// The state after the block at `slot`, serialized; the beacon node must name it a Fulu state.
+    /// The state after the block at `slot`, serialized; the beacon node must name it a Fulu or a Gloas
+    /// state.
     /// Error cases:
     /// - the request fails, takes longer than `state_timeout`, answers other than 200, names another
     ///   fork, or answers more than `MAX_STATE_BYTES`
@@ -97,8 +113,8 @@ impl BeaconApi {
             let version = response.headers().get("eth-consensus-version").and_then(|v| v.to_str().ok());
             // A fork's state needs a node release that reads it, and a relay that accepts its version.
             ensure!(
-                version == Some("fulu"),
-                "the beacon node serves a {version:?} state; this node reads Fulu states only"
+                matches!(version, Some("fulu" | "gloas")),
+                "the beacon node serves a {version:?} state; this node reads Fulu and Gloas states only"
             );
             self.body(response, MAX_STATE_BYTES).await
         };
@@ -166,6 +182,7 @@ mod tests {
     use axum::Router;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
+    use axum::routing::get;
     use tokio::net::TcpListener;
 
     use super::*;
@@ -217,13 +234,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_state_not_named_fulu_is_refused_with_the_message_the_runbook_routes_on() {
-        for version in [Some("deneb"), None] {
+    async fn a_state_not_named_fulu_or_gloas_is_refused_with_the_message_the_runbook_routes_on() {
+        for version in [Some("deneb"), Some("heze"), None] {
             let error = serving(200, version, b"state").await.state(7).await.unwrap_err();
             let message = format!("{error:#}");
-            assert!(message.contains("this node reads Fulu states only"), "{version:?}: {message}");
+            assert!(message.contains("this node reads Fulu and Gloas states only"), "{version:?}: {message}");
         }
-        assert_eq!(serving(200, Some("fulu"), b"state").await.state(7).await.unwrap(), b"state");
+        for version in ["fulu", "gloas"] {
+            assert_eq!(serving(200, Some(version), b"state").await.state(7).await.unwrap(), b"state");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_block_header_is_read_at_its_root_under_the_base_path() {
+        let header = BeaconBlockHeader {
+            slot: 7,
+            proposer_index: 1,
+            parent_root: B256::repeat_byte(1),
+            state_root: B256::repeat_byte(2),
+            body_root: B256::repeat_byte(3),
+        };
+        let root = header.root();
+        let message = format!(
+            r#"{{"slot":"7","proposer_index":"1","parent_root":"{}","state_root":"{}","body_root":"{}"}}"#,
+            header.parent_root, header.state_root, header.body_root
+        );
+        let body = format!(r#"{{"data":{{"root":"{root}","header":{{"message":{message}}}}}}}"#);
+        let app = Router::new().route(&format!("/node/eth/v1/beacon/headers/{root}"), get(move || async move { body }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/node/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = BeaconApi::new(&cfg(&url)).unwrap();
+        assert_eq!(api.block_header(root).await.unwrap(), header);
+        let other = api.block_header(B256::repeat_byte(9)).await.unwrap_err();
+        assert!(format!("{other:#}").contains("the beacon API answered 404"), "{other:#}");
     }
 
     #[tokio::test]
