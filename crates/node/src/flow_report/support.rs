@@ -92,6 +92,18 @@ impl Session {
         assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");
     }
 
+    /// The operator relists `market` under `symbol`.
+    pub(super) fn rename(&mut self, ts: Millis, market: MarketId, symbol: &str) {
+        let operator = dev_config().operator().unwrap();
+        let key = k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();
+        let mut spec = self.engine.markets()[&market].spec.clone();
+        spec.symbol = symbol.to_owned();
+        let nonce = self.engine.next_request_nonce(operator.address);
+        let listed = crate::admin::sign(&key, &operator, AdminCommand::UpsertMarket(spec), nonce, ts + 60_000);
+        let events = self.apply(ts, Command::SignedAdmin(Box::new(listed)));
+        assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    }
+
     /// The log as a file of entries, the form a node writes.
     pub(super) fn write(&self, name: &str) -> PathBuf {
         let dir = scratch_dir(name);
@@ -137,6 +149,8 @@ pub(super) fn markouts(fill: &Value) -> [String; 3] {
 pub(super) enum Step {
     Trade(MarketId, AccountId, Side, &'static str, i64),
     Price(MarketId, i64),
+    /// The operator relists the market under a new symbol.
+    Rename(MarketId, &'static str),
 }
 
 /// Applies `steps` in time order.
@@ -146,6 +160,7 @@ pub(super) fn apply_steps(session: &mut Session, mut steps: Vec<(Millis, Step)>)
         match step {
             Step::Trade(market, account, side, qty, mid) => session.trade(market, ts, account, side, qty, mid),
             Step::Price(market, mid) => session.price(market, ts, mid),
+            Step::Rename(market, symbol) => session.rename(ts, market, symbol),
         }
     }
 }

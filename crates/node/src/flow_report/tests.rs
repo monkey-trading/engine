@@ -274,6 +274,51 @@ fn a_baseline_horizon_waited_on_across_publication_is_set_aside() {
     }
 }
 
+/// A log of ETH-USD, a market whose symbol is `ETH-USD` until `rename` and `ETH2-USD` from it: A buys a unit half
+/// an hour before publication and B one a minute after it, with the index set at each horizon.
+fn renamed(name: &str, rename: Millis) -> PathBuf {
+    use Step::{Price, Rename, Trade};
+    let mut s = Session::new();
+    let (before, after) = (P - 1_800 * SECOND, P + 60 * SECOND);
+    let steps = vec![
+        (T0 + SECOND, Price(ETH, 2_000)),
+        (before, Trade(ETH, A, Side::Buy, "1", 2_000)),
+        (before + 5 * SECOND, Price(ETH, 2_010)),
+        (before + HOUR, Price(ETH, 2_020)),
+        (after, Trade(ETH, B, Side::Buy, "1", 2_000)),
+        (after + 5 * SECOND, Price(ETH, 2_020)),
+        (after + HOUR, Price(ETH, 1_980)),
+        (rename, Rename(ETH, "ETH2-USD")),
+    ];
+    apply_steps(&mut s, steps);
+    s.write(name)
+}
+
+#[test]
+fn a_leg_named_by_symbol_reads_the_fills_from_before_a_rename() {
+    // Renamed before publication: the piece names the market by the symbol it had then.
+    let path = renamed("flow-report-renamed-before", P - 600 * SECOND);
+    let (by_symbol, by_id) = (report(&path, &["ETH2-USD:buy"]), report(&path, &["2:buy"]));
+    assert_eq!(by_symbol, by_id);
+    let leg = &by_symbol["legs"][0];
+    assert_eq!((leg["market"].clone(), leg["market_id"].clone()), (json!("ETH2-USD"), json!(2)));
+    assert_eq!((leg["baseline"]["fill_count"].clone(), leg["after"]["fill_count"].clone()), (json!(1), json!(1)));
+}
+
+#[test]
+fn a_symbol_names_the_market_listed_under_it_at_publication() {
+    // Renamed after publication: ETH-USD still names the market, and is how the report labels it.
+    let path = renamed("flow-report-renamed-after", P + 30 * 60 * SECOND);
+    let (by_symbol, by_id) = (report(&path, &["ETH-USD:buy"]), report(&path, &["2:buy"]));
+    assert_eq!(by_symbol, by_id);
+    assert_eq!(by_symbol["legs"][0]["market"], "ETH-USD");
+    assert_eq!(by_symbol["legs"][0]["baseline"]["fill_count"], 1);
+    // The symbol it has only afterwards names nothing at publication.
+    let window = Window::new(P, NonZeroU32::new(24).unwrap()).unwrap();
+    let error = build(&path, &[leg("ETH2-USD:buy")], window).expect_err("refused");
+    assert!(format!("{error:#}").contains("lists no market ETH2-USD when the piece was published"), "{error:#}");
+}
+
 #[test]
 fn a_reversal_grows_the_position_and_a_close_does_not() {
     let mut s = Session::new();
@@ -321,7 +366,7 @@ fn a_split_rescales_the_base_of_a_fill_still_to_settle() {
     let t = P + 60 * SECOND;
     s.trade(BTC, t, A, Side::Buy, "1", 100_000);
     s.price(BTC, t + 5 * SECOND, 50_050);
-    let legs = [leg("BTC-USD:buy")];
+    let legs = [leg("1:buy")];
     let window = Window::new(P, NonZeroU32::new(24).unwrap()).unwrap();
     let mut collector = collect::Collector::new(&legs, window).unwrap();
     let mut engine = Engine::new();

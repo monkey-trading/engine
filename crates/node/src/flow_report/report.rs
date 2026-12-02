@@ -129,7 +129,7 @@ pub(super) fn assemble(collected: &Collector<'_>, engine: &Engine) -> Report {
     let extent = collected.extent.expect("a command was observed");
     let legs = (0..collected.legs().len())
         .map(|leg| {
-            let market = collected.market_of(leg).expect("every leg resolved");
+            let market = collected.market_of(leg);
             let rows = |from: Millis, to: Millis| -> Vec<(&Observed, Horizons<Markout>)> {
                 let observed = collected.fills.iter().filter(|f| f.leg == leg && f.ts >= from && f.ts < to);
                 observed.map(|f| (f, markouts(f, window.published))).collect()
@@ -149,7 +149,7 @@ pub(super) fn assemble(collected: &Collector<'_>, engine: &Engine) -> Report {
             };
             let (before, after) = (rows(window.from, window.published), rows(window.published, window.until));
             LegReport {
-                market: engine.markets()[&market].spec.symbol.clone(),
+                market: collected.label_of(leg).expect("every leg's market is listed").to_owned(),
                 market_id: market,
                 side: collected.legs()[leg].side,
                 baseline: period(window.from, window.published, &before),

@@ -14,7 +14,7 @@ use engine_core::types::{MarketId, Millis};
 use engine_core::{Engine, Fixed, index_markout_bps};
 
 use super::report::{self, Markout, Report};
-use super::{HORIZONS, Leg, MarketRef, Window};
+use super::{HORIZONS, Leg, MarketRef, Window, ensure_holds};
 
 /// A fill of one of the report's legs.
 pub(super) struct Observed {
@@ -47,7 +47,10 @@ pub(super) struct Extent {
 pub(super) struct Collector<'a> {
     legs: &'a [Leg],
     pub(super) window: Window,
-    resolved: Vec<Option<MarketId>>,
+    /// The market each leg names, by id.
+    markets: Vec<MarketId>,
+    /// Each leg's market's symbol when the piece was published, or its first once listed if that is later.
+    labels: Vec<Option<String>>,
     pub(super) fills: Vec<Observed>,
     /// The close-outs of each leg's market and direction in the window, whose fills the report leaves out: the
     /// engine forced them, and no reader's trade is among them. The leg and the time.
@@ -60,15 +63,24 @@ pub(super) struct Collector<'a> {
 
 impl<'a> Collector<'a> {
     /// Error cases:
+    /// - a leg names its market by symbol, which the caller resolves to an id first (`named_by_id`)
     /// - two legs name the same market and direction
     pub(super) fn new(legs: &'a [Leg], window: Window) -> anyhow::Result<Self> {
         for (at, leg) in legs.iter().enumerate() {
             ensure!(!legs[..at].contains(leg), "{leg} is named twice");
         }
+        let markets = legs
+            .iter()
+            .map(|leg| match &leg.market {
+                MarketRef::Id(id) => Ok(*id),
+                MarketRef::Symbol(_) => bail!("{leg} names its market by symbol, not by id"),
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(Self {
             legs,
             window,
-            resolved: vec![None; legs.len()],
+            markets,
+            labels: vec![None; legs.len()],
             fills: Vec::new(),
             close_outs: Vec::new(),
             due: BinaryHeap::new(),
@@ -89,7 +101,7 @@ impl<'a> Collector<'a> {
             last_ts: command.ts,
         });
         (extent.last_seq, extent.last_ts) = (command.seq, command.ts);
-        self.resolve(engine);
+        self.label(engine, command.ts);
         // The engine times each fill at its booking, which a catch-up over a boundary puts before the command's stamp.
         let times = engine.fill_times();
         let logged = events.iter().filter(|event| matches!(event, Event::Fill(_))).count();
@@ -165,7 +177,7 @@ impl<'a> Collector<'a> {
                 fill.settled[horizon] = Some(now);
                 continue;
             }
-            let market = self.resolved[fill.leg].expect("a leg with a fill is resolved");
+            let market = self.markets[fill.leg];
             match engine.markout_index(market) {
                 Some(index) => {
                     let side = self.legs[fill.leg].side;
@@ -185,7 +197,7 @@ impl<'a> Collector<'a> {
     fn rescale(&mut self, market: MarketId, old: u32, new: u32) -> anyhow::Result<()> {
         let (old, new) = (Fixed::from_raw(old.into()), Fixed::from_raw(new.into()));
         for fill in &mut self.fills {
-            if self.resolved[fill.leg] == Some(market) && fill.markouts.contains(&None) {
+            if self.markets[fill.leg] == market && fill.markouts.contains(&None) {
                 let scaled =
                     fill.base.checked_mul_div(old, new, Rounding::TowardZero).filter(|base| base.is_positive());
                 fill.base = scaled.context("a base rescales to zero or past the largest value")?;
@@ -194,23 +206,24 @@ impl<'a> Collector<'a> {
         Ok(())
     }
 
-    /// Finds the markets the legs name among those listed so far.
-    fn resolve(&mut self, engine: &Engine) {
-        for (leg, found) in self.legs.iter().zip(&mut self.resolved) {
-            if found.is_some() {
-                continue;
+    /// Notes each leg's market's symbol as of this command, while it is before publication, so the last one before
+    /// it stands; a market first listed after publication takes its first.
+    fn label(&mut self, engine: &Engine, ts: Millis) {
+        for (market, label) in self.markets.iter().zip(&mut self.labels) {
+            let Some(listed) = engine.markets().get(market) else { continue };
+            if (label.is_none() || ts < self.window.published) && label.as_deref() != Some(&listed.spec.symbol) {
+                *label = Some(listed.spec.symbol.clone());
             }
-            *found = match &leg.market {
-                MarketRef::Id(id) => engine.markets().contains_key(id).then_some(*id),
-                MarketRef::Symbol(name) => {
-                    engine.markets().values().find(|m| &m.spec.symbol == name).map(|m| m.spec.id)
-                }
-            };
         }
     }
 
-    pub(super) fn market_of(&self, leg: usize) -> Option<MarketId> {
-        self.resolved[leg]
+    pub(super) fn market_of(&self, leg: usize) -> MarketId {
+        self.markets[leg]
+    }
+
+    /// The leg's market's symbol as `label` notes it, once the log has listed the market.
+    pub(super) fn label_of(&self, leg: usize) -> Option<&str> {
+        self.labels[leg].as_deref()
     }
 
     pub(super) fn legs(&self) -> &[Leg] {
@@ -219,26 +232,16 @@ impl<'a> Collector<'a> {
 
     /// The report, once the whole log has been observed.
     /// Error cases:
-    /// - the log holds no command, a leg names a market it never lists, or two legs name one market and direction
+    /// - the log holds no command, a leg names a market it never lists, or its commands do not hold the publication
     pub(super) fn finish(self, engine: &Engine) -> anyhow::Result<Report> {
         if self.extent.is_none() {
             bail!("the log holds no command");
         }
-        if let Some(missing) = self.resolved.iter().position(Option::is_none) {
-            bail!("the log lists no market {}", self.legs[missing].market);
+        if let Some(missing) = self.labels.iter().position(Option::is_none) {
+            bail!("the log lists no market {}", self.markets[missing]);
         }
         let extent = self.extent.expect("checked above");
-        ensure!(
-            (extent.first_ts..=extent.last_ts).contains(&self.window.published),
-            "the log's commands run from {} to {} ms, which does not hold the publication time {}",
-            extent.first_ts,
-            extent.last_ts,
-            self.window.published
-        );
-        for (at, leg) in self.legs.iter().enumerate() {
-            let same = |other: usize| self.resolved[other] == self.resolved[at] && self.legs[other].side == leg.side;
-            ensure!(!(0..at).any(same), "{leg} is named twice, by symbol and by id");
-        }
+        ensure_holds(extent.first_ts, extent.last_ts, self.window.published)?;
         Ok(report::assemble(&self, engine))
     }
 }
