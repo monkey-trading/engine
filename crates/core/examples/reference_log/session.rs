@@ -492,10 +492,8 @@ pub(crate) fn session() -> Harness {
     for session in [v87::session, v88::session, v89::session, v90::session, v91::session, v92::session, v93::session] {
         session(&mut h);
     }
-    v94::session(&mut h);
-    v95::session(&mut h);
-    v96::session(&mut h);
-    v97::session(&mut h);
-    v98::session(&mut h);
+    for session in [v94::session, v95::session, v96::session, v97::session, v98::session] {
+        session(&mut h);
+    }
     h
 }
