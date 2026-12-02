@@ -192,6 +192,7 @@ pub(crate) fn build(path: &Path, legs: &[Leg], window: Window) -> anyhow::Result
 /// `legs` with each symbol replaced by the id of the market listed under it when the piece was published: after the
 /// last command stamped before `published`, which a first pass over the log applies and stops at. A market renamed
 /// since, or before, is found by the symbol the piece used, and its fills before the rename are the leg's too.
+/// A report with a symbol leg applies the commands before publication twice.
 /// Error cases:
 /// - the log cannot be read, or a command does not apply
 /// - the log's commands, or those before the publication, do not hold the publication time

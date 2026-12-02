@@ -96,6 +96,7 @@ pub struct AfterPeriod {
 
 #[derive(Debug, Serialize)]
 pub struct LegReport {
+    /// The market's symbol when the piece was published, or its first once listed if that is later.
     pub market: String,
     pub market_id: MarketId,
     pub side: Side,
