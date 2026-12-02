@@ -54,20 +54,22 @@ impl CpuModel {
     /// Checks one list of models, a release manifest's or a node's, which messages call `what`.
     /// Error cases:
     /// - the list is empty, or two entries name one CPUID
-    /// - an entry's product name is not a product line, alone or followed by a hyphen and an
-    ///   alphanumeric stepping, or its line is not the one the vendor certifies its CPUID family and
-    ///   model under
+    /// - an entry's product name is not an alphanumeric product line, alone or followed by a hyphen
+    ///   and an alphanumeric stepping, or its line is not the one the vendor certifies its CPUID family
+    ///   and model under
     pub fn validate_list(models: &[CpuModel], what: &str) -> anyhow::Result<()> {
         ensure!(!models.is_empty(), "{what} lists no CPU model, so it would accept no quote");
         let mut seen = BTreeSet::new();
         for model in models {
             let cpuid = model.cpuid();
             ensure!(seen.insert((cpuid.family, cpuid.model, cpuid.stepping)), "{what} lists {} twice", describe(cpuid));
-            let stepping_well_formed = model.product_name.split_once('-').is_none_or(|(_, stepping)| {
-                !stepping.is_empty() && stepping.chars().all(|c| c.is_ascii_alphanumeric())
-            });
+            let (named_line, stepping) = match model.product_name.split_once('-') {
+                Some((named_line, stepping)) => (named_line, Some(stepping)),
+                None => (model.product_name.as_str(), None),
+            };
+            let alphanumeric = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric());
             ensure!(
-                stepping_well_formed,
+                alphanumeric(named_line) && stepping.is_none_or(alphanumeric),
                 "{what}: CPU model {:?} is not a product line, alone or with a hyphen and a stepping, such as \
                  Genoa or Milan-B0",
                 model.product_name

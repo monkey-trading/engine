@@ -10,10 +10,13 @@ measurement to a bundle of three values: the server's enclave address, the SHA-2
 configuration file, and the hash of its TLS key.
 
 The image boots as an SEV-SNP guest with Secure TSC on an AMD EPYC 8224P host, an OVHcloud
-Advance-5. There, each guest's hardware attestation report carries the launch digest in the image's
-`measurement.json` and binds the bundle that the server serves, and `engine verify-attestation`
-verifies it up to AMD's root. [SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host
-reports.
+Advance-5. There, each guest of the `dev` variant serves a hardware attestation report that carries
+the launch digest in that variant's `measurement.json` and binds the bundle that the server serves.
+`engine verify-attestation` verifies each report up to AMD's root, against a release with no
+firmware floor. That host's firmware is below the floor that the release configurations set for its
+processor, so a release at that floor refuses its guests. The production variant launches on the
+same host and refuses the simulated providers before it serves a report.
+[SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host reports.
 
 ## Build
 

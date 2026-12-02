@@ -1636,8 +1636,8 @@ The guest kernel reads that frequency from the hardware.
 Known limits:
 
 - These steps have run on one SEV-SNP host, an AMD EPYC 8224P, where every guest launched with
-  Secure TSC. The server's refusal of an unprotected clock has therefore not been seen on SEV-SNP
-  hardware.
+  Secure TSC. The trading server's refusal of an unprotected clock has therefore not been seen on
+  SEV-SNP hardware.
 
 ## Public certificates
 

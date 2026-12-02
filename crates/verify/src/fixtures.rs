@@ -407,6 +407,28 @@ pub fn fixtures() -> (TestChain, Enclave, Attestation) {
     (chain, enclave, attestation)
 }
 
+/// The release's enclave on a chip of `cpuid` at `tcb`, under `chain`: a report of `version` signed by
+/// a VCEK the chain issued for that chip and TCB under `product_name`, and the collateral for it.
+pub fn quote_from(
+    chain: &TestChain,
+    version: u32,
+    cpuid: Cpuid,
+    product_name: &str,
+    tcb: Tcb,
+) -> (Attestation, RelayedCollateral) {
+    let enclave = enclave();
+    let (vcek, key) = vcek_issued(chain, enclave.chip_id, tcb, product_name);
+    let mut report = forged_report_at(chain, version, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
+    report[0x38..0x40].copy_from_slice(&tcb.to_packed().to_le_bytes());
+    report[0x180..0x188].copy_from_slice(&tcb.to_packed().to_le_bytes());
+    if version >= 3 {
+        report[0x188..0x18B].copy_from_slice(&[cpuid.family, cpuid.model, cpuid.stepping]);
+    }
+    sign_report_with(&key, &mut report);
+    let collateral = RelayedCollateral { vcek: vcek.der().to_vec(), ..collateral_of(chain, &crl_revoking(chain, &[])) };
+    (attestation(&enclave.bundle, &report), collateral)
+}
+
 /// The collateral a node would relay for `chain`, with `crl_pem` as its list.
 pub fn collateral_of(chain: &TestChain, crl_pem: &str) -> RelayedCollateral {
     let mut blocks = x509_parser::pem::Pem::iter_from_buffer(crl_pem.as_bytes());

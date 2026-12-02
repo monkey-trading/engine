@@ -58,10 +58,11 @@ variables and the checks that the other runbooks use.
 The runbooks describe the system as the code builds it today. A runbook that depends on one of the
 following parts says so where it does:
 
-- **The image has run on SEV-SNP hardware only on a test host.** On an AMD EPYC 8224P, the
-  attestation report, the launch measurement and key sealing are verified, as
-  [SEV-SNP host](sev-snp-host.md) records. The delivery of secrets and a handover between enclaves
-  have not yet run on a real host.
+- **The image has run on SEV-SNP hardware only on a test host.** On an AMD EPYC 8224P, the `dev`
+  variant's attestation report, launch measurement and key sealing are verified against a release
+  with no firmware floor, as [SEV-SNP host](sev-snp-host.md) records. That host's firmware is below
+  the floor that the release configurations set. The delivery of secrets and a handover between
+  enclaves have not yet run on a real host.
 - **Staging is not yet running.** Its configuration is in
   [config/release/staging.toml](../../config/release/staging.toml), but no host runs it. The
   deployment and rollback procedures have been checked against the parts that run locally, but not

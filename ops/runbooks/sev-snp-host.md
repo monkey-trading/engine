@@ -107,7 +107,9 @@ Advance-5 configurator:
   stores, which are the history index, the marks cache, the recovery caches and the daily snapshots,
   on the other. Their buffered writes hold the log's batch syncs when they share its disk, and a
   production build refuses a log directory on the device of any of them. The confidential computing page lists 2 × 960 GB to
-  8 × 7.68 TB. Which sizes the configurator offers for this server is **UNVERIFIED**.
+  8 × 7.68 TB. Which sizes the configurator offers for this server is **UNVERIFIED**. The host
+  whose outputs this runbook quotes has less than this sizing: 93 GiB of memory, as Linux reports it,
+  and 2 × 960 GB NVMe, which hold its three 16 GiB guests.
 - [ ] **Public bandwidth:** the default 1 Gbit/s.
 - [ ] **Operating system:** Ubuntu Server 26.04 LTS, without a hypervisor template.
 - [ ] **Datacentre:** any that offers the Advance-5. Nothing in this runbook depends on it.
@@ -785,6 +787,11 @@ report data's binding of the enclave address, the configuration and the TLS key.
    fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
    The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
    last, and answers each one ten seconds apart. Run a refused check again after the pause.
+
+   A run that fails with `the quote's VCEK names product <name>, not the Genoa the release lists`
+   means that this host's VCEK carries another product name. Stop before the registration, prepare
+   the guests again in new directories with `PRODUCT_NAME` set to that name, and launch them on new
+   disks.
 
    The same command verifies on any other machine with an `engine` built from the same commit. Copy
    each guest's `attestation.json` and `release.toml` from the host, and run the loop there.
