@@ -38,7 +38,20 @@ fn the_guest_config_the_local_chain_script_writes_loads_with_real_attestation() 
         .arg(SCRIPT)
         .arg(ANVIL)
         .arg(&path)
-        .args([HOST, VAULT, USDC, MINTER, RELAYER, &public_key, PROCESSOR, PRODUCT_NAME, "18545", "18546", "18547", "18548"])
+        .args([
+            HOST,
+            VAULT,
+            USDC,
+            MINTER,
+            RELAYER,
+            &public_key,
+            PROCESSOR,
+            PRODUCT_NAME,
+            "18545",
+            "18546",
+            "18547",
+            "18548",
+        ])
         .output()
         .expect("python3 runs");
     assert!(written.status.success(), "the script failed: {}", String::from_utf8_lossy(&written.stderr));
