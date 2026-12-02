@@ -49,18 +49,38 @@ fn every_leaf_has_a_branch_to_the_root_and_no_other_leaf_or_position_does() {
         let (branch_root, siblings) = branch(leaves.clone(), 6, index).unwrap();
         assert_eq!(branch_root, root);
         let leaf = leaves.get(index).copied().unwrap_or_default();
-        assert!(is_valid_merkle_branch(leaf, &siblings, index, root), "leaf {index}");
-        assert!(!is_valid_merkle_branch([0xee; 32], &siblings, index, root), "forged leaf {index}");
+        let gindex = (1 << 6) | index;
+        assert!(is_valid_merkle_branch(leaf, &siblings, gindex, root), "leaf {index}");
+        assert!(!is_valid_merkle_branch([0xee; 32], &siblings, gindex, root), "forged leaf {index}");
         // Two zero padding subtrees are the same hash, so only a real leaf has a position of its own.
         if index < leaves.len() {
-            assert!(!is_valid_merkle_branch(leaf, &siblings, index ^ 4, root), "moved leaf {index}");
+            assert!(!is_valid_merkle_branch(leaf, &siblings, gindex ^ 4, root), "moved leaf {index}");
         }
         let mut tampered = siblings.clone();
         tampered[5].0[0] ^= 1;
-        assert!(!is_valid_merkle_branch(leaf, &tampered, index, root), "tampered branch {index}");
+        assert!(!is_valid_merkle_branch(leaf, &tampered, gindex, root), "tampered branch {index}");
     }
     assert!(branch(leaves.clone(), 5, 0).is_err());
     assert!(branch(leaves, 6, 64).is_err());
+}
+
+#[test]
+fn a_branch_is_valid_only_at_the_depth_of_its_generalized_index() {
+    // As `SeedRelay` checks it: one sibling per bit below the index's leading one, no more and no fewer.
+    let leaves: Vec<[u8; 32]> = (0u8..8).map(|i| [i; 32]).collect();
+    let (root, siblings) = branch(leaves.clone(), 3, 5).unwrap();
+    let gindex = (1 << 3) | 5;
+    assert!(is_valid_merkle_branch(leaves[5], &siblings, gindex, root));
+    // The same low bits under a deeper index name a node the branch does not reach.
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, (1 << 4) | gindex, root));
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, gindex >> 1, root));
+    let longer: Vec<B256> = siblings.iter().copied().chain([B256::ZERO]).collect();
+    assert!(!is_valid_merkle_branch(leaves[5], &longer, gindex, root));
+    assert!(!is_valid_merkle_branch(leaves[5], &siblings, 0, root));
+    // A branch one level deeper than the index, whose low bits name its own leaf, is refused for its length.
+    let (deep_root, deep) = branch((0u8..16).map(|i| [i; 32]).collect(), 4, 13).unwrap();
+    assert!(is_valid_merkle_branch([13; 32], &deep, (1 << 4) | 13, deep_root));
+    assert!(!is_valid_merkle_branch([13; 32], &deep, 13, deep_root));
 }
 
 #[test]

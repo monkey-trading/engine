@@ -35,7 +35,7 @@ fn a_proof_from_a_state_verifies_at_the_indices_the_relay_checks() {
         // Another epoch's mix sits elsewhere: the branch for this one does not prove it.
         assert!(!is_valid_merkle_branch(dev_mix(epoch - 1), &proof.mix_proof, mix_index, proof.state_root.0));
         assert!(!is_valid_merkle_branch(proof.mix.0, &proof.mix_proof, mix_index - 1, proof.state_root.0));
-        // The other layout's indices name other nodes.
+        // The other layout's indices are refused, as `SeedRelay` refuses them: at another depth.
         let (_, _, other_fork, other_mixes, _) = LAYOUTS.into_iter().find(|other| other.0 != layout).unwrap();
         assert!(!is_valid_merkle_branch(leaf, &proof.fork_proof, other_fork, proof.state_root.0));
         let other_mix = (other_mixes << MIXES_DEPTH) | (epoch % EPOCHS_PER_HISTORICAL_VECTOR) as usize;
