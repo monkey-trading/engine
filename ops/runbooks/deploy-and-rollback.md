@@ -84,14 +84,13 @@ touches a live system, but a tag and a published release need the owner's approv
    loads each configuration as a production build does. It also holds staging to production's
    values, apart from its chain, its contracts, accounts and providers, its archive's bucket, its
    domain, its CPU floor, the proxy in front of its guests' APIs and its rotation switch, as
-   [Staging](#staging) describes. It holds each
-   staging member to `staging.toml` apart from its admin key, API name and relayers. It holds
-   production to [production-node.toml](production-node.toml) in the same way, apart
-   from the host's product names, the rotation contracts and `[snapshots]`. A value decided for every
-   operator, such as `confirmations`, therefore changes in `production-node.toml` too, where it keeps
-   its marker until every operator has set it. The `[archive]` values name a bucket that the owner
-   sets up first, as [Log archive](log-archive.md) describes. Confirm that no marker is left on
-   `main`:
+   [Staging](#staging) describes. It holds each staging member to `staging.toml` apart from its
+   admin key, API name and relayers. It holds production to
+   [production-node.toml](production-node.toml) in the same way, apart from the host's product
+   names, the rotation contracts and `[snapshots]`. A value decided for every operator, such as
+   `confirmations`, therefore changes in `production-node.toml` too, where it keeps its marker until
+   every operator has set it. The `[archive]` values name a bucket that the owner sets up first, as
+   [Log archive](log-archive.md) describes. Confirm that no marker is left on `main`:
 
    ```shell
    grep -nE '# (OWNER|REPLACE)' config/release/*.toml config/production-genesis.toml
@@ -950,25 +949,39 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    staging's configurations turn rotation on, so turn it on before A's first start:
    1. Have the timelock set the registry's parameters for staging, within the bounds the deployment
       set: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, and
-      a one-day epoch, the shortest a schedule allows, so that a rotation set is adopted a day after
-      the registry's deployment rather than two weeks.
+      a one-day epoch, the shortest a schedule allows, so that the close that adopts the first
+      rotation set can be made a day after the registry's deployment.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
       `staging.toml`, and approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
-   3. Register each member as a candidate, as
-      [Stand for election](operator-candidate.md#stand-for-election) describes, with its API name
-      and its handover endpoint on the host's bridge. A's candidate account is its admin key, which
-      is the registry's initial operator.
+   3. Register each member as a candidate with steps 6 and 7 of
+      [Stand for election](operator-candidate.md#stand-for-election), with a bond of 0, its API name
+      and its handover endpoint on the host's bridge. Sub-step 2 approved the releases, and the
+      members stake in sub-step 8. A's candidate account is its admin key, which is the registry's
+      initial operator.
    4. Move A's candidacy to its release with `setRelease`. Check that the release in
       `operatorInEffect()` equals the vault's `currentRelease()`.
    5. Have the timelock turn rotation on with `setRotation(true)`, then call the vault's
       `syncRelease()`.
-   6. Run [First deployment](#first-deployment) for A, with A's `staging.toml` as `node.toml`. With
-      rotation on, `setSigner` takes only the enclave that the operator's candidacy names, so A's
-      candidate account first calls the registry's `setEnclave` with the enclave address that A's
-      attestation names.
+   6. Run [First deployment](#first-deployment) for A from its step 2, with A's `staging.toml` as
+      `node.toml`, once the block of sub-step 5 is final. Sub-step 2 named A's release, and the vault
+      refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
+      enclave that the operator's candidacy names, so A's candidate account first calls the
+      registry's `setEnclave` with the enclave address that A's attestation names.
    7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
       describes, and deliver their secrets.
+   8. Give each member votes and a promotable standby key, without which a close does not adopt it.
+      A test trader earns MONKEY with a realised loss in an emission period after `init-emissions`,
+      and claims it from the minter once a checkpoint holds it. The trader gives each candidate an
+      equal share, which the candidate stakes and delegates to itself with steps 2 to 4 of
+      [Stand for election](operator-candidate.md#stand-for-election). Each member's enclave seals a
+      standby key and pages `standby_unregistered` with its registration, which its candidate sends,
+      as [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
+   9. Once the registry's epoch has ended, call its `closeEpoch()`. The close adopts the three as a
+      rotation set, which takes effect seven days later, the registry's notice with a finality
+      margin of 0. Draw each turn from its draw deadline, as
+      [Draw a turn](operator-candidate.md#draw-a-turn) describes. The first turn that rotates is the
+      first whose draw deadline falls after the set takes effect.
 2. **Run each release in staging first.** Follow
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
    production only once the release has run in staging for 24 hours.
@@ -1031,6 +1044,6 @@ from the bridge, and lets forwarding past Docker's `FORWARD` policy. The unit `s
 dnsmasq on the bridge, which gives each guest its fixed address by its MAC address,
 `52:54:00:77:00:11`, `52:54:00:77:00:12` and `52:54:00:77:00:13`, and resolves names through the
 host. Launch each guest with `scripts/snp-launch.sh --tap snp-a,52:54:00:77:00:11`, and likewise for
-B and C, so that it keeps the address its registered handover endpoint names.
-HAProxy's configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as
-`server a 10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.
+B and C, so that it keeps the address its registered handover endpoint names. HAProxy's
+configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as `server a
+10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.

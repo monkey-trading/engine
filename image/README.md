@@ -240,12 +240,11 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B } # AMD's
 ```
 
 Set each model's `minimum_tcb` in the configurations' `[[tee.cpu_models]]` from AMD's latest
-security bulletins for that model only. A verifier and a peer enclave of one deployment then take the
-same models at the same floors, and the workflow refuses configurations of one vault whose tables
-differ. Accepting another CPU
-model is a new release, with that model's own floor. `--processor` takes the product under which
-AMD's key distribution service issues the host's certificates: `Milan`, or `Genoa` for a Genoa,
-Bergamo or Siena host. Turin is not supported.
+security bulletins for that model only. A verifier and a peer enclave of one deployment then take
+the same models at the same floors, and the workflow refuses configurations of one vault whose
+tables differ. Accepting another CPU model is a new release, with that model's own floor.
+`--processor` takes the product under which AMD's key distribution service issues the host's
+certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is not supported.
 
 ### Make a release
 
