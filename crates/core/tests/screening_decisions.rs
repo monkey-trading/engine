@@ -313,6 +313,7 @@ fn sign(h: &Harness, client: &Client, action: Action) -> (Signed, B256) {
                 take_profit: None,
                 stop_loss: None,
                 trail_bps: None,
+                guaranteed_stop: false,
             };
             let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
             request.auth = auth(hash);
@@ -320,8 +321,15 @@ fn sign(h: &Harness, client: &Client, action: Action) -> (Signed, B256) {
         }
         Action::Levels => {
             let (take_profit, stop_loss) = (Some(f("150000")), Some(f("50000")));
-            let mut request =
-                PositionLevelsRequest { account, market: BTC, take_profit, stop_loss, trail_bps: None, auth: None };
+            let mut request = PositionLevelsRequest {
+                account,
+                market: BTC,
+                take_profit,
+                stop_loss,
+                trail_bps: None,
+                guaranteed_stop: false,
+                auth: None,
+            };
             let hash = eip712::position_levels_hash(&client.domain, &request, nonce, expires_at);
             request.auth = auth(hash);
             (Signed::Levels(request), hash)

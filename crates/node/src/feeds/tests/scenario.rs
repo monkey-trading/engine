@@ -292,6 +292,7 @@ impl Node {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         };
         self.access_command(move |engine| crate::test_support::access::order(engine, 1, order)).await
     }
@@ -310,6 +311,7 @@ impl Node {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         };
         self.access_command(move |engine| crate::test_support::access::order(engine, 1, order)).await
     }

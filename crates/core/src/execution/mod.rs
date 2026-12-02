@@ -23,6 +23,7 @@ use crate::eip712::order_hash;
 use crate::engine::Engine;
 use crate::event::{Event, Fill, Reject};
 use crate::fixed::Rounding;
+use crate::guaranteed_stop::NamedStop;
 use crate::holding_fee;
 use crate::levels::FillCause;
 use crate::protocol::ProtocolVersion;
@@ -44,6 +45,8 @@ pub(crate) enum PriceGuard {
     },
     /// Triggered limit: never fill worse than the limit.
     Limit(Fixed),
+    /// From `V97`, a guaranteed stop's close: fills at exactly this level, with no spread.
+    Guaranteed(Fixed),
 }
 
 /// One fill to price, risk-check, and book.
@@ -60,6 +63,8 @@ pub(crate) struct Exec {
     /// higher, from `V84` while a grid applies (#913, D7): an ordinary order's is; a close-all entry's, a
     /// triggered order's or level's (D14) and a close-out's never are.
     pub close_checked: bool,
+    /// From `V97`, the stop loss the order names for the position its fill leaves, and whether it is guaranteed.
+    pub named_stop: Option<NamedStop>,
 }
 
 /// A priced fill that has passed its price guard but is not yet booked.
@@ -87,6 +92,9 @@ impl Engine {
         let reject = |reason, events: &mut Vec<Event>| {
             events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
         };
+        if let Err(reason) = crate::guaranteed_stop::check_no_guaranteed_trail(req.guaranteed_stop, req.trail_bps) {
+            return reject(reason, events);
+        }
         let authorised = self.authorise(req.account, req.auth.as_ref(), RequestScope::Trade, |domain, auth| {
             order_hash(domain, req, auth.nonce, auth.expires_at)
         });
@@ -133,6 +141,7 @@ impl Engine {
                     guard: PriceGuard::Quote { quoted, max_bps },
                     liquidation: false,
                     close_checked: cause != FillCause::CloseAll,
+                    named_stop: req.named_stop(),
                 };
                 let checked = |engine: &Self, priced: &Priced, share| engine.check_order_levels(req, priced, share);
                 match self.execute_checked(exec, events, checked) {
@@ -393,8 +402,14 @@ impl Engine {
                     return Err(Reject::Slippage { quoted: limit, live: price, slippage_bps: 0 });
                 }
             }
+            PriceGuard::Guaranteed(_) => {}
         }
-        Ok(Priced { qty, delta, price, mid, fx, spread_bps: adjust.bps_of(mid), increases })
+        // A guaranteed stop fills at its level, which has no spread.
+        let (price, spread_bps) = match exec.guard {
+            PriceGuard::Guaranteed(level) => (level, 0),
+            _ => (price, adjust.bps_of(mid)),
+        };
+        Ok(Priced { qty, delta, price, mid, fx, spread_bps, increases })
     }
 
     /// Books a priced fill: the position, from `V55` its open time, the market aggregates, realised PnL
@@ -402,6 +417,7 @@ impl Engine {
     /// in the account's emission period result, a markout to score the flow later
     /// (`Engine::mark_fill`), and from `V59` its notional in the account's volume (`Engine::count_volume`).
     fn book(&mut self, exec: &Exec, priced: Priced) -> Fill {
+        let guaranteed_before = self.guaranteed_contribution(exec.account, exec.market);
         let (hold, fee_bps) = self.close_fee_terms(exec.account, exec.market);
         let (version, now, clamp_hold) = (self.protocol_version, self.hold_clock_time(), self.add_clamp_hold());
         let market = self.markets.get_mut(&exec.market).expect("priced against this market");
@@ -427,6 +443,8 @@ impl Engine {
 
         self.record_position(exec.account, exec.market);
         self.record_period_result(exec.account, realised_pnl, Fixed::ZERO);
+        let guaranteed_after = self.guaranteed_contribution(exec.account, exec.market);
+        self.move_guaranteed(exec.market, guaranteed_before, guaranteed_after);
         let mark = FillMark { held, qty: priced.qty, index: priced.mid, price: priced.price, fx: priced.fx };
         let closed_matched = self.mark_fill(exec, mark);
         self.count_volume(exec, &mark, closed_matched);

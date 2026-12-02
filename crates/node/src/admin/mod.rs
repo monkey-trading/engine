@@ -208,6 +208,9 @@ pub enum AdminAction {
         /// From V87, a TOML market spec whose futures contracts a later `upsert-market` applies.
         #[arg(long)]
         contracts_from: Option<PathBuf>,
+        /// From V97, a TOML market spec whose guaranteed stop a later `upsert-market` applies.
+        #[arg(long)]
+        guaranteed_stop_from: Option<PathBuf>,
         /// When the new values may apply from, in RFC 3339 (`2027-01-01T00:00:00Z`).
         #[arg(long)]
         effective_at: DateTime<Utc>,

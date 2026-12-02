@@ -1,9 +1,9 @@
 //! `GET /v1/accounts/{address}`: one account's balance, equity, margin, initial and maintenance
 //! requirements, withdrawable cash and maximum leverage in each market, positions, orders, toxicity,
 //! each position's close-out and close fee, from `V59` its volume tier, from `V60` the weekend
-//! margin each position needs, from `V79` each position's take profit and stop loss, and under a
-//! grid in force its portfolio requirement, from `V94` its owner, for a sub-account, or its sub-accounts, and
-//! from `V95` its senior notes.
+//! margin each position needs, from `V79` each position's take profit and stop loss, from `V97` the premium each
+//! guaranteed stop would charge, under a grid in force its portfolio requirement, from `V94` its owner, for a
+//! sub-account, or its sub-accounts, and from `V95` its senior notes.
 
 use std::collections::BTreeMap;
 
@@ -56,6 +56,10 @@ pub(crate) struct AccountView {
     /// `V96` its trailing stop's bps and the stop it stands at now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     levels: BTreeMap<MarketId, LevelsView>,
+    /// From `V97`, the premium each guaranteed stop would charge now on its position, by market, in USD: what
+    /// `initial_margin` and `withdrawable` hold back for them, in all.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    guaranteed_stops: BTreeMap<MarketId, Fixed>,
     /// From `V81`, while the parameters name a grid, the portfolio requirement at the market's bands and
     /// at initial bands, the close-out level's share of it, and each offset group's part. The
     /// maintenance requirement and the close-outs read it.
@@ -91,6 +95,8 @@ struct LevelsView {
     trail_bps: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trailing_stop: Option<Fixed>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    guaranteed_stop: bool,
 }
 
 impl LevelsView {
@@ -100,6 +106,7 @@ impl LevelsView {
             stop_loss: levels.stop_loss,
             trail_bps: levels.trail.map(|trail| trail.bps),
             trailing_stop: e.trailing_stop(id, market),
+            guaranteed_stop: levels.guaranteed,
         }
     }
 }
@@ -144,6 +151,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         volume: e.volume_standing(id),
         weekend_margins: e.weekend_requirements(id),
         levels: acct.levels.iter().map(|(market, levels)| (*market, LevelsView::of(e, id, *market, levels))).collect(),
+        guaranteed_stops: e.guaranteed_premiums(acct),
         portfolio_margin,
         sub_account_of: e.sub_account(id),
         sub_accounts: e

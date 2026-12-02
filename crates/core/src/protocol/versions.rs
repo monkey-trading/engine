@@ -566,4 +566,10 @@ pub enum ProtocolVersion {
     /// best in the position's favour and fires as a stop loss does, on the position's closing price. Trailing
     /// stops of a market share its record highs and lows, which the market's leaf holds.
     V96,
+    /// Guaranteed stops (`guaranteed_stop`): a market's listing may name a guaranteed-stop spec (premium rate,
+    /// minimum distance, gap budget and cap), and an order or a levels request may flag its stop loss
+    /// guaranteed, so it fills exactly at its level when the closing price reaches it, gap included, for a premium
+    /// taken only then and held back from free margin while the stop is set. The house caps the worst-case
+    /// shortfall of the stops it guarantees per market and in total.
+    V97,
 }

@@ -86,7 +86,7 @@ fn calm(h: &mut Harness, mid: Fixed) -> Vec<Event> {
 
 /// A trail of `bps` as an order or a request names it.
 fn trail(bps: i64) -> PositionLevels {
-    PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)) }
+    PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)), guaranteed: false }
 }
 
 /// `price` moved `bps` either way.

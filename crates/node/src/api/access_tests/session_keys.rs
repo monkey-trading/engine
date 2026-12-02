@@ -366,6 +366,7 @@ fn session_order_at(account: &SigningKey, key: &SigningKey, nonce: u64, expires_
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) });

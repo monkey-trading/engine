@@ -108,9 +108,13 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     }
                     _ => message,
                 };
-                // From `V96` an order naming a trailing stop signs `OrderWithTrail`: then the trail's bps.
+                // From `V96` an order naming a trailing stop signs `OrderWithTrail`: then the trail's bps. From `V97` one
+                // flagging its stop loss guaranteed signs `OrderWithGuaranteedStop`: then the flag.
                 if let Some(bps) = req.trail_bps {
                     message["trailBps"] = json!(bps);
+                }
+                if req.guaranteed_stop {
+                    message["guaranteedStop"] = json!(true);
                 }
                 (order_hash(&domain, &req, nonce, expires_at), message)
             }
@@ -124,8 +128,13 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     "stopLoss": req.stop_loss.unwrap_or_default().raw().to_string(),
                 });
                 let mut message = message;
+                // From `V96` an order naming a trailing stop signs `OrderWithTrail`: then the trail's bps. From `V97` one
+                // flagging its stop loss guaranteed signs `OrderWithGuaranteedStop`: then the flag.
                 if let Some(bps) = req.trail_bps {
                     message["trailBps"] = json!(bps);
+                }
+                if req.guaranteed_stop {
+                    message["guaranteedStop"] = json!(true);
                 }
                 (position_levels_hash(&domain, &req, nonce, expires_at), message)
             }

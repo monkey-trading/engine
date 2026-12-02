@@ -88,6 +88,7 @@ endpoint = "{publisher}/estr"
                 take_profit: None,
                 stop_loss: None,
                 trail_bps: None,
+                guaranteed_stop: false,
             }))
             .await;
         ensure!(fills.iter().any(|e| matches!(e, Event::Fill(_))), "position must fill");

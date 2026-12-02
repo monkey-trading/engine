@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::close_spread::launch_close_charge_tenth_bps;
 use crate::engine::Engine;
 use crate::futures::FuturesContract;
+use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::levels::check_level_distance_range;
 use crate::market::{MarketSpec, PriceRules, Tier, validate_tiers};
 use crate::operator_bounds::NOTICE_MS;
@@ -43,6 +44,7 @@ use crate::spread_tier::{SpreadTier, check_spread_tiers, validate_spread_tiers};
 use crate::types::{MarketId, Millis};
 
 mod bands;
+mod guaranteed;
 use crate::listing_bounds::bands::check_margin_at_or_above_launch;
 pub(crate) use crate::listing_bounds::bands::check_spread_within_launch;
 
@@ -71,6 +73,9 @@ pub struct ListingNotice {
     /// From `V87`, a futures market's contracts, in roll order, left out of the encoding when none are named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contracts: Option<Vec<FuturesContract>>,
+    /// From `V97`, what the market offers guaranteed stops at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guaranteed_stop: Option<GuaranteedStopSpec>,
     /// The sequenced time the named values may apply from.
     pub effective_at: Millis,
 }
@@ -93,6 +98,9 @@ pub struct LaunchBands {
     /// unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_level_distance_bps: Option<i64>,
+    /// From `V97`, the first guaranteed-stop spec the market named, which bounds its later ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guaranteed_stop: Option<GuaranteedStopSpec>,
 }
 
 /// What a listing changes that its market's notice names, so applying it spends those values, and
@@ -107,6 +115,7 @@ pub(crate) struct ListingChange {
     price_rules: bool,
     distance: bool,
     contracts: bool,
+    guaranteed: bool,
 }
 
 impl ListingNotice {
@@ -120,6 +129,7 @@ impl ListingNotice {
             price_rules: None,
             min_level_distance_bps: None,
             contracts: None,
+            guaranteed_stop: None,
             effective_at,
         }
     }
@@ -133,6 +143,7 @@ impl ListingNotice {
             && self.price_rules.is_none()
             && self.min_level_distance_bps.is_none()
             && self.contracts.is_none()
+            && self.guaranteed_stop.is_none()
     }
 }
 
@@ -189,6 +200,7 @@ impl Engine {
             min_level_distance_bps: spec
                 .min_level_distance_bps
                 .filter(|_| self.protocol_version >= ProtocolVersion::V79),
+            guaranteed_stop: spec.guaranteed_stop.filter(|_| self.protocol_version >= ProtocolVersion::V97),
         }
     }
 
@@ -208,6 +220,7 @@ impl Engine {
     /// - price rules before `V76`, ones the listing would fail `MarketSpec::validate` with, or ones
     ///   looser in any rule than the market's launch rules
     /// - a minimum level distance before `V79`, or one outside its launch value to twice it
+    /// - a guaranteed-stop spec before `V97` or outside its bounds
     /// - futures contracts before `V87`, none, ones the listing would fail `MarketSpec::validate` with, or any
     ///   for a market not priced from futures
     /// - an effective time less than seven days after the sequenced time, or past the latest stamp
@@ -257,6 +270,7 @@ impl Engine {
             }
             check_level_distance_range(bps, launch.min_level_distance_bps)?;
         }
+        self.check_guaranteed_notice(notice, launch)?;
         if let Some(contracts) = &notice.contracts {
             if self.protocol_version < ProtocolVersion::V87 {
                 return Err(format!("a futures contract notice needs protocol {:?}", ProtocolVersion::V87));
@@ -307,6 +321,7 @@ impl Engine {
         let markup = self.check_markup_change(spec, voted)?;
         let Some(listed) = self.baseline_spec(spec.id) else {
             self.check_tiered_first_listing(spec.id, &spec.spread_tiers)?;
+            self.check_guaranteed_first_listing(spec)?;
             return Ok(ListingChange { first: true, markup, ..ListingChange::default() });
         };
         let mut change = ListingChange { markup, ..ListingChange::default() };
@@ -366,6 +381,7 @@ impl Engine {
                 change.distance = true;
             }
         }
+        change.guaranteed = self.check_guaranteed_change(spec, &listed, launch, notice, voted)?;
         // From `V88` so does adding a contract after the last to a market that holds positions: one no venue
         // quotes would be the contract it must roll onto.
         let market = &self.markets[&spec.id];
@@ -392,6 +408,7 @@ impl Engine {
             self.operator_bounds.launch_bands.insert(spec.id, launch);
             self.operator_bounds.proposed_listings.remove(&spec.id);
         }
+        self.record_launch_guaranteed_stop(spec);
         let Some(notice) = self.operator_bounds.markups.get_mut(&spec.id) else { return };
         if change.markup {
             notice.markup_bps = None;
@@ -413,6 +430,9 @@ impl Engine {
         }
         if change.contracts {
             notice.contracts = None;
+        }
+        if change.guaranteed {
+            notice.guaranteed_stop = None;
         }
         if notice.names_nothing() {
             self.operator_bounds.markups.remove(&spec.id);

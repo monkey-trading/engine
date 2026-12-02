@@ -152,6 +152,7 @@ impl Engine {
                     guard: PriceGuard::None,
                     liquidation: true,
                     close_checked: false,
+                    named_stop: None,
                 };
                 let filled = match ctx {
                     CloseoutContext::Price { .. } => self.execute(exec, events).map(|fill| (fill, FillCause::CloseOut)),
@@ -214,6 +215,7 @@ impl Engine {
                 guard: PriceGuard::None,
                 liquidation: true,
                 close_checked: false,
+                named_stop: None,
             };
             let priced = self.price_with(&exec, pos, mid, fx, level, share, 0).ok()?;
             let usd = |amount, fx, rounding| market.spec.quote_currency.to_usd(amount, fx, rounding);

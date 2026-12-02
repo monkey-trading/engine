@@ -136,6 +136,7 @@ fn order(h: &Harness, client: &Client, side: Side, quoted: Fixed, evidence: Acce
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });

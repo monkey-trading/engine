@@ -270,6 +270,13 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
     let dry_run = release_files(&repo, &scratch("dry-run"), &[]);
     assert!(dry_run.status.success() && String::from_utf8_lossy(&dry_run.stderr).contains("warning"));
 
+    // A marker left in the appended genesis refuses the tag too.
+    let genesis = repo.join("config/production-genesis.toml");
+    let genesis_text = fs::read_to_string(&genesis).unwrap();
+    fs::write(&genesis, edit_line(&genesis_text, "house_total_cap_bps = ", |line| format!("{line} # OWNER"))).unwrap();
+    refused(release_files(&repo, &scratch("genesis-marked"), &["--final"]), "production.toml:");
+    fs::write(&genesis, genesis_text).unwrap();
+
     // A staging member that takes another CPU model than the others, which check its quotes.
     fs::write(&staging, edit_line(&text, "stepping = ", |_| "stepping = 0x7F".into())).unwrap();
     refused(release_files(&repo, &scratch("models"), &[]), "differ from staging.toml's, which names the same vault");

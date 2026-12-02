@@ -64,6 +64,7 @@ fn a_signature_for_one_account_never_passes_for_another() {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let (nonce, expires_at) = (h.engine.next_request_nonce(first), h.ts + 60_000);
     let hash = eip712::order_hash(&owner.domain, &request(first), nonce, expires_at);

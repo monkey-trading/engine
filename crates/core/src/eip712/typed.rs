@@ -78,6 +78,42 @@ sol! {
         int64 trailBps;
     }
 
+    /// `Command::PlaceOrder` flagging its stop loss guaranteed, from `V97`: `OrderWithLevels`' fields.
+    /// An order that does not flag one signs the earlier struct.
+    struct OrderWithGuaranteedStop {
+        address account;
+        uint64 nonce;
+        int64 expiresAt;
+        uint64 clientId;
+        uint32 market;
+        string side;
+        int128 qty;
+        string kind;
+        int128 price;
+        bool hasMaxSlippage;
+        int64 maxSlippageBps;
+        bool reduceOnly;
+        bool hasTakeProfit;
+        int128 takeProfit;
+        bool hasStopLoss;
+        int128 stopLoss;
+        bool guaranteedStop;
+    }
+
+    /// `Command::AccessSetPositionLevels` flagging its stop loss guaranteed, from `V97`:
+    /// `SetPositionLevels`' fields. A request that does not flag one signs the earlier struct.
+    struct SetPositionLevelsGuaranteed {
+        address account;
+        uint64 nonce;
+        int64 expiresAt;
+        uint32 market;
+        bool hasTakeProfit;
+        int128 takeProfit;
+        bool hasStopLoss;
+        int128 stopLoss;
+        bool guaranteedStop;
+    }
+
     /// `Command::AccessSetPositionLevels`, from `V79`: the levels the position in `market` takes,
     /// each with whether it is named; a level not named is removed.
     struct SetPositionLevels {

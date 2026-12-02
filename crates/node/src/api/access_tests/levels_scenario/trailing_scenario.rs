@@ -77,6 +77,7 @@ async fn dev_scenario_trailing_stops_follow_the_index_and_close_at_the_closing_p
         take_profit: None,
         stop_loss: None,
         trail_bps: Some(100),
+        guaranteed_stop: false,
         reason: LevelsRemoved::StopLoss,
     };
     assert!(events.contains(&gone), "{events:?}");

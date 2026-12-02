@@ -71,7 +71,7 @@ or stop loss level, the whole position is closed. A take profit executes at its 
 stop loss executes at the prevailing price, which may be worse than its level if the market gaps.
 Levels are checked on every price update in their market, and never while the market is closed.
 
-A new or moved level must lie at least the market's minimum distance beyond the price at which the
+A new or moved level, or a stop loss that becomes guaranteed, must lie at least the market's minimum distance beyond the price at which the
 position would close. For a level set on a working order, the distance is measured from the order's
 price instead. The minimum distance for each market equals its closing spread cap, listed
 under [Spreads](#spreads). The take profit and stop loss on a position count together as one working
@@ -90,6 +90,36 @@ The distance must be at least the market's minimum distance for levels and at mo
 first stop must lie at least the minimum distance beyond the price at which the position would
 close. A position has either a stop loss or a trailing stop. Setting one replaces the other, and a
 trailing stop uses the position's place among your working orders like a stop loss does.
+
+### Guaranteed stop
+
+A market that offers guaranteed stops lets you mark a position's stop loss as guaranteed. When the
+price at which the whole position would close reaches a guaranteed stop, the whole position closes at
+exactly the stop's level, with no spread, even if the market has gapped past the level. An ordinary
+stop loss closes at the prevailing price instead.
+
+You pay a premium only if a guaranteed stop closes the position. The premium is a fixed rate of the
+position's value at the stop's level, set for each market, and it is taken from your balance beside
+the loss. A stop that is removed, or a position closed in any other way, pays nothing. While a
+guaranteed stop is set, its premium on the position as it stands is held back from the cash you can
+withdraw and the margin you can use for new positions. The close-out level does not include it.
+
+- A guaranteed stop must lie at least a set distance from the price at which the position would
+  close, which is wider while the market is under stress.
+- Only a market order can set one on the order that opens or adds to a position. A limit or stop
+  order cannot carry one. A request can mark the stop loss of an existing position.
+- A position has one stop loss, ordinary or guaranteed. Adding to a position keeps its guarantee over
+  the larger position.
+- While a market is shut, or has no price, a guaranteed stop can be moved further away, made an
+  ordinary stop, or removed. It cannot be set, or moved nearer, until the market has a price again.
+- The house caps what it could lose on guaranteed stops if the market gapped by the budget it sets for
+  each market, in each market and across all markets. A guaranteed stop, or an order that adds to a
+  guaranteed position, is refused when it would take the total past a cap. A resting order whose fill
+  would do so is cancelled when its price is reached. Stops already set stay.
+- A split scales a guaranteed stop's level as it scales any level.
+
+The premium rate, the minimum distance and the caps are set for each market and move only after a
+notice of at least seven days or a vote, as spreads do.
 
 ## Spreads
 

@@ -153,5 +153,6 @@ fn order(side: Side, qty: Fixed, quoted: Fixed, max_slippage_bps: i64) -> Comman
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }

@@ -120,6 +120,7 @@ fn set_trail(h: &mut Harness, client: &Client, market: MarketId, draws: &mut Dra
         take_profit: take_profit.flatten(),
         stop_loss: None,
         trail: (draws.below(5) != 0).then(|| Trail::named(bps)),
+        guaranteed: false,
     };
     set(h, client, market, named)
 }
@@ -136,7 +137,8 @@ fn a_side_with_no_place_for_another_entry_takes_a_trail_only_at_a_new_extreme() 
         h.engine = serde_json::from_value(state).expect("the patched state decodes");
         h.engine.restore_indexes();
     };
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(100)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(100)), guaranteed: false };
     // Every entry above the index: a stop attaching at it would need an entry of its own.
     full_at(&mut h, f("200000"));
     let events = set(&mut h, client, BTC, named);
@@ -169,7 +171,8 @@ fn a_split_scales_the_record_prices_and_so_each_trailing_stop_and_keeps_the_inde
     attest(&mut h, &short);
     fund(&mut h, &short, "100000");
     h.price(AAPL, "80");
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)), guaranteed: false };
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "3", "80", named);
     crate::common::levels::open_with(&mut h, &short, AAPL, Side::Sell, "3", "80", named);
     h.engine.assert_trails_indexed();
@@ -201,7 +204,8 @@ fn a_split_scales_the_record_prices_and_so_each_trailing_stop_and_keeps_the_inde
 #[test]
 fn a_split_that_scales_a_record_price_out_of_range_takes_the_trails_it_covered_with_it() {
     let (mut h, long, _) = crate::common::session_keys::funded_at(ProtocolVersion::V96);
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)), guaranteed: false };
     // At a price a ninth of the input bound's third, scaling by 4/3 leaves a record price past the bound.
     h.price(AAPL, "900000000");
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "0.00000002", "900000000", named);
@@ -259,7 +263,8 @@ fn a_split_that_leaves_a_record_price_valid_but_its_stop_not_drops_the_trail_and
     // At 600000000 a short's 5,000 bps stop, 900000000, is valid; scaled by 4/3 its record price, 800000000,
     // is still valid and its stop, 1200000000, is past the input bound.
     h.price(AAPL, "600000000");
-    let named = |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)) };
+    let named =
+        |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)), guaranteed: false };
     crate::common::levels::open_with(&mut h, &wide, AAPL, Side::Sell, "0.00000004", "600000000", named(5_000));
     crate::common::levels::open_with(&mut h, &narrow, AAPL, Side::Sell, "0.00000004", "600000000", named(1_000));
     assert_eq!(h.engine.markets()[&AAPL].trail_peaks.held(), 2);
@@ -282,7 +287,8 @@ fn a_split_that_rounds_a_trailing_position_to_nothing_drops_the_trail_and_releas
     attest(&mut h, &other);
     fund(&mut h, &other, "100000");
     h.price(AAPL, "80");
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(500)), guaranteed: false };
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "1", "80", named);
     crate::common::levels::open_with(&mut h, &other, AAPL, Side::Buy, "1", "80", named);
     // One raw unit is left, which the split's three for four rounds to nothing.
@@ -312,7 +318,8 @@ fn a_resting_orders_trail_that_cannot_attach_leaves_the_trail_the_position_held(
     let (mut h, clients) = setup_at(ProtocolVersion::V96);
     let client = &clients[0];
     trade(&mut h, client, BTC, Side::Buy, "1", "100000");
-    let named = |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)) };
+    let named =
+        |bps| PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(bps)), guaranteed: false };
     assert!(set(&mut h, client, BTC, named(100)).iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })));
     let held = h.engine.accounts()[&client.account].levels[&BTC];
     let limit = crate::command::OrderKind::Limit { price: f("99000") };
@@ -359,7 +366,8 @@ fn measured() {
     let (mut h, clients) = setup_at(ProtocolVersion::V96);
     let client = &clients[0];
     trade(&mut h, client, BTC, Side::Buy, "0.0001", "100000");
-    let named = PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(100)) };
+    let named =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(100)), guaranteed: false };
     assert!(set(&mut h, client, BTC, named).iter().any(|e| matches!(e, Event::PositionLevelsSet { .. })));
     let top = f("100000");
     let mut state = serde_json::to_value(&h.engine).expect("fixture encoding");

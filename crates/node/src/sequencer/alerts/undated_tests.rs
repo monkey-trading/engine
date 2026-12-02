@@ -208,6 +208,7 @@ fn signed_calendar_fallback(log_dir: &Path, restart: bool) -> anyhow::Result<(u6
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }),
     )?;
     ensure!(filled.iter().any(|event| matches!(event, Event::Fill(_))), "marked position fills");

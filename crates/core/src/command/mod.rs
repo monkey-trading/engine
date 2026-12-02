@@ -449,6 +449,11 @@ pub struct OrderRequest {
     /// From `V96`, the trailing stop, in bps, the position takes in place of a stop loss (`levels::trail`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i64>,
+    /// From `V97`, whether the stop loss is guaranteed (`guaranteed_stop`): only on a market order that may open
+    /// a position, and only with a stop loss named. Left out of the encoding, and of the signed struct, while
+    /// unset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guaranteed_stop: bool,
     /// The account's signature, nonce, and expiry, where the log's rules require them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,

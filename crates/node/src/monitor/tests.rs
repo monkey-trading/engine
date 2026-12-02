@@ -413,6 +413,7 @@ fn buy(market: MarketId, qty: &str, quoted: Fixed) -> Command {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }
 

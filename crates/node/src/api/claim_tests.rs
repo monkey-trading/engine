@@ -42,6 +42,7 @@ async fn earn(node: &Node, trader: AccountId, first: bool) {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         };
         assert_eq!(node.post("/v1/orders", serde_json::to_value(order).unwrap()).await.0, StatusCode::OK);
     }

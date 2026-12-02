@@ -365,6 +365,7 @@ fn order(h: &mut Harness, market: MarketId, side: Side, qty: &str, quoted: &str)
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let Command::PlaceOrder(request) = client.order(h.engine.next_request_nonce(client.account), request) else {
         unreachable!()

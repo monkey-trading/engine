@@ -86,6 +86,7 @@ impl Session {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         };
         let events = self.apply(ts, Command::PlaceOrder(order));
         assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");

@@ -118,6 +118,7 @@ endpoint = "{publisher}/estr"
                 take_profit: None,
                 stop_loss: None,
                 trail_bps: None,
+                guaranteed_stop: false,
             }))
             .await;
         ensure!(events.iter().any(|event| matches!(event, Event::Fill(_))), "retention position must fill");

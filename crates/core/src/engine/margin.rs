@@ -99,19 +99,22 @@ impl Engine {
     /// (equity, initial requirement) of `acct` with each position valued at the price and FX index
     /// `price_of` gives: each margin band charged at least `floor_bps`, its tier's floor, and from `V60`
     /// each position in a market whose weekend margin applies now at least that too; from `V84`, while a
-    /// grid applies, the portfolio requirement on those bands (`Basis::Initial`).
+    /// grid applies, the portfolio requirement on those bands (`Basis::Initial`); from `V97` the premiums of
+    /// its guaranteed stops added (`Engine::guaranteed_reserve`).
     pub(crate) fn equity_and_initial_requirement_at(
         &self,
         acct: &Account,
         floor_bps: i64,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
     ) -> (Fixed, Fixed) {
+        let reserve = self.guaranteed_reserve(acct);
         if let Some(grid) = self.initial_portfolio_rules() {
             let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
-            return self.equity_and_portfolio_requirement(acct, grid, basis, &[], price_of);
+            let (equity, required) = self.equity_and_portfolio_requirement(acct, grid, basis, &[], price_of);
+            return (equity, required + reserve);
         }
         let (equity, initial) = self.equity_and_requirement_at(acct, floor_bps, price_of);
-        (equity, initial + self.weekend_margin_extra(acct, self.now, floor_bps, price_of))
+        (equity, initial + self.weekend_margin_extra(acct, self.now, floor_bps, price_of) + reserve)
     }
 
     /// `account`'s initial and maintenance requirements, the cash it may withdraw, and the most

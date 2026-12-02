@@ -208,6 +208,7 @@ impl Quoter<'_> {
             guard: PriceGuard::None,
             liquidation: false,
             close_checked: true,
+            named_stop: None,
         };
         let priced = engine.price(&exec, self.tier(account).map(|tier| tier.best_price_share_bps))?;
         Ok((exec, priced))

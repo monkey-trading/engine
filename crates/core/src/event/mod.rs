@@ -18,8 +18,8 @@ use crate::types::{AccountId, MarketId, Millis, OrderId};
 
 mod fill;
 mod reject;
-pub use fill::{CancelReason, Fill};
-pub use reject::Reject;
+pub use fill::{CancelReason, Fill, GuaranteedStopFill};
+pub use reject::{GuaranteedStopCapScope, Reject};
 
 /// Engine outputs. Clients and the custody layer act on events; they never read state directly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -158,8 +158,7 @@ pub enum Event {
         reason: CancelReason,
     },
     Fill(Fill),
-    /// From `V79`, the levels a request, or the order whose fill left the position on its side, set on
-    /// the account's position in `market`; neither, when a request removed them.
+    /// From `V79`, the levels a request or an order's fill set on the position in `market`; neither if removed.
     PositionLevelsSet {
         account: AccountId,
         market: MarketId,
@@ -169,9 +168,10 @@ pub enum Event {
         stop_loss: Option<Fixed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trail_bps: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        guaranteed_stop: bool,
     },
-    /// From `V79`, a level the position's closing price reached, which closes it as `order_id`'s fill:
-    /// `price` is the level, and the price the position closed at is that fill's.
+    /// From `V79`, a level the position's closing price reached: `price` is the level, `order_id` the closing fill's.
     PositionLevelTriggered {
         account: AccountId,
         market: MarketId,
@@ -179,8 +179,7 @@ pub enum Event {
         price: Fixed,
         order_id: OrderId,
     },
-    /// From `V79`, the levels removed from the account's position in `market`, or that an order named
-    /// for a position its fill did not leave, and why.
+    /// From `V79`, the levels removed from the position in `market`, or an order named for none, and why.
     PositionLevelsRemoved {
         account: AccountId,
         market: MarketId,
@@ -190,8 +189,12 @@ pub enum Event {
         stop_loss: Option<Fixed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trail_bps: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        guaranteed_stop: bool,
         reason: LevelsRemoved,
     },
+    /// From `V97`, a guaranteed stop fired.
+    GuaranteedStopFilled(GuaranteedStopFill),
     CloseOut {
         account: AccountId,
         equity: Fixed,
@@ -478,8 +481,7 @@ pub enum Event {
         proposal: u64,
         expires_at: Millis,
     },
-    /// From `V56`, a passed proposal credited but refused: rotation off, bytes that are no admin
-    /// command, a command its path does not take, or a fast-path field moving away from lower risk.
+    /// From `V56`, a passed proposal credited but refused.
     ProposalRefused {
         proposal: u64,
         reason: String,
@@ -500,8 +502,7 @@ pub enum Event {
         account: AccountId,
         session_key: AccountId,
     },
-    /// From `V41`, a registration or revocation the engine refused: before `V41`, naming a key that cannot be a session
-    /// key, a signature, nonce, or expiry failure, or a new key past the account's cap.
+    /// From `V41`, a session key registration or revocation the engine refused.
     SessionKeyRejected {
         account: AccountId,
         session_key: AccountId,
@@ -517,9 +518,8 @@ pub enum Event {
     FundsReceived(FundsReceived),
     /// From `V94`, a transfer the engine refused.
     TransferRejected(TransferRejected),
-    /// From `V33`, a command stamped more than `MAX_CATCH_UP_BOUNDARIES` rollover or corporate-action boundaries past
-    /// the engine's schedule caught up on that many and did nothing else, but for the outcome of a benchmark batch it
-    /// had already applied. `due` is the first boundary still waiting, which the next command passes.
+    /// From `V33`, a command stamped more than `MAX_CATCH_UP_BOUNDARIES` boundaries past the schedule caught up on that
+    /// many and did nothing else; `due` is the first boundary still waiting.
     CatchUpDeferred {
         due: Millis,
     },

@@ -236,6 +236,12 @@ of its choosing. The bounds are:
   change outside a vote that closes a listed market within seven days is in scope.
 - A market's minimum distance for take profit and stop loss levels moves only after seven days'
   notice, and only between its launch value and twice that value.
+- A market's guaranteed-stop values move only after seven days' notice, or by a vote. The premium, the
+  minimum distance and the gap budget stay between their launch values and twice those values, and the
+  cap on the market's share of the worst-case loss never rises above its launch value. The house caps the
+  shortfall on the guaranteed stops it holds at each market's gap budget, in each market and in total, below
+  the headroom that stress level 1's utilisation trigger leaves, and it refuses a stop or an added fill that
+  would pass a cap. A gap past the budget costs the house more than the cap.
 - A dividend or split stays within the corporate bounds in the parameters. Those bounds move only
   after seven days' notice, and never beyond their launch values. While votes govern, only a vote
   can schedule a dividend or split. At launch, the bounds are:

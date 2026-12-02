@@ -1431,6 +1431,234 @@
         }
       },
       "signature": "0xb2ba0fc47d17e6b2c38b720ee7ef69101cfbbd6c5156f34cdc9d48f528b64828583cc2d76ef4550680c86b74266bc9f07046fb8e6925e8bef2c940b458d3cf331c"
+    },
+    {
+      "kind": "order",
+      "nonce": 17,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "client_id": 3,
+        "market": 1,
+        "side": "buy",
+        "qty": "0.25",
+        "kind": {
+          "kind": "limit",
+          "price": "99000"
+        },
+        "take_profit": "102000",
+        "stop_loss": "97500.5",
+        "guaranteed_stop": true
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "OrderWithGuaranteedStop": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "clientId",
+              "type": "uint64"
+            },
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "side",
+              "type": "string"
+            },
+            {
+              "name": "qty",
+              "type": "int128"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "price",
+              "type": "int128"
+            },
+            {
+              "name": "hasMaxSlippage",
+              "type": "bool"
+            },
+            {
+              "name": "maxSlippageBps",
+              "type": "int64"
+            },
+            {
+              "name": "reduceOnly",
+              "type": "bool"
+            },
+            {
+              "name": "hasTakeProfit",
+              "type": "bool"
+            },
+            {
+              "name": "takeProfit",
+              "type": "int128"
+            },
+            {
+              "name": "hasStopLoss",
+              "type": "bool"
+            },
+            {
+              "name": "stopLoss",
+              "type": "int128"
+            },
+            {
+              "name": "guaranteedStop",
+              "type": "bool"
+            }
+          ]
+        },
+        "primaryType": "OrderWithGuaranteedStop",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 17,
+          "expiresAt": 1792540800000,
+          "clientId": 3,
+          "market": 1,
+          "side": "buy",
+          "qty": "250000000",
+          "kind": "limit",
+          "price": "99000000000000",
+          "hasMaxSlippage": false,
+          "maxSlippageBps": 0,
+          "reduceOnly": false,
+          "hasTakeProfit": true,
+          "takeProfit": "102000000000000",
+          "hasStopLoss": true,
+          "stopLoss": "97500500000000",
+          "guaranteedStop": true
+        }
+      },
+      "signature": "0x55e09b822267beb315b3cfdfb7f0e6dec351270b8976d87e5883f0ab378e04990d446985d00bc40d0425408c0530286416e1e6e527ad48fcea423b8dff6193011c"
+    },
+    {
+      "kind": "position_levels",
+      "nonce": 18,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "market": 1,
+        "stop_loss": "98000",
+        "guaranteed_stop": true
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "SetPositionLevelsGuaranteed": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "hasTakeProfit",
+              "type": "bool"
+            },
+            {
+              "name": "takeProfit",
+              "type": "int128"
+            },
+            {
+              "name": "hasStopLoss",
+              "type": "bool"
+            },
+            {
+              "name": "stopLoss",
+              "type": "int128"
+            },
+            {
+              "name": "guaranteedStop",
+              "type": "bool"
+            }
+          ]
+        },
+        "primaryType": "SetPositionLevelsGuaranteed",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 18,
+          "expiresAt": 1792540800000,
+          "market": 1,
+          "hasTakeProfit": false,
+          "takeProfit": "0",
+          "hasStopLoss": true,
+          "stopLoss": "98000000000000",
+          "guaranteedStop": true
+        }
+      },
+      "signature": "0xb85fec18f0f5846b4d4629031424b7b8f9d712b76ac3a45e7e14b6c0793a70fa4a3f2bb8bd9b4031e09d24eefc038c8c8a57f828f6abad5daf4167483df0e2681b"
     }
   ]
 }

@@ -304,6 +304,7 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::SessionKeyRejected { .. } => "session_key_rejected",
         Event::PositionLevelsSet { .. } => "position_levels_set",
         Event::PositionLevelTriggered { .. } => "position_level_triggered",
+        Event::GuaranteedStopFilled(_) => "guaranteed_stop_filled",
         Event::PositionLevelsRemoved { .. } => "position_levels_removed",
         Event::AwardApproved(_) => "award_approved",
         Event::AwardPaid(_) => "award_paid",

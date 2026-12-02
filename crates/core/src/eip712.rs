@@ -71,6 +71,7 @@ pub fn order_hash(domain: &Eip712Domain, req: &OrderRequest, nonce: u64, expires
         take_profit,
         stop_loss,
         trail_bps,
+        guaranteed_stop,
         auth: _,
     } = req;
     let (kind, price, max_slippage_bps) = match *kind {
@@ -92,8 +93,30 @@ pub fn order_hash(domain: &Eip712Domain, req: &OrderRequest, nonce: u64, expires
         maxSlippageBps: max_slippage_bps.unwrap_or(0),
         reduceOnly: *reduce_only,
     };
-    if take_profit.is_none() && stop_loss.is_none() && trail_bps.is_none() {
+    if take_profit.is_none() && stop_loss.is_none() && trail_bps.is_none() && !guaranteed_stop {
         return order.eip712_signing_hash(domain);
+    }
+    if *guaranteed_stop {
+        return typed::OrderWithGuaranteedStop {
+            account: order.account,
+            nonce,
+            expiresAt: expires_at,
+            clientId: order.clientId,
+            market: order.market,
+            side: order.side,
+            qty: order.qty,
+            kind: order.kind,
+            price: order.price,
+            hasMaxSlippage: order.hasMaxSlippage,
+            maxSlippageBps: order.maxSlippageBps,
+            reduceOnly: order.reduceOnly,
+            hasTakeProfit: take_profit.is_some(),
+            takeProfit: take_profit.unwrap_or_default().raw(),
+            hasStopLoss: stop_loss.is_some(),
+            stopLoss: stop_loss.unwrap_or_default().raw(),
+            guaranteedStop: true,
+        }
+        .eip712_signing_hash(domain);
     }
     if let Some(trail_bps) = trail_bps {
         return typed::OrderWithTrail {
@@ -146,7 +169,21 @@ pub fn position_levels_hash(
     expires_at: Millis,
 ) -> B256 {
     // Every field is named, so a field added to the request fails to compile until it is signed.
-    let PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, auth: _ } = req;
+    let PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop, auth: _ } = req;
+    if *guaranteed_stop {
+        return typed::SetPositionLevelsGuaranteed {
+            account: Address::from(account.0),
+            nonce,
+            expiresAt: expires_at,
+            market: *market,
+            hasTakeProfit: take_profit.is_some(),
+            takeProfit: take_profit.unwrap_or_default().raw(),
+            hasStopLoss: stop_loss.is_some(),
+            stopLoss: stop_loss.unwrap_or_default().raw(),
+            guaranteedStop: true,
+        }
+        .eip712_signing_hash(domain);
+    }
     if let Some(trail_bps) = trail_bps {
         return typed::SetPositionTrail {
             account: Address::from(account.0),

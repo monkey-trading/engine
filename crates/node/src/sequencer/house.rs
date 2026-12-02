@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 
-use engine_core::Engine;
 use engine_core::close_spread::PendingCeiling;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
@@ -20,6 +19,7 @@ use engine_core::params::ProtocolParams;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::toxicity::{SCORE_RULES, ScoreRules};
 use engine_core::types::MarketId;
+use engine_core::{Engine, Fixed};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
@@ -90,7 +90,18 @@ pub struct HouseState {
     /// haircut started decaying.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator_faults: Option<OperatorFaults>,
+    /// From `V97`, the worst-case shortfall in USD of every market's guaranteed stops together and the total
+    /// cap it is held to, while the cap is set or a stop is held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guaranteed_stops: Option<GuaranteedStopsReading>,
     pub checkpoint: Option<StreamMsg>,
+}
+
+/// The house's guaranteed stops: their worst-case shortfall and the total cap it is held to, in USD.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GuaranteedStopsReading {
+    pub worst_case: Fixed,
+    pub cap: Fixed,
 }
 
 /// The latest checkpoint, which the engine does not hold, and the reads waiting for the batch's
@@ -146,6 +157,10 @@ impl Latest {
             (engine.last_seq(), engine.pending_ceiling().cloned(), self.checkpoint.clone());
         let house_loss = engine.house_loss();
         let operator_faults = Some(engine.operator_faults()).filter(|faults| !faults.is_default()).cloned();
+        let guaranteed_stops = (engine.protocol_version() >= ProtocolVersion::V97)
+            .then(|| engine.guaranteed_stop_exposure())
+            .filter(|(worst_case, cap)| !worst_case.is_zero() || !cap.is_zero())
+            .map(|(worst_case, cap)| GuaranteedStopsReading { worst_case, cap });
         let state = HouseState {
             seq,
             params,
@@ -156,6 +171,7 @@ impl Latest {
             pending_ceiling,
             house_loss,
             operator_faults,
+            guaranteed_stops,
             checkpoint,
         };
         Some((std::mem::take(&mut self.waiting), state))

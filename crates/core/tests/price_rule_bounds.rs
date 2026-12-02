@@ -70,6 +70,7 @@ fn rules_notice(market: MarketId, price_rules: PriceRules, effective_at: Millis)
         min_level_distance_bps: None,
         contracts: None,
         effective_at,
+        guaranteed_stop: None,
     };
     AdminCommand::AnnounceListing { market, notice }
 }

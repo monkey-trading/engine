@@ -387,6 +387,7 @@ fn order(market: u32, side: Side, qty: &str, quoted: &str) -> Command {
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     })
 }
 

@@ -342,6 +342,7 @@ pub(super) async fn fill(tx: &mpsc::Sender<Request>, seed: u8, side: Side, qty: 
         take_profit: None,
         stop_loss: None,
         trail_bps: None,
+        guaranteed_stop: false,
     };
     let started = Instant::now();
     loop {
@@ -427,6 +428,7 @@ async fn a_fill_waits_for_the_feeds_to_price_the_market() {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
             auth: None,
         };
         order(engine, TOXIC, request)

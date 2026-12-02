@@ -149,6 +149,7 @@ fn reduce_only_orders_and_markets_never_add_risk() {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         })
     };
     assert_eq!(rejection(&h.cmd(reduce(Side::Sell, "0.1"))), &Reject::ReduceOnly);

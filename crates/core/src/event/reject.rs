@@ -179,4 +179,30 @@ pub enum Reject {
     TooManyTrails {
         max: u32,
     },
+    /// From `V97`, a guaranteed stop the rules do not offer: before `V97`, in a market whose listing names no
+    /// guaranteed-stop spec, with no stop loss, on an order that is not a market order, or
+    /// with the market shut or unpriced, set or moved nearer.
+    GuaranteedStopUnavailable {
+        reason: String,
+    },
+    /// From `V97`, a guaranteed stop less than `min_distance_bps`, its market's minimum distance at the stress
+    /// level it is checked at, beyond `reference`, the closing price it triggers on.
+    GuaranteedStopTooClose {
+        level: Fixed,
+        min_distance_bps: i64,
+        reference: Fixed,
+    },
+    /// From `V97`, a guaranteed stop, or a fill that grows one, that would take the worst-case shortfall of the
+    /// house's guaranteed stops past the cap of its market or the total cap.
+    GuaranteedStopCap {
+        scope: GuaranteedStopCapScope,
+    },
+}
+
+/// Which cap a guaranteed stop would have passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuaranteedStopCapScope {
+    Market,
+    Total,
 }

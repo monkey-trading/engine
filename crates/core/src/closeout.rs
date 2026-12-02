@@ -103,6 +103,7 @@ impl Engine {
                 guard: PriceGuard::None,
                 liquidation: true,
                 close_checked: false,
+                named_stop: None,
             };
             match self.execute(exec, events) {
                 Ok(fill) => self.after_fill(fill, FillCause::CloseOut, events),

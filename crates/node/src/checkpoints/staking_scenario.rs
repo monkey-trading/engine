@@ -247,6 +247,7 @@ impl Scenario {
                     take_profit: None,
                     stop_loss: None,
                     trail_bps: None,
+                    guaranteed_stop: false,
                 };
                 let key = access::client_key(*account);
                 let account = *account;

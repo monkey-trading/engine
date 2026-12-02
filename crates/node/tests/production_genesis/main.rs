@@ -152,6 +152,8 @@ fn the_production_genesis_applies_the_launch_decisions() {
             toxicity,
             volume_tiers,
             portfolio_grid: dev.params.portfolio_grid.clone(),
+            // A labelled fixture in dev, and a placeholder in production until its calibration study sets it.
+            guaranteed_stop_total_cap_bps: dev.params.guaranteed_stop_total_cap_bps,
             ..production.params.clone()
         },
         dev.params

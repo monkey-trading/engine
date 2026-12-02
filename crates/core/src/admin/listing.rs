@@ -102,6 +102,9 @@ impl Engine {
         self.check_listing_ceilings(spec)?;
         self.check_markout_floor(spec)?;
         self.check_level_distance_listing(spec)?;
+        if let Some(guaranteed) = &spec.guaranteed_stop {
+            self.check_guaranteed_headroom(guaranteed)?;
+        }
         if spec.schedule.has_exceptions() && self.protocol_version < ProtocolVersion::V4 {
             return Err(format!("dated closures and special sessions need protocol {:?}", ProtocolVersion::V4));
         }

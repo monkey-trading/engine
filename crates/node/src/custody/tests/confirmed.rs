@@ -62,12 +62,11 @@ async fn scripted_confirmation_finality_scenario() {
             take_profit: None,
             stop_loss: None,
             trail_bps: None,
+            guaranteed_stop: false,
         }))
         .await;
-    assert!(
-        fills.iter().any(|event| matches!(event, Event::Fill(fill) if fill.qty == usdc("6"))),
-        "pending principal is trading collateral: {fills:?}"
-    );
+    let funded = fills.iter().any(|event| matches!(event, Event::Fill(fill) if fill.qty == usdc("6")));
+    assert!(funded, "pending principal is trading collateral: {fills:?}");
     assert_eq!(
         node.submit(withdraw("51")).await,
         vec![Event::WithdrawalRejected {

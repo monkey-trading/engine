@@ -82,6 +82,7 @@ pub(crate) fn session(h: &mut Harness) {
         effective_at: due,
         min_level_distance_bps: None,
         contracts: None,
+        guaranteed_stop: None,
     };
     refused(&sign(h, AdminCommand::AnnounceListing { market: BTC, notice: notice(scaled(3)) }));
     applied(&sign(h, AdminCommand::AnnounceListing { market: BTC, notice: notice(scaled(2)) }));
