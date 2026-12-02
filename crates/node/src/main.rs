@@ -15,6 +15,7 @@ use engine_node::admin::{self, AdminArgs, HexKey, KeyEnv};
 use engine_node::carry::CarryArgs;
 use engine_node::ct_watch::{self, CtWatchArgs};
 use engine_node::exit::{ExitSubject, exit_bundle};
+use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
     ExpectedSigner, KDS_BASE_URL, KeyStart, NodeConfig, PublishedLog, PublishedSnapshots, SentRequest,
@@ -131,6 +132,9 @@ enum Cmd {
     /// Build the carry file a new log's genesis takes MONKEY entitlements, awards and the total staked from, from a
     /// source log's published checkpoint, and print what it carries and its SHA-256.
     Carry(CarryArgs),
+    /// Write a static JSON report of the fills a piece's legs drew from a published log, from its publication
+    /// on, against the same legs' fills before it, with each fill's markout, clamped as the toxicity score clamps it, at 5 seconds, 1 hour and 1 day.
+    FlowReport(FlowReportArgs),
     /// Build the proofs an account, or the house, exits the vault with, or the receipt the root holds
     /// at a vault deposit id, from a published log alone, against the root of its checkpoint at
     /// `--seq`, which must be the vault's `latestSeq`. Prints
@@ -385,6 +389,10 @@ fn main() -> anyhow::Result<()> {
         Cmd::Carry(args) => {
             init_logging("error")?;
             engine_node::carry::run(args)
+        }
+        Cmd::FlowReport(args) => {
+            init_logging("error")?;
+            engine_node::flow_report::run(args)
         }
         Cmd::ExitProof { log, seq, state_root, account, house: _, deposit } => {
             // The bundle is the output; only errors are logged.

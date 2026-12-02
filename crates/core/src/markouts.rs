@@ -85,6 +85,7 @@ impl Engine {
     /// from `V54` as `Engine::score_toxicity` says, from `V11` as `score_markouts` says, and before
     /// it at the market's last mark, in whole bps.
     pub(crate) fn process_markouts(&mut self) {
+        self.markouts_seq = self.last_seq;
         let Some(params) = &self.params else { return };
         if self.protocol_version >= ProtocolVersion::V54 {
             return self.score_toxicity();
@@ -150,12 +151,31 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Whether the last command applied reached its markout pass: a turn taken, an activation, a rejected
+    /// benchmark batch or a deferred catch-up returns before it, and marks no fill.
+    pub fn markouts_processed(&self) -> bool {
+        self.markouts_seq.is_some() && self.markouts_seq == self.last_seq
+    }
+
+    /// The index a due markout in `market` is marked against at the last command's time, or `None` while the
+    /// market cannot deal: closed, with no valid index, or without an FX price.
+    pub fn markout_index(&self, market: MarketId) -> Option<Fixed> {
+        self.tradeable_index(market).map(|(index, _)| index)
+    }
+}
+
 /// A fill's markout against `index`, in bps of its price: positive when the index has moved in the
 /// trader's favour. Rounds up, in the house's favour, and clamps to `MAX_MARKOUT_BPS` either way.
 pub(crate) fn markout_bps(markout: &Markout, index: Fixed) -> Fixed {
+    index_markout_bps(markout.side, markout.price, index)
+}
+
+/// The markout of a `side` fill whose price, or from `V54` index, was `base`, against `index`, as the
+/// toxicity score takes it: bps of `base`, positive when the index moved in the trader's favour,
+/// rounded up and clamped to `MAX_MARKOUT_BPS` either way. A reader of the public log marks fills the
+/// same way (`engine flow-report`).
+pub fn index_markout_bps(side: Side, base: Fixed, index: Fixed) -> Fixed {
     let max = Fixed::from_int(MAX_MARKOUT_BPS);
-    (index - markout.price)
-        .mul_int(markout.side.sign())
-        .mul_div(Fixed::from_int(10_000), markout.price, Rounding::Up)
-        .clamp(-max, max)
+    (index - base).mul_int(side.sign()).mul_div(Fixed::from_int(10_000), base, Rounding::Up).clamp(-max, max)
 }

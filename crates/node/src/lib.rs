@@ -24,6 +24,7 @@ pub use daily_snapshots::{LocalSnapshots, PublishedSnapshots};
 mod episodes;
 pub mod exit;
 mod feeds;
+pub mod flow_report;
 mod handover;
 mod history;
 mod limits;

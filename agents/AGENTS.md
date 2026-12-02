@@ -314,7 +314,12 @@ an index: load only the rule whose hint matches the current action.
   place), `engine exit-proof` (`exit/`: the exit's proofs and vault calls from a published
   log, or with `--deposit` the refund of the vault's deposit at an id through the receipt the root holds there),
   `engine carry` (`carry/`: the carry file of a source log's published checkpoint, refusing a source a carry would
-  lose state of), a carried genesis's start (`carry/boot.rs`: with `[genesis.carry]`, held under Warning
+  lose state of), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
+  piece's legs, each a market and a fill side, drew from its publication on, against the same legs' fills in the window
+  before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, with the toxicity score's own
+  `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending after publication marked as such; it names no
+  account and collects nothing about readers, applies the log's commands without checking its signatures or roots, and
+  takes a log directory, file or node archive URL as `engine replay` does), a carried genesis's start (`carry/boot.rs`: with `[genesis.carry]`, held under Warning
   `carry_waiting` until the custody quorum reads, at a finalized block, the source vault's signer retired, the
   registry following this vault with rotation's switch off and the config's operator in effect, and MONKEY's minter
   following this vault, and Critical `carry_refused` at once, nothing written, unless the registry is the one the source
@@ -1083,6 +1088,9 @@ an index: load only the rule whose hint matches the current action.
   tier falling thirty days on with the short left open, a withdrawal stopped at the initial
   requirement, the close-out at BTC's own bands, the account read's requirements, withdrawable cash
   and leverage, restart and replay;
+  `dev-flow-report.sh`, the flow report on a dev node's log: BTC and ETH fills before and after a publication with the index
+  set at each horizon, the report's markouts against the hand-worked ones from the log's directory and its archive URL,
+  and no account in it;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -1391,7 +1399,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, senior notes, trailing stops, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts and history retention), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, senior notes, trailing stops, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -1586,6 +1594,10 @@ Run from the repo root:
   from the vault's history uploads its own tail under another key, and with the node, the copy and their uploaders
   stopped, `engine exit-proof` and `engine replay` from the bucket alone, through the vault's latest checkpoint, match the
   node's log)
+- Flow report dev scenario: `./scripts/dev-flow-report.sh` (needs only Cargo; a dev node on deterministic time writes
+  BTC and ETH fills before and after a piece's publication with the index set at each horizon, and `engine flow-report`
+  over its log directory and over its archive's URL gives the markouts worked out by hand at 5 s, 1 h and 1 d, the
+  baseline from before publication and no account, and refuses to overwrite its output)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a
@@ -1954,6 +1966,9 @@ Run from the repo root:
   [--seq <the source vault's latestSeq>] [--out <file>]` writes the carry file `[genesis.carry]` names and prints what
   it carries and its SHA-256; `--check` only checks the checkpoint can be carried; `engine replay --log <new log>
   --carry-source <source log>` checks a carried log against its source
+- Flow report from a published log: `cargo run -p engine-node -- flow-report --log <path or URL> --published <RFC 3339
+  time or Unix ms> --leg <market>:<buy|sell|long|short> [--leg ...] [--window-hours 168] [--out <file>]` writes the report
+  to `--out`, which must not exist yet, or standard output; `--archive-config` puts a trimmed directory's segments back first
 - Exit proofs from a published log: `cargo run -p engine-node -- exit-proof --log <path> --seq
   <the vault's latestSeq> --account <address>` (or `--house`, or `--deposit <id>`), printing the proofs and each vault
   call ABI-encoded; the log's commands must reproduce that checkpoint's root; with a log's URL in an archive's bucket
