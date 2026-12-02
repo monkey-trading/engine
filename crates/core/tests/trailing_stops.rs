@@ -334,6 +334,28 @@ fn a_resting_orders_trail_that_finds_the_market_full_at_its_fill_leaves_the_stop
 }
 
 #[test]
+fn a_resting_orders_trail_whose_first_stop_is_no_valid_price_at_its_fill_leaves_the_stop_the_position_held() {
+    let (mut h, a) = trading();
+    calm(&mut h, "600000000");
+    open_with(&mut h, &a, BTC, Side::Sell, "0.0001", "600000000", levels(None, Some("950000000")));
+    // At placement the trail's first stop, 900000000 from the mid, is a valid price.
+    let limit = OrderKind::Limit { price: f("610000000") };
+    let events = order_with(&mut h, &a, BTC, Side::Sell, "0.0001", limit, false, trailing(None, Some(5_000)));
+    assert!(events.iter().any(|e| matches!(e, Event::OrderAccepted { .. })), "{events:?}");
+    // The fill's index of 800000000 gives a first stop of 1200000000, past `Fixed::MAX_INPUT`.
+    let events = calm(&mut h, "800000000");
+    assert_eq!(only_fill(&events).position, f("-0.0002"), "{events:?}");
+    let dropped = events.iter().find_map(|event| match event {
+        Event::PositionLevelsRemoved { trail_bps, reason, .. } => Some((*trail_bps, *reason)),
+        _ => None,
+    });
+    assert_eq!(dropped, Some((Some(5_000), LevelsRemoved::TrailUnpriceable)), "{events:?}");
+    assert_eq!(held(&h, &a, BTC), Some(levels(None, Some("950000000"))), "the fixed stop stays");
+    assert!(h.engine.markets()[&BTC].trail_peaks.is_empty(), "no record price is allocated");
+    assert_eq!(h.engine.markets()[&BTC].trail_peaks.held(), 0);
+}
+
+#[test]
 fn a_market_order_naming_a_trail_out_of_range_is_refused_even_when_it_only_reduces() {
     let (mut h, a) = trading();
     only_fill(&trade(&mut h, &a, BTC, Side::Buy, "2", "100000"));
