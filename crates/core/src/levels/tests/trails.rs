@@ -286,7 +286,14 @@ fn a_split_that_rounds_a_trailing_position_to_nothing_drops_the_trail_and_releas
     crate::common::levels::open_with(&mut h, &long, AAPL, Side::Buy, "1", "80", named);
     crate::common::levels::open_with(&mut h, &other, AAPL, Side::Buy, "1", "80", named);
     // One raw unit is left, which the split's three for four rounds to nothing.
-    crate::common::events::only_fill(&crate::common::close_spread::reduce(&mut h, &long, AAPL, Side::Sell, "0.999999999", "80"));
+    crate::common::events::only_fill(&crate::common::close_spread::reduce(
+        &mut h,
+        &long,
+        AAPL,
+        Side::Sell,
+        "0.999999999",
+        "80",
+    ));
     assert!(h.engine.accounts()[&long.account].levels[&AAPL].trail.is_some(), "a partial close keeps the trail");
     assert_eq!(h.engine.markets()[&AAPL].trail_peaks.held(), 2);
     let events = split_aapl(&mut h, "rounded", "106.666666667");
