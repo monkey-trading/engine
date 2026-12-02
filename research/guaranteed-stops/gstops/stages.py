@@ -413,6 +413,19 @@ def stage_caps() -> None:
                                       "worst_ordinary_week_bps": max(ord_week.values()) * 1e4, "worst_gs_week_bps": max(gs_week.values()) * 1e4})
 
 
+CHECKED_SHARE = "MSFT"   # the share whose row the study checks against its largest gaps
+
+
+def stage_events() -> None:
+    from gstops import events
+
+    io.write_rows("earnings_window.csv", events.earnings_window())
+    hourly, daily = events.market_tracks(CHECKED_SHARE)
+    largest = events.largest_gaps(hourly, daily)
+    io.write_rows("largest_gaps.csv", [{"symbol": CHECKED_SHARE} | {k: v for k, v in e.items() if k != "step"} for e in largest])
+    io.write_rows("gap_sensitivity.csv", events.gap_sensitivity(CHECKED_SHARE, hourly, daily, largest))
+
+
 def stage_proposal() -> None:  # results/proposal.toml
     from gstops import proposal
 

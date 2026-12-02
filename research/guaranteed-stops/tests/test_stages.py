@@ -68,3 +68,18 @@ def test_loaded_curves_leave_the_shares_gap_curves_unloaded_and_load_the_rest():
     other = stages.loaded_curves(c, 2.0, 1.0, "fx")
     assert np.allclose(share["average"], 19.0) and np.allclose(share["gap"], 20.0)
     assert np.allclose(other["average"], 19.0) and np.allclose(other["gap"], 39.0)
+
+
+def test_a_removed_gap_leaves_the_path_after_it_where_it_would_have_been():
+    from datetime import datetime
+
+    from gstops import events
+    from gstops.tracks import shift_gaps
+
+    grid = np.array([[0, 1000, -1000, 0]] * 3 + [[CLOSED] * 4] * 20 + [[-50000, 1000, -1000, 0]] + [[0, 1000, -1000, 0]] * 3, dtype=np.int32)
+    t = build("T", "equity", grid, 1 / 24, 1.0, datetime(2025, 1, 6))
+    ((k, gap),) = events.closure_gaps(t).items()
+    assert np.isclose(gap, -0.05)
+    before = t.close[-1]
+    shift_gaps(t, {k: -gap})
+    assert np.isclose(events.closure_gaps(t)[k], 0.0) and np.isclose(t.close[-1], before + 0.05)
