@@ -59,6 +59,12 @@ fn a_passed_activation_of_v94_is_followed_by_the_factory() {
     seq.sequence(switch).unwrap().expect("admitted");
     let recorded = seq.sequence(Command::Admin(AdminCommand::SetGovernance(governance()))).unwrap();
     assert_eq!(recorded.expect("admitted").last(), Some(&Event::AdminApplied));
+    // The start's own activation queues `V94`, which waits for a vote, and the factory, which waits for `V94`.
+    seq.flush().unwrap();
+    let before = commands(&log_entries(&dir)).len();
+    seq.activate_protocol().unwrap();
+    seq.flush().unwrap();
+    assert_eq!(commands(&log_entries(&dir)).len(), before, "the start sequences neither");
     assert_eq!(seq.engine.sub_account_factory(), None, "nothing recorded before V94");
     let passed = |proposal: u64, command: AdminCommand, block: u64| PassedProposal {
         proposal,
