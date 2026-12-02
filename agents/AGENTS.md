@@ -944,12 +944,16 @@ an index: load only the rule whose hint matches the current action.
   (#633, D6, confirmed by the owner on 2026-11-18; `dev.toml` and `anvil.toml` the same), and from `V81` #914's offset
   grid with its bounds (the values confirmed on #913; `anvil.toml` names none); a deployment's node sections complete it
   into a config. `release/production.toml` (Arbitrum One, the alpha's mock-USDC vault) and
-  `release/staging.toml` (Arbitrum Sepolia, contracts of its own) are those node sections for the configurations a
+  `release/staging.toml`, `staging-b.toml` and `staging-c.toml` (staging's three rotation-set members on Arbitrum
+  Sepolia, contracts of their own, rotation on, the SEV-SNP host's TCB[SNP] 0x1C floor and the stand-ins
+  `ops/runbooks/deploy-and-rollback.md`'s "Staging" lists) are those node sections for the configurations a
   release ships, as is any other file there (an operator candidate's), each followed by `benchmark-publishers.toml`
   and `production-genesis.toml` as `<name>.toml`:
   only secrets' names, unknown values marked `OWNER`/`REPLACE` (a tag is refused while one is left), and, for a
   first release, no `[snapshots]`. `engine-node`'s `tests/release_files.rs` holds staging to production but for the
-  values each deployment sets (`DEPLOYMENT`), and production to `ops/runbooks/production-node.toml` but for those,
+  values each deployment sets (`DEPLOYMENT`) and staging's floor and rotation switch (`STAGING`), each staging
+  member to `staging.toml` but for its admin key, API name and relayers (`MEMBER`), and production to
+  `ops/runbooks/production-node.toml` but for those,
   the host's product names, the rotation contracts and `[snapshots]`: a change to the template changes them too, and
   a decided value outside those goes into the template as well. Every section
   rejects unknown keys. The optional `[genesis.carry]` names a source log's vault and the carry file `engine carry`
@@ -1140,8 +1144,10 @@ an index: load only the rule whose hint matches the current action.
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` classifier on a table of events and paths;
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
-  (format 2) from the image's `measurement.json` for `release-build.yaml`, refusing a dev or non-Secure-TSC
-  measurement, configurations whose `[[tee.cpu_models]]` differ, and with `--final` a marker left, which
+  (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
+  the configurations that take them, and a `release-<name>.toml` for each other set of models (staging's), refusing a
+  dev or non-Secure-TSC measurement, configurations of one vault whose `[[tee.cpu_models]]` differ, and with
+  `--final` a marker left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
   tests it on a scratch repository and `release.yaml`'s draft-release step with `gh` stubbed;
   `dev-vault-deposits.sh`, the vault deposit and RPC quorum dev scenarios on Anvil, with

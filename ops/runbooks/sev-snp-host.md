@@ -697,7 +697,9 @@ command without running it.
    is enough for these guests, which take no turns. A guest that serves members or clients needs
    networking that keeps each peer's own address, such as a bridged or TAP device: its handover and
    delivery listeners, and its API, count connections per address, so behind user networking one
-   peer can hold every place.
+   peer can hold every place. `scripts/snp-launch.sh --tap <ifname>,<mac>` attaches the guest to a
+   TAP device on a host bridge instead, as staging's guests run
+   ([Staging](deploy-and-rollback.md#staging)).
 
 2. Check that each guest launched with SEV-SNP and Secure TSC:
 

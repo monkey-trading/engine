@@ -204,17 +204,22 @@ publishes them as a GitHub release. Its files are these:
 | `vmlinuz`, `initramfs.cpio.gz`, `OVMF.fd`, `measurement.json`, `SHA256SUMS` | The production image, as [Build](#build) describes |
 | `engine_verify_bg.wasm`, `engine_verify.js`, `engine_verify.d.ts`, `engine_verify_bg.wasm.d.ts`, `package.json` | The browser verifier's npm package, which `scripts/build-wasm-verifier.sh` builds |
 | `engine-verify.SHA256SUMS` | The SHA-256 of the browser verifier's files |
-| `production.toml`, `staging.toml` | The configuration of each deployment, one for each file in [config/release/](../config/release): that file followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml` |
-| `release.toml` | The manifest that `engine verify-attestation` checks an attestation against |
+| `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator, one for each file in [config/release/](../config/release): that file followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml` |
+| `release.toml` | The manifest that `engine verify-attestation` checks a production attestation against |
+| `release-staging.toml` | The manifest for staging's configurations, whose CPU floor is lower than production's |
 
 The configurations hold no credentials, only the names of the secrets that the operator delivers.
 Each operator candidate's configuration is a file of its own in `config/release/`, beside
-production's and staging's. Production runs on Arbitrum One. Staging is a second guest on the same
-host, on Arbitrum Sepolia with contracts of its own, and runs each release for 24 hours before
-production does.
+production's. Production runs on Arbitrum One. Staging runs each release for 24 hours before
+production does: three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia,
+with contracts of their own, and each has its own configuration. A configuration whose CPU floor
+differs from production's is pinned by a manifest of its own, named after the first such
+configuration.
 
-The manifest takes the launch digest, policy and guest features from `measurement.json`, and the CPU
-models from the production configuration's `[[tee.cpu_models]]`:
+`release.toml` takes the launch digest, policy and guest features from `measurement.json`, the CPU
+models from the production configuration's `[[tee.cpu_models]]`, and the hash of each configuration
+that takes those models. `release-staging.toml` has the same form, with staging's models and its
+configurations' hashes:
 
 ```toml
 format = 2                   # the manifest format; a manifest without it is refused
@@ -230,17 +235,16 @@ model = 0xA0
 stepping = 0x02
 minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B } # AMD's floor for it
 
-[config_hashes]              # the SHA-256 of each configuration the release ships
+[config_hashes]              # the SHA-256 of each configuration that takes these models
 "production.toml" = "0x…"
-"staging.toml" = "0x…"
 ```
 
 Set each model's `minimum_tcb` in the configurations' `[[tee.cpu_models]]` from AMD's latest
-security bulletins for that model only. A verifier and a peer enclave then take the same models at
-the same floors, and the workflow refuses configurations whose tables differ. Accepting another CPU
-model is a new release, with that model's own floor. `--processor` takes the product under which
-AMD's key distribution service issues the host's certificates: `Milan`, or `Genoa` for a Genoa,
-Bergamo or Siena host. Turin is not supported.
+security bulletins for that model only. A verifier and a peer enclave of one deployment then take
+the same models at the same floors, and the workflow refuses configurations of one vault whose
+tables differ. Accepting another CPU model is a new release, with that model's own floor.
+`--processor` takes the product under which AMD's key distribution service issues the host's
+certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is not supported.
 
 ### Make a release
 

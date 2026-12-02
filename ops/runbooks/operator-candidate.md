@@ -100,7 +100,8 @@ log records must therefore match the running log, and everything else is the can
 from [production-node.toml](production-node.toml), and add the result to the repository as a file of
 its own under [config/release/](../../config/release). Each release ships every file there, with its
 SHA-256 in the release's `release.toml`, so that a verifier and the console accept the candidate's
-trading server.
+trading server. A staging candidate's is in `release-staging.toml`, as
+[Staging](deploy-and-rollback.md#staging) describes.
 
 | Must equal the running log | The candidate's own |
 | --- | --- |
@@ -124,8 +125,8 @@ be elected or adopted into a rotation set.
 
 1. Make a release that ships the candidate's configuration, as
    [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes. Keep two values from its
-   `release.toml`: `$DIGEST`, the 48-byte `launch_digest`, and `$CONFIG_HASH`, the candidate's
-   configuration's entry in `[config_hashes]`.
+   `release.toml`, or in staging its `release-staging.toml`: `$DIGEST`, the 48-byte `launch_digest`,
+   and `$CONFIG_HASH`, the candidate's configuration's entry in `[config_hashes]`.
 
 2. Stake the self-bond from the candidate account.
 

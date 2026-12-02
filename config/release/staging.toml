@@ -1,15 +1,23 @@
-# The staging trading server's config, without [genesis]: a second guest on the production host,
-# against Arbitrum Sepolia with contracts of its own. Each release runs here for 24 hours before it
-# runs in production, so this file differs from config/release/production.toml only in its chain, its
-# contracts, accounts and providers, and its domain.
+# Staging operator A's trading server config, without [genesis]. Three operator guests on the SEV-SNP
+# host take daily turns against Arbitrum Sepolia, with contracts of their own, and each release runs here
+# for 24 hours before it runs in production. staging-b.toml and staging-c.toml are operators B's and C's.
+# They differ from this file only in each member's admin key, API name and relayers. This file differs
+# from config/release/production.toml in its chain, its contracts, accounts and providers, its domain,
+# its rotation switch, its CPU floor and the proxy in front of its guests' APIs.
 #
 # Its keyed market-data connections need vendor accounts of their own: Massive, TraderMade and Alpaca
 # each allow one live connection per account, and production holds that connection.
 #
+# Until the owner's accounts exist, staging runs on stand-ins (deploy-and-rollback.md, "Staging"):
+# keyless public RPC endpoints, names under sslip.io, a signing endpoint and a screening source on the
+# SEV-SNP host, and an archive origin that holds nothing. No vendor key, webhook URL or archive key is
+# delivered, so those connections, the alert webhooks and the archive's uploads stay off under
+# secret_missing.
+#
 # The release workflow (.github/workflows/release.yaml) appends config/benchmark-publishers.toml and
 # config/production-genesis.toml to this file and ships the result as staging.toml, whose SHA-256
-# release.toml pins. The hash is part of the release the vault's timelock names, so one changed byte, a
-# comment included, is another release. Anyone can check it at the release's tag:
+# release-staging.toml pins. The hash is part of the release the vault's timelock names, so one changed
+# byte, a comment included, is another release. Anyone can check it at the release's commit:
 #
 #   cat config/release/staging.toml config/benchmark-publishers.toml \
 #       config/production-genesis.toml | sha256sum
@@ -56,11 +64,12 @@ read_timeout = "30s"
 max_body_bytes = 65536
 per_ip = { per_second = 50, burst = 100 }
 per_account = { per_second = 10, burst = 20 }
-per_ip_connections = { per_second = 100, burst = 200 } # OWNER: keep it above per_ip
+per_ip_connections = { per_second = 100, burst = 200 }
 max_subscribers = 256
 send_timeout = "30s"
 # The console's https origin; any other browser origin is refused. A production build takes only https.
-allowed_origins = ["https://staging-console.example.com"] # REPLACE
+# Staging has no console yet, so every browser origin is refused until its origin is added here.
+allowed_origins = []
 
 # What wallets that have paid nothing may add to the public log: a token bucket, `burst` requests at
 # once, refilled at `per_minute`, shared by all clients and one client's share of it. A production
@@ -78,33 +87,40 @@ session_key = 2
 
 [api.tls.acme]
 # The API's DNS name, lowercase. The CA connects to it on port 443.
-domain = "staging-api.example.com" # REPLACE
+# A stand-in name under sslip.io, which resolves it to the SEV-SNP host. The host routes port 443 to
+# each guest by the TLS server name without terminating TLS. sslip.io allows no CAA record.
+domain = "a.57-128-216-240.sslip.io"
 # Rehearse on the CA's staging directory first (a separate release).
-directory_url = "https://acme-v02.api.letsencrypt.org/directory" # OWNER: the CA
-contact = "mailto:ops@example.com" # REPLACE
+directory_url = "https://acme-v02.api.letsencrypt.org/directory"
+contact = "mailto:acme@57-128-216-240.sslip.io"
 
 # Behind a pass-through proxy that sends PROXY protocol v2, list its address ranges here. The header
-# is unauthenticated: list only addresses that reach the node solely through your own proxy.
-# [api.proxy_protocol]
-# trusted = []
+# is unauthenticated: list only addresses that reach the node solely through your own proxy. Staging's
+# guests sit on a bridge of the SEV-SNP host, whose HAProxy, at the bridge's address, routes each API
+# name to its guest and sends the header; nothing else on the host connects to a guest's API port.
+[api.proxy_protocol]
+trusted = ["10.77.0.1/32"]
 
 [tee]
 provider = "configfs_tsm"
 # The vendor's product name for the host's certificate chain, whose collateral the node relays:
 # Milan, or Genoa for a Genoa, Bergamo or Siena host. The host's VCEK must name this product line.
-processor = "Genoa" # OWNER: the host's product name
+processor = "Genoa"
 
 # Each CPU model a peer enclave's quote may come from, with the lowest TCB taken from that model: a
 # successor's, a vouched standby key's and a log check's. It is the release manifest's `cpu_models`,
 # entry for entry. The launch release takes Siena (EPYC 8004) alone; another model needs a new
-# release with its own floor. The floor is AMD's for EPYC 8004: TCB[SNP] 0x1D (AMD-SB-3038) and
-# TCB[MICROCODE] 0x1B (AMD-SB-3027); the bulletins set no boot loader or TEE level.
+# release with its own floor. AMD's floor for EPYC 8004 is TCB[SNP] 0x1D (AMD-SB-3038) and
+# TCB[MICROCODE] 0x1B (AMD-SB-3027); the bulletins set no boot loader or TEE level. Staging takes
+# TCB[SNP] 0x1C, one below AMD's floor, because the SEV-SNP host's firmware reports 0x1C until its
+# provider updates it. Production keeps 0x1D, so staging has a manifest of its own,
+# release-staging.toml. Raise this to 0x1D once the host reports it.
 [[tee.cpu_models]]
-product_name = "Genoa" # REPLACE: the productName the host's VCEK carries
+product_name = "Genoa"
 family = 0x19
 model = 0xA0
 stepping = 0x02
-minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B }
+minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1C, microcode = 0x1B }
 
 [tee.sealing]
 dir = "/data/keys"
@@ -118,37 +134,45 @@ listen = "0.0.0.0:9472"
 # checks. Reachable from every member's trading server, so forward it with each peer's own address:
 # its limits count connections per address.
 listen = "0.0.0.0:9471"
-# Archive mirrors of the incumbent's log, for when this node takes the keys over an election.
-mirrors = ["https://mirror-a.example.com", "https://mirror-b.example.com"] # REPLACE
+# Archive mirrors of the incumbent's log, for when this node takes the keys over an election. Staging
+# has none yet.
+mirrors = []
 
 [operator]
-# Off at launch. The deployer is the only operator until the timelock turns the registry's rotation on.
-rotation_enabled = false
-# SEC1 public key of the operator's admin key (hex, 0x04 then 64 bytes). A placeholder: its private
-# key was discarded.
-public_key = "0x045a1ac079d8e8d39ae3b157534b725ac6249271c637e4990e757031332c9f5a3a94358448d7b698b31a8b99cd137c950532ad908acda681abdc19489fccb87a14" # REPLACE
+# On: staging's three members take daily turns from the first release. While the registry's rotation is
+# off, a start with new keys or a predecessor refuses, and a member's start whose admin key is a
+# registered candidate's prepares its standby key and waits for the switch.
+rotation_enabled = true
+# SEC1 public key of operator A's admin key (hex, 0x04 then 64 bytes), the registry's initial operator.
+public_key = "0x042228f16466ed07126b2b4a2c7592a070795fad7288af36e0dbc992e8a5fe4e85a0b7b595f627615060f1c67270e1af282d8d1e6a5174c82429afe2a8e46ca823"
 
 [custody]
 provider = "evm"
 chain_id = 421614 # Arbitrum Sepolia
-vault = "0x1111111111111111111111111111111111111111" # REPLACE
+vault = "0x58Aa03B2C3DA60C4ad87467d8af3ddA1b1F8540D"
 
 [custody.evm]
 # At least three providers run by different operators, each serving state back to start_block.
-# Each `{name}` is a key the operator delivers, in the URL's path or query.
+# Each `{name}` is a key the operator delivers, in the URL's path or query. Staging's are stand-ins until
+# the owner's keyed providers: three keyless public endpoints, each serving eth_getLogs over
+# max_block_range blocks and state at the finalized block.
 providers = [
-  { name = "provider-a", rpc_url = "https://rpc-a.example.com/v2/{provider_a_key}" }, # REPLACE
-  { name = "provider-b", rpc_url = "https://rpc-b.example.com/v2/{provider_b_key}" }, # REPLACE
-  { name = "provider-c", rpc_url = "https://rpc-c.example.com/v2/{provider_c_key}" }, # REPLACE
+  { name = "offchain-labs", rpc_url = "https://sepolia-rollup.arbitrum.io/rpc" },
+  { name = "tenderly", rpc_url = "https://arbitrum-sepolia.gateway.tenderly.co" },
+  { name = "thirdweb", rpc_url = "https://arbitrum-sepolia.rpc.thirdweb.com" },
 ]
-usdc = "0x2222222222222222222222222222222222222222" # REPLACE: the vault's usdc(), the project's mock USDC on Arbitrum Sepolia
-minter = "0xdddddddddddddddddddddddddddddddddddddddd" # REPLACE: the MonkeyMinter on Arbitrum Sepolia, whose vault() is the vault
+# The vault's usdc(), the project's mock USDC on Arbitrum Sepolia.
+usdc = "0x12f587A287Ee4FC355616b8B26F3089514da417E"
+# The MonkeyMinter on Arbitrum Sepolia, whose vault() is the vault.
+minter = "0x11b4E28bb83Bc7d016498b38919b8F27c0825879"
 # Production credits at latest, less confirmations, and releases principal at finalized.
 finality_tag = "latest"
 withdrawal_finality_tag = "finalized"
-confirmations = 2 # OWNER: blocks of the credit tag to wait
-start_block = 1 # REPLACE: the vault's deployment block
-max_block_range = 1000 # OWNER: within every provider's limits; a production build allows at most 10000
+confirmations = 2
+# The vault's deployment block.
+start_block = 334451082
+# Within every provider's limits; a production build allows at most 10000.
+max_block_range = 1000
 # A deposit is credited up to one interval, 15 s, after its block is two blocks deep. The RPC budget in
 # feed-and-custody-failures.md counts the requests and names the plans that carry them.
 poll_interval = "15s"
@@ -156,32 +180,32 @@ rpc_timeout = "5s"
 # Must exceed the credit tag's lag, one finalized-tag delay, and the wait for the next checkpoint, or
 # a deposit pauses withdrawals; and the longest gap between batch posts. Not measured on Arbitrum
 # One. The config hash is part of the release, so set it before the release is named.
-stall_critical_after = "1h" # OWNER: measure on Arbitrum One first
+stall_critical_after = "1h"
 # On Arbitrum One the finalized tag follows batch posting by about one Ethereum finality period.
 finality_stalled_after = "30m"
 cursor_path = "/data/custody-cursor.json"
 
 [custody.evm.staking]
-contract = "0x3333333333333333333333333333333333333333" # REPLACE
+contract = "0x6270EC7627c2CCb4d9d3D7F6E15E62A84f6df70D"
 cursor_path = "/data/staking-cursor.json"
 
 [custody.evm.staking.registry]
-contract = "0x4444444444444444444444444444444444444444" # REPLACE
+contract = "0xBC6020AEaDE1B38806E47E0A25AcF4A735d551f9"
 # The RegistryLens beside the registry, which GET /v1/operators reads through the custody quorum.
 # Absent, that route answers 404; a node's config is part of its release, so a lens added later
 # needs a new release.
-lens = "0x5555555555555555555555555555555555555555" # REPLACE
+lens = "0x8E05e82a695a6fa932C3dFB63a8480BAB4B0cab6"
 # The OperatorSchedule the registry names, whose rotation sets and daily turns the watcher mirrors
 # from protocol V51. Absent, no turn is mirrored. Like the lens, it is part of the release.
-schedule = "0x6666666666666666666666666666666666666666" # REPLACE
+schedule = "0x6A141b609FfB075975B1D95Ee46bf7c6F01E7c5B"
 
 # The ParameterVote over the schedule, whose passed proposals the watcher mirrors from protocol V56,
 # and how long a fast-path restriction lasts (at most 7d). The node records both in the log once, so
 # every member's release names the same. Without it, while rotation is on and, from V65, a rotation set with
 # members is in effect, nothing changes the governed parameters. It needs the schedule above.
 [custody.evm.staking.registry.vote]
-contract = "0x7777777777777777777777777777777777777777" # REPLACE
-restriction_ttl = "24h" # OWNER: the restriction lifetime
+contract = "0xb1b7e55Ce240DC09F4619cb2019aD379eC3eCAFC"
+restriction_ttl = "24h"
 
 # The FaultProof over the vault, whose proven faults the watcher mirrors from protocol V70, and the
 # haircut a proven fault puts on its member's operator share. The node records both in the log once,
@@ -189,29 +213,35 @@ restriction_ttl = "24h" # OWNER: the restriction lifetime
 # values the seat a removal forfeits at one year of the member's share; a haircut from the whole share
 # falling linearly to nothing over two years withholds the same.
 [custody.evm.staking.registry.fault_proof]
-contract = "0x8888888888888888888888888888888888888888" # REPLACE
-penalty = { initial_bps = 10000, decay = "730d" } # OWNER: confirm the haircut and its decay
+contract = "0x5acF57c116f6Af4dac844818c7c14B412762efa6"
+penalty = { initial_bps = 10000, decay = "730d" }
 
 [checkpoints]
 # A separate endpoint from the custody providers. It signs and funds the relayer's transactions,
-# so it must support eth_sendTransaction and hold a funded relayer dedicated to this log.
-rpc_url = "https://checkpoint-rpc.example.com/v2/{checkpoint_rpc_key}" # REPLACE
-relayer = "0x5555555555555555555555555555555555555555" # REPLACE
+# so it must support eth_sendTransaction and hold a funded relayer dedicated to this log. Staging's is a
+# stand-in on the SEV-SNP host that holds each member's relayer keys and signs only for the member whose
+# delivered token, `{checkpoint_rpc_key}`, the request carries.
+rpc_url = "https://relay.57-128-216-240.sslip.io/arbitrum-sepolia/{checkpoint_rpc_key}"
+relayer = "0xaf3CB9FC7636469c69C87d872B2ac9ad8532dee3"
 retry_interval = "2s"
 rpc_timeout = "10s"
 
 # Warns (`checkpoint_relayer_low`) when the relayer holds less than this many ether, read through
-# the custody providers. Set it to several days of posting at the current gas price.
+# the custody providers. Set it to several days of posting at the current gas price: about 0.02 gwei
+# on Arbitrum Sepolia.
 [checkpoints.relayer_gas]
-min_balance = "0.01" # REPLACE
+min_balance = "0.0005"
 
 [log_heads]
 # The LogHeads companion contract the enclave posts its newest released (seq, link) to. The
 # checkpoint endpoint funds a second relayer dedicated to these posts; it must differ from the
 # checkpoint relayer, whose nonce tracking assumes it alone uses its account.
-contract = "0x7777777777777777777777777777777777777777" # REPLACE: the LogHeads deployment for this vault
-relayer = "0x8888888888888888888888888888888888888888" # REPLACE: funded by the checkpoint endpoint
-interval = "1h" # OWNER: the truncation window is the interval plus chain inclusion
+# The LogHeads deployment for this vault.
+contract = "0x532F8036183bFeDd2d44766c36cbdC9b3f9EE671"
+# Funded by the checkpoint endpoint.
+relayer = "0xa397c2663Dcb012FF98112FAA6309a7335f7ccD2"
+# The truncation window is the interval plus chain inclusion.
+interval = "1h"
 # Reads the posted head back every 30 s: a post lands at most once an hour outside a turn. While a turn
 # names the operator it reads every sixth of the heartbeat interval, and with EVM custody never less
 # often than every 30 s, whatever this says. While none does, it also reads every second from each turn's
@@ -223,8 +253,9 @@ read_interval = "30s"
 # the rule allows, relays signed heads when the operator's own posts fail, and, for the node's whole
 # life, fixes the fallback seed of a turn with no relayed seed. Its account, funded
 # by the checkpoint endpoint, must differ from the checkpoint, log-head and seed relayers.
-caller = "0xcccccccccccccccccccccccccccccccccccccccc" # REPLACE: funded by the checkpoint endpoint
-min_balance = "0.01" # OWNER: liveness_caller_unfunded fires below it
+caller = "0x190EF2c25024C326f2C845590373001f598dF4Fb"
+# liveness_caller_unfunded fires below it.
+min_balance = "0.0003"
 # The caller's and the operator's liveness rule's chain reads while they know no heartbeat interval, as
 # before a schedule is named. With one, each reads four times an interval, every 35 s at 140 s.
 read_interval = "15s"
@@ -235,26 +266,35 @@ fallback_interval = "30s"
 [seed_relay]
 # Proves each daily operator turn's RANDAO seed on Sepolia, Arbitrum Sepolia's parent chain, and relays
 # it to the receiver on Arbitrum Sepolia, which it reads through the custody providers
-# (ops/runbooks/seed-relay.md).
+# (ops/runbooks/seed-relay.md). Sepolia's beacon states have used the Gloas layout since 2026-10-06, which
+# this relay and relayer do not read, so it relays no seed there: every staging turn draws from the
+# receiver's fallback, and seed_relay_failed and seed_missing page until a Gloas-capable relay replaces
+# it. Its providers are stand-ins, three keyless public endpoints, until the owner's keyed providers.
 providers = [
-  { name = "ethereum-a", rpc_url = "https://eth-a.example.com/v2/{ethereum_a_key}" }, # REPLACE
-  { name = "ethereum-b", rpc_url = "https://eth-b.example.com/v2/{ethereum_b_key}" }, # REPLACE
-  { name = "ethereum-c", rpc_url = "https://eth-c.example.com/v2/{ethereum_c_key}" }, # REPLACE
+  { name = "publicnode", rpc_url = "https://ethereum-sepolia-rpc.publicnode.com" },
+  { name = "tenderly", rpc_url = "https://sepolia.gateway.tenderly.co" },
+  { name = "thirdweb", rpc_url = "https://sepolia.rpc.thirdweb.com" },
 ]
 chain_id = 11155111 # Sepolia
-# Signs and funds the relays as relayer, a key apart from the checkpoint relayer's.
-rpc_url = "https://seed-relay-rpc.example.com/v2/{seed_relay_rpc_key}" # REPLACE
-relayer = "0x9999999999999999999999999999999999999999" # REPLACE
-# A beacon node that serves /eth/v2/debug/beacon/states, run by the operator.
-beacon_api = "https://beacon.example.com" # REPLACE
-relay = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" # REPLACE: SeedRelay on Sepolia
-receiver = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" # REPLACE: SeedReceiver on Arbitrum Sepolia
+# Signs and funds the relays as relayer, a key apart from the checkpoint relayer's: the staging signing
+# endpoint on the SEV-SNP host, as for checkpoints.
+rpc_url = "https://relay.57-128-216-240.sslip.io/sepolia/{seed_relay_rpc_key}"
+relayer = "0x65C4617495710152a7291b6e3e9dceff879a2bB4"
+# A beacon node that serves /eth/v2/debug/beacon/states, run by the operator. Staging's stand-in is a
+# public beacon API, which serves no states.
+beacon_api = "https://ethereum-sepolia-beacon-api.publicnode.com"
+# SeedRelay on Sepolia.
+relay = "0x12f587A287Ee4FC355616b8B26F3089514da417E"
+# SeedReceiver on Arbitrum Sepolia.
+receiver = "0xC470Cd8448fd80213eC11C3e7F532A72fBE152b3"
 poll_interval = "60s"
 rpc_timeout = "10s"
-state_timeout = "300s" # OWNER: measure a state download from the beacon node
-resend_after = "1h" # OWNER: above Arbitrum's usual delay for an Ethereum message
-l2_max_fee_per_gas = "0.1" # OWNER: gwei; the unspent part is refunded on Arbitrum
-min_balance = "0.05" # REPLACE: a week of relays at the current gas price
+state_timeout = "300s"
+resend_after = "1h"
+# In gwei; the unspent part is refunded on Arbitrum.
+l2_max_fee_per_gas = "0.1"
+# A week of relays at the current gas price: a few gwei on Sepolia.
+min_balance = "0.0005"
 
 [feeds]
 provider = "venues"
@@ -428,7 +468,7 @@ symbols = [
 [[feeds.venues.connections]]
 venue = "alpaca"
 url = "wss://stream.data.alpaca.markets/v2/sip"
-key_pair = { key_id_secret = "alpaca_key_id", secret_key_secret = "alpaca_secret_key" } # OWNER: the secret names, once the Alpaca account is set up
+key_pair = { key_id_secret = "alpaca_key_id", secret_key_secret = "alpaca_secret_key" }
 warm = false
 symbols = [
   { market = 40, symbol = "AAPL" },
@@ -487,10 +527,8 @@ name = "txryan"
 address = "time.txryan.com:5319"
 public_key = "iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA="
 
-# No [snapshots]: a first release creates the enclave key, which [snapshots] trusted_signers must pin, so
-# every start of this release replays the whole log. A later release adds the section from the
-# template, pinning the enclave address the running release attests (deploy-and-rollback.md), only while
-# rotation is off: a configuration with operator.rotation_enabled = true leaves it out.
+# No [snapshots]: a rotation-set member leaves it out, and starts from its replica or the newest daily
+# snapshot instead (operator-candidate.md, "Prepare a member").
 
 # The engine's state at the first checkpoint the node writes on each UTC day, served beside the archive at
 # /v1/archive/snapshots/, from which `engine replay --snapshots` replays the log's days in parallel.
@@ -504,11 +542,14 @@ local_window = "30d"
 # numbers (log-archive.md). The node uploads each range create-only with the delivered keys once the vault
 # has finalized a checkpoint past it, and counts it as archived only once a read from the public URL gives
 # back its bytes. The bucket's lock keeps every object under log/ and snapshots/ from being replaced or deleted.
+# Staging has no bucket yet. Its keys are never delivered, so nothing is uploaded and the host keeps every
+# segment and snapshot, and its public origin is a stand-in on the SEV-SNP host that answers 404 for every
+# object, so readers take each segment from the members.
 [archive]
-endpoint = "https://r2-account.example.com" # REPLACE: https://<account id>.r2.cloudflarestorage.com
-bucket = "engine-log" # REPLACE: the bucket's name
+endpoint = "https://archive.57-128-216-240.sslip.io"
+bucket = "staging-log"
 region = "auto"
-public_url = "https://archive.example.com" # REPLACE: the bucket's custom domain
+public_url = "https://archive.57-128-216-240.sslip.io"
 access_key_id_secret = "archive_access_key_id"
 secret_access_key_secret = "archive_secret_access_key"
 # The host keeps 30 days of the log in sequenced time, the history index's retention, and every segment the
@@ -549,12 +590,14 @@ critical_fill_within = "3d" # outlasts a weekend
 rate_window = "6h" # smooths an index catching up after a start and a period close, and shows ten times launch flow within it
 
 # The signed screening source. Its signing authority and freshness bound are recorded once in the
-# log. Without this section the actions it screens are refused. See config/access-source.md.
+# log. Without this section the actions it screens are refused. See config/access-source.md. Staging's is
+# a stand-in on the SEV-SNP host, outside the enclaves, that clears every account under a staging key of
+# its own; `{screening_key}` is the token it takes.
 [access]
-source = "0x6666666666666666666666666666666666666666" # REPLACE: the screening authority's address
-endpoint = "https://screening.example.com/v1/{screening_key}" # REPLACE
-timeout = "2s" # OWNER
-max_age = "30s" # OWNER
+source = "0xCb92444DA4095764fc964dd404Cf9259596100C6"
+endpoint = "https://screen.57-128-216-240.sslip.io/v1/{screening_key}"
+timeout = "2s"
+max_age = "30s"
 max_response_bytes = 4096
 # Requests waiting on the source at once: ten times launch flow's screened requests, 68 a second
 # rounded up, each held for the whole `timeout`. A production build refuses fewer than 68 a second of

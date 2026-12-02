@@ -43,7 +43,11 @@ fn the_template_with_the_production_genesis_loads_as_a_node_config() {
 
 #[test]
 fn the_template_holds_what_a_production_build_requires() {
-    production_config::assert_holds_what_a_production_build_requires(&assembled("production"), &template());
+    production_config::assert_holds_what_a_production_build_requires(
+        &assembled("production"),
+        &template(),
+        production_config::SNP_FLOOR,
+    );
 }
 
 /// The template takes a recovery cache every five minutes of sequenced time: a restart replays at most

@@ -2,10 +2,12 @@
 //! release workflow: one configuration for each file under `config/release/`. Each loads as a node
 //! config and holds what a production build requires, and the manifest parses as
 //! `engine verify-attestation` reads it, pinning each configuration's SHA-256 and the production
-//! configuration's CPU models. Staging differs from production only in what each deployment sets for
-//! itself, and production differs from the template only in those values, the host's product names,
-//! the rotation contracts it names, and `[snapshots]`. The script refuses a measurement of the dev image
-//! or without Secure TSC, configurations whose CPU models differ, and a tag whose configurations still
+//! configuration's CPU models, and a manifest of its own pins staging's, whose CPU floor is lower. Staging
+//! differs from production only in what each deployment sets for itself, its CPU floor and its rotation
+//! switch, each staging member differs from staging only in what a member sets for itself, and production
+//! differs from the template only in what a deployment sets, the host's product names, the rotation
+//! contracts it names, and `[snapshots]`. The script refuses a measurement of the dev image or without
+//! Secure TSC, configurations of one vault whose CPU models differ, and a tag whose configurations still
 //! carry a marker.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,6 +78,22 @@ const DEPLOYMENT: [&str; 38] = [
 /// Values each deployment sets for itself when its config holds them: a later release's recovery caches
 /// pin the enclave its own running release attests.
 const DEPLOYMENT_IF_SET: [&str; 1] = ["snapshots.trusted_signers"];
+/// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the
+/// SEV-SNP host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which
+/// a rotation-set member leaves out, and the host's proxy in front of its guests' APIs.
+const STAGING: [&str; 4] = ["tee.cpu_models", "operator.rotation_enabled", "snapshots.", "api.proxy_protocol."];
+/// Staging's TCB[SNP] floor, one below AMD's while the SEV-SNP host's firmware reports 0x1C.
+const STAGING_SNP_FLOOR: u8 = 0x1C;
+/// What each member of a rotation set sets for itself (operator-candidate.md, "The candidate's
+/// configuration"): staging's members share everything else, providers and endpoints included.
+const MEMBER: [&str; 6] = [
+    "operator.public_key",
+    "api.tls.acme.domain",
+    "checkpoints.relayer",
+    "log_heads.relayer",
+    "liveness.caller",
+    "seed_relay.relayer",
+];
 
 #[test]
 fn each_release_config_loads_and_the_manifest_pins_it() {
@@ -83,12 +101,16 @@ fn each_release_config_loads_and_the_manifest_pins_it() {
     let written = release_files(Path::new(ROOT), &out, &[]);
     assert!(written.status.success(), "{}", String::from_utf8_lossy(&written.stderr));
 
-    let manifest = ReleaseManifest::from_toml(&fs::read_to_string(out.join("release.toml")).unwrap()).unwrap();
-    assert_eq!(manifest.name, "v0.1.0");
+    let manifests = ["release.toml", "release-staging.toml"]
+        .map(|file| ReleaseManifest::from_toml(&fs::read_to_string(out.join(file)).unwrap()).unwrap());
     let measurement: serde_json::Value = serde_json::from_str(MEASUREMENT).unwrap();
-    assert_eq!(hex::encode(manifest.launch_digest), measurement["launch_digest"].as_str().unwrap());
-    assert_eq!((manifest.policy, manifest.guest_features), (0x30000, 0x201));
-    assert_eq!(manifest.config_hashes.len(), environments().len());
+    for manifest in &manifests {
+        assert_eq!(manifest.name, "v0.1.0");
+        assert_eq!(hex::encode(manifest.launch_digest), measurement["launch_digest"].as_str().unwrap());
+        assert_eq!((manifest.policy, manifest.guest_features), (0x30000, 0x201));
+    }
+    let pinned: usize = manifests.iter().map(|manifest| manifest.config_hashes.len()).sum();
+    assert_eq!(pinned, environments().len(), "each configuration is in one manifest");
     let mut chains = BTreeMap::new();
     for environment in environments() {
         let file = format!("{environment}.toml");
@@ -96,10 +118,13 @@ fn each_release_config_loads_and_the_manifest_pins_it() {
         let text = fs::read_to_string(out.join(&file)).unwrap();
         assert!(text == assembled(&environment), "{file} is not its sections, the publishers and the genesis");
         let cfg = NodeConfig::load(&out.join(&file)).unwrap_or_else(|err| panic!("{file}: {err:#}"));
-        production_config::assert_holds_what_a_production_build_requires(&cfg, &text);
+        let floor = if environment.starts_with("staging") { STAGING_SNP_FLOOR } else { production_config::SNP_FLOOR };
+        production_config::assert_holds_what_a_production_build_requires(&cfg, &text, floor);
         let unmarked = production_config::unmarked_placeholders(&text, &production_config::PLACEHOLDER_VALUES);
         assert_eq!(unmarked, Vec::<String>::new(), "{file}");
         assert_eq!(production_config::unlisted_placeholders(&text), Vec::<String>::new(), "{file}");
+        // Production's manifest is release.toml, and staging's members share one of their own.
+        let manifest = &manifests[usize::from(environment.starts_with("staging"))];
         assert_eq!(manifest.config_name(&cfg.file_sha256), Some(file.as_str()));
         assert_eq!(manifest.cpu_models, cfg.tee.cpu_models, "{file}: a verifier takes the models a peer does");
         let seeds = cfg.seed_relay.as_ref().expect("[seed_relay]").chain_id;
@@ -114,6 +139,25 @@ fn each_release_config_loads_and_the_manifest_pins_it() {
 fn staging_differs_from_production_only_in_what_a_deployment_sets() {
     let differ = deployment_differences(&read("config/release/production.toml"), &read("config/release/staging.toml"));
     assert_eq!(differ, Vec::<String>::new());
+}
+
+/// Staging's members start on one log, so each differs from operator A's `staging.toml` only in what a
+/// member sets for itself, and holds its own value of each: two members on one relayer would race for
+/// its nonces.
+#[test]
+fn each_staging_member_differs_from_staging_only_in_what_a_member_sets() {
+    let members: Vec<String> = environments().into_iter().filter(|name| name.starts_with("staging")).collect();
+    assert_eq!(members, ["staging", "staging-b", "staging-c"]);
+    let configs: Vec<_> =
+        members.iter().map(|member| leaves(&read(&format!("config/release/{member}.toml")))).collect();
+    for (member, own) in members.iter().zip(&configs).skip(1) {
+        assert_eq!(differences(&configs[0], own, &MEMBER), Vec::<String>::new(), "{member}");
+    }
+    for path in MEMBER {
+        let values: BTreeSet<_> =
+            configs.iter().filter_map(|config| config.get(path).map(ToString::to_string)).collect();
+        assert_eq!(values.len(), members.len(), "each member sets its own {path}");
+    }
 }
 
 /// Beyond what a deployment sets, production may differ from the template in its host's product names,
@@ -170,7 +214,9 @@ fn a_release_config_with_every_value_set_passes_ci_and_a_tag() {
     for (n, environment) in environments().iter().enumerate() {
         let path = repo.join(format!("config/release/{environment}.toml"));
         // [snapshots] is for a release while rotation is off; a rotation-set member leaves it out.
-        assert!(fs::read_to_string(&path).unwrap().contains("rotation_enabled = false"), "{environment}");
+        if !fs::read_to_string(&path).unwrap().contains("rotation_enabled = false") {
+            continue;
+        }
         let signer = format!("0x{:040x}", 0xa1 + n);
         let section = format!(
             "\n[snapshots]\ndir = \"/data/snapshots\"\nretain = 2\ninterval = \"5m\"\nmax_bytes = 2147483648\ntrusted_signers = [\"{signer}\"]\n"
@@ -185,8 +231,10 @@ fn a_release_config_with_every_value_set_passes_ci_and_a_tag() {
     assert!(tag.status.success(), "{}", String::from_utf8_lossy(&tag.stderr));
     for environment in environments() {
         let cfg = NodeConfig::load(&later.join(format!("{environment}.toml"))).unwrap();
-        assert_eq!(cfg.snapshots.expect("[snapshots]").trusted_signers.len(), 1, "{environment}");
+        let pinned = cfg.snapshots.map(|snapshots| snapshots.trusted_signers.len());
+        assert_eq!(pinned, (!cfg.operator.rotation_enabled).then_some(1), "{environment}");
     }
+    assert!(!NodeConfig::load(&later.join("production.toml")).unwrap().operator.rotation_enabled);
 }
 
 #[test]
@@ -222,9 +270,17 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
     let dry_run = release_files(&repo, &scratch("dry-run"), &[]);
     assert!(dry_run.status.success() && String::from_utf8_lossy(&dry_run.stderr).contains("warning"));
 
-    // A staging host that takes another CPU model than production's.
+    // A staging member that takes another CPU model than the others, which check its quotes.
     fs::write(&staging, edit_line(&text, "stepping = ", |_| "stepping = 0x7F".into())).unwrap();
-    refused(release_files(&repo, &scratch("models"), &[]), "differ from production.toml's");
+    refused(release_files(&repo, &scratch("models"), &[]), "differ from staging.toml's, which names the same vault");
+    fs::write(&staging, &text).unwrap();
+
+    // An operator candidate on production's vault is held to production's models, as its peers are.
+    let production = fs::read_to_string(repo.join("config/release/production.toml")).unwrap();
+    let candidate = edit_line(&production, "stepping = ", |_| "stepping = 0x7F".into());
+    write(&repo, "config/release/candidate.toml", &candidate);
+    let why = "candidate.toml's [[tee.cpu_models]] differ from production.toml's, which names the same vault";
+    refused(release_files(&repo, &scratch("candidate"), &[]), why);
 }
 
 #[test]
@@ -269,7 +325,7 @@ fn deployment_differences(production: &str, other: &str) -> Vec<String> {
     for path in DEPLOYMENT {
         assert!(production.contains_key(path) && other.contains_key(path), "{path} is in both");
     }
-    let except: Vec<&str> = DEPLOYMENT.into_iter().chain(DEPLOYMENT_IF_SET).collect();
+    let except: Vec<&str> = DEPLOYMENT.into_iter().chain(DEPLOYMENT_IF_SET).chain(STAGING).collect();
     differences(&production, &other, &except)
 }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks the QEMU command scripts/snp-launch.sh builds, with --dry-run, on a fixture image: the launch
-# flags image/README.md gives for an SEV-SNP host, taken from measurement.json, and the refusals of an
-# image whose files do not match its SHA256SUMS, of a measurement without Secure TSC, and of a vCPU
-# count that would change the launch digest. Needs jq and sha256sum; touches nothing outside a
-# temporary directory.
+# flags image/README.md gives for an SEV-SNP host, taken from measurement.json, a guest on a TAP device,
+# and the refusals of an image whose files do not match its SHA256SUMS, of a measurement without Secure
+# TSC, of a vCPU count that would change the launch digest, and of a TAP device with a forward or without
+# a MAC. Needs jq and sha256sum; touches nothing outside a temporary directory.
 #
 # Usage: scripts/snp-launch-test.sh
 
@@ -83,6 +83,16 @@ bench[19]="$work/bench.cpio.gz"
 bench[27]=user,id=net0
 check "the benchmark guest's initramfs and vCPUs" "$(printf '%q ' "${bench[@]}")" \
   "$launch" --dry-run --memory 16G --initrd "$work/bench.cpio.gz" --smp 8 "$image" "$work/data.img"
+
+# A guest on the host's TAP device, with an address of its own, as staging's guests run.
+tap=("${readme[@]}")
+tap[31]=tap,id=net0,ifname=snp-a,script=no,downscript=no
+tap[33]=virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=,mac=52:54:00:77:00:11
+check "a guest on a TAP device" "$(printf '%q ' "${tap[@]}")" \
+  "$launch" --dry-run --memory 16G --tap snp-a,52:54:00:77:00:11 "$image" "$work/data.img" "$work/log.img"
+refused "a forward with a TAP device" "--forward is for user networking" \
+  "$launch" --dry-run --tap snp-a,52:54:00:77:00:11 --forward 8081:8080 "$image" "$work/data.img" "$work/log.img"
+refused "a TAP device without a MAC" "--tap takes" "$launch" --dry-run --tap snp-a "$image" "$work/data.img" "$work/log.img"
 
 refused "a vCPU count without --initrd" "needs --initrd" "$launch" --dry-run --smp 8 "$image" "$work/data.img" "$work/log.img"
 refused "a malformed forward" "--forward takes" "$launch" --dry-run --forward 8081 "$image" "$work/data.img" "$work/log.img"
