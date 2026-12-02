@@ -1081,6 +1081,47 @@ Put the two legs side by side over the intervals both ran: each interval's `orde
 window breached at p50, p99 and p999. State which leg has the lower order-to-fill tail and the lower batch tail,
 and by how much.
 
+### The history index at its 30-day size
+
+The history index must keep up with ten times launch flow while it holds 30 days of account events.
+Measure it on the host, outside any guest, on a recorded log. It measures a rate, not a latency, so the
+host's other guests may run beside it.
+
+1. Record twelve hours of ten times launch flow at 100,000 accounts, with the recovery test's flow
+   generator, into the log volume. It takes about 80 minutes:
+
+   ```shell
+   B=$DATA_VOL/bench/initramfs/bench/engine_node
+   REPLAY_BENCH_DIR=$LOG_VOL/rec10x RECOVERY_LAUNCH_SECS=43200 REPLAY_BENCH_MULTIPLE=10 REPLAY_BENCH_RUNS=0 \
+     $B --ignored --exact --nocapture sequencer::recovery_scale::bench::replay_bench
+   ```
+
+2. Feed the recording to both indexes at once, each on its own volume: the index without `[snapshots]`,
+   which a release runs, and the authenticated index of `[snapshots]`. Each reads the log nine times, every
+   pass's instructions moved past the last's, under a retention of four days of sequenced time. Four days
+   of ten times launch flow hold about 52 million account events, as 30 days of launch flow do, so each
+   index reaches its 30-day size while it takes instructions at ten times launch flow's mix:
+
+   ```shell
+   HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_LEGACY_STORE=$DATA_VOL/history-legacy.sqlite \
+     HISTORY_LEGACY_RETENTION_MS=345600000 HISTORY_LEGACY_PASSES=9 \
+     $B --ignored --exact --nocapture history::store::tests::index_size_on_a_recorded_log \
+     > $DATA_VOL/history-legacy.txt 2>&1 &
+   HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_SCALE_STORE=$LOG_VOL/history-auth.sqlite \
+     HISTORY_SCALE_RETENTION_MS=345600000 HISTORY_SCALE_PASSES=9 HISTORY_SCALE_UNTIL=200000000 \
+     HISTORY_SCALE_ROLLOVER_ROWS=440000 \
+     $B --ignored --exact --nocapture history::authenticated::tests::bench::ingest_and_collection_at_scale \
+     > $LOG_VOL/history-auth.txt 2>&1 &
+   wait
+   ```
+
+3. Read the rate at the 30-day size. The index without `[snapshots]` prints a `HISTORY_LEGACY` line every
+   204,800 instructions, with `commands_per_s`, `events_held` and `store_mb`; its 30-day size is reached once
+   `events_held` stops growing. The authenticated index prints a `HISTORY_SCALE` line every 20,480
+   instructions, with `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
+   `events_held`. Ten times launch flow is about 250 instructions a second, so each index keeps up while its
+   rate at that size stays above it.
+
 ## How to tell it is done, and when to escalate
 
 The host is ready, and the image is proven on it, when each of these holds:
