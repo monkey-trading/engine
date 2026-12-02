@@ -446,13 +446,13 @@ impl Sequencer {
                 }
             }
         }
-        for chain_ref in reinstated {
-            resolve_reversal(&chain_ref);
-        }
+        reinstated.iter().for_each(|chain_ref| resolve_reversal(chain_ref));
         if let Some(previous) = previous_benchmarks.filter(|_| events.contains(&Event::AdminApplied)) {
             self.benchmark_alerts.retain_listed(&self.engine, &previous);
         }
-        self.note_house_alerts();
+        self.deficit.note(self.engine.house_nav());
+        self.loss.note(self.engine.house_loss_level(), || self.engine.house_loss().map_or(Fixed::ZERO, |r| r.loss));
+        self.notes_alert.note(self.engine.notes_redemption_held());
         if self.last_checkpoint != self.engine.last_seq()
             && (self.next_seq.is_multiple_of(self.checkpoint_every)
                 || (self.gate.is_some()
