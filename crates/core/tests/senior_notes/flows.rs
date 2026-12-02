@@ -150,6 +150,7 @@ fn the_notes_value_reads_house_nav_at_final_over_the_claims_and_rises_only_once_
     assert_eq!(marked(&mut h, &lp), Some(before));
     let observed_at_seq = h.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
     h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Finalise { receipt, observed_at_seq })));
+    assert!(h.engine.house_nav() < claim);
     let after = Fixed::ONE.mul_div(h.engine.house_nav(), claim, Rounding::Down);
     assert!(after > before, "{after} against {before}");
     assert_eq!(h.engine.note_value(), after);
@@ -160,6 +161,7 @@ fn the_notes_value_reads_house_nav_at_final_over_the_claims_and_rises_only_once_
 #[test]
 fn the_notes_value_is_unchanged_when_a_pending_house_deposit_is_reversed() {
     let (mut h, lp, receipt, before) = written_down_with_a_pending_house_deposit(0x92);
+    assert_eq!((h.engine.note_value(), marked(&mut h, &lp)), (before, Some(before)), "unchanged while pending");
     let observed_at_seq = h.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
     h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Reverse { receipt, observed_at_seq })));
     assert_eq!(h.engine.note_value(), before);
