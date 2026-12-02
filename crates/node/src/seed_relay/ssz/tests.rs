@@ -49,15 +49,16 @@ fn every_leaf_has_a_branch_to_the_root_and_no_other_leaf_or_position_does() {
         let (branch_root, siblings) = branch(leaves.clone(), 6, index).unwrap();
         assert_eq!(branch_root, root);
         let leaf = leaves.get(index).copied().unwrap_or_default();
-        assert!(is_valid_merkle_branch(leaf, &siblings, index, root), "leaf {index}");
-        assert!(!is_valid_merkle_branch([0xee; 32], &siblings, index, root), "forged leaf {index}");
+        let gindex = (1 << 6) | index;
+        assert!(is_valid_merkle_branch(leaf, &siblings, gindex, root), "leaf {index}");
+        assert!(!is_valid_merkle_branch([0xee; 32], &siblings, gindex, root), "forged leaf {index}");
         // Two zero padding subtrees are the same hash, so only a real leaf has a position of its own.
         if index < leaves.len() {
-            assert!(!is_valid_merkle_branch(leaf, &siblings, index ^ 4, root), "moved leaf {index}");
+            assert!(!is_valid_merkle_branch(leaf, &siblings, gindex ^ 4, root), "moved leaf {index}");
         }
         let mut tampered = siblings.clone();
         tampered[5].0[0] ^= 1;
-        assert!(!is_valid_merkle_branch(leaf, &tampered, index, root), "tampered branch {index}");
+        assert!(!is_valid_merkle_branch(leaf, &tampered, gindex, root), "tampered branch {index}");
     }
     assert!(branch(leaves.clone(), 5, 0).is_err());
     assert!(branch(leaves, 6, 64).is_err());
