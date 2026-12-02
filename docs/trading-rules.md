@@ -78,6 +78,19 @@ under [Spreads](#spreads). The take profit and stop loss on a position count tog
 order towards your limit. Closing or reversing the whole position removes both levels, but adding to
 it or reducing it does not.
 
+### Trailing stops
+
+A stop loss can instead be a trailing stop, set as a distance in basis points. For a long position,
+the stop stands that distance below the highest index price since you set it, and it moves up as
+the market makes new highs but never down. For a short position it stands that distance above the
+lowest index price and moves down. The position closes when the price at which it would close,
+including the spread, reaches the stop, as with a stop loss.
+
+The distance must be at least the market's minimum distance for levels and at most 50%, and the
+first stop must lie at least the minimum distance beyond the price at which the position would
+close. A position has either a stop loss or a trailing stop. Setting one replaces the other, and a
+trailing stop uses the position's place among your working orders like a stop loss does.
+
 ## Spreads
 
 The spread is set in bands of position size, measured as the position's value in US dollars. A trade

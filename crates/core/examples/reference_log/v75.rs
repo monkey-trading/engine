@@ -163,6 +163,7 @@ fn operator_session_key(h: &mut Harness) {
         reduce_only: false,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
         auth: None,
     };
     let events = h.cmd(trade_cmd_expiring(h, &key, admin_nonce, order, key.expires_at));

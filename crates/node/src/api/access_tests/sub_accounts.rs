@@ -60,6 +60,7 @@ async fn buy(node: &Node, signer: &SigningKey, account: AccountId, sequence: Acc
         reduce_only: false,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
         auth: None,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);

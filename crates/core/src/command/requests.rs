@@ -17,6 +17,9 @@ pub struct PositionLevelsRequest {
     pub take_profit: Option<Fixed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_loss: Option<Fixed>,
+    /// From `V96`, the trailing stop, in bps, the position takes in place of a stop loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_bps: Option<i64>,
     /// The account's signature, nonce, and expiry, where the log's rules require them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,

@@ -143,6 +143,7 @@ fn a_levels_request_drives_the_source_episode_by_its_own_screening() {
             market: 1,
             take_profit: None,
             stop_loss: Some(Fixed::ONE),
+            trail_bps: None,
             auth: None,
         },
         evidence: AccessEvidence::Failed { reason: SourceFailure::Unavailable },
@@ -159,7 +160,8 @@ fn a_levels_request_drives_the_source_episode_by_its_own_screening() {
     assert!(state.failed);
     // Every outcome after a passed screening resolves it: a level refused, and levels set.
     let too_close = Reject::LevelTooClose { level: Fixed::ONE, min_distance_bps: 30, reference: Fixed::ONE };
-    let set = Event::PositionLevelsSet { account: ACCOUNT, market: 1, take_profit: None, stop_loss: None };
+    let set =
+        Event::PositionLevelsSet { account: ACCOUNT, market: 1, take_profit: None, stop_loss: None, trail_bps: None };
     for (resolved, outcome) in (1..).zip([rejected(too_close), set]) {
         state.failed = true;
         note(&mut state, &[outcome]);
@@ -302,6 +304,7 @@ fn order_on(observed_at: Millis) -> Command {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     Command::AccessOrder { request, evidence: screened(observed_at) }
 }

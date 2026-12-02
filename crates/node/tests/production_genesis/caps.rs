@@ -202,6 +202,7 @@ impl LaunchNode {
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         let events = self.apply(access::order(&self.engine, TRADER, request));
         let outcome = events.iter().find_map(|event| match event {

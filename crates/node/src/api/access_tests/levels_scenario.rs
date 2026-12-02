@@ -25,6 +25,8 @@
 //! 11. The history serves the levels' events by kind; the public log replays to the same state and
 //!     events, and a restarted node recovers it and reports the same levels.
 
+mod trailing_scenario;
+
 use std::num::NonZeroU32;
 
 use engine_core::command::{AdminCommand, CancelAllRequest};
@@ -52,7 +54,7 @@ const PAST_THE_MOVE_WINDOW_MS: u64 = 70_000;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_levels_close_a_whole_position_at_its_closing_price_and_follow_it() {
-    let (mut node, genesis) = levels_node().await;
+    let (mut node, genesis) = levels_node("levels-dev-scenario").await;
     let operator = Operator::serving(&node).await;
     let wallets: [SigningKey; 9] = std::array::from_fn(|n| key(0x91 + u8::try_from(n).unwrap()));
     for wallet in &wallets {
@@ -278,12 +280,12 @@ async fn dev_scenario_levels_close_a_whole_position_at_its_closing_price_and_fol
 
 /// A node whose tier table is dev's with the production genesis's resting-order limits, and whose
 /// request buckets, which refill once an hour, hold more than the scenario sends; and its genesis.
-async fn levels_node() -> (Node, Genesis) {
+pub(super) async fn levels_node(name: &str) -> (Node, Genesis) {
     let mut genesis = dev_config().genesis;
     for (tier, orders) in genesis.params.volume_tiers.iter_mut().zip(ACTIVATION_MAX_RESTING_ORDERS) {
         tier.max_resting_orders = orders;
     }
-    let mut node = Node::start_from("levels-dev-scenario", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    let mut node = Node::start_from(name, true, true, false, &genesis, ProtocolVersion::LATEST).await;
     let burst = NonZeroU32::new(10_000).unwrap();
     node.state.limits = Arc::new(ApiLimits::with_quota(
         &dev_config().api,
@@ -296,9 +298,16 @@ async fn levels_node() -> (Node, Genesis) {
 
 /// Serves `node`'s account history from an index built from its log, which lets reads in once it has
 /// taken the command the log ends with now.
-async fn serve_history(node: &mut Node) {
+pub(super) async fn serve_history(node: &mut Node) {
     let tip = node.state.query(Engine::last_seq).await.unwrap();
-    let cfg = HistorySection { dir: scratch_dir("levels-dev-scenario-history"), retention: RETENTION, marks: None };
+    let cfg = HistorySection {
+        dir: scratch_dir(&format!(
+            "{}-history",
+            node.dir.file_name().and_then(|name| name.to_str()).unwrap_or("levels")
+        )),
+        retention: RETENTION,
+        marks: None,
+    };
     let mut index = open_history(&cfg, &node.dir).unwrap();
     index.catch_up_to(tip);
     let backfills = Arc::new(Semaphore::new(MAX_BACKFILLS));
@@ -312,7 +321,7 @@ async fn serve_history(node: &mut Node) {
 }
 
 /// `client`'s events of `kind` from the history route, newest first, once the index answers.
-async fn history(node: &Node, client: &SigningKey, kind: &str) -> Vec<Value> {
+pub(super) async fn history(node: &Node, client: &SigningKey, kind: &str) -> Vec<Value> {
     let path = format!("/v1/accounts/{}/history?kind={kind}", id(client));
     let answered = async {
         loop {
@@ -330,7 +339,7 @@ async fn history(node: &Node, client: &SigningKey, kind: &str) -> Vec<Value> {
 }
 
 /// Stops `node`'s sequencer and serves its API from one recovered from its log; the recovered root.
-async fn restart(node: &mut Node, genesis: &Genesis) -> [u8; 32] {
+pub(super) async fn restart(node: &mut Node, genesis: &Genesis) -> [u8; 32] {
     let policy = node.state.query(|engine| engine.access_policy().cloned()).await.unwrap();
     let sequencer = node.tasks.remove(1);
     sequencer.abort();
@@ -369,18 +378,18 @@ async fn cancel_all(node: &Node, client: &SigningKey) -> (StatusCode, Value) {
 }
 
 /// The events of a request the route answered with 200.
-fn accepted((status, events): (StatusCode, Value)) -> Value {
+pub(super) fn accepted((status, events): (StatusCode, Value)) -> Value {
     assert_eq!(status, StatusCode::OK, "{events}");
     events
 }
 
 /// `client`'s account read.
-async fn read(node: &Node, client: &SigningKey) -> Value {
+pub(super) async fn read(node: &Node, client: &SigningKey) -> Value {
     node.get(&format!("/v1/accounts/{}", id(client))).await
 }
 
 /// `market`'s entry in the market read.
-async fn listed(node: &Node, market: MarketId) -> Value {
+pub(super) async fn listed(node: &Node, market: MarketId) -> Value {
     let markets = node.get("/v1/markets").await;
     markets.as_array().unwrap().iter().find(|listed| listed["id"] == market).unwrap().clone()
 }
@@ -392,7 +401,7 @@ fn closeout_price(read: &Value) -> Fixed {
 }
 
 /// `client`'s one fill in `events`.
-fn fill_of(events: &[Event], client: &SigningKey) -> Fill {
+pub(super) fn fill_of(events: &[Event], client: &SigningKey) -> Fill {
     let mut fills = events.iter().filter_map(|event| match event {
         Event::Fill(fill) if fill.account == id(client) => Some(fill.clone()),
         _ => None,
@@ -403,28 +412,30 @@ fn fill_of(events: &[Event], client: &SigningKey) -> Fill {
 }
 
 /// Whether `events` fire any level.
-fn fired(events: &[Event]) -> bool {
+pub(super) fn fired(events: &[Event]) -> bool {
     events.iter().any(|event| matches!(event, Event::PositionLevelTriggered { .. }))
 }
 
-fn triggered(client: &SigningKey, market: MarketId, level: LevelKind, at: &str, order_id: u64) -> Event {
+pub(super) fn triggered(client: &SigningKey, market: MarketId, level: LevelKind, at: &str, order_id: u64) -> Event {
     Event::PositionLevelTriggered { account: id(client), market, level, price: fixed(at), order_id }
 }
 
-fn removed(client: &SigningKey, market: MarketId, levels: PositionLevels, reason: LevelsRemoved) -> Event {
-    let PositionLevels { take_profit, stop_loss } = levels;
-    Event::PositionLevelsRemoved { account: id(client), market, take_profit, stop_loss, reason }
+pub(super) fn removed(client: &SigningKey, market: MarketId, levels: PositionLevels, reason: LevelsRemoved) -> Event {
+    let PositionLevels { take_profit, stop_loss, trail } = levels;
+    let trail_bps = trail.map(|trail| trail.bps);
+    Event::PositionLevelsRemoved { account: id(client), market, take_profit, stop_loss, trail_bps, reason }
 }
 
-fn set_event(client: &SigningKey, market: MarketId, levels: PositionLevels) -> Event {
-    let PositionLevels { take_profit, stop_loss } = levels;
-    Event::PositionLevelsSet { account: id(client), market, take_profit, stop_loss }
+pub(super) fn set_event(client: &SigningKey, market: MarketId, levels: PositionLevels) -> Event {
+    let PositionLevels { take_profit, stop_loss, trail } = levels;
+    let trail_bps = trail.map(|trail| trail.bps);
+    Event::PositionLevelsSet { account: id(client), market, take_profit, stop_loss, trail_bps }
 }
 
-fn id(client: &SigningKey) -> AccountId {
+pub(super) fn id(client: &SigningKey) -> AccountId {
     eip712::address(client.verifying_key())
 }
 
-fn fixed(value: &str) -> Fixed {
+pub(super) fn fixed(value: &str) -> Fixed {
     value.parse().unwrap()
 }

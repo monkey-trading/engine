@@ -91,6 +91,6 @@ impl Engine {
         };
         [LevelKind::StopLoss, LevelKind::TakeProfit]
             .into_iter()
-            .find(|kind| levels.get(*kind).is_some_and(|level| reached(*kind, level)))
+            .find(|kind| self.level_price(market, &levels, *kind).is_some_and(|level| reached(*kind, level)))
     }
 }

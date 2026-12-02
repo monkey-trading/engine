@@ -156,6 +156,7 @@ impl Engine {
                     reduce_only: req.reduce_only,
                     take_profit: req.take_profit,
                     stop_loss: req.stop_loss,
+                    trail_bps: req.trail_bps,
                 };
                 self.index_order(req.account, &order, true);
                 self.accounts.get_mut(&req.account).expect("validated").orders.insert(order_id, order);

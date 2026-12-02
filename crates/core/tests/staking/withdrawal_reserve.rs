@@ -185,6 +185,7 @@ fn close_with_gain(h: &mut Harness, old_client: &Client) {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let Command::PlaceOrder(request) = client.order(h.engine.next_request_nonce(client.account), request) else {
         unreachable!()

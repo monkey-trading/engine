@@ -1205,6 +1205,232 @@
         }
       },
       "signature": "0xdabf4ef17c7072f0308aea6010d79f86a8269954c03187dcbc3316b2836f6bea08d8c1b1d9521a31eba09aed66bf532b3c762d9317fc9157aabc66019efeb0de1b"
+    },
+    {
+      "kind": "order",
+      "nonce": 15,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "client_id": 3,
+        "market": 1,
+        "side": "buy",
+        "qty": "0.25",
+        "kind": {
+          "kind": "limit",
+          "price": "99000"
+        },
+        "take_profit": "102000",
+        "trail_bps": 150
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "OrderWithTrail": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "clientId",
+              "type": "uint64"
+            },
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "side",
+              "type": "string"
+            },
+            {
+              "name": "qty",
+              "type": "int128"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "price",
+              "type": "int128"
+            },
+            {
+              "name": "hasMaxSlippage",
+              "type": "bool"
+            },
+            {
+              "name": "maxSlippageBps",
+              "type": "int64"
+            },
+            {
+              "name": "reduceOnly",
+              "type": "bool"
+            },
+            {
+              "name": "hasTakeProfit",
+              "type": "bool"
+            },
+            {
+              "name": "takeProfit",
+              "type": "int128"
+            },
+            {
+              "name": "hasStopLoss",
+              "type": "bool"
+            },
+            {
+              "name": "stopLoss",
+              "type": "int128"
+            },
+            {
+              "name": "trailBps",
+              "type": "int64"
+            }
+          ]
+        },
+        "primaryType": "OrderWithTrail",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 15,
+          "expiresAt": 1792540800000,
+          "clientId": 3,
+          "market": 1,
+          "side": "buy",
+          "qty": "250000000",
+          "kind": "limit",
+          "price": "99000000000000",
+          "hasMaxSlippage": false,
+          "maxSlippageBps": 0,
+          "reduceOnly": false,
+          "hasTakeProfit": true,
+          "takeProfit": "102000000000000",
+          "hasStopLoss": false,
+          "stopLoss": "0",
+          "trailBps": 150
+        }
+      },
+      "signature": "0x8bb8997b6df93fba77135767585da9e1d07231f38332be1b61f2e010ea8790b42a0024479c90b452c25bd1d933aa0465c030c1064ae1f00e60463adb4e4a43401b"
+    },
+    {
+      "kind": "position_levels",
+      "nonce": 16,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "market": 1,
+        "trail_bps": 100
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "SetPositionTrail": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "hasTakeProfit",
+              "type": "bool"
+            },
+            {
+              "name": "takeProfit",
+              "type": "int128"
+            },
+            {
+              "name": "hasStopLoss",
+              "type": "bool"
+            },
+            {
+              "name": "stopLoss",
+              "type": "int128"
+            },
+            {
+              "name": "trailBps",
+              "type": "int64"
+            }
+          ]
+        },
+        "primaryType": "SetPositionTrail",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 16,
+          "expiresAt": 1792540800000,
+          "market": 1,
+          "hasTakeProfit": false,
+          "takeProfit": "0",
+          "hasStopLoss": false,
+          "stopLoss": "0",
+          "trailBps": 100
+        }
+      },
+      "signature": "0xb2ba0fc47d17e6b2c38b720ee7ef69101cfbbd6c5156f34cdc9d48f528b64828583cc2d76ef4550680c86b74266bc9f07046fb8e6925e8bef2c940b458d3cf331c"
     }
   ]
 }

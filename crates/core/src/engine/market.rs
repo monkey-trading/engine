@@ -10,6 +10,7 @@ use crate::engine::Engine;
 use crate::event::{Event, Reject};
 use crate::fixed::Rounding;
 use crate::futures::FuturesState;
+use crate::levels::TrailPeaks;
 use crate::market::MarketSpec;
 use crate::price::{Index, SourceQuote};
 use crate::protocol::ProtocolVersion;
@@ -57,6 +58,10 @@ pub struct MarketState {
     /// the encoding then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekend: Option<WeekendGap>,
+    /// From `V96`, the record highs and lows the market's trailing stops follow (`levels::peaks`). Left out
+    /// of the encoding while the market holds none.
+    #[serde(default, skip_serializing_if = "TrailPeaks::is_empty")]
+    pub trail_peaks: TrailPeaks,
 }
 
 impl MarketState {
@@ -78,6 +83,7 @@ impl MarketState {
             corporate_action_blocked: false,
             last_split_at: None,
             weekend: None,
+            trail_peaks: TrailPeaks::default(),
         }
     }
 

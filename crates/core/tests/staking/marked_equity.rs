@@ -151,6 +151,7 @@ pub(super) fn settle_positions(h: &mut Harness, losing: AccountId, winning: Acco
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let Command::PlaceOrder(request) = client.order(h.engine.next_request_nonce(winning), request) else {
         unreachable!()

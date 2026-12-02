@@ -52,6 +52,7 @@ fn hedge(rig: &mut Rig) {
                 auth: None,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
             };
             let stamped = rig.seq.sequence(Command::PlaceOrder(order)).unwrap().expect("sequenced");
             assert!(stamped.as_slice().iter().any(|event| matches!(event, Event::Fill(_))), "{index}");

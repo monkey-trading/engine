@@ -138,6 +138,7 @@ fn close(h: &mut Harness, previous: &Client) {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let Command::PlaceOrder(request) = client.order(h.engine.next_request_nonce(client.account), request) else {
         unreachable!()

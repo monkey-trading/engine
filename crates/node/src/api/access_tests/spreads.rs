@@ -114,6 +114,7 @@ pub(super) async fn order_events(
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });

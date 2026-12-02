@@ -411,6 +411,7 @@ impl Scenario {
                     auth: None,
                     take_profit: None,
                     stop_loss: None,
+                    trail_bps: None,
                 };
                 let (status, events) = self.post("/v1/orders", serde_json::to_value(order).unwrap()).await;
                 assert!(status == StatusCode::OK && events.to_string().contains("\"fill\""), "{events}");

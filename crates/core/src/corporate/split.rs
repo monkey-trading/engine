@@ -10,7 +10,7 @@ use crate::corporate::cash::{usd_down, valuation_fx};
 use crate::engine::Engine;
 use crate::event::{CancelReason, Event};
 use crate::fixed::Rounding;
-use crate::levels::{LevelsRemoved, PositionLevels};
+use crate::levels::{LevelsRemoved, PositionLevels, Trail};
 use crate::types::{AccountId, OrderId, Side};
 
 /// Why a split fails when a scaled position quantity leaves the input bound.
@@ -36,6 +36,9 @@ struct ScaledAccount {
     /// From `V79`, the levels the split took off the position: rounded to zero, or a level scaled out of
     /// range.
     dropped: Option<PositionLevels>,
+    /// From `V96`, whether the dropped levels' trailing stop lost its entry in the market's record prices
+    /// to the split, which takes the entry's other stops with it.
+    trail_lost: bool,
 }
 
 /// A resting order's scaled kind and quantity, and from `V79` its scaled levels when it names any.
@@ -81,6 +84,22 @@ impl Engine {
             bucket.high = market_price(bucket.high)?;
         }
         market.last_split_at = Some(action.ex_open);
+        // From `V96` the record prices trailing stops follow scale as their stops' prices do, a long's
+        // down and a short's up, and an entry scaled out of range is lost with its stops.
+        let lost_entries: BTreeSet<(bool, u64)> = market
+            .trail_peaks
+            .scaled(|long, price| {
+                let rounding = if long { Rounding::Down } else { Rounding::Up };
+                scale(price, old, new, rounding).ok().filter(|price| price.is_valid_input())
+            })
+            .into_iter()
+            .collect();
+        let old_peaks = self.markets[&action.market].trail_peaks.clone();
+        let trail_lost = |trail: Trail| {
+            old_peaks
+                .covering(trail.long, trail.since)
+                .is_some_and(|(seq, _)| lost_entries.contains(&(trail.long, seq)))
+        };
         let fx = valuation_fx(&market);
         let holders = self.hot_indexes.as_ref().expect("apply builds derived indexes").holders.get(&action.market);
         let affected: BTreeSet<_> = holders
@@ -93,7 +112,7 @@ impl Engine {
         for account in affected {
             let state = &self.accounts[&account];
             let (mut position_change, mut balance, mut in_lieu) = (None, None, None);
-            let (mut levels_change, mut dropped) = (None, None);
+            let (mut levels_change, mut dropped, mut lost) = (None, None, false);
             if let Some(position) = state.positions.get(&action.market).copied() {
                 let (qty, remainder) = scale_quantity(position.qty, new, old)?;
                 if qty.abs() > Fixed::MAX_INPUT {
@@ -120,7 +139,14 @@ impl Engine {
                 // a position rounded away or a level scaled out of range.
                 if let Some(levels) = state.levels.get(&action.market).copied() {
                     let side = if position.qty.is_positive() { Side::Buy } else { Side::Sell };
-                    let kept = (!qty.is_zero()).then(|| scale_levels(levels, side, old, new)).flatten();
+                    lost = levels.trail.is_some_and(trail_lost);
+                    // A trail whose stop, off the scaled best, is no valid price could never fire.
+                    let unpriceable = levels.trail.is_some_and(|trail| {
+                        let best = market.trail_peaks.best(trail.long, trail.since);
+                        !lost && best.is_none_or(|best| !trail.stop(best).is_valid_input())
+                    });
+                    let keeps = !qty.is_zero() && !lost && !unpriceable;
+                    let kept = keeps.then(|| scale_levels(levels, side, old, new)).flatten();
                     dropped = kept.is_none().then_some(levels);
                     levels_change = Some(kept);
                 }
@@ -145,7 +171,7 @@ impl Engine {
                 // A resting quantity was within the input bound, so its product with a `u32` fits.
                 let qty = scale_quantity(order.qty, new, old)?.0;
                 // From `V79` an entry order's levels scale as its position's would.
-                let named = PositionLevels::named(order.take_profit, order.stop_loss);
+                let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
                 let levels = named.map(|levels| scale_levels(levels, order.side, old, new));
                 match (scaled, levels) {
                     (Some((kind, price)), None | Some(Some(_)))
@@ -160,7 +186,16 @@ impl Engine {
                 }
             }
             let (position, levels) = (position_change, levels_change);
-            scaled.push(ScaledAccount { account, position, balance, in_lieu, orders, levels, dropped });
+            scaled.push(ScaledAccount {
+                account,
+                position,
+                balance,
+                in_lieu,
+                orders,
+                levels,
+                dropped,
+                trail_lost: lost,
+            });
         }
         let markouts = self
             .markouts
@@ -179,7 +214,7 @@ impl Engine {
             new_units: new,
             old_units: old,
         });
-        for ScaledAccount { account, position, balance, in_lieu, orders, levels, dropped } in scaled {
+        for ScaledAccount { account, position, balance, in_lieu, orders, levels, dropped, trail_lost } in scaled {
             let state = self.accounts.get_mut(&account).expect("a scaled account exists");
             let held = state.positions.contains_key(&action.market);
             match position {
@@ -248,9 +283,20 @@ impl Engine {
                 order_id,
                 reason: CancelReason::Split,
             }));
-            if let Some(PositionLevels { take_profit, stop_loss }) = dropped {
+            if let Some(PositionLevels { take_profit, stop_loss, trail }) = dropped {
                 let (market, reason) = (action.market, LevelsRemoved::Split);
-                events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, reason });
+                if let Some(trail) = trail.filter(|_| !trail_lost) {
+                    self.release_trail(account, market, trail);
+                }
+                let trail_bps = trail.map(|trail| trail.bps);
+                events.push(Event::PositionLevelsRemoved {
+                    account,
+                    market,
+                    take_profit,
+                    stop_loss,
+                    trail_bps,
+                    reason,
+                });
             }
             if held && self.accounts[&account].positions.is_empty() {
                 // Removing the last position settles any debt the account was waiting to write off.
@@ -267,6 +313,7 @@ impl Engine {
         // `record_position`, and its triggers and markout legs are rebuilt here.
         self.forget_markout_legs(action.market);
         self.rekey_triggers(action.market);
+        self.index_market_trails(action.market);
         Ok(())
     }
 }
@@ -285,7 +332,11 @@ fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32) -> Optio
         None => Some(None),
         Some(level) => scale(level, old, new, rounding).ok().filter(|price| price.is_valid_input()).map(Some),
     };
-    Some(PositionLevels { take_profit: scaled(levels.take_profit, take)?, stop_loss: scaled(levels.stop_loss, stop)? })
+    Some(PositionLevels {
+        take_profit: scaled(levels.take_profit, take)?,
+        stop_loss: scaled(levels.stop_loss, stop)?,
+        trail: levels.trail,
+    })
 }
 
 /// `value × numerator / denominator`, rounded once as `rounding` says.

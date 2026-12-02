@@ -70,7 +70,7 @@ impl Engine {
                 self.after_fill(fill, FillCause::Order, events);
                 // From `V79` the position the fill leaves on the order's side takes its levels, which
                 // are checked against its closing price at once.
-                let named = PositionLevels::named(order.take_profit, order.stop_loss);
+                let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
                 self.attach_levels(account, order.market, order.side, named, events);
                 if named.is_some() && self.accounts[&account].levels.contains_key(&order.market) {
                     self.check_attached_levels(account, order.market, events);
@@ -118,7 +118,7 @@ impl Engine {
         if let Some(fill) = fill {
             self.after_fill(fill, FillCause::Order, events);
             // The closing slice leaves no position on the order's side for its levels.
-            let named = PositionLevels::named(order.take_profit, order.stop_loss);
+            let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
             self.attach_levels(account, order.market, order.side, named, events);
         }
         events.push(Event::OrderCancelled { account, order_id, reason: CancelReason::Unfillable });

@@ -166,4 +166,17 @@ pub enum Reject {
     NotesRefused {
         reason: String,
     },
+    /// A trailing stop named before `V96` activated.
+    TrailsUnsupported,
+    /// From `V96`, a trailing stop of `bps`, outside `min_bps`, its market's minimum level distance, to
+    /// `max_bps`.
+    TrailOutOfRange {
+        bps: i64,
+        min_bps: i64,
+        max_bps: i64,
+    },
+    /// From `V96`, a trailing stop on a market already holding `max` of them.
+    TooManyTrails {
+        max: u32,
+    },
 }

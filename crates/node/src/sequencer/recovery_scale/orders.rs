@@ -120,6 +120,7 @@ impl Traders {
                 reduce_only: false,
                 take_profit: None,
                 stop_loss: None,
+                trail_bps: None,
                 auth: None,
             };
             let hash = eip712::order_hash(&client.domain, &request, nonce, client.expires_at);

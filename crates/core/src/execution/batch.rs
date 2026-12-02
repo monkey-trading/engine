@@ -122,6 +122,7 @@ impl Engine {
             reduce_only: true,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
             auth: None,
         }
     }

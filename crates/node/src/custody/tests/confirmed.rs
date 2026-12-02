@@ -55,13 +55,13 @@ async fn scripted_confirmation_finality_scenario() {
             client_id: 1,
             market: 1,
             side: Side::Buy,
-            // Margin for six units exceeds the finalised 50, so only pending principal can fund it.
-            qty: usdc("6"),
+            qty: usdc("6"), // Margin for six exceeds the finalised 50: only pending principal can fund it.
             kind: OrderKind::Market { quoted: usdc("100"), max_slippage_bps: None },
             reduce_only: false,
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         }))
         .await;
     assert!(

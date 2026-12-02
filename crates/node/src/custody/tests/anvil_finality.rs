@@ -88,6 +88,7 @@ async fn anvil_confirmation_finality_scenario() {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let (nonce, expires_at) = node.read(move |e| (e.next_request_nonce(trader), e.now() + 60_000)).await;
     order.auth = Some(RequestAuth {

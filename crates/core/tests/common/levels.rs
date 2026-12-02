@@ -6,7 +6,7 @@ use engine_core::auth::RequestAuth;
 use engine_core::command::{Command, OrderKind, OrderRequest, PositionLevelsRequest};
 use engine_core::eip712;
 use engine_core::event::{Event, Reject};
-use engine_core::levels::{LevelKind, LevelsRemoved, PositionLevels};
+use engine_core::levels::{LevelKind, LevelsRemoved, PositionLevels, Trail};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Side};
 
@@ -22,7 +22,12 @@ pub fn funded() -> (Harness, Client, Client) {
 
 /// A take profit and a stop loss, each optional, written as decimals.
 pub fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLevels {
-    PositionLevels { take_profit: take_profit.map(f), stop_loss: stop_loss.map(f) }
+    PositionLevels { take_profit: take_profit.map(f), stop_loss: stop_loss.map(f), trail: None }
+}
+
+/// A take profit and a trailing stop of `trail_bps`, each optional.
+pub fn trailing(take_profit: Option<&str>, trail_bps: Option<i64>) -> PositionLevels {
+    PositionLevels { take_profit: take_profit.map(f), stop_loss: None, trail: trail_bps.map(Trail::named) }
 }
 
 /// The client's signed, screened order of `kind` naming `levels`.
@@ -47,6 +52,7 @@ pub fn order_with(
         reduce_only,
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
+        trail_bps: levels.trail.map(|trail| trail.bps),
         auth: None,
     };
     let nonce = h.engine.next_request_nonce(client.account);
@@ -84,6 +90,7 @@ pub fn set_cmd(h: &Harness, client: &Client, market: MarketId, levels: PositionL
         market,
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
+        trail_bps: levels.trail.map(|trail| trail.bps),
         auth: None,
     };
     let nonce = h.engine.next_request_nonce(client.account);
@@ -102,9 +109,11 @@ pub fn held(h: &Harness, client: &Client, market: MarketId) -> Option<PositionLe
 /// The levels `events` set, for the one `PositionLevelsSet` they hold.
 pub fn set_event(events: &[Event]) -> PositionLevels {
     let mut set = events.iter().filter_map(|event| match event {
-        Event::PositionLevelsSet { take_profit, stop_loss, .. } => {
-            Some(PositionLevels { take_profit: *take_profit, stop_loss: *stop_loss })
-        }
+        Event::PositionLevelsSet { take_profit, stop_loss, trail_bps, .. } => Some(PositionLevels {
+            take_profit: *take_profit,
+            stop_loss: *stop_loss,
+            trail: trail_bps.map(Trail::named),
+        }),
         _ => None,
     });
     let levels = set.next().unwrap_or_else(|| panic!("no levels set: {events:?}"));

@@ -278,6 +278,7 @@ async fn an_account_with_a_position_gets_a_closing_price() {
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     }));
     rig.subscribe("[1]");
     let quote = rig.within(INTERVAL).await.expect("quotes").remove(0);

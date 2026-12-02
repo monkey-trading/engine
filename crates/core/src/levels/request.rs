@@ -10,14 +10,14 @@ use crate::engine::Engine;
 use crate::event::{Event, Reject};
 use crate::execution::Priced;
 use crate::fixed::Rounding;
-use crate::levels::{FillCause, LevelKind, LevelsRemoved, PositionLevels};
+use crate::levels::{FillCause, LevelKind, LevelsRemoved, PositionLevels, Trail, TrailRefused};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Side};
 
 impl OrderRequest {
     /// The levels the order names, if any.
     pub fn levels(&self) -> Option<PositionLevels> {
-        PositionLevels::named(self.take_profit, self.stop_loss)
+        PositionLevels::named(self.take_profit, self.stop_loss, self.trail_bps)
     }
 }
 
@@ -53,7 +53,11 @@ impl Engine {
             .zip(req.auth.as_ref())
             .map(|(domain, auth)| position_levels_hash(&domain, req, auth.nonce, auth.expires_at))
             .unwrap_or_default();
-        let levels = PositionLevels { take_profit: req.take_profit, stop_loss: req.stop_loss };
+        let levels = PositionLevels {
+            take_profit: req.take_profit,
+            stop_loss: req.stop_loss,
+            trail: req.trail_bps.map(Trail::named),
+        };
         if let Err(reason) = authorised.and_then(|()| {
             self.check_access(Some(account), None, request_hash, Some(evidence), false, true)
                 .map_err(|reason| Reject::Access { reason })
@@ -79,7 +83,7 @@ impl Engine {
         if !self.markets.contains_key(&market) {
             return Err(Reject::UnknownMarket);
         }
-        check_level_inputs(levels)?;
+        self.check_level_inputs(levels)?;
         let Some(pos) = self.accounts.get(&account).and_then(|acct| acct.positions.get(&market)).copied() else {
             return Err(Reject::InvalidOrder { reason: "no position to set levels on".into() });
         };
@@ -89,7 +93,14 @@ impl Engine {
             let reference = self
                 .levels_reference(account, market)
                 .ok_or(Reject::InvalidOrder { reason: "no price to measure levels from".into() })?;
-            self.check_level_distances(market, moved, pos.qty.is_positive(), reference)?;
+            let long = pos.qty.is_positive();
+            self.check_level_distances(market, moved, long, reference)?;
+            if let Some(trail) = moved.trail {
+                let mid = self
+                    .trail_mid(market)
+                    .ok_or(Reject::InvalidOrder { reason: "no price to measure levels from".into() })?;
+                self.check_trail(market, trail.bps, long, reference, mid, held.trail.is_some())?;
+            }
         }
         if held.is_empty() && !levels.is_empty() {
             self.check_order_slot(account)?;
@@ -112,11 +123,29 @@ impl Engine {
         if req.reduce_only {
             return Err(Reject::InvalidOrder { reason: "a reduce-only order names no levels".into() });
         }
-        check_level_inputs(levels)?;
+        self.check_level_inputs(levels)?;
         match req.kind {
-            OrderKind::Market { .. } => Ok(()),
+            // Its trail is measured against its fill, but its bounds hold whatever the fill leaves.
+            OrderKind::Market { .. } => {
+                levels.trail.map_or(Ok(()), |trail| self.check_trail_bounds(req.market, trail.bps))
+            }
             OrderKind::Limit { price } | OrderKind::Stop { price } => {
-                self.check_level_distances(req.market, levels, req.side == Side::Buy, price)
+                let long = req.side == Side::Buy;
+                self.check_level_distances(req.market, levels, long, price)?;
+                match levels.trail {
+                    Some(trail) => {
+                        let held = self.accounts[&req.account].levels.get(&req.market);
+                        self.check_trail(
+                            req.market,
+                            trail.bps,
+                            long,
+                            price,
+                            price,
+                            held.is_some_and(|held| held.trail.is_some()),
+                        )
+                    }
+                    None => Ok(()),
+                }
             }
         }
     }
@@ -151,6 +180,12 @@ impl Engine {
             let reference =
                 self.closing_price_at(req.account, req.market, left, priced.mid, priced.fx, level, share, toxicity)?;
             self.check_level_distances(req.market, moved, qty.is_positive(), reference)?;
+            if let Some(trail) = moved.trail {
+                // A held trail frees its place when the fill closes, reverses or replaces it.
+                let replaces =
+                    self.accounts[&req.account].levels.get(&req.market).is_some_and(|held| held.trail.is_some());
+                self.check_trail(req.market, trail.bps, qty.is_positive(), reference, priced.mid, replaces)?;
+            }
         }
         if !self.accounts[&req.account].levels.contains_key(&req.market) {
             self.check_order_slot(req.account)?;
@@ -222,9 +257,9 @@ impl Engine {
         let Some(levels) = named else { return };
         let qty = self.accounts[&account].position(market).qty;
         if qty.is_zero() || qty.signum() != side.sign() {
-            let PositionLevels { take_profit, stop_loss } = levels;
-            let reason = LevelsRemoved::NotOpened;
-            events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, reason });
+            let PositionLevels { take_profit, stop_loss, trail } = levels;
+            let (trail_bps, reason) = (trail.map(|trail| trail.bps), LevelsRemoved::NotOpened);
+            events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, trail_bps, reason });
             return;
         }
         let held = self.accounts[&account].levels.get(&market).copied().unwrap_or_default();
@@ -233,7 +268,39 @@ impl Engine {
 
     /// Sets the levels of `account`'s position in `market` to `levels`, removing the entry when neither is
     /// set, re-indexes them and emits `PositionLevelsSet`.
-    fn write_levels(&mut self, account: AccountId, market: MarketId, levels: PositionLevels, events: &mut Vec<Event>) {
+    fn write_levels(
+        &mut self,
+        account: AccountId,
+        market: MarketId,
+        mut levels: PositionLevels,
+        events: &mut Vec<Event>,
+    ) {
+        let held = self.accounts[&account].levels.get(&market).copied().unwrap_or_default();
+        if held.trail.is_some() || levels.trail.is_some() {
+            let long = self.accounts[&account].position(market).qty.is_positive();
+            let named = levels.trail;
+            match self.settle_trail(account, market, long, held.trail, named) {
+                Ok(trail) => levels.trail = trail,
+                Err(refused) => {
+                    // The trail cannot attach: the position keeps the stop it held and drops the trail named.
+                    (levels.stop_loss, levels.trail) = (held.stop_loss, held.trail);
+                    let trail_bps = named.map(|trail| trail.bps);
+                    let reason = match refused {
+                        TrailRefused::Full => LevelsRemoved::TooManyTrails,
+                        TrailRefused::Unpriceable => LevelsRemoved::TrailUnpriceable,
+                    };
+                    let (take_profit, stop_loss) = (None, None);
+                    events.push(Event::PositionLevelsRemoved {
+                        account,
+                        market,
+                        take_profit,
+                        stop_loss,
+                        trail_bps,
+                        reason,
+                    });
+                }
+            }
+        }
         let acct = self.accounts.get_mut(&account).expect("a position's account exists");
         if levels.is_empty() {
             acct.levels.remove(&market);
@@ -241,8 +308,9 @@ impl Engine {
             acct.levels.insert(market, levels);
         }
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss } = levels;
-        events.push(Event::PositionLevelsSet { account, market, take_profit, stop_loss });
+        let PositionLevels { take_profit, stop_loss, trail } = levels;
+        let trail_bps = trail.map(|trail| trail.bps);
+        events.push(Event::PositionLevelsSet { account, market, take_profit, stop_loss, trail_bps });
     }
 
     /// After a fill took `account`'s position in `market` from `held` to `left`: removes its levels, with
@@ -280,19 +348,33 @@ impl Engine {
             return;
         };
         self.accounts.get_mut(&account).expect("found above").levels.remove(&market);
+        if let Some(trail) = levels.trail {
+            self.release_trail(account, market, trail);
+        }
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss } = levels;
-        events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, reason });
+        let PositionLevels { take_profit, stop_loss, trail } = levels;
+        let trail_bps = trail.map(|trail| trail.bps);
+        events.push(Event::PositionLevelsRemoved { account, market, take_profit, stop_loss, trail_bps, reason });
     }
 }
 
-/// Checks each level is a valid input price.
-/// Error cases:
-/// - a level at or below zero or above `Fixed::MAX_INPUT`
-fn check_level_inputs(levels: PositionLevels) -> Result<(), Reject> {
-    let valid = |level: Option<Fixed>| level.is_none_or(Fixed::is_valid_input);
-    if valid(levels.take_profit) && valid(levels.stop_loss) {
-        return Ok(());
+impl Engine {
+    /// Checks each level is a valid input price, and a stop loss and a trail are not both named.
+    /// Error cases:
+    /// - a trail before `V96`
+    /// - a level at or below zero or above `Fixed::MAX_INPUT`
+    /// - a stop loss and a trail together
+    fn check_level_inputs(&self, levels: PositionLevels) -> Result<(), Reject> {
+        if levels.trail.is_some() && self.protocol_version < ProtocolVersion::V96 {
+            return Err(Reject::TrailsUnsupported);
+        }
+        if levels.trail.is_some() && levels.stop_loss.is_some() {
+            return Err(Reject::InvalidOrder { reason: "a stop loss and a trailing stop are not both named".into() });
+        }
+        let valid = |level: Option<Fixed>| level.is_none_or(Fixed::is_valid_input);
+        if valid(levels.take_profit) && valid(levels.stop_loss) {
+            return Ok(());
+        }
+        Err(Reject::InvalidOrder { reason: "level out of range".into() })
     }
-    Err(Reject::InvalidOrder { reason: "level out of range".into() })
 }

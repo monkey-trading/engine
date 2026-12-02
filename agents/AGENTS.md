@@ -83,7 +83,7 @@ an index: load only the rule whose hint matches the current action.
   activation gives a listing with no floor its asset class's; `tests/toxicity_*.rs`), from `V62` a stress trigger on the
   house's marked loss to its clients over the trailing day (`house_loss/`: NAV less net capital moved in, one result per
   15-minute slot, every market at the level whose threshold the loss is above, each launch threshold kept by notice and
-  by vote, `tests/house_loss.rs`, `tests/house_loss_accounting.rs` and `tests/house_loss_bounds.rs`; from `V67` a weekend close-out pays at least the level the loss sets, `tests/house_loss_weekend.rs`), from `V74` a price re-checking only the resting limits it could fill, each keyed at the mid where its market's least fill rate, the lower of its least band and its close-spread ceiling, first lets it fill (`hot_indexes/triggers.rs`, `tests/resting_reach.rs`), from `V79` take-profit and stop-loss levels on a position (`levels/`: named on an order or set by a screened request, each at least the market's `min_level_distance_bps` beyond the closing price it triggers on, firing when the account's own closing price reaches it, removed by every full close, a reversal and a split to zero, one resting-order slot per market; keyed by the mid where that price can first reach it in `hot_indexes/levels.rs`, re-keyed whenever an input to it moves, the keys exact by a search that proves no mid past them fires (`levels/keys.rs`) and checked against pricing every level in `levels/tests.rs`; the levels leaf in `merkle/levels.rs`; `tests/levels.rs` and `tests/levels/`), signed client
+  by vote, `tests/house_loss.rs`, `tests/house_loss_accounting.rs` and `tests/house_loss_bounds.rs`; from `V67` a weekend close-out pays at least the level the loss sets, `tests/house_loss_weekend.rs`), from `V74` a price re-checking only the resting limits it could fill, each keyed at the mid where its market's least fill rate, the lower of its least band and its close-spread ceiling, first lets it fill (`hot_indexes/triggers.rs`, `tests/resting_reach.rs`), from `V79` take-profit and stop-loss levels on a position (`levels/`: named on an order or set by a screened request, each at least the market's `min_level_distance_bps` beyond the closing price it triggers on, firing when the account's own closing price reaches it, removed by every full close, a reversal and a split to zero, one resting-order slot per market; keyed by the mid where that price can first reach it in `hot_indexes/levels.rs`, re-keyed whenever an input to it moves, the keys exact by a search that proves no mid past them fires (`levels/keys.rs`) and checked against pricing every level in `levels/tests.rs`; the levels leaf in `merkle/levels.rs`; `tests/levels.rs` and `tests/levels/`; from `V96` a stop loss may be a trailing stop, `trail_bps` in place of `stop_loss`: a long's stop stands that many bps below the highest index mid since it attached and a short's above the lowest, firing on the closing price as a stop loss does, the trail at least the market's minimum level distance and at most 5,000 bps, one stop loss or trail a position, in the position's one slot, at most 100,000 a market and 10,000 record prices a side (`levels/trail.rs`); the market's leaf holds the record prices every trail of the market follows, a stack per side whose entries count the stops they cover, so a new extreme writes the market leaf and no stop (`levels/peaks.rs`, `TrailPeaks`), and the trail index groups stops by their entry, each group keyed from its tightest stop, which a price visits only when it reaches (`hot_indexes/trails.rs`; checked against pricing every stop in `levels/tests/trails.rs`, `tests/trailing_stops.rs`)), signed client
   requests (EIP-712, per-account
   nonces, and expiries, and from `V41` session keys: one account-signed registration authorises a
   short-lived in-browser key to place and cancel orders on its own nonce sequence, in
@@ -1075,6 +1075,11 @@ an index: load only the rule whose hint matches the current action.
   refused the 26th naming tier 0, its next requests refused with 429 naming tier 0's rate, a wallet at tier 2
   resting 30 orders under its own rate, its tier falling thirty days on with the 30 orders left resting and a
   new one refused at 25, restart and replay;
+  `dev-trailing-stops.sh`, the V96 trailing stops on a dev node: a BTC long's trail of 100 bps refused under the
+  minimum distance or with its first stop inside it, the stop following the index to two highs and holding on a
+  pullback, filling at the closing price that reaches it, a resting buy limit's trail attaching at its fill, a trail
+  moved by request, kept when named again and replaced by a stop loss, and the public log's replay and a restart
+  reporting the same stops, one firing after it;
   `dev-position-levels.sh`, the V79 take-profit and stop-loss levels on a dev node: a BTC long's levels set on
   its order and a stop loss inside 30 bps of the closing price or above it refused, the levels kept through an add,
   a partial close and Cancel all, a gap through the stop loss filled at the closing price, a stop loss firing on a
@@ -1804,6 +1809,9 @@ Run from the repo root:
   `cargo test -p engine-node --lib quotes::bench::portfolio_quote_read_cost -- --ignored --nocapture`; and a price's
   wait over 100k hedged accounts: `cargo test -p engine-node --lib sequencer::wait_bench::portfolio -- --ignored
   --nocapture --test-threads=1`
+- Trailing stops dev scenario: `./scripts/dev-trailing-stops.sh` (runs the isolated access-screened BTC trailing stops
+  scenario through the signed order and levels routes, the account read, the history, the public log's replay and a
+  restart, on deterministic time)
 - Position levels dev scenario: `./scripts/dev-position-levels.sh` (runs the isolated access-screened BTC, ETH and
   WTI levels scenario through the signed order and levels routes, the account and market reads, the history and the
   operator's stress floor over TLS, on deterministic time across a weekend, restart and public replay)

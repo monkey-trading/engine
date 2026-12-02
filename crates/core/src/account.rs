@@ -100,6 +100,10 @@ pub struct RestingOrder {
     /// encoding while absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_loss: Option<Fixed>,
+    /// From `V96`, the trailing stop, in bps, an entry order's fill attaches to its position; left out of
+    /// the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_bps: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

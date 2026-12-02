@@ -121,6 +121,7 @@ impl DevNode {
             auth: None,
             take_profit: None,
             stop_loss: None,
+            trail_bps: None,
         };
         let events = self.apply(access::order(&self.engine, 1, req));
         events

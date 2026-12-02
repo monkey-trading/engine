@@ -236,6 +236,7 @@ pub(super) fn market_order(
         auth: None,
         take_profit: None,
         stop_loss: None,
+        trail_bps: None,
     };
     let cmd = access::order(&seq.engine, seed, request);
     sequenced(seq, cmd)

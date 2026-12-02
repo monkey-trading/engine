@@ -72,6 +72,9 @@ pub fn every_event() -> Vec<Event> {
         Reject::TransferTarget,
         Reject::BelowMinimumTransfer { minimum: amount },
         Reject::NotesRefused { reason: "the senior notes are closed".into() },
+        Reject::TrailsUnsupported,
+        Reject::TrailOutOfRange { bps: 5_001, min_bps: 30, max_bps: 5_000 },
+        Reject::TooManyTrails { max: 100_000 },
     ];
     for reason in &reasons {
         match reason {
@@ -120,7 +123,10 @@ pub fn every_event() -> Vec<Event> {
             | Reject::SubAccountIndex { .. }
             | Reject::TransferTarget
             | Reject::BelowMinimumTransfer { .. }
-            | Reject::NotesRefused { .. } => {}
+            | Reject::NotesRefused { .. }
+            | Reject::TrailsUnsupported
+            | Reject::TrailOutOfRange { .. }
+            | Reject::TooManyTrails { .. } => {}
         }
     }
     let fill = Fill {
@@ -355,13 +361,14 @@ pub fn every_event() -> Vec<Event> {
         Event::SessionKeyRegistered { account, session_key: account, expires_at: 1_500 },
         Event::SessionKeyRevoked { account, session_key: account },
         Event::SessionKeyRejected { account, session_key: account, reason: Reject::SessionKeyScope },
-        Event::PositionLevelsSet { account, market, take_profit: Some(amount), stop_loss: None },
+        Event::PositionLevelsSet { account, market, take_profit: Some(amount), stop_loss: None, trail_bps: Some(50) },
         Event::PositionLevelTriggered { account, market, level: LevelKind::StopLoss, price: amount, order_id: 9 },
         Event::PositionLevelsRemoved {
             account,
             market,
             take_profit: Some(amount),
             stop_loss: Some(amount),
+            trail_bps: None,
             reason: LevelsRemoved::StopLoss,
         },
         Event::WriteOffRepaid { account, amount },

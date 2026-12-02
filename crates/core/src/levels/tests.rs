@@ -212,6 +212,11 @@ const CEILING_BPS: i64 = 13;
 /// The `V79` access harness with EUR-USD, USD-JPY and Germany 40 listed beside the genesis markets,
 /// every market priced, and eight clients declared and funded.
 fn setup() -> (Harness, Vec<Client>) {
+    setup_at(ProtocolVersion::V79)
+}
+
+/// `setup` activating `version`.
+fn setup_at(version: ProtocolVersion) -> (Harness, Vec<Client>) {
     let mut h = Harness::v8(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT });
     h.list_fx();
     let fx = [(EURUSD, 15), (USDJPY, 15), (DE40, 25)];
@@ -219,7 +224,7 @@ fn setup() -> (Harness, Vec<Client>) {
     registry.extend(fx.map(|(market, bps)| CloseSpreadCeiling { market, max_close_spread_bps: bps }));
     h.cmd(Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: registry }));
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 * HOUR_MS }));
-    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V79 });
+    h.admin(AdminCommand::ActivateProtocol { version });
     for (market, mid) in [(BTC, "100000"), (EURUSD, "1.1"), (USDJPY, "150"), (DE40, "20000")] {
         h.price(market, mid);
     }
@@ -462,3 +467,5 @@ fn copy_account(h: &mut Harness, account: crate::types::AccountId, market: Marke
     h.engine = serde_json::from_value(state).expect("benchmark fixture");
     h.engine.restore_indexes();
 }
+
+mod trails;
