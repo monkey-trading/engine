@@ -111,7 +111,7 @@ def cases(rules_by):
            ("flow on all strikes alike", rules_by, H.Mix(near_weight=100.0), BUDGET),
            ("half the trades a series", rules_by, H.Mix(trades={k: v / 2 for k, v in base.trades.items()}), BUDGET),
            ("twice the trades a series", rules_by, H.Mix(trades={k: v * 2 for k, v in base.trades.items()}), BUDGET)]
-    for c in (5, 30, 60):
+    for c in (30, 60):  # every listed kind has a 30-minute window, so a shorter cut-off would run as 30
         longer = {cur: H.Rules(**{**r.__dict__, "cutoff_h": {k: min(max(c / 60.0, r.window_h[k]), 0.75 * H.LIFE_H[k]) for k in H.KINDS}})
                   for cur, r in rules_by.items()}  # never past three quarters of a bet's life
         out.append((f"cut-off {c} minutes", longer, base, BUDGET))

@@ -96,8 +96,9 @@ def run(derived):
         steps = {k: q10_step(ladder_rows, cur, k) for k in P.LAUNCH_KINDS}
         daily, weekly = u["expiries"]["daily"], u["expiries"]["weekly"]
         weekly["payout_ceiling_gross_usdc"] = weekly["payout_ceiling_usdc"]
-        weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * steps["weekly"], steps["daily"])
-        weekly["payout_ceiling_usdc"] = P.weekly_ceiling_net_of_daily(weekly["payout_ceiling_gross_usdc"], daily["payout_ceiling_usdc"], P.REACH * steps["weekly"], steps["daily"])
+        ok = P.steps_compatible(steps["weekly"], steps["daily"])
+        weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * steps["weekly"], steps["daily"], compatible=ok)
+        weekly["payout_ceiling_usdc"] = P.weekly_ceiling_net_of_daily(weekly["payout_ceiling_gross_usdc"], daily["payout_ceiling_usdc"], P.REACH * steps["weekly"], steps["daily"], compatible=ok)
         u["tail_floors"] = {h: {side: [(x["k"], x[f"floor_{side}"]) for x in floors if x["currency"] == cur and x["horizon"] == h and x["k"] >= FLOOR_FROM_K]
                                 for side in ("up", "down")} for h, _ in P.LIFE_KNOTS_MS}
         prop["underlyings"][cur] = u

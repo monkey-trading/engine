@@ -57,11 +57,11 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 870000.0,
+     "payout_ceiling_usdc": 740000.0,
      "cap_strike_tenth_bps": 2242,
      "cap_expiry_tenth_bps": 1682,
      "payout_ceiling_gross_usdc": 1000000.0,
-     "daily_strikes_in_reach": 1
+     "daily_strikes_in_reach": 2
     }
    },
    "tail_floors": {
@@ -357,11 +357,11 @@
      "alpha": 0.5,
      "half_width_sd": 2.5,
      "base_spread": 0.035,
-     "payout_ceiling_usdc": 540000.0,
+     "payout_ceiling_usdc": 410000.0,
      "cap_strike_tenth_bps": 2245,
      "cap_expiry_tenth_bps": 1684,
      "payout_ceiling_gross_usdc": 670000.0,
-     "daily_strikes_in_reach": 1
+     "daily_strikes_in_reach": 2
     }
    },
    "tail_floors": {

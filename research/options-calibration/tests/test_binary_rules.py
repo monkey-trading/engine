@@ -146,15 +146,24 @@ def test_the_spot_band_ends_where_the_step_rounds_differently_or_the_window_fail
     assert B.round_step(0.5 * 0.002 * hi * 1.03) != 100.0 or P.bad_quote_shift_bps(5) > P.REACH * 100.0 / (hi * 1.03) * 1e4
 
 
-def test_a_weekly_push_reaches_fewer_daily_strikes_when_the_grids_are_offset():
-    assert P.daily_strikes_in_reach(500.0, 500.0, offset_share=0.0) == 2  # a strike on both grids: the daily one and the next
-    assert P.daily_strikes_in_reach(500.0, 500.0) == 1  # half a rung off: one within 500
+def test_daily_strikes_a_push_can_flip_beside_a_weekly_strike():
+    assert P.daily_strikes_in_reach(500.0, 500.0, offset_share=0.0) == 2  # on the daily grid: the strike and the next, the push's ends included
+    assert P.daily_strikes_in_reach(500.0, 500.0) == 2  # half a rung off: one each side of it within 500
     assert P.daily_strikes_in_reach(100.0, 500.0) == 0  # a push under half a rung reaches none
     assert P.daily_strikes_in_reach(1300.0, 500.0) == 3
+    assert P.daily_strikes_in_reach(125.0, 100.0) == 2  # a quarter of a $500 weekly rung over $100 daily: the push straddles the weekly strike
+    assert P.daily_strikes_in_reach(500.0, 500.0, compatible=False) == 2
+
+
+def test_a_weekly_step_is_compatible_with_a_daily_step_that_divides_it():
+    assert P.steps_compatible(2000.0, 500.0) and P.steps_compatible(500.0, 500.0)
+    assert not P.steps_compatible(2500.0, 1000.0) and not P.steps_compatible(250.0, 500.0)
+    assert L.weekly_step(2500.0, 1000.0) in (2000.0, 3000.0) and P.steps_compatible(L.weekly_step(2500.0, 1000.0), 1000.0)
+    assert L.weekly_step(100.0, 500.0) == 500.0  # never below the daily step
 
 
 def test_the_weekly_ceiling_is_net_of_the_daily_strikes_its_push_reaches():
-    assert P.weekly_ceiling_net_of_daily(1_000_000.0, 130_000.0, 500.0, 500.0) == 870_000.0
+    assert P.weekly_ceiling_net_of_daily(1_000_000.0, 130_000.0, 500.0, 500.0) == 740_000.0  # two daily strikes
     assert P.weekly_ceiling_net_of_daily(100_000.0, 130_000.0, 500.0, 500.0) == 0.0  # never below zero
 
 

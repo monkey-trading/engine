@@ -237,8 +237,9 @@ and ETH-USD at daily and weekly expiries, with hourly ones analysed and deferred
   the index the quote has not yet priced, and no bet is taken after a cut-off, 45 minutes before a daily or
   weekly expiry, where that width falls to 10 cents at the median level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
-  either side: 17 and 13 rungs (BTC, daily and weekly) at the median level. Each expiry has a grid of its own,
-  the weekly one shifted by half a daily rung so that no push lands on both.
+  either side: 17 and 13 rungs (BTC, daily and weekly) at the median level. Each expiry has a grid of its own:
+  the weekly step is a whole multiple of the daily step and its grid is shifted by half a daily rung, so a
+  daily push reaches no weekly strike.
 - **The caps** are per expiry 1.14% to 1.15% of NAV for daily bets and 1.68% for weekly ones, per strike 1.33
   times that. Both markets are sized together on the same days, to the lowest of eight flows, so that the
   day's loss at the 99.9th percentile stays within 5% of NAV under each. The cost of sweeping the venues'
@@ -257,7 +258,7 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
 | Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
-| Per-strike ceiling | $130,000 | $870,000 | $130,000 | $540,000 |
+| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 ## Method
 
@@ -361,12 +362,13 @@ fixed.
   bound each series' loss from the premiums it collected, not a day's loss, which also takes the marks at its
   start, so against clients who trade on information the day's loss has no bound the caps give.
 - The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
-  that ends at an hour; the ladder's round-number rounding is not simulated, a bet struck with under an hour
-  left is quoted at the hourly ratio and floors, which were measured at one hour, a jump at a random moment
-  inside an hour and one after the cut-off are not modelled, each fill draws its own point of the bridge, and
-  the settlement average is taken over the log path, which differs from the arithmetic one by about a basis
-  point for an hour's move of 10%, so a daily bet's loss in its last hour is understated; and the series' own
-  level, which the next hours' moves follow more closely, is not a quote input.
+  that ends at an hour; the ladder's round-number rounding and the weekly grid's shift are not simulated, a
+  bet struck with under an hour left is quoted at the hourly ratio and floors, which were measured at one
+  hour, a jump at a random moment inside an hour and one after the cut-off are not modelled, each fill draws
+  its own point of the bridge, and the settlement average is taken over the log path, which differs from the
+  arithmetic one by about a basis point for an hour's move of 10%, so a daily bet's loss in its last hour is
+  understated; and the series' own level, which the next hours' moves follow more closely, is not a quote
+  input.
 
 ## Re-running
 

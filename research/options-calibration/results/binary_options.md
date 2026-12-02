@@ -162,12 +162,11 @@ no tighter at today's price. The rounded step changes with the price, and a rung
 points lets a bad quote move the average further and a push cost less. So the window holds only while the
 index stays between $72,049 and $99,638 for BTC hourly bets ($2,328 and $4,634 for ETH), the prices at which
 the step and the quarter-rung rule hold, and the payout ceilings are priced at the tightest rung the band
-allows (its top), so they hold across it and are lower than a push costs anywhere else in it. Both are
-re-derived when the price leaves that band, by refreshing the cap study's bars and Coinbase's candles so that
-`ladder` reads the current index, then rerunning `shortvol`, `ladder`, `window`, `binrules`, `binhouse` and
-`binproposal` in turn (the ladder takes its reference price from the last candle, which `fetch.py index` does
-not extend past the cap study's bars), for the daily and weekly series by the same rule (`spot_band_low_usd`
-and `spot_band_high_usd` in `results/binary_rules.json`).
+allows (its top), so they hold across it and are lower than a push costs anywhere else in it. Both are derived
+again when the price leaves that band (`spot_band_low_usd` and `spot_band_high_usd` in
+`results/binary_rules.json`, for every expiry by the same rule): `run.py ladder --spot BTC=<price> --spot
+ETH=<price>`, then `binrules` and `binproposal`, as the README's re-running section gives. The quote, the
+tails and the house's caps do not depend on the price.
 
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
@@ -185,8 +184,9 @@ beside the settlement, a push must move it by some part of a rung. The study tak
 index for an hourly BTC bet, and moves either both venues by that or one venue by twice that, the second only
 while the engine's 25 bps limit lets the venues differ by it. The cheapest costs $2. Holding the book there
 through the window costs at least that once for each minute, the books refilling at least that often. The most
-a strike may pay is that cost times the window's minutes, to two figures: $11 for an hourly BTC bet, and the
-`max_strike_payout_usdc` of the proposal. It is the cost of that push and not a bound on every attack. An
+a strike may pay is that cost times the window's minutes, to two figures: $11 for an hourly BTC bet, which is
+why hourly bets are deferred, and the `max_strike_payout_usdc` of the proposal for a daily one (a weekly one
+is net of the daily strikes its push reaches). It is the cost of that push and not a bound on every attack. An
 attacker who sees the average near a strike needs less, and the ceiling falls steeply with the reach (USDC):
 
 | Reach of a push, of a rung | 1/16 | 1/8 | 1/4 | 1/2 |
@@ -211,10 +211,10 @@ hourly):
 | 30 minutes | 9.5% | 0.03 | 67% | $68 |
 
 The proposal takes the shortest window under which a bad quote moves the average by at most a quarter of a
-rung: 5 minutes for an hourly bet in both markets, and the options' 30 minutes for the daily and weekly bets.
-Their answers change for 1.9% and 0.8% of bets (BTC), as the options' do, and their rungs are wide enough that
-the same bad quote moves them 0.007 of one. The average of an hourly bet starts 5 minutes before expiry, so
-the quote at the cut-off still prices the whole of it.
+rung: the options' 30 minutes for the daily and weekly bets (an hourly bet would need 5 minutes, in both
+markets). Their answers change for 1.9% and 0.8% of bets (BTC), as the options' do, and their rungs are wide
+enough that the same bad quote moves them 0.007 of one. The average of an hourly bet starts 5 minutes before
+expiry, so the quote at the cut-off still prices the whole of it.
 
 ## The strike ladder
 
@@ -231,17 +231,17 @@ beyond that, to 1.4% to 2.8% at the median level.
 | BTC at the minute data's last price, $83,678 | Hourly | Daily | Weekly |
 |---|---|---|---|
 | A deviation of the quote at the median level | 26.5 bps | 150 bps | 435 bps |
-| Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,500 |
-| Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 15 |
+| Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,000 |
+| Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 17 |
 | Yes price step at the money | 0.18 | 0.16 | 0.22 |
 | Settles outside the ladder, at most | 6.4% | 5.4% | 6.4% |
 | Series listed a year, one market | 131,400 | 6,205 | 676 |
 
 ETH's steps at $2,534 are $5, $25 and $100 at the median level, and its rungs at the three levels are hourly
 11, 15, 19; daily 15, 17, 11; weekly 11, 15, 15. The count of series is the cost of the ladder. Markets are
-never removed from the engine's state, and the hourly bets list 24 ladders a day: 131,400 series a year for
-each of the two markets. At `alpha` 0.75 the hourly ladder is 9 rungs and 78,840 series, with yes prices 35
-cents apart.
+never removed from the engine's state, and an hourly bet would list 24 ladders a day: 131,400 series a year
+for each of the two markets (a daily bet lists 6,205). At `alpha` 0.75 the hourly ladder is 9 rungs and 78,840
+series, with yes prices 35 cents apart.
 
 ## Spread, cut-off and payout caps
 
@@ -318,21 +318,23 @@ bound a day's loss, which also takes the marks at its start: a bet bought before
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars. A strike of a daily BTC bet may
-pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $870,000: the
-ceiling its own push would allow, $1,000,000, less the 1 daily strike the same push still reaches (see [the
+pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $740,000: the
+ceiling its own push would allow, $1,000,000, less the 2 daily strikes the same push still reaches (see [the
 offset grids](#the-offset-grids)).
 
 ### The offset grids
 
-Every expiry has a grid of its own, offset so that a daily push reaches no weekly strike and a weekly push
-reaches fewer daily ones. A weekly strike is a multiple of the weekly step, and the daily step divides it
-($2,000 weekly and $500 daily for BTC at the median level), so with both grids on round numbers a weekly
-strike is also a daily one, and a push that flips it flips both and pays both ceilings. The weekly grid is
-shifted by half a daily rung, so a weekly strike lies half a daily rung from the nearest daily one: a push of
-a quarter of the daily rung that flips a daily strike does not reach a weekly one, and the weekly push, a
-quarter of a weekly rung, reaches 1 daily strike on the side it goes (against 2 with the grids aligned). The
-weekly ceiling is the cost of its push less the ceilings of those daily strikes, so that everything one push
-flips pays no more than the push costs. The shift is `strike_offset_of_daily_rung_bps` in the proposal.
+Every expiry has a grid of its own, offset so that a daily push reaches no weekly strike. The weekly step is a
+whole multiple of the daily step ($2,000 weekly and $500 daily for BTC at the median level; the ladder stage
+rounds it to one), so with both grids on round numbers every weekly strike is also a daily one, and a daily
+push that flips it flips both and pays both ceilings. The weekly grid is shifted by half a daily rung, so
+every weekly strike lies half a daily rung from the nearest daily one, and a daily push, a quarter of a daily
+rung, reaches none. A weekly push, a quarter of a weekly rung, still sweeps up to 2 daily strikes around the
+weekly strike it flips, shifted or not, so the weekly ceiling is the cost of its push less those daily
+ceilings: everything one push flips pays no more than the push costs. Where the weekly step is not a whole
+multiple of the daily step the grids may coincide, and the stage nets as if they do. The shift is
+`strike_offset_of_daily_rung_bps` in the proposal. The house's simulated day lists its strikes at the series'
+listing index, with no rounding or shift (see the limits).
 
 ### Hourly expiries
 
@@ -393,7 +395,7 @@ max_strike_payout_usdc = "130000"
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
 | Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
-| Per-strike ceiling | $130,000 | $870,000 | $130,000 | $540,000 |
+| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
 of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the

@@ -30,6 +30,12 @@ def covered_sd(n, step, spot, sd):
     return math.log1p((n - 1) * step / spot) / sd
 
 
+def weekly_step(step, daily_step):
+    """The weekly step as the whole number of daily steps nearest it (at least one), so that every weekly strike is a fixed distance
+    from the daily grid once the weekly grid is shifted by part of a daily rung."""
+    return daily_step * max(1, round(step / daily_step))
+
+
 def price_step_at_the_money(alpha_eff):
     """The yes price's drop from the rung just below the index to the one just above, for a flat smile."""
     return float(ncdf(alpha_eff / 2.0) - ncdf(-alpha_eff / 2.0))
@@ -115,12 +121,17 @@ def run(derived, spots=None):
         spot = reference_spot(cur, spots)
         reg = dvol_regimes(cur)
         out[cur] = {"spot": spot, "spot_given": bool(spots and cur in spots), "dvol": reg, "kinds": {}}
+        daily_steps = {}
         for kind, life in LIFE_H.items():
             z = np.load(derived / f"z_{cur}_{kind}.npy")
             for lab, atm in level_quantiles(cur, short[cur], kind).items():
                 sd = atm / 100.0 * math.sqrt(life / 8760.0)
                 for a in ALPHAS:
                     step = B.round_step(a * sd * spot)
+                    if kind == "daily":
+                        daily_steps[(lab, a)] = step
+                    elif kind == "weekly":
+                        step = weekly_step(step, daily_steps[(lab, a)])  # a whole multiple of the daily step, so the weekly grid can be offset from it
                     a_eff = step / (sd * spot)
                     for hw in HALF_WIDTHS:
                         n = rungs_each_side(hw, step, spot, sd)

@@ -66,19 +66,29 @@ def base_spread(tails):
     return max(BASE_SPREAD_FLOOR, math.ceil(2.0 * edge / BASE_SPREAD_STEP - 1e-9) * BASE_SPREAD_STEP)
 
 
-def daily_strikes_in_reach(push_usd, daily_rung_usd, offset_share=WEEKLY_OFFSET_OF_DAILY_RUNG):
-    """The most daily strikes a push of `push_usd` flips beside a weekly strike that lies `offset_share` of a daily rung from the
-    daily grid: on the nearer side the grid is that far away and on the other the rest of a rung, and the push goes one way."""
-    near = offset_share * daily_rung_usd
-    sides = (near, daily_rung_usd - near) if near > 0 else (0.0, daily_rung_usd)
-    return max(int((push_usd - d) // daily_rung_usd) + 1 if push_usd >= d else 0 for d in sides)
+def steps_compatible(weekly_step_usd, daily_step_usd):
+    """Whether the weekly step is a whole multiple of the daily step, which is what keeps a weekly strike a fixed distance from the
+    daily grid when the weekly grid is shifted."""
+    q = weekly_step_usd / daily_step_usd
+    return q >= 1.0 and abs(q - round(q)) < 1e-9
 
 
-def weekly_ceiling_net_of_daily(weekly_cost_usdc, daily_ceiling_usdc, push_usd, daily_rung_usd):
-    """The weekly strike's ceiling less the daily strikes the same push reaches, each at the daily ceiling, so that the payout of
+def daily_strikes_in_reach(push_usd, daily_rung_usd, offset_share=WEEKLY_OFFSET_OF_DAILY_RUNG, compatible=True):
+    """The most daily strikes a push of `push_usd` can flip beside a weekly strike it flips. The push is an interval of that length
+    (ends included) containing the weekly strike; the weekly strike lies `offset_share` of a daily rung from the daily grid, or on it
+    when the steps are not compatible (the grids may then coincide anywhere)."""
+    near = (offset_share if compatible else 0.0) * daily_rung_usd
+    tol = 1e-9 * daily_rung_usd
+    points = [-near + k * daily_rung_usd for k in range(-int(push_usd // daily_rung_usd) - 2, int(push_usd // daily_rung_usd) + 3)]  # relative to the weekly strike
+    starts = [x for x in points if -push_usd - tol <= x <= tol] + [-push_usd, 0.0]
+    return max(sum(1 for x in points if a - tol <= x <= a + push_usd + tol) for a in starts)
+
+
+def weekly_ceiling_net_of_daily(weekly_gross_ceiling_usdc, daily_ceiling_usdc, push_usd, daily_rung_usd, compatible=True):
+    """The weekly strike's ceiling less the daily strikes the same push can reach, each at the daily ceiling, so that the payout of
     everything one push flips stays within what the push costs (never below zero), as two significant figures."""
-    n = daily_strikes_in_reach(push_usd, daily_rung_usd)
-    return payout_ceiling(max(weekly_cost_usdc - n * daily_ceiling_usdc, 0.0))
+    n = daily_strikes_in_reach(push_usd, daily_rung_usd, compatible=compatible)
+    return payout_ceiling(max(weekly_gross_ceiling_usdc - n * daily_ceiling_usdc, 0.0))
 
 
 def payout_ceiling(cost_usd, window_min=1):
@@ -121,7 +131,7 @@ def toml(p: dict) -> str:
         "# bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is the round number in `strike_steps_tenths`",
         "# nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its listing, and it holds the rungs that cover",
         "# `ladder_half_length_sd_bps` of them either side of the index. Each expiry has a grid of its own: the weekly grid is shifted by",
-        "# `strike_offset_of_daily_rung_bps` of a daily rung, so that a daily push reaches no weekly strike and a weekly push reaches fewer daily ones, and the",
+        "# `strike_offset_of_daily_rung_bps` of a daily rung, so that a daily push reaches no weekly strike (the weekly step is a whole multiple of the daily step), and the",
         "# weekly ceiling is net of the daily strikes a weekly push still reaches. Hourly expiries are not listed.",
         "[genesis.params.binaries]",
         f"price_tick_bps = {bps(p['tick'])}",
