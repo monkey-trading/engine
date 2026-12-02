@@ -1025,7 +1025,7 @@ configurations, so replacing one needs a new release.
 | Archive | No bucket. The archive keys are never delivered, so nothing is uploaded and each guest keeps every segment. `archive.57-128-216-240.sslip.io` answers 404 for every object. | The owner's R2 bucket |
 | Market data | Coinbase and Kraken need no key. The vendor keys are not delivered, so the FX, index, commodity and share markets have no price, and `secret_missing` pages for each key. | Staging's own vendor accounts |
 | Alert webhooks | None delivered. Each guest's pages appear only in its serial console log. | The owner's webhook URLs |
-| Beacon node | ChainSafe's public Lodestar node for Sepolia, `lodestar-sepolia.chainsafe.io`, which serves headers and finalized states | Each operator's own beacon node |
+| Beacon node | ChainSafe's public Lodestar node for Sepolia, `lodestar-sepolia.chainsafe.io`. When an epoch's first slot has no block, the finalized block is an earlier one, and the node answers 500 for its state until the next epoch finalizes, so `seed_relay_failed` can page for up to an epoch and then clear. | Each operator's own beacon node |
 
 The signing endpoint and the screening source run on the host as the systemd units `staging-relay`
 and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON configuration).
@@ -1041,9 +1041,11 @@ from the bridge's address alone. It routes every other name to Caddy.
 
 - **The signing endpoint** holds each member's checkpoint, log-head, liveness and seed relayer keys in
   `relayer-keys.json`. It signs an `eth_sendTransaction` only when the request's token is the
-  member's, `from` is one of that member's relayers and `to` is a staging contract. It forwards a fixed
-  list of reads to public endpoints. Each member's token is in `relay-token-<member>`, delivered to
-  that member's enclave as both `checkpoint_rpc_key` and `seed_relay_rpc_key`.
+  member's, `from` is one of that member's relayers and `to` is a staging contract. `relay.json` lists
+  those contracts for each chain, so a new contract that members send to, such as a replacement seed
+  relay or receiver, must be listed there before they send. It forwards a fixed list of reads to public
+  endpoints. Each member's token is in `relay-token-<member>`, delivered to that member's enclave as
+  both `checkpoint_rpc_key` and `seed_relay_rpc_key`.
 - **The screening source** signs each answer with staging's own key, `screen.key`, whose address is
   `access.source`. It takes requests only with the token in `screen-token`, delivered to every member
   as `screening_key`. **It screens nothing. Never name its key in a production configuration.**

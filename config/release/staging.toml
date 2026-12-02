@@ -287,8 +287,10 @@ chain_id = 11155111 # Sepolia
 rpc_url = "https://relay.57-128-216-240.sslip.io/sepolia/{seed_relay_rpc_key}"
 relayer = "0x65C4617495710152a7291b6e3e9dceff879a2bB4"
 # A beacon node that serves /eth/v1/beacon/headers and, in SSZ, /eth/v2/debug/beacon/states, run by the
-# operator. Staging's stand-in is ChainSafe's public Lodestar node, which serves Sepolia's finalized
-# states, about 4 MB each.
+# operator. Staging's stand-in is ChainSafe's public Lodestar node, whose Sepolia states are about 4 MB.
+# When an epoch's first slot has no block, the finalized block is an earlier one, and that node answers
+# 500 for its state until the next epoch finalizes, so seed_relay_failed can page for up to an epoch,
+# about 6.4 minutes, and then clear.
 beacon_api = "https://lodestar-sepolia.chainsafe.io"
 # SeedRelay on Sepolia, which reads Electra, Fulu and Gloas states.
 relay = "0xBC6020AEaDE1B38806E47E0A25AcF4A735d551f9"
