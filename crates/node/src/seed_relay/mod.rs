@@ -12,7 +12,8 @@
 //!   `seed_relayer_balance_unreadable` (Warning) once it has stayed unreadable for ten minutes;
 //! - relays the earlier of the two later turns that has no seed: from the beacon node's finalized
 //!   header, the EIP-4788 entry that holds its root, found through the Ethereum quorum, and its state's
-//!   proof. A failure raises `seed_relay_failed` (Warning), which ends once both turns have seeds.
+//!   proof, in the layout the relay reads the state's fork version in. A failure raises
+//!   `seed_relay_failed` (Warning), which ends once both turns have seeds.
 //!
 //! One relay transaction is in flight at a time, so none queues behind another, and every send names
 //! its nonce: one still waiting for a block after `resend_after` is replaced at its own nonce, and a
@@ -20,10 +21,10 @@
 //! else needs to survive a restart.
 //!
 //! What bounds each read from the host's network: the receiver's state is a custody quorum's; the
-//! EIP-4788 entry, the relay's pairing and the Inbox's fee are an Ethereum quorum's, and the base fee
-//! and nonces are the signing endpoint's; the header counts only once that entry holds its root, and the
-//! state only once it hashes to the header's; and `SeedRelay` checks all of it again on chain, so a
-//! wrong answer costs a relay that reverts, never a wrong seed.
+//! EIP-4788 entry, the relay's pairing, its layout for a fork and the Inbox's fee are an Ethereum
+//! quorum's, and the base fee and nonces are the signing endpoint's; the header counts only once that
+//! entry holds its root, and the state only once it hashes to the header's; and `SeedRelay` checks all
+//! of it again on chain, so a wrong answer costs a relay that reverts, never a wrong seed.
 
 mod abi;
 mod balance;
@@ -41,7 +42,7 @@ use std::future::Future;
 use std::mem::take;
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, bail, ensure};
 use prometheus_client::metrics::counter::Counter;
@@ -61,7 +62,7 @@ use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::chains::Chains;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
 use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, seed_epoch};
-use crate::seed_relay::state::{MixProof, prove_mixes};
+use crate::seed_relay::state::{Layout, MixProof, fork_version, prove_mixes};
 
 /// The Arbitrum gas a relay's ticket buys: `receiveSeed` costs at most about 70,000 (the forge gas
 /// report), so twice that, with room.
@@ -83,8 +84,8 @@ pub(crate) trait SeedChains {
     fn beacon_root(&self, timestamp: u64) -> impl Future<Output = anyhow::Result<Option<B256>>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
-    /// Whether the relay accepts states of fork `version`.
-    fn accepts_fork(&self, version: [u8; 4]) -> impl Future<Output = anyhow::Result<bool>> + Send;
+    /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
+    fn fork_layout(&self, version: [u8; 4]) -> impl Future<Output = anyhow::Result<Option<Layout>>> + Send;
     /// What a ticket's submission is offered: the Inbox's fee at twice the latest base fee.
     fn submission_cost(&self, inbox: Address) -> impl Future<Output = anyhow::Result<U256>> + Send;
     /// The relayer's balance on Ethereum.
@@ -306,7 +307,6 @@ impl<C: SeedChains> SeedRelayer<C> {
         self.prove(header, view.genesis, ready.iter().map(|&(_, epoch)| epoch).collect()).await?;
         let proven = self.proven.as_ref().expect("prove keeps every ready epoch's proof");
         let (header, timestamp, proof) = (proven.header, proven.timestamp, proven.proofs[&epoch].clone());
-        ensure!(self.chains.accepts_fork(proof.fork_version).await?, "the relay refuses fork {:?}", proof.fork_version);
         let submission = self.chains.submission_cost(identity.inbox).await?;
         let fees = ISeedRelay::Fees {
             maxSubmissionCost: submission,
@@ -337,9 +337,17 @@ impl<C: SeedChains> SeedRelayer<C> {
         }
         let timestamp = self.anchor(&header, header.root(), genesis).await?;
         let state = self.chains.state(header.slot).await?;
+        // The state's fork version picks its layout as the relay picks it; the state root then holds the
+        // state, version included, to the header.
+        let version = fork_version(&state)?;
+        let layout = self
+            .chains
+            .fork_layout(version)
+            .await?
+            .with_context(|| format!("the relay refuses fork {}", Bytes::from(version)))?;
         // Hashing a mainnet state takes seconds of CPU, kept off the runtime's workers.
         let wanted = epochs.clone();
-        let proofs = spawn_blocking(move || prove_mixes(&state, &wanted)).await.context("the proof task")??;
+        let proofs = spawn_blocking(move || prove_mixes(&state, layout, &wanted)).await.context("the proof task")??;
         for proof in &proofs {
             ensure!(
                 proof.state_root == header.state_root,

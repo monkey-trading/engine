@@ -88,7 +88,7 @@ the engine and the contracts must agree on.
 | `test/` | A test file per contract or area, with unit, fuzz and invariant tests |
 | `test/helpers/` | Shared test bases and a builder for state trees |
 | `test/mocks/` | Stand-in tokens, a contract wallet, an inbox and an `ArbSys` for the tests |
-| `test/fixtures/` | The withdrawal vector shared with the engine, and recorded mainnet data for the seed relay |
+| `test/fixtures/` | The withdrawal vector shared with the engine, and recorded mainnet and Sepolia data for the seed relay |
 
 ## Deployment
 

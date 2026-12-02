@@ -3,9 +3,11 @@
 //! protocol would, and one as Arbitrum; a stand-in bridge that delivers each ticket the Inbox records
 //! from the relay's aliased address; and the node's own relayer task, built from a node config,
 //! reading each chain through three RPC proxies.
-//! - The relayer proves and relays three daily seeds, and the receiver records each as its epoch's mix.
-//! - A relay proving another epoch's mix reverts on Ethereum, and a seed from another sender, or for
-//!   another epoch, reverts on Arbitrum.
+//! - The relayer proves and relays three daily seeds, and the receiver records each as its epoch's mix:
+//!   two from Fulu states, and once the stand-in beacon chain forks to Gloas, the third from a Gloas
+//!   state, each in the layout the relay reads its fork version in.
+//! - A relay proving another epoch's mix, or naming Fulu's version for a Gloas state, reverts on
+//!   Ethereum, and a seed from another sender, or for another epoch, reverts on Arbitrum.
 //! - With the beacon node stopped, relaying fails (`seed_relay_failed`); once the next turn's draw
 //!   deadline passes, `seed_missing` fires, and that turn draws from the fallback, which folds in the
 //!   hash of the Arbitrum block its first `fixFallback` landed in, recorded by a second from a later one.
@@ -16,7 +18,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, Bytes, U64, U256, keccak256};
+use alloy::primitives::{Address, B256, Bytes, FixedBytes, U64, U256, keccak256};
 use alloy::rpc::client::RpcClient;
 use alloy::rpc::types::{Filter, Log, TransactionRequest};
 use alloy::sol;
@@ -36,7 +38,7 @@ use crate::config::{FinalityTag, NodeConfig, RpcProviderSection};
 use crate::metrics::Metrics;
 use crate::seed_relay::abi::{ISeedReceiver, ISeedRelay};
 use crate::seed_relay::schedule::{draw_deadline, last_final_turn, seed_epoch};
-use crate::seed_relay::state::{prove_mix, synthetic_state};
+use crate::seed_relay::state::{Layout, prove_mix, synthetic_state};
 use crate::seed_relay::{BeaconBlockHeader, witness};
 use crate::test_support::{ANVIL_CONFIG, Alert, capture_alerts_and_resolutions, wait_for};
 
@@ -57,6 +59,7 @@ pub(crate) const GENESIS: u64 = 1_700_000_000;
 /// The address the protocol writes each block's parent beacon root from.
 const SYSTEM: Address = alloy::primitives::address!("fffffffffffffffffffffffffffffffffffffffe");
 const FULU: [u8; 4] = [6, 0, 0, 0];
+const GLOAS: [u8; 4] = [7, 0, 0, 0];
 /// What Arbitrum adds to an Ethereum contract's address as its messages' sender.
 const ALIAS_OFFSET: Address = alloy::primitives::address!("1111000000000000000000000000000000001111");
 
@@ -70,7 +73,8 @@ async fn dev_scenario_three_daily_seeds_reach_arbitrum_and_a_missing_one_alerts(
     let ethereum = Chain::start(31337, draw_deadline(first).unwrap() - 3600).await;
     let arbitrum = Chain::start(31338, draw_deadline(first).unwrap() - 3600).await;
     let (relay, receiver, inbox) = deploy_pair(&ethereum, &arbitrum).await;
-    let beacon = Beacon::default();
+    // The beacon chain forks to Gloas between day 0's relays and day 1's.
+    let beacon = Beacon { gloas_from: Some((draw_deadline(first + 1).unwrap() - GENESIS) / 12), ..Beacon::default() };
     let server = beacon.serve().await;
     let bridge = tokio::spawn(bridge(ethereum.client.clone(), arbitrum.client.clone(), inbox, receiver));
     let cfg = node_config(&ethereum, &arbitrum, relay, receiver, &server.0);
@@ -92,16 +96,23 @@ async fn dev_scenario_three_daily_seeds_reach_arbitrum_and_a_missing_one_alerts(
         }
     }
 
-    // A witness of another epoch's mix is refused on Ethereum.
-    let (header, state) = beacon.finalized().unwrap();
+    // A witness of another epoch's mix is refused on Ethereum, as is one naming Fulu's version for the
+    // Gloas state.
+    let (header, state, layout) = beacon.finalized().unwrap();
+    assert_eq!(layout, Layout::Gloas);
     let turn = first + 3;
-    let other = prove_mix(&state, seed_epoch(turn, GENESIS).unwrap() - 1).unwrap();
+    let other = prove_mix(&state, layout, seed_epoch(turn, GENESIS).unwrap() - 1).unwrap();
     let timestamp = GENESIS + 12 * (header.slot + 1);
     let fees =
         ISeedRelay::Fees { maxSubmissionCost: U256::from(1) << 64, gasLimit: U256::from(1), maxFeePerGas: U256::ZERO };
-    let input = ISeedRelay::relayCall { turn, witness: witness(timestamp, &header, &other), fees }.abi_encode();
+    let mut relayed = witness(timestamp, &header, &other);
+    let input = ISeedRelay::relayCall { turn, witness: relayed.clone(), fees: fees.clone() }.abi_encode();
     let refusal = ethereum.refusal(ethereum.accounts[2], relay, input, U256::from(1) << 64).await;
     assert_eq!(refusal[..4], ISeedRelay::InvalidSeedProof::SELECTOR);
+    relayed.forkVersion = FULU.into();
+    let input = ISeedRelay::relayCall { turn, witness: relayed, fees }.abi_encode();
+    let refusal = ethereum.refusal(ethereum.accounts[2], relay, input, U256::from(1) << 64).await;
+    assert_eq!(refusal[..4], ISeedRelay::InvalidForkProof::SELECTOR);
     // On Arbitrum, a seed from another sender, or for another epoch, is refused.
     let epoch = seed_epoch(first + 5, GENESIS).unwrap();
     let call =
@@ -230,26 +241,35 @@ impl Chain {
     }
 }
 
-/// A finalized block's header and its serialized state.
-type Finalized = (BeaconBlockHeader, Arc<Vec<u8>>);
+/// A finalized block's header, its serialized state, and the state's layout.
+type Finalized = (BeaconBlockHeader, Arc<Vec<u8>>, Layout);
 
-/// A beacon node that serves one synthetic finalized block and its state.
+/// A beacon node that serves one synthetic finalized block and its state: a Fulu state, or a Gloas
+/// one from slot `gloas_from`.
 #[derive(Clone, Default)]
-pub(crate) struct Beacon(Arc<Mutex<Option<Finalized>>>);
+pub(crate) struct Beacon {
+    finalized: Arc<Mutex<Option<Finalized>>>,
+    gloas_from: Option<u64>,
+}
 
 impl Beacon {
     /// Finalizes a block at `slot` and returns its root.
     fn finalize(&self, slot: u64) -> B256 {
-        let state = synthetic_state(slot, FULU, dev_mix);
-        let state_root = prove_mix(&state, slot / 32 - 1).unwrap().state_root;
+        let (layout, version) = if self.gloas_from.is_some_and(|from| slot >= from) {
+            (Layout::Gloas, GLOAS)
+        } else {
+            (Layout::Electra, FULU)
+        };
+        let state = synthetic_state(layout, slot, version, dev_mix);
+        let state_root = prove_mix(&state, layout, slot / 32 - 1).unwrap().state_root;
         let header =
             BeaconBlockHeader { slot, proposer_index: 0, parent_root: B256::ZERO, state_root, body_root: B256::ZERO };
-        *self.0.lock().unwrap() = Some((header, Arc::new(state)));
+        *self.finalized.lock().unwrap() = Some((header, Arc::new(state), layout));
         header.root()
     }
 
     fn finalized(&self) -> Option<Finalized> {
-        self.0.lock().unwrap().clone()
+        self.finalized.lock().unwrap().clone()
     }
 
     /// Serves the beacon API on a free port: its URL, and the task to abort to stop it.
@@ -265,7 +285,7 @@ impl Beacon {
 }
 
 async fn header(State(beacon): State<Beacon>) -> Response {
-    let Some((header, _)) = beacon.finalized() else { return StatusCode::NOT_FOUND.into_response() };
+    let Some((header, ..)) = beacon.finalized() else { return StatusCode::NOT_FOUND.into_response() };
     let message = json!({
         "slot": header.slot.to_string(),
         "proposer_index": header.proposer_index.to_string(),
@@ -278,9 +298,10 @@ async fn header(State(beacon): State<Beacon>) -> Response {
 
 async fn state(State(beacon): State<Beacon>, Path(slot): Path<u64>) -> Response {
     match beacon.finalized() {
-        Some((header, state)) if header.slot == slot => {
+        Some((header, state, layout)) if header.slot == slot => {
             let mut response = state.as_ref().clone().into_response();
-            response.headers_mut().insert("eth-consensus-version", HeaderValue::from_static("fulu"));
+            let fork = if layout == Layout::Gloas { "gloas" } else { "fulu" };
+            response.headers_mut().insert("eth-consensus-version", HeaderValue::from_static(fork));
             response
         }
         _ => StatusCode::NOT_FOUND.into_response(),
@@ -331,8 +352,8 @@ pub(crate) async fn deploy_relay(
         &(relay, GENESIS, crate::seed_relay::schedule::TURN_SECS).abi_encode_params(),
     )
     .await;
-    let forks = vec![alloy::primitives::FixedBytes::<4>::from(FULU)];
-    let args = (inbox, receiver, GENESIS, crate::seed_relay::schedule::TURN_SECS, forks).abi_encode_params();
+    let (electra, gloas) = (vec![FixedBytes::<4>::from(FULU)], vec![FixedBytes::<4>::from(GLOAS)]);
+    let args = (inbox, receiver, GENESIS, crate::seed_relay::schedule::TURN_SECS, electra, gloas).abi_encode_params();
     assert_eq!(deploy(&ethereum.client, deployer, "SeedRelay.sol/SeedRelay.json", &args).await, relay);
     (relay, receiver, inbox)
 }

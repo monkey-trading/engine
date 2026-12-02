@@ -9,13 +9,14 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::config::SeedRelaySection;
 use crate::seed_relay::schedule::{draw_deadline, last_final_turn};
-use crate::seed_relay::state::{prove_mix, synthetic_state};
+use crate::seed_relay::state::{Layout, prove_mix, synthetic_state};
 use crate::test_support::{Alert, capture_alerts_and_resolutions};
 
 use super::*;
 
 mod anchor;
 mod balance;
+mod forks;
 mod nonce;
 pub(crate) mod scenario;
 
@@ -23,6 +24,7 @@ const GENESIS: u64 = 1_606_824_023;
 /// The turn whose draw deadline last passed; the two after it are open.
 const FINAL: u64 = 20_763;
 const FULU: [u8; 4] = [6, 0, 0, 0];
+const GLOAS: [u8; 4] = [7, 0, 0, 0];
 
 #[tokio::test]
 async fn open_turns_are_relayed_one_at_a_time_from_one_proven_state() {
@@ -259,23 +261,6 @@ async fn the_anchor_is_the_first_block_after_missed_slots_and_never_a_foreign_ch
     assert!(named(&mut alerts, "seed_relay_failed").iter().any(|a| a["message"].contains("as its parent")));
 }
 
-#[tokio::test]
-async fn a_state_that_is_not_the_headers_or_a_fork_the_relay_refuses_is_not_sent() {
-    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
-    let mut fake = Fake::at(slot_past(FINAL + 2));
-    fake.header.state_root = B256::repeat_byte(3);
-    fake.roots = BTreeMap::from([(GENESIS + 12 * (fake.header.slot + 1), fake.header.root())]);
-    let fake = Arc::new(fake);
-    relayer(&fake).poll().await;
-    assert!(fake.sent.lock().unwrap().is_empty());
-    assert!(named(&mut alerts, "seed_relay_failed").iter().any(|a| a["message"].contains("hashes to")));
-    let mut fake = Fake::at(slot_past(FINAL + 2));
-    fake.accepts = false;
-    let fake = Arc::new(fake);
-    relayer(&fake).poll().await;
-    assert!(fake.sent.lock().unwrap().is_empty());
-}
-
 // ── Helpers ──
 
 /// What the fake Inbox asks for a ticket's submission.
@@ -294,7 +279,8 @@ struct Fake {
     header: BeaconBlockHeader,
     state: Vec<u8>,
     roots: BTreeMap<u64, B256>,
-    accepts: bool,
+    /// The forks the relay reads, with their layouts.
+    forks: Vec<([u8; 4], Layout)>,
     balance: Mutex<U256>,
     states: Mutex<usize>,
     sent: Mutex<Vec<SentRelay>>,
@@ -320,8 +306,13 @@ impl Fake {
     }
 
     fn at(slot: u64) -> Self {
-        let state = synthetic_state(slot, FULU, mix);
-        let state_root = prove_mix(&state, seed_epoch(FINAL + 1, GENESIS).unwrap()).unwrap().state_root;
+        Self::of(Layout::Electra, FULU, slot)
+    }
+
+    /// `at`, with the beacon node's state of `layout` naming fork `version`.
+    fn of(layout: Layout, version: [u8; 4], slot: u64) -> Self {
+        let state = synthetic_state(layout, slot, version, mix);
+        let state_root = prove_mix(&state, layout, seed_epoch(FINAL + 1, GENESIS).unwrap()).unwrap().state_root;
         let header = BeaconBlockHeader {
             slot,
             proposer_index: 7,
@@ -343,7 +334,7 @@ impl Fake {
             roots: BTreeMap::from([(GENESIS + 12 * (slot + 1), header.root())]),
             header,
             state,
-            accepts: true,
+            forks: vec![(FULU, Layout::Electra), (GLOAS, Layout::Gloas)],
             balance: Mutex::new(parse_ether("1").unwrap()),
             states: Mutex::new(0),
             sent: Mutex::new(Vec::new()),
@@ -398,8 +389,8 @@ impl SeedChains for Arc<Fake> {
         Ok(self.state.clone())
     }
 
-    async fn accepts_fork(&self, version: [u8; 4]) -> anyhow::Result<bool> {
-        Ok(self.accepts && version == FULU)
+    async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {
+        Ok(self.forks.iter().find(|fork| fork.0 == version).map(|fork| fork.1))
     }
 
     async fn submission_cost(&self, inbox: Address) -> anyhow::Result<U256> {

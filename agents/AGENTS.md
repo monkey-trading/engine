@@ -568,7 +568,8 @@ an index: load only the rule whose hint matches the current action.
   (`seed_relay/`, `[seed_relay]`, in either mode, for the process's life, a member's following included: each poll reads the seed receiver on Arbitrum through its own
   custody quorum at one block of the custody credit tag (`latest` in production), raises `seed_missing` while the turn whose draw deadline passed has no seed and
   `seed_relayer_unfunded`, and relays the two upcoming turns' seeds the receiver lacks, one transaction in flight at a time, raising `seed_relay_failed`;
-  it proves each from the beacon node's finalized Fulu state with its own SSZ code, `seed_relay/state.rs`, finds the
+  it proves each from the beacon node's finalized Fulu or Gloas state with its own SSZ code, in the layout the relay
+  reads the state's fork version in (`seed_relay/state.rs`, Gloas's progressive trees in `seed_relay/ssz.rs`), finds the
   EIP-4788 entry holding the block's root and reads the relay through a strict majority of its Ethereum providers,
   and sends through its signing endpoint with a relayer key apart from the checkpoint relayer's), the
   `/v1/house/state` read of the protocol parameters (with the seq that set them, and from `V54` the toxicity
@@ -841,8 +842,9 @@ an index: load only the rule whose hint matches the current action.
   engine mirrors from `V56` and holds to its own limits. `src/GovernanceRecord.sol` is the record each schedule
   creates as it deploys (`governanceRecord()`): the registry's timelock fills it once (`setGovernanceContracts`) with a
   vote contract over the schedule and a fault proof contract over its vault, which the node binds the contracts it
-  mirrors to (`test/GovernanceRecord.t.sol`). `test/fixtures/seed-relay/mainnet.json` is recorded mainnet data, which
-  `scripts/seed-relay-fixtures.sh` regenerates. `foundry.toml` enables the
+  mirrors to (`test/GovernanceRecord.t.sol`). `test/fixtures/seed-relay/mainnet.json` and `sepolia.json` are recorded Fulu and
+  Gloas data, which `scripts/seed-relay-fixtures.sh` regenerates; `SeedRelay` takes the fork versions it accepts in
+  two lists, Electra's layout (Electra and Fulu) and Gloas's, and proves at each layout's generalized indices. `foundry.toml` enables the
   optimizer, without which the vault exceeds EIP-170's size limit.
 - **config/** — node configs. `dev.toml` runs the TEE, custody and feeds as mocks on one machine,
   and checks the clock against public Roughtime servers, citing each server's key source;
@@ -1232,9 +1234,10 @@ an index: load only the rule whose hint matches the current action.
   replays and checks against the alpha's, and a raised entitlement is refused;
   `dev-seed-relay.sh`, the seed relay scenario on two Anvil chains, one as Ethereum with its EIP-4788
   contract and one as Arbitrum, with a stand-in bridge applying the alias and a stand-in beacon node: the
-  relayer relays three daily seeds, a wrong epoch or sender reverts, and with the beacon node stopped
-  `seed_relay_failed` and then `seed_missing` fire; `seed-relay-fixtures.sh`, which regenerates the
-  relay's recorded mainnet fixture from a named epoch (run by hand; it downloads a mainnet state);
+  relayer relays three daily seeds, two from Fulu states and, once the stand-in forks to Gloas, one from a Gloas
+  state, a wrong epoch, fork version or sender reverts, and with the beacon node stopped `seed_relay_failed` and
+  then `seed_missing` fire; `seed-relay-fixtures.sh`, which regenerates the relay's recorded mainnet or Sepolia
+  fixture from a named epoch (run by hand; it downloads a state);
   `dev-staking-reads.sh`, the staking reads scenario on Anvil: forty candidates register and thirty-five are
   approved, `/v1/operators` lists them with the chain's votes and the final block it names, three
   distribution epochs close and `/v1/monkey/distributions` lists them, a later delegation shows in a later
@@ -1933,8 +1936,9 @@ Run from the repo root:
   across a delegation and a restart, and each saved answer verified with `engine verify-response`)
 - Seed relay dev scenario: `./scripts/dev-seed-relay.sh` (the same requirements; two Anvil chains, the
   relayer built from a node config, three seeds relayed, refused relays, and the alerts with the beacon node
-  stopped); the relay's mainnet fixture: `scripts/seed-relay-fixtures.sh <epoch>` (needs `curl`, `jq`,
-  `python3` and Cargo, reads public mainnet endpoints, and downloads a 340 MB state)
+  stopped); the relay's recorded fixtures: `scripts/seed-relay-fixtures.sh <mainnet|sepolia> <epoch>` (needs `curl`,
+  `jq`, `python3` and Cargo, reads the network's public endpoints, and downloads a state, 340 MB on mainnet and
+  4 MB on Sepolia)
 - Operator handover dev scenario: `./scripts/dev-operator-handover.sh` (the same requirements; A runs
   as the operator in effect with rotation on, an election names B and, past its effective time, B
   takes the keys and the log from A through the handover listener, A exits, a withdrawal A

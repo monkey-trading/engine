@@ -85,7 +85,8 @@ impl BeaconApi {
         Ok(answer.data.header.message)
     }
 
-    /// The state after the block at `slot`, serialized; the beacon node must name it a Fulu state.
+    /// The state after the block at `slot`, serialized; the beacon node must name it a Fulu or a Gloas
+    /// state.
     /// Error cases:
     /// - the request fails, takes longer than `state_timeout`, answers other than 200, names another
     ///   fork, or answers more than `MAX_STATE_BYTES`
@@ -97,8 +98,8 @@ impl BeaconApi {
             let version = response.headers().get("eth-consensus-version").and_then(|v| v.to_str().ok());
             // A fork's state needs a node release that reads it, and a relay that accepts its version.
             ensure!(
-                version == Some("fulu"),
-                "the beacon node serves a {version:?} state; this node reads Fulu states only"
+                matches!(version, Some("fulu" | "gloas")),
+                "the beacon node serves a {version:?} state; this node reads Fulu and Gloas states only"
             );
             self.body(response, MAX_STATE_BYTES).await
         };
@@ -217,13 +218,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_state_not_named_fulu_is_refused_with_the_message_the_runbook_routes_on() {
-        for version in [Some("deneb"), None] {
+    async fn a_state_not_named_fulu_or_gloas_is_refused_with_the_message_the_runbook_routes_on() {
+        for version in [Some("deneb"), Some("heze"), None] {
             let error = serving(200, version, b"state").await.state(7).await.unwrap_err();
             let message = format!("{error:#}");
-            assert!(message.contains("this node reads Fulu states only"), "{version:?}: {message}");
+            assert!(message.contains("this node reads Fulu and Gloas states only"), "{version:?}: {message}");
         }
-        assert_eq!(serving(200, Some("fulu"), b"state").await.state(7).await.unwrap(), b"state");
+        for version in ["fulu", "gloas"] {
+            assert_eq!(serving(200, Some(version), b"state").await.state(7).await.unwrap(), b"state");
+        }
     }
 
     #[tokio::test]

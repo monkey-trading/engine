@@ -1,39 +1,54 @@
 #!/usr/bin/env bash
-# Regenerates contracts/test/fixtures/seed-relay/mainnet.json, the recorded mainnet data the
-# SeedRelay tests prove against, from a named mainnet epoch:
-#   scripts/seed-relay-fixtures.sh <epoch> [missed-epoch]
-# The epoch must be one SeedSchedule fixes for some turn under mainnet's genesis time, and within
-# the 65,536 epochs before the finalized state. The script downloads that state (about 340 MB, SSZ)
-# from a checkpoint-sync server, builds the witnesses with the seed relayer's own code
-# (crates/node/examples/seed_witness.rs), and checks every mix two ways that do not use it: the
-# beacon API's randao read, and the prevRandao of the first execution block after the epoch. It also
-# records an epoch whose next epoch's first slot was missed (the latest before the state unless
-# named): the last block before that slot, whose EIP-4788 entry is the first block after the gap.
+# Regenerates contracts/test/fixtures/seed-relay/<network>.json, the recorded data the SeedRelay tests
+# prove against, from a named epoch of Ethereum mainnet or Sepolia:
+#   scripts/seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]
+# The epoch must be one SeedSchedule fixes for some turn under the network's genesis time, and within
+# the 65,536 epochs before the finalized state. The script downloads that state (SSZ: about 340 MB on
+# mainnet, 4 MB on Sepolia) from a checkpoint-sync server, which must name it a Fulu or a Gloas state,
+# builds the witnesses with the seed relayer's own code (crates/node/examples/seed_witness.rs) in that
+# fork's layout, and checks every mix two ways that do not use it: the beacon API's randao read, and
+# the prevRandao of the first execution block after the epoch. It also records an epoch whose next
+# epoch's first slot was missed (the latest before the state unless named): the last block before that
+# slot, whose EIP-4788 entry is the first block after the gap.
 # Overrides: BEACON_API (headers, blocks, randao), STATE_API (the finalized state), EXECUTION_RPC.
 # Needs curl, jq, python3 and Cargo. Reads public endpoints only; writes only the fixture.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-epoch="${1:?usage: seed-relay-fixtures.sh <epoch> [missed-epoch]}"
-missed="${2:-}"
-beacon="${BEACON_API:-https://ethereum-beacon-api.publicnode.com}"
-state_api="${STATE_API:-https://sync-mainnet.beaconcha.in}"
-rpc="${EXECUTION_RPC:-https://ethereum-rpc.publicnode.com}"
-genesis=1606824023
-out="$root/contracts/test/fixtures/seed-relay/mainnet.json"
+usage="usage: seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]"
+network="${1:?$usage}"
+epoch="${2:?$usage}"
+missed="${3:-}"
+case "$network" in
+  mainnet)
+    genesis=1606824023
+    beacon="${BEACON_API:-https://ethereum-beacon-api.publicnode.com}"
+    state_api="${STATE_API:-https://sync-mainnet.beaconcha.in}"
+    rpc="${EXECUTION_RPC:-https://ethereum-rpc.publicnode.com}"
+    ;;
+  sepolia)
+    genesis=1655733600
+    beacon="${BEACON_API:-https://ethereum-sepolia-beacon-api.publicnode.com}"
+    state_api="${STATE_API:-https://checkpoint-sync.sepolia.ethpandaops.io}"
+    rpc="${EXECUTION_RPC:-https://ethereum-sepolia-rpc.publicnode.com}"
+    ;;
+  *) echo "$usage" >&2; exit 1 ;;
+esac
+out="$root/contracts/test/fixtures/seed-relay/$network.json"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 get() { curl -sSf --max-time 60 --retry 3 "$@"; }
-rpc_block() {
-  get -X POST -H 'content-type: application/json' \
-    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByNumber\",\"params\":[\"$1\",false]}" "$rpc" |
-    jq -e '.result'
-}
-# The execution block in the beacon block at `slot`, which must exist.
+# The execution block of the beacon block at `slot`, which must exist: the payload in a Fulu block, or
+# the one a Gloas block's bid commits to, which its builder must have revealed.
 execution_at_slot() {
-  local number
-  number="$(get "$beacon/eth/v1/beacon/blinded_blocks/$1" | jq -er '.data.message.body.execution_payload_header.block_number')"
-  rpc_block "$(printf '0x%x' "$number")"
+  local hash block
+  hash="$(get "$beacon/eth/v2/beacon/blocks/$1" |
+    jq -er '.data.message.body | .execution_payload.block_hash // .signed_execution_payload_bid.message.block_hash')"
+  block="$(get -X POST -H 'content-type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockByHash\",\"params\":[\"$hash\",false]}" "$rpc" |
+    jq -c '.result')"
+  [ "$block" != null ] || { echo "slot $1's execution block $hash is not on the execution chain" >&2; exit 1; }
+  echo "$block"
 }
 # The first existing slot at or after `$1`, within an epoch of it.
 first_block_from() {
@@ -65,18 +80,23 @@ import sys
 e, g = int(sys.argv[1]), int(sys.argv[2])
 turns = [t for t in range(18000, 40000) if (t * 86400 + 81000 - 86400 - 172800 - g) // 384 == e]
 print(turns[0] if turns else '')" "$epoch" "$genesis")"
-[ -n "$scheduled" ] || { echo "epoch $epoch seeds no turn under mainnet's genesis time" >&2; exit 1; }
+[ -n "$scheduled" ] || { echo "epoch $epoch seeds no turn under $network's genesis time" >&2; exit 1; }
 
 # The finalized state, and its block's header and root.
 curl -sSf --max-time 1200 -H 'Accept: application/octet-stream' -D "$work/state.headers" -o "$work/state.ssz" \
   "$state_api/eth/v2/debug/beacon/states/finalized"
-grep -qi '^eth-consensus-version: fulu' "$work/state.headers" || { echo "the state is not a Fulu state" >&2; exit 1; }
+fork="$(tr -d '\r' < "$work/state.headers" | sed -n 's/^[Ee]th-[Cc]onsensus-[Vv]ersion: *//p')"
+case "$fork" in
+  fulu) layout=electra ;;
+  gloas) layout=gloas ;;
+  *) echo "the state is a '$fork' state, neither Fulu nor Gloas" >&2; exit 1 ;;
+esac
 state_slot="$(python3 -I -c "import sys,struct; print(struct.unpack('<Q', open(sys.argv[1],'rb').read(48)[40:48])[0])" "$work/state.ssz")"
 get "$beacon/eth/v1/beacon/headers/$state_slot" > "$work/header.json"
 beacon_root="$(jq -er '.data.root' "$work/header.json")"
 witness() {
   CARGO_INCREMENTAL=0 cargo run --quiet --locked --manifest-path "$root/Cargo.toml" -p engine-node \
-    --example seed_witness -- "$work/state.ssz" "$work/header.json" "$1"
+    --example seed_witness -- "$work/state.ssz" "$work/header.json" "$1" "$layout"
 }
 witness "$epoch" > "$work/witness.json"
 first="$(check_mix "$epoch" "$(jq -er '.seed' "$work/witness.json")")"
@@ -132,4 +152,4 @@ jq -n --slurpfile witness "$work/witness.json" --slurpfile missed "$work/missed.
       }
     }
   }' > "$out"
-echo "wrote $out: epoch $epoch (turn $scheduled) and missed-slot epoch $missed from slot $state_slot's state"
+echo "wrote $out: epoch $epoch (turn $scheduled) and missed-slot epoch $missed from slot $state_slot's $fork state"

@@ -6,12 +6,13 @@ import {IInbox, SeedRelay} from "../src/SeedRelay.sol";
 import {SeedReceiver} from "../src/SeedReceiver.sol";
 import {MockInbox} from "./mocks/MockInbox.sol";
 
-/// The relay against recorded mainnet data (`test/fixtures/seed-relay/mainnet.json`, which
-/// `scripts/seed-relay-fixtures.sh` regenerates): a finalized Fulu block, its state's branches to
-/// `fork.current_version` and to two epochs' mixes, and the last block before a missed slot. Each
-/// proven seed is checked against the prevRandao of the first execution block after its epoch, which
-/// mainnet's execution layer records apart from the beacon state.
-contract SeedRelayTest is Test {
+/// The relay against recorded data (`test/fixtures/seed-relay/`, which `scripts/seed-relay-fixtures.sh`
+/// regenerates): a finalized block, its state's branches to `fork.current_version` and to two epochs'
+/// mixes, and the last block before a missed slot. Each proven seed is checked against the prevRandao
+/// of the first execution block after its epoch, which the execution layer records apart from the
+/// beacon state. Each network's suite below runs it on one fixture, with the relay deployed as that
+/// network's would be.
+abstract contract SeedRelayTest is Test {
     /// EIP-4788's contract, its runtime code as the EIP specifies it, and the address the protocol
     /// writes each block's parent beacon root from.
     address internal constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
@@ -20,8 +21,6 @@ contract SeedRelayTest is Test {
     address internal constant SYSTEM = 0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE;
     /// The ring buffer holds this many timestamps, about 27 hours of 12-second slots.
     uint64 internal constant HISTORY_BUFFER_LENGTH = 8191;
-    bytes4 internal constant FULU = 0x06000000;
-    bytes4 internal constant ELECTRA = 0x05000000;
 
     string internal json;
     uint64 internal genesis;
@@ -33,22 +32,33 @@ contract SeedRelayTest is Test {
     SeedReceiver internal receiver;
     HeaderRoot internal hasher;
 
+    /// The fixture's path.
+    function fixture() internal pure virtual returns (string memory);
+    /// The network's fork versions with the Electra layout, then those with the Gloas layout.
+    function electraForks() internal pure virtual returns (bytes4[] memory);
+    function gloasForks() internal pure virtual returns (bytes4[] memory);
+    /// The lengths of the fixture's branches to `fork.current_version` and to a mix, its layout's.
+    function proofLengths() internal pure virtual returns (uint256 fork, uint256 seed);
+
     function setUp() public {
-        json = vm.readFile("test/fixtures/seed-relay/mainnet.json");
+        json = vm.readFile(fixture());
         genesis = uint64(vm.parseJsonUint(json, ".beaconGenesisTime"));
         turn = uint64(vm.parseJsonUint(json, ".turn"));
         epoch = uint64(vm.parseJsonUint(json, ".proof.epoch"));
         timestamp = uint64(vm.parseJsonUint(json, ".timestamp"));
         vm.etch(BEACON_ROOTS, BEACON_ROOTS_CODE);
         inbox = new MockInbox();
-        (relay, receiver) = deploy(genesis, forks(FULU, ELECTRA));
+        (relay, receiver) = deploy(genesis, electraForks(), gloasForks());
         recordBeaconRoot(timestamp, vm.parseJsonBytes32(json, ".proof.beaconRoot"));
-        hasher = new HeaderRoot(inbox, address(receiver), genesis, forks(FULU, ELECTRA));
+        hasher = new HeaderRoot(inbox, address(receiver), genesis, electraForks(), gloasForks());
     }
 
-    function test_ProvesAMainnetEpochsMixAndSendsItToTheReceiver() public {
-        assertEq(relay.seedEpoch(turn), epoch, "mainnet's schedule fixes the fixture's epoch");
+    function test_ProvesARecordedEpochsMixAndSendsItToTheReceiver() public {
+        assertEq(relay.seedEpoch(turn), epoch, "the network's schedule fixes the fixture's epoch");
         SeedRelay.Witness memory witness = witnessAt(".proof", timestamp);
+        (uint256 forkLength, uint256 seedLength) = proofLengths();
+        assertEq(witness.forkProof.length, forkLength);
+        assertEq(witness.seedProof.length, seedLength);
         assertEq(witness.seed, vm.parseJsonBytes32(json, ".firstBlockAfter.prevRandao"));
         assertEq(witness.seed, vm.parseJsonBytes32(json, ".firstBlockAfter.beaconApiRandao"));
         vm.warp(timestamp + 1 hours);
@@ -195,14 +205,51 @@ contract SeedRelayTest is Test {
     }
 
     function test_RevertWhen_TheStatesForkIsNotAccepted() public {
-        uint64 later = deployFor(epoch, forks(ELECTRA, ELECTRA));
         SeedRelay.Witness memory witness = witnessAt(".proof", timestamp);
+        bytes4 version = witness.forkVersion;
+        // Every fork of the network but the state's, as a relay deployed before that fork lists them.
+        (bytes4[] memory electra, bytes4[] memory gloas) =
+            (without(electraForks(), version), without(gloasForks(), version));
+        uint64 later = deployFor(epoch, electra, gloas);
         vm.warp(timestamp + 1);
         (SeedRelay.Fees memory fees, uint256 value) = feesFor(witness);
-        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, FULU));
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, version));
         relay.relay{value: value}(later, witness, fees);
-        // Claiming the accepted fork does not prove it: the state's version is Fulu's.
-        witness.forkVersion = ELECTRA;
+        // Claiming an accepted fork does not prove it: the state names its own version.
+        bytes4[] memory accepted = electra.length > 0 ? electra : gloas;
+        witness.forkVersion = accepted[0];
+        vm.expectRevert(SeedRelay.InvalidForkProof.selector);
+        relay.relay{value: value}(later, witness, fees);
+    }
+
+    function test_RevertWhen_TheWitnessClaimsAnotherAcceptedFork() public {
+        SeedRelay.Witness memory witness = witnessAt(".proof", timestamp);
+        bytes4 version = witness.forkVersion;
+        vm.warp(timestamp + 1);
+        (SeedRelay.Fees memory fees, uint256 value) = feesFor(witness);
+        bytes4[][2] memory accepted = [electraForks(), gloasForks()];
+        for (uint256 kind = 0; kind < 2; ++kind) {
+            for (uint256 i = 0; i < accepted[kind].length; ++i) {
+                if (accepted[kind][i] == version) continue;
+                witness.forkVersion = accepted[kind][i];
+                vm.expectRevert(SeedRelay.InvalidForkProof.selector);
+                relay.relay{value: value}(turn, witness, fees);
+            }
+        }
+    }
+
+    function test_RevertWhen_TheStatesForkIsListedWithTheOtherLayout() public {
+        SeedRelay.Witness memory witness = witnessAt(".proof", timestamp);
+        bytes4 version = witness.forkVersion;
+        // The state's version moved to the other layout's list: its branches sit at other indices.
+        bool gloasState = relay.forkLayout(version) == SeedRelay.Layout.Gloas;
+        bytes4[] memory moved = new bytes4[](1);
+        moved[0] = version;
+        uint64 later = gloasState
+            ? deployFor(epoch, moved, without(gloasForks(), version))
+            : deployFor(epoch, without(electraForks(), version), moved);
+        vm.warp(timestamp + 1);
+        (SeedRelay.Fees memory fees, uint256 value) = feesFor(witness);
         vm.expectRevert(SeedRelay.InvalidForkProof.selector);
         relay.relay{value: value}(later, witness, fees);
     }
@@ -212,21 +259,25 @@ contract SeedRelayTest is Test {
         vm.warp(timestamp + 1);
         (SeedRelay.Fees memory fees, uint256 value) = feesFor(witness);
         bytes32 flip = bytes32(uint256(1) << bit);
-        position = bound(position, 0, 31);
-        if (position < 22) {
+        (uint256 seeds, uint256 forks_) = (witness.seedProof.length, witness.forkProof.length);
+        position = bound(position, 0, seeds + forks_ + 1);
+        if (position < seeds) {
             witness.seedProof[position] ^= flip;
             vm.expectRevert(SeedRelay.InvalidSeedProof.selector);
-        } else if (position < 30) {
-            witness.forkProof[position - 22] ^= flip;
+        } else if (position < seeds + forks_) {
+            witness.forkProof[position - seeds] ^= flip;
             vm.expectRevert(SeedRelay.InvalidForkProof.selector);
-        } else if (position == 30) {
+        } else if (position == seeds + forks_) {
             witness.seed ^= flip;
             vm.expectRevert(SeedRelay.InvalidSeedProof.selector);
         } else {
             witness.forkVersion ^= bytes4(uint32(1) << (bit % 32));
             // A version this relay does not accept is refused before its branch is read.
-            if (relay.acceptedFork(witness.forkVersion)) vm.expectRevert(SeedRelay.InvalidForkProof.selector);
-            else vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, witness.forkVersion));
+            if (relay.forkLayout(witness.forkVersion) != SeedRelay.Layout.None) {
+                vm.expectRevert(SeedRelay.InvalidForkProof.selector);
+            } else {
+                vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, witness.forkVersion));
+            }
         }
         relay.relay{value: value}(turn, witness, fees);
     }
@@ -236,11 +287,19 @@ contract SeedRelayTest is Test {
         vm.warp(timestamp + 1);
         (SeedRelay.Fees memory fees, uint256 value) = feesFor(witness);
         bytes32[] memory seedProof = witness.seedProof;
-        witness.seedProof = new bytes32[](21);
+        bytes32[] memory forkProof = witness.forkProof;
+        // One sibling short, or one more after the genuine branch.
+        witness.seedProof = shortened(seedProof);
+        vm.expectRevert(SeedRelay.InvalidSeedProof.selector);
+        relay.relay{value: value}(turn, witness, fees);
+        witness.seedProof = extended(seedProof);
         vm.expectRevert(SeedRelay.InvalidSeedProof.selector);
         relay.relay{value: value}(turn, witness, fees);
         witness.seedProof = seedProof;
-        witness.forkProof = new bytes32[](9);
+        witness.forkProof = shortened(forkProof);
+        vm.expectRevert(SeedRelay.InvalidForkProof.selector);
+        relay.relay{value: value}(turn, witness, fees);
+        witness.forkProof = extended(forkProof);
         vm.expectRevert(SeedRelay.InvalidForkProof.selector);
         relay.relay{value: value}(turn, witness, fees);
     }
@@ -269,40 +328,71 @@ contract SeedRelayTest is Test {
     }
 
     function test_RevertWhen_TheDeploymentNamesNothingToTrust() public {
+        (bytes4[] memory electra, bytes4[] memory gloas) = (electraForks(), gloasForks());
         vm.expectRevert(SeedRelay.ZeroAddress.selector);
-        new SeedRelay(IInbox(address(0)), address(receiver), genesis, 1 days, forks(FULU, FULU));
+        new SeedRelay(IInbox(address(0)), address(receiver), genesis, 1 days, electra, gloas);
         vm.expectRevert(SeedRelay.ZeroAddress.selector);
-        new SeedRelay(inbox, address(0), genesis, 1 days, forks(FULU, FULU));
+        new SeedRelay(inbox, address(0), genesis, 1 days, electra, gloas);
         vm.expectRevert(SeedRelay.NoForks.selector);
-        new SeedRelay(inbox, address(receiver), genesis, 1 days, new bytes4[](0));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, new bytes4[](0), new bytes4[](0));
+        bytes4[] memory zero = new bytes4[](1);
         vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
-        new SeedRelay(inbox, address(receiver), genesis, 1 days, forks(FULU, bytes4(0)));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, electra, zero);
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkNotAccepted.selector, bytes4(0)));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, zero, gloas);
+    }
+
+    function test_RevertWhen_AForkIsListedTwice() public {
+        bytes4[] memory electra = electraForks();
+        bytes4[] memory twice = new bytes4[](2);
+        (twice[0], twice[1]) = (electra[0], electra[0]);
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkListedTwice.selector, electra[0]));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, twice, new bytes4[](0));
+        // In both layouts' lists.
+        vm.expectRevert(abi.encodeWithSelector(SeedRelay.ForkListedTwice.selector, electra[0]));
+        new SeedRelay(inbox, address(receiver), genesis, 1 days, electra, electra);
+    }
+
+    function test_EachListedForkHasItsLayoutAndNoOtherIsAccepted() public view {
+        bytes4[] memory electra = electraForks();
+        bytes4[] memory gloas = gloasForks();
+        for (uint256 i = 0; i < electra.length; ++i) {
+            assertEq(uint8(relay.forkLayout(electra[i])), uint8(SeedRelay.Layout.Electra));
+        }
+        for (uint256 i = 0; i < gloas.length; ++i) {
+            assertEq(uint8(relay.forkLayout(gloas[i])), uint8(SeedRelay.Layout.Gloas));
+        }
+        assertEq(uint8(relay.forkLayout(0x04000000)), uint8(SeedRelay.Layout.None));
+        assertEq(uint8(relay.forkLayout(bytes4(0))), uint8(SeedRelay.Layout.None));
     }
 
     // ── Helpers ──
 
-    /// A relay and receiver pair with `forks_`, as the deployment pairs them: the receiver names the
-    /// relay's address before the relay exists.
-    function deploy(uint64 genesis_, bytes4[] memory forks_) internal returns (SeedRelay, SeedReceiver) {
+    /// A relay and receiver pair accepting `electra` and `gloas`, as the deployment pairs them: the
+    /// receiver names the relay's address before the relay exists.
+    function deploy(uint64 genesis_, bytes4[] memory electra, bytes4[] memory gloas)
+        internal
+        returns (SeedRelay, SeedReceiver)
+    {
         address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
         SeedReceiver receiver_ = new SeedReceiver(next, genesis_, 1 days);
-        SeedRelay relay_ = new SeedRelay(inbox, address(receiver_), genesis_, 1 days, forks_);
+        SeedRelay relay_ = new SeedRelay(inbox, address(receiver_), genesis_, 1 days, electra, gloas);
         assertEq(address(relay_), next);
         return (relay_, receiver_);
     }
 
     /// Redeploys with a genesis time that makes `target` the epoch of the turn two after the
     /// fixture's, whose draw deadline is two days later; returns that turn. The header's slots are
-    /// mainnet's either way.
+    /// the network's either way.
     function deployFor(uint64 target) internal returns (uint64) {
-        return deployFor(target, forks(FULU, ELECTRA));
+        return deployFor(target, electraForks(), gloasForks());
     }
 
-    function deployFor(uint64 target, bytes4[] memory forks_) internal returns (uint64 later) {
+    function deployFor(uint64 target, bytes4[] memory electra, bytes4[] memory gloas) internal returns (uint64 later) {
         later = turn + 2;
         uint64 shifted =
             target > epoch ? genesis + 2 days - (target - epoch) * 384 : genesis + 2 days + (epoch - target) * 384;
-        (relay, receiver) = deploy(shifted, forks_);
+        (relay, receiver) = deploy(shifted, electra, gloas);
         assertEq(relay.seedEpoch(later), target);
     }
 
@@ -351,16 +441,88 @@ contract SeedRelayTest is Test {
         assertTrue(ok);
     }
 
-    function forks(bytes4 a, bytes4 b) internal pure returns (bytes4[] memory list) {
-        list = new bytes4[](2);
-        (list[0], list[1]) = (a, b);
+    /// `versions` without `version`.
+    function without(bytes4[] memory versions, bytes4 version) internal pure returns (bytes4[] memory kept) {
+        uint256 count = 0;
+        for (uint256 i = 0; i < versions.length; ++i) {
+            if (versions[i] != version) ++count;
+        }
+        kept = new bytes4[](count);
+        count = 0;
+        for (uint256 i = 0; i < versions.length; ++i) {
+            if (versions[i] != version) kept[count++] = versions[i];
+        }
+    }
+
+    function shortened(bytes32[] memory branch) internal pure returns (bytes32[] memory cut) {
+        cut = new bytes32[](branch.length - 1);
+        for (uint256 i = 0; i < cut.length; ++i) {
+            cut[i] = branch[i];
+        }
+    }
+
+    function extended(bytes32[] memory branch) internal pure returns (bytes32[] memory longer) {
+        longer = new bytes32[](branch.length + 1);
+        for (uint256 i = 0; i < branch.length; ++i) {
+            longer[i] = branch[i];
+        }
+    }
+
+    function list(bytes4 a, bytes4 b) internal pure returns (bytes4[] memory versions) {
+        versions = new bytes4[](2);
+        (versions[0], versions[1]) = (a, b);
+    }
+
+    function list(bytes4 a) internal pure returns (bytes4[] memory versions) {
+        versions = new bytes4[](1);
+        versions[0] = a;
+    }
+}
+
+/// Mainnet's Fulu state (`mainnet.json`), with the relay accepting Electra and Fulu in the Electra
+/// layout and Gloas, which mainnet has not scheduled, in the Gloas layout.
+contract SeedRelayMainnetTest is SeedRelayTest {
+    function fixture() internal pure override returns (string memory) {
+        return "test/fixtures/seed-relay/mainnet.json";
+    }
+
+    function electraForks() internal pure override returns (bytes4[] memory) {
+        return list(0x05000000, 0x06000000);
+    }
+
+    function gloasForks() internal pure override returns (bytes4[] memory) {
+        return list(0x07000000);
+    }
+
+    function proofLengths() internal pure override returns (uint256, uint256) {
+        return (8, 22);
+    }
+}
+
+/// Sepolia's Gloas state (`sepolia.json`), with the relay accepting Sepolia's Electra and Fulu in the
+/// Electra layout and its Gloas in the Gloas layout.
+contract SeedRelaySepoliaTest is SeedRelayTest {
+    function fixture() internal pure override returns (string memory) {
+        return "test/fixtures/seed-relay/sepolia.json";
+    }
+
+    function electraForks() internal pure override returns (bytes4[] memory) {
+        return list(0x90000074, 0x90000075);
+    }
+
+    function gloasForks() internal pure override returns (bytes4[] memory) {
+        return list(0x90000076);
+    }
+
+    function proofLengths() internal pure override returns (uint256, uint256) {
+        return (7, 24);
     }
 }
 
 /// `SeedRelay`'s header hashing, for a test to record a synthetic header's root.
 contract HeaderRoot is SeedRelay {
-    constructor(IInbox inbox_, address receiver_, uint64 genesis_, bytes4[] memory forks_)
-        SeedRelay(inbox_, receiver_, genesis_, 1 days, forks_)
+    constructor(IInbox inbox_, address receiver_, uint64 genesis_, bytes4[] memory electra, bytes4[] memory gloas)
+        SeedRelay(inbox_, receiver_, genesis_, 1 days, electra, gloas)
     {}
 
     function rootOf(BeaconBlockHeader calldata header) external pure returns (bytes32) {
