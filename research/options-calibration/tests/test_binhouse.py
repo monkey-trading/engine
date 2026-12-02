@@ -155,11 +155,14 @@ def test_a_bet_taken_before_the_window_is_marked_at_its_start():
 def test_weekly_bets_taken_before_the_window_are_marked_at_its_start_and_later_ones_are_not(monkeypatch):
     seen = []
     real = H.window_pnl
-    monkeypatch.setattr(H, "window_pnl", lambda size, before, *a: seen.append(np.asarray(before).copy()) or real(size, before, *a))
+    monkeypatch.setattr(H, "window_pnl", lambda size, before, *a: seen.append((np.asarray(before).copy(), *map(np.asarray, a))) or real(size, before, *a))
     day = market(n=24 * 800, vol=VOL, seed=11)
     paths = 300
     u = np.random.default_rng(1).choice(day.starts(), paths)
     H.run_kind(day, u, "weekly", rules(), H.Mix(longshot=0.0), np.random.default_rng(2), np.full(paths, 0.5),
                np.random.default_rng(3).standard_normal((paths, H.SETTLE_NOISE_SLOTS)))
-    before = np.concatenate([b.ravel() for b in seen])
+    before, paid, value0, value1 = (np.concatenate([x[i].ravel() for x in seen]) for i in range(4))
     assert before.any() and not before.all()
+    assert np.all((value0 >= 0) & (value0 <= 1))
+    assert np.mean(value0[before] != paid[before]) > 0.9  # the mark at the window's start, not the price paid
+    assert np.mean(value0[before] != value1[before]) > 0.9  # and not the value at its end

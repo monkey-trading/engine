@@ -18,10 +18,16 @@ ALPHAS = (0.25, 0.5, 0.75, 1.0)  # rung spacing in standard deviations of the be
 HALF_WIDTHS = (1.5, 2.0, 2.5, 3.0)  # ladder half-length in the same
 
 
-def rungs_each_side(half_width_sd, step, sigma_spot):
-    """Rungs on each side of the multiple of `step` at or under the index that cover `half_width_sd` standard deviations at this
-    spacing from wherever in a step the index lies: the distance in steps and one more, since the index is up to a step above its rung."""
-    return max(1, math.ceil(half_width_sd * sigma_spot / step - 1e-9)) + 1
+def rungs_each_side(half_width_sd, step, spot, sd):
+    """Rungs on each side of the multiple of `step` at or under the index that cover `half_width_sd` standard deviations of the log
+    return (`sd` one deviation) at this spacing from wherever in a step the index lies: the distance of the upper strike in steps
+    and one more, since the index is up to a step above its rung."""
+    return max(1, math.ceil(spot * math.expm1(half_width_sd * sd) / step - 1e-9)) + 1
+
+
+def covered_sd(n, step, spot, sd):
+    """Standard deviations of the log return the upper end of such a ladder reaches at the least, with the index at the top of its step."""
+    return math.log1p((n - 1) * step / spot) / sd
 
 
 def price_step_at_the_money(alpha_eff):
@@ -95,11 +101,12 @@ def run(derived):
                     step = B.round_step(a * sd * spot)
                     a_eff = step / (sd * spot)
                     for hw in HALF_WIDTHS:
-                        n = rungs_each_side(hw, step, sd * spot)
+                        n = rungs_each_side(hw, step, spot, sd)
+                        cover = covered_sd(n, step, spot, sd)
                         rows.append({"currency": cur, "kind": kind, "vol_regime": lab, "atm_pts": atm, "sd_bps": sd * 1e4, "alpha": a,
                                      "step_usd": step, "alpha_eff": a_eff, "half_width_sd": hw, "rungs_each_side": n,
-                                     "rungs": 2 * n + 1, "covers_sd": n * a_eff, "price_step_at_the_money": price_step_at_the_money(a_eff),
-                                     "outside_share": outside_share(z, n * a_eff), "series_per_year": (2 * n + 1) * PER_YEAR[kind]})
+                                     "rungs": 2 * n + 1, "covers_sd": cover, "price_step_at_the_money": price_step_at_the_money(a_eff),
+                                     "outside_share": outside_share(z, cover), "series_per_year": (2 * n + 1) * PER_YEAR[kind]})
             sh = shapes[(cur, kind)]
             kappa = short[cur]["core_over_implied"][kind]  # the shape was measured on the implied level; the quote is the core's
             atm = level_quantiles(cur, short[cur], kind)["q50"]

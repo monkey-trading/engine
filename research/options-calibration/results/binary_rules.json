@@ -60,7 +60,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.7254302502535367,
-    "base_spread": 0.025,
+    "base_spread": 0.035,
     "spacing_bps": 239.0106203174085,
     "shift_bps": 59.752655079352124,
     "attack_cost_usd": {
@@ -143,7 +143,7 @@
     "alpha": 0.5,
     "half_width_sd": 2.5,
     "vol_ratio": 0.8011224862290992,
-    "base_spread": 0.025,
+    "base_spread": 0.035,
     "spacing_bps": 394.5987325488711,
     "shift_bps": 98.64968313721778,
     "attack_cost_usd": {

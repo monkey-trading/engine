@@ -239,11 +239,11 @@ and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
   level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
   either side: 15, 17 and 13 rungs at the median level, and 131,400 hourly series a year for each market.
-- **The caps** are per expiry 0.16% to 0.17% of NAV for hourly bets, 0.82% to 0.86% for daily ones and 1.23%
-  to 1.30% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
+- **The caps** are per expiry 0.16% to 0.17% of NAV for hourly bets, 0.82% to 0.86% for daily ones and 1.20%
+  to 1.28% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
   the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under
   each. The cost of sweeping both venues' books bounds a strike's payout in dollars below that, for any NAV
-  above $62,000 on an hourly BTC bet and $24.8M on a daily one.
+  above $62,000 on an hourly BTC bet and $24.7M on a daily one.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:
 
@@ -251,9 +251,9 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 |---|---|---|---|---|---|---|
 | Settlement window | 5 minutes | 30 minutes | 30 minutes | 5 minutes | 30 minutes | 30 minutes |
 | Cut-off | 20 minutes | 45 minutes | 45 minutes | 20 minutes | 45 minutes | 45 minutes |
-| Base spread | 2.5 cents | 3.5 cents | 2.5 cents | 2.5 cents | 3.5 cents | 2.5 cents |
-| Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.23% | 0.17% | 0.86% | 1.30% |
-| Per-strike cap, share of NAV | 0.21% | 1.09% | 1.64% | 0.22% | 1.14% | 1.74% |
+| Base spread | 2.5 cents | 3.5 cents | 3.5 cents | 2.5 cents | 3.5 cents | 3.5 cents |
+| Per-expiry cap, share of NAV | 0.16% | 0.82% | 1.20% | 0.17% | 0.86% | 1.28% |
+| Per-strike cap, share of NAV | 0.21% | 1.09% | 1.60% | 0.22% | 1.15% | 1.71% |
 | Per-strike ceiling | $130 | $270,000 | $1,900,000 | $1,300 | $230,000 | $2,200,000 |
 
 ## Method
@@ -358,11 +358,12 @@ fixed.
   bound each series' loss from the premiums it collected, not a day's loss, which also takes the marks at its
   start, so against clients who trade on information the day's loss has no bound the caps give.
 - The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
-  that ends at an hour; the ladder's round-number rounding is not simulated, a jump at a random moment inside
-  an hour and one after the cut-off are not modelled, each fill draws its own point of the bridge, and the
-  settlement average is taken over the log path, which differs from the arithmetic one by about a basis point
-  for an hour's move of 10%, so the hourly bets' loss is understated; and the series' own level, which the
-  next hours' moves follow more closely, is not a quote input.
+  that ends at an hour; the ladder's round-number rounding is not simulated, a bet struck with under an hour
+  left is quoted at the hourly ratio and floors, which were measured at one hour, a jump at a random moment
+  inside an hour and one after the cut-off are not modelled, each fill draws its own point of the bridge, and
+  the settlement average is taken over the log path, which differs from the arithmetic one by about a basis
+  point for an hour's move of 10%, so the hourly bets' loss is understated; and the series' own level, which
+  the next hours' moves follow more closely, is not a quote input.
 
 ## Re-running
 

@@ -70,7 +70,7 @@ def run():
                                    "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w)})
             cost = costs[P.REACH]
             e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": short[cur]["ratios"][kind],
-                 "base_spread": P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == kind]),
+                 "base_spread": max(P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == h]) for h in P.LIFE_MIN if P.LIFE_MIN[h] <= P.LIFE_MIN[kind]),
                  "spacing_bps": spacing_bps, "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
                  "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]), "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w),
                  "lag_spread_at_cutoff": spreads[c], "max_spread": P.MAX_SPREAD, "level_at_cutoff": lvl}

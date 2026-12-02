@@ -10,10 +10,9 @@ from opts import stage_window as W
 
 
 def test_rungs_cover_the_half_width_at_the_rounded_step():
-    assert L.rungs_each_side(2.0, 100.0, 100.0) == 3
-    assert L.rungs_each_side(2.0, 150.0, 100.0) == 3  # 300 covers 200, and one more for the index inside its step
-    assert L.rungs_each_side(2.0, 60.0, 100.0) == 5  # 240 covers 200
-    assert L.rungs_each_side(0.1, 500.0, 100.0) == 2
+    assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) == 6  # exp(0.4) - 1 = 0.49 of 1,000 is 5 steps, and one more
+    assert L.rungs_each_side(0.1, 500.0, 1000.0, 0.01) == 2
+    assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) > L.rungs_each_side(2.0, 100.0, 1000.0, 0.1)
 
 
 def test_price_step_at_the_money_is_the_normal_mass_in_one_rung():
@@ -132,5 +131,6 @@ def test_history_price_reads_the_side_of_the_strike():
 
 def test_the_rounded_ladder_covers_the_half_width_either_side_wherever_the_index_lies_in_a_step():
     for spot in (83_000.0, 83_017.0, 83_049.9, 83_099.9):
-        strikes = B.ladder(spot, 100.0, L.rungs_each_side(2.5, 100.0, 221.0))
-        assert strikes[0] <= spot - 2.5 * 221.0 and strikes[-1] >= spot + 2.5 * 221.0
+        sd = 0.0027
+        strikes = B.ladder(spot, 100.0, L.rungs_each_side(2.5, 100.0, 83_000.0, sd))
+        assert strikes[0] <= spot * math.exp(-2.5 * sd) and strikes[-1] >= spot * math.exp(2.5 * sd)

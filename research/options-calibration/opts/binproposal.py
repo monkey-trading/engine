@@ -9,7 +9,7 @@ LIFE_MIN = {"hourly": 60, "daily": 1440, "weekly": 10_080}
 LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
 OPTION_WINDOW_MIN = 30  # the option series' settlement average (#640): the daily and weekly bets settle as they do
-MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life takes more than a tenth of its variance
+MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life takes up to a ninth of its variance
 REACH = 0.25  # of a rung's spacing: the push a payout ceiling is priced at, an assumption (an attacker beside a strike needs less)
 DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
 BAD_QUOTE_S = 60
@@ -52,7 +52,8 @@ def pick_cutoff(window_min, lag_spreads):
 
 
 def base_spread(tails):
-    """The base spread: twice the largest gap, inside the first floor's distance, between the normal price of a strike and
+    """The base spread of one horizon's table (a bet of a longer kind passes through every shorter table's life, so its base is the
+    largest over the horizons up to its own): twice the largest gap, inside the first floor's distance, between the normal price of a strike and
     the share of history that finished beyond it (the mean of the two sides, so the sample's drift is not priced), rounded up,
     and at least `BASE_SPREAD_FLOOR`. Beyond that distance the tail floors take the price to history's share. `tails` is the
     horizon's rows of jump_tails: k, up, down and the normal's one-sided share."""
@@ -90,7 +91,9 @@ def toml(p: dict) -> str:
         "# larger side, whatever the premiums. Times are milliseconds.",
         "# The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight",
         "# between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the",
-        "# root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is then",
+        "# root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is the",
+        "# normal's chance that the settlement ends at or above the strike with no drift of the log index, N(ln(S/K)/s), where s is the",
+        "# level's deviation over the life left less two thirds of the settlement window (the average's variance). A yes price is then",
         "# floored by `tail_floors` at the strike's distance in standard deviations of that level, the tables of the lives either side of the",
         "# bet's life weighted by the log of it: `up_bps` is the least a yes price is worth above the index and `down_bps` is one less its",
         "# greatest below it, each holding at its first value inside its first distance. The price is quoted with the larger of",
