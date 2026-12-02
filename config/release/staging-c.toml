@@ -219,8 +219,8 @@ penalty = { initial_bps = 10000, decay = "730d" }
 # the node records them in the log once protocol V98 is in force, which opens sub-accounts to customers. A log
 # that records another factory refuses to start.
 [custody.sub_accounts]
-factory = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # REPLACE: the SubAccountFactory on Arbitrum Sepolia
-init_code_hash = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # REPLACE: its cloneInitCodeHash()
+factory = "0x65861275BD46181f4d30c3bC8592F97947992447"
+init_code_hash = "0x865cbf7edf649b3bc91df25710b75a270b7240fa7a16cde80d440f3a1a983a51"
 
 [checkpoints]
 # A separate endpoint from the custody providers. It signs and funds the relayer's transactions,
