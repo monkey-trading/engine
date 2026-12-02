@@ -33,7 +33,9 @@ async fn a_fork_the_relay_refuses_or_reads_in_another_layout_is_not_sent() {
     assert!(fake.sent.lock().unwrap().is_empty());
     let refused = named(&mut alerts, "seed_relay_failed");
     assert!(refused.iter().any(|a| a["message"].contains("the relay refuses fork 0x07000000")), "{refused:?}");
-    assert_eq!(*fake.states.lock().unwrap(), 1);
+    // The fork is refused before the state downloads, on every poll.
+    relayer(&fake).poll().await;
+    assert_eq!(*fake.states.lock().unwrap(), 0, "a refused fork's state is never downloaded");
     // A relay that reads the Gloas version in the Electra layout gets no proof: the state does not
     // split into Fulu's fields.
     let mut fake = Fake::of(Layout::Gloas, GLOAS, slot_past(FINAL + 2));
