@@ -6,19 +6,19 @@ use engine_core::access::receipt_access_deposit;
 use engine_core::auth::{MAX_EXPIRY_AHEAD_MS, RequestAuth};
 use engine_core::command::{AdminCommand, Command, NotesRequest};
 use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositUpdate};
-use engine_core::eip712::{self, B256, notes_subscription_hash};
+use engine_core::eip712::{self, B256, notes_redemption_hash, notes_subscription_hash};
 use engine_core::event::{Event, Reject};
 use engine_core::fixed::Rounding;
 use engine_core::notes::{NoteTerms, NotesAccrued, NotesRedeemed, NotesSubscribed, YEAR_MS};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
-use engine_core::types::{Millis, Side};
+use engine_core::types::{AccountId, Millis, Side};
 
 use crate::common::close_spread::{evidence, fund, trade};
 use crate::common::notes::{
     DAY_MS, DONOR, apply, close_due, donate, governed, holder, pass, redeem, rejection, set_terms, subscribe, terms,
 };
-use crate::common::{BTC, Client, Harness, f};
+use crate::common::{BTC, Client, Harness, f, sub_accounts};
 use crate::opened;
 
 #[test]
@@ -76,10 +76,11 @@ fn capacity_is_k_times_the_junior_equity_from_the_floor_up_and_only_donations_be
 }
 
 #[test]
-fn capacity_counts_house_capital_only_once_it_is_final() {
+fn the_junior_equity_and_capacity_count_house_capital_only_once_it_is_final() {
     // Below the floor, where only donated capital counts.
     let mut h = governed(ProtocolVersion::V95, "150000000");
     set_terms(&mut h, 1, terms(30_000));
+    let (junior, nav) = (h.engine.junior_nav(), h.engine.house_nav());
     let receipt = DepositReceipt {
         block: 9_000,
         block_hash: B256::repeat_byte(40),
@@ -95,9 +96,53 @@ fn capacity_counts_house_capital_only_once_it_is_final() {
     let events = h.cmd(Command::AccessCustodyDeposit { receipt: receipt.clone(), payer: Some(DONOR), evidence: ev });
     assert!(events.iter().any(|e| matches!(e, Event::CustodyDepositChanged { .. })), "{events:?}");
     assert_eq!(h.engine.notes_capacity(), f("0"), "a house deposit a reorganisation could reverse opens nothing");
+    assert_eq!((h.engine.house_nav(), h.engine.junior_nav()), (nav + f("1000000"), junior), "nor is it junior equity");
     let observed_at_seq = h.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
     h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Finalise { receipt, observed_at_seq })));
     assert_eq!(h.engine.notes_capacity(), f("3000000"), "three times the donation once it is final");
+    assert_eq!(h.engine.junior_nav(), junior + f("1000000"));
+}
+
+#[test]
+fn an_owner_subscribes_and_redeems_for_its_sub_account_screened_as_itself() {
+    let mut h = governed(ProtocolVersion::V95, "90000000");
+    set_terms(&mut h, 1, terms(30_000));
+    h.admin(AdminCommand::SetSubAccountFactory(sub_accounts::factory()));
+    let owner = holder(&mut h, 0x82, "2000");
+    sub_accounts::open(&mut h, &owner, 0);
+    let account = sub_accounts::sub(&owner, 0);
+    sub_accounts::transfer(&mut h, &owner, owner.account, account, "1000");
+    // Evidence naming the sub-account is not its owner's, which screens it.
+    let events = for_sub_account(&mut h, &owner, account, "100", false, account);
+    assert!(matches!(events.last(), Some(Event::NotesRejected { reason: Reject::Access { .. }, .. })), "{events:?}");
+    let events = for_sub_account(&mut h, &owner, account, "500", false, owner.account);
+    assert!(matches!(events.last(), Some(Event::NotesSubscribed(_))), "{events:?}");
+    assert_eq!(h.engine.notes().unwrap().holdings()[&account].claim, f("500"));
+    let events = for_sub_account(&mut h, &owner, account, "500", true, owner.account);
+    assert!(matches!(events.last(), Some(Event::NotesRedemptionQueued(_))), "{events:?}");
+}
+
+/// `owner`'s signed request for its sub-account `account`, a subscription of `amount` or with `redeem` a whole
+/// redemption, on the sub-account's own nonce, with evidence naming `screened`.
+fn for_sub_account(
+    h: &mut Harness,
+    owner: &Client,
+    account: AccountId,
+    amount: &str,
+    redeem: bool,
+    screened: AccountId,
+) -> Vec<Event> {
+    let mut request = NotesRequest { account, amount: f(amount), whole: redeem, auth: None };
+    let (nonce, expires_at) = (h.engine.next_request_nonce(account), h.ts + 60_000);
+    let hash = if redeem { notes_redemption_hash } else { notes_subscription_hash };
+    let digest = hash(&owner.domain, &request, nonce, expires_at);
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &digest) });
+    let evidence = evidence(h, digest, Some(screened), None);
+    if redeem {
+        h.cmd(Command::AccessRedeemNotes { request, evidence })
+    } else {
+        h.cmd(Command::AccessSubscribeNotes { request, evidence })
+    }
 }
 
 #[test]

@@ -1329,7 +1329,8 @@ What the engine guarantees:
   cash a staker can be paid.
 - A note's value is `min(1, max(0, NAV) / claims)`, so notes lose only once the junior equity is
   gone, and then in proportion to their claims. A holding is worth its claim at that value, rounded
-  down.
+  down. NAV here, as for the junior equity and the capacity, leaves out the house's own deposits
+  still awaiting finality, which a reorganisation could reverse.
 - An epoch close measures its distributable excess after the notes' value, from net asset value and
   from cash alike, after the coupon has accrued into every holding to the epoch's end, which the first
   command at or after that end does however late the staking mirror lets the epoch close. No note

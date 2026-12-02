@@ -10,7 +10,7 @@ use super::*;
 use crate::clock::Clock;
 
 /// A factory from the shared derivation vectors.
-fn factory() -> SubAccountFactory {
+pub(super) fn factory() -> SubAccountFactory {
     SubAccountFactory {
         factory: "0x5FbDB2315678afecb367f032d93F642f64180aa3".parse().unwrap(),
         init_code_hash: "0xa84f59ff415cd4ee28ad880ae68a3f84d45f5f088c8b28d956e63c5d0ed38b27".parse().unwrap(),
@@ -23,7 +23,7 @@ async fn next_nonce(node: &Node, account: AccountId) -> u64 {
 }
 
 /// `owner`'s signed request to open its sub-account `index`, through the route.
-async fn open(node: &Node, owner: &SigningKey, index: u8) -> (StatusCode, Value) {
+pub(super) async fn open(node: &Node, owner: &SigningKey, index: u8) -> (StatusCode, Value) {
     let account = eip712::address(owner.verifying_key());
     let (nonce, expires_at) = (next_nonce(node, account).await, node.clock.now_ms() + 60_000);
     let hash = eip712::open_sub_account_hash(&eip712::domain(31_337, VAULT), account, index, nonce, expires_at);
@@ -32,7 +32,7 @@ async fn open(node: &Node, owner: &SigningKey, index: u8) -> (StatusCode, Value)
 }
 
 /// `signer`'s signed transfer of `amount` from `from` to `to`, on `from`'s nonce, through the route.
-async fn transfer(
+pub(super) async fn transfer(
     node: &Node,
     signer: &SigningKey,
     from: AccountId,

@@ -209,7 +209,7 @@ impl Engine {
     }
 
     /// What a note is worth now, as a share of its claim: `min(1, max(0, NAV) / claims)` rounded down, and 1 with
-    /// no claims.
+    /// no claims, NAV leaving out a house deposit awaiting finality (`final_nav`).
     pub fn note_value(&self) -> Fixed {
         self.note_value_at(self.notes.as_ref().map_or(Fixed::ZERO, |notes| notes.claims))
     }
@@ -219,8 +219,14 @@ impl Engine {
         if !claims.is_positive() {
             return Fixed::ONE;
         }
-        let nav = self.house_nav().max(Fixed::ZERO);
+        let nav = self.final_nav().max(Fixed::ZERO);
         if nav >= claims { Fixed::ONE } else { Fixed::ONE.mul_div(nav, claims, Rounding::Down) }
+    }
+
+    /// House NAV less the house's deposits awaiting finality, which a reorganisation could reverse: what a note's value,
+    /// the junior equity and the notes' capacity read, as an epoch close's excess leaves them out too.
+    fn final_nav(&self) -> Fixed {
+        self.house_nav() - self.unfinalised_house_deposits
     }
 
     /// What every note is worth now: the claims at a note's value, rounded down.
@@ -239,10 +245,10 @@ impl Engine {
         self.junior_at(self.notes.as_ref().map_or(Fixed::ZERO, |notes| notes.claims))
     }
 
-    /// The junior equity with the claims at `claims`: NAV less the claims while NAV covers them, nothing while NAV is
-    /// above zero and short of them, and NAV itself at or below zero, with no rounding of a note's value.
+    /// The junior equity with the claims at `claims`: NAV (`final_nav`) less the claims while NAV covers them, nothing
+    /// while NAV is above zero and short of them, and NAV itself at or below zero, with no rounding of a note's value.
     fn junior_at(&self, claims: Fixed) -> Fixed {
-        let nav = self.house_nav();
+        let nav = self.final_nav();
         if nav >= claims { nav - claims } else { nav.min(Fixed::ZERO) }
     }
 
@@ -258,7 +264,7 @@ impl Engine {
     /// reverse, counts neither in the junior equity nor as donated.
     pub(crate) fn notes_capacity_at(&self, claims: Fixed) -> Fixed {
         let Some(notes) = &self.notes else { return Fixed::ZERO };
-        let junior = self.junior_at(claims) - self.unfinalised_house_deposits;
+        let junior = self.junior_at(claims);
         let floor = self.staking.as_ref().map_or(Fixed::ZERO, |staking| staking.config.liquidity_floor);
         let seeded = if junior >= floor { junior } else { junior.min(notes.donated) };
         seeded.max(Fixed::ZERO).mul_bps(notes.terms.coverage_bps)

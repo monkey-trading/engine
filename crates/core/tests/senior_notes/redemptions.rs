@@ -167,6 +167,8 @@ fn a_redemption_due_while_the_notes_are_written_down_is_paid_at_their_value_then
     assert!(paid.value.is_positive() && paid.value < Fixed::ONE, "{paid:?}");
     assert_eq!((paid.paid, paid.claim), (paid.amount.mul_rounded(paid.value, Rounding::Down), Fixed::ZERO));
     assert!(h.engine.notes().unwrap().holdings().is_empty());
+    // NAV over the claims as the price left them, before the payment took its cash and its claim.
+    assert_eq!(paid.value, value_before(&h, &[paid]));
 }
 
 #[test]
@@ -189,8 +191,18 @@ fn holders_redeeming_together_from_written_down_notes_are_paid_pro_rata() {
         events.iter().filter_map(|e| if let Event::NotesRedeemed(paid) = e { Some(*paid) } else { None }).collect();
     assert_eq!(paid.len(), 2, "{events:?}");
     assert!(paid[0].value < Fixed::ONE && paid[0].amount == paid[1].amount, "{paid:?}");
-    // The second is paid at the value the first left, the same but for a note's value rounding to nine decimals.
+    // Each is paid at NAV over the claims as it found them, so the second at the value the first left, the same but
+    // for a note's value rounding to nine decimals.
+    assert_eq!((paid[0].value, paid[1].value), (value_before(&h, &paid), value_before(&h, &paid[1..])));
     assert!((paid[0].paid - paid[1].paid).abs() <= f("0.01"), "{paid:?}");
+}
+
+/// A note's value before the payments `paid` of the last command, the last of them made last: house NAV and the
+/// claims with each payment's cash and claim put back, NAV over the claims rounded down.
+fn value_before(h: &Harness, paid: &[NotesRedeemed]) -> Fixed {
+    let nav = h.engine.house_nav() + paid.iter().map(|p| p.paid).sum::<Fixed>();
+    let claims = h.engine.notes().unwrap().claims + paid.iter().map(|p| p.amount).sum::<Fixed>();
+    Fixed::ONE.mul_div(nav, claims, Rounding::Down)
 }
 
 #[test]

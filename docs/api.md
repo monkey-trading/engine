@@ -1509,7 +1509,7 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 | `value` | What a note is worth as a share of its claim: 1 while the junior equity is positive. |
 | `notes_value` | The claims at that value. |
 | `nav` | The house's net asset value with the notes' cash, which the exposure caps read. |
-| `junior_nav` | `nav` less the claims while `nav` covers them, 0 while `nav` is positive and short of them, and `nav` at or below zero: the junior equity, which epoch closes distribute above the liquidity floor. |
+| `junior_nav` | The junior equity, which epoch closes distribute above the liquidity floor: `nav`, less the house's own deposits still awaiting finality, less the claims while that covers them, 0 while it is positive and short of them, and itself at or below zero. A note's `value` reads the same figure. |
 | `capacity` | The most the claims may be now: `coverage_bps` of the junior equity, counted in full from the liquidity floor up and below it only as far as donated house capital covers it. |
 | `available` | What a subscription may add now. |
 | `holders` | How many accounts hold notes. |
@@ -1517,7 +1517,8 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 | `queue` | The first 100 queued redemptions in the order they are paid, each with its `ticket`, `account`, `amount`, `due` time and whether it takes the `whole` claim. An account's own queued redemption is in its holding's `redeeming`. |
 
 `GET /v1/accounts/{address}` gives an account's holding as `notes`: its `claim`, the time it is
-`accrued_to`, its `value` now and the part a queued redemption is `redeeming`. Every holding
+`accrued_to`, its `value` now and the part a queued redemption is `redeeming`, which for a whole
+redemption is the claim as of the request: the coupon it earns while it waits is paid too. Every holding
 accrues to each staking epoch's end in the first command at or after it, before that epoch's close
 measures its excess. A redemption pays the claim as last accrued, and no coupon since.
 

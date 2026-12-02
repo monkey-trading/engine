@@ -135,6 +135,10 @@ pub(super) async fn subscribe(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<NotesRequest>,
 ) -> ApiResult<Vec<Event>> {
+    // Only a redemption takes the whole claim; refused before it spends a nonce.
+    if req.whole {
+        return Err(ApiError::BadRequest("a subscription names its amount, not the whole claim".into()));
+    }
     let (request, evidence) =
         screened(&s, peer, req, notes_subscription_hash, SlotFor::Kind(SlotKind::Opening)).await?;
     Ok(Json(s.submit(Command::AccessSubscribeNotes { request, evidence }).await?))
@@ -158,7 +162,8 @@ pub(super) async fn redeem(
 }
 
 /// The request authorised and screened as a withdrawal is: a registered session key's signature passes here, and the
-/// engine refuses it in the log, as funds move on the account key alone.
+/// engine refuses it in the log, as funds move on the account key alone; a sub-account's request, which its owner
+/// signs, is screened as its owner, as the engine checks it.
 /// Error cases:
 /// - the request is signed by neither the account key nor one of its session keys
 /// - the API's screening capacity is full
@@ -171,10 +176,12 @@ async fn screened(
     slot: SlotFor,
 ) -> Result<(NotesRequest, engine_core::access::AccessEvidence), ApiError> {
     let auth = req.auth.take();
-    req.auth =
-        s.authorise(req.account, auth, true, |domain, auth| hash(domain, &req, auth.nonce, auth.expires_at)).await?;
+    let admitted = s
+        .admit_screened(req.account, auth, true, |domain, auth| hash(domain, &req, auth.nonce, auth.expires_at))
+        .await?;
+    req.auth = admitted.auth;
     let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
     let request_hash = hash(&signature_domain(s), &req, auth.nonce, auth.expires_at);
-    let evidence = api_screen(s, peer, req.account, request_hash, slot).await?;
+    let evidence = api_screen(s, peer, admitted.standing, request_hash, slot).await?;
     Ok((req, evidence))
 }

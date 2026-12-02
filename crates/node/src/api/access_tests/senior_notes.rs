@@ -25,6 +25,7 @@ use engine_core::types::{MarketId, Millis};
 
 use super::earned_leverage::wait;
 use super::spreads::{Operator, fill_event, fund, price};
+use super::sub_accounts;
 use super::*;
 use crate::clock::Clock;
 
@@ -291,4 +292,42 @@ fn rejected(events: &Value, reason: &str) -> bool {
 fn next(block: &mut u64) -> u64 {
     *block += 1;
     *block
+}
+
+/// An owner subscribes and redeems for its sub-account through the routes, signing on the sub-account's own nonce
+/// and screened as itself, as the engine checks it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_subscribes_and_redeems_for_its_sub_account_through_the_routes_screened_as_itself() {
+    let mut genesis = dev_config().genesis;
+    genesis.notes = Some(NoteTerms {
+        coupon_bps: 500,
+        tier_boosts_bps: vec![],
+        coverage_bps: 30_000,
+        redemption_notice_ms: 28 * DAY_MS,
+        cut_notice_ms: 35 * DAY_MS,
+    });
+    let node = Node::start_from("senior-notes-sub-account", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    let owner = key(0x93);
+    let id = eip712::address(owner.verifying_key());
+    node.onboard(&owner).await;
+    node.state.submit(Command::Admin(AdminCommand::SetSubAccountFactory(sub_accounts::factory()))).await.unwrap();
+    assert_eq!(sub_accounts::open(&node, &owner, 0).await.0, StatusCode::OK);
+    let sub = sub_accounts::factory().address(id, 0);
+    assert_eq!(sub_accounts::transfer(&node, &owner, id, sub, "5000").await.0, StatusCode::OK);
+    for (path, whole, kind) in
+        [("/v1/notes/subscribe", false, "notes_subscribed"), ("/v1/notes/redeem", true, "notes_redemption_queued")]
+    {
+        node.forget_decisions();
+        let screened = node.source.lock().unwrap().requests.len();
+        let nonce = node.state.query(move |engine| engine.next_request_nonce(sub)).await.unwrap();
+        let mut request = NotesRequest { account: sub, amount: Fixed::from_int(1_000), whole, auth: None };
+        let expires_at = node.clock.now_ms() + 60_000;
+        let hash = if whole { notes_redemption_hash } else { notes_subscription_hash };
+        let digest = hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &digest) });
+        let (status, events) = node.post(path, json!(request)).await;
+        assert_eq!((status, events[0]["type"].as_str()), (StatusCode::OK, Some(kind)), "{events}");
+        let requests = node.source.lock().unwrap().requests.clone();
+        assert_eq!(requests.get(screened), Some(&json!({ "account": id, "payer": null, "peer": "127.0.0.1" })));
+    }
 }
