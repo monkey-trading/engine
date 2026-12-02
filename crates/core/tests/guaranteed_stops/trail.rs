@@ -61,3 +61,29 @@ fn an_order_naming_a_trail_is_not_held_to_the_cap_of_the_guarantee_it_replaces()
     assert_eq!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
     assert!(h.engine.guaranteed_notional_matches());
 }
+
+#[test]
+fn a_resting_orders_trail_that_cannot_attach_leaves_the_guarantee_the_position_held() {
+    let (mut h, a, _) = funded_with(SPEC, 1_000);
+    open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", guaranteed("98000"));
+    let limit = engine_core::command::OrderKind::Limit { price: f("99000") };
+    let named = trailing(None, Some(100));
+    let order = crate::common::levels::order_with(&mut h, &a, BTC, Side::Buy, "0.5", limit, false, named);
+    assert!(order.iter().any(|e| matches!(e, Event::OrderAccepted { .. })), "{order:?}");
+    // The market's trails are all taken when the order fills.
+    let mut state = serde_json::to_value(&h.engine).expect("the engine encodes");
+    state["markets"]["1"]["trail_peaks"]["held"] = engine_core::levels::MAX_TRAILS_PER_MARKET.into();
+    h.engine = serde_json::from_value(state).expect("the patched state decodes");
+    h.engine.restore_indexes();
+    h.advance(61_000);
+    let events = h.price(BTC, "98980");
+    assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
+    let dropped = events.iter().find_map(|event| match event {
+        Event::PositionLevelsRemoved { trail_bps, reason, .. } => Some((*trail_bps, *reason)),
+        _ => None,
+    });
+    assert_eq!(dropped, Some((Some(100), engine_core::levels::LevelsRemoved::TooManyTrails)), "{events:?}");
+    assert_eq!(held(&h, &a, BTC), Some(guaranteed("98000")), "the guarantee stays");
+    assert_ne!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
+    assert!(h.engine.guaranteed_notional_matches());
+}
