@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::throttle::{REALERT_AFTER, Throttle};
 
+mod house;
 mod loss;
 mod notes;
 pub(super) use loss::LossAlert;
