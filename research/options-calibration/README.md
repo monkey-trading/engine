@@ -243,7 +243,7 @@ and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
 - **The caps** are per expiry 0.16% to 0.17% of NAV for hourly bets, 0.82% to 0.86% for daily ones and 1.20%
   to 1.28% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
   the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under
-  each. The cost of sweeping both venues' books bounds a strike's payout in dollars below that, for any NAV
+  each. The cost of sweeping the venues' books bounds a strike's payout in dollars below that, for any NAV
   above $6,000 on an hourly BTC bet and $11.9M on a daily one.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:

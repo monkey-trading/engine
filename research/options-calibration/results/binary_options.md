@@ -160,10 +160,12 @@ no tighter at today's price. The rounded step changes with the price, and a rung
 points lets a bad quote move the average further and a push cost less. So the window holds only while the
 index stays between $72,049 and $99,638 for BTC hourly bets ($2,328 and $4,634 for ETH), the prices at which
 the step and the quarter-rung rule hold, and the payout ceilings are priced at the tightest rung the band
-allows (its top), so they hold across it and are higher than a push costs at its bottom. Both are re-derived
-when the price leaves that band, by rerunning `ladder`, `binrules`, `binhouse` and `binproposal` in turn on
-fresh candles, for the daily and weekly series by the same rule (`spot_band_low_usd` and `spot_band_high_usd`
-in `results/binary_rules.json`).
+allows (its top), so they hold across it and are lower than a push costs anywhere else in it. Both are
+re-derived when the price leaves that band, by refreshing the cap study's bars and Coinbase's candles so that
+`ladder` reads the current index, then rerunning `shortvol`, `ladder`, `window`, `binrules`, `binhouse` and
+`binproposal` in turn (the ladder takes its reference price from the last candle, which `fetch.py index` does
+not extend past the cap study's bars), for the daily and weekly series by the same rule (`spot_band_low_usd`
+and `spot_band_high_usd` in `results/binary_rules.json`).
 
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
