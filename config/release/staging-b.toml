@@ -93,9 +93,11 @@ directory_url = "https://acme-v02.api.letsencrypt.org/directory"
 contact = "mailto:acme@57-128-216-240.sslip.io"
 
 # Behind a pass-through proxy that sends PROXY protocol v2, list its address ranges here. The header
-# is unauthenticated: list only addresses that reach the node solely through your own proxy.
-# [api.proxy_protocol]
-# trusted = []
+# is unauthenticated: list only addresses that reach the node solely through your own proxy. Staging's
+# guests sit on a bridge of the SEV-SNP host, whose HAProxy, at the bridge's address, routes each API
+# name to its guest and sends the header; nothing else on the host connects to a guest's API port.
+[api.proxy_protocol]
+trusted = ["10.77.0.1/32"]
 
 [tee]
 provider = "configfs_tsm"

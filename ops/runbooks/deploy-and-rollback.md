@@ -974,11 +974,15 @@ configurations, so replacing one needs a new release.
 
 The signing endpoint and the screening source run on the host as the systemd units `staging-relay`
 and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON configuration).
-They listen on loopback, behind Caddy, which holds their certificates. HAProxy holds the host's port
-443. It routes each guest's API name to that guest's forwarded API port by the TLS server name,
-without terminating TLS, so each enclave answers its own certificate authority's TLS-ALPN-01
-validation. It routes every other name to Caddy. Every client and peer reaches a guest from QEMU's
-user-mode gateway address, so each guest's per-address limits are shared by all of them.
+They listen on loopback, behind Caddy, which holds their certificates.
+
+The guests sit on a bridge of their own on the host, `snpbr0` at `10.77.0.1/24`, at `10.77.0.11`,
+`10.77.0.12` and `10.77.0.13`, so each guest sees every other member at its own address. Each
+member's registered handover endpoint is its bridge address and port 9471. HAProxy holds the host's
+port 443. It routes each guest's API name to that guest's API port by the TLS server name, without
+terminating TLS, so each enclave answers its own certificate authority's TLS-ALPN-01 validation.
+It sends each guest a PROXY protocol v2 header naming the client, which the configurations trust
+from the bridge's address alone. It routes every other name to Caddy.
 
 - **The signing endpoint** holds each member's checkpoint, log-head, liveness and seed relayer keys in
   `relayer-keys.json`. It signs an `eth_sendTransaction` only when the request's token is the
