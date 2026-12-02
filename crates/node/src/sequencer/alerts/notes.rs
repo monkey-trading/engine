@@ -3,37 +3,45 @@
 use engine_core::notes::HeldRedemption;
 use tracing::{info, warn};
 
-/// The ticket at the head of the redemption queue whose alert is open in this process, if any. Every ticket behind a
-/// held one waits for it, and a ticket is paid only when house cash covers it, so each held ticket is one episode: it
-/// resolves when the ticket is paid, or when the head is no longer held. A new process holds none open, so a head
-/// still held after a restart raises its alert again, which the router takes as a repeat.
-#[derive(Default)]
+/// The alert's state: whether an episode may be open, and the ticket whose page it is. Every ticket behind a held one
+/// waits for it, so the alert pages when a ticket is first held and resolves when it is paid or another is held, which
+/// is one episode for each held ticket. A new process holds an episode open without a ticket, since one may be from
+/// before a restart: a head held then pages again, which the router takes as a repeat, and no head held resolves it.
 pub(in crate::sequencer) struct NotesAlert {
-    open: Option<u64>,
+    open: bool,
+    ticket: Option<u64>,
+}
+
+impl Default for NotesAlert {
+    fn default() -> Self {
+        Self { open: true, ticket: None }
+    }
 }
 
 impl NotesAlert {
     /// Takes the queue's head after a command: raises `notes_redemption_held` the first time `held` names a ticket,
-    /// with the ticket as its episode and the amount it is short of in the message, and resolves the episode once no
-    /// ticket is held or a later one is, so one page covers a ticket however many commands find it still unpaid.
+    /// with the shortfall at that time in the message, pages nothing more however many commands find it still
+    /// unpaid, and resolves the episode once no ticket is held, or a later one is.
     pub(in crate::sequencer) fn note(&mut self, held: Option<HeldRedemption>) {
         let Some(held) = held else {
-            if let Some(ticket) = self.open.take() {
-                info!(alert_resolved = "notes_redemption_held", ticket, "the redemption is paid or no longer held");
+            if std::mem::take(&mut self.open) {
+                info!(alert_resolved = "notes_redemption_held", "no due senior notes redemption waits for house cash");
             }
+            self.ticket = None;
             return;
         };
-        if self.open == Some(held.ticket) {
+        if self.ticket == Some(held.ticket) {
             return;
         }
-        if let Some(ticket) = self.open.replace(held.ticket) {
-            info!(alert_resolved = "notes_redemption_held", ticket, "the redemption is paid or no longer held");
+        if self.open && self.ticket.is_some() {
+            info!(alert_resolved = "notes_redemption_held", "the redemption is paid, and the next one waits");
         }
+        (self.open, self.ticket) = (true, Some(held.ticket));
         warn!(
             alert = "notes_redemption_held",
-            ticket = held.ticket,
-            "the senior notes redemption of {} due at {} pays {} USD, {} USD more than house cash can pay: every \
+            "senior notes redemption {} of {} is due {} and pays {} USD, {} USD more than house cash can pay: every \
              redemption behind it waits until house cash covers it",
+            held.ticket,
             held.account,
             held.due,
             held.owed,

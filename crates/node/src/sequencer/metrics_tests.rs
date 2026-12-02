@@ -264,9 +264,9 @@ async fn the_house_loss_alert_pages_once_while_the_loss_crosses_its_threshold() 
     assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [fired]);
 }
 
-/// A held senior notes redemption pages once per ticket, with the ticket as its episode and the shortfall in the
-/// message, pages no more while later commands still find it unpaid, and resolves when the ticket is paid or the next
-/// one is held; a new process pages a head still held again.
+/// A held senior notes redemption pages once, however many commands find it unpaid, and resolves when it is paid;
+/// the next ticket held ends that episode and starts another. A new process holds an episode open from before a
+/// restart, which a head held pages again and no head held resolves.
 #[test]
 fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is_paid() {
     use engine_core::notes::HeldRedemption;
@@ -279,30 +279,30 @@ fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is
             available: Fixed::from_int(4_000_000),
         })
     };
-    let (fired, resolved) = (
-        |ticket: u64| (format!("notes_redemption_held{{ticket={ticket}}}"), false),
-        |ticket: u64| (format!("notes_redemption_held{{ticket={ticket}}}"), true),
-    );
+    let (fired, resolved) =
+        (("notes_redemption_held{}".to_owned(), false), ("notes_redemption_held{}".to_owned(), true));
     let mut alert = NotesAlert::default();
     let mut note = |held: Option<HeldRedemption>| -> Vec<(String, bool)> {
         let lines = capture(|| alert.note(held));
         lines.iter().map(|line| (line.key(), line.severity.is_none())).collect()
     };
-    assert!(note(None).is_empty(), "nothing is held");
-    assert_eq!(note(held(3)), [fired(3)]);
+    assert_eq!(note(held(3)), std::slice::from_ref(&fired), "a head held after a start pages");
     assert!(note(held(3)).is_empty(), "every command that finds it unpaid pages nothing more");
-    assert_eq!(note(None), [resolved(3)], "the ticket is paid");
+    assert_eq!(note(None), std::slice::from_ref(&resolved), "the ticket is paid");
     assert!(note(None).is_empty(), "resolved once");
-    assert_eq!(note(held(3)), [fired(3)], "a later hold of the ticket is a new episode");
-    assert_eq!(note(held(4)), [resolved(3), fired(4)], "the next ticket's hold ends the one before it");
+    assert_eq!(note(held(3)), std::slice::from_ref(&fired), "a later hold is a new episode");
+    assert_eq!(note(held(4)), [resolved.clone(), fired.clone()], "the next ticket's hold ends the one before it");
 
     let lines = capture(|| NotesAlert::default().note(held(4)));
     let [line] = lines.as_slice() else { panic!("{lines:?}") };
     assert!(line.summary.contains("6000000 USD more than house cash can pay"), "{}", line.summary);
+    assert!(line.summary.contains("redemption 4 "), "{}", line.summary);
     assert_eq!(line.severity, Some(Severity::Warning));
-    assert_eq!(note(None), [resolved(4)]);
-    // After a restart a head still held pages again.
-    assert_eq!(capture(|| NotesAlert::default().note(held(4))).len(), 1);
+    // After a restart with nothing held, an episode from before it resolves, once.
+    let mut restarted = NotesAlert::default();
+    let lines = capture(|| restarted.note(None));
+    assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [resolved]);
+    assert!(capture(|| restarted.note(None)).is_empty());
 }
 
 // ── Helpers ──
