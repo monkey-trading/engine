@@ -1,8 +1,9 @@
 """How far a share's row rests on its few largest gaps in the hourly window.
 
 `earnings_window` sets each share's earnings gaps in the window against its whole daily history.
-`gap_sensitivity` re-prices one market with its largest closure gaps in the window removed or capped, with
+`gap_sensitivity` re-prices one market with its largest closure gaps in the window removed, with
 every other market's results as committed, to show which of the window's events set its minimum distance.
+Only the market's own hourly path changes: the pooled gap-timed curves, built from the daily history, keep the events.
 """
 
 import copy
@@ -22,11 +23,12 @@ def closure_gaps(track: Track) -> dict[int, float]:
     return {int(k): float(track.open[k] - track.close[track.reopen[k]]) for k in np.flatnonzero(track.reopen >= 0) if track.kind[k] != "break"}
 
 
-def earnings_window() -> list[dict]:
-    """Per share: its earnings releases and their mean absolute gap over the daily history and inside the window."""
+def earnings_window(share_days: list[Track]) -> list[dict]:
+    """Per share: its earnings releases and their mean absolute gap over the daily history and inside the window.
+    The grid's first session has no session before it, so it has no gap."""
     rows = []
-    for t in share_tracks():
-        gaps = [(day_of(t.stamp[k]), abs(t.open[k] - t.close[t.reopen[k]]) * 1e4) for k in np.flatnonzero(t.earnings)]
+    for t in share_days:
+        gaps = [(day_of(t.stamp[k]), abs(t.open[k] - t.close[t.reopen[k]]) * 1e4) for k in np.flatnonzero(t.earnings & (t.reopen >= 0))]
         inside = [g for d, g in gaps if WINDOW[0] <= d <= WINDOW[1]]
         if gaps and inside:
             history, window = float(np.mean([g for _, g in gaps])), float(np.mean(inside))
@@ -63,7 +65,8 @@ def repriced(symbol: str, track: Track, deltas: dict[int, float], index_rows: li
     return next(r for r in built["summary"] if r["symbol"] == symbol)
 
 
-def gap_sensitivity(symbol: str, hourly: Track, daily: Track, events: list[dict]) -> list[dict]:
+def gap_sensitivity(symbol: str, hourly: Track, events: list[dict]) -> list[dict]:
+    """The market's row as committed, without each of `events` and without all of them."""
     index_rows, tail = io.read_rows("stops.csv"), io.read_rows("tail_ratio.csv")
     sigma = {r["symbol"]: r["sigma_gap_bps"] / 1e4 for r in io.read_rows("gap_sigma.csv")}
     gaps = closure_gaps(hourly)
