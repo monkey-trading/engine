@@ -85,9 +85,8 @@ other than the attested enclave answers. Take the pin from an attestation that y
    `release-staging.toml`, as [Staging](deploy-and-rollback.md#staging) describes. `<processor>` is
    the product under which AMD's key distribution service issues the host's certificates: `Milan`,
    or `Genoa` for a Genoa, Bergamo or Siena host. The verifier refuses a quote whose certificate
-   names another product line,
-   or whose CPU model the manifest does not list. The command exits with status 0 and prints a line
-   that begins `verified:`.
+   names another product line, or whose CPU model the manifest does not list. The command exits with
+   status 0 and prints a line that begins `verified:`.
 
 2. Set the pin and the signer from the verified attestation:
 

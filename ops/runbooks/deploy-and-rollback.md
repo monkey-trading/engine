@@ -948,17 +948,19 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
    1. Have the timelock set the registry's parameters for staging, within the bounds the deployment
-      set: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, and
-      a one-day epoch, the shortest a schedule allows, so that the close that adopts the first
-      rotation set can be made a day after the registry's deployment.
+      set: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
+      one-day epoch, the shortest a schedule allows, so that the close that adopts the first
+      rotation set can be made a day after the registry's deployment, and a finality margin of 0, so
+      that a set takes effect seven days after its close.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
       `staging.toml`, and approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
-   3. Register each member as a candidate with steps 6 and 7 of
-      [Stand for election](operator-candidate.md#stand-for-election), with a bond of 0, its API name
-      and its handover endpoint on the host's bridge. Sub-step 2 approved the releases, and the
-      members stake in sub-step 8. A's candidate account is its admin key, which is the registry's
-      initial operator.
+   3. Register each member as a candidate with steps 1 and 5 to 7 of
+      [Stand for election](operator-candidate.md#stand-for-election): its `$DIGEST` and its
+      `$CONFIG_HASH` from `release-staging.toml`, its admin key's authorisation, and the
+      registration with a bond of 0, its API name and its handover endpoint on the host's bridge.
+      Sub-step 2 approved the releases, and the members stake in sub-step 8. A's candidate account
+      is its admin key, which is the registry's initial operator.
    4. Move A's candidacy to its release with `setRelease`. Check that the release in
       `operatorInEffect()` equals the vault's `currentRelease()`.
    5. Have the timelock turn rotation on with `setRotation(true)`, then call the vault's
@@ -967,7 +969,11 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       `node.toml`, once the block of sub-step 5 is final. Sub-step 2 named A's release, and the vault
       refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
       enclave that the operator's candidacy names, so A's candidate account first calls the
-      registry's `setEnclave` with the enclave address that A's attestation names.
+      registry's `setEnclave` with the enclave address that A's attestation names. For steps 9 and
+      10, `$START` is staging's own, a few minutes after A sequences its first commands, not
+      `production-deployment.toml`'s `start`. Staging's members earn their stake from its
+      emissions, and a log takes its schedule once, so a start in the future holds back every turn
+      until then.
    7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
       describes, and deliver their secrets.
    8. Give each member votes and a promotable standby key, without which a close does not adopt it.
@@ -1045,5 +1051,5 @@ dnsmasq on the bridge, which gives each guest its fixed address by its MAC addre
 `52:54:00:77:00:11`, `52:54:00:77:00:12` and `52:54:00:77:00:13`, and resolves names through the
 host. Launch each guest with `scripts/snp-launch.sh --tap snp-a,52:54:00:77:00:11`, and likewise for
 B and C, so that it keeps the address its registered handover endpoint names. HAProxy's
-configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as `server a
-10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.
+configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as
+`server a 10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.
