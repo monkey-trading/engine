@@ -272,10 +272,8 @@ fallback_interval = "30s"
 [seed_relay]
 # Proves each daily operator turn's RANDAO seed on Sepolia, Arbitrum Sepolia's parent chain, and relays
 # it to the receiver on Arbitrum Sepolia, which it reads through the custody providers
-# (ops/runbooks/seed-relay.md). Sepolia's beacon states have used the Gloas layout since 2026-10-06, which
-# this relay and relayer do not read, so it relays no seed there: every staging turn draws from the
-# receiver's fallback, and seed_relay_failed and seed_missing page until a Gloas-capable relay replaces
-# it. Its providers are stand-ins, three keyless public endpoints, until the owner's keyed providers.
+# (ops/runbooks/seed-relay.md). Its providers are stand-ins, three keyless public endpoints, until the
+# owner's keyed providers.
 providers = [
   { name = "publicnode", rpc_url = "https://ethereum-sepolia-rpc.publicnode.com" },
   { name = "tenderly", rpc_url = "https://sepolia.gateway.tenderly.co" },
@@ -286,13 +284,16 @@ chain_id = 11155111 # Sepolia
 # endpoint on the SEV-SNP host, as for checkpoints.
 rpc_url = "https://relay.57-128-216-240.sslip.io/sepolia/{seed_relay_rpc_key}"
 relayer = "0x2B453Ad305497e6F8220B7dAC53cA11E55e40443"
-# A beacon node that serves /eth/v2/debug/beacon/states, run by the operator. Staging's stand-in is a
-# public beacon API, which serves no states.
-beacon_api = "https://ethereum-sepolia-beacon-api.publicnode.com"
-# SeedRelay on Sepolia.
-relay = "0x12f587A287Ee4FC355616b8B26F3089514da417E"
-# SeedReceiver on Arbitrum Sepolia.
-receiver = "0xC470Cd8448fd80213eC11C3e7F532A72fBE152b3"
+# A beacon node that serves /eth/v1/beacon/headers and, in SSZ, /eth/v2/debug/beacon/states, run by the
+# operator. Staging's stand-in is ChainSafe's public Lodestar node, whose Sepolia states are about 4 MB.
+# When an epoch's first slot has no block, the finalized block is an earlier one, and that node answers
+# 500 for its state until the next epoch finalizes, so seed_relay_failed can page for up to an epoch,
+# about 6.4 minutes, and then clear.
+beacon_api = "https://lodestar-sepolia.chainsafe.io"
+# SeedRelay on Sepolia, which reads Electra, Fulu and Gloas states.
+relay = "0xBC6020AEaDE1B38806E47E0A25AcF4A735d551f9"
+# SeedReceiver on Arbitrum Sepolia, the one the operator schedule's seedReceiver() names.
+receiver = "0x3694bF47FE7430deb7F9B8D9136a8f484a3B4162"
 poll_interval = "60s"
 rpc_timeout = "10s"
 state_timeout = "300s"
