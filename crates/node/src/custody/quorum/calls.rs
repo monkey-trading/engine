@@ -1,5 +1,5 @@
-//! The quorum's contract reads: a call's return data voted under its own operation, and the schedule's
-//! governance record.
+//! The quorum's contract reads: a call's return data and a contract's code, each voted under its own operation,
+//! and the schedule's governance record.
 
 use alloy::primitives::{Address, Bytes};
 use futures_util::future::join_all;
@@ -25,6 +25,24 @@ impl<R: VaultReader + Sync> Quorum<R> {
                 self.qualified(i)?;
                 r.contract_call(at, to, data).await
             }
+        }))
+        .await;
+        self.vote(operation, answers).map(|v| v.0)
+    }
+
+    /// The runtime code at `address`, identical at the same canonical block hash, its quorum and provider alerts
+    /// kept under `operation` as `call_as` keeps them.
+    /// Error cases:
+    /// - no quorum
+    pub(crate) async fn code_as(
+        &self,
+        operation: &'static str,
+        at: BlockRef,
+        address: Address,
+    ) -> anyhow::Result<Bytes> {
+        let answers = join_all(self.providers.iter().enumerate().map(|(i, (_, r))| async move {
+            self.qualified(i)?;
+            r.contract_code(at, address).await
         }))
         .await;
         self.vote(operation, answers).map(|v| v.0)

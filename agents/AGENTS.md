@@ -791,7 +791,8 @@ an index: load only the rule whose hint matches the current action.
   of `src/SubAccount.sol` whose owner is set once in the same call and whose `sweep(token)` pays only the owner, so
   the vault pays a sub-account's exit claim there unchanged; neither has an admin, an upgrade or an immutable, and
   the factory finds its implementation at its own nonce-1 CREATE address (`test/SubAccountFactory.t.sol`,
-  `test/SubAccountVectors.t.sol`). `src/RegistryLens.sol` is a
+  `test/SubAccountVectors.t.sol`; `test/SubAccountCode.t.sol` holds `test/fixtures/sub_account_code.json`, the
+  runtime code hashes a node's config pins, to the code both compile to). `src/RegistryLens.sol` is a
   stateless read-only view over the registry and its staking contract, outside custody: the registry's switch,
   parameters and operators, and every listed candidate's registration, votes, eligibility and role, in pages,
   for the node's `/v1/operators`. `src/LogHeads.sol` (from #541) takes the enclave's
@@ -907,9 +908,12 @@ an index: load only the rule whose hint matches the current action.
   penalty (`initial_bps`, `decay`) the node records once `V70` is in force; it needs the schedule.
   The optional `[custody.sub_accounts]` names the sub-account factory and its clone init-code hash, which the node
   records once `V98` is in force (`sequencer::required::SUB_ACCOUNTS_FROM`), so no log opens a sub-account with a
-  standing of its own, after the custody quorum reads both from the chain (`custody/sub_accounts.rs`, Critical
-  `sub_account_factory_mismatch`); a log recording another is refused. The release configs name the factory deployed
-  for their chain, which opens sub-accounts to customers.
+  standing of its own, and pins the keccak-256 of the runtime code the factory and its implementation run; every
+  start reads all four from the chain through the custody quorum at a final block and refuses one that differs
+  (`custody/sub_accounts.rs`, Critical `sub_account_factory_mismatch`, naming both hashes and the address); a log
+  recording another factory is refused. The release configs name the factory deployed for their chain, which opens
+  sub-accounts to customers, and pin the code `contracts/test/fixtures/sub_account_code.json` holds for this tree's
+  contracts (`test/SubAccountCode.t.sol`), which `scripts/release-files.py` holds them to.
   The optional `[log_heads]` (#541) names the LogHeads contract, a dedicated funded relayer distinct
   from the checkpoint relayer, the posting interval (an hour by default), and `read_interval`, how often
   the poster reads the posted head back (30 s by default, at most the posting interval, at least every
@@ -1162,8 +1166,9 @@ an index: load only the rule whose hint matches the current action.
   `config/release/`, and `release.toml`
   (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
   the configurations that take them, and a `release-<name>.toml` for each other set of models (staging's), refusing a
-  dev or non-Secure-TSC measurement, configurations of one vault whose `[[tee.cpu_models]]` differ, and with
-  `--final` a marker left, which
+  dev or non-Secure-TSC measurement, configurations of one vault whose `[[tee.cpu_models]]` differ, a configuration
+  pinning other sub-account code than `contracts/test/fixtures/sub_account_code.json`, and with `--final` a marker
+  left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
   tests it on a scratch repository and `release.yaml`'s draft-release step with `gh` stubbed;
   `dev-vault-deposits.sh`, the vault deposit and RPC quorum dev scenarios on Anvil, with
@@ -1368,7 +1373,9 @@ an index: load only the rule whose hint matches the current action.
   then a replay and a restart; then on Anvil with `SubAccountFactory` and `MonkeyMinter` deployed: an owner opens two
   sub-accounts through the API, funds one by `depositFor` and one by a transfer, has the first closed out while the
   second keeps its position, is refused a sub-account withdrawal, claims from the minter the MONKEY the first's loss
-  earned it alone, and after the exit the second's claim is paid to its address and swept to the owner; `dev-attestation-verifier.sh`,
+  earned it alone, and after the exit the second's claim is paid to its address and swept to the owner, a start
+  pinning other factory or implementation code refused before the first start with nothing written and after the
+  last with the log unchanged; `dev-attestation-verifier.sh`,
   the attestation verifier dev scenario against a loopback key-distribution stand-in, with no
   hardware or vendor access, also replaying a hand-built signed-withdrawal log through
   `engine replay --attestation`, and verifying from the collateral the node's route relays after
@@ -2002,7 +2009,8 @@ Run from the repo root:
 - Exit dev scenario: `./scripts/dev-exit.sh` (the withdrawal scenario's requirements)
 - Sub-accounts dev scenario: `./scripts/dev-sub-accounts.sh` (the withdrawal scenario's requirements; the owner's
   standing on a dev node on deterministic time, then the vault, `SubAccountFactory` and `MonkeyMinter` on Anvil and a
-  node naming the factory in `[custody.sub_accounts]`, which waits out a ten-minute MONKEY period in real time)
+  node naming the factory in `[custody.sub_accounts]` and pinning its code, which waits out a ten-minute MONKEY
+  period in real time)
 - Carry a source log's state into a new log's genesis: `cargo run -p engine-node -- carry --log <source log>
   [--seq <the source vault's latestSeq>] [--out <file>]` writes the carry file `[genesis.carry]` names and prints what
   it carries and its SHA-256; `--check` only checks the checkpoint can be carried; `engine replay --log <new log>

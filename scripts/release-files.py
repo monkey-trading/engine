@@ -10,9 +10,11 @@ differ from production's get a manifest of their own, release-<name>.toml, named
 staging's, while its host's firmware is below production's floor.
 
 It refuses a measurement of an image other than the production variant, or one whose guest features
-lack SNPActive and SecureTSC, and configurations of one vault whose [[tee.cpu_models]] differ, since the
-members of a deployment check each other's quotes. With --final, for a tag, it also refuses a
-configuration that still carries an owner or replace marker; without it, it prints each as a warning.
+lack SNPActive and SecureTSC, configurations of one vault whose [[tee.cpu_models]] differ, since the
+members of a deployment check each other's quotes, and a configuration whose [custody.sub_accounts]
+pins other runtime code than contracts/test/fixtures/sub_account_code.json holds for this tree's
+contracts. With --final, for a tag, it also refuses a configuration that still carries an owner or
+replace marker; without it, it prints each as a warning.
 crates/node/tests/release_files.rs runs it and loads what it writes. It needs Python 3.11 or later, for
 tomllib.
 
@@ -28,6 +30,7 @@ import tomllib
 from pathlib import Path
 
 APPENDED = ("config/benchmark-publishers.toml", "config/production-genesis.toml")
+CODE = "contracts/test/fixtures/sub_account_code.json"
 MARKERS = ("# OWNER", "# REPLACE")
 # SNPActive (bit 0) and SecureTSC (bit 9), which a verifier requires.
 REQUIRED_FEATURES = 0x201
@@ -65,6 +68,13 @@ def cpu_model(model):
     )
 
 
+def check_code(repo, file, pinned):
+    code = json.loads((repo / CODE).read_text())
+    for key in ("factory_code_hash", "implementation_code_hash"):
+        if str(pinned.get(key)).lower() != code[key].lower():
+            fail(f"{file} pins [custody.sub_accounts] {key} {pinned.get(key)}, not the contracts' {code[key]} ({CODE})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--final", action="store_true", help="refuse any marker left in a configuration")
@@ -99,6 +109,9 @@ def main():
         config = tomllib.loads(text.decode())
         models[environment] = config["tee"]["cpu_models"]
         vaults[environment] = (config["custody"]["chain_id"], config["custody"]["vault"].lower())
+        pinned = config.get("custody", {}).get("sub_accounts")
+        if pinned is not None:
+            check_code(args.repo, file, pinned)
         for number, line in enumerate(text.decode().splitlines(), 1):
             if any(marker in line for marker in MARKERS):
                 markers.append(f"{file}:{number}: {line.strip()}")

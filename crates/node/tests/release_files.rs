@@ -6,9 +6,10 @@
 //! differs from production only in what each deployment sets for itself, its CPU floor and its rotation
 //! switch, each staging member differs from staging only in what a member sets for itself, and production
 //! differs from the template only in what a deployment sets, the host's product names, the rotation
-//! contracts it names, and `[snapshots]`. The script refuses a measurement of the dev image or without
-//! Secure TSC, configurations of one vault whose CPU models differ, and a tag whose configurations still
-//! carry a marker.
+//! contracts it names, and `[snapshots]`. Each pins the sub-account factory's and its implementation's runtime
+//! code as `contracts/test/fixtures/sub_account_code.json` holds it. The script refuses a measurement of the
+//! dev image or without Secure TSC, configurations of one vault whose CPU models differ, a configuration
+//! pinning other sub-account code, and a tag whose configurations still carry a marker.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +24,8 @@ mod production_config;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const APPENDED: [&str; 2] = ["config/benchmark-publishers.toml", "config/production-genesis.toml"];
+/// The runtime code hashes of the contracts in this tree, which `contracts/test/SubAccountCode.t.sol` checks.
+const CODE: &str = "contracts/test/fixtures/sub_account_code.json";
 /// A production image's measurement.json, as `scripts/build-image.sh` writes it.
 const MEASUREMENT: &str = r#"{
   "cmdline": "console=ttyS0 ip=dhcp panic=-1 no-kvmclock",
@@ -204,6 +207,7 @@ fn a_release_config_with_every_value_set_passes_ci_and_a_tag() {
     for path in APPENDED {
         write(&repo, path, &without_markers(path));
     }
+    write(&repo, CODE, &read(CODE));
     let first = scratch("set");
     let tag = release_files(&repo, &first, &["--final"]);
     assert!(tag.status.success(), "{}", String::from_utf8_lossy(&tag.stderr));
@@ -261,6 +265,7 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
     for path in APPENDED {
         write(&repo, path, &without_markers(path));
     }
+    write(&repo, CODE, &read(CODE));
     let tag = release_files(&repo, &scratch("final"), &["--final"]);
     assert!(tag.status.success(), "{}", String::from_utf8_lossy(&tag.stderr));
 
@@ -284,12 +289,33 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
     refused(release_files(&repo, &scratch("models"), &[]), "differ from staging.toml's, which names the same vault");
     fs::write(&staging, &text).unwrap();
 
+    // A configuration pinning other code than the contracts compile to, or none.
+    let other = format!("implementation_code_hash = \"0x{}\"", "ab".repeat(32));
+    fs::write(&staging, edit_line(&text, "implementation_code_hash = ", |_| other.clone())).unwrap();
+    refused(release_files(&repo, &scratch("code"), &[]), "staging.toml pins [custody.sub_accounts] implementation");
+    fs::write(&staging, edit_line(&text, "factory_code_hash = ", |_| String::new())).unwrap();
+    refused(release_files(&repo, &scratch("unpinned"), &[]), "factory_code_hash None, not the contracts'");
+    fs::write(&staging, &text).unwrap();
+
     // An operator candidate on production's vault is held to production's models, as its peers are.
     let production = fs::read_to_string(repo.join("config/release/production.toml")).unwrap();
     let candidate = edit_line(&production, "stepping = ", |_| "stepping = 0x7F".into());
     write(&repo, "config/release/candidate.toml", &candidate);
     let why = "candidate.toml's [[tee.cpu_models]] differ from production.toml's, which names the same vault";
     refused(release_files(&repo, &scratch("candidate"), &[]), why);
+}
+
+/// Every release configuration and the template pin the code the contracts in this tree compile to.
+#[test]
+fn every_release_config_pins_the_sub_account_contracts_code() {
+    let code: serde_json::Value = serde_json::from_str(&read(CODE)).unwrap();
+    let paths = environments().into_iter().map(|environment| format!("config/release/{environment}.toml"));
+    for path in paths.chain(["ops/runbooks/production-node.toml".into()]) {
+        let cfg: toml::Table = toml::from_str(&read(&path)).unwrap();
+        for key in ["factory_code_hash", "implementation_code_hash"] {
+            assert_eq!(cfg["custody"]["sub_accounts"][key].as_str(), code[key].as_str(), "{path}: {key}");
+        }
+    }
 }
 
 #[test]

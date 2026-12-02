@@ -3,11 +3,13 @@
 //! in both until the first is closed out while the second keeps its position, and is refused a withdrawal from a
 //! sub-account. Once the MONKEY period ends, the owner alone is entitled for the first sub-account's loss and claims
 //! the MONKEY from the minter. Once the node stops and the exit starts against its last posted root, the second
-//! sub-account's claim is paid to its address and swept to the owner through a clone anyone deploys.
+//! sub-account's claim is paid to its address and swept to the owner through a clone anyone deploys. A start
+//! whose config pins other code than the factory or its implementation runs is refused, before the first start
+//! with nothing written and after the last with the log as it was.
 
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
@@ -27,7 +29,7 @@ use crate::admin;
 use crate::clock::now_ms;
 use crate::exit::{ExitSubject, exit_bundle};
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
-use crate::sequencer::withdrawal_scenario::flows::last_seq;
+use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::{Node, free_port, write_config};
 use crate::sequencer::withdrawal_scenario::rpc::{
     Chain, approveCall, balanceOfCall, latestSeqCall, mintCall, monkeyCall,
@@ -37,6 +39,7 @@ use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT, dev_config};
 
 sol! {
     function cloneInitCodeHash() external view returns (bytes32);
+    function implementation() external view returns (address);
     function subAccountAddress(address owner, uint256 index) external view returns (address);
     function deploy(address owner, uint256 index) external returns (address);
     function owner() external view returns (address);
@@ -51,7 +54,7 @@ sol! {
 /// Error cases:
 /// - any node, chain, API or balance step differs from it
 pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
-    let (mut node, factory) = start("sub-accounts").await?;
+    let (mut node, factory, pins) = start("sub-accounts").await?;
     let schedule = start_emissions(&node).await?;
     let owner = User::new(1)?;
     node.chain.deposit(node.chain.funder, 50, true).await?;
@@ -124,6 +127,16 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
     .await
     .context("a checkpoint covering the close-out reaching the vault")??;
     node.stop().await?;
+    let stopped = last_seq(&node.dir.join("log"))?;
+    let other = Pins { implementation: B256::repeat_byte(0xab), ..pins };
+    let implementation = node.chain.read(Address::from(factory.factory.0), implementationCall {}).await?;
+    let named = [
+        AccountId(implementation.into()).to_string(),
+        pins.implementation.to_string(),
+        other.implementation.to_string(),
+    ];
+    refused(&mut node, &factory, other, named).await?;
+    ensure!(last_seq(&node.dir.join("log"))? == stopped, "a refused start on the log wrote nothing");
     let posted = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
     let bundle = exit_bundle(&node.dir.join("log"), posted, ExitSubject::Account(safe))?;
     let proof = bundle.account.as_ref().and_then(|proof| proof.account.as_ref()).context("the sub-account's proof")?;
@@ -155,17 +168,27 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
     println!(
         "PASS: sub-accounts: two opened at the factory's addresses, one funded by a deposit to its address and one \
          by a transfer, the first closed out alone, a sub-account withdrawal refused, the owner alone entitled to \
-         and claiming {claimed} MONKEY base units for the first's loss, and the second's exit claim of {claim} base \
-         units paid to its address and swept to the owner"
+         and claiming {claimed} MONKEY base units for the first's loss, the second's exit claim of {claim} base \
+         units paid to its address and swept to the owner, and a start pinning other factory or implementation code \
+         refused with nothing written"
     );
     Ok(())
 }
 
-/// A fresh chain with the vault and `SubAccountFactory` deployed, and a node whose config names the factory,
-/// started once the factory is in the final block the node's start reads it at.
+/// The runtime code hashes a config pins for the factory and its implementation.
+#[derive(Clone, Copy)]
+struct Pins {
+    factory: B256,
+    implementation: B256,
+}
+
+/// A fresh chain with the vault and `SubAccountFactory` deployed, and a node whose config names the factory and
+/// pins the code it and its implementation run, started once the factory is in the final block the node's start
+/// reads it at, after a start pinning other factory code is refused with nothing written; the factory, and the
+/// pins.
 /// Error cases:
-/// - a deployment, the config or the node's start fails
-async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory)> {
+/// - a deployment, the config, the refusal or the node's start fails
+async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     let root = std::env::var_os("SCENARIO_LOG_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join(format!("engine-sub-accounts-{}", std::process::id())));
@@ -186,18 +209,61 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory)> {
     .context("the factory's deployment reaching the finalized block")??;
     let factory =
         SubAccountFactory { factory: AccountId(address.into()), init_code_hash: B256::from(init_code_hash.0) };
+    let implementation = chain.read(address, implementationCall {}).await?;
+    let code = |at: Address| chain.request::<Bytes>("eth_getCode", json!([at, "latest"]));
+    let pins =
+        Pins { factory: keccak256(code(address).await?), implementation: keccak256(code(implementation).await?) };
     let domain = eip712::domain(31337, AccountId(chain.vault.into()));
     let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
     let (api, metrics) = (free_port()?, free_port()?);
-    write_config(&config, &dir, api, metrics, &chain, &services, |cfg| {
-        cfg["custody"]["sub_accounts"] =
-            json!({ "factory": factory.factory.to_string(), "init_code_hash": factory.init_code_hash.to_string() });
-        Ok(())
-    })?;
+    write_config(&config, &dir, api, metrics, &chain, &services, |_| Ok(()))?;
     let client = Client::new(api, chain.vault)?;
     let mut node = Node::uninitialized(dir, chain, services, client, config, metrics);
+    let other = Pins { factory: B256::repeat_byte(0xab), ..pins };
+    refused(
+        &mut node,
+        &factory,
+        other,
+        [factory.factory.to_string(), pins.factory.to_string(), other.factory.to_string()],
+    )
+    .await?;
+    ensure!(entries(&node.dir.join("log")).map_or(true, |log| log.is_empty()), "a refused first start wrote nothing");
+    configure(&node, &factory, pins)?;
     node.restart().await?;
-    Ok((node, factory))
+    Ok((node, factory, pins))
+}
+
+/// Rewrites `node`'s config to name `factory` and pin `pins`.
+/// Error cases:
+/// - the config cannot be read or written
+fn configure(node: &Node, factory: &SubAccountFactory, pins: Pins) -> anyhow::Result<()> {
+    let mut cfg: toml::Table = toml::from_str(&std::fs::read_to_string(&node.config)?)?;
+    let custody = cfg.get_mut("custody").and_then(toml::Value::as_table_mut).context("[custody]")?;
+    let section = json!({
+        "factory": factory.factory.to_string(),
+        "init_code_hash": factory.init_code_hash.to_string(),
+        "factory_code_hash": pins.factory.to_string(),
+        "implementation_code_hash": pins.implementation.to_string(),
+    });
+    custody.insert("sub_accounts".into(), toml::Value::try_from(section)?);
+    std::fs::write(&node.config, toml::to_string(&cfg)?)?;
+    Ok(())
+}
+
+/// Starts `node` under a config naming `factory` and pinning `other` code, which it refuses under
+/// `sub_account_factory_mismatch`, naming each of `named`: the contract's address, the hash of the code it runs and
+/// the pinned one.
+/// Error cases:
+/// - the config cannot be written, the start goes on, or its refusal names other values
+async fn refused(node: &mut Node, factory: &SubAccountFactory, other: Pins, named: [String; 3]) -> anyhow::Result<()> {
+    configure(node, factory, other)?;
+    ensure!(node.restart().await.is_err(), "a start pinning other code goes on");
+    // Each start appends to the node's log, so the refusal is its last.
+    let log = std::fs::read_to_string(node.dir.join("node.log"))?;
+    let refusal = log.lines().rev().find(|line| line.contains("refusing to serve")).unwrap_or_default();
+    ensure!(refusal.contains("sub_account_factory_mismatch"), "the start was refused for its code: {refusal:?}");
+    ensure!(named.iter().all(|part| refusal.contains(part.as_str())), "the refusal names {named:?}: {refusal:?}");
+    Ok(())
 }
 
 /// Has the timelock point the minter at the vault, then starts MONKEY emissions two seconds from now at the

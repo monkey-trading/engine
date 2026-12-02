@@ -150,6 +150,13 @@ pub trait VaultReader {
         async { anyhow::bail!("this reader does not make contract calls") }
     }
 
+    /// The runtime code at `address` in the canonical block `at`, empty where it has none. A reader that cannot
+    /// read it refuses.
+    fn contract_code(&self, at: BlockRef, address: Address) -> impl Future<Output = anyhow::Result<Bytes>> + Send {
+        let _ = (at, address);
+        async { anyhow::bail!("this reader does not read contract code") }
+    }
+
     /// The newest `(seq, link)` the LogHeads contract at `contract` holds for the vault's current
     /// signer epoch, read in the canonical block `at`; `None` before the epoch's first post. A
     /// reader that cannot read it refuses.

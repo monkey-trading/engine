@@ -222,8 +222,8 @@ pub struct CustodySection {
     /// The chain connection; present exactly when `provider = "evm"`.
     pub evm: Option<EvmCustodySection>,
     /// The sub-account factory the node records once `V98` is in force, checked against the chain under EVM
-    /// custody.
-    pub sub_accounts: Option<engine_core::sub_accounts::SubAccountFactory>,
+    /// custody with the runtime code it and its implementation run.
+    pub sub_accounts: Option<SubAccountsSection>,
 }
 
 /// Trusted time: the Roughtime servers the host clock is checked against.
@@ -464,6 +464,7 @@ mod origins;
 mod test_keys;
 pub(crate) use test_keys::is_published_operator;
 mod sub_accounts;
+pub use sub_accounts::SubAccountsSection;
 mod validation;
 mod volumes;
 

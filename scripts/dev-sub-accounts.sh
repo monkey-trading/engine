@@ -9,7 +9,9 @@
 # by a transfer from its main account, and trades in both until the first is closed out while the second keeps its
 # position; a withdrawal signed for a sub-account is refused; the owner alone is entitled to the MONKEY the first's
 # loss earns and claims it from the minter; then the node stops, the exit starts against its last posted root, the
-# second sub-account's claim is paid to its address, and the clone anyone deploys there sweeps it to the owner.
+# second sub-account's claim is paid to its address, and the clone anyone deploys there sweeps it to the owner. The
+# node's config pins the code the factory and its implementation run: a start pinning other code is refused, before
+# the first start with nothing written and after the last with the log unchanged.
 # Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds. The Anvil
 # scenario waits out a ten-minute MONKEY period in real time.
 set -euo pipefail

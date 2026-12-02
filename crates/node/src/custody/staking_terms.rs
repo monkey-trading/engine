@@ -176,7 +176,7 @@ async fn read_held<R: VaultReader + Sync>(
         );
         Ok(())
     };
-    let (_, answers) = read_final_on(quorum, admit, |_| {
+    let (_, _, answers) = read_final_on(quorum, admit, |_| {
         vec![
             ("staking_deployed", registry, stakingCall {}.abi_encode().into()),
             ("staking_epoch", staking, epochCall {}.abi_encode().into()),

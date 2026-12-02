@@ -31,7 +31,7 @@ pub(super) struct Node {
     pub chain: Chain,
     pub services: Services,
     pub client: Client,
-    config: PathBuf,
+    pub config: PathBuf,
     metrics: u16,
 }
 

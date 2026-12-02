@@ -1167,18 +1167,21 @@ earned before it stays at the sub-account's address, whose clone sweeps the MONK
 to the owner.
 
 The node records the factory once, from its configuration, after reading through the custody quorum,
-at a final block, that the minimal clone of the factory's implementation hashes to the configured
-init-code hash and that the factory derives the address the engine derives. No vote records it, so the
-release's configuration alone names it. The node records it only once the version that moves standing
+at a final block, that the factory and its implementation run the runtime code whose keccak-256 the
+configuration pins, that the minimal clone of the implementation hashes to the configured init-code
+hash, and that the factory derives the address the engine derives. Every start reads them again, on a
+log that has recorded the factory too, and refuses to start on any that differs. The pins are the code
+this tree's contracts compile to, which a release's configuration must name. No vote records the
+factory, so the release's configuration alone names it. The node records it only once the version that moves standing
 to the owner is in force, so no log opens a sub-account with a standing of its own.
 
 Known limits:
 
 - One sub-account can go bust while another of the same owner profits, and the house takes the
   shortfall, as with two wallets. A report of this alone is not a new finding.
-- The node's check binds the factory's derivation and implementation address, not the bytes of its
-  code. A factory whose code differs from `SubAccountFactory` would be visible in the log's record of
-  it before anyone opens a sub-account.
+- The node's check binds the code the factory and its implementation run to the release's pins, at the
+  final block its start reads. Neither contract can change its code, having no upgrade or
+  self-destruct, so the read holds for the factory's life.
 - Each sub-account keeps its own request rate, resting-order limit and session-key introduction
   budget, so one wallet with ten sub-accounts has eleven of each. Its screening takes its owner's
   share of the API's screening capacity.
