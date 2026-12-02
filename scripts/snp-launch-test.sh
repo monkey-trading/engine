@@ -84,6 +84,16 @@ bench[27]=user,id=net0
 check "the benchmark guest's initramfs and vCPUs" "$(printf '%q ' "${bench[@]}")" \
   "$launch" --dry-run --memory 16G --initrd "$work/bench.cpio.gz" --smp 8 "$image" "$work/data.img"
 
+# A guest on the host's TAP device, with an address of its own, as staging's guests run.
+tap=("${readme[@]}")
+tap[31]=tap,id=net0,ifname=snp-a,script=no,downscript=no
+tap[33]=virtio-net-pci,netdev=net0,disable-legacy=on,iommu_platform=on,romfile=,mac=52:54:00:77:00:11
+check "a guest on a TAP device" "$(printf '%q ' "${tap[@]}")" \
+  "$launch" --dry-run --memory 16G --tap snp-a,52:54:00:77:00:11 "$image" "$work/data.img" "$work/log.img"
+refused "a forward with a TAP device" "--forward is for user networking" \
+  "$launch" --dry-run --tap snp-a,52:54:00:77:00:11 --forward 8081:8080 "$image" "$work/data.img" "$work/log.img"
+refused "a TAP device without a MAC" "--tap takes" "$launch" --dry-run --tap snp-a "$image" "$work/data.img" "$work/log.img"
+
 refused "a vCPU count without --initrd" "needs --initrd" "$launch" --dry-run --smp 8 "$image" "$work/data.img" "$work/log.img"
 refused "a malformed forward" "--forward takes" "$launch" --dry-run --forward 8081 "$image" "$work/data.img" "$work/log.img"
 refused "a missing data disk" "no data disk" "$launch" --dry-run "$image" "$work/missing.img" "$work/log.img"
