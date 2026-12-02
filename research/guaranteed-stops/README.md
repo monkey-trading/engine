@@ -1,0 +1,448 @@
+# Guaranteed stops
+
+A guaranteed stop closes a position at its level even when the price gaps through it. The house
+charges a premium only if the stop triggers, and it pays the difference between the level and the
+market's price, the shortfall. This study measures that shortfall for each launch market and
+proposes a premium, a minimum distance, a stress widening and caps for the house's gap exposure.
+
+The design under study fixes one premium per market, offers the stop on every launch market including
+the US shares, widens a per-market minimum distance under stress, caps the house's worst-case
+shortfall per market and in total below the level at which stress level 1 starts, and fills the stop
+exactly at its level.
+
+The study proposes premiums from 4.5 bps (EUR-USD) to 97 bps (WTI) and 179 bps (MSFT), charged only on a
+trigger, at minimum distances from 20 bps in FX to 300 bps in WTI, 400 to 500 bps for the most volatile
+shares and 750 bps for MSFT. A premium fixed at the minimum distance is a median 10% below cost at the
+next priced distance and 77% below at the distance where it is furthest below, so the study also proposes
+a maximum distance for each market. The caps are 0.20 to 0.26 of each market's exposure cap (0.52 for
+MSFT) and 0.204 of the total, which holds the worst week since 2016 to 1.9% to 3.5% of NAV when a quarter
+of positions carry a stop. Every value here is proposed. The trading server has no guaranteed stop, and
+nothing in the engine reads these files.
+
+- [Results](#results)
+- [Method](#method)
+- [Data and sources](#data-and-sources)
+- [Limits](#limits)
+- [Re-running](#re-running)
+
+## Results
+
+Rates are in basis points (bps), where one basis point is one hundredth of one percent. A distance is
+how far the level sits from the entry price, as a share of that price. A shortfall, a premium and a
+cap are shares of the stop's entry notional. Each file named below is in `results/`, and `run.py`
+names the stage that writes it. `results/report.md` holds every table.
+
+### The proposal
+
+`results/proposal.toml` holds these values in the genesis's format. A stop is offered between its
+minimum and maximum distance. The premium is the cost per trigger of a book in which a quarter of
+the stops are timed to the next closure and the rest are opened at random, at the minimum distance,
+plus the closing spread the fill at the level forgoes, loaded for tail error and rounded up to a tenth
+of a basis point. The minimum distance is the smallest the data prices at which the premium is within
+a third of the distance and which is at least the market's `min_level_distance_bps`. The maximum
+distance is the widest at which that premium still covers the stop's cost within 25%. A cap is a
+share of house NAV with a dollar floor, the form of the exposure caps, each rounded down; the proposed cap
+equals the market's exposure cap times the ratio in `caps_market.csv`.
+
+| Market | Premium | Min distance | Max distance | Random entries | Gap-timed | Cap, bps of NAV | Cap floor, $M |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| BTC-USD | 8.1 | 30 | 30 | 8.0 |  | 611 | 6.43 |
+| ETH-USD | 11.5 | 50 | 50 | 11.4 |  | 411 | 3.65 |
+| SOL-USD | 11.8 | 50 | 75 | 11.7 |  | 203 | 1.14 |
+| EUR-USD | 4.5 | 20 | 30 | 2.9 | 40.6 | 1178 | 2.35 |
+| GBP-USD | 4.9 | 20 | 30 | 3.3 | 44.7 | 1213 | 2.42 |
+| USD-JPY | 6.6 | 20 | 30 | 5.1 | 33.5 | 1180 | 2.36 |
+| AUD-USD | 5.9 | 20 | 50 | 3.5 | 48.3 | 1137 | 2.27 |
+| US500 | 12.6 | 50 | 75 | 9.8 | 75.8 | 1303 | 4.64 |
+| US100 | 11.4 | 50 | 75 | 8.1 | 76.5 | 1284 | 4.57 |
+| US30 | 16.1 | 50 | 75 | 12.3 | 105.2 | 1153 | 2.30 |
+| JP225 | 13.8 | 50 | 75 | 7.9 | 98.7 | 1160 | 2.32 |
+| XAU-USD | 13.7 | 50 | 100 | 10.1 | 78.1 | 774 | 2.58 |
+| XAG-USD | 30.6 | 100 | 150 | 21.2 | 175.3 | 719 | 2.39 |
+| WTI | 97.0 | 300 | 300 | 64.9 | 515.4 | 673 | 2.24 |
+| AAPL | 47.5 | 150 | 200 | 44.4 | 149.5 | 226 | 0.71 |
+| MSFT | 179.0 | 750 | 1000 | 177.7 | 301.4 | 524 | 1.65 |
+| NVDA | 53.8 | 175 | 300 | 47.4 | 194.8 | 214 | 0.68 |
+| AMZN | 62.0 | 200 | 250 | 58.5 | 191.1 | 237 | 0.75 |
+| GOOGL | 45.4 | 150 | 200 | 42.3 | 151.2 | 229 | 0.72 |
+| META | 133.3 | 400 | 1000 | 129.2 | 329.0 | 238 | 0.76 |
+| TSLA | 77.1 | 250 | 500 | 70.5 | 259.7 | 234 | 0.74 |
+| AVGO | 97.9 | 300 | 400 | 95.5 | 260.3 | 238 | 0.76 |
+| BRK.B | 23.1 | 75 | 75 | 20.8 | 80.6 | 214 | 0.68 |
+| JPM | 46.3 | 150 | 250 | 43.3 | 147.5 | 218 | 0.69 |
+| V | 29.9 | 100 | 150 | 26.8 | 107.0 | 215 | 0.68 |
+| MA | 40.9 | 125 | 200 | 38.0 | 126.8 | 220 | 0.70 |
+| LLY | 54.9 | 175 | 250 | 52.6 | 164.3 | 225 | 0.71 |
+| JNJ | 18.8 | 75 | 125 | 17.0 | 78.0 | 220 | 0.70 |
+| XOM | 32.4 | 100 | 300 | 28.6 | 114.1 | 217 | 0.69 |
+| WMT | 27.1 | 100 | 125 | 24.7 | 103.5 | 220 | 0.69 |
+| COST | 21.2 | 75 | 125 | 19.1 | 80.3 | 224 | 0.71 |
+| NFLX | 166.1 | 500 | 500 | 161.5 | 370.0 | 240 | 0.76 |
+| AMD | 133.3 | 400 | 500 | 129.5 | 351.9 | 223 | 0.71 |
+| ORCL | 126.6 | 400 | 500 | 124.7 | 313.0 | 228 | 0.72 |
+
+The two columns before the caps are the loaded cost per trigger at the minimum distance if every stop
+were opened at random, and if every stop were timed to the next closure, before rounding up. For the
+shares the gap-timed column is not loaded by the tail ratio, because it comes from the daily history
+from 2016. The
+total cap over all markets is 4,074 bps of NAV with a floor of $12.4M, which is 0.204 of the total
+exposure cap's 20,000 bps and $61M.
+
+Under stress the minimum distance is a multiple of the normal one, by asset class
+(`stress_widening.csv`). Level 2 is never narrower than level 1.
+
+| Class | Level 1 | Level 2 |
+| --- | --- | --- |
+| Crypto | 7 | 15 |
+| FX | 2 | 2.5 |
+| US indices | 15 | 15 |
+| Commodities | 10 | 10 |
+| US shares | 2 | 2.5 |
+
+The multiple is the one at which the cost per trigger divided by the distance is back within a third
+after the hours the stress levels act in, taking the class median across markets. A market with no
+priced distance that meets it takes the grid's widest, 10%: US30, WTI, AMZN and NFLX at both levels, and
+SOL-USD, AVGO and ORCL at level 2. That lifts crypto's level 2 median from 12.5 to 15 and the shares'
+from 2.25 to 2.5. A stop is refused at a level when the widened minimum is wider than the market's
+maximum distance. By each market's own widening that is, at level 1, 3 of 3 crypto markets, 1 of 4 FX,
+4 of 4 indices, 3 of 3 commodities and 10 of 20 shares, and at level 2 3, 3, 4, 3 and 12. By the class
+multiples above, which the proposal uses, it is 3, 3, 4, 3 and 17 at level 1 and 3, 3, 4, 3 and 18 at
+level 2 (`stress_widening.csv`).
+
+### Gaps and jumps
+
+`gaps.csv` gives each market's downside and upside gap quantiles by closure kind, with the number of
+observations. `jumps.csv` counts hours whose range is at least six times the market's median.
+
+- **FX, indices, metals and WTI** have 102 weekend gaps each in the hourly window, from 28 October 2024
+  to 12 October 2026, and 1 to 31 overnight gaps (FX 1 to 6, the indices 18 to 21, the metals 18, WTI
+  31). The 99th percentile weekend gap down is 43 to 103 bps in FX, 174 to 227 bps in the indices, 145
+  bps in gold, 269 bps in silver and 538 bps in WTI. The largest is 124 bps in FX, 246 bps in the
+  indices, 361 bps in silver and 566 bps in WTI down. Up, WTI's largest weekend gap is 1,904 bps, and
+  silver's 585 bps.
+- **The long history** (`tail_ratio.csv`) has 359 to 552 Friday-to-later closes in each of these markets,
+  and 1,473 to 2,162 daily moves. Its 99th percentile of the move across a closure, over the hourly
+  window's own dates, is 0.85 to 1.68 times the window's on weekends and 0.75 to 1.32 on other days. The
+  weekend ratio is highest for US30 (1.68), AUD-USD (1.45) and GBP-USD (1.37). For the shares the ratio
+  is of the gap across any closure, nights, weekends and earnings releases, from 2,712 gaps, and it is
+  0.66 to 1.41, highest for BRK.B (1.41), MA (1.37) and TSLA (1.24). It loads the random-entry cost,
+  which the two-year window supplies, and not the gap-timed one, which the daily history supplies. A
+  market's loading uses its larger ratio, never below 1, and 20 markets' is above 1.
+- **Crypto** has no closures. Its 715 daily moves in the window and 2,257 to 3,347 since listing set the
+  ratio, 1.27 to 1.69, and its jump hours are 33 to 49 a year.
+- **US shares** have 2,623 to 2,711 overnight gaps each outside earnings releases from 2016, of which 476
+  to 487 are weekends, and the gaps exclude dividends and splits. A share's 99th percentile overnight gap
+  down is 178 to 608 bps, its largest 1,985 bps. An earnings release's gap is far larger: the 99th
+  percentile down is 120 to 3,020 bps, the largest 3,519 bps, and the median share's mean absolute
+  earnings gap is 380 bps against 66 bps on other nights. EDGAR gives 34 to 49 releases a share, 89 for
+  TSLA and one for XOM (see [Limits](#limits)).
+- **Intraday jumps**: in the hourly window, jump hours a year are 26 for EUR-USD, 36 for gold, 49 for
+  BTC-USD, 63 for WTI, 79 for US500 and 8 for AAPL.
+
+### What a stop costs
+
+`stops.csv` holds, for each market, mode, side and distance, the number of entries and triggers, the
+chance of a trigger within the hold, the triggers per day held, the share of triggers that were
+gaps or jumps, the mean shortfall given a trigger and its bootstrap 90th percentile. A cell with
+fewer than 8 triggers is not priced. A stop held up to five days from a random hour triggers per day
+held at:
+
+| Stop | Triggers per day held | Mean shortfall given a trigger | Gaps and jumps' share of triggers |
+| --- | --- | --- | --- |
+| BTC-USD long, 30 bps | 1.50 | 3.0 bps | 1% |
+| EUR-USD long, 20 bps | 0.39 | 1.6 bps | 6% |
+| US500 long, 50 bps | 0.31 | 6.1 bps | 11% |
+| XAU-USD long, 50 bps | 0.53 | 5.8 bps | 5% |
+| WTI long, 300 bps | 0.11 | 38.4 bps | 19% |
+| AAPL long, 150 bps | 0.13 | 28.7 bps | 20% |
+
+The premium that makes expected income equal expected cost does not depend on the trigger rate.
+With a premium `P` charged on a trigger, income per stop is `P` times the chance of a trigger, and
+cost is that chance times the mean shortfall, so `P` equals the mean shortfall given a trigger, plus
+the closing spread. The trigger rate sizes the premium income and the cost of a book, not the price.
+
+### The premium and the loading
+
+The loading takes the 90th percentile of the mean shortfall given a trigger over 400 resamples of the
+weeks, which keeps the clustering of gaps within a week, then multiplies by the long history's tail
+ratio of the market, never below 1 (`premium_curves.csv`, `premium.csv`). The bootstrap prices the
+error in the window's gaps. The ratio prices a window that was quieter or noisier than the 10 years
+behind it. The loading is not a fitted tail: beyond the largest gap in the data the study states no cost.
+
+The premium depends on how many stops are timed to a gap. A trader who opens a stop just before a
+closure meets that closure's gap and nothing else, so each trigger costs more than a random entry's.
+Which traders do so is not in the data. The proposal takes a quarter of the stops. `premium_selection.csv`
+gives the minimum distance and premium at 0, 10%, 25%, 50% and 100%:
+
+| Market | None | 10% | 25% (proposed) | 50% | All |
+| --- | --- | --- | --- | --- | --- |
+| EUR-USD | 20 / 2.9 | 20 / 3.4 | 20 / 4.5 | 30 / 7.1 | 150 / 49.9 |
+| US500 | 20 / 5.7 | 30 / 8.5 | 50 / 12.6 | 75 / 18.9 | 300 / 86.9 |
+| XAU-USD | 30 / 7.5 | 30 / 9.1 | 50 / 13.6 | 75 / 20.6 | 400 / 109.7 |
+| BTC-USD | 30 / 8.0 | 30 / 8.0 | 30 / 8.0 | 30 / 8.0 | 30 / 8.0 |
+
+Each cell is the minimum distance in bps and the premium in bps. Crypto has no closures, so the
+share does not move it. A book in which every stop is timed to a gap needs a minimum distance 7.5 times
+the proposed one for EUR-USD, 6 times for US500 and 8 times for gold, so these classes' minimum distances depend
+on that assumption more than on any other. At the proposed minimum distance a gap-timed stop costs
+5 to 9 times the premium in FX, the indices, the metals and WTI, and 1.7 to 4.2 times in the shares, at 78 to 370
+bps. A stop timed to an earnings release costs 205 to 711 bps, 1.7 to 11 times the premium. A gap-timed
+stop triggers only on the reopening's gap, and a random one is mostly an ordinary move.
+
+`premium_sensitivity.csv` gives each market's minimum distance and premium at the share of the
+distance the premium may cost: 15%, 20%, 25%, one third (proposed) and 50%. A looser share lowers
+the minimum distance, from 125 bps at 15% to 20 bps at 50% for US500. At 25%, five shares (AMZN, AVGO,
+NFLX, AMD and ORCL) have no distance the data prices at which the premium is within the share, and at
+15% so do 12 markets, including US30, silver, WTI and AAPL. At 50% every market has one.
+
+### One premium at other distances
+
+The cost per trigger rises with the distance, because a trigger at a wider distance is more often a
+gap or a jump and less often an ordinary move that costs a quote's overshoot. A premium fixed at the
+minimum distance therefore charges less than cost for wider stops, not more. Against the cost at the
+next priced distance it is 41% below to 42% above (median 10% below); at the wider priced distance
+where it is furthest below cost it is 97% below to 42% above (median 77% below). Four shares (MSFT, JPM, V and
+XOM) have a wider priced distance where the premium is above cost, by up to 42% for MSFT, 55% for XOM
+and, at one cell, 208% for V. The maximum distance in the proposal is the
+widest before the first distance at which the cost exceeds the premium by 25%. `premium.csv` has
+`overcharge_at_next`, `worst_undercharge` and `worst_overcharge`, where a positive number means the
+premium exceeds the cost.
+
+A premium that varies with the distance would remove the shortfall. The design fixes one premium per
+market, so the study proposes the maximum distance instead.
+
+### Caps
+
+`caps_market.csv` gives each market's cap as a ratio of its exposure cap. A cap on guaranteed-stop
+notional is the exposure cap times `w x u x G / h`, never above 1, where `u` is level 1's utilisation
+of 80%, `w` the share of level 1's acceptance the stops may use, 25%, `G` the market's worst gap on
+record, scaled by its tail ratio, and `h` that gap less the minimum distance. Level 1 starts when
+exposure reaches 80% of a cap, so the house already accepts, from ordinary positions at that level, a
+loss of 80% of the cap times the worst gap. A book at its cap loses `h` per unit of notional in that
+gap, a quarter of the loss ordinary positions at level 1 take, so three quarters of level 1's
+acceptance remains for ordinary exposure. Since `h` is close to `G` when the minimum distance is
+small, every ratio is between 0.20 and 0.26 but for MSFT's 0.52, whose 750 bps minimum distance leaves
+a worst shortfall of 38% of its worst gap, and the caps are about a fifth to a quarter of the
+exposure caps.
+
+- **Worst gaps** are the largest in the hourly window (and the shares' daily history) times the tail
+  ratio, in `caps_market.csv` as simple returns: down from 114 bps (GBP-USD) to 2,966 bps (NFLX, an
+  earnings gap), with 1,622 bps for BTC-USD (from 11.4% in one hour in October 2025, as a log return),
+  and up to 3,752 bps for AMD and 3,216 bps for ORCL.
+- **The total cap** uses the launch book's market mix. The mix is the cap study's volume weights over
+  the 34 launch markets, which is 50.5% BTC-USD and 22.7% ETH-USD. Over the launch mix, the worst
+  week since 2016 is week 11 of 2020, where a stop at each minimum distance would cost 3,173 bps of
+  notional against 3,232 bps for an ordinary position. The total cap is 0.204 of the total exposure
+  cap, which keeps that week's cost within the same quarter of level 1's acceptance.
+- **Joint weeks** (`caps_joint_weeks.csv`): the worst 12 weeks since 2016 are 2020 W11 (3,173 bps of
+  notional), 2021 W20 (1,550), 2017 W37 (1,448), 2018 W03 (1,447) and 2022 W45 (1,402). Crypto, whose
+  closure-free day moves stand in for gaps, supplies most of the weight.
+- **As a share of NAV** (`caps_nav.csv`), a book in which a quarter of the positions carry a stop,
+  held to the caps, loses 3.5% of NAV at $30.5M, 2.4% at $61M and 1.9% from $122M to $1B in its worst
+  week since 2016, taking each market's worse side, and 1.3% at $30.5M, 0.8% at $61M and 0.6% above
+  that in the hourly window's worst week, which counts crypto's worst hour each week. The caps bind at
+  every NAV: the book would otherwise hold $15.2M to $256.9M of guaranteed-stop notional, against
+  $5.2M to $130.1M held at the caps.
+
+## Method
+
+### Stops and shortfall
+
+`gstops/sim.py` opens a stop at the close of an open step and watches it, step by step, until it
+triggers or the hold ends. Hourly bars give 17,136 steps a market from 28 October 2024. The shares'
+daily bars give one step a day from 2016. A stop at distance `d` below the entry (above, for a short)
+triggers at a step that opens past the level, as a gap, or whose low reaches it. The shortfall is the
+level less the price the index shows, as a share of the entry price, in one of three ways:
+
+- **Gap**: the step opens past the level, and the shortfall is the open's distance past it.
+- **Jump**: the step's range is at least six times the market's median, and its low is past the
+  level. The whole excursion counts as one tick, an upper bound on what a continuous move costs.
+- **Session**: an ordinary move through the level. The index is past the level by the overshoot of a
+  Brownian path monitored at the quotes, `0.5826 sigma sqrt(dt)` (Siegmund's correction) at the 1
+  second `max_age_ms` allows between quotes, with `sigma` from the step's own range and the crypto
+  grids' ratio of measured to Brownian 1-second moves, 0.58.
+
+Entries come in three modes:
+
+| Mode | Entries | Hold |
+| --- | --- | --- |
+| Random | Every open step | Up to five days |
+| Gap-timed | The last open step before each closure of 3 hours or more | To the reopening, where it triggers on the gap only |
+| Earnings-timed | The share's session before each earnings release | To that session, on the gap only |
+
+A closure is a run of closed steps. A closure of under 3 hours is the futures' daily break. A closure of
+3 to 40 hours is an overnight, 40 hours or more with a Saturday inside is a weekend (a long weekend at
+80 hours), and 40 hours or more without one is a holiday.
+
+### Premium
+
+For each market and distance, `gstops/stops.py` sums triggers, shortfalls and days by calendar week
+(Monday to Sunday) for each side, so a resample of weeks keeps a week's gaps together and an entry's
+overlap with the next.
+The mean shortfall given a trigger is the sum of shortfalls over the sum of triggers. The bootstrap
+resamples the weeks 400 times, seed 636. A cell is priced when it has 8 triggers and 90% of the resamples
+have any. A market takes the dearer side.
+
+The gap-timed and earnings-timed costs are pooled, because a market has about 100 closures and a distance
+past the usual gap meets too few triggers. A class (FX, the indices, the commodities, the shares) is
+simulated at distances that are multiples of each member's own closure-gap standard deviation, 0.25 to 16,
+and its shortfalls are divided by that standard deviation. The members' week sums add, and a market's
+cost at a distance is the pooled cost at that distance over its own standard deviation, interpolated in
+the logarithm of the distance, times the standard deviation. Pooling assumes a class's gaps have one shape
+in their own units.
+
+The premium for a mixture of `selection` gap-timed stops is the trigger-weighted mean of the two costs:
+`(selection x p_gap x cost_gap + (1 - selection) x p_random x cost_random) / (selection x p_gap + (1 -
+selection) x p_random)`, since income is the premium times the triggers and cost is the sum of each mode's
+chance times its cost. Where the gap-timed cost is not priced, it keeps its last priced cost and chance, so
+a distance beyond the data is not cheaper.
+
+The minimum distance is the first distance in `sim.DISTANCES` at or above the market's
+`min_level_distance_bps` whose loaded premium is within 33.3% of it. The maximum distance is the widest
+before the first unpriced distance or the first at which the cost exceeds the premium by 25%.
+
+### Stress widening
+
+For each market, `stage_stress` finds the entries in the top 2% (level 1) and the top 0.5% (level 2)
+of open steps by the range of the entry step or one of the three before it, which are the hours after a
+fast move. Level 1 of the launch parameters fires in under 2% of open hours. It divides the mean
+shortfall given a trigger in those hours by the normal one at each distance (an unpriced ratio takes the
+median of the priced ones), multiplies the loaded shortfall by that ratio where it exceeds 1, adds the
+closing spread, and finds the minimum distance again. The multiple is that distance over the normal one,
+a market with none priced takes the grid's widest, 10%, and the class takes the median, rounded up to a
+half. A stop is refused at a level when its widened minimum is above the market's maximum distance.
+
+### Caps
+
+`gstops/caps.py` and `stage_caps` take the worst gap on record each way for each market from its closures,
+or from its worst hour for crypto, scale it in log terms by the market's tail ratio (the shares' daily
+history is long enough not to be) and convert it to a simple return. `h` is that gap less the minimum
+distance, on the worse side. The cap is `w x u x G / h` times the exposure cap, at most that cap.
+
+For the joint weeks, `weekly_tables` finds each market's largest shortfall in each ISO week at its
+minimum distance, from its exact closure gaps in the hourly window, and over the long history from the
+shares' exact daily gaps and the daily closes of the rest, whose return across a closure overstates
+the gap by the session after it. Crypto's daily moves enter as gaps, an overstatement. A week's cost is
+the sum over markets of the market's weight times its shortfall, the side that hurts most for each
+market. The total cap sizes the book that keeps the worst week of that sum within the same quarter of
+level 1's acceptance of the same week's ordinary loss.
+
+### Rolls and splits
+
+The engine's index adds each futures roll's gap, so it shows no roll jump. The public front-month series
+do. `gstops/rolls.py` computes each roll from the genesis's rules and `tests/test_rolls.py` holds it to
+the roll times the genesis lists for 2026 to 2028. A closure of 3 hours or more (an overnight, weekend or
+holiday) whose reopening falls from a roll to its end, 8 days on for an index and 7 for a commodity, is
+flagged. The hourly series' flagged gaps are replaced by the nearest earlier unflagged gap of the same
+closure kind, so the count and the tail of the rest stay. `roll_flags.csv` lists each gap before and
+after: 114 closures, 12 in each of US500, US100 and US30, 8 in JP225, 14 in each of gold and silver and
+42 in WTI, 14 of them with a gap over 100 bps. The daily closes' flagged spans are dropped. Yahoo's daily
+bars are split-adjusted; the shares' gap takes a split's ratio out if a bar is not, and a dividend is
+added back to the open, in the hourly bars too.
+
+## Data and sources
+
+The study reads these in place, without copying them:
+
+- the [cap study](../cap-calibration/README.md)'s hourly bars, `data/derived/hourly_bars.npz`, 102
+  weeks from 28 October 2024, and its market mix, `data/derived/market_mix.csv`;
+- the [portfolio-margin study](../portfolio-margin/README.md)'s daily log closes for the 34 launch
+  markets since 2016, `data/derived/daily_logclose.csv`, from FRED, Yahoo Finance and Binance;
+- `config/production-genesis.toml`, for the launch markets, their margins, spreads, exposure caps, roll
+  rules and stress levels.
+
+The study adds two sources for the 20 US shares, committed as `data/derived/share_days.npz` (four
+log returns a session from 2016 to 16 October 2026, and a flag on each earnings gap),
+`data/derived/earnings_gaps.csv` (each flagged release and its gap) and `data/derived/ex_dividends.csv`
+(each ex-dividend date's dividend as a share of the previous close). The raw pulls in `data/raw/`
+are gitignored.
+
+- **Daily open, high, low and close** from Yahoo Finance's chart endpoint, the one the cap study uses,
+  from 2016 to 16 October 2026, with its dividend and split events. The study commits the log returns
+  derived from them, not prices.
+- **Earnings release dates** from the SEC's EDGAR submissions API (`data.sec.gov/submissions/`): each
+  issuer's Form 8-K filings that carry Item 2.02 (Results of Operations and Financial Condition), with
+  their acceptance times, from 2016. The fetch makes 2 requests per second.
+
+The gap and trigger statistics rest on these numbers of observations, also in the CSV files:
+
+| Estimate | Observations |
+| --- | --- |
+| Weekend gap, FX, indices, metals, WTI, hourly window | 102 per market |
+| Overnight gaps, same markets | 1 to 31 per market |
+| Weekend, long history (closure-spanning, daily closes) | 359 to 552 per market |
+| Share overnight gaps, from 2016 | 2,623 to 2,711 per share |
+| Share earnings gaps, from 2016 | 34 to 49 per share (89 TSLA, 1 XOM) |
+| Stops, random entries, per market | 3,400 to 17,000 entries, a cell priced at 8 triggers or more |
+| Stops, gap-timed, pooled per class | about 370 (commodities) to 54,000 (shares) entries |
+
+## Limits
+
+- **Two years of hourly bars.** Weekend gaps in FX, the indices and the metals come from 102 weekends.
+  The long history sets only a ratio, from daily closes whose return across a closure holds the session
+  after it, so it overstates a gap. The tail beyond the 99th percentile is one or two events, and no
+  tail model is fitted.
+- **The gap-timed cost rests on pooled tails.** A class's closures are pooled in units of their own
+  standard deviation, which assumes one tail shape. Beyond the data the last priced cost holds, a
+  floor, since a cost does not fall with distance in these data.
+- **How many stops are gap-timed is an assumption.** The proposal takes a quarter. A book in which every
+  stop is timed to a gap needs minimum distances 6 to 8 times the proposed ones for EUR-USD, US500 and gold, and
+  the premium rises with them. The study measures no trader's behaviour.
+- **The jump rule is an upper bound.** A step whose range is six times the median counts its whole
+  excursion as one tick, which charges a fast, continuous move as a gap. It adds to the shortfall at wide
+  distances more than at narrow ones. Gaps and jumps together are 1% to 19% of triggers at the
+  distances shown above. The caps' worst gaps come from closures only and leave out these excursions:
+  silver's largest hour range is 1,638 bps against its worst gap of 603 bps.
+- **The session overshoot is a model.** Crossings in the session cost a Brownian overshoot at 1 second,
+  scaled by the crypto grids' measured ratio, which is assumed for the other classes. No data below one
+  hour exists for them.
+- **The hourly bars, not the engine's index.** The bars are Yahoo's and Binance's, not the venues the
+  index reads, and the cap study's cleaning zeros the gaps of holes of 3 to 24 hours in continuously
+  traded futures and FX. A gap that a roll window touches is replaced by an earlier closure's of the same kind, which
+  can drop a genuine gap and repeat a large one: WTI's 521 bps on 2025-06-22 and JP225's 382 bps down
+  on 2026-03-08 are in `roll_flags.csv` as replaced. The replacement removes the calendar spread only
+  by luck, because the study does not estimate it.
+- **Earnings release dates are EDGAR's acceptance times.** A company that files its 8-K after the
+  release gets its gap on the wrong session, and a company that files no Item 2.02 gets none (XOM has
+  one; TSLA's 89 include filings that are not quarterly results; AVGO's 34 start in 2018). The
+  earnings columns and the earnings-timed premium rest on these dates.
+- **Crypto has no gap.** Its jump hours and one-hour excursions stand in for gaps, and its worst hour,
+  11.4% (a log return) on 10 October 2025, sets BTC-USD's worst gap. The joint weeks over the long
+  history use crypto's daily moves, an overstatement, and the hourly window's use its worst hour of each
+  week.
+- **The stop ends the position.** A 200:1 market closes out after a 0.25% loss, which is inside the
+  indices' 50 bps minimum distance and the stops beyond it. The study assumes a position with a
+  guaranteed stop is not closed out first, and does not size margin for it.
+- **Hold.** A random entry is held up to five days, and the proposal depends on it, because it weights
+  each mode by its trigger chance (`premium_hold.csv`). With a one-day hold, 15 of 34 minimum
+  distances move, most for the shares and WTI (AAPL from 150 to 750 bps, AMZN from 200 to 1,000, WTI
+  from 300 to 50), and the 19 that stay have a premium 20% lower to 12% higher. With two days, 13
+  move and the 21 that stay are 7% lower to 28% higher. With ten days, 8 move and the 26 that stay are
+  14% lower to 20% higher.
+- **Costs left out.** The study counts no financing on the position, no profit fee, and no spread
+  income on the opening fill. A stop that triggers pays the closing spread the house forgoes, at the
+  first band.
+- **MSFT.** Its minimum distance, 750 bps, is the first at which its random-entry premium falls within
+  a third of the distance: the premium is above 35% of the distance from 125 to 250 bps.
+- **Stress widening is noisy.** It rests on the top 2% and 0.5% of hours and the three after each, a few
+  hundred entries a market, and the ratio multiplies a curve the data price at few distances. Eleven
+  market-levels have no priced stressed distance.
+- **No test against the engine.** The simulator is not compared with `Engine::apply` fills, and the
+  caps are not run through the house model of the cap study.
+
+## Re-running
+
+From a virtualenv with `requirements.txt` installed, using Python 3.12 or newer, run these commands in
+this directory, under `nice`:
+
+```shell
+python -I run.py fetch    # the shares' daily bars and EDGAR filings (public sources; a few minutes)
+python -I run.py derive   # data/derived/share_days.npz, earnings_gaps.csv and ex_dividends.csv
+python -I run.py all      # gaps, stops, premium, hold, stress, caps, proposal, report (about 40 seconds)
+python -I -m pytest tests
+```
+
+The stages are `gaps`, `stops`, `premium`, `hold`, `stress`, `caps`, `proposal` and `report`, each
+deterministic, each reading the committed data and the earlier stages' results. `gstops/sim.py` holds
+the simulator, `gstops/premium.py` the premium and the distances, `gstops/caps.py` the caps and
+`gstops/rolls.py` the futures rolls.
