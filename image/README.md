@@ -204,14 +204,17 @@ publishes them as a GitHub release. Its files are these:
 | `vmlinuz`, `initramfs.cpio.gz`, `OVMF.fd`, `measurement.json`, `SHA256SUMS` | The production image, as [Build](#build) describes |
 | `engine_verify_bg.wasm`, `engine_verify.js`, `engine_verify.d.ts`, `engine_verify_bg.wasm.d.ts`, `package.json` | The browser verifier's npm package, which `scripts/build-wasm-verifier.sh` builds |
 | `engine-verify.SHA256SUMS` | The SHA-256 of the browser verifier's files |
-| `production.toml`, `staging.toml` | The configuration of each deployment, one for each file in [config/release/](../config/release): that file followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml` |
-| `release.toml` | The manifest that `engine verify-attestation` checks an attestation against |
+| `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator, one for each file in [config/release/](../config/release): that file followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml` |
+| `release.toml` | The manifest that `engine verify-attestation` checks a production attestation against |
+| `release-staging.toml` | The manifest for staging's configurations, whose CPU floor is lower than production's |
 
 The configurations hold no credentials, only the names of the secrets that the operator delivers.
 Each operator candidate's configuration is a file of its own in `config/release/`, beside
-production's and staging's. Production runs on Arbitrum One. Staging is a second guest on the same
-host, on Arbitrum Sepolia with contracts of its own, and runs each release for 24 hours before
-production does.
+production's. Production runs on Arbitrum One. Staging runs each release for 24 hours before
+production does: three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia,
+with contracts of their own, and each has its own configuration. A configuration whose CPU floor
+differs from production's is pinned by a manifest of its own, named after the first such
+configuration.
 
 The manifest takes the launch digest, policy and guest features from `measurement.json`, and the CPU
 models from the production configuration's `[[tee.cpu_models]]`:

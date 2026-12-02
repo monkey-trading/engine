@@ -160,7 +160,8 @@ jobs:
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           {
             echo "Built from $SHA. \`release.toml\` is the manifest that \`engine verify-attestation\` checks a"
-            echo "trading server's attestation against."
+            echo "trading server's attestation against. A deployment whose CPU floor differs from production's has"
+            echo "its own, \`release-<name>.toml\`."
             if [[ -n "$TAG" ]]; then echo "Each file carries a GitHub artifact attestation."; fi
             echo
             echo "Launch digest: \`0x$(jq -r .launch_digest "$files/measurement.json")\`"
@@ -180,9 +181,13 @@ jobs:
             fi
           } > out/release/notes.md
           {
-            echo '```toml'
-            cat "$files/release.toml"
-            echo '```'
+            for manifest in "$files"/release*.toml; do
+              echo "\`$(basename "$manifest")\`:"
+              echo
+              echo '```toml'
+              cat "$manifest"
+              echo '```'
+            done
             cat out/release/notes.md
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

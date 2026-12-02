@@ -924,20 +924,66 @@ $ENGINE ct-watch --config ct-watch.toml
 
 ## Staging
 
-Staging is a second guest on the production host, on Arbitrum Sepolia with contracts of its own. Its
-configuration is each release's `staging.toml`, which differs from `production.toml` only in its
-chain, its contracts, accounts and providers, and its domain. Each release runs in staging for 24
-hours before it goes to production. Staging's keyed market-data connections need vendor accounts of
-their own, because Massive, TraderMade and Alpaca each allow one live connection per account.
+Staging runs each release for 24 hours before production does. Three operator guests on the SEV-SNP
+host, A, B and C, take daily turns on Arbitrum Sepolia, with contracts of their own. Each guest has its
+own configuration in the release: `staging.toml` for A, the registry's initial operator,
+`staging-b.toml` for B and `staging-c.toml` for C. The three differ only in each member's admin key,
+API name and relayers, so all three start on the same log. They differ from `production.toml` in the
+chain, the contracts, accounts and providers, the domain, the CPU floor and the rotation switch, which
+is on from staging's first release.
+
+The SEV-SNP host's firmware reports TCB[SNP] 0x1C, one below AMD's floor for EPYC 8004, until its
+provider updates it. Staging's configurations take 0x1C and production's take 0x1D, so a release has
+two manifests. Verify a staging guest's attestation against `release-staging.toml`, and a production
+trading server's against `release.toml`. **Production cannot run on this host until its firmware
+reports 0x1D.**
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts),
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) and
    [First deployment](#first-deployment) against Arbitrum Sepolia, with the release's `staging.toml`
-   as `node.toml`.
+   as `node.toml` for A, and bring up B and C as
+   [Prepare a member](operator-candidate.md#prepare-a-member) describes.
 2. **Run each release in staging first.** Follow
-   [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guest and vault. Upgrade
+   [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
    production only once the release has run in staging for 24 hours.
 3. **Prove a rollback in staging** before you need one in production, with [Roll back](#roll-back).
 
 Every step that changes staging needs its own approval, as the same step in production does. **An
 approval for a step in staging does not cover that step in production.**
+
+### Staging's stand-ins
+
+Until the owner's accounts exist, staging runs on the stand-ins below. Each is named in the
+configurations, so replacing one needs a new release.
+
+| Need | Stand-in | Replaced by |
+| --- | --- | --- |
+| Custody providers | Keyless public endpoints: Offchain Labs, Tenderly and thirdweb on Arbitrum Sepolia, and PublicNode, Tenderly and thirdweb on Sepolia for the seed relay | Three keyed providers on each chain |
+| API names | `a.57-128-216-240.sslip.io`, `b.57-128-216-240.sslip.io` and `c.57-128-216-240.sslip.io`, which sslip.io resolves to the host. sslip.io allows no CAA record. | Names under the owner's domain, with CAA records |
+| Signing endpoint | `relay.57-128-216-240.sslip.io`, on the host | Each operator's own checkpoint endpoint |
+| Screening source | `screen.57-128-216-240.sslip.io`, on the host, which clears every account | The screening provider the owner chooses |
+| Archive | No bucket. The archive keys are never delivered, so nothing is uploaded and each guest keeps every segment. `archive.57-128-216-240.sslip.io` answers 404 for every object. | The owner's R2 bucket |
+| Market data | Coinbase and Kraken need no key. The vendor keys are not delivered, so the FX, index, commodity and share markets have no price, and `secret_missing` pages for each key. | Staging's own vendor accounts |
+| Alert webhooks | None delivered. Each guest's pages appear only in its serial console log. | The owner's webhook URLs |
+| Seed relay | Sepolia's beacon states use a layout that the relay cannot prove, so every turn draws from the seed receiver's fallback, and `seed_relay_failed` pages. | A relay for that layout |
+
+The signing endpoint and the screening source run on the host as the systemd units `staging-relay`
+and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON configuration).
+They listen on loopback, behind Caddy, which holds their certificates. HAProxy holds the host's port
+443. It routes each guest's API name to that guest's forwarded API port by the TLS server name,
+without terminating TLS, so each enclave answers its own certificate authority's TLS-ALPN-01
+validation. It routes every other name to Caddy. Every client and peer reaches a guest from QEMU's
+user-mode gateway address, so each guest's per-address limits are shared by all of them.
+
+- **The signing endpoint** holds each member's checkpoint, log-head, liveness and seed relayer keys in
+  `relayer-keys.json`. It signs an `eth_sendTransaction` only when the request's token is the
+  member's, `from` is one of that member's relayers and `to` is a staging contract. It forwards a fixed
+  list of reads to public endpoints. Each member's token is in `relay-token-<member>`, delivered to
+  that member's enclave as both `checkpoint_rpc_key` and `seed_relay_rpc_key`.
+- **The screening source** signs each answer with staging's own key, `screen.key`, whose address is
+  `access.source`. It takes requests only with the token in `screen-token`, delivered to every member
+  as `screening_key`. **It screens nothing. Never name its key in a production configuration.**
+
+To restart either, run `sudo systemctl restart staging-relay` or `sudo systemctl restart
+staging-screen`, and read its log with `sudo journalctl -u staging-relay`. To replace a token, write a
+new one to its file, restart the unit, and deliver the new value to the enclaves that use it.

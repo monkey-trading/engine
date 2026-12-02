@@ -4,11 +4,14 @@ Each configuration under config/release/, production's, staging's and any other 
 written as its own name, followed by config/benchmark-publishers.toml and config/production-genesis.toml.
 The manifest, release.toml, is the format-2 manifest `engine verify-attestation` reads: the image's
 launch digest, policy and guest features from its measurement.json, the production configuration's
-[[tee.cpu_models]], and the SHA-256 of each configuration it writes.
+[[tee.cpu_models]], and the SHA-256 of each configuration that takes those models. A verifier and a
+peer enclave must take the same models at the same floors, so configurations whose [[tee.cpu_models]]
+differ from production's get a manifest of their own, release-<name>.toml, named after the first of them:
+staging's, while its host's firmware is below production's floor.
 
 It refuses a measurement of an image other than the production variant, or one whose guest features
-lack SNPActive and SecureTSC, and configurations whose [[tee.cpu_models]] differ, since a verifier and a
-peer enclave must take the same models at the same floors. With --final, for a tag, it also refuses a
+lack SNPActive and SecureTSC, and configurations of one vault whose [[tee.cpu_models]] differ, since the
+members of a deployment check each other's quotes. With --final, for a tag, it also refuses a
 configuration that still carries an owner or replace marker; without it, it prints each as a warning.
 crates/node/tests/release_files.rs runs it and loads what it writes. It needs Python 3.11 or later, for
 tomllib.
@@ -86,21 +89,29 @@ def main():
     if "production" not in environments:
         fail("config/release/ holds no production.toml, whose [[tee.cpu_models]] the manifest takes")
     args.out.mkdir(parents=True, exist_ok=True)
-    hashes, models, markers = {}, {}, []
+    hashes, models, vaults, markers = {}, {}, {}, []
     for environment in environments:
         parts = [f"config/release/{environment}.toml", *APPENDED]
         text = b"".join((args.repo / part).read_bytes() for part in parts)
         file = f"{environment}.toml"
         (args.out / file).write_bytes(text)
         hashes[file] = hashlib.sha256(text).hexdigest()
-        models[environment] = tomllib.loads(text.decode())["tee"]["cpu_models"]
+        config = tomllib.loads(text.decode())
+        models[environment] = config["tee"]["cpu_models"]
+        vaults[environment] = (config["custody"]["chain_id"], config["custody"]["vault"].lower())
         for number, line in enumerate(text.decode().splitlines(), 1):
             if any(marker in line for marker in MARKERS):
                 markers.append(f"{file}:{number}: {line.strip()}")
 
-    for environment, listed in models.items():
-        if listed != models["production"]:
-            fail(f"{environment}.toml's [[tee.cpu_models]] differ from production.toml's")
+    for environment in environments:
+        first = next(other for other in environments if vaults[other] == vaults[environment])
+        if models[environment] != models[first]:
+            fail(f"{environment}.toml's [[tee.cpu_models]] differ from {first}.toml's, which names the same vault")
+    # Each set of models, production's first, and the configurations that take it.
+    manifests = {"production": []}
+    for environment in environments:
+        same = next((other for other in manifests if models[other] == models[environment]), None)
+        manifests.setdefault(environment if same is None else same, []).append(environment)
     if markers:
         if args.final:
             fail("a release names no configuration with a marker left:\n" + "\n".join(markers))
@@ -109,18 +120,20 @@ def main():
         for marker in markers:
             print(f"warning: a marker is left in {marker}", file=sys.stderr)
 
-    manifest = (
-        "format = 2\n"
-        f'name = "{args.name}"\n'
-        f'launch_digest = "0x{digest.removeprefix("0x")}"\n'
-        f'policy = "{policy}"\n'
-        f'guest_features = "{features}"\n'
-        + "".join("\n" + cpu_model(model) for model in models["production"])
-        + "\n[config_hashes]\n"
-        + "".join(f'"{file}" = "0x{sha256}"\n' for file, sha256 in hashes.items())
-    )
-    (args.out / "release.toml").write_text(manifest)
-    print(manifest, end="")
+    for first, members in manifests.items():
+        manifest = (
+            "format = 2\n"
+            f'name = "{args.name}"\n'
+            f'launch_digest = "0x{digest.removeprefix("0x")}"\n'
+            f'policy = "{policy}"\n'
+            f'guest_features = "{features}"\n'
+            + "".join("\n" + cpu_model(model) for model in models[first])
+            + "\n[config_hashes]\n"
+            + "".join(f'"{member}.toml" = "0x{hashes[f"{member}.toml"]}"\n' for member in members)
+        )
+        file = "release.toml" if first == "production" else f"release-{first}.toml"
+        (args.out / file).write_text(manifest)
+        print(f"# {file}\n{manifest}", end="")
 
 
 main()

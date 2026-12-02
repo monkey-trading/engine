@@ -61,9 +61,13 @@ pub fn unlisted_placeholders(text: &str) -> Vec<String> {
     unlisted
 }
 
+/// AMD's TCB[SNP] floor for EPYC 8004 (AMD-SB-3038), which production takes.
+pub const SNP_FLOOR: u8 = 0x1D;
+
 /// Panics unless `cfg`, loaded from `text`, holds what a production build requires of it, which
-/// `NodeConfig::load` checks only when built with the `production` feature.
-pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &str) {
+/// `NodeConfig::load` checks only when built with the `production` feature, taking Siena at TCB[SNP]
+/// `snp_floor`.
+pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &str, snp_floor: u8) {
     assert_eq!(cfg.tee.provider, TeeProvider::ConfigfsTsm);
     assert_eq!(cfg.custody.provider, CustodyProvider::Evm);
     assert_eq!(cfg.feeds.provider, FeedProvider::Venues);
@@ -74,7 +78,7 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     // The launch release takes quotes from Siena (EPYC 8004) alone, at AMD's floor for it.
     let models: Vec<_> = cfg.tee.cpu_models.iter().map(|model| (model.cpuid(), model.minimum_tcb)).collect();
     let siena = engine_verify::Cpuid { family: 0x19, model: 0xA0, stepping: 0x02 };
-    let floor = engine_verify::MinimumTcb { boot_loader: 0, tee: 0, snp: 0x1D, microcode: 0x1B };
+    let floor = engine_verify::MinimumTcb { boot_loader: 0, tee: 0, snp: snp_floor, microcode: 0x1B };
     assert_eq!(models, [(siena, floor)]);
     // A rotation-set member witnesses, promotes and relays heads through its own funded caller.
     assert!(cfg.log_heads.is_some() && cfg.liveness.is_some(), "[log_heads] and [liveness] run the heartbeat rule");
