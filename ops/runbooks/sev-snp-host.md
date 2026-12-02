@@ -423,7 +423,7 @@ no funds, and its chain is local, so no step in this runbook changes the live sy
    ```
 
    `sgdisk` warns that the kernel still uses the old partition table, which `partprobe` then
-   updates while the mirrored root stays mounted. The last command shows each volume at about 678 GB.
+   updates while the mirrored root stays mounted. The last command shows each volume at about 678 GiB.
 
 ### Enable SEV-SNP in the BIOS
 
@@ -786,7 +786,8 @@ report data's binding of the enclave address, the configuration and the TLS key.
    Each run prints `verified: release <guest>, enclave 0x..., config node.toml`. The verifier
    fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
    The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
-   last, and answers each one ten seconds apart. Run a refused check again after the pause.
+   last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
+   check again after the pause.
 
    A run that fails with `the quote's VCEK names product <name>, not the Genoa the release lists`
    means that this host's VCEK carries another product name. Stop before the registration, prepare
@@ -864,9 +865,9 @@ report data's binding of the enclave address, the configuration and the TLS key.
    For each guest, the product name follows the extension `1.3.6.1.4.1.3704.1.2` after two
    characters of encoding: `..Genoa`. The verifier then prints the same `verified:` line as in
    [Verify each guest's attestation](#verify-each-guests-attestation), from the relayed collateral
-   alone, without calling AMD's service. A product name other than `Genoa` means the guests'
-   `release.toml` and `node.toml` must name it: prepare the guests again with `PRODUCT_NAME` set to
-   it.
+   alone, without calling AMD's service. A product name other than `Genoa` stops the run earlier, at
+   step 3 of [Verify each guest's attestation](#verify-each-guests-attestation), which says what to
+   do.
 
    A trading server fetches its collateral only once the vault names its key, and before that it
    serves only `/v1/attestation`, so this step follows the registration. Three guests that are
