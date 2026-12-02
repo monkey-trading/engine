@@ -1977,11 +1977,14 @@ market = 59
 max_close_spread_bps = 27
 
 # The senior notes' terms (#643): closed until a passed vote raises k, and after genesis moved only by a passed
-# normal vote within the protocol's bounds. The redemption notice is the owner's 28 days; the coupon, the boost
-# for each volume tier and the cut notice, which must be longer than the redemption notice, come from #1435.
+# normal vote within the protocol's bounds. The redemption notice is the owner's 28 days. The coupon, the boost for
+# each volume tier and the cut notice, which must be longer than the redemption notice, are the owner's values from
+# research/notes-coupon (results/proposal.toml): a 6% coupon that leaves stakers 90% of their distributions in
+# every scenario the study runs, boosts no holder profits from earning by wash trading at k = 3, and a cut notice
+# that gives a holder 35 days after a vote is logged to ask to redeem.
 [genesis.notes]
-coupon_bps = 0 # OWNER: #1435's coupon, in bps a year
-tier_boosts_bps = [0, 0, 0, 0] # OWNER: #1435's boost for each volume tier, in bps of the coupon
+coupon_bps = 600
+tier_boosts_bps = [0, 1, 28, 289]
 coverage_bps = 0
 redemption_notice_ms = 2419200000
-cut_notice_ms = 3024000000 # OWNER: #1435's cut notice
+cut_notice_ms = 4838400000 # 56 days
