@@ -24,6 +24,8 @@
 //!   thresholds and add-ons move only after a seven-day notice, within ±50% of launch, with an add-on
 //!   of at least 1 bp; a market's floor is set at its listing and fixed after. The activation gives a
 //!   market listed before it with no floor its asset class's (`default_markout_floor_bps`).
+//! - **Owner.** From `V98` a sub-account's markouts score its owner's score, whose tier prices every account
+//!   of the owner (`sub_accounts::standing`); round trips are still matched within each account.
 
 use std::ops::RangeInclusive;
 
@@ -172,6 +174,19 @@ impl ToxicityScore {
         }
     }
 
+    /// The score of this account's fills and `other`'s together: both decayed to the step `ts` falls in, and
+    /// each sum added.
+    pub(crate) fn joined(&self, other: &ToxicityScore, ts: Millis) -> ToxicityScore {
+        let (a, b) = (self.decayed_to(ts), other.decayed_to(ts));
+        ToxicityScore {
+            edge: saturating(a.edge, b.edge),
+            weight_squares: saturating(a.weight_squares, b.weight_squares),
+            fills: saturating(a.fills, b.fills),
+            notional: saturating(a.notional, b.notional),
+            step: a.step.max(b.step),
+        }
+    }
+
     /// Adds a scored fill of `notional` USD, `share` of a whole fill, with a markout of `markout`
     /// standard errors, to sums already decayed to now.
     fn fold(&mut self, notional: Fixed, share: Fixed, markout: Fixed) {
@@ -235,24 +250,28 @@ fn isqrt(n: U256) -> U256 {
 
 impl Engine {
     /// The spread `account`'s toxicity adds to its next fill but a close-out, in bps: from `V54` its
-    /// score's tier's, and before it the tier its `V11` score reaches.
+    /// score's tier's, from `V98` its standing account's score (`Engine::standing`), and before `V54` the
+    /// tier its `V11` score reaches.
     pub fn toxicity_add_on_bps(&self, account: AccountId) -> i64 {
         let Some(params) = &self.params else { return 0 };
         if self.protocol_version < ProtocolVersion::V54 {
             return self.accounts.get(&account).map_or(0, |acct| params.toxicity_spread_bps(acct.toxicity_bps));
         }
-        let Some(score) = self.toxicity_scores.get(&account) else { return 0 };
+        let Some(score) = self.toxicity_scores.get(&self.standing(account)) else { return 0 };
         let tiers = self.score_tiers();
         score.decayed_to(self.now).tier(tiers).map_or(0, |index| tiers[index].extra_spread_bps)
     }
 
     /// From `V54`, `account`'s score, its decayed fills, its tier and the spread the tier adds, as of
-    /// the sequenced time; neutral for an account never scored. `None` before `V54`.
+    /// the sequenced time, from `V98` its standing account's; neutral for an account never scored. `None`
+    /// before `V54`.
     pub fn toxicity_standing(&self, account: AccountId) -> Option<ToxicityStanding> {
         if self.protocol_version < ProtocolVersion::V54 {
             return None;
         }
-        let Some(score) = self.toxicity_scores.get(&account) else { return Some(ToxicityStanding::default()) };
+        let Some(score) = self.toxicity_scores.get(&self.standing(account)) else {
+            return Some(ToxicityStanding::default());
+        };
         let score = score.decayed_to(self.now);
         let tiers = self.score_tiers();
         let tier = score.tier(tiers);

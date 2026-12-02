@@ -231,7 +231,7 @@ fn pays(fill: &Value, hold_ms: i64) -> i64 {
 }
 
 /// Moves the node's time forward to `ts` and sequences a tick there, as `wait_until` does; its events.
-async fn tick_at(node: &Node, ts: i64) -> Vec<Event> {
+pub(super) async fn tick_at(node: &Node, ts: i64) -> Vec<Event> {
     let ms = u64::try_from(ts - node.clock.now_ms()).expect("forward");
     node.clock.advance(Duration::from_millis(ms));
     node.retrust().await;

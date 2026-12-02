@@ -8,7 +8,8 @@
 //! sequence (`auth`); a session key acts only for the account it was registered for. A sub-account is
 //! screened and checked for a declaration as its owner (`Engine::standing_account`). A transfer moves the
 //! owner's cash between its accounts, at most what the source could withdraw, and a sub-account's
-//! withdrawal is refused: its cash leaves through the owner's main account.
+//! withdrawal is refused: its cash leaves through the owner's main account. From `V98` its volume tier,
+//! toxicity score and emissions are its owner's too (`standing`).
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ use crate::event::{Event, Reject};
 use crate::merkle::keccak;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
+
+mod standing;
 
 /// How many sub-accounts one owner may open: indexes 0 to 9.
 pub const MAX_SUB_ACCOUNTS: u8 = 10;
@@ -138,11 +141,21 @@ impl Engine {
 
     /// `owner`'s sub-accounts, by index. Indexes open in order, so the first absent one ends them.
     pub fn sub_accounts_of(&self, owner: AccountId) -> Vec<(u8, AccountId)> {
-        let Some(factory) = self.sub_account_factory else { return Vec::new() };
-        (0..MAX_SUB_ACCOUNTS)
-            .map(|index| (index, factory.address(owner, index)))
-            .take_while(|(_, address)| self.sub_accounts.get(address).is_some_and(|sub| sub.owner == owner))
-            .collect()
+        self.linked_sub_accounts(owner).collect()
+    }
+
+    /// `owner`'s sub-accounts, by index: from the hot index once it is built, and otherwise each address derived as
+    /// it is read, none while no factory is recorded or no sub-account is linked.
+    pub(crate) fn linked_sub_accounts(&self, owner: AccountId) -> impl Iterator<Item = (u8, AccountId)> + '_ {
+        let indexed =
+            self.hot_indexes.as_ref().map(|indexes| indexes.sub_accounts.get(&owner).map_or(&[][..], Vec::as_slice));
+        let factory = self.sub_account_factory.filter(|_| indexed.is_none() && !self.sub_accounts.is_empty());
+        let derived = factory.into_iter().flat_map(move |factory| {
+            (0..MAX_SUB_ACCOUNTS)
+                .map(move |index| (index, factory.address(owner, index)))
+                .take_while(move |(_, address)| self.sub_accounts.get(address).is_some_and(|sub| sub.owner == owner))
+        });
+        indexed.into_iter().flatten().copied().chain(derived)
     }
 
     /// Records the sub-account factory, once, from `V94`.
@@ -226,6 +239,9 @@ impl Engine {
             return Err(Reject::SubAccountRefused);
         }
         self.sub_accounts.insert(sub_account, SubAccount { owner, index });
+        if let Some(indexes) = self.hot_indexes.as_mut() {
+            indexes.sub_accounts.entry(owner).or_default().push((index, sub_account));
+        }
         // Deposits to the address before it opened wait for a declaration, which the owner's now stands for.
         self.index_declaration(sub_account);
         Ok(sub_account)

@@ -91,8 +91,9 @@ impl Engine {
 
     /// From `V54`, scores each markout that has fallen due: the share of its fill no round trip
     /// matched, against its market's tradeable index now, in standard errors of the market's markout
-    /// spread (see `toxicity`). A markout with no tradeable index waits for one, and one still
-    /// waiting a horizon after it fell due, or one fully matched, is dropped unscored.
+    /// spread (see `toxicity`), into its account's score, from `V98` its standing account's. A markout with
+    /// no tradeable index waits for one, and one still waiting a horizon after it fell due, or one fully
+    /// matched, is dropped unscored.
     pub(crate) fn score_toxicity(&mut self) {
         let now = self.now;
         if self.markouts.front().is_none_or(|markout| markout.due > now) {
@@ -120,11 +121,13 @@ impl Engine {
             let errors = markout_bps(&markout, index).div_rounded(spread, Rounding::Up);
             let notional = markout.notional.mul_div(unmatched, markout.qty, Rounding::Down);
             let share = unmatched.div_rounded(markout.qty, Rounding::Down);
-            let score = self.toxicity_scores.entry(markout.account).or_default();
+            // From `V98` a sub-account's markout scores its owner (`sub_accounts::standing`).
+            let scored = self.standing(markout.account);
+            let score = self.toxicity_scores.entry(scored).or_default();
             *score = score.decayed_to(now);
             score.fold(notional, share, errors);
-            // From `V79` the score may move the account's add-on, which its levels' keys read.
-            self.refresh_level_inputs(markout.account);
+            // From `V79` the score may move the add-on of every account it prices, which their levels' keys read.
+            self.refresh_level_inputs(scored);
         }
         // Back at the front in due order, to try again at the next command.
         waiting.into_iter().rev().for_each(|markout| self.requeue_markout(markout));

@@ -152,7 +152,15 @@ an index: load only the rule whose hint matches the current action.
   sequence (`auth.rs`), screening and declarations resolve through the owner (`Engine::standing_account`), a signed,
   screened `AccessTransferFunds` moves at most `withdrawable(source)` between an owner's accounts, and a
   sub-account's withdrawal is refused; the derivation vectors `tests/fixtures/sub_accounts.json` are shared with the
-  factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`),
+  factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`; from `V98` a sub-account's standing is
+  its owner's (`sub_accounts/standing.rs`, `Engine::standing` and `standing_family`): each account keeps its own
+  volume book and the owner's tier is the one all its books reach together, day by day, every account of the owner
+  trading at it with its benefits, margin floors and limits, resting orders and requests still counted per account;
+  each account's markouts score the owner's toxicity score, round trips matched within one account; each account's
+  results and write-offs join the owner's emission period result, ledger and entitlement, its weight forfeited while
+  any of its accounts holds negative cash; the activation joins each sub-account's score, open result and ledger to
+  its owner's, and a sub-account's level keys are read again whenever its family's books or score move,
+  `tests/sub_accounts/standing.rs` and `tests/sub_accounts/standing/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
   holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'
@@ -898,9 +906,10 @@ an index: load only the rule whose hint matches the current action.
   The optional `[custody.evm.staking.registry.fault_proof]` names the FaultProof contract and the
   penalty (`initial_bps`, `decay`) the node records once `V70` is in force; it needs the schedule.
   The optional `[custody.sub_accounts]` names the sub-account factory and its clone init-code hash, which the node
-  records once `V94` is in force after the custody quorum reads both from the chain (`custody/sub_accounts.rs`, Critical
-  `sub_account_factory_mismatch`); a log recording another is refused, and a `production` build refuses the section,
-  so sub-accounts stay off for customers until #1431.
+  records once `V98` is in force (`sequencer::required::SUB_ACCOUNTS_FROM`), so no log opens a sub-account with a
+  standing of its own, after the custody quorum reads both from the chain (`custody/sub_accounts.rs`, Critical
+  `sub_account_factory_mismatch`); a log recording another is refused. The release configs name the factory deployed
+  for their chain, which opens sub-accounts to customers.
   The optional `[log_heads]` (#541) names the LogHeads contract, a dedicated funded relayer distinct
   from the checkpoint relayer, the posting interval (an hour by default), and `read_interval`, how often
   the poster reads the posted head back (30 s by default, at most the posting interval, at least every
@@ -1351,10 +1360,15 @@ an index: load only the rule whose hint matches the current action.
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
   scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
-  log's; `dev-sub-accounts.sh`, the sub-accounts scenario on Anvil with `SubAccountFactory` deployed: an owner opens two
+  log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
+  through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts
+  counting volume toward one tier every account reads, each sub-account resting orders up to that tier's limit on its
+  own, one sub-account's toxic fills moving the owner's one score and every account's add-on, a MONKEY period
+  allocating two accounts' losses to the owner alone, and a bust sub-account's write-off as the owner's emission debt,
+  then a replay and a restart; then on Anvil with `SubAccountFactory` and `MonkeyMinter` deployed: an owner opens two
   sub-accounts through the API, funds one by `depositFor` and one by a transfer, has the first closed out while the
-  second keeps its position, is refused a sub-account withdrawal, and after the exit the second's claim is paid to its
-  address and swept to the owner; `dev-attestation-verifier.sh`,
+  second keeps its position, is refused a sub-account withdrawal, claims from the minter the MONKEY the first's loss
+  earned it alone, and after the exit the second's claim is paid to its address and swept to the owner; `dev-attestation-verifier.sh`,
   the attestation verifier dev scenario against a loopback key-distribution stand-in, with no
   hardware or vendor access, also replaying a hand-built signed-withdrawal log through
   `engine replay --attestation`, and verifying from the collateral the node's route relays after
@@ -1986,8 +2000,9 @@ Run from the repo root:
   release once the vault makes the new one current; both need the vault's current release to be
   this one, and the mock TEE also needs `--mock-launch-digest <hex>`
 - Exit dev scenario: `./scripts/dev-exit.sh` (the withdrawal scenario's requirements)
-- Sub-accounts dev scenario: `./scripts/dev-sub-accounts.sh` (the withdrawal scenario's requirements; the vault and
-  `SubAccountFactory` on Anvil and a node naming the factory in `[custody.sub_accounts]`)
+- Sub-accounts dev scenario: `./scripts/dev-sub-accounts.sh` (the withdrawal scenario's requirements; the owner's
+  standing on a dev node on deterministic time, then the vault, `SubAccountFactory` and `MonkeyMinter` on Anvil and a
+  node naming the factory in `[custody.sub_accounts]`, which waits out a ten-minute MONKEY period in real time)
 - Carry a source log's state into a new log's genesis: `cargo run -p engine-node -- carry --log <source log>
   [--seq <the source vault's latestSeq>] [--out <file>]` writes the carry file `[genesis.carry]` names and prints what
   it carries and its SHA-256; `--check` only checks the checkpoint can be carried; `engine replay --log <new log>

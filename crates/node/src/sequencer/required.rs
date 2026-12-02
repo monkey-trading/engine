@@ -19,6 +19,11 @@ use crate::sequencer::genesis::{
 };
 use crate::trusted_time::Sample;
 
+/// The version the node records the config's sub-account factory under: from it a sub-account's volume tier,
+/// toxicity score and emissions are its owner's (`sub_accounts::standing`), so no log opens a sub-account that
+/// earns a standing of its own.
+pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
+
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it
     /// admits.
@@ -189,7 +194,7 @@ impl Sequencer {
         }
         cmds.extend(governance.map(|config| Command::Admin(AdminCommand::SetGovernance(config))));
         cmds.extend(fault_proof);
-        // So is the sub-account factory, which waits at the stamp for `V94`.
+        // So is the sub-account factory, which waits at the stamp for `SUB_ACCOUNTS_FROM`.
         cmds.extend(self.sub_account_factory_record());
         if cmds.is_empty() {
             return Ok(());
@@ -372,10 +377,12 @@ impl Sequencer {
                     info!(seq = self.next_seq, "the fault proof contract waits for V70");
                     continue;
                 }
-                // The sub-account factory is recorded under `V94`, which a passed vote may activate later.
+                // The sub-account factory is recorded under `SUB_ACCOUNTS_FROM`, which a passed vote may activate
+                // later.
                 let factory = matches!(&cmd, Command::Admin(AdminCommand::SetSubAccountFactory(_)));
-                if factory && self.engine.protocol_version() < ProtocolVersion::V94 {
-                    info!(seq = self.next_seq, "the sub-account factory waits for V94");
+                if factory && self.engine.protocol_version() < SUB_ACCOUNTS_FROM {
+                    let version = SUB_ACCOUNTS_FROM;
+                    info!(seq = self.next_seq, ?version, "the sub-account factory waits for its version");
                     continue;
                 }
                 let Some(events) = self.stamp(ts, cmd.clone())? else {

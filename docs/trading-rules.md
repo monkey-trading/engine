@@ -346,6 +346,18 @@ close-out in one never touches your other accounts. Your wallet signs for every 
 session key you register for a sub-account trades for that sub-account only. A sub-account is
 screened and checked for its declaration as your wallet is.
 
+Your standing is your wallet's, across all of your accounts. The volume you trade in any of them
+counts toward one volume tier, which every one of your accounts trades at, with that tier's
+best-price size, fee and financing discounts, emissions boost and margin floor. Your toxicity score
+is likewise one score: a fill in any of your accounts moves it, and its add-on applies to every one
+of them. Each account still has its own limit on resting orders and its own request rate, at your
+tier's values. MONKEY emissions weigh the losses of all your accounts together, and your wallet holds
+the whole entitlement and claims it. If one of your sub-accounts loses more than its cash, the
+shortfall the house writes off is charged against your wallet's emissions as your own would be, and
+your wallet earns no emissions for a period that ends while any of your accounts holds negative cash.
+A round trip is recognised only within one account, so opposite trades in two of your accounts each
+count toward your volume and your toxicity score.
+
 You move cash between your accounts with a transfer your wallet signs: at least 1 USDC and at most
 what the source account could withdraw, so a deposit the chain has not finalised, and the margin the
 source's positions need, stay where they are. A sub-account cannot withdraw: move its cash to your
@@ -357,8 +369,6 @@ contract there and sweep the USDC to your wallet.
 Each sub-account is closed out on its own, so one of your sub-accounts can lose more than its cash,
 with the house taking the shortfall, while another profits. That is the same as trading from two
 wallets.
-
-The production trading server does not open sub-accounts yet.
 
 ## Deposits, withdrawals and the exit
 

@@ -214,6 +214,14 @@ restriction_ttl = "24h"
 contract = "0x5acF57c116f6Af4dac844818c7c14B412762efa6"
 penalty = { initial_bps = 10000, decay = "730d" }
 
+# The SubAccountFactory whose clones are the sub-accounts' addresses, and the keccak-256 of the clone init
+# code it reports (cloneInitCodeHash()). A start reads both through the custody quorum at a final block, and
+# the node records them in the log once protocol V98 is in force, which opens sub-accounts to customers. A log
+# that records another factory refuses to start.
+[custody.sub_accounts]
+factory = "0x65861275BD46181f4d30c3bC8592F97947992447"
+init_code_hash = "0x865cbf7edf649b3bc91df25710b75a270b7240fa7a16cde80d440f3a1a983a51"
+
 [checkpoints]
 # A separate endpoint from the custody providers. It signs and funds the relayer's transactions,
 # so it must support eth_sendTransaction and hold a funded relayer dedicated to this log. Staging's is a

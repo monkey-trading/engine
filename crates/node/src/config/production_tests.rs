@@ -185,23 +185,3 @@ fn a_production_build_loads_each_release_config() {
         assert!(loaded.iter().any(|name| name == environment), "{environment} in {loaded:?}");
     }
 }
-
-/// Sub-accounts stay off for customers: a production build refuses a config that names the factory, which
-/// a development build records once the custody quorum has read it.
-#[test]
-fn a_production_build_refuses_a_sub_account_factory() {
-    let dev = std::fs::read_to_string(DEV).unwrap();
-    let cfg: NodeConfig = toml::from_str(&dev).unwrap();
-    cfg.refuse_sub_accounts(true).unwrap();
-    let named = dev.replacen(
-        "[custody]",
-        "[custody.sub_accounts]\nfactory = \"0x5FbDB2315678afecb367f032d93F642f64180aa3\"\n\
-         init_code_hash = \"0xa84f59ff415cd4ee28ad880ae68a3f84d45f5f088c8b28d956e63c5d0ed38b27\"\n\n[custody]",
-        1,
-    );
-    let cfg: NodeConfig = toml::from_str(&named).unwrap();
-    assert!(cfg.sub_account_factory().is_some(), "the section parses");
-    cfg.refuse_sub_accounts(false).unwrap();
-    let err = cfg.refuse_sub_accounts(true).unwrap_err().to_string();
-    assert!(err.contains("custody.sub_accounts"), "{err}");
-}

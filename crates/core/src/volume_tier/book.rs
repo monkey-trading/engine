@@ -353,14 +353,14 @@ impl Engine {
     /// `closed` in order had counted their volume as `count_volume` counts a close-out's, without changing
     /// the book: each counts at once on today's day what it closes past the position's opening lots that have
     /// yet to mature, at its fill's price and FX index. A settlement would count the lots whose time has come,
-    /// which the window already holds. `None` before `V59`.
+    /// which the window already holds; from `V98` the window is the standing family's (`standing_window`).
+    /// `None` before `V59`.
     pub(crate) fn tier_after_closeouts(&self, account: AccountId, closed: &[ClosedOut]) -> Option<&VolumeTier> {
         let tiers = self.volume_tiers_in_force()?;
         let now = self.hold_clock_time();
         let empty = AccountVolume::default();
         let volume = self.volumes.get(&account).unwrap_or(&empty);
-        let mut window = volume.window(now);
-        AccountVolume::without_early(&mut window, now, &volume.early);
+        let mut window = self.standing_window(account, now);
         let today = &mut window[WINDOW_DAYS - 1];
         for close in closed {
             let currency = self.markets[&close.market].spec.quote_currency;
@@ -459,7 +459,7 @@ fn order_free(a: &ClosingLot, b: &ClosingLot) -> bool {
 }
 
 /// `a + b`, saturating, so no number of fills can overflow a day's volume.
-fn plus(a: Fixed, b: Fixed) -> Fixed {
+pub(super) fn plus(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_raw(a.raw().saturating_add(b.raw()))
 }
 

@@ -187,6 +187,14 @@ restriction_ttl = "24h" # OWNER: the restriction lifetime
 contract = "0x8888888888888888888888888888888888888888" # REPLACE
 penalty = { initial_bps = 10000, decay = "730d" } # OWNER: confirm the haircut and its decay
 
+# The SubAccountFactory whose clones are the sub-accounts' addresses, and the keccak-256 of the clone init
+# code it reports (cloneInitCodeHash()). A start reads both through the custody quorum at a final block, and
+# the node records them in the log once protocol V98 is in force, which opens sub-accounts to customers. A log
+# that records another factory refuses to start.
+[custody.sub_accounts]
+factory = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # REPLACE: the SubAccountFactory on Arbitrum One
+init_code_hash = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # REPLACE: its cloneInitCodeHash()
+
 [checkpoints]
 # A separate endpoint from the custody providers. It signs and funds the relayer's transactions,
 # so it must support eth_sendTransaction and hold a funded relayer dedicated to this log.

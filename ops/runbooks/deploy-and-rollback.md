@@ -255,7 +255,8 @@ mirrors no turn.
 - `log_heads.contract`, and `seed_relay.receiver` and `seed_relay.relay`;
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
-- `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`.
+- `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
+- `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 6.
 
 After each deployment, check that the address it printed is the planned one. **If one differs, stop:
 the release's configuration names a contract that does not exist, and the release must be prepared
@@ -326,6 +327,20 @@ again before the registry records it.**
    describes. The vault's registry can be set only once. The minter takes only a vault under the same
    timelock, and moves to another vault only once the guardian has retired the current vault's signer. The registry names the vault with the schedule,
    in step 4 of [Deploy the rotation contracts](#deploy-the-rotation-contracts).
+
+6. Deploy `SubAccountFactory` from any account but the deployer, whose nonces the plan above fixes. It
+   takes no constructor arguments and has no owner, and its sub-accounts' addresses depend only on its
+   own address and the clone init-code hash it reports:
+
+   ```shell
+   forge create src/SubAccountFactory.sol:SubAccountFactory --rpc-url $RPC --account <account> --broadcast
+   cast call <factory address> 'cloneInitCodeHash()(bytes32)' --rpc-url $RPC
+   ```
+
+   Write the address to `custody.sub_accounts.factory` and the hash to
+   `custody.sub_accounts.init_code_hash`. A release that names them opens sub-accounts to customers:
+   the trading server records the factory in its log once protocol V98 is in force, and a log that has
+   recorded one refuses a configuration that names another.
 
 ## Deploy the rotation contracts
 

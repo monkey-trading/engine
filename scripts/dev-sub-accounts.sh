@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Runs the sub-accounts scenario on Anvil: a real node with its TLS API and the deployed vault and
-# SubAccountFactory. An owner opens two sub-accounts at the addresses the factory derives, funds the first by
-# a deposit to its address and the second by a transfer from its main account, and trades in both until the
-# first is closed out while the second keeps its position; a withdrawal signed for a sub-account is refused;
-# then the node stops, the exit starts against its last posted root, the second sub-account's claim is paid to
-# its address, and the clone anyone deploys there sweeps it to the owner.
-# Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds.
+# Runs the sub-accounts scenarios. First, on a dev node on deterministic time, through the signed API: an owner's
+# main account and two sub-accounts each count volume toward one tier that every account reads, each sub-account
+# rests orders up to that tier's limit on its own, one sub-account's toxic fills move the owner's one score and
+# every account's add-on, a MONKEY period allocates the losses of two accounts to the owner alone, and a bust
+# sub-account's write-off is the owner's emission debt; the log replays and a restart recovers it. Then, on Anvil,
+# a real node with its TLS API and the deployed vault, SubAccountFactory and MonkeyMinter: an owner opens two
+# sub-accounts at the addresses the factory derives, funds the first by a deposit to its address and the second
+# by a transfer from its main account, and trades in both until the first is closed out while the second keeps its
+# position; a withdrawal signed for a sub-account is refused; the owner alone is entitled to the MONKEY the first's
+# loss earns and claims it from the minter; then the node stops, the exit starts against its last posted root, the
+# second sub-account's claim is paid to its address, and the clone anyone deploys there sweeps it to the owner.
+# Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds. The Anvil
+# scenario waits out a ten-minute MONKEY period in real time.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,6 +23,19 @@ fi
 export SCENARIO_LOG_DIR
 mkdir -p "$SCENARIO_LOG_DIR"
 echo "Sub-accounts scenario artifacts: $SCENARIO_LOG_DIR"
+
+standing=api::access_tests::sub_accounts::standing::dev_scenario_a_sub_accounts_standing_is_its_owners
+if ! cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib "$standing" -- --exact \
+  >"$SCENARIO_LOG_DIR/standing.log" 2>&1; then
+  tail -n 45 "$SCENARIO_LOG_DIR/standing.log" >&2
+  exit 1
+fi
+# A renamed or moved test would otherwise pass by running nothing.
+grep -q '^test result: ok. 1 passed' "$SCENARIO_LOG_DIR/standing.log" || {
+  echo "the owner's standing scenario did not run" >&2
+  exit 1
+}
+echo "PASS: the owner's standing: one tier, one score and one emission ledger across its accounts"
 
 if ! (cd "$root/contracts" && forge build) >"$SCENARIO_LOG_DIR/forge.log" 2>&1; then
   tail -n 30 "$SCENARIO_LOG_DIR/forge.log" >&2

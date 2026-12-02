@@ -771,7 +771,7 @@ prices.
 | `max_leverage` | For every listed market, the most leverage a position opened now could reach. |
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, and any take profit and stop loss it will attach. |
-| `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. |
+| `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
 | `toxicity_bps` | Kept for logs written under earlier rules, and always 0 under the current rules. |
 | `closeouts` | For each position, where its market must move for the account to fall below its close-out level, as described below. |
 | `close_fees` | By market, the position's opening time `opened_at`, the profit fee `fee_bps` that closing it now would pay on a gain, and `falls_at`, when that rate next falls, or `null` once it has reached the base rate. |
@@ -793,7 +793,8 @@ group's credit and need not move one way with it, so the server looks for the fi
 level at 16 evenly spaced prices across the range before narrowing it down; a dip below the level
 narrower than their spacing, which recovers before the next, is not seen.
 
-`volume` holds the following fields:
+`volume` holds the following fields. For an owner and each of its sub-accounts they are the owner's,
+counted across all of its accounts.
 
 | Field | Meaning |
 | --- | --- |
@@ -1140,9 +1141,13 @@ answers the owner's class for it. A sub-account cannot withdraw: the owner moves
 account and withdraws there. A deposit to a sub-account's address is credited to it once that sub-account
 is open; until then it waits as a pending deposit, which the opening lets the server retry.
 
+A sub-account's standing is its owner's: the account read's `volume` and `toxicity` for a sub-account
+are its owner's, counted across every account of the owner, and the owner alone holds the MONKEY
+entitlement its accounts' losses earn. Each account still has its own resting-order limit and request
+rate, at the owner's tier.
+
 Both routes answer 501 `sub-accounts are not available` while the log records no sub-account factory.
-A server with no factory configured records none, and no production server takes one until
-sub-accounts open for customers.
+A server with no factory configured records none.
 
 ### Opening a sub-account
 

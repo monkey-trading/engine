@@ -35,7 +35,7 @@ const MEASUREMENT: &str = r#"{
   "vmm_type": "QEMU"
 }"#;
 /// The values each deployment sets for itself: its chain, contracts, accounts, providers and domain.
-const DEPLOYMENT: [&str; 38] = [
+const DEPLOYMENT: [&str; 40] = [
     "api.allowed_origins",
     "api.tls.acme.domain",
     "api.tls.acme.contact",
@@ -53,6 +53,8 @@ const DEPLOYMENT: [&str; 38] = [
     "custody.evm.staking.registry.schedule",
     "custody.evm.staking.registry.vote.contract",
     "custody.evm.staking.registry.fault_proof.contract",
+    "custody.sub_accounts.factory",
+    "custody.sub_accounts.init_code_hash",
     "checkpoints.rpc_url",
     "checkpoints.relayer",
     "checkpoints.relayer_gas.min_balance",

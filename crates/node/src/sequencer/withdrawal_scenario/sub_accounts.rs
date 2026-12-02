@@ -1,8 +1,9 @@
-//! Sub-accounts on the actual vault and factory: an owner opens two through the TLS API, funds one by a
-//! deposit to its address and the other by a transfer, trades in both until the first is closed out while
-//! the second keeps its position, is refused a withdrawal from a sub-account, and, once the node stops and
-//! the exit starts against its last posted root, the second sub-account's claim is paid to its address and
-//! swept to the owner through a clone anyone deploys.
+//! Sub-accounts on the actual vault, factory and MONKEY minter: the operator starts emissions, and an owner opens
+//! two sub-accounts through the TLS API, funds one by a deposit to its address and the other by a transfer, trades
+//! in both until the first is closed out while the second keeps its position, and is refused a withdrawal from a
+//! sub-account. Once the MONKEY period ends, the owner alone is entitled for the first sub-account's loss and claims
+//! the MONKEY from the minter. Once the node stops and the exit starts against its last posted root, the second
+//! sub-account's claim is paid to its address and swept to the owner through a clone anyone deploys.
 
 use std::time::Duration;
 
@@ -11,22 +12,28 @@ use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use engine_core::Fixed;
-use engine_core::command::{OrderKind, OrderRequest, WithdrawalRequest};
+use engine_core::auth::Operator;
+use engine_core::command::{AdminCommand, OrderKind, OrderRequest, WithdrawalRequest};
 use engine_core::eip712;
+use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
 use engine_core::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, SubAccountOpened, TransferRequest};
 use engine_core::types::{AccountId, Side};
+use k256::ecdsa::SigningKey;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
+use crate::admin;
 use crate::clock::now_ms;
 use crate::exit::{ExitSubject, exit_bundle};
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::flows::last_seq;
 use crate::sequencer::withdrawal_scenario::node::{Node, free_port, write_config};
-use crate::sequencer::withdrawal_scenario::rpc::{Chain, approveCall, balanceOfCall, latestSeqCall, mintCall};
+use crate::sequencer::withdrawal_scenario::rpc::{
+    Chain, approveCall, balanceOfCall, latestSeqCall, mintCall, monkeyCall,
+};
 use crate::sequencer::withdrawal_scenario::services::Services;
-use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT};
+use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT, dev_config};
 
 sol! {
     function cloneInitCodeHash() external view returns (bytes32);
@@ -36,6 +43,8 @@ sol! {
     function sweep(address token) external returns (uint256);
     function depositFor(address account, uint256 amount) external returns (uint256);
     function exitStartedAt() external view returns (uint64);
+    function setVault(address next) external;
+    function claimEmissions(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] siblings) external returns (uint256);
 }
 
 /// The scenario described above.
@@ -43,6 +52,7 @@ sol! {
 /// - any node, chain, API or balance step differs from it
 pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
     let (mut node, factory) = start("sub-accounts").await?;
+    let schedule = start_emissions(&node).await?;
     let owner = User::new(1)?;
     node.chain.deposit(node.chain.funder, 50, true).await?;
     node.client.wait_house_cash("50").await?;
@@ -100,6 +110,9 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
         node.client.post_raw("/v1/withdrawals", &withdrawal(&node.client, &owner, safe, "10").await?).await?;
     ensure!(status == 403, "a sub-account's withdrawal answered {status}: {body}");
 
+    // The first sub-account's close-out lost MONKEY weight for its owner alone, which claims it from the minter.
+    let claimed = claim_monkey(&node, &owner, schedule, [risky, safe]).await?;
+
     // A checkpoint covering the close-out reaches the vault before the node stops.
     let marked = last_seq(&node.dir.join("log"))?;
     timeout(LOADED_WAIT, async {
@@ -141,8 +154,9 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
     ensure!(balance(&node.chain, safe_address).await? == U256::ZERO, "the sweep left nothing behind");
     println!(
         "PASS: sub-accounts: two opened at the factory's addresses, one funded by a deposit to its address and one \
-         by a transfer, the first closed out alone, a sub-account withdrawal refused, and the second's exit claim \
-         of {claim} base units paid to its address and swept to the owner"
+         by a transfer, the first closed out alone, a sub-account withdrawal refused, the owner alone entitled to \
+         and claiming {claimed} MONKEY base units for the first's loss, and the second's exit claim of {claim} base \
+         units paid to its address and swept to the owner"
     );
     Ok(())
 }
@@ -184,6 +198,71 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory)> {
     let mut node = Node::uninitialized(dir, chain, services, client, config, metrics);
     node.restart().await?;
     Ok((node, factory))
+}
+
+/// Has the timelock point the minter at the vault, then starts MONKEY emissions two seconds from now at the
+/// minter's period budget, signed by the dev operator key through the admin route; the schedule.
+/// Error cases:
+/// - governance fails, or the node refuses the schedule
+async fn start_emissions(node: &Node) -> anyhow::Result<EmissionSchedule> {
+    let chain = &node.chain;
+    chain.govern_target(chain.minter, setVaultCall { next: chain.vault }.abi_encode()).await?;
+    let operator = Operator { chain_id: 31_337, vault: AccountId(chain.vault.into()), ..dev_config().operator()? };
+    let nonce = next_nonce(&node.client, operator.address).await?;
+    // The minter's period budget, 1 MONKEY.
+    let schedule = EmissionSchedule { start_ms: now_ms() + 2_000, period_budget: TokenUnits(10u128.pow(18)) };
+    let key = SigningKey::from_slice(&[0x42; 32])?;
+    let request = admin::sign(&key, &operator, AdminCommand::InitEmissions(schedule), nonce, now_ms() + 60_000);
+    let events = node.client.post("/v1/admin", &request).await?;
+    ensure!(events.last() == Some(&Event::AdminApplied), "starting emissions: {events:?}");
+    Ok(schedule)
+}
+
+/// Waits out the first MONKEY period and a checkpoint the vault accepts past it, then checks that `owner` alone
+/// is entitled, none of `subs`, and claims its whole entitlement from the minter; the MONKEY it received.
+/// Error cases:
+/// - the entitlement never becomes claimable, a sub-account is entitled, or the claim pays another amount
+async fn claim_monkey(
+    node: &Node,
+    owner: &User,
+    schedule: EmissionSchedule,
+    subs: [AccountId; 2],
+) -> anyhow::Result<U256> {
+    let wait = schedule.period_end(0) - now_ms();
+    sleep(Duration::from_millis(u64::try_from(wait).unwrap_or(0))).await;
+    let entitled = |answer: &Value| answer["entitled"].as_str().and_then(|units| units.parse::<u128>().ok());
+    let path = format!("/v1/accounts/{}/emissions", owner.account);
+    let proof = timeout(LOADED_WAIT, async {
+        loop {
+            if let Ok(answer) = node.client.get(&path).await
+                && answer["claimable"] == json!(true)
+                && entitled(&answer).is_some_and(|units| units > 0)
+            {
+                return answer;
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .context("the owner's entitlement becoming claimable")?;
+    let units = entitled(&proof).context("an entitlement")?;
+    ensure!(units == schedule.period_budget.0, "the owner holds the whole budget: {proof}");
+    // A sub-account holds no entitlement: none to prove, or a proof of nothing.
+    for sub in subs {
+        let (status, answer) = node.client.get_raw(&format!("/v1/accounts/{sub}/emissions")).await?;
+        let none = status == 404 || (status == 200 && entitled(&answer) == Some(0));
+        ensure!(none, "sub-account {sub}'s entitlement answered {status}: {answer}");
+    }
+    let siblings: Vec<B256> = serde_json::from_value(proof["siblings"].clone())?;
+    let seq = proof["seq"].as_u64().context("the proof's seq")?;
+    let call =
+        claimEmissionsCall { account: owner.address(), entitled: U256::from(units), checkpointSeq: seq, siblings };
+    // Anyone may claim for the owner; not the node's relayer, whose nonces its checkpoint poster owns.
+    node.chain.send(node.chain.deployer, node.chain.minter, call.abi_encode()).await?;
+    let token = node.chain.read(node.chain.minter, monkeyCall {}).await?;
+    let received = node.chain.read(token, balanceOfCall { owner: owner.address() }).await?;
+    ensure!(received == U256::from(units), "the owner received {received}, not its entitlement of {units}");
+    Ok(received)
 }
 
 /// `owner`'s signed request to open its sub-account `index`.
