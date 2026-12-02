@@ -52,7 +52,7 @@ async fn the_processor_must_name_the_product_line_of_the_quotes_vcek() {
     };
     verify_attestation(&attestation, &release(), &options(PROCESSOR)).await.expect("the VCEK's own line");
     let err = verify_attestation(&attestation, &release(), &options("Milan")).await.err().expect("another line");
-    assert_eq!(err.to_string(), "the quote's VCEK is for product Genoa-A2, not the processor Milan names");
+    assert_eq!(err.to_string(), "the quote's VCEK is for product Genoa, not the processor Milan names");
 }
 
 #[tokio::test]

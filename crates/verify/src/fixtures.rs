@@ -35,8 +35,8 @@ pub const VCEK_SERIAL: u64 = 0x8A11CE;
 
 /// The product line the stand-in chain certifies under, which `--processor` and `tee.processor` name.
 pub const PROCESSOR: &str = "Genoa";
-/// The product name the stand-in VCEK carries.
-pub const PRODUCT_NAME: &str = "Genoa-A2";
+/// The product name the stand-in VCEK carries: the product line alone, as Siena's VCEKs carry it.
+pub const PRODUCT_NAME: &str = "Genoa";
 pub const POLICY: u64 = 0x30000;
 /// SNPActive and SecureTSC, as the image launches with.
 pub const GUEST_FEATURES: u64 = 0x201;

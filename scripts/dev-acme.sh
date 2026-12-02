@@ -278,7 +278,7 @@ relayer = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 retry_interval = "5s"
 rpc_timeout = "5s"
 [[tee.cpu_models]]
-product_name = "Genoa-A2"
+product_name = "Genoa"
 family = 0x19
 model = 0xA0
 stepping = 0x02

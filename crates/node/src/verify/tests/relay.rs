@@ -65,7 +65,7 @@ fn the_node_refuses_collateral_that_would_not_verify_for_its_quote() {
     assert!(other_chain_vcek.check(&report, PROCESSOR, ASN1Time::now()).is_err(), "served a VCEK from another chain");
     // A VCEK of another product line than `tee.processor` names, even beside a revoking list.
     let err = good.check(&report, "Milan", ASN1Time::now()).unwrap_err();
-    assert_eq!(err.to_string(), "the VCEK is for product Genoa-A2, not the processor Milan names");
+    assert_eq!(err.to_string(), "the VCEK is for product Genoa, not the processor Milan names");
 
     // A list that revokes the intermediate, an expired list, and a list another key signed.
     let ask_serial = SerialNumber::from_slice(&x509_serial(chain.ask.der()));

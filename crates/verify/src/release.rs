@@ -171,7 +171,7 @@ policy = "0x30000"
 guest_features = "0x201"
 
 [[cpu_models]]
-product_name = "Genoa-A2"
+product_name = "Genoa"
 family = 0x19
 model = 0xA0
 stepping = 0x02
@@ -194,10 +194,7 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
         assert_eq!(manifest.policy, 0x30000);
         assert_eq!(manifest.guest_features, 0x201);
         let siena = &manifest.cpu_models[0];
-        assert_eq!(
-            (siena.product_name.as_str(), siena.family, siena.model, siena.stepping),
-            ("Genoa-A2", 0x19, 0xA0, 2)
-        );
+        assert_eq!((siena.product_name.as_str(), siena.family, siena.model, siena.stepping), ("Genoa", 0x19, 0xA0, 2));
         assert_eq!(siena.minimum_tcb, MinimumTcb { boot_loader: 0, tee: 0, snp: 8, microcode: 115 });
         assert_eq!(manifest.config_name(&[0xaa; 32]), Some("node.toml"));
         assert_eq!(manifest.config_name(&[0xbb; 32]), None);
@@ -248,44 +245,63 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
 
     #[test]
     fn a_cpu_model_list_must_name_each_model_once_under_its_own_product_line() {
-        let model = "[[cpu_models]]\nproduct_name = \"Genoa-A2\"\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
+        // Siena's VCEK names its product line alone, `Genoa`.
+        let model = "[[cpu_models]]\nproduct_name = \"Genoa\"\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
                      minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }\n";
+        let named = |name: &str| model.replace("\"Genoa\"", &format!("\"{name}\""));
         let section = |models: &str| {
             let (head, tail) = MANIFEST.split_once("[[cpu_models]]").unwrap();
             let tail = tail.split_once("[config_hashes]").unwrap().1;
             format!("{head}{models}\n[config_hashes]{tail}")
         };
+        let malformed = |name: &str| {
+            format!(
+                "the release manifest: CPU model \"{name}\" is not a product line, alone or with a hyphen and a \
+                 stepping, such as Genoa or Milan-B0"
+            )
+        };
         for (models, message) in [
-            ("cpu_models = []\n".to_owned(), "the release manifest lists no CPU model, so it would accept no quote"),
-            (format!("{model}{model}"), "the release manifest lists family 0x19 model 0xa0 stepping 0x02 twice"),
             (
-                model.replace("Genoa-A2", "Genoa"),
-                "the release manifest: CPU model \"Genoa\" is not a product line and a stepping, such as Genoa-B1",
+                "cpu_models = []\n".to_owned(),
+                "the release manifest lists no CPU model, so it would accept no quote".to_owned(),
             ),
             (
-                model.replace("Genoa-A2", "Genoa-A 2"),
-                "the release manifest: CPU model \"Genoa-A 2\" is not a product line and a stepping, such as Genoa-B1",
+                format!("{model}{model}"),
+                "the release manifest lists family 0x19 model 0xa0 stepping 0x02 twice".to_owned(),
+            ),
+            (named("Genoa-"), malformed("Genoa-")),
+            (named("Genoa-A 2"), malformed("Genoa-A 2")),
+            (named("Genoa-A2-B"), malformed("Genoa-A2-B")),
+            (
+                named("Milan"),
+                "the release manifest: CPU model Milan: family 0x19 model 0xa0 stepping 0x02 is certified under Genoa"
+                    .to_owned(),
             ),
             (
-                model.replace("Genoa-A2", "Milan-B0"),
+                named("Milan-B0"),
                 "the release manifest: CPU model Milan-B0: family 0x19 model 0xa0 stepping 0x02 is certified under \
-                 Genoa",
+                 Genoa"
+                    .to_owned(),
             ),
             (
                 model.replace("model = 0xA0", "model = 0x50"),
-                "the release manifest: CPU model Genoa-A2: family 0x19 model 0x50 stepping 0x02 is in no product line",
+                "the release manifest: CPU model Genoa: family 0x19 model 0x50 stepping 0x02 is in no product line"
+                    .to_owned(),
             ),
             (
                 model.replace("family = 0x19", "family = 0x1A"),
-                "the release manifest: CPU model Genoa-A2: family 0x1a model 0xa0 stepping 0x02 is in no product line",
+                "the release manifest: CPU model Genoa: family 0x1a model 0xa0 stepping 0x02 is in no product line"
+                    .to_owned(),
             ),
         ] {
             let err = ReleaseManifest::from_toml(&section(&models)).unwrap_err();
             assert_eq!(format!("{err:#}"), message);
         }
-        let genoa = model.replace("Genoa-A2", "Genoa-B1").replace("model = 0xA0", "model = 0x11");
+        // A product line alone and a product line with its stepping are both product names.
+        let genoa = named("Genoa-B1").replace("model = 0xA0", "model = 0x11");
         let manifest = ReleaseManifest::from_toml(&section(&format!("{model}{genoa}"))).unwrap();
-        assert_eq!(manifest.cpu_models.len(), 2);
+        let names: Vec<_> = manifest.cpu_models.iter().map(|model| model.product_name.as_str()).collect();
+        assert_eq!(names, ["Genoa", "Genoa-B1"]);
     }
 
     #[test]

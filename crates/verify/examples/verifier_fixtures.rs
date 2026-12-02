@@ -97,7 +97,7 @@ fn main() -> anyhow::Result<()> {
         (
             "other-model-release.toml",
             release_toml()
-                .replace(PRODUCT_NAME, "Genoa-B1")
+                .replace(&format!("product_name = \"{PRODUCT_NAME}\""), "product_name = \"Genoa-B1\"")
                 .replace("model = 0xa0", "model = 0x11")
                 .replace("stepping = 0x02", "stepping = 0x01")
                 .into_bytes(),

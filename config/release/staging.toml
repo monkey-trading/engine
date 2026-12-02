@@ -100,7 +100,7 @@ processor = "Genoa" # OWNER: the host's product name
 # release with its own floor. The floor is AMD's for EPYC 8004: TCB[SNP] 0x1D (AMD-SB-3038) and
 # TCB[MICROCODE] 0x1B (AMD-SB-3027); the bulletins set no boot loader or TEE level.
 [[tee.cpu_models]]
-product_name = "Genoa-A2" # REPLACE: the productName the host's VCEK carries
+product_name = "Genoa" # REPLACE: the productName the host's VCEK carries
 family = 0x19
 model = 0xA0
 stepping = 0x02

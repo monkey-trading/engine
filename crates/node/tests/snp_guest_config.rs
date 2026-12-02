@@ -34,20 +34,7 @@ fn the_guest_config_the_local_chain_script_writes_loads_with_real_attestation() 
         .arg(SCRIPT)
         .arg(ANVIL)
         .arg(&path)
-        .args([
-            HOST,
-            VAULT,
-            USDC,
-            MINTER,
-            RELAYER,
-            &public_key,
-            "Genoa",
-            "Genoa-A2",
-            "18545",
-            "18546",
-            "18547",
-            "18548",
-        ])
+        .args([HOST, VAULT, USDC, MINTER, RELAYER, &public_key, "Genoa", "Genoa", "18545", "18546", "18547", "18548"])
         .output()
         .expect("python3 runs");
     assert!(written.status.success(), "the script failed: {}", String::from_utf8_lossy(&written.stderr));
@@ -56,7 +43,7 @@ fn the_guest_config_the_local_chain_script_writes_loads_with_real_attestation() 
     assert_eq!(cfg.tee.provider, TeeProvider::ConfigfsTsm);
     assert_eq!(cfg.tee.processor.as_deref(), Some("Genoa"));
     let models: Vec<_> = cfg.tee.cpu_models.iter().map(|m| (m.product_name.as_str(), m.cpuid())).collect();
-    assert_eq!(models, [("Genoa-A2", engine_verify::Cpuid { family: 0x19, model: 0xA0, stepping: 0x02 })]);
+    assert_eq!(models, [("Genoa", engine_verify::Cpuid { family: 0x19, model: 0xA0, stepping: 0x02 })]);
     let sealing = cfg.tee.sealing.as_ref().expect("[tee.sealing]");
     assert_eq!(sealing.dir, Path::new("/data/keys"));
     assert_eq!(sealing.secrets.as_ref().expect("[tee.sealing.secrets]").listen, "0.0.0.0:9472".parse().unwrap());

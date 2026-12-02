@@ -22,7 +22,7 @@ fn manifest(name: &str, launch_digest: [u8; 48], config: [u8; 32]) -> PathBuf {
     let path = dir.join("release.toml");
     let text = format!(
         "format = 2\nname = 'test-release'\nlaunch_digest = '0x{}'\nguest_features = '0x201'\npolicy = '0x0'\n\
-         [[cpu_models]]\nproduct_name = 'Genoa-A2'\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
+         [[cpu_models]]\nproduct_name = 'Genoa'\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
          minimum_tcb = {{ boot_loader = 0, tee = 0, snp = 0, microcode = 0 }}\n\
          [config_hashes]\n'node.toml' = '0x{}'\n",
         hex::encode(launch_digest),
