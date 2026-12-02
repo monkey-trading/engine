@@ -572,4 +572,11 @@ pub enum ProtocolVersion {
     /// taken only then and held back from free margin while the stop is set. The house caps the worst-case
     /// shortfall of the stops it guarantees per market and in total.
     V97,
+    /// A sub-account's standing is its owner's (`sub_accounts::standing`): the volume every account of an owner
+    /// counts sets one tier, which each of them trades at with its benefits, margin floors and limits; each one's
+    /// markouts score the owner's toxicity score, whose add-on prices them all; and their realised results and
+    /// write-offs join the owner's emission period result, ledger and entitlement. Resting orders and requests
+    /// are still counted per account. The activation joins each sub-account's toxicity score, open period result
+    /// and emission ledger to its owner's.
+    V98,
 }

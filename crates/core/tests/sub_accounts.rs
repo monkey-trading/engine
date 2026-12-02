@@ -1,9 +1,18 @@
 //! Sub-accounts from `V94`: opening them at their derived addresses, the owner's signature on each one's
-//! nonce sequence, screening through the owner, transfers, refused withdrawals and isolated close-outs.
+//! nonce sequence, screening through the owner, transfers, refused withdrawals and isolated close-outs; and
+//! from `V97` the owner's standing (`standing`).
 
 #[path = "sub_accounts/auth.rs"]
 mod auth;
 mod common;
+#[path = "sub_accounts/standing.rs"]
+mod standing;
+#[path = "sub_accounts/standing/closeout.rs"]
+mod standing_closeout;
+#[path = "sub_accounts/standing/emissions.rs"]
+mod standing_emissions;
+#[path = "sub_accounts/standing/toxicity.rs"]
+mod standing_toxicity;
 #[path = "sub_accounts/transfers.rs"]
 mod transfers;
 

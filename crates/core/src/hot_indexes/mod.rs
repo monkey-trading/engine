@@ -63,6 +63,9 @@ pub(crate) struct HotIndexes {
     pub(crate) retryable: BTreeSet<String>,
     /// From `V54`, the markouts a new fill may match (`toxicity::legs`).
     pub(crate) markout_legs: MarkoutLegs,
+    /// From `V94`, each owner's sub-accounts by index (`sub_accounts`), so reading an account's standing family
+    /// derives no address.
+    pub(crate) sub_accounts: BTreeMap<AccountId, Vec<(u8, AccountId)>>,
     /// From `V79`, the take-profit and stop-loss levels by key (`levels`).
     pub(crate) levels: LevelIndex,
     /// Test-only: run insertions and extensions, bounding the rebuild's index work.
@@ -334,6 +337,7 @@ impl Engine {
         held(kept) == held(&rebuilt)
             && kept.keyed_triggers() == rebuilt.keyed_triggers()
             && kept.markout_legs == rebuilt.markout_legs
+            && kept.sub_accounts == rebuilt.sub_accounts
     }
 
     fn build_hot_indexes(&self) -> HotIndexes {
@@ -411,6 +415,10 @@ impl Engine {
         if self.protocol_version >= ProtocolVersion::V54 {
             indexes.markout_legs = MarkoutLegs::of_queue(&self.markouts, self.markout_base);
         }
+        for (sub, link) in self.sub_accounts.iter() {
+            indexes.sub_accounts.entry(link.owner).or_default().push((link.index, *sub));
+        }
+        indexes.sub_accounts.values_mut().for_each(|subs| subs.sort_unstable());
         indexes
     }
 

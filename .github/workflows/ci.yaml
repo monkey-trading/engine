@@ -170,6 +170,8 @@ jobs:
                 crates/node/src/verify/tests/* | crates/node/src/api/tests.rs | crates/node/src/api/tests/* \
                   | crates/node/src/log/authenticated_tests*)
                   areas+=" rust attestation_verifier" ;;
+                # The owner's standing scenario, which the sub-accounts job runs beside its Anvil scenario.
+                crates/node/src/api/access_tests/sub_accounts/*) areas+=" rust sub_accounts" ;;
                 crates/node/src/api/access_tests* | crates/node/src/api/benchmark_tests* \
                   | crates/node/src/sequencer/wait_bench.rs | crates/node/src/sequencer/wait_bench/* \
                   | crates/node/src/stats/bench.rs \
@@ -632,7 +634,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sub_accounts == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The Anvil scenario waits out a ten-minute MONKEY period in real time.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

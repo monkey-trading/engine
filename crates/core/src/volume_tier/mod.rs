@@ -336,24 +336,33 @@ impl Engine {
         (self.protocol_version >= ProtocolVersion::V59 && !tiers.is_empty()).then_some(tiers.as_slice())
     }
 
-    /// The volume tier `account` trades at now: from `V59`, the highest its counted volume reaches,
-    /// and 0 before it.
+    /// The volume tier `account` trades at now: from `V59`, the highest its counted volume reaches, from `V97`
+    /// with its standing family's (`standing_window`), and 0 before it.
     pub fn volume_tier(&self, account: AccountId) -> usize {
         self.volume_tier_at(account, self.hold_clock_time())
     }
 
-    /// The volume tier `account` trades at at sequenced time `at`, from the book as last changed: a lot
-    /// whose time came by `at` counts and a day before `at`'s window does not. For a boundary a command
-    /// catches up: from `V69` a fill of the account earlier in the catch-up has settled the book to the
-    /// command's stamp, and the lots that settlement counted after `at` are left out.
+    /// The volume tier `account` trades at at sequenced time `at`, from the books as last changed
+    /// (`standing_window`): a lot whose time came by `at` counts and a day before `at`'s window does not. For
+    /// a boundary a command catches up: from `V69` a fill of the account earlier in the catch-up has settled
+    /// the book to the command's stamp, and the lots that settlement counted after `at` are left out.
     pub(crate) fn volume_tier_at(&self, account: AccountId, at: Millis) -> usize {
-        let (Some(tiers), Some(volume)) = (self.volume_tiers_in_force(), self.volumes.get(&account)) else {
-            return 0;
-        };
-        let mut window = volume.window(at);
-        // From `V69` a settlement in this catch-up may have counted lots whose time was after `at`.
-        AccountVolume::without_early(&mut window, at, &volume.early);
-        tier_of(&window, tiers)
+        let Some(tiers) = self.volume_tiers_in_force() else { return 0 };
+        tier_of(&self.standing_window(account, at), tiers)
+    }
+
+    /// The volume counted toward `account`'s tier on each day of the window that ends on `at`'s day: its book's
+    /// (`AccountVolume::window`), from `V97` with those of every account in its standing family added day by
+    /// day (`Engine::standing_family`), each less the lots a catch-up counted early (`without_early`).
+    pub(crate) fn standing_window(&self, account: AccountId, at: Millis) -> [Fixed; WINDOW_DAYS] {
+        let mut window = [Fixed::ZERO; WINDOW_DAYS];
+        for volume in self.standing_family(account).filter_map(|member| self.volumes.get(&member)) {
+            let mut own = volume.window(at);
+            // From `V69` a settlement in this catch-up may have counted lots whose time was after `at`.
+            AccountVolume::without_early(&mut own, at, &volume.early);
+            window.iter_mut().zip(own).for_each(|(day, counted)| *day = book::plus(*day, counted));
+        }
+        window
     }
 
     /// `account`'s volume book, as last changed: a lot whose time has come counts on its day when the
@@ -380,12 +389,16 @@ impl Engine {
     }
 
     /// `account`'s volume, tier, progress towards each tier and best-price bound in each market, from
-    /// `V59`; `None` before it.
+    /// `V59`, from `V97` counting every book of its standing family (`Engine::standing_family`); `None` before
+    /// `V59`.
     pub fn volume_standing(&self, account: AccountId) -> Option<VolumeStanding> {
         let tiers = self.volume_tiers_in_force()?;
         let now = self.hold_clock_time();
-        let volume = self.volumes.get(&account).cloned().unwrap_or_default();
-        let window = volume.window(now);
+        let (mut window, mut pending) = ([Fixed::ZERO; WINDOW_DAYS], Fixed::ZERO);
+        for volume in self.standing_family(account).filter_map(|member| self.volumes.get(&member)) {
+            window.iter_mut().zip(volume.window(now)).for_each(|(day, counted)| *day = book::plus(*day, counted));
+            pending = book::plus(pending, volume.pending(now));
+        }
         let tier = tier_of(&window, tiers);
         let progress = tiers
             .iter()
@@ -408,7 +421,7 @@ impl Engine {
         Some(VolumeStanding {
             tier,
             matured: window.iter().copied().sum(),
-            pending: volume.pending(now),
+            pending,
             progress,
             best_price_bounds,
             max_resting_orders,

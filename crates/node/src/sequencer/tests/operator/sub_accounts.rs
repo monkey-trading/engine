@@ -1,5 +1,6 @@
 //! Sub-accounts from `V94`: the config's sub-account factory recorded once, a log recording another or a config
-//! naming none refused, and a passed activation of `V94` followed by the record.
+//! naming none refused, and the record waiting through a passed activation of `V94` for `V97`, from which a
+//! sub-account's standing is its owner's, whether the node or a passed vote activates it.
 
 use super::*;
 
@@ -35,8 +36,39 @@ fn the_config_factory_is_recorded_once_and_another_or_none_is_refused() {
 }
 
 #[test]
-fn a_passed_activation_of_v94_is_followed_by_the_factory() {
-    let dir = scratch_dir("sub-accounts-voted");
+fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation_of_v97() {
+    let (dir, _clock, mut seq) = voted_v94("sub-accounts-voted");
+    // From `V65` no vote governs without a rotation set, so the node's own activation brings `V97`, and the
+    // factory after it.
+    seq.activate_protocol().unwrap();
+    seq.flush().unwrap();
+    let written = commands(&log_entries(&dir));
+    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V97 });
+    let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
+    assert_eq!(written[written.len() - 2..], [activated, record], "recorded after it, once");
+    assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));
+}
+
+#[test]
+fn while_votes_govern_a_passed_activation_of_v97_is_followed_by_the_factory() {
+    let (dir, clock, mut seq) = voted_v94("sub-accounts-voted-v97");
+    // A rotation set in effect lets votes govern from `V65`: the node's activation waits for a vote.
+    let now = seq.engine.now();
+    super::governance::adopt_set(&mut seq, now);
+    seq.activate_protocol().unwrap();
+    seq.flush().unwrap();
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V94);
+    assert_eq!(seq.engine.sub_account_factory(), None);
+    let after = pass_activation(&dir, &clock, &mut seq, 4, ProtocolVersion::V97);
+    let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
+    assert_eq!(after, [record, Command::Tick], "recorded after it, once");
+    assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));
+}
+
+/// A fresh log under the dev config with the factory `factory(0x41)` configured, at `V63` with rotation's switch on,
+/// so that votes govern, and a passed vote's `V94` applied, after which nothing is recorded.
+fn voted_v94(name: &str) -> (PathBuf, Arc<TestClock>, Sequencer) {
+    let dir = scratch_dir(name);
     let clock = Arc::new(TestClock::at(START));
     let mut seq = recover_with(&dir, clock.clone(), Some(factory(0x41))).unwrap();
     // Under a version before `V65`, rotation's switch alone lets votes govern, so only a vote activates `V94`.
@@ -59,34 +91,49 @@ fn a_passed_activation_of_v94_is_followed_by_the_factory() {
     seq.sequence(switch).unwrap().expect("admitted");
     let recorded = seq.sequence(Command::Admin(AdminCommand::SetGovernance(governance()))).unwrap();
     assert_eq!(recorded.expect("admitted").last(), Some(&Event::AdminApplied));
-    // The start's own activation queues `V94`, which waits for a vote, and the factory, which waits for `V94`.
+    // The start's own activation queues the latest version's, which waits for a vote, and the factory, which waits
+    // for its version.
     seq.flush().unwrap();
     let before = commands(&log_entries(&dir)).len();
     seq.activate_protocol().unwrap();
     seq.flush().unwrap();
     assert_eq!(commands(&log_entries(&dir)).len(), before, "the start sequences neither");
     assert_eq!(seq.engine.sub_account_factory(), None, "nothing recorded before V94");
-    let passed = |proposal: u64, command: AdminCommand, block: u64| PassedProposal {
+    let after = pass_activation(&dir, &clock, &mut seq, 3, ProtocolVersion::V94);
+    assert_eq!(after, [Command::Tick], "nothing recorded under V94");
+    assert_eq!(seq.engine.sub_account_factory(), None);
+    (dir, clock, seq)
+}
+
+/// Passes `proposal`, activating `version`, and applies it at the first command past its notice; the commands the
+/// log holds after it.
+fn pass_activation(
+    dir: &Path,
+    clock: &Arc<TestClock>,
+    seq: &mut Sequencer,
+    proposal: u64,
+    version: ProtocolVersion,
+) -> Vec<Command> {
+    let activate = AdminCommand::ActivateProtocol { version };
+    let passed = PassedProposal {
         proposal,
         fast: false,
-        command_hash: command_hash(&command),
-        command: Some(command),
-        block,
+        command_hash: command_hash(&activate),
+        command: Some(activate),
+        block: 11 + proposal,
         chain_ref: format!("0x{proposal:02x}:0"),
     };
-    let activate = AdminCommand::ActivateProtocol { version: ProtocolVersion::V94 };
-    let events = seq.sequence(Command::PassProposal(Box::new(passed(3, activate, 12)))).unwrap().expect("admitted");
+    let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
     clock.advance(Duration::from_millis((applies_at - clock.now_ms()) as u64));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq.sequence(Command::Tick).unwrap().expect("admitted");
     seq.flush().unwrap();
-    let written = commands(&log_entries(&dir));
-    let applied = written.iter().position(|cmd| matches!(cmd, Command::ApplyProposal(voted) if voted.proposal == 3));
-    let applied = applied.expect("the activation is sequenced");
-    let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
-    assert_eq!(written[applied + 1..], [record, Command::Tick], "recorded after it, once");
-    assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));
+    assert_eq!(seq.engine.protocol_version(), version);
+    let written = commands(&log_entries(dir));
+    let applied =
+        written.iter().position(|cmd| matches!(cmd, Command::ApplyProposal(voted) if voted.proposal == proposal));
+    written[applied.expect("the activation is sequenced") + 1..].to_vec()
 }
 
 /// Recovers the log in `dir` under the dev config's operator, with the vote contract and the sub-account factory

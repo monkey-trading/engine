@@ -92,6 +92,14 @@ impl Client {
         })
     }
 
+    /// Reads `path` and returns the HTTP status and JSON body whatever they are.
+    /// Error cases:
+    /// - transport or JSON decoding fails
+    pub async fn get_raw(&self, path: &str) -> anyhow::Result<(u16, Value)> {
+        let response = self.http.get(format!("{}{path}", self.base)).send().await?;
+        Ok((response.status().as_u16(), response.json().await?))
+    }
+
     /// Reads JSON through the normal TLS/rate-limited API.
     /// Error cases:
     /// - transport, HTTP status or JSON decoding fails

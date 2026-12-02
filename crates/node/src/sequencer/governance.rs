@@ -3,7 +3,7 @@
 //! stamp past its time but a benchmark snapshot's, which installs its rates before any catch-up. The
 //! engine refuses one before its time, so the node only chooses how soon. A passed activation of `V70`
 //! is followed by the config's fault proof contract, as a start's activation is, unless the schedule's
-//! governance record names another.
+//! governance record names another, and one of `SUB_ACCOUNTS_FROM` by the config's sub-account factory.
 
 use alloy::primitives::Address;
 use anyhow::bail;
@@ -16,13 +16,14 @@ use tracing::{error, info, warn};
 
 use crate::sequencer::Sequencer;
 use crate::sequencer::genesis::rejection;
+use crate::sequencer::required::SUB_ACCOUNTS_FROM;
 
 impl Sequencer {
     /// Sequences `ApplyProposal` at `ts` for each passed change due by then, in the order mirrored,
     /// ahead of `next`, unless `next` is a benchmark snapshot or one is awaited: a change runs the
     /// catch-up a snapshot must precede, so it waits for the next command after the snapshot.
     /// Then, once `V70` is in force, records the config's fault proof contract if the log has none, and once
-    /// `V94` is, its sub-account factory.
+    /// `SUB_ACCOUNTS_FROM` is, its sub-account factory.
     /// Error cases:
     /// - as `stamp`
     /// - the engine keeps a change due after applying it, which would sequence it forever
@@ -58,7 +59,7 @@ impl Sequencer {
             }
         }
         if let Some(record) =
-            self.sub_account_factory_record().filter(|_| self.engine.protocol_version() >= ProtocolVersion::V94)
+            self.sub_account_factory_record().filter(|_| self.engine.protocol_version() >= SUB_ACCOUNTS_FROM)
             && let Some(events) = self.stamp(ts, record)?
             && let Some(reason) = rejection(&events)
         {

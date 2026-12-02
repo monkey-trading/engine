@@ -37,7 +37,8 @@ pub(crate) struct AccountView {
     orders: BTreeMap<OrderId, RestingOrder>,
     /// The `V11` score in whole bps, before `V54`; zero from it.
     toxicity_bps: i64,
-    /// From `V54`, the toxicity score, its decayed fills, its tier and the spread the tier adds.
+    /// From `V54`, the toxicity score, its decayed fills, its tier and the spread the tier adds; from `V97` a
+    /// sub-account's are its owner's.
     #[serde(skip_serializing_if = "Option::is_none")]
     toxicity: Option<engine_core::toxicity::ToxicityStanding>,
     /// Where each position's market must reach for the account to fall below its close-out level.
@@ -45,7 +46,7 @@ pub(crate) struct AccountView {
     /// From `V55`, what closing each position pays now: its open time, the fee rate and when it falls.
     close_fees: BTreeMap<MarketId, engine_core::holding_fee::CloseFee>,
     /// From `V59`, the volume tier, the counted and pending volume, the progress towards each tier and
-    /// each market's best-price bound.
+    /// each market's best-price bound; from `V97` the owner's, counted across all its accounts.
     #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<engine_core::volume_tier::VolumeStanding>,
     /// From `V60`, for each position in a market with a weekend margin, when it applies and the

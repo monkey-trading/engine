@@ -359,7 +359,7 @@ fn switch_on(seq: &mut Sequencer) {
 }
 
 /// Mirrors a rotation set of one member, in effect from `effective_at`.
-fn adopt_set(seq: &mut Sequencer, effective_at: Millis) {
+pub(super) fn adopt_set(seq: &mut Sequencer, effective_at: Millis) {
     let member =
         SetMember { candidate: AccountId([0xc1; 20]), admin_key: AccountId([0xa1; 20]), weight: TokenUnits(1) };
     let (members, chain_ref) = (vec![member], "0x01:1".to_owned());

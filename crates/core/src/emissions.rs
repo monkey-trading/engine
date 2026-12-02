@@ -16,6 +16,9 @@
 //!   period's cutoff, with no later backfill.
 //! - **Boost.** From `V68` an account's weight, after the emission debt, grows by its volume tier's
 //!   boost at the period's end (`volume_tier::benefits`), rounded down, before the budget is shared.
+//! - **Owner.** From `V97` a sub-account's results and write-offs are its owner's: they join the owner's period
+//!   result, so the owner's ledger carries the debt and the owner alone is entitled, and the owner's weight is
+//!   forfeited while any of its accounts holds negative cash at the cutoff (`sub_accounts::standing`).
 //! - **Budget.** Period `n`'s budget is the initial budget halved, rounded down, once for each whole
 //!   26,280 periods before `n`; once it reaches zero it stays zero. The nominal maximum supply is
 //!   `2 · 26,280 ·` the initial budget, and every budget and allocation rounds below it.
@@ -287,16 +290,18 @@ impl Engine {
         Ok(())
     }
 
-    /// Adds a fill's realised PnL and any debt written off to `account`'s result in the open period,
-    /// once emissions have started. From `V32` that is judged at the enclosing command's stamp, not
-    /// at the boundary a corporate catch-up has rewound the clock to. The fill's loss magnitude
-    /// joins the result's gross losses with every version, so a period that a `V43` activation
-    /// crosses still settles its earlier fills at their gross weight; only `V43` weight reads them.
+    /// Adds a fill's realised PnL and any debt written off to `account`'s result in the open period, from
+    /// `V97` its standing account's (`Engine::standing`), once emissions have started. From `V32` that is
+    /// judged at the enclosing command's stamp, not at the boundary a corporate catch-up has rewound the clock
+    /// to. The fill's loss magnitude joins the result's gross losses with every version, so a period that a
+    /// `V43` activation crosses still settles its earlier fills at their gross weight; only `V43` weight reads
+    /// them.
     pub(crate) fn record_period_result(&mut self, account: AccountId, realised: Fixed, written_off: Fixed) {
         let at = if self.protocol_version >= ProtocolVersion::V32 { self.command_ms } else { self.now };
         let started = self.emissions.as_ref().is_some_and(|emissions| at >= emissions.schedule.start_ms);
         if started && !(realised.is_zero() && written_off.is_zero()) {
-            let result = self.period_results.entry(account).or_default();
+            let standing = self.standing(account);
+            let result = self.period_results.entry(standing).or_default();
             result.realised += realised;
             result.losses += (-realised).max(Fixed::ZERO);
             result.written_off += written_off;
@@ -355,7 +360,8 @@ impl Engine {
         let v32 = version >= ProtocolVersion::V32;
         let mut weights: Vec<(AccountId, Fixed)> = Vec::new();
         for (account, result) in self.period_results.take_all() {
-            let negative_cash = self.accounts.get(&account).is_some_and(|acct| acct.balance.is_negative());
+            // From `V97` an owner's weight is forfeited while any of its accounts holds negative cash.
+            let negative_cash = self.standing_negative_cash(account);
             // Weight forfeited for negative cash pays no debt, while a new write-off still adds to it.
             let weight = if negative_cash { Fixed::ZERO } else { result.weight(version) };
             let weight = if v32 { self.settle_emission_ledger(account, &result, weight) } else { weight };

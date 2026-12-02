@@ -8,7 +8,7 @@ use engine_node::config::{CustodyProvider, FeedProvider, TeeProvider};
 
 /// Values no deployment runs with, which a config holds until the deployment sets its own: example
 /// domains, repeated-digit addresses, the operator key whose private key was discarded, and block 1.
-pub const PLACEHOLDER_VALUES: [&str; 16] = [
+pub const PLACEHOLDER_VALUES: [&str; 17] = [
     "example.com",
     "0x1111111111111111",
     "0x2222222222222222",
@@ -23,6 +23,7 @@ pub const PLACEHOLDER_VALUES: [&str; 16] = [
     "0xbbbbbbbbbbbbbbbb",
     "0xcccccccccccccccc",
     "0xdddddddddddddddd",
+    "0xeeeeeeeeeeeeeeee",
     "0x045a1ac079d8e8d3",
     "start_block = 1 ",
 ];
@@ -84,6 +85,7 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     assert!(cfg.log_heads.is_some() && cfg.liveness.is_some(), "[log_heads] and [liveness] run the heartbeat rule");
     let evm = cfg.custody.evm.as_ref().expect("EVM custody");
     assert!(evm.providers.len() >= 3);
+    assert!(cfg.custody.sub_accounts.is_some(), "[custody.sub_accounts] opens sub-accounts to customers");
     // The fresh-account budgets are the production values, the ceiling a production build enforces.
     let fresh = cfg.api.fresh_accounts;
     assert_eq!((fresh.shared.per_minute.get(), fresh.shared.burst.get()), (60, 120));

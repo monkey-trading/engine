@@ -221,7 +221,8 @@ pub struct CustodySection {
     pub vault: String,
     /// The chain connection; present exactly when `provider = "evm"`.
     pub evm: Option<EvmCustodySection>,
-    /// From `V94`, the sub-account factory the node records once, checked against the chain under EVM custody.
+    /// The sub-account factory the node records once `V97` is in force, checked against the chain under EVM
+    /// custody.
     pub sub_accounts: Option<engine_core::sub_accounts::SubAccountFactory>,
 }
 
@@ -363,8 +364,8 @@ impl NodeConfig {
     ///   access screening slots are below the production value, their shares above theirs or the
     ///   reserve below it (see `AccessSection::refuse_dev_screening_slots`),
     ///   a genesis market is quoted by fewer venues than its `min_sources` (see
-    ///   `refuse_unmet_min_sources`), a field reads a secret from the environment (see
-    ///   `refuse_environment_secrets`), or `[custody.sub_accounts]` is present (see `refuse_sub_accounts`)
+    ///   `refuse_unmet_min_sources`), or a field reads a secret from the environment (see
+    ///   `refuse_environment_secrets`)
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let mut cfg: NodeConfig = toml::from_str(&text)
@@ -382,7 +383,6 @@ impl NodeConfig {
             .with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_dev_quote_markets(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_wide_custody_scans(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
-        cfg.refuse_sub_accounts(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         if let Some(liveness) = &cfg.liveness {
             liveness
                 .refuse_slow_fallback_fixer(PRODUCTION_BUILD)

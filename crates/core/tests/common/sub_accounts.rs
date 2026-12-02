@@ -83,13 +83,36 @@ pub fn order_as(
     quoted: &str,
     screened: AccountId,
 ) -> Vec<Event> {
+    let kind = OrderKind::Market { quoted: f(quoted), max_slippage_bps: None };
+    kind_as(h, signer, (account, market, side, qty), kind, screened)
+}
+
+/// `owner`'s signed, screened limit order for its account `account`, in `market` at `price`.
+pub fn rest_for(
+    h: &mut Harness,
+    owner: &Client,
+    account: AccountId,
+    (market, side, qty): (MarketId, Side, &str),
+    price: &str,
+) -> Vec<Event> {
+    kind_as(h, owner, (account, market, side, qty), OrderKind::Limit { price: f(price) }, owner.account)
+}
+
+/// `signer`'s signed, screened order of `kind` for `account`, with evidence naming `screened`.
+fn kind_as(
+    h: &mut Harness,
+    signer: &Client,
+    (account, market, side, qty): (AccountId, MarketId, Side, &str),
+    kind: OrderKind,
+    screened: AccountId,
+) -> Vec<Event> {
     let mut request = OrderRequest {
         account,
         client_id: 7,
         market,
         side,
         qty: f(qty),
-        kind: OrderKind::Market { quoted: f(quoted), max_slippage_bps: None },
+        kind,
         reduce_only: false,
         auth: None,
         take_profit: None,

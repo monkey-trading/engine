@@ -112,9 +112,10 @@ async fn dev_scenario_exit_against_the_last_posted_root() -> anyhow::Result<()> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "local Anvil end-to-end; scripts/dev-sub-accounts.sh runs the parent only"]
 async fn dev_scenario_sub_accounts_and_the_exit() -> anyhow::Result<()> {
-    timeout(Duration::from_secs(600), sub_accounts::sub_accounts_and_the_exit())
+    // It waits out a ten-minute MONKEY period in real time.
+    timeout(Duration::from_secs(1_500), sub_accounts::sub_accounts_and_the_exit())
         .await
-        .context("the sub-accounts scenario exceeded ten minutes")?
+        .context("the sub-accounts scenario exceeded twenty-five minutes")?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

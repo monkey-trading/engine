@@ -4,10 +4,10 @@
 //! without the FX index (`levels::keys`), so an FX move changes no key. Each is recomputed when one of
 //! those changes:
 //! - a fill or a level change re-keys its position (`Engine::record_levels`);
-//! - an account's inputs are read again after every fill and markout of it, and whenever the time its
-//!   volume book or decaying score could next move them comes: the next lot to count, or each UTC
-//!   midnight while the book holds any volume, on the hold clock, and the next decay step on sequenced
-//!   time; a change re-keys its levels;
+//! - an account's inputs are read again after every fill and markout of it, from `V97` of any account in
+//!   its standing family (`sub_accounts::standing`), and whenever the time its volume book or decaying score
+//!   could next move them comes: the next lot to count, or each UTC midnight while the book holds any
+//!   volume, on the hold clock, and the next decay step on sequenced time; a change re-keys its levels;
 //! - a market's inputs are read again before a price visits its levels, and before any of its keys is
 //!   computed; a change re-keys its levels;
 //! - a change of the tier tables reads every account's inputs again.
@@ -25,7 +25,7 @@ use crate::levels::{LevelKey, LevelKind};
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::{HORIZON_MS, MIN_FILLS, STEP_MS, step_of};
 use crate::types::{AccountId, MarketId, Millis};
-use crate::volume_tier::DAY_MS;
+use crate::volume_tier::{AccountVolume, DAY_MS};
 
 /// The lowest index mid, in raw units, at which a market converting at its own index has the USD
 /// notional of a close at one of two values: above one unit, `ceil(ceil(q m) / m)` is `q` or `q + 1`.
@@ -74,13 +74,15 @@ impl Engine {
     }
 
     /// From `V79`, reads `account`'s inputs again after a fill or markout changed its volume book or
-    /// score, re-keying its levels if they moved.
+    /// score, re-keying its levels if they moved; from `V97` those of every account in its standing family,
+    /// whose tier and add-on that book or score sets too (`Engine::standing_family`).
     pub(crate) fn refresh_level_inputs(&mut self, account: AccountId) {
         if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
             return;
         }
         self.sync_levels();
-        self.refresh_level_account(account);
+        let family: Vec<AccountId> = self.standing_family(account).collect();
+        family.into_iter().for_each(|member| self.refresh_level_account(member));
     }
 
     /// Reads every account's inputs again when the tier tables changed, and those of each account whose
@@ -149,9 +151,12 @@ impl Engine {
 
     /// Reads `account`'s inputs again, re-keying its levels if they moved, and schedules its next read.
     fn refresh_level_account(&mut self, account: AccountId) {
+        if !self.hot_indexes.as_ref().expect("callers check the index").levels.accounts.contains_key(&account) {
+            return;
+        }
         let inputs = self.account_level_inputs(account);
         let index = &mut self.hot_indexes.as_mut().expect("callers check the index").levels;
-        let Some(entry) = index.accounts.get_mut(&account) else { return };
+        let entry = index.accounts.get_mut(&account).expect("checked above");
         let markets: Vec<MarketId> = entry.markets.iter().copied().collect();
         let moved = entry.inputs != inputs;
         entry.inputs = inputs;
@@ -195,23 +200,25 @@ impl Engine {
     /// The next sequenced time `account`'s toxicity add-on may move by decay, while its score holds the
     /// fills a tier needs, and the next hold-clock time its volume tier may move: its next lot to count,
     /// or while its book holds any volume, the next UTC midnight. A lot that has counted stays in its lot
-    /// until a fill settles the book, so a book holding only lots counts volume a midnight can drop.
+    /// until a fill settles the book, so a book holding only lots counts volume a midnight can drop. From
+    /// `V97` the score is its standing account's and the books are its standing family's.
     fn next_level_checks(&self, account: AccountId) -> (Option<Millis>, Option<Millis>) {
         let (now, hold_clock) = (self.now, self.hold_clock_time());
         let decay = self
             .toxicity_scores
-            .get(&account)
+            .get(&self.standing(account))
             .filter(|score| score.decayed_to(now).fills >= Fixed::from_int(MIN_FILLS))
             .map(|_| (step_of(now) + 1) * STEP_MS);
-        let volume = self.volumes.get(&account).and_then(|book| {
+        let next_count = |book: &AccountVolume| {
             let opening = book.opening.values().flatten().map(|lot| lot.matures_at);
             let closing = book.closing.iter().map(|lot| lot.closed_at + HORIZON_MS);
             let early = book.early.iter().map(|lot| lot.due);
             let holds = !book.days.is_empty() || !book.opening.is_empty() || !book.closing.is_empty();
             let midnight = (holds || !book.early.is_empty()).then(|| (hold_clock.div_euclid(DAY_MS) + 1) * DAY_MS);
             opening.chain(closing).chain(early).filter(|at| *at > hold_clock).chain(midnight).min()
-        });
-        (decay, volume)
+        };
+        let volume = self.standing_family(account).filter_map(|member| self.volumes.get(&member).and_then(next_count));
+        (decay, volume.min())
     }
 
     /// The tier tables an account's inputs are read under.

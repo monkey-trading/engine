@@ -1154,10 +1154,23 @@ source could withdraw, so unfinalised principal stays in the account it was cred
 reversal's write-offs fall on that account. A sub-account cannot withdraw through the vault's
 `withdraw`.
 
+A sub-account's standing is its owner's. Each account keeps its own volume book, and the owner's tier
+is the one all of its books reach together, day by day, so each of its accounts trades at that tier
+with its benefits, margin floors and limits. Each account's markouts score the owner's one toxicity
+score, whose add-on prices every account of the owner. Each account's realised results and write-offs
+join the owner's emission period result, so the owner's one ledger takes a sub-account's write-off as
+its own debt, the owner alone holds the entitlement, and its weight is forfeited for a period that
+ends while any of its accounts holds negative cash. A claim mints to the owner as to any account, so
+`MonkeyMinter` is unchanged. The version that moves standing to the owner joins each sub-account's
+toxicity score, open period result and emission ledger to its owner's; an entitlement a sub-account
+earned before it stays at the sub-account's address, whose clone sweeps the MONKEY a claim mints there
+to the owner.
+
 The node records the factory once, from its configuration, after reading through the custody quorum,
 at a final block, that the minimal clone of the factory's implementation hashes to the configured
 init-code hash and that the factory derives the address the engine derives. No vote records it, so the
-release's configuration alone names it, and a production build refuses one.
+release's configuration alone names it. The node records it only once the version that moves standing
+to the owner is in force, so no log opens a sub-account with a standing of its own.
 
 Known limits:
 
@@ -1171,7 +1184,11 @@ Known limits:
   share of the API's screening capacity.
 - Ether sent to a sub-account's address stays there, and a token the owner cannot receive stays in
   the clone.
-- The production trading server records no factory, so it opens no sub-account.
+- A round trip is matched within one account, as its positions are its own: opposite fills at one
+  index in two of an owner's accounts each count toward its volume and each score its toxicity. In
+  the score their markouts cancel while their weights add, as do those of any fills without edge,
+  such as one account's own buys and sells as the index moves, at the same spread a fill. A report
+  of this alone is not a new finding.
 
 ## The vault's governance
 
