@@ -201,6 +201,8 @@ fn create_new(out: &Path) -> anyhow::Result<fs::File> {
 }
 
 #[cfg(test)]
+mod catch_up_tests;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 mod tests;

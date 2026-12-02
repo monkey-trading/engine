@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 
 use anyhow::{Context, bail, ensure};
 use engine_core::command::Sequenced;
-use engine_core::event::Event;
+use engine_core::event::{Event, Fill};
 use engine_core::fixed::Rounding;
 use engine_core::toxicity::HORIZON_MS;
 use engine_core::types::{MarketId, Millis};
@@ -18,6 +18,7 @@ use super::{HORIZONS, Leg, MarketRef, Window};
 
 /// A fill of one of the report's legs.
 pub(super) struct Observed {
+    /// When the engine booked it, which a catch-up over a boundary puts before the command's stamp.
     pub ts: Millis,
     pub leg: usize,
     pub qty: Fixed,
@@ -75,9 +76,10 @@ impl<'a> Collector<'a> {
         })
     }
 
-    /// Takes one applied command: a split's rescaling of the bases still waiting, the horizons now due, and its
-    /// fills in the legs.
+    /// Takes one applied command: its splits' rescaling of the bases still waiting, its fills in the legs and then the
+    /// horizons now due.
     /// Error cases:
+    /// - the engine timed other fills than the command logged
     /// - a split leaves a fill's base zero or past what a `Fixed` holds
     pub(super) fn observe(&mut self, engine: &Engine, command: &Sequenced, events: &[Event]) -> anyhow::Result<()> {
         let extent = self.extent.get_or_insert(Extent {
@@ -88,50 +90,65 @@ impl<'a> Collector<'a> {
         });
         (extent.last_seq, extent.last_ts) = (command.seq, command.ts);
         self.resolve(engine);
+        // The engine times each fill at its booking, which a catch-up over a boundary puts before the command's stamp.
+        let times = engine.fill_times();
+        let logged = events.iter().filter(|event| matches!(event, Event::Fill(_))).count();
+        ensure!(
+            times.len() == logged,
+            "the engine timed {} fills at seq {} and logged {logged}",
+            times.len(),
+            command.seq
+        );
+        let mut booked = times.iter().copied();
+        // In the events' order, so a fill is rescaled by the splits after it and not by those before it.
         for event in events {
-            if let Event::CorporateSplit { market, new_units, old_units, .. } = event {
-                self.rescale(*market, *old_units, *new_units)
-                    .with_context(|| format!("the split at seq {} leaves a fill's base unusable", command.seq))?;
+            match event {
+                Event::CorporateSplit { market, new_units, old_units, .. } => self
+                    .rescale(*market, *old_units, *new_units)
+                    .with_context(|| format!("the split at seq {} leaves a fill's base unusable", command.seq))?,
+                Event::Fill(fill) => self.book(fill, booked.next().expect("counted above")),
+                _ => {}
             }
         }
         if engine.markouts_processed() {
             self.settle(engine, command.ts);
         }
-        let window = self.window;
-        if command.ts < window.from || command.ts >= window.until {
-            return Ok(());
-        }
-        for event in events {
-            let Event::Fill(fill) = event else { continue };
-            let Some(leg) = (0..self.legs.len())
-                .find(|&leg| self.resolved[leg] == Some(fill.market) && self.legs[leg].side == fill.side)
-            else {
-                continue;
-            };
-            if fill.liquidation {
-                self.close_outs.push((leg, command.ts));
-                continue;
-            }
-            // As the engine reads it: any quantity that opens exposure, a reversal's included, grows the position.
-            let before = fill.position - fill.qty.mul_int(fill.side.sign());
-            let increases = before.is_zero() || before.signum() == fill.side.sign() || fill.qty > before.abs();
-            let at = self.fills.len();
-            for (horizon, (_, length)) in HORIZONS.iter().enumerate() {
-                self.due.push(Reverse((command.ts + length, at, horizon)));
-            }
-            self.fills.push(Observed {
-                ts: command.ts,
-                leg,
-                qty: fill.qty,
-                price: fill.price,
-                index: fill.index,
-                increases,
-                base: fill.index,
-                markouts: [None; HORIZONS.len()],
-                settled: [None; HORIZONS.len()],
-            });
-        }
         Ok(())
+    }
+
+    /// Takes a fill booked at `ts` in the window, if it is one of a leg's, and queues its horizons from `ts`, as the
+    /// engine queues its markout.
+    fn book(&mut self, fill: &Fill, ts: Millis) {
+        if ts < self.window.from || ts >= self.window.until {
+            return;
+        }
+        let Some(leg) = (0..self.legs.len())
+            .find(|&leg| self.resolved[leg] == Some(fill.market) && self.legs[leg].side == fill.side)
+        else {
+            return;
+        };
+        if fill.liquidation {
+            self.close_outs.push((leg, ts));
+            return;
+        }
+        // As the engine reads it: any quantity that opens exposure, a reversal's included, grows the position.
+        let before = fill.position - fill.qty.mul_int(fill.side.sign());
+        let increases = before.is_zero() || before.signum() == fill.side.sign() || fill.qty > before.abs();
+        let at = self.fills.len();
+        for (horizon, (_, length)) in HORIZONS.iter().enumerate() {
+            self.due.push(Reverse((ts + length, at, horizon)));
+        }
+        self.fills.push(Observed {
+            ts,
+            leg,
+            qty: fill.qty,
+            price: fill.price,
+            index: fill.index,
+            increases,
+            base: fill.index,
+            markouts: [None; HORIZONS.len()],
+            settled: [None; HORIZONS.len()],
+        });
     }
 
     /// Marks each horizon due by `now` as the engine marks a fill's markout: against the market's index at this

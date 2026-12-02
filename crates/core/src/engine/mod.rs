@@ -274,6 +274,10 @@ pub struct Engine {
     /// The last command's derived output, which the log does not carry (`Engine::take_derived`).
     #[serde(skip)]
     pub(crate) derived: Vec<crate::financing::FinancingRow>,
+    /// The time each `Event::Fill` of the last command was booked at, in the events' order, which the log does not
+    /// carry (`Engine::fill_times`).
+    #[serde(skip)]
+    pub(crate) fill_times: Vec<Millis>,
     #[serde(skip)]
     pub(crate) markouts_seq: Option<u64>,
 }
@@ -304,6 +308,7 @@ impl Engine {
         debug_assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
         self.ensure_hot_indexes();
         self.derived = Vec::new();
+        self.fill_times.clear();
         self.last_seq = Some(sequenced.seq);
         let last_now = self.now;
         self.now = sequenced.ts;

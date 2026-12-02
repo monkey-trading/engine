@@ -183,6 +183,7 @@ impl Engine {
             closeout_index: _,
             // Derived output, which no state holds.
             derived: _,
+            fill_times: _,
             markouts_seq: _,
             filled_accounts: _,
         } = self;
