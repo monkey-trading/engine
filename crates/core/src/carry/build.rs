@@ -27,7 +27,8 @@ impl Engine {
     /// - client auth other than EIP-712
     /// - a source `Begin` refuses (`SourceView::check`): before `V90`, emissions or staking not initialised, a
     ///   staking mirror whose completed frontier misses a block it mirrored, or rotation's switch on
-    /// - results in the open emission period, or an award a passed vote waits to apply, which a carry would lose
+    /// - results in the open emission period, an award a passed vote waits to apply, or from `V95` a senior notes
+    ///   holding, queued or not, which a carry would lose
     pub fn carry_parts(&self, into: ProtocolVersion) -> Result<(Vec<CarryPart>, StateCarried), String> {
         let (tree, version) = self.committed().ok_or("the engine holds no state root of its own")?;
         if self.last_seq != Some(version.seq()) {
@@ -35,6 +36,13 @@ impl Engine {
                 "the engine's last root is at seq {}, not its last command {:?}",
                 version.seq(),
                 self.last_seq
+            ));
+        }
+        if let Some(notes) = self.notes.as_ref().filter(|notes| !notes.holdings.is_empty()) {
+            return Err(format!(
+                "{} accounts hold senior notes worth {} USD, which a carry would lose; they redeem first",
+                notes.holdings.len(),
+                self.notes_value()
             ));
         }
         let Some(ClientAuth::Eip712 { chain_id, vault }) = self.client_auth else {

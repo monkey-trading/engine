@@ -156,7 +156,11 @@ fn a_genesis_an_earlier_build_ran_again_is_refused_and_a_fresh_log_advised_only_
     // Earlier builds ran genesis again in full on the next boot, after a first run the engine
     // rejected part of or a crash cut short, and then served whatever came next.
     let genesis = dev_config().genesis;
-    let all = genesis_commands(&genesis);
+    // As a node before `V95` ran it, with no senior notes.
+    let all: Vec<Command> = genesis_commands(&genesis)
+        .into_iter()
+        .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))))
+        .collect();
     let mut rejected = all[..2].to_vec();
     rejected[1] = Command::Admin(AdminCommand::SetBenchmarkRate { benchmark: "SOFR".into(), annual_bps: 40_000 });
     // Each first run, how the sequencer ended it, and the flaw recovery then finds.
@@ -238,6 +242,42 @@ fn a_restart_under_another_genesis_refuses_to_start_and_writes_nothing() {
         assert!(format!("{err:#}").contains("differs from the config's [genesis]"), "{what}: {err:#}");
     }
     assert_eq!(log_entries(&dir), written);
+}
+
+#[test]
+fn a_genesis_that_started_no_notes_resumes_under_a_config_naming_them_and_one_that_did_only_under_its_own() {
+    // A log whose genesis started no senior notes, as every log before `V95` did, resumes under a config that names
+    // their terms, which a vote then sets on the log; a log that started them resumes only under the same terms.
+    let day = 24 * 60 * 60 * 1000;
+    let terms = engine_core::notes::NoteTerms {
+        coupon_bps: 500,
+        tier_boosts_bps: vec![0, 2_000],
+        coverage_bps: 0,
+        redemption_notice_ms: 28 * day,
+        cut_notice_ms: 35 * day,
+    };
+    let with = Genesis { notes: Some(terms.clone()), ..dev_config().genesis };
+    let without = Genesis { notes: None, ..dev_config().genesis };
+    let dir = scratch_dir("genesis-without-notes");
+    let mut seq = recover(&dir, &signed(31_337));
+    seq.activate_protocol().unwrap();
+    seq.genesis(&without).unwrap();
+    drop(seq);
+    let written = log_entries(&dir);
+    recover_with(&dir, &signed(31_337), genesis_commands(&with)).unwrap();
+    assert_eq!(log_entries(&dir), written);
+
+    let dir = scratch_dir("genesis-with-notes");
+    let mut seq = recover(&dir, &signed(31_337));
+    seq.activate_protocol().unwrap();
+    seq.genesis(&with).unwrap();
+    drop(seq);
+    let other =
+        Genesis { notes: Some(engine_core::notes::NoteTerms { coupon_bps: 501, ..terms }), ..dev_config().genesis };
+    for (what, config) in [("other terms", other), ("no terms", without)] {
+        let err = recover_with(&dir, &signed(31_337), genesis_commands(&config)).err().unwrap();
+        assert!(format!("{err:#}").contains("differs from the config's [genesis]"), "{what}: {err:#}");
+    }
 }
 
 #[test]

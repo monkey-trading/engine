@@ -192,6 +192,10 @@ pub(crate) fn old_genesis_log(
         AdminCommand::SetOperator(seq.operator),
         AdminCommand::ActivateProtocol { version },
     ];
+    // A node before `V95` started no senior notes in its genesis.
+    let genesis = genesis
+        .into_iter()
+        .filter(|cmd| version >= ProtocolVersion::V95 || !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))));
     let opening = setup.map(Command::Admin).into_iter().chain(genesis).collect();
     for commands in [opening, after].into_iter().filter(|commands: &Vec<Command>| !commands.is_empty()) {
         for cmd in commands {

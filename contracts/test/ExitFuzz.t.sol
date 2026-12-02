@@ -7,11 +7,15 @@ import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
 
 /// Fuzzed exit maths: a position's valuation against a reference that rounds through exact
-/// magnitudes, and the shortfall's pro-rata payment.
+/// magnitudes, a senior notes holding's valuation, and the shortfall's pro-rata payment.
 contract ExitFuzzTest is ExitTest {
     address internal trader = makeAddr("trader");
     uint32 internal constant MARKET = 7;
     uint32 internal constant FX_MARKET = 4;
+    /// The market id the engine's senior notes take.
+    uint32 internal constant NOTES_MARKET = type(uint32).max;
+    /// The entry of the trading position a fuzzed holding sits behind.
+    int128 internal constant HOLDING_ENTRY = 1e12;
 
     /// @notice One fuzzed position's inputs.
     struct Case {
@@ -78,6 +82,67 @@ contract ExitFuzzTest is ExitTest {
         if (c.currency == 3) pnl = _floor(pnl * 1e9, c.fx);
         int256 equity = c.balance + pnl;
         return equity > 0 ? uint256(equity) / 1e3 : 0;
+    }
+
+    /// @notice A fuzzed account holding a trading position and senior notes.
+    struct Holding {
+        int128 balance;
+        int128 qty;
+        int128 mark;
+        int128 claim;
+        int128 value;
+    }
+
+    /// @dev The engine's senior notes, from protocol V95: a holding is a position at entry 0 in market
+    /// `type(uint32).max`, marked at a note's value, a share of 1e9, behind the account's other positions. The
+    /// verifier values it at its claim times that value, rounded down, with the account's balance and its trading
+    /// position, as the engine's `notes::worth` does.
+    function testFuzzASeniorNotesHoldingIsWorthItsClaimAtANotesValue(Holding memory h) public {
+        h.balance = int128(bound(h.balance, -1e27, 1e27));
+        h.qty = int128(bound(h.qty, -1e24, 1e24));
+        h.mark = int128(bound(h.mark, 1, 1e21));
+        h.claim = int128(bound(h.claim, 1, 1e27));
+        h.value = int128(bound(h.value, 0, 1e9));
+        int256 pnl = _floor((int256(h.mark) - HOLDING_ENTRY) * h.qty, 1e9);
+        int256 equity = h.balance + pnl + _floor(int256(h.claim) * h.value, 1e9);
+        assertEq(_holdingClaim(h), equity > 0 ? uint256(equity) / 1e3 : 0);
+    }
+
+    /// @dev The verifier's claim for `h`'s account, its trading position and its notes proven against a posted tree.
+    function _holdingClaim(Holding memory h) private returns (uint256) {
+        ExitVerifier.AccountState memory state;
+        state.balance = h.balance;
+        state.openPositions = 2;
+        _leaf(_accountKey(trader), _accountHash(state));
+        ExitVerifier.PositionState[] memory positions = new ExitVerifier.PositionState[](2);
+        positions[0] = ExitVerifier.PositionState(MARKET, h.qty, HOLDING_ENTRY, new bytes32[](0));
+        positions[1] = ExitVerifier.PositionState(NOTES_MARKET, h.claim, 0, new bytes32[](0));
+        ExitVerifier.MarketState[] memory markets = new ExitVerifier.MarketState[](2);
+        markets[0].mark = h.mark;
+        markets[1].mark = h.value;
+        for (uint256 i; i < 2; ++i) {
+            markets[i].market = positions[i].market;
+            markets[i].marked = true;
+            _leaf(_positionKey(positions[i].market), keccak256(abi.encode(positions[i].qty, positions[i].entry)));
+            _leaf(_marketKey(positions[i].market), _marketHash(markets[i]));
+        }
+        bytes32 root = _post();
+        state.siblings = _siblings(_accountKey(trader));
+        for (uint256 i; i < 2; ++i) {
+            positions[i].siblings = _siblings(_positionKey(positions[i].market));
+            markets[i].siblings = _siblings(_marketKey(positions[i].market));
+        }
+        ExitVerifier verifier = vault.exitVerifier();
+        vm.prank(address(vault));
+        return verifier.accountClaim(root, trader, state, positions, markets);
+    }
+
+    function _positionKey(uint32 market) private view returns (bytes32) {
+        return keccak256(abi.encodePacked(uint8(7), trader, market));
+    }
+
+    function _marketKey(uint32 market) private pure returns (bytes32) {
+        return keccak256(abi.encodePacked(uint8(2), market));
     }
 
     /// @dev Any registered claims against any holdings: each is paid its claim times the pool over

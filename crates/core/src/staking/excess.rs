@@ -30,7 +30,9 @@ impl Engine {
     /// at most the unapproved withdrawal capacity, from which each allocation, paid or not, is reserved;
     /// `V31`'s activation reserves every earlier allocation once, and a negative gap it leaves blocks
     /// approvals until funded. From `V75` the clients' parts are what their reversals would leave the
-    /// house to bear (`reversal_shortfalls`). A close's work is `O(accounts + open positions + stakers)`.
+    /// house to bear (`reversal_shortfalls`). From `V95` `NAV'` and `cash'` are both less the senior notes'
+    /// value (`notes`), so only junior equity is distributed. A close's work is
+    /// `O(accounts + open positions + stakers + note holders)`.
     pub(super) fn excess_over(&self, floor: Fixed) -> Fixed {
         self.excess_with(floor, self.account_reserves())
     }
@@ -38,13 +40,19 @@ impl Engine {
     /// `excess_over` with the accounts' part already walked (`account_reserves`), which an epoch close
     /// leaves as it was, so the closes one command makes in turn walk the accounts once.
     pub(super) fn excess_with(&self, floor: Fixed, (reserved, uncollectible, principal): (i128, i128, i128)) -> Fixed {
-        let nav = self.house_nav();
+        // From `V95` the senior notes' value is owed first, from NAV and from cash alike (`notes`).
+        let notes = if self.protocol_version >= ProtocolVersion::V95 { self.notes_value().raw() } else { 0 };
+        let nav = self.house_nav() - Fixed::from_raw(notes);
         // Reversible principal and outstanding client gains must remain covered together.
         // Cash debt is already in the independent funded-cash ceiling, so it is not deducted here.
         let principal = if self.protocol_version >= ProtocolVersion::V30 { principal } else { 0 };
         let distributable_nav = Fixed::from_raw(nav.raw().saturating_sub(principal).saturating_sub(uncollectible));
-        let available_raw =
-            self.house_cash.raw().saturating_sub(self.unfinalised_house_deposits.raw()).saturating_sub(reserved);
+        let available_raw = self
+            .house_cash
+            .raw()
+            .saturating_sub(self.unfinalised_house_deposits.raw())
+            .saturating_sub(reserved)
+            .saturating_sub(notes);
         let available = Fixed::from_raw(if self.protocol_version >= ProtocolVersion::V28 {
             available_raw.max(0)
         } else {

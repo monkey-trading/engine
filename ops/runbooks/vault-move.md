@@ -378,6 +378,12 @@ the checkpoint at `$S` would pass. Otherwise it exits non-zero and names the fir
   again after the next checkpoint the alpha vault accepts once the award has applied. If the alpha's
   drawn turns end first, install the alpha's operator again, as **If it fails** describes.
 - **The alpha is before V90.** Step 2 is not done. Stop, and finish step 2.
+- **Senior notes are held.** A carry would lose them, so the check refuses while any holding or
+  queued redemption remains. The notes start closed and stay empty unless a vote opened them on the
+  alpha. If one did, nothing the operator signs can close a holding: a vote must set k to zero, and
+  every holder must redeem and be paid, which takes at least the redemption notice. Plan the move
+  that far ahead. A holder who never redeems holds up the move, and the alpha vault's exit is then
+  the only way to pay that holder.
 
 **If it fails:** restart the alpha's trading server without the `frozen` file. Nothing on chain has
 changed. If the drawn turns run out before the alpha freezes, install the alpha's operator again

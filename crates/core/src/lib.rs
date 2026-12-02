@@ -2,9 +2,10 @@
 //! into events.
 //!
 //! The protocol:
-//! - The house takes the other side of every trade. There is no order book and there are no
-//!   external LPs. House exposure is capped per market and in total as a fraction of house NAV,
-//!   from `V6` with a fixed dollar floor under each cap.
+//! - The house takes the other side of every trade. There is no order book, and from `V95` outside
+//!   capital enters only as senior notes, which earn a coupon and no share of the house's profit.
+//!   House exposure is capped per market and in total as a fraction of house NAV, from `V6` with a
+//!   fixed dollar floor under each cap.
 //! - Fills happen at once at a multi-venue index mid. Before `V52` normal size pays no spread and
 //!   very large positions pay fixed-bps size spreads, which widen under stress. From `V52` every
 //!   fill pays its market's size spread, in tenths of a bp, on the slice that closes a position as
@@ -125,6 +126,7 @@ pub mod market;
 mod markouts;
 mod marks;
 pub mod merkle;
+pub mod notes;
 pub mod notice;
 pub mod operator_bounds;
 pub mod operator_faults;

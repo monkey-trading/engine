@@ -237,7 +237,8 @@ Bergamo or Siena host. Turin is not supported.
 ### Make a release
 
 1. Set every value that the release's configurations still mark with `OWNER` or `REPLACE`, in
-   `config/release/`. The workflow refuses a tag while any marker is left.
+   `config/release/` and `config/production-genesis.toml`. The workflow refuses a tag while any
+   marker is left.
 2. Choose a commit of `main` whose CI run passed. The run must be a push to `main`, the nightly run
    or a manual run, because only those run every job. On that commit, run
    `scripts/dev-venue-load.sh --soak`. It runs the crypto feeds against the live venues for 30

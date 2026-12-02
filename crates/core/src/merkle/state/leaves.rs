@@ -22,6 +22,7 @@ use crate::merkle::{
     position_hash, position_key, request_nonce_hash, request_nonce_key, session_key_hash, session_key_key, staked_hash,
     staked_key, withdrawal_approval_hash, withdrawal_queue_hash, withdrawal_queue_key,
 };
+use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -59,6 +60,8 @@ impl Engine {
             eligibility,
             holds,
             pending,
+            note_holdings,
+            note_queue,
             changed,
         } = touched;
         let hashed = |(key, value_hash)| LeafUpdate::hashed(key, value_hash);
@@ -75,12 +78,21 @@ impl Engine {
                 .map(|id| (corporate_reference_key(id), self.corporate_refs.contains(id).then(|| json_hash(id))))
                 .map(hashed),
         );
-        let holders: BTreeSet<AccountId> =
-            accounts.iter().copied().chain(changed.positions.iter().map(|(account, _)| *account)).collect();
+        let holders: BTreeSet<AccountId> = accounts
+            .iter()
+            .copied()
+            .chain(changed.positions.iter().map(|(account, _)| *account))
+            .chain(note_holdings.iter().copied())
+            .collect();
         updates.extend(holders.into_iter().map(|id| {
             let value = self.accounts.get(&id).map(|acct| {
-                let leaf = AccountLeaf::of(acct);
-                let markets = acct.positions.keys().copied().collect();
+                let mut leaf = AccountLeaf::of(acct);
+                let mut markets: Vec<_> = acct.positions.keys().copied().collect();
+                // From `V95` an account's senior notes are a position at the notes' market, the highest id.
+                if self.note_position(id).is_some() {
+                    leaf.open_positions += 1;
+                    markets.push(NOTES_MARKET);
+                }
                 // The levels leaves exist from `V79` only.
                 let levels =
                     if version >= ProtocolVersion::V79 { acct.levels.keys().copied().collect() } else { Vec::new() };
@@ -219,6 +231,7 @@ impl Engine {
         updates.extend(self.award_leaves(awards).into_iter().map(hashed));
         updates.extend(self.sub_account_leaves(sub_accounts).into_iter().map(hashed));
         updates.extend(self.deposit_record_leaves(pending, holds).into_iter().map(hashed));
+        updates.extend(self.note_leaves(note_holdings, note_queue));
         updates
     }
 }

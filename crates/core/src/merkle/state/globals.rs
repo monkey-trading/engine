@@ -159,6 +159,8 @@ impl Engine {
             // Each award has a leaf of its own (`merkle::award_key`).
             awards: _,
             award_cap,
+            // The notes' market leaf and each holding's and redemption's leaves hold them (`merkle::notes`).
+            notes: _,
             carried_from,
             carry,
             sub_account_factory,

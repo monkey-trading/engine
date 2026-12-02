@@ -76,8 +76,9 @@ from a tag of `main` and publishes them as a draft GitHub release, as
 touches a live system, but a tag and a published release need the owner's approval.
 
 1. **Set the configurations.** Through a pull request, set every value in
-   `config/release/production.toml` and `config/release/staging.toml` that carries an `OWNER` or
-   `REPLACE` marker, and delete each marker comment as you set its value. The release ships every
+   `config/release/production.toml`, `config/release/staging.toml` and
+   `config/production-genesis.toml` that carries an `OWNER` or `REPLACE` marker, and delete each
+   marker comment as you set its value. The release ships every
    file in `config/release/`, an operator candidate's included. For a first deployment, the
    contracts' addresses are the ones that [Deploy the contracts](#deploy-the-contracts) plans. CI
    loads each configuration as a production build does. It also holds staging to production's
@@ -90,7 +91,7 @@ touches a live system, but a tag and a published release need the owner's approv
    `main`:
 
    ```shell
-   grep -nE '# (OWNER|REPLACE)' config/release/*.toml
+   grep -nE '# (OWNER|REPLACE)' config/release/*.toml config/production-genesis.toml
    ```
 
    The command prints nothing when every value is set. The release workflow refuses a tag while any

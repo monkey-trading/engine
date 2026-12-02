@@ -3,7 +3,7 @@
 //! it, each market opens and closes on its venue's hours through weeks with holidays and early
 //! closes. `caps` checks the exposure-cap floors and level 1's utilisation, `divergence` the stress
 //! levels each market reaches, `futures` the contracts the index and commodity markets roll
-//! through, and `spreads` their size spreads.
+//! through, and `spreads` their size spreads. The senior notes start closed.
 
 #[path = "../common/access.rs"]
 pub mod access;
@@ -389,6 +389,15 @@ fn overnight(days: &[&str], open: &str, close: &str) -> Vec<(String, bool)> {
 /// Opens and closes written out.
 fn listed(transitions: &[(&str, bool)]) -> Vec<(String, bool)> {
     transitions.iter().map(|(local, open)| (local.to_string(), *open)).collect()
+}
+
+/// The senior notes start closed, at k zero, with the owner's 28-day redemption notice and terms within the version's
+/// bounds, so nothing is subscribed until a passed vote opens them (#643).
+#[test]
+fn the_senior_notes_start_closed_with_a_28_day_redemption_notice() {
+    let terms = production_genesis("senior-notes").notes.expect("[genesis.notes]");
+    assert_eq!((terms.coverage_bps, terms.redemption_notice_ms), (0, 28 * 24 * 60 * 60 * 1000));
+    assert_eq!(engine_core::notes::check_note_terms(&terms), Ok(()));
 }
 
 /// The production genesis as a dev node loads it, through a config file named for `test` so tests

@@ -8,7 +8,7 @@ use anyhow::{Context, ensure};
 use engine_core::Fixed;
 use engine_core::access::{EligibilityClass, EligibilityRequest};
 use engine_core::auth::RequestAuth;
-use engine_core::command::{OrderKind, OrderRequest, WithdrawalRequest};
+use engine_core::command::{NotesRequest, OrderKind, OrderRequest, WithdrawalRequest};
 use engine_core::eip712::{self, Eip712Domain};
 use engine_core::event::Event;
 use engine_core::types::{AccountId, Side};
@@ -206,6 +206,18 @@ impl Client {
         .context("withdrawal waited for finalized healthy custody")?
     }
 
+    /// Subscribes `amount` of the user's cash to the senior notes, signed by its own key.
+    /// Error cases:
+    /// - nonce lookup, amount parsing, or submission fails
+    pub async fn subscribe_notes(&self, user: &User, amount: &str) -> anyhow::Result<Vec<Event>> {
+        let nonce = self.nonce(user).await?;
+        let mut request = NotesRequest { account: user.account, amount: amount.parse()?, whole: false, auth: None };
+        let expires_at = now_ms() + 120_000;
+        let hash = eip712::notes_subscription_hash(&self.domain, &request, nonce, expires_at);
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash) });
+        self.post("/v1/notes/subscribe", &request).await
+    }
+
     /// Places a market order signed by the account's real test key at the API's current mark.
     /// Error cases:
     /// - price/nonce lookup, signing input, or submission fails
@@ -333,6 +345,27 @@ impl Client {
         })
         .await
         .with_context(|| format!("account {} deposits did not finalise", user.account))?;
+        Ok(())
+    }
+
+    /// Waits for the senior notes to take a subscription of at least `expected`: their capacity counts house capital
+    /// only once it is final.
+    /// Error cases:
+    /// - the notes' `available` stays below `expected` past its deadline
+    pub async fn wait_notes_available(&self, expected: &str) -> anyhow::Result<()> {
+        let expected: Fixed = expected.parse()?;
+        timeout(LOADED_WAIT, async {
+            loop {
+                if let Ok(value) = self.get("/v1/notes").await
+                    && value["available"].as_str().and_then(|text| text.parse::<Fixed>().ok()) >= Some(expected)
+                {
+                    return;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the notes never took {expected}"))?;
         Ok(())
     }
 

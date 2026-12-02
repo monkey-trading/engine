@@ -67,6 +67,9 @@ impl Engine {
         reserves: (i128, i128, i128),
         events: &mut Vec<Event>,
     ) {
+        // From `V95` the notes' coupon to the epoch's end is owed before the excess is measured (`notes`); the
+        // command's own start has accrued it already.
+        self.accrue_note_epochs(config.epoch_end(closed), events);
         let nav = self.house_nav();
         let excess = self.excess_with(config.liquidity_floor, reserves);
         let usdc_excess = if excess.is_positive() { (excess.raw() / USDC_SCALE) as u128 } else { 0 };

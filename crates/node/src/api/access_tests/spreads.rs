@@ -43,21 +43,27 @@ impl Operator {
     }
 
     /// `command`, signed with the dev operator key and its next nonce, through the admin route.
-    async fn send(&self, node: &Node, command: AdminCommand) -> Vec<Event> {
+    async fn send(&self, node: &Node, command: AdminCommand) -> anyhow::Result<Vec<Event>> {
         let address = node.state.operator.address;
         let nonce = node.state.query(move |engine| engine.next_request_nonce(address)).await.unwrap();
         let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
         let request = sign(&key, &node.state.operator, command, nonce, node.clock.now_ms() + 60_000);
-        submit(&self.api, &request).await.unwrap()
+        submit(&self.api, &request).await
+    }
+
+    /// `command`, refused at the admin route as one the operator may not send, before the log.
+    pub(super) async fn refused_at_route(&self, node: &Node, command: AdminCommand) {
+        let error = self.send(node, command).await.expect_err("the admin route refuses it");
+        assert!(format!("{error:#}").contains("the operator may not send this command"), "{error:#}");
     }
 
     pub(super) async fn applies(&self, node: &Node, command: AdminCommand) {
-        let events = self.send(node, command).await;
+        let events = self.send(node, command).await.unwrap();
         assert_eq!(events.last(), Some(&Event::AdminApplied), "{events:?}");
     }
 
     pub(super) async fn refuses(&self, node: &Node, command: AdminCommand, reason: &str) {
-        let events = self.send(node, command).await;
+        let events = self.send(node, command).await.unwrap();
         assert!(
             matches!(events.last(), Some(Event::AdminRejected { reason: got }) if got.contains(reason)),
             "{reason}: {events:?}"

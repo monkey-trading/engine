@@ -30,7 +30,9 @@
 //!   and stop loss (`address` account, `uint32` market) (`levels.rs`). From `V89`, kind 37 is an award a vote
 //!   approved (its `uint64` id) (`awards.rs`). From `V91`, kind 38 is a pending deposit's record and kind 39 a held
 //!   deposit's (its UTF-8 reference), each beside the deposit's own leaf (`records.rs`). From `V94`, kind 40 is a
-//!   sub-account's owner and index (`address` sub-account) (`sub_accounts.rs`).
+//!   sub-account's owner and index (`address` sub-account) (`sub_accounts.rs`). From `V95`, kind 41 is an account's
+//!   senior notes (`address`) and kind 42 a queued redemption of them (its `uint64` ticket), and each holding is also a
+//!   position leaf at the notes' market, whose market leaf every root writes (`notes.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -80,6 +82,9 @@ mod records;
 // From `V94`, each sub-account's owner.
 mod sub_accounts;
 pub use sub_accounts::sub_account_key;
+// From `V95`, the senior notes.
+mod notes;
+pub use notes::{note_holding_key, note_redemption_key};
 pub use volume::volume_key;
 pub(crate) mod state;
 pub use state::{CommitInputs, RootDelta, RootWork, TreeEvent};

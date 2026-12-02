@@ -11,6 +11,7 @@ use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use engine_core::event::Event;
 use engine_core::merkle::ExitProof;
+use engine_core::notes::NOTES_MARKET;
 use engine_core::types::Side;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -33,21 +34,22 @@ sol! {
     function execute(address target, uint256 value, bytes payload, bytes32 predecessor, bytes32 salt) external payable;
 }
 
-/// The house deposits 50 USDC and a trader 100, the trader buys BTC at 100 and the mark moves to
-/// 150, and a checkpoint covering that mark reaches the vault before the node stops. The trader's
-/// proof from the API, at a checkpoint the vault accepted, passes the verifier's reads a wallet makes,
-/// previews its equity, and is the proof the public log gives at that seq. Another account
-/// then deposits 20, which no posted root holds. With the proofs built from the log, the exit starts
-/// once the exit period passes; the trader registers its equity at the root's mark, once; the late
-/// deposit is refunded to its payer, once; and after the claim window the trader is paid its claim,
-/// once, and the timelock releases the rest, leaving the vault empty. Once registered, the wallet's
-/// check of the proof still previews the registered claim.
+/// The house deposits 50 USDC and a trader 100, the trader buys BTC at 100, a holder puts 30 of its 40 USDC into
+/// the senior notes and the mark moves to 150, and a checkpoint covering that mark reaches the vault before the node
+/// stops. The trader's proof from the API, at a checkpoint the vault accepted, passes the verifier's reads a wallet
+/// makes, previews its equity, and is the proof the public log gives at that seq. Another account then deposits 20,
+/// which no posted root holds. With the proofs built from the log, the exit starts once the exit period passes; the
+/// trader registers its equity at the root's mark, once, and the holder its cash and its notes, a position at entry 0
+/// in their own market, at par; the late deposit is refunded to its payer, once; and after the claim window each is
+/// paid its claim, once, and the timelock releases the rest, leaving the vault empty. Once registered, the wallet's
+/// check of the trader's proof still previews the registered claim.
 /// Error cases:
 /// - any node, chain, proof or balance step differs from the above
 pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
     let mut node = Node::start("exit-against-root").await?;
     let trader = User::new(1)?;
     let late = User::new(2)?;
+    let holder = User::new(3)?;
     node.chain.deposit(node.chain.funder, 50, true).await?;
     node.client.wait_house_cash("50").await?;
     node.chain.deposit(trader.address(), 100, false).await?;
@@ -56,6 +58,16 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
     node.client.wait_mark(100).await?;
     let events = node.client.order(&trader, Side::Buy, "0.1").await?;
     ensure!(events.iter().any(|event| matches!(event, Event::Fill(_))), "the trader's buy did not fill: {events:?}");
+    // A holder puts 30 of its 40 USDC into the senior notes, which `anvil.toml` opens at k = 3 over the house's
+    // donated capital, once both deposits are final: a subscription takes withdrawable cash, and the capacity counts
+    // final house capital alone.
+    node.chain.deposit(holder.address(), 40, false).await?;
+    node.client.declare(&holder).await?;
+    node.client.wait_balance(&holder, "40").await?;
+    node.client.wait_finalised(&holder).await?;
+    node.client.wait_notes_available("30").await?;
+    let events = node.client.subscribe_notes(&holder, "30").await?;
+    ensure!(events.iter().any(|event| matches!(event, Event::NotesSubscribed(_))), "no subscription: {events:?}");
     node.services.set_price(150);
     node.client.wait_mark(150).await?;
     let marked = last_seq(&node.dir.join("log"))?;
@@ -86,7 +98,7 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
     let bundle = exit_bundle(&log, posted, ExitSubject::Account(trader.account))?;
     let proof = bundle.account.as_ref().context("the trader's exit proof")?;
     let account = proof.account.as_ref().context("the trader's account proof")?;
-    ensure!(proof.terms.terms.deposit_cursor == 2, "the root holds the two deposits before it: {:?}", proof.terms);
+    ensure!(proof.terms.terms.deposit_cursor == 3, "the root holds the three deposits before it: {:?}", proof.terms);
     let equity = account.equity().context("a valued account")?;
     ensure!(equity > account.leaf.balance, "the open position's gain at the root's mark is part of the claim");
     let claim = U256::from(equity.raw() / 1_000);
@@ -108,7 +120,21 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
     ensure!(rechecked == claim, "a wallet's check once registered previews {rechecked}, the vault registered {claim}");
     let counted = registered_claim(&node.chain, owner).await?;
     ensure!(counted == claim, "the verifier counts {counted} of the account's claim, the vault registered {claim}");
-    let refund = refundDepositCall { id: U256::from(2) }.abi_encode();
+    // The holder's notes are a position at entry 0 in their own market, which the exit values with its cash.
+    let held = exit_bundle(&log, posted, ExitSubject::Account(holder.account))?;
+    let held_proof = held.account.as_ref().and_then(|proof| proof.account.as_ref()).context("the holder's proof")?;
+    let notes = held_proof.positions.iter().find(|position| position.market == NOTES_MARKET);
+    let subscribed: engine_core::Fixed = "30".parse()?;
+    ensure!(notes.is_some_and(|notes| notes.position.qty == subscribed), "the holding's position: {held_proof:?}");
+    ensure!(held_proof.equity() == Some("40".parse()?), "the holder's claim is its cash and its notes at par");
+    let [_, register_held, claim_held] = &held.calls.iter().map(|call| call.calldata.to_vec()).collect::<Vec<_>>()[..]
+    else {
+        panic!("start, register, and claim: {:?}", held.calls)
+    };
+    node.chain.send(node.chain.relayer, node.chain.vault, register_held.clone()).await?;
+    let holder_claim = node.chain.read(node.chain.vault, exitClaimsCall { account: holder.address() }).await?;
+    ensure!(holder_claim == U256::from(40_000_000), "the holder registered {holder_claim}, not its 40 USDC");
+    let refund = refundDepositCall { id: U256::from(3) }.abi_encode();
     node.chain.send(node.chain.relayer, node.chain.vault, refund.clone()).await?;
     ensure!(balance(&node, late.address()).await? == U256::from(20_000_000), "the late deposit was not refunded");
     node.chain.duplicate_reverts(refund).await?;
@@ -118,6 +144,9 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
     node.chain.send(node.chain.relayer, node.chain.vault, claim_exit.clone()).await?;
     ensure!(balance(&node, owner).await? == claim, "the exit did not pay the proven balance");
     node.chain.duplicate_reverts(claim_exit.clone()).await?;
+    node.chain.send(node.chain.relayer, node.chain.vault, claim_held.clone()).await?;
+    let paid = balance(&node, holder.address()).await?;
+    ensure!(paid == U256::from(40_000_000), "the exit paid the holder {paid}, not its cash and its notes");
     let treasury = Address::repeat_byte(0x7e);
     release(&node, treasury).await?;
     ensure!(
@@ -130,8 +159,8 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
         "the exit root is not a checkpoint of the public log"
     );
     println!(
-        "PASS: exit from the public log: equity {} at the root's mark paid once, a deposit after the root refunded \
-         once, and the remainder released through the timelock",
+        "PASS: exit from the public log: equity {} at the root's mark paid once, a senior notes holding paid with its \
+         cash, a deposit after the root refunded once, and the remainder released through the timelock",
         equity
     );
     Ok(())

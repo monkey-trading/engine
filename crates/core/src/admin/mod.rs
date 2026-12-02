@@ -89,7 +89,8 @@ impl Engine {
     ///   (`Engine::check_rollover_change`, `Engine::check_corporate_bounds_change`), and `UpsertMarket`
     ///   loosening a listed market's price rules without a notice or past its launch rules
     /// - `SetNotice` and `ClearNotice` with any error case of `Engine::set_notice` and `Engine::clear_notice`
-    /// - `ApproveAward` and `SetAwardCap`, which only a passed vote applies (`Engine::apply_proposal`)
+    /// - `ApproveAward`, `SetAwardCap` and `SetNoteTerms`, which only a passed vote applies (`Engine::apply_proposal`)
+    /// - from `V95`, `InitNotes` under a vote, or with any error case of `Engine::init_notes`
     /// - from `V90`, `CarryState` with any error case of `Engine::carry_state`
     /// - from `V94`, `SetSubAccountFactory` with any error case of `Engine::set_sub_account_factory`
     /// - from `V79`, `UpsertMarket` naming no minimum level distance, or moving one past its bounds
@@ -383,6 +384,11 @@ impl Engine {
             AdminCommand::ApproveAward(_) | AdminCommand::SetAwardCap(_) => {
                 return Err("only a passed vote approves an award or moves the award cap".into());
             }
+            AdminCommand::SetNoteTerms(_) => return Err("only a passed vote sets the senior notes' terms".into()),
+            AdminCommand::InitNotes(_) if voted => {
+                return Err("only the node starts the senior notes, in genesis".into());
+            }
+            AdminCommand::InitNotes(terms) => self.init_notes(terms, events)?,
         }
         Ok(())
     }

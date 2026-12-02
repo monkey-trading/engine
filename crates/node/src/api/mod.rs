@@ -32,6 +32,7 @@ pub(crate) mod reissue;
 mod signing;
 mod standby;
 pub(crate) use signing::Signing;
+pub(crate) mod notes;
 mod notice;
 mod operating;
 mod payouts;
@@ -318,6 +319,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/orders/cancel-all", post(cancel_all))
         .route("/v1/positions/close-all", post(close_all))
         .route("/v1/positions/levels", post(set_position_levels))
+        .route("/v1/notes", get(notes::notes))
+        .route("/v1/notes/subscribe", post(notes::subscribe))
+        .route("/v1/notes/redeem", post(notes::redeem))
         .route("/v1/session-keys", post(register_session_key).delete(revoke_session_key))
         .route("/v1/sub-accounts", post(sub_accounts::open_sub_account))
         .route("/v1/transfers", post(sub_accounts::transfer))

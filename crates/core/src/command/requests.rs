@@ -80,3 +80,19 @@ pub struct WithdrawalRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,
 }
+
+/// From `V95`, a client's request to subscribe cash to the senior notes, or to redeem part or all of its claim,
+/// as it signs and posts it (`notes`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotesRequest {
+    pub account: AccountId,
+    /// The cash a subscription moves, or the claim a redemption takes, in USD.
+    pub amount: Fixed,
+    /// For a redemption, that it takes the whole claim, whatever `amount` names; a subscription sets none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+    /// The account's signature, nonce, and expiry, where the log's rules require them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RequestAuth>,
+}

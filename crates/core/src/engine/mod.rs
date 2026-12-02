@@ -17,7 +17,6 @@ mod margin;
 mod reads;
 pub use margin::MarginStanding;
 mod market;
-
 pub use market::MarketState;
 
 use alloy_primitives::B256;
@@ -41,6 +40,7 @@ use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
 pub(crate) use crate::markouts::Markout;
 use crate::merkle::state::{Changed, Tree, is_zero};
+use crate::notes::SeniorNotes;
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
@@ -198,6 +198,9 @@ pub struct Engine {
     /// From `V89`, the cap a vote set on what one close pays awards, absent while the launch cap is in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) award_cap: Option<AwardCap>,
+    /// From `V95`, the senior notes, absent until initialised (`notes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) notes: Option<SeniorNotes>,
     /// From `V90`, the checkpoint a carried genesis took this log's MONKEY and awards from (`carry`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) carried_from: Option<CarrySource>,
@@ -330,6 +333,8 @@ impl Engine {
         // does, so every effect of the command, market processing and rollovers included, belongs to
         // the next period.
         self.finalise_emissions(&mut events);
+        // From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`).
+        self.settle_notes(&mut events);
         let staking_activation = sequenced.cmd.changes_staking_reserves(self.protocol_version);
         if !staking_activation {
             self.finalise_staking(&mut events);
@@ -489,6 +494,7 @@ impl Engine {
         if self.protocol_version >= ProtocolVersion::V22 {
             self.process_withdrawal_queue(&mut events);
         }
+        self.process_notes(&mut events);
         Ok(events)
     }
 }

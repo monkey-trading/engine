@@ -156,7 +156,7 @@ fn a_release_config_with_every_value_set_passes_ci_and_a_tag() {
         write(&repo, &path, &set);
     }
     for path in APPENDED {
-        write(&repo, path, &read(path));
+        write(&repo, path, &without_markers(path));
     }
     let first = scratch("set");
     let tag = release_files(&repo, &first, &["--final"]);
@@ -209,7 +209,7 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
         write(&repo, &path, &unmarked);
     }
     for path in APPENDED {
-        write(&repo, path, &read(path));
+        write(&repo, path, &without_markers(path));
     }
     let tag = release_files(&repo, &scratch("final"), &["--final"]);
     assert!(tag.status.success(), "{}", String::from_utf8_lossy(&tag.stderr));
@@ -363,6 +363,11 @@ fn without_snapshots(text: &str) -> String {
         }
     }
     kept
+}
+
+/// The file at `path` with every marker comment taken off, as a tag's must be.
+fn without_markers(path: &str) -> String {
+    read(path).lines().map(|line| format!("{}\n", unmarked(line))).collect()
 }
 
 /// `line` without its trailing marker comment.

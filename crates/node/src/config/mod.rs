@@ -317,6 +317,10 @@ pub struct Genesis {
     /// staking is initialised, and whose stakes it mirrors again; absent carries nothing.
     #[serde(default)]
     pub carry: Option<CarrySection>,
+    /// The senior notes' terms, sequenced after any carry and before the house capital credit; absent starts the
+    /// log without notes, which a passed vote then starts. Only a vote changes them after genesis.
+    #[serde(default)]
+    pub notes: Option<engine_core::notes::NoteTerms>,
 }
 
 #[derive(Debug, Deserialize)]

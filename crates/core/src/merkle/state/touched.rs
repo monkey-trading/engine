@@ -55,6 +55,8 @@ pub(crate) struct Touched {
     pub(crate) withdrawal_approvals: BTreeSet<B256>,
     pub(crate) corporate_actions: BTreeSet<String>,
     pub(crate) corporate_refs: BTreeSet<String>,
+    pub(crate) note_holdings: BTreeSet<AccountId>,
+    pub(crate) note_queue: BTreeSet<u64>,
     pub(crate) changed: Changed,
 }
 
@@ -106,6 +108,8 @@ impl crate::engine::Engine {
             eligibility: self.eligibility.take_touched(),
             holds: self.held_deposits.take_touched(),
             pending: self.pending_deposits.take_touched(),
+            note_holdings: self.notes.as_mut().map(|notes| notes.holdings.take_touched()).unwrap_or_default(),
+            note_queue: self.notes.as_mut().map(|notes| notes.queue.take_touched()).unwrap_or_default(),
             changed: std::mem::take(&mut self.changed),
         }
     }
@@ -141,6 +145,7 @@ impl crate::engine::Engine {
             + self.eligibility.touched_len()
             + self.held_deposits.touched_len()
             + self.pending_deposits.touched_len()
+            + self.notes.as_ref().map_or(0, |notes| notes.holdings.touched_len() + notes.queue.touched_len())
             + self.changed.markouts.len()
             + self.changed.positions.len()
             + self.changed.orders.len()
@@ -185,6 +190,12 @@ impl crate::engine::Engine {
             eligibility: self.eligibility.keys().copied().collect(),
             holds: self.held_deposits.keys().cloned().collect(),
             pending: self.pending_deposits.keys().cloned().collect(),
+            note_holdings: self
+                .notes
+                .as_ref()
+                .map(|notes| notes.holdings.keys().copied().collect())
+                .unwrap_or_default(),
+            note_queue: self.notes.as_ref().map(|notes| notes.queue.keys().copied().collect()).unwrap_or_default(),
             changed: Changed {
                 markouts: (self.markout_base..).take(self.markouts.len()).collect(),
                 positions: accounts()
@@ -228,6 +239,8 @@ impl Touched {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            note_holdings,
+            note_queue,
             changed: Changed { markouts, positions, orders },
         } = other;
         self.eligibility.extend(eligibility);
@@ -257,6 +270,8 @@ impl Touched {
         self.withdrawal_approvals.extend(withdrawal_approvals);
         self.corporate_actions.extend(corporate_actions);
         self.corporate_refs.extend(corporate_refs);
+        self.note_holdings.extend(note_holdings);
+        self.note_queue.extend(note_queue);
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
@@ -296,6 +311,12 @@ impl crate::engine::Engine {
         let eligibility = take_first(self.eligibility.touched_mut(), &mut left);
         let holds = take_first(self.held_deposits.touched_mut(), &mut left);
         let pending = take_first(self.pending_deposits.touched_mut(), &mut left);
+        let (note_holdings, note_queue) = match &mut self.notes {
+            Some(notes) => {
+                (take_first(notes.holdings.touched_mut(), &mut left), take_first(notes.queue.touched_mut(), &mut left))
+            }
+            None => Default::default(),
+        };
         let markouts = take_first(&mut self.changed.markouts, &mut left);
         let orders = take_first(&mut self.changed.orders, &mut left);
         // Every set is named, so a kind added to `Touched` fails to compile until a part takes it.
@@ -326,6 +347,8 @@ impl crate::engine::Engine {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            note_holdings,
+            note_queue,
             markets: BTreeSet::new(),
             changed: Changed { markouts, positions, orders },
         }
@@ -362,6 +385,8 @@ impl crate::engine::Engine {
             withdrawal_approvals,
             corporate_actions,
             corporate_refs,
+            note_holdings,
+            note_queue,
             changed: Changed { markouts, positions, orders },
         } = touched;
         self.eligibility.touched_mut().extend(eligibility);
@@ -391,6 +416,10 @@ impl crate::engine::Engine {
         self.withdrawal_approvals.touched_mut().extend(withdrawal_approvals);
         self.corporate_actions.touched_mut().extend(corporate_actions);
         self.corporate_refs.touched_mut().extend(corporate_refs);
+        if let Some(notes) = &mut self.notes {
+            notes.holdings.touched_mut().extend(note_holdings);
+            notes.queue.touched_mut().extend(note_queue);
+        }
         self.changed.markouts.extend(markouts);
         self.changed.positions.extend(positions);
         self.changed.orders.extend(orders);
