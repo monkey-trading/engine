@@ -377,9 +377,10 @@ impl SeedChains for Arc<Fake> {
         Ok(later.as_ref().map_or(&self.roots, |later| &later.2).get(&timestamp).copied())
     }
 
-    async fn state_fork(&self, _slot: u64) -> anyhow::Result<[u8; 4]> {
+    async fn state_fork(&self, slot: u64) -> anyhow::Result<[u8; 4]> {
         let later = self.later.lock().unwrap();
-        let state = later.as_ref().map_or(&self.state, |later| &later.1);
+        let (header, state) = later.as_ref().map_or((&self.header, &self.state), |later| (&later.0, &later.1));
+        assert_eq!(slot, header.slot);
         self.fork.map_or_else(|| fork_version(state), Ok)
     }
 

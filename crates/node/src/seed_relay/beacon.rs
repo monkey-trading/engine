@@ -1,8 +1,9 @@
 //! The beacon node's API: the finalized block's header, a block's header by its root, a state's fork and
 //! the state. All come from a node the host reaches, so none is trusted. A header counts only once its
 //! root matches the EIP-4788 entry the Ethereum quorum reads, the fork only once the state names it, the
-//! state only once it hashes to the header's `state_root`, and `SeedRelay` checks them again on chain. Each read is bounded in time and size, TLS trusts only the
-//! roots compiled into this binary, and errors never carry the URL, which may hold a key.
+//! state only once it hashes to the header's `state_root`, and `SeedRelay` checks them again on chain.
+//! Each read is bounded in time and size, TLS trusts only the roots compiled into this binary, and errors
+//! never carry the URL, which may hold a key.
 
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use tokio::time::timeout;
 use crate::config::{SeedRelaySection, redact};
 use crate::seed_relay::BeaconBlockHeader;
 
-/// The most a header answer may hold.
-const MAX_HEADER_BYTES: usize = 64 * 1024;
+/// The most a header or fork answer may hold.
+const MAX_JSON_BYTES: usize = 64 * 1024;
 /// The most a state may hold: a mainnet Fulu state is about 340 MB.
 pub(crate) const MAX_STATE_BYTES: usize = 1 << 30;
 
@@ -106,7 +107,7 @@ impl BeaconApi {
     /// - the request fails, times out, answers other than 200, or answers more than 64 KiB or not a fork
     pub(crate) async fn state_fork(&self, slot: u64) -> anyhow::Result<[u8; 4]> {
         let url = self.url(&format!("eth/v1/beacon/states/{slot}/fork"));
-        let read = self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await;
+        let read = self.read(self.http.get(url), self.timeout, MAX_JSON_BYTES).await;
         let body = read.with_context(|| format!("the fork of the state at slot {slot}"))?;
         let answer: ForkAnswer = serde_json::from_slice(&body).context("decoding a state's fork")?;
         Ok(answer.data.current_version.0)
@@ -117,7 +118,7 @@ impl BeaconApi {
     /// - as `finalized_header`
     async fn header(&self, id: &str) -> anyhow::Result<BeaconBlockHeader> {
         let url = self.url(&format!("eth/v1/beacon/headers/{id}"));
-        let body = self.read(self.http.get(url), self.timeout, MAX_HEADER_BYTES).await?;
+        let body = self.read(self.http.get(url), self.timeout, MAX_JSON_BYTES).await?;
         let answer: HeaderAnswer = serde_json::from_slice(&body).context("decoding a header")?;
         Ok(answer.data.header.message)
     }

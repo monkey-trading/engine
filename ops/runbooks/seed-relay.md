@@ -198,10 +198,16 @@ relay succeeds.
      serves states:
 
      ```shell
+     curl -sf $BEACON/eth/v1/beacon/states/<slot>/fork | jq .data.current_version
      curl -sfo /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' $BEACON/eth/v2/debug/beacon/states/<slot>
      ```
 
-     `<slot>` is the slot that the finalized header returned. The command prints `200`.
+     `<slot>` is the slot that the finalized header returned. The first command prints the state's fork
+     version, and the second prints `200`.
+
+   - **The message says a state `names fork …, not the … its beacon node named`.** The beacon node
+     named one fork version for the state and served a state of another. Relaying fails until it
+     answers both alike. Check the beacon node, and replace it if it keeps answering so.
 
    - **No majority of the Ethereum providers agree.** The message lists each provider's answer.
      Replace the failing provider. A provider is part of the configuration, so replacing it is a new

@@ -24,8 +24,9 @@
 //! What bounds each read from the host's network: the receiver's state is a custody quorum's; the
 //! EIP-4788 entry, the relay's pairing, its layout for a fork and the Inbox's fee are an Ethereum
 //! quorum's, and the base fee and nonces are the signing endpoint's; the header counts only once that
-//! entry holds its root, and the state only once it hashes to the header's; and `SeedRelay` checks all
-//! of it again on chain, so a wrong answer costs a relay that reverts, never a wrong seed.
+//! entry holds its root, the state's fork only once the state names it, and the state only once it hashes
+//! to the header's; and `SeedRelay` checks all of it again on chain, so a wrong answer costs a relay that
+//! reverts, never a wrong seed.
 
 mod abi;
 mod balance;
@@ -337,7 +338,8 @@ impl<C: SeedChains> SeedRelayer<C> {
     /// Keeps a proven block for `epochs`: the one already proven while it serves and holds them all,
     /// else `header`'s, anchored and proven from its state, which must hash to the header's state root.
     /// Error cases:
-    /// - no execution block anchors `header`, or its state does not download, prove, or hash to its
+    /// - no execution block anchors `header`, the beacon node does not name its state's fork, the relay
+    ///   refuses that fork, or the state does not download, name the same fork, prove, or hash to its
     ///   state root
     async fn prove(&mut self, header: BeaconBlockHeader, genesis: u64, epochs: Vec<u64>) -> anyhow::Result<()> {
         let serves = self.proven.as_ref().is_some_and(|proven| {
