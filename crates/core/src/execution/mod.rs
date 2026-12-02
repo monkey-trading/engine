@@ -92,6 +92,9 @@ impl Engine {
         let reject = |reason, events: &mut Vec<Event>| {
             events.push(Event::OrderRejected { account: req.account, client_id: req.client_id, reason })
         };
+        if let Err(reason) = crate::guaranteed_stop::check_no_guaranteed_trail(req.guaranteed_stop, req.trail_bps) {
+            return reject(reason, events);
+        }
         let authorised = self.authorise(req.account, req.auth.as_ref(), RequestScope::Trade, |domain, auth| {
             order_hash(domain, req, auth.nonce, auth.expires_at)
         });

@@ -64,9 +64,11 @@ impl Engine {
             guard,
             liquidation: false,
             close_checked: false,
-            // An ordinary stop loss the order names replaces a guarantee the position holds.
+            // An ordinary stop loss the order names replaces a guarantee the position holds, and so does a trail
+            // that attaches; one that cannot leaves the guarantee, which the fill is then checked against.
             named_stop: match (order.stop_loss, order.trail_bps) {
                 (None, None) => None,
+                (None, Some(bps)) if !self.trail_would_attach(order.market, bps, order.side == Side::Buy) => None,
                 (level, _) => Some(NamedStop { level: level.unwrap_or(Fixed::ZERO), guaranteed: false }),
             },
         };

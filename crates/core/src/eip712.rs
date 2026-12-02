@@ -96,11 +96,6 @@ pub fn order_hash(domain: &Eip712Domain, req: &OrderRequest, nonce: u64, expires
     if take_profit.is_none() && stop_loss.is_none() && trail_bps.is_none() && !guaranteed_stop {
         return order.eip712_signing_hash(domain);
     }
-    if *guaranteed_stop && trail_bps.is_some() {
-        // A guaranteed trailing stop is not offered and no struct signs it: no signature matches, so the
-        // request is refused as unsigned before it uses a nonce.
-        return B256::ZERO;
-    }
     if *guaranteed_stop {
         return typed::OrderWithGuaranteedStop {
             account: order.account,
@@ -175,10 +170,6 @@ pub fn position_levels_hash(
 ) -> B256 {
     // Every field is named, so a field added to the request fails to compile until it is signed.
     let PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop, auth: _ } = req;
-    if *guaranteed_stop && trail_bps.is_some() {
-        // No struct signs a guaranteed trailing stop: no signature matches, so no nonce is used.
-        return B256::ZERO;
-    }
     if *guaranteed_stop {
         return typed::SetPositionLevelsGuaranteed {
             account: Address::from(account.0),

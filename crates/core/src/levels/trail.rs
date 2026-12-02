@@ -173,6 +173,14 @@ impl Engine {
         self.check_level_distances(market, levels, long, reference)
     }
 
+    /// Whether a new trail of `bps` on a position long when `long` would attach to `market` now, as
+    /// `Engine::settle_trail` decides it for an account holding none.
+    pub(crate) fn trail_would_attach(&self, market: MarketId, bps: i64, long: bool) -> bool {
+        let Some(mid) = self.trail_mid(market) else { return false };
+        let peaks = &self.markets[&market].trail_peaks;
+        peaks.held() < MAX_TRAILS_PER_MARKET && peaks.takes(long, mid) && stop_at(long, mid, bps).is_valid_input()
+    }
+
     /// Settles `account`'s trail in `market` from `held` to `named`, for a position long when `long`: a
     /// named trail of the bps held keeps the held one, any other attaches at the market's index and
     /// releases the held one. `Err` when the trail cannot attach, with nothing released.

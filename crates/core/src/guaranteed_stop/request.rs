@@ -31,6 +31,18 @@ impl OrderRequest {
     }
 }
 
+/// Checks a request does not name a trail guaranteed, before it is authorised: no struct signs the pair, so a
+/// signature over either half would stand for it, and the refusal must not use a nonce.
+/// Error cases:
+/// - `guaranteed` with a trail named
+pub(crate) fn check_no_guaranteed_trail(guaranteed: bool, trail_bps: Option<i64>) -> Result<(), Reject> {
+    if guaranteed && trail_bps.is_some() {
+        Err(unavailable("a guaranteed stop needs a stop loss and no trail"))
+    } else {
+        Ok(())
+    }
+}
+
 /// The refusal of a guaranteed stop the rules do not offer, for `reason`.
 fn unavailable(reason: &str) -> Reject {
     Reject::GuaranteedStopUnavailable { reason: reason.into() }

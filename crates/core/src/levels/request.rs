@@ -47,6 +47,9 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V79 {
             return reject(Reject::LevelsUnsupported, events);
         }
+        if let Err(reason) = crate::guaranteed_stop::check_no_guaranteed_trail(req.guaranteed_stop, req.trail_bps) {
+            return reject(reason, events);
+        }
         let authorised = self.authorise(account, req.auth.as_ref(), RequestScope::Trade, |domain, auth| {
             position_levels_hash(domain, req, auth.nonce, auth.expires_at)
         });

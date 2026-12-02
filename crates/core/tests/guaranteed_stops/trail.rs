@@ -23,11 +23,14 @@ fn unavailable(events: &[Event]) -> bool {
 #[test]
 fn a_guaranteed_trailing_stop_is_refused_on_an_order_and_on_a_request() {
     let (mut h, a, _) = funded_with(SPEC, 1_000);
+    let nonce = h.engine.next_request_nonce(a.account);
     let events = open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", guaranteed_trail());
     assert!(unavailable(&events), "{events:?}");
     open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", trailing(None, None));
     let events = set(&mut h, &a, BTC, guaranteed_trail());
     assert!(unavailable(&events), "{events:?}");
+    // Neither refusal used a nonce: only the one fill between them did.
+    assert_eq!(h.engine.next_request_nonce(a.account), nonce + 1);
     assert!(held(&h, &a, BTC).is_none());
 }
 
@@ -86,4 +89,47 @@ fn a_resting_orders_trail_that_cannot_attach_leaves_the_guarantee_the_position_h
     assert_eq!(held(&h, &a, BTC), Some(guaranteed("98000")), "the guarantee stays");
     assert_ne!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
     assert!(h.engine.guaranteed_notional_matches());
+}
+
+/// BTC's market holding as many trails as it takes, by the count its record prices keep.
+fn trails_all_taken(h: &mut crate::common::Harness) {
+    let mut state = serde_json::to_value(&h.engine).expect("the engine encodes");
+    state["markets"]["1"]["trail_peaks"]["held"] = engine_core::levels::MAX_TRAILS_PER_MARKET.into();
+    h.engine = serde_json::from_value(state).expect("the patched state decodes");
+    h.engine.restore_indexes();
+}
+
+#[test]
+fn a_resting_orders_trail_that_cannot_attach_is_held_to_the_cap_of_the_guarantee_it_leaves() {
+    let (mut h, a, _) = funded_with(SMALL, 1_000);
+    open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", guaranteed("98000"));
+    let limit = engine_core::command::OrderKind::Limit { price: f("99000") };
+    crate::common::levels::order_with(&mut h, &a, BTC, Side::Buy, "0.6", limit, false, trailing(None, Some(100)));
+    trails_all_taken(&mut h);
+    h.advance(61_000);
+    let events = h.price(BTC, "98980");
+    // The guarantee would stay over 1.1 BTC, past the cap, so the order is cancelled and nothing grows.
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::OrderCancelled { reason: engine_core::event::CancelReason::Unfillable, .. })),
+        "{events:?}"
+    );
+    assert_eq!(h.engine.accounts()[&a.account].positions[&BTC].qty, f("0.5"));
+    assert_eq!(held(&h, &a, BTC), Some(guaranteed("98000")));
+    assert!(h.engine.guaranteed_notional_matches());
+}
+
+#[test]
+fn a_resting_orders_trail_that_attaches_replaces_the_guarantee_the_cap_would_have_refused() {
+    let (mut h, a, _) = funded_with(SMALL, 1_000);
+    open_with(&mut h, &a, BTC, Side::Buy, "0.5", "100000", guaranteed("98000"));
+    let limit = engine_core::command::OrderKind::Limit { price: f("99000") };
+    crate::common::levels::order_with(&mut h, &a, BTC, Side::Buy, "0.6", limit, false, trailing(None, Some(100)));
+    h.advance(61_000);
+    let events = h.price(BTC, "98980");
+    assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
+    let now = held(&h, &a, BTC).expect("levels held");
+    assert!(now.trail.is_some() && !now.guaranteed, "{now:?}");
+    assert_eq!(h.engine.markets()[&BTC].guaranteed_notional, Fixed::ZERO);
 }
