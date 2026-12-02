@@ -42,7 +42,8 @@ pub enum Markout {
     MarketClosed,
     /// The log ends before the horizon does.
     HorizonPending,
-    /// A baseline fill whose horizon ends after the piece's publication, which its effect would reach.
+    /// A baseline fill whose horizon ends after the piece's publication, or was settled at or after it, against an
+    /// index its effect could have moved.
     OverlapsPublication,
 }
 
@@ -183,11 +184,16 @@ pub(super) fn assemble(collected: &Collector<'_>, engine: &Engine) -> Report {
     }
 }
 
-/// `fill`'s markout at each horizon, with the ones the log ends before pending, and a baseline fill's that end
-/// after `published` set aside.
+/// `fill`'s markout at each horizon, with the ones the log ends before pending, and a baseline fill's set aside
+/// when its horizon ends after `published` or the command that settled it came at or after it, as a horizon due just
+/// before publication does when the next price, or the wait for one, falls after.
 fn markouts(fill: &Observed, published: Millis) -> Horizons<Markout> {
     Horizons::from_fn(|at, length| match fill.markouts[at] {
-        _ if fill.ts < published && fill.ts + length > published => Markout::OverlapsPublication,
+        _ if fill.ts < published
+            && (fill.ts + length > published || fill.settled[at].is_some_and(|settled| settled >= published)) =>
+        {
+            Markout::OverlapsPublication
+        }
         marked => marked.unwrap_or(Markout::HorizonPending),
     })
 }
