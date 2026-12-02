@@ -331,3 +331,42 @@ async fn an_owner_subscribes_and_redeems_for_its_sub_account_through_the_routes_
         assert_eq!(requests.get(screened), Some(&json!({ "account": id, "payer": null, "peer": "127.0.0.1" })));
     }
 }
+
+/// A subscription naming `whole` is refused with a 400 before a screening request, a command or the nonce is spent,
+/// and the same request without it subscribes on that nonce.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_naming_the_whole_claim_is_refused_before_it_spends_a_nonce() {
+    let mut genesis = dev_config().genesis;
+    genesis.notes = Some(NoteTerms {
+        coupon_bps: 500,
+        tier_boosts_bps: vec![],
+        coverage_bps: 30_000,
+        redemption_notice_ms: 28 * DAY_MS,
+        cut_notice_ms: 35 * DAY_MS,
+    });
+    let node = Node::start_from("senior-notes-whole", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    let client = key(0x94);
+    let account = eip712::address(client.verifying_key());
+    node.onboard(&client).await;
+    fund(&node, &client, 5_000).await;
+    node.forget_decisions();
+    let nonce = node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap();
+    let (screened, logged) = (node.source.lock().unwrap().requests.len(), node.entries().len());
+    let signed = |whole: bool| {
+        let mut request = NotesRequest { account, amount: Fixed::from_int(1_000), whole, auth: None };
+        let expires_at = node.clock.now_ms() + 60_000;
+        let digest = notes_subscription_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client, &digest) });
+        json!(request)
+    };
+    let (status, body) = node.post("/v1/notes/subscribe", signed(true)).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("a subscription names its amount, not the whole claim"))
+    );
+    assert_eq!(node.source.lock().unwrap().requests.len(), screened, "no screening request");
+    assert_eq!(node.entries().len(), logged, "no command reached the log");
+    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), nonce);
+    let (status, events) = node.post("/v1/notes/subscribe", signed(false)).await;
+    assert_eq!((status, events[0]["type"].as_str()), (StatusCode::OK, Some("notes_subscribed")), "{events}");
+}
