@@ -134,3 +134,13 @@ def test_the_rounded_ladder_covers_the_half_width_either_side_wherever_the_index
         sd = 0.0027
         strikes = B.ladder(spot, 100.0, L.rungs_each_side(2.5, 100.0, 83_000.0, sd))
         assert strikes[0] <= spot * math.exp(-2.5 * sd) and strikes[-1] >= spot * math.exp(2.5 * sd)
+
+
+def test_the_spot_band_ends_where_the_step_rounds_differently_or_the_window_fails():
+    from opts import stage_binrules as R
+    rows = [{"currency": "BTC", "kind": "hourly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": 100.0, "sd_bps": 20.0}]
+    lo, hi = R.spot_band("BTC", "hourly", rows, 83_000.0, 5)
+    assert lo < 83_000.0 < hi
+    assert P.bad_quote_shift_bps(5) <= P.REACH * 100.0 / hi * 1e4 + 1e-9
+    assert B.round_step(0.5 * 0.002 * lo * 0.97) != 100.0
+    assert B.round_step(0.5 * 0.002 * hi * 1.03) != 100.0 or P.bad_quote_shift_bps(5) > P.REACH * 100.0 / (hi * 1.03) * 1e4

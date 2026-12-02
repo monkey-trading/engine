@@ -238,7 +238,8 @@ and ETH-USD at hourly, daily and weekly expiries; nothing here is applied.
   hourly expiry and 45 minutes before a daily or weekly one, where that width falls to 10 cents at the median
   level.
 - **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
-  either side: 15, 17 and 13 rungs at the median level, and 131,400 hourly series a year for each market.
+  either side: 15, 17 and 13 rungs (BTC) at the median level, and 131,400 hourly series a year for each
+  market.
 - **The caps** are per expiry 0.16% to 0.17% of NAV for hourly bets, 0.82% to 0.86% for daily ones and 1.20%
   to 1.28% for weekly ones, per strike 1.33 times that. Both markets are sized together on the same days, to
   the lowest of eight flows, so that the day's loss at the 99.9th percentile stays within 5% of NAV under

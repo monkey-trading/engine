@@ -10,6 +10,8 @@
     "vol_ratio": 0.5843141372311252,
     "base_spread": 0.025,
     "spacing_bps": 11.950531015870425,
+    "spot_band_low_usd": 72049.49546016224,
+    "spot_band_high_usd": 99637.99004330936,
     "shift_bps": 2.987632753967606,
     "attack_cost_usd": {
      "one_venue": 123.85679999999034,
@@ -36,6 +38,8 @@
     "vol_ratio": 0.662629456898221,
     "base_spread": 0.035,
     "spacing_bps": 59.752655079352124,
+    "spot_band_low_usd": 56427.90387684833,
+    "spot_band_high_usd": 112307.93455877133,
     "shift_bps": 14.938163769838031,
     "attack_cost_usd": {
      "one_venue": null,
@@ -62,6 +66,8 @@
     "vol_ratio": 0.7254302502535367,
     "base_spread": 0.035,
     "spacing_bps": 239.0106203174085,
+    "spot_band_low_usd": 78034.72999689443,
+    "spot_band_high_usd": 122856.8997569001,
     "shift_bps": 59.752655079352124,
     "attack_cost_usd": {
      "one_venue": null,
@@ -93,6 +99,8 @@
     "vol_ratio": 0.6234503947352517,
     "base_spread": 0.025,
     "spacing_bps": 19.729936627443557,
+    "spot_band_low_usd": 2328.2052497914533,
+    "spot_band_high_usd": 4633.805349275906,
     "shift_bps": 4.932484156860889,
     "attack_cost_usd": {
      "one_venue": 665.8234899999089,
@@ -119,6 +127,8 @@
     "vol_ratio": 0.7255333909902062,
     "base_spread": 0.035,
     "spacing_bps": 98.64968313721778,
+    "spot_band_low_usd": 2305.0966558168893,
+    "spot_band_high_usd": 3629.1152514390924,
     "shift_bps": 24.662420784304445,
     "attack_cost_usd": {
      "one_venue": null,
@@ -145,6 +155,8 @@
     "vol_ratio": 0.8011224862290992,
     "base_spread": 0.035,
     "spacing_bps": 394.5987325488711,
+    "spot_band_low_usd": 2496.5836888181066,
+    "spot_band_high_usd": 4968.927397271597,
     "shift_bps": 98.64968313721778,
     "attack_cost_usd": {
      "one_venue": null,

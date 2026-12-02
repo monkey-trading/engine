@@ -32,6 +32,20 @@ def rung_spacing_bps(cur, kind, ladder_rows, spot):
     return row["step_usd"] / spot * 1e4
 
 
+def spot_band(cur, kind, ladder_rows, spot, window_min):
+    """The prices of the index between which the settlement window and its rule still hold on the ladder as it rounds: the step at
+    the 10th percentile level is the one used (the round number nearest half a deviation at that price), and a bad quote
+    moves the window's average by no more than `REACH` of the rung it leaves. Prices in USD, found on a 0.5% grid."""
+    row = [r for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
+           and r["half_width_sd"] == HALF_WIDTH_SD][0]
+    step, sd = row["step_usd"], row["sd_bps"] / 1e4
+    shift = P.bad_quote_shift_bps(window_min)
+    ok = lambda s: B.round_step(ALPHA * sd * s) == step and shift <= P.REACH * step / s * 1e4
+    grid = [spot * 1.005 ** i for i in range(-200, 201)]
+    inside = [s for s in grid if ok(s)]
+    return (min(inside), max(inside)) if inside else (spot, spot)
+
+
 def run():
     short = json.loads((RESULTS / "short.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
@@ -71,7 +85,7 @@ def run():
             cost = costs[P.REACH]
             e = {"window_min": w, "cutoff_min": c, "alpha": ALPHA, "half_width_sd": HALF_WIDTH_SD, "vol_ratio": short[cur]["ratios"][kind],
                  "base_spread": max(P.base_spread([r for r in tails if r["currency"] == cur and r["horizon"] == h]) for h in P.LIFE_MIN if P.LIFE_MIN[h] <= P.LIFE_MIN[kind]),
-                 "spacing_bps": spacing_bps, "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
+                 "spacing_bps": spacing_bps, "spot_band_low_usd": spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)[0], "spot_band_high_usd": spot_band(cur, kind, ladder_rows, ladder[cur]["spot"], w)[1], "shift_bps": P.REACH * spacing_bps, "attack_cost_usd": cost, "payout_ceiling_usdc": P.payout_ceiling(cost["cheapest"], w),
                  "payout_ceiling_one_sweep_usdc": P.payout_ceiling(cost["cheapest"]), "bad_quote_shift_bps": P.bad_quote_shift_bps(w), "flip_mean": f[kind].get(w),
                  "lag_spread_at_cutoff": spreads[c], "max_spread": P.MAX_SPREAD, "level_at_cutoff": lvl}
             out[cur]["kinds"][kind] = e

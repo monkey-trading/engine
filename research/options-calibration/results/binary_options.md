@@ -40,7 +40,7 @@ curvature 4.0 in the last two hours (ETH -2.2 and 5.1), against -1.9 and 2.8 for
 noisy. Between estimates an hour apart it moves 3.1 points at the median and 25 at the 99th percentile (BTC;
 3.7 and 31 for ETH), against 2.6 at the 99th percentile for the index, so a bound set on it would be loose.
 Trades on the series near the money are more than 5 minutes apart in 8% of gaps for BTC (10% for ETH), and
-more than 30 minutes apart in 0.4% (`results/short_gaps.csv`).
+more than 30 minutes apart in 0.4% for BTC (0.6% for ETH) (`results/short_gaps.csv`).
 
 The house should not quote a binary from that level. A binary's price is the probability that the move exceeds
 a strike, and the index's moves have a narrower core than their variance suggests. Scale a move by the 30-day
@@ -66,10 +66,10 @@ the tails thin as moves are summed and the ratio grows with it. The ratio of a b
 hour of life, the daily at a day and the weekly at a week, joined by straight lines in the log of the life, so
 that a quote never steps as the life runs out. The hours it has left set a factor on it, the root mean square
 of the UTC hour factors over those hours over their value for a day. An hourly bet is quoted at its own hour's
-factor, which runs from 0.76 at 04:00 UTC to 1.46 at 14:00 for BTC (0.75 and 1.47 for ETH), a quiet Asian
-night to the US open. A daily or weekly bet always ends in the hour from 07:00 to 08:00, whose factor is 0.84
-for BTC and 0.85 for ETH. The ratio of the core to the index by hour runs from 0.45 to 0.85 for BTC and 0.47
-to 0.92 for ETH (`results/hour_profile.csv`).
+factor, which runs from 0.76 at 04:00 UTC to 1.46 at 14:00 for BTC (0.75 and 1.47 for ETH), Asian midday and
+the European and American night to the US open. A daily or weekly bet always ends in the hour from 07:00 to
+08:00, whose factor is 0.84 for BTC and 0.85 for ETH. The ratio of the core to the index by hour runs from
+0.45 to 0.85 for BTC and 0.47 to 0.92 for ETH (`results/hour_profile.csv`).
 
 The series' level carries more about the next hours than the index does. On the 3,254 BTC and ETH estimates
 that have an 08:00 settlement behind them, forecast from the last trade of their bucket, its log likelihood is
@@ -156,9 +156,13 @@ it to 0.21.
 
 The rung spacing that protection is set on is the ladder's at the 10th percentile level, as it is rounded:
 12.0 bps for an hourly BTC bet, where the median level's would be 12.0 bps. In nine hours of ten the ladder is
-no tighter at today's price. The rounding step changes with the price (a $50 step below about $72,000 and a
-$100 one above it), so the window and the payout ceilings are for a BTC price near today's and are re-derived
-when it leaves a 20% band around it.
+no tighter at today's price. The rounded step changes with the price, and a rung that is tighter in basis
+points lets a bad quote move the average further and a push cost less. So the window holds only while the
+index stays between $72,049 and $99,638 for BTC hourly bets ($2,328 and $4,634 for ETH), the prices at which
+the step and the quarter-rung rule hold, and the payout ceilings, which are priced at today's rung, are least
+safe at the top of it. Both are re-derived (`run.py binrules`) when the price leaves that band, for the daily
+and weekly series by the same rule (`spot_band_low_usd` and `spot_band_high_usd` in
+`results/binary_rules.json`).
 
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
@@ -215,8 +219,9 @@ out to `H` deviations either side of the index, as round numbers: the strike ste
 prices at the money differ by 15 to 22 cents at the median level, which a trader reads as a change of odds. At
 0.25 they differ by 8 to 12 and the ladder holds twice the markets, and at 0.75 by 21 to 37
 (`results/ladder.csv`). The length covers 2.5 deviations either side. History settles outside a ladder that
-long 4% to 7.2% of the time (the tails above), and the yes price at an end rung is at least its floor at 2.5
-deviations, 3% to 4%; the rounded ladders reach beyond that, so the prices there are lower.
+long at most 4% to 7.2% of the time (the tails above, taken at the ladder's nearer end on both sides, so a
+bound), and a yes price at an end rung is floored at 2.5 deviations at 3% to 4%; the rounded ladders reach
+beyond that, to 1.4% to 2.8% at the median level.
 
 | BTC at the minute data's last price, $83,678 | Hourly | Daily | Weekly |
 |---|---|---|---|
@@ -224,7 +229,7 @@ deviations, 3% to 4%; the rounded ladders reach beyond that, so the prices there
 | Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,500 |
 | Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 15 |
 | Yes price step at the money | 0.18 | 0.16 | 0.22 |
-| Settles outside the ladder | 6.4% | 5.4% | 6.4% |
+| Settles outside the ladder, at most | 6.4% | 5.4% | 6.4% |
 | Series listed a year, one market | 131,400 | 6,205 | 676 |
 
 ETH's steps at $2,534 are $5, $25 and $100 at the median level, and its rungs at the three levels are hourly
@@ -236,15 +241,17 @@ cents apart.
 ## Spread, cut-off and payout caps
 
 **Spread.** The quote has two parts, a base spread and a lag term. A spread is a width: a client pays half of
-it above the mid on the way in, and sells back at half of it below. The base is twice the largest gap between
-a normal's price and the share of history beyond a strike inside one deviation, taking the mean of the two
-sides so that the sample's drift is not priced. It is 2.5 cents for an hourly bet, 3.5 for a daily and 3.5 for
-a weekly for BTC, and 2.5, 3.5 and 3.5 for ETH. The lag term is what a client could win by acting on a move of
-the index the quote has not yet priced, which is the largest change of the whole quote, floors included, for
-the market's markout spread of index move either way (1.68 bps for BTC and 2.53 for ETH, the launch genesis's
-measure of the lag a fill can carry), and the width is twice it, so that the half the client pays covers it. A
-binary near expiry is very sensitive. At 15 minutes to an hourly expiry, with the quoted level at its median,
-a basis point at the money moves the price 3.4 cents, so the lag term is the larger part of the spread there.
+it above the mid on the way in, and sells back at half of it below. The base of a kind is the largest, over
+the tables of the lives it passes through (a weekly bet's include the daily's and the hourly's), of twice the
+largest gap between a normal's price and the share of history beyond a strike inside one deviation, taking the
+mean of the two sides so that the sample's drift is not priced. It is 2.5 cents for an hourly bet, 3.5 for a
+daily and 3.5 for a weekly for BTC, and 2.5, 3.5 and 3.5 for ETH. The lag term is what a client could win by
+acting on a move of the index the quote has not yet priced, which is the largest change of the whole quote,
+floors included, for the market's markout spread of index move either way (1.68 bps for BTC and 2.53 for ETH,
+the launch genesis's measure of the lag a fill can carry), and the width is twice it, so that the half the
+client pays covers it. A binary near expiry is very sensitive. At 15 minutes to an hourly expiry, with the
+quoted level at its median, a basis point at the money moves the price 3.4 cents, so the lag term is the
+larger part of the spread there.
 
 **Cut-off.** After it no new bet is taken. It is the shortest time before expiry at which the lag term at the
 money is within 10 cents wide at the median quoted level of the kind, and no shorter than the window. A daily

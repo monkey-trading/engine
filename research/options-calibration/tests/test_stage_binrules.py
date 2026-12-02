@@ -34,7 +34,7 @@ def tables(tmp_path, monkeypatch):
     ladder = {c: {"spot": 10_000.0, "dvol": {"q10": 35.0, "q50": 45.0, "q90": 60.0},
                   "kinds": {"hourly": {"sd_bps_median": 28.0}, "daily": {"sd_bps_median": 150.0}, "weekly": {"sd_bps_median": 430.0}}} for c in ("BTC", "ETH")}
     steps = {"hourly": 10.0, "daily": 80.0, "weekly": 200.0}  # dollars, so 10, 80 and 200 bps of 10,000
-    write(tmp_path / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k]}
+    write(tmp_path / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k], "sd_bps": 20.0}
                                     for c in ("BTC", "ETH") for k in KINDS])
     (tmp_path / "short.json").write_text(json.dumps(short))
     (tmp_path / "ladder.json").write_text(json.dumps(ladder))

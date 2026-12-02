@@ -166,3 +166,12 @@ def test_weekly_bets_taken_before_the_window_are_marked_at_its_start_and_later_o
     assert np.all((value0 >= 0) & (value0 <= 1))
     assert np.mean(value0[before] != paid[before]) > 0.9  # the mark at the window's start, not the price paid
     assert np.mean(value0[before] != value1[before]) > 0.9  # and not the value at its end
+
+
+def test_the_worst_moment_and_per_strike_measures_on_three_fills():
+    cell = np.zeros(3, int)
+    # yes 10 at 0.5 on rung 0, no 10 at 0.5 on rung 0 (offsets it), then yes 4 at 0.25 on rung 1
+    worst_e, worst_s = H.prefix_exposure(cell, np.array([0.0, 1.0, 2.0]), np.array([0, 0, 1]), np.array([True, False, True]),
+                                         np.array([10.0, 10.0, 4.0]), np.array([0.5, 0.5, 0.25]), 1, 2)
+    assert worst_e[0] == pytest.approx(5.0)  # after the first fill: 10 * (0.5 - 1); the later ones never exceed it
+    assert worst_s[0] == pytest.approx(5.0)  # the larger side of rung 0 less its premium, 10 - 5, at the first fill
