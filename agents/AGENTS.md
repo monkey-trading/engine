@@ -324,8 +324,8 @@ an index: load only the rule whose hint matches the current action.
   `engine carry` (`carry/`: the carry file of a source log's published checkpoint, refusing a source a carry would
   lose state of), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
   piece's legs, each a market and a fill side, drew from its publication on, against the same legs' fills in the window
-  before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, with the toxicity score's own
-  `index_markout_bps` against the index at the first command at or after the horizon, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
+  before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), with the toxicity score's own
+  `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
   account and collects nothing about readers, applies the log's commands without checking its signatures or roots, and
   takes a log directory, file or node archive URL as `engine replay` does), a carried genesis's start (`carry/boot.rs`: with `[genesis.carry]`, held under Warning
   `carry_waiting` until the custody quorum reads, at a finalized block, the source vault's signer retired, the

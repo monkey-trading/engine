@@ -1,5 +1,5 @@
-//! A fill the engine books while it walks a corporate boundary is timed at the boundary, as the engine times its
-//! markout, not at the stamp of the command that walks it.
+//! A fill the engine books while it walks a boundary (a rollover, a weekend gap, a corporate action) is timed at
+//! the boundary, as the engine times its markout, not at the stamp of the command that walks it.
 
 use engine_core::command::{Command, OrderKind, OrderRequest};
 use engine_core::event::Event;
