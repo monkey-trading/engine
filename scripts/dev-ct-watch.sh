@@ -164,7 +164,7 @@ launch_digest = "0x$(printf '00%.0s' $(seq 1 48))"
 policy = "0x30000"
 guest_features = "0x201"
 [[cpu_models]]
-product_name = "Genoa-A2"
+product_name = "Genoa"
 family = 0x19
 model = 0xA0
 stepping = 0x02

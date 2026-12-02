@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use anyhow::Context as _;
-use engine_verify::Tcb;
 use engine_verify::fixtures::*;
+use engine_verify::{CpuModel, Cpuid, ReleaseManifest, Tcb};
 use rcgen::KeyPair;
 
 use super::fetch::Collateral;
@@ -52,7 +52,30 @@ async fn the_processor_must_name_the_product_line_of_the_quotes_vcek() {
     };
     verify_attestation(&attestation, &release(), &options(PROCESSOR)).await.expect("the VCEK's own line");
     let err = verify_attestation(&attestation, &release(), &options("Milan")).await.err().expect("another line");
-    assert_eq!(err.to_string(), "the quote's VCEK is for product Genoa-A2, not the processor Milan names");
+    assert_eq!(err.to_string(), "the quote's VCEK is for product Genoa, not the processor Milan names");
+
+    // A VCEK whose product name carries a stepping is held to its product line, not its whole name.
+    let genoa = Cpuid { family: 0x19, model: 0x11, stepping: 0x01 };
+    let (attestation, collateral) = quote_from(&chain, 3, genoa, "Genoa-B1", REPORTED_TCB);
+    let options = |processor| Options {
+        processor,
+        kds_base: "https://127.0.0.1:9",
+        root_pem: Some(&root),
+        collateral: Some(&collateral),
+    };
+    let release = ReleaseManifest {
+        cpu_models: vec![CpuModel {
+            product_name: "Genoa-B1".into(),
+            family: genoa.family,
+            model: genoa.model,
+            stepping: genoa.stepping,
+            ..cpu_model()
+        }],
+        ..release()
+    };
+    verify_attestation(&attestation, &release, &options("Genoa")).await.expect("the product line of Genoa-B1");
+    let err = verify_attestation(&attestation, &release, &options("Genoa-B1")).await.err().expect("the whole name");
+    assert_eq!(err.to_string(), "the quote's VCEK is for product Genoa-B1, not the processor Genoa-B1 names");
 }
 
 #[tokio::test]

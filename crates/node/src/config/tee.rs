@@ -91,13 +91,13 @@ mod tests {
         toml::from_str(&format!("provider = 'configfs_tsm'\n{extra}\n{SIENA}")).unwrap()
     }
 
-    const SIENA: &str = "[[cpu_models]]\nproduct_name = 'Genoa-A2'\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
+    const SIENA: &str = "[[cpu_models]]\nproduct_name = 'Genoa'\nfamily = 0x19\nmodel = 0xA0\nstepping = 0x02\n\
                          minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B }";
 
     #[test]
     fn a_hardware_enclave_needs_a_valid_cpu_model_list_and_a_mock_one_none() {
         let listed = tee("");
-        assert_eq!(listed.cpu_models[0].product_name, "Genoa-A2");
+        assert_eq!(listed.cpu_models[0].product_name, "Genoa");
         listed.validate().expect("the Siena model");
         let unlisted: TeeSection = toml::from_str("provider = 'configfs_tsm'").unwrap();
         let err = unlisted.validate().unwrap_err();

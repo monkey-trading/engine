@@ -35,8 +35,8 @@ pub const VCEK_SERIAL: u64 = 0x8A11CE;
 
 /// The product line the stand-in chain certifies under, which `--processor` and `tee.processor` name.
 pub const PROCESSOR: &str = "Genoa";
-/// The product name the stand-in VCEK carries.
-pub const PRODUCT_NAME: &str = "Genoa-A2";
+/// The product name the stand-in VCEK carries: the product line alone, as Siena's VCEKs carry it.
+pub const PRODUCT_NAME: &str = "Genoa";
 pub const POLICY: u64 = 0x30000;
 /// SNPActive and SecureTSC, as the image launches with.
 pub const GUEST_FEATURES: u64 = 0x201;
@@ -405,6 +405,28 @@ pub fn fixtures() -> (TestChain, Enclave, Attestation) {
         &forged_report(&chain, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id),
     );
     (chain, enclave, attestation)
+}
+
+/// The release's enclave on a chip of `cpuid` at `tcb`, under `chain`: a report of `version` signed by
+/// a VCEK the chain issued for that chip and TCB under `product_name`, and the collateral for it.
+pub fn quote_from(
+    chain: &TestChain,
+    version: u32,
+    cpuid: Cpuid,
+    product_name: &str,
+    tcb: Tcb,
+) -> (Attestation, RelayedCollateral) {
+    let enclave = enclave();
+    let (vcek, key) = vcek_issued(chain, enclave.chip_id, tcb, product_name);
+    let mut report = forged_report_at(chain, version, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
+    report[0x38..0x40].copy_from_slice(&tcb.to_packed().to_le_bytes());
+    report[0x180..0x188].copy_from_slice(&tcb.to_packed().to_le_bytes());
+    if version >= 3 {
+        report[0x188..0x18B].copy_from_slice(&[cpuid.family, cpuid.model, cpuid.stepping]);
+    }
+    sign_report_with(&key, &mut report);
+    let collateral = RelayedCollateral { vcek: vcek.der().to_vec(), ..collateral_of(chain, &crl_revoking(chain, &[])) };
+    (attestation(&enclave.bundle, &report), collateral)
 }
 
 /// The collateral a node would relay for `chain`, with `crl_pem` as its list.

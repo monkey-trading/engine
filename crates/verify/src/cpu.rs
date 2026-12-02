@@ -28,7 +28,7 @@ const PRODUCT_LINES: [(&str, &[RangeInclusive<u8>]); 2] =
 #[serde(deny_unknown_fields)]
 pub struct CpuModel {
     /// The product name the vendor's VCEKs for this model carry (extension 1.3.6.1.4.1.3704.1.2): the
-    /// product line and the stepping, such as `Milan-B0`.
+    /// product line, either alone, as Siena's `Genoa`, or with a hyphen and the stepping, as `Milan-B0`.
     pub product_name: String,
     /// The CPUID family, model and stepping a report of version 3 or later carries.
     pub family: u8,
@@ -54,18 +54,24 @@ impl CpuModel {
     /// Checks one list of models, a release manifest's or a node's, which messages call `what`.
     /// Error cases:
     /// - the list is empty, or two entries name one CPUID
-    /// - an entry's product name is not a product line, a hyphen and an alphanumeric stepping, or its
-    ///   line is not the one the vendor certifies its CPUID family and model under
+    /// - an entry's product name is not an alphanumeric product line, alone or followed by a hyphen
+    ///   and an alphanumeric stepping, or its line is not the one the vendor certifies its CPUID family
+    ///   and model under
     pub fn validate_list(models: &[CpuModel], what: &str) -> anyhow::Result<()> {
         ensure!(!models.is_empty(), "{what} lists no CPU model, so it would accept no quote");
         let mut seen = BTreeSet::new();
         for model in models {
             let cpuid = model.cpuid();
             ensure!(seen.insert((cpuid.family, cpuid.model, cpuid.stepping)), "{what} lists {} twice", describe(cpuid));
-            let stepping = model.product_name.split_once('-').map_or("", |(_, stepping)| stepping);
+            let (named_line, stepping) = match model.product_name.split_once('-') {
+                Some((named_line, stepping)) => (named_line, Some(stepping)),
+                None => (model.product_name.as_str(), None),
+            };
+            let alphanumeric = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric());
             ensure!(
-                !stepping.is_empty() && stepping.chars().all(|c| c.is_ascii_alphanumeric()),
-                "{what}: CPU model {:?} is not a product line and a stepping, such as Genoa-B1",
+                alphanumeric(named_line) && stepping.is_none_or(alphanumeric),
+                "{what}: CPU model {:?} is not a product line, alone or with a hyphen and a stepping, such as \
+                 Genoa or Milan-B0",
                 model.product_name
             );
             let line = line_of(cpuid).with_context(|| {

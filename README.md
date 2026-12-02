@@ -29,7 +29,7 @@ monkeytrading has not launched and holds no real funds.
 | FX, index, commodity and share prices | Tested against local stand-ins for Massive, TraderMade and Alpaca; the vendor accounts are not yet in place |
 | Custody vault, MONKEY, staking and operator rotation | Tested on local Anvil chains; no contract has been deployed |
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
-| Enclave | The SEV-SNP image builds reproducibly, and its verifier accepts test-signed reports; the image has not yet run on SEV-SNP hardware |
+| Enclave | The SEV-SNP image builds reproducibly, boots on an AMD EPYC 8224P test host and attests there; key handovers and secret delivery have not yet run on SEV-SNP hardware |
 
 ## How it works
 
