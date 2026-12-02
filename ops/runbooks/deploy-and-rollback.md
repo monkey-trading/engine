@@ -1025,7 +1025,7 @@ configurations, so replacing one needs a new release.
 | Archive | No bucket. The archive keys are never delivered, so nothing is uploaded and each guest keeps every segment. `archive.57-128-216-240.sslip.io` answers 404 for every object. | The owner's R2 bucket |
 | Market data | Coinbase and Kraken need no key. The vendor keys are not delivered, so the FX, index, commodity and share markets have no price, and `secret_missing` pages for each key. | Staging's own vendor accounts |
 | Alert webhooks | None delivered. Each guest's pages appear only in its serial console log. | The owner's webhook URLs |
-| Seed relay | Sepolia's beacon states use a layout that the relay cannot prove, so every turn draws from the seed receiver's fallback, and `seed_relay_failed` pages. | A relay for that layout |
+| Beacon node | ChainSafe's public Lodestar node for Sepolia, `lodestar-sepolia.chainsafe.io`, which serves headers and finalized states | Each operator's own beacon node |
 
 The signing endpoint and the screening source run on the host as the systemd units `staging-relay`
 and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON configuration).
