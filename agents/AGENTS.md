@@ -1055,6 +1055,14 @@ an index: load only the rule whose hint matches the current action.
   trigger and shortfall at each distance, the premium per trigger and its loading, the minimum distance and its widening
   at stress levels, the caps per market and in total under the stress levels' utilisation, and the proposal in genesis
   format (`results/proposal.toml`). Its `README.md` gives the method, results, limits and how to re-run.
+  `notes-coupon/` (#1435) proposes the senior notes' coupon, tier boosts and cut notice (`results/proposal.toml`, in the
+  genesis's format): the cap study's hourly house model at the production caps, read in place through `launch-caps`, with the
+  house's gross capital as a lane (the floor and k times it in notes), run unswept for each day's result and swept for the
+  income and refused flow the notes' capital adds, at tiers 0 and 3 on current and target flow and under the cap study's
+  sensitivities and more flow; the tranche's coupon, epoch close and note value over chained 360-day years (the held-back
+  closes, the notes' impairment and what stakers keep at each coupon); the farming cost of each volume tier and the boosts no
+  holder profits from earning by wash trading; and the holders' window under each cut notice. Its `README.md` gives the method,
+  results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
@@ -2019,6 +2027,9 @@ Run from the repo root:
   `research/guaranteed-stops/requirements.txt`, in `research/guaranteed-stops/`: `python -I run.py <stage>` (`fetch` and
   `derive` for the shares' daily bars and earnings releases, then `all`, or `gaps`, `stops`, `premium`, `hold`, `stress`, `caps`,
   `proposal` and `report`; about 40 seconds, run under `nice`), and its tests with `python -I -m pytest tests`
+- Senior-notes research (#1435), from a virtualenv outside the repo with `research/notes-coupon/requirements.txt`, in
+  `research/notes-coupon/`: `python -I run.py <stage>` (`sim`, about two hours on three workers, run under `nice`, then
+  `tranche`, `income`, `boost`, `notice` and `report`; seconds), and its tests with `python -I -m pytest tests`
 - Close-spread research, from a virtualenv with `research/close-spread-calibration/requirements.txt`:
   `python -I research/close-spread-calibration/run.py`, then
   `python -I research/close-spread-calibration/calibrate.py`, then

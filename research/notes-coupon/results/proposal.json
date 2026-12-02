@@ -1,0 +1,76 @@
+{
+ "coupon_bps": 600,
+ "tier_boosts_bps": [
+  0,
+  1,
+  28,
+  289
+ ],
+ "cut_notice_ms": 4838400000,
+ "cut_notice_days": 56,
+ "verdicts": {
+  "0": {
+   "stakers_keep_worst": 1.0,
+   "binding": null,
+   "run_rise_worst": 0.0,
+   "impaired_paths_worst": 0.0,
+   "allowed": true
+  },
+  "200": {
+   "stakers_keep_worst": 0.9733481355914465,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.00014999999999999996,
+   "impaired_paths_worst": 0.0,
+   "allowed": true
+  },
+  "400": {
+   "stakers_keep_worst": 0.9461668349486706,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0002999999999999999,
+   "impaired_paths_worst": 0.0,
+   "allowed": true
+  },
+  "600": {
+   "stakers_keep_worst": 0.9184456107566452,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0004499999999999999,
+   "impaired_paths_worst": 0.0,
+   "allowed": true
+  },
+  "800": {
+   "stakers_keep_worst": 0.890173768554525,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0005500000000000001,
+   "impaired_paths_worst": 0.0,
+   "allowed": false
+  },
+  "1000": {
+   "stakers_keep_worst": 0.861341556980667,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.00065,
+   "impaired_paths_worst": 0.0,
+   "allowed": false
+  },
+  "1200": {
+   "stakers_keep_worst": 0.8319367947839836,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0007000000000000001,
+   "impaired_paths_worst": 0.0,
+   "allowed": false
+  },
+  "1600": {
+   "stakers_keep_worst": 0.7713659477652369,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0010999999999999998,
+   "impaired_paths_worst": 0.0,
+   "allowed": false
+  },
+  "2000": {
+   "stakers_keep_worst": 0.7083733305148715,
+   "binding": "unswept_t0_target_flow_x0.25",
+   "run_rise_worst": 0.0018999999999999998,
+   "impaired_paths_worst": 0.0,
+   "allowed": false
+  }
+ }
+}

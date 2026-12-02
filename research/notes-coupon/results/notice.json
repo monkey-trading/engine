@@ -1,0 +1,203 @@
+{
+ "redemption_days": 28,
+ "vote_delay_days": 7,
+ "claims": 91500000.0,
+ "coupon_bps": 600,
+ "cuts": [
+  {
+   "cut_days": 35,
+   "request_window_days": 14,
+   "stretch_days": 42,
+   "zero_income_shortfall": 633859.5309885326,
+   "zero_income_shortfall_share": 0.02078227970454205
+  },
+  {
+   "cut_days": 42,
+   "request_window_days": 21,
+   "stretch_days": 49,
+   "zero_income_shortfall": 739928.8715364893,
+   "zero_income_shortfall_share": 0.024259963001196372
+  },
+  {
+   "cut_days": 56,
+   "request_window_days": 35,
+   "stretch_days": 63,
+   "zero_income_shortfall": 952434.0310105686,
+   "zero_income_shortfall_share": 0.031227345279035035
+  },
+  {
+   "cut_days": 70,
+   "request_window_days": 49,
+   "stretch_days": 77,
+   "zero_income_shortfall": 1165428.7663479035,
+   "zero_income_shortfall_share": 0.03821077922452143
+  },
+  {
+   "cut_days": 90,
+   "request_window_days": 69,
+   "stretch_days": 97,
+   "zero_income_shortfall": 1470558.4605608904,
+   "zero_income_shortfall_share": 0.04821503149379969
+  },
+  {
+   "cut_days": 120,
+   "request_window_days": 99,
+   "stretch_days": 127,
+   "zero_income_shortfall": 1930137.9120532384,
+   "zero_income_shortfall_share": 0.06328321023125372
+  },
+  {
+   "cut_days": 180,
+   "request_window_days": 159,
+   "stretch_days": 187,
+   "zero_income_shortfall": 2856123.534307339,
+   "zero_income_shortfall_share": 0.09364339456745374
+  }
+ ],
+ "quiet": [
+  {
+   "quiet_days": 30,
+   "income": "target flow, tier 0",
+   "daily_income": 400678.4,
+   "shortfall": 452310.07006790733,
+   "shortfall_share": 0.014829838362882208,
+   "recovery_days": 1.1731160060693295,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 30,
+   "income": "target flow, tier 0",
+   "daily_income": 697026.0,
+   "shortfall": 452310.07006790733,
+   "shortfall_share": 0.014829838362882208,
+   "recovery_days": 0.6632982418212054,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 30,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 100961.20000000001,
+   "shortfall": 452310.07006790733,
+   "shortfall_share": 0.014829838362882208,
+   "recovery_days": 5.268869579981255,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 30,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 174252.0,
+   "shortfall": 452310.07006790733,
+   "shortfall_share": 0.014829838362882208,
+   "recovery_days": 2.842276428884857,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 90,
+   "income": "target flow, tier 0",
+   "daily_income": 400678.4,
+   "shortfall": 1363648.948086953,
+   "shortfall_share": 0.04470980157662141,
+   "recovery_days": 3.5381485404232564,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 90,
+   "income": "target flow, tier 0",
+   "daily_income": 697026.0,
+   "shortfall": 1363648.948086953,
+   "shortfall_share": 0.04470980157662141,
+   "recovery_days": 2.000186961204481,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 90,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 100961.20000000001,
+   "shortfall": 1363648.948086953,
+   "shortfall_share": 0.04470980157662141,
+   "recovery_days": 15.912643073857744,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 90,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 174252.0,
+   "shortfall": 1363648.948086953,
+   "shortfall_share": 0.04470980157662141,
+   "recovery_days": 8.577123635938122,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 180,
+   "income": "target flow, tier 0",
+   "daily_income": 400678.4,
+   "shortfall": 2747620.720803608,
+   "shortfall_share": 0.09008592527224944,
+   "recovery_days": 7.1332376714256265,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 180,
+   "income": "target flow, tier 0",
+   "daily_income": 697026.0,
+   "shortfall": 2747620.720803608,
+   "shortfall_share": 0.09008592527224944,
+   "recovery_days": 4.031528556218682,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 180,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 100961.20000000001,
+   "shortfall": 2747620.720803608,
+   "shortfall_share": 0.09008592527224944,
+   "recovery_days": 32.14778118095428,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 180,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 174252.0,
+   "shortfall": 2747620.720803608,
+   "shortfall_share": 0.09008592527224944,
+   "recovery_days": 17.30683967352745,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 365,
+   "income": "target flow, tier 0",
+   "daily_income": 400678.4,
+   "shortfall": 5657564.927023506,
+   "shortfall_share": 0.18549393203355757,
+   "recovery_days": 14.706154584394659,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 365,
+   "income": "target flow, tier 0",
+   "daily_income": 697026.0,
+   "shortfall": 5657564.927023506,
+   "shortfall_share": 0.18549393203355757,
+   "recovery_days": 8.307061562211253,
+   "day": "p50"
+  },
+  {
+   "quiet_days": 365,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 100961.20000000001,
+   "shortfall": 5657564.927023506,
+   "shortfall_share": 0.18549393203355757,
+   "recovery_days": 66.56734565470624,
+   "day": "p10"
+  },
+  {
+   "quiet_days": 365,
+   "income": "a quarter of target flow, tier 0",
+   "daily_income": 174252.0,
+   "shortfall": 5657564.927023506,
+   "shortfall_share": 0.18549393203355757,
+   "recovery_days": 35.74382734507211,
+   "day": "p50"
+  }
+ ]
+}

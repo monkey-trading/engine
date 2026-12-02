@@ -1,0 +1,6 @@
+# Proposed by research/notes-coupon for the owner's decision; not applied.
+# The senior notes' coupon, tier boosts and cut notice, in the genesis's names.
+[genesis.notes]
+coupon_bps = 600
+tier_boosts_bps = [0, 1, 28, 289]
+cut_notice_ms = 4838400000 # 56 days
