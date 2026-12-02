@@ -8,7 +8,7 @@
 //! sequence (`auth`); a session key acts only for the account it was registered for. A sub-account is
 //! screened and checked for a declaration as its owner (`Engine::standing_account`). A transfer moves the
 //! owner's cash between its accounts, at most what the source could withdraw, and a sub-account's
-//! withdrawal is refused: its cash leaves through the owner's main account. From `V97` its volume tier,
+//! withdrawal is refused: its cash leaves through the owner's main account. From `V98` its volume tier,
 //! toxicity score and emissions are its owner's too (`standing`).
 
 use alloy_primitives::B256;

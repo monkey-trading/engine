@@ -353,7 +353,7 @@ impl Engine {
     /// `closed` in order had counted their volume as `count_volume` counts a close-out's, without changing
     /// the book: each counts at once on today's day what it closes past the position's opening lots that have
     /// yet to mature, at its fill's price and FX index. A settlement would count the lots whose time has come,
-    /// which the window already holds; from `V97` the window is the standing family's (`standing_window`).
+    /// which the window already holds; from `V98` the window is the standing family's (`standing_window`).
     /// `None` before `V59`.
     pub(crate) fn tier_after_closeouts(&self, account: AccountId, closed: &[ClosedOut]) -> Option<&VolumeTier> {
         let tiers = self.volume_tiers_in_force()?;

@@ -22,7 +22,7 @@ use crate::trusted_time::Sample;
 /// The version the node records the config's sub-account factory under: from it a sub-account's volume tier,
 /// toxicity score and emissions are its owner's (`sub_accounts::standing`), so no log opens a sub-account that
 /// earns a standing of its own.
-pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V97;
+pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it

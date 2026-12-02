@@ -1,4 +1,4 @@
-//! The owner's standing, from `V97`: a sub-account's volume tier, toxicity score and emissions are its owner's.
+//! The owner's standing, from `V98`: a sub-account's volume tier, toxicity score and emissions are its owner's.
 //!
 //! - **Volume.** Each account keeps its own volume book, as its positions are its own, and the tier every account
 //!   of an owner trades at is the one the books of all of them reach together, day by day (`volume_tier`). With
@@ -18,17 +18,17 @@ use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
 impl Engine {
-    /// The account whose volume tier, toxicity score and emissions stand for `account`: from `V97` its owner if
+    /// The account whose volume tier, toxicity score and emissions stand for `account`: from `V98` its owner if
     /// it is a sub-account (`standing_account`), and before it `account` itself.
     pub fn standing(&self, account: AccountId) -> AccountId {
-        if self.protocol_version >= ProtocolVersion::V97 { self.standing_account(account) } else { account }
+        if self.protocol_version >= ProtocolVersion::V98 { self.standing_account(account) } else { account }
     }
 
-    /// The accounts whose volume books set `account`'s tier: its standing account first, then from `V97` that
+    /// The accounts whose volume books set `account`'s tier: its standing account first, then from `V98` that
     /// account's sub-accounts, by index.
     pub(crate) fn standing_family(&self, account: AccountId) -> impl Iterator<Item = AccountId> + '_ {
         let owner = self.standing(account);
-        let subs = (self.protocol_version >= ProtocolVersion::V97).then(|| self.linked_sub_accounts(owner));
+        let subs = (self.protocol_version >= ProtocolVersion::V98).then(|| self.linked_sub_accounts(owner));
         std::iter::once(owner).chain(subs.into_iter().flatten().map(|(_, sub)| sub))
     }
 
@@ -38,10 +38,10 @@ impl Engine {
             .any(|member| self.accounts.get(&member).is_some_and(|acct| acct.balance.is_negative()))
     }
 
-    /// When `version` activates `V97` over the log, joins each sub-account's toxicity score, open period result
+    /// When `version` activates `V98` over the log, joins each sub-account's toxicity score, open period result
     /// and emission ledger to its owner's, in the sub-accounts' order. Entitlements stay where they were earned.
     pub(crate) fn start_owner_standing(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V97 || version < ProtocolVersion::V97 {
+        if self.protocol_version >= ProtocolVersion::V98 || version < ProtocolVersion::V98 {
             return;
         }
         let links: Vec<(AccountId, AccountId)> =

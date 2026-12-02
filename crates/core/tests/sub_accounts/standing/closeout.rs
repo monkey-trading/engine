@@ -1,4 +1,4 @@
-//! From `V97`, a sub-account's portfolio close-out scores a group's later members at the tier its earlier fills
+//! From `V98`, a sub-account's portfolio close-out scores a group's later members at the tier its earlier fills
 //! leave its owner, counting the volume of every account of the owner, as `portfolio_new_risk/closeout_tier.rs`
 //! scores an account's own.
 
@@ -15,7 +15,7 @@ use crate::common::portfolio::{pairs, params_with};
 use crate::common::sub_accounts::{factory, open, sub, transfer};
 use crate::common::weekend::{GOLD, client, genesis_with_params, globex};
 use crate::common::{AAPL, BTC, ETH, f};
-use crate::standing::{V96, V97, fill};
+use crate::standing::{V97, V98, fill};
 
 #[test]
 fn a_sub_accounts_close_out_scores_its_later_members_at_its_owners_tier() {
@@ -24,8 +24,8 @@ fn a_sub_accounts_close_out_scores_its_later_members_at_its_owners_tier() {
     // where the base profit fee is waived. BTC falls to 58,400 and its $584k close-out lifts the owner, not the
     // sub-account alone, to tier 1: there the pair restores the level and AAPL stays, while scored at the
     // sub-account's own tier 0, AAPL, gaining more per dollar, closes first.
-    assert_eq!(close_out(V97), (vec![BTC, ETH], f("1000")));
-    assert_eq!(close_out(V96), (vec![AAPL, BTC, ETH], Fixed::ZERO));
+    assert_eq!(close_out(V98), (vec![BTC, ETH], f("1000")));
+    assert_eq!(close_out(V97), (vec![AAPL, BTC, ETH], Fixed::ZERO));
 }
 
 /// The close-out above at `version`: the markets it closes in order, and the AAPL left.

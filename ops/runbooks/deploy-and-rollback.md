@@ -339,7 +339,7 @@ again before the registry records it.**
 
    Write the address to `custody.sub_accounts.factory` and the hash to
    `custody.sub_accounts.init_code_hash`. A release that names them opens sub-accounts to customers:
-   the trading server records the factory in its log once protocol V97 is in force, and a log that has
+   the trading server records the factory in its log once protocol V98 is in force, and a log that has
    recorded one refuses a configuration that names another.
 
 ## Deploy the rotation contracts

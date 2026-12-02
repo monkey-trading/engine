@@ -4,7 +4,7 @@
 //! without the FX index (`levels::keys`), so an FX move changes no key. Each is recomputed when one of
 //! those changes:
 //! - a fill or a level change re-keys its position (`Engine::record_levels`);
-//! - an account's inputs are read again after every fill and markout of it, from `V97` of any account in
+//! - an account's inputs are read again after every fill and markout of it, from `V98` of any account in
 //!   its standing family (`sub_accounts::standing`), and whenever the time its volume book or decaying score
 //!   could next move them comes: the next lot to count, or each UTC midnight while the book holds any
 //!   volume, on the hold clock, and the next decay step on sequenced time; a change re-keys its levels;
@@ -74,7 +74,7 @@ impl Engine {
     }
 
     /// From `V79`, reads `account`'s inputs again after a fill or markout changed its volume book or
-    /// score, re-keying its levels if they moved; from `V97` those of every account in its standing family,
+    /// score, re-keying its levels if they moved; from `V98` those of every account in its standing family,
     /// whose tier and add-on that book or score sets too (`Engine::standing_family`).
     pub(crate) fn refresh_level_inputs(&mut self, account: AccountId) {
         if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
@@ -201,7 +201,7 @@ impl Engine {
     /// fills a tier needs, and the next hold-clock time its volume tier may move: its next lot to count,
     /// or while its book holds any volume, the next UTC midnight. A lot that has counted stays in its lot
     /// until a fill settles the book, so a book holding only lots counts volume a midnight can drop. From
-    /// `V97` the score is its standing account's and the books are its standing family's.
+    /// `V98` the score is its standing account's and the books are its standing family's.
     fn next_level_checks(&self, account: AccountId) -> (Option<Millis>, Option<Millis>) {
         let (now, hold_clock) = (self.now, self.hold_clock_time());
         let decay = self

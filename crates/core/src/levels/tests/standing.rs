@@ -1,4 +1,4 @@
-//! From `V97`, a sub-account's level keys follow its owner's standing: a fill or markout of any account of the owner
+//! From `V98`, a sub-account's level keys follow its owner's standing: a fill or markout of any account of the owner
 //! reads the inputs of every account of the owner again and schedules each one's next read from all of their books
 //! and the owner's score, so a lot another account counts, which moves the tier pricing the sub-account's close, and
 //! the owner's score decaying past its tier, each re-key its levels.
@@ -72,9 +72,9 @@ fn the_owners_score_decaying_past_its_tier_re_keys_a_sub_accounts_stop_loss() {
     assert!(after.mid < before.mid, "{after:?} {before:?}");
 }
 
-/// `setup_at(V97)` with the factory recorded and client 10's sub-account 0 open, holding $1,000,000.
+/// `setup_at(V98)` with the factory recorded and client 10's sub-account 0 open, holding $1,000,000.
 fn family() -> (Harness, Client, crate::types::AccountId) {
-    let (mut h, mut clients) = setup_at(ProtocolVersion::V97);
+    let (mut h, mut clients) = setup_at(ProtocolVersion::V98);
     let owner = clients.swap_remove(0);
     h.admin(AdminCommand::SetSubAccountFactory(factory()));
     assert!(matches!(open(&mut h, &owner, 0)[..], [Event::SubAccountOpened(_)]));

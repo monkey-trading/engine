@@ -1,4 +1,4 @@
-//! The `V97` dev scenario: a sub-account's standing is its owner's, through the signed routes and the account read
+//! The `V98` dev scenario: a sub-account's standing is its owner's, through the signed routes and the account read
 //! on deterministic time. The node's tier table is dev's with thresholds a few fills reach in a day ($200k, $400k
 //! and $10M), the activation's benefits, no margin floor, resting-order limits of 2 to 5 and request rates of 100 to
 //! 400 a second. The owner opens three sub-accounts and moves cash into them.

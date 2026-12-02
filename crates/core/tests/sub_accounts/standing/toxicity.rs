@@ -1,5 +1,5 @@
-//! From `V97`, the toxicity score is the owner's: a sub-account's markouts score its owner, whose add-on prices
-//! every account of the owner, and a round trip is matched within one account; before `V97` each account is scored
+//! From `V98`, the toxicity score is the owner's: a sub-account's markouts score its owner, whose add-on prices
+//! every account of the owner, and a round trip is matched within one account; before `V98` each account is scored
 //! alone.
 
 use engine_core::Fixed;
@@ -9,13 +9,13 @@ use engine_core::types::{AccountId, Side};
 
 use crate::common::toxicity::{BAND_BPS, OFF_GRID_MS, mark};
 use crate::common::{BTC, Client, Harness, f};
-use crate::standing::{V96, V97, family, fill};
+use crate::standing::{V97, V98, family, fill};
 
 #[test]
 fn a_sub_accounts_markouts_score_the_owner_and_its_add_on_prices_every_account() {
     // 25 buys in the first sub-account, each followed a horizon later by a rise of 2bp, score about 8.9: the
     // second tier, 5bp.
-    let (mut h, owner, subs) = toxic(V97);
+    let (mut h, owner, subs) = toxic(V98);
     let read = |h: &Harness, account: AccountId| h.engine.toxicity_standing(account).expect("V54 scores");
     let scored = read(&h, owner.account);
     assert_eq!((scored.tier, scored.add_on_bps, scored.fills), (2, 5, f("25")));
@@ -28,8 +28,8 @@ fn a_sub_accounts_markouts_score_the_owner_and_its_add_on_prices_every_account()
 }
 
 #[test]
-fn before_v97_a_sub_accounts_markouts_score_it_alone() {
-    let (mut h, owner, subs) = toxic(V96);
+fn before_v98_a_sub_accounts_markouts_score_it_alone() {
+    let (mut h, owner, subs) = toxic(V97);
     let read = |h: &Harness, account: AccountId| h.engine.toxicity_standing(account).expect("V54 scores");
     assert_eq!(read(&h, subs[0]).tier, 2);
     assert_eq!(
@@ -43,7 +43,7 @@ fn before_v97_a_sub_accounts_markouts_score_it_alone() {
 #[test]
 fn a_round_trip_is_matched_within_one_account_and_not_across_two() {
     // A buy and a sell at one index in the same account match and score nothing; in two accounts each scores.
-    let (mut h, owner, subs) = family(V97);
+    let (mut h, owner, subs) = family(V98);
     h.advance(OFF_GRID_MS);
     h.price(BTC, "100000");
     fill(&mut h, &owner, subs[0], (BTC, Side::Buy, "0.1"), "100000");

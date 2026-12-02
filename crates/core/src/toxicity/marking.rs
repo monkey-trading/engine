@@ -91,7 +91,7 @@ impl Engine {
 
     /// From `V54`, scores each markout that has fallen due: the share of its fill no round trip
     /// matched, against its market's tradeable index now, in standard errors of the market's markout
-    /// spread (see `toxicity`), into its account's score, from `V97` its standing account's. A markout with
+    /// spread (see `toxicity`), into its account's score, from `V98` its standing account's. A markout with
     /// no tradeable index waits for one, and one still waiting a horizon after it fell due, or one fully
     /// matched, is dropped unscored.
     pub(crate) fn score_toxicity(&mut self) {
@@ -121,7 +121,7 @@ impl Engine {
             let errors = markout_bps(&markout, index).div_rounded(spread, Rounding::Up);
             let notional = markout.notional.mul_div(unmatched, markout.qty, Rounding::Down);
             let share = unmatched.div_rounded(markout.qty, Rounding::Down);
-            // From `V97` a sub-account's markout scores its owner (`sub_accounts::standing`).
+            // From `V98` a sub-account's markout scores its owner (`sub_accounts::standing`).
             let scored = self.standing(markout.account);
             let score = self.toxicity_scores.entry(scored).or_default();
             *score = score.decayed_to(now);

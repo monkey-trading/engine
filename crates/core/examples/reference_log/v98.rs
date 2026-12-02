@@ -1,4 +1,4 @@
-//! The session's `V97` part: the owner's standing. A vote activates the version, which joins the toxicity scores,
+//! The session's `V98` part: the owner's standing. A vote activates the version, which joins the toxicity scores,
 //! open period results and emission ledgers of the `V94` part's two sub-accounts to their owner's, and leaves each
 //! one's entitlement at its address. The owner's main account and its second sub-account each lose on a BTC round
 //! trip: every account of the owner reads one volume standing and one toxicity score, and the period's close
@@ -22,7 +22,7 @@ const OWNER_SEED: u8 = 0x94;
 /// This part's proposal id.
 const PROPOSAL: u64 = 930;
 
-/// Activates `V97` by vote; then the owner's standing described above.
+/// Activates `V98` by vote; then the owner's standing described above.
 pub(crate) fn session(h: &mut Harness) {
     let owner = Client { expires_at: h.ts + 60_000, ..Client::new(OWNER_SEED) };
     let (closed_out, kept) = (sub(&owner, 0), sub(&owner, 1));
@@ -30,11 +30,11 @@ pub(crate) fn session(h: &mut Harness) {
     let earned: Fixed = family.iter().map(|account| h.engine.emission_earned(*account)).sum();
     let entitled = [closed_out, kept].map(|account| h.engine.entitlement(account));
 
-    let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V97 };
+    let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V98 };
     scheduled(h, PROPOSAL, &activation);
     h.advance(NOTICE_MS);
     applied(h, PROPOSAL, activation);
-    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V97);
+    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V98);
     // An activation leaves the rollovers its notice spanned to the next command.
     h.cmd(Command::Tick);
     // The owner holds its sub-accounts' scores and ledgers; the entitlement stays where it was earned.

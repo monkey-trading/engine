@@ -336,7 +336,7 @@ impl Engine {
         (self.protocol_version >= ProtocolVersion::V59 && !tiers.is_empty()).then_some(tiers.as_slice())
     }
 
-    /// The volume tier `account` trades at now: from `V59`, the highest its counted volume reaches, from `V97`
+    /// The volume tier `account` trades at now: from `V59`, the highest its counted volume reaches, from `V98`
     /// with its standing family's (`standing_window`), and 0 before it.
     pub fn volume_tier(&self, account: AccountId) -> usize {
         self.volume_tier_at(account, self.hold_clock_time())
@@ -352,7 +352,7 @@ impl Engine {
     }
 
     /// The volume counted toward `account`'s tier on each day of the window that ends on `at`'s day: its book's
-    /// (`AccountVolume::window`), from `V97` with those of every account in its standing family added day by
+    /// (`AccountVolume::window`), from `V98` with those of every account in its standing family added day by
     /// day (`Engine::standing_family`), each less the lots a catch-up counted early (`without_early`).
     pub(crate) fn standing_window(&self, account: AccountId, at: Millis) -> [Fixed; WINDOW_DAYS] {
         let mut window = [Fixed::ZERO; WINDOW_DAYS];
@@ -389,7 +389,7 @@ impl Engine {
     }
 
     /// `account`'s volume, tier, progress towards each tier and best-price bound in each market, from
-    /// `V59`, from `V97` counting every book of its standing family (`Engine::standing_family`); `None` before
+    /// `V59`, from `V98` counting every book of its standing family (`Engine::standing_family`); `None` before
     /// `V59`.
     pub fn volume_standing(&self, account: AccountId) -> Option<VolumeStanding> {
         let tiers = self.volume_tiers_in_force()?;

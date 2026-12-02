@@ -1,4 +1,4 @@
-//! From `V97`, MONKEY emissions are the owner's: every account's losses weigh one allocation to the owner, a
+//! From `V98`, MONKEY emissions are the owner's: every account's losses weigh one allocation to the owner, a
 //! sub-account's write-off is charged against the owner's earned weight, and the owner's weight is forfeited while
 //! any of its accounts holds negative cash at the cutoff; the activation joins each sub-account's toxicity score,
 //! open period result and emission ledger to its owner's, leaving its entitlement at its address.
@@ -14,14 +14,14 @@ use crate::common::emissions::{allocations, next_period};
 use crate::common::toxicity::mark;
 use crate::common::weekend::GOLD;
 use crate::common::{BTC, Client, ETH, Harness};
-use crate::standing::{V96, V97, family, fill, reprice};
+use crate::standing::{V97, V98, family, fill, reprice};
 
 /// The period budget, in base units.
 const BUDGET: u128 = 1_000_000;
 
 #[test]
 fn every_accounts_losses_weigh_one_allocation_to_the_owner() {
-    let (mut h, owner, subs) = emitting(V97);
+    let (mut h, owner, subs) = emitting(V98);
     let lost = lose_in_each(&mut h, &owner, subs);
     let allocated = allocations(&next_period(&mut h));
     assert_eq!(allocated.len(), 1, "{allocated:?}");
@@ -29,8 +29,8 @@ fn every_accounts_losses_weigh_one_allocation_to_the_owner() {
     assert_eq!((account, weight, amount), (owner.account, lost.iter().copied().sum(), BUDGET));
     assert_eq!(h.engine.entitlement(owner.account), TokenUnits(BUDGET));
     assert!(subs.iter().all(|account| h.engine.entitlement(*account) == TokenUnits(0)));
-    // Before `V97` each account's own loss earns its own share.
-    let (mut h, owner, subs) = emitting(V96);
+    // Before `V98` each account's own loss earns its own share.
+    let (mut h, owner, subs) = emitting(V97);
     let lost = lose_in_each(&mut h, &owner, subs);
     let allocated = allocations(&next_period(&mut h));
     let shares: Vec<(AccountId, Fixed)> = allocated.iter().map(|(account, _, weight, _)| (*account, *weight)).collect();
@@ -44,7 +44,7 @@ fn a_bust_sub_accounts_write_off_is_charged_against_the_owners_earned_weight() {
     // The main account earns weight; then the first sub-account's cash goes negative and, a period later, a gap
     // closes it out flat and the house writes its balance off. The owner's weight is forfeited for the period that
     // ends on the negative cash, and the write-off, which no loss of that later period absorbs, is the owner's debt.
-    let (mut h, owner, subs) = emitting(V97);
+    let (mut h, owner, subs) = emitting(V98);
     let earned = lose(&mut h, &owner, owner.account, (GOLD, "20"), ("2000", "1900"));
     assert_eq!(
         allocations(&next_period(&mut h)).iter().map(|a| (a.0, a.2)).collect::<Vec<_>>(),
@@ -59,8 +59,8 @@ fn a_bust_sub_accounts_write_off_is_charged_against_the_owners_earned_weight() {
     let next = lose(&mut h, &owner, owner.account, (GOLD, "20"), ("2000", "1900"));
     let allocated = allocations(&next_period(&mut h));
     assert_eq!(allocated.iter().map(|a| (a.0, a.2)).collect::<Vec<_>>(), [(owner.account, next - written_off)]);
-    // Before `V97` the sub-account never earned, so nothing is charged and the owner keeps all it earned.
-    let (mut h, owner, subs) = emitting(V96);
+    // Before `V98` the sub-account never earned, so nothing is charged and the owner keeps all it earned.
+    let (mut h, owner, subs) = emitting(V97);
     let earned = lose(&mut h, &owner, owner.account, (GOLD, "20"), ("2000", "1900"));
     next_period(&mut h);
     bust(&mut h, &owner, subs[0]);
@@ -71,8 +71,8 @@ fn a_bust_sub_accounts_write_off_is_charged_against_the_owners_earned_weight() {
 #[test]
 fn the_activation_joins_each_sub_accounts_score_result_and_ledger_to_its_owner() {
     for main_scored in [true, false] {
-        let (mut h, owner, subs) = emitting(V96);
-        // Under `V96` the first sub-account earns a period's weight and an entitlement of its own.
+        let (mut h, owner, subs) = emitting(V97);
+        // Under `V97` the first sub-account earns a period's weight and an entitlement of its own.
         lose(&mut h, &owner, subs[0], (BTC, "0.1"), ("100000", "99000"));
         next_period(&mut h);
         let (entitled, earned) = (h.engine.entitlement(subs[0]), h.engine.emission_earned(subs[0]));
@@ -87,7 +87,7 @@ fn the_activation_joins_each_sub_accounts_score_result_and_ledger_to_its_owner()
         assert!(traders.iter().all(|account| fills(&h, *account).is_positive()));
         assert_eq!(fills(&h, owner.account).is_positive(), main_scored);
         let scored: Fixed = [owner.account, subs[0], subs[1]].iter().map(|account| fills(&h, *account)).sum();
-        h.admin(AdminCommand::ActivateProtocol { version: V97 });
+        h.admin(AdminCommand::ActivateProtocol { version: V98 });
         // The owner holds the joined score, the joined open result and the sub-account's ledger.
         assert!([owner.account, subs[0], subs[1]].iter().all(|account| fills(&h, *account) == scored));
         let results = h.engine.period_results();
@@ -103,9 +103,9 @@ fn the_activation_joins_each_sub_accounts_score_result_and_ledger_to_its_owner()
 
 #[test]
 fn the_activation_joins_a_sub_accounts_emission_debt_which_the_owners_next_loss_pays() {
-    // Under `V96` the main account and the first sub-account each earn a period's weight; then the sub-account's
+    // Under `V97` the main account and the first sub-account each earn a period's weight; then the sub-account's
     // write-off, which no loss of its period absorbs, is charged against the weight it earned.
-    let (mut h, owner, subs) = emitting(V96);
+    let (mut h, owner, subs) = emitting(V97);
     let main = lose(&mut h, &owner, owner.account, (GOLD, "20"), ("2000", "1900"));
     let sub = lose(&mut h, &owner, subs[0], (BTC, "0.1"), ("100000", "99000"));
     next_period(&mut h);
@@ -113,7 +113,7 @@ fn the_activation_joins_a_sub_accounts_emission_debt_which_the_owners_next_loss_
     let debt = h.engine.emission_debt(subs[0]);
     assert!(debt.is_positive() && debt == sub.min(written_off), "{debt} {sub} {written_off}");
     assert_eq!(h.engine.emission_earned(owner.account), main);
-    h.admin(AdminCommand::ActivateProtocol { version: V97 });
+    h.admin(AdminCommand::ActivateProtocol { version: V98 });
     // The owner's ledger holds both accounts' earned weight and debt, and the sub-account's is gone.
     let ledger = |h: &Harness, account: AccountId| (h.engine.emission_debt(account), h.engine.emission_earned(account));
     assert_eq!(ledger(&h, owner.account), (debt, main + sub - debt));

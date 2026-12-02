@@ -1,5 +1,5 @@
 //! Sub-accounts from `V94`: the config's sub-account factory recorded once, a log recording another or a config
-//! naming none refused, and the record waiting through a passed activation of `V94` for `V97`, from which a
+//! naming none refused, and the record waiting through a passed activation of `V94` for `V98`, from which a
 //! sub-account's standing is its owner's, whether the node or a passed vote activates it.
 
 use super::*;
@@ -36,22 +36,22 @@ fn the_config_factory_is_recorded_once_and_another_or_none_is_refused() {
 }
 
 #[test]
-fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation_of_v97() {
+fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation_of_v98() {
     let (dir, _clock, mut seq) = voted_v94("sub-accounts-voted");
-    // From `V65` no vote governs without a rotation set, so the node's own activation brings `V97`, and the
+    // From `V65` no vote governs without a rotation set, so the node's own activation brings `V98`, and the
     // factory after it.
     seq.activate_protocol().unwrap();
     seq.flush().unwrap();
     let written = commands(&log_entries(&dir));
-    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V97 });
+    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V98 });
     let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
     assert_eq!(written[written.len() - 2..], [activated, record], "recorded after it, once");
     assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));
 }
 
 #[test]
-fn while_votes_govern_a_passed_activation_of_v97_is_followed_by_the_factory() {
-    let (dir, clock, mut seq) = voted_v94("sub-accounts-voted-v97");
+fn while_votes_govern_a_passed_activation_of_v98_is_followed_by_the_factory() {
+    let (dir, clock, mut seq) = voted_v94("sub-accounts-voted-v98");
     // A rotation set in effect lets votes govern from `V65`: the node's activation waits for a vote.
     let now = seq.engine.now();
     super::governance::adopt_set(&mut seq, now);
@@ -59,7 +59,7 @@ fn while_votes_govern_a_passed_activation_of_v97_is_followed_by_the_factory() {
     seq.flush().unwrap();
     assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V94);
     assert_eq!(seq.engine.sub_account_factory(), None);
-    let after = pass_activation(&dir, &clock, &mut seq, 4, ProtocolVersion::V97);
+    let after = pass_activation(&dir, &clock, &mut seq, 4, ProtocolVersion::V98);
     let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
     assert_eq!(after, [record, Command::Tick], "recorded after it, once");
     assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));

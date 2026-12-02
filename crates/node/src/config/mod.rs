@@ -221,7 +221,7 @@ pub struct CustodySection {
     pub vault: String,
     /// The chain connection; present exactly when `provider = "evm"`.
     pub evm: Option<EvmCustodySection>,
-    /// The sub-account factory the node records once `V97` is in force, checked against the chain under EVM
+    /// The sub-account factory the node records once `V98` is in force, checked against the chain under EVM
     /// custody.
     pub sub_accounts: Option<engine_core::sub_accounts::SubAccountFactory>,
 }

@@ -189,7 +189,7 @@ penalty = { initial_bps = 10000, decay = "730d" } # OWNER: confirm the haircut a
 
 # The SubAccountFactory whose clones are the sub-accounts' addresses, and the keccak-256 of the clone init
 # code it reports (cloneInitCodeHash()). A start reads both through the custody quorum at a final block, and
-# the node records them in the log once protocol V97 is in force, which opens sub-accounts to customers. A log
+# the node records them in the log once protocol V98 is in force, which opens sub-accounts to customers. A log
 # that records another factory refuses to start.
 [custody.sub_accounts]
 factory = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # REPLACE: the SubAccountFactory on Arbitrum One

@@ -24,7 +24,7 @@
 //!   thresholds and add-ons move only after a seven-day notice, within ±50% of launch, with an add-on
 //!   of at least 1 bp; a market's floor is set at its listing and fixed after. The activation gives a
 //!   market listed before it with no floor its asset class's (`default_markout_floor_bps`).
-//! - **Owner.** From `V97` a sub-account's markouts score its owner's score, whose tier prices every account
+//! - **Owner.** From `V98` a sub-account's markouts score its owner's score, whose tier prices every account
 //!   of the owner (`sub_accounts::standing`); round trips are still matched within each account.
 
 use std::ops::RangeInclusive;
@@ -250,7 +250,7 @@ fn isqrt(n: U256) -> U256 {
 
 impl Engine {
     /// The spread `account`'s toxicity adds to its next fill but a close-out, in bps: from `V54` its
-    /// score's tier's, from `V97` its standing account's score (`Engine::standing`), and before `V54` the
+    /// score's tier's, from `V98` its standing account's score (`Engine::standing`), and before `V54` the
     /// tier its `V11` score reaches.
     pub fn toxicity_add_on_bps(&self, account: AccountId) -> i64 {
         let Some(params) = &self.params else { return 0 };
@@ -263,7 +263,7 @@ impl Engine {
     }
 
     /// From `V54`, `account`'s score, its decayed fills, its tier and the spread the tier adds, as of
-    /// the sequenced time, from `V97` its standing account's; neutral for an account never scored. `None`
+    /// the sequenced time, from `V98` its standing account's; neutral for an account never scored. `None`
     /// before `V54`.
     pub fn toxicity_standing(&self, account: AccountId) -> Option<ToxicityStanding> {
         if self.protocol_version < ProtocolVersion::V54 {

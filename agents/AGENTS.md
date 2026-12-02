@@ -152,7 +152,7 @@ an index: load only the rule whose hint matches the current action.
   sequence (`auth.rs`), screening and declarations resolve through the owner (`Engine::standing_account`), a signed,
   screened `AccessTransferFunds` moves at most `withdrawable(source)` between an owner's accounts, and a
   sub-account's withdrawal is refused; the derivation vectors `tests/fixtures/sub_accounts.json` are shared with the
-  factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`; from `V97` a sub-account's standing is
+  factory's forge tests, `tests/sub_accounts.rs` and `tests/sub_accounts/`; from `V98` a sub-account's standing is
   its owner's (`sub_accounts/standing.rs`, `Engine::standing` and `standing_family`): each account keeps its own
   volume book and the owner's tier is the one all its books reach together, day by day, every account of the owner
   trading at it with its benefits, margin floors and limits, resting orders and requests still counted per account;
@@ -904,7 +904,7 @@ an index: load only the rule whose hint matches the current action.
   The optional `[custody.evm.staking.registry.fault_proof]` names the FaultProof contract and the
   penalty (`initial_bps`, `decay`) the node records once `V70` is in force; it needs the schedule.
   The optional `[custody.sub_accounts]` names the sub-account factory and its clone init-code hash, which the node
-  records once `V97` is in force (`sequencer::required::SUB_ACCOUNTS_FROM`), so no log opens a sub-account with a
+  records once `V98` is in force (`sequencer::required::SUB_ACCOUNTS_FROM`), so no log opens a sub-account with a
   standing of its own, after the custody quorum reads both from the chain (`custody/sub_accounts.rs`, Critical
   `sub_account_factory_mismatch`); a log recording another is refused. The release configs name the factory deployed
   for their chain, which opens sub-accounts to customers.
@@ -1357,7 +1357,7 @@ an index: load only the rule whose hint matches the current action.
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
   scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
-  log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V97`, on a dev node on deterministic time
+  log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts
   counting volume toward one tier every account reads, each sub-account resting orders up to that tier's limit on its
   own, one sub-account's toxic fills moving the owner's one score and every account's add-on, a MONKEY period

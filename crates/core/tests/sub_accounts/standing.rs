@@ -1,7 +1,7 @@
-//! From `V97`, a sub-account's standing is its owner's, through `Engine::apply`: the volume every account of an
+//! From `V98`, a sub-account's standing is its owner's, through `Engine::apply`: the volume every account of an
 //! owner counts reaches one tier, which each of them trades at with its best-price bound, margin floor, fee and
 //! financing discounts, request rate and resting-order limit, each account still resting its own orders; before
-//! `V97` each account trades at its own tier. The toxicity score is in `standing/toxicity.rs` and emissions are in
+//! `V98` each account trades at its own tier. The toxicity score is in `standing/toxicity.rs` and emissions are in
 //! `standing/emissions.rs`.
 
 use engine_core::command::{AdminCommand, Command};
@@ -22,15 +22,15 @@ use crate::common::toxicity::v54_params;
 use crate::common::weekend::{GOLD, client, genesis_with_params, globex};
 use crate::common::{BTC, Client, ETH, Harness, f};
 
-pub(crate) const V96: ProtocolVersion = ProtocolVersion::V96;
 pub(crate) const V97: ProtocolVersion = ProtocolVersion::V97;
+pub(crate) const V98: ProtocolVersion = ProtocolVersion::V98;
 const MINUTE_MS: i64 = 60_000;
 
 #[test]
 fn every_accounts_volume_counts_toward_the_owners_one_tier() {
     // $150k of gold from each account: alone each would reach tier 1, together they reach tier 2.
-    let own = gold_standings(V96);
-    let (mut h, owner, subs) = family(V97);
+    let own = gold_standings(V97);
+    let (mut h, owner, subs) = family(V98);
     let accounts = [owner.account, subs[0], subs[1]];
     // Until the sells have been held a minute, every account reads all three as pending.
     let sold: Fixed = accounts
@@ -69,8 +69,8 @@ fn every_accounts_volume_counts_toward_the_owners_one_tier() {
 }
 
 #[test]
-fn before_v97_each_account_trades_at_its_own_tier_and_limit() {
-    let (mut h, owner, subs) = family(V96);
+fn before_v98_each_account_trades_at_its_own_tier_and_limit() {
+    let (mut h, owner, subs) = family(V97);
     count_gold(&mut h, &owner, &[owner.account, subs[0], subs[1]], "75");
     for account in [owner.account, subs[0], subs[1]] {
         let standing = h.engine.volume_standing(account).expect("V59 counts volume");
@@ -79,7 +79,7 @@ fn before_v97_each_account_trades_at_its_own_tier_and_limit() {
     // The same buy pays 1bp on tier 1's $500k and 2bp on the $100k past it: $70 over 6 units, rounded up.
     assert_eq!(fill(&mut h, &owner, subs[1], (BTC, Side::Buy, "6"), "100000").price, f("100011.666666667"));
     // A sub-account that never traded rests at tier 0's two orders, though its owner is at tier 1.
-    let (mut h, owner, subs) = family(V96);
+    let (mut h, owner, subs) = family(V97);
     count_gold(&mut h, &owner, &[owner.account], "75");
     assert_eq!(rests(&mut h, &owner, subs[0], 3), Reject::TierOrderLimit { tier: 0, max: 2 });
 }
@@ -87,7 +87,7 @@ fn before_v97_each_account_trades_at_its_own_tier_and_limit() {
 #[test]
 fn a_sub_account_that_never_traded_takes_its_owners_benefits_and_margin_floor() {
     // $488k of gold from the main account alone reaches tier 2.
-    let (mut h, owner, subs) = family(V97);
+    let (mut h, owner, subs) = family(V98);
     count_gold(&mut h, &owner, &[owner.account], "244");
     let stranger = client(&mut h, 9, "200000");
     assert_eq!((h.engine.volume_tier(subs[0]), h.engine.volume_tier(stranger.account)), (2, 0));
@@ -125,7 +125,7 @@ fn a_sub_account_that_never_traded_takes_its_owners_benefits_and_margin_floor() 
 #[test]
 fn each_account_rests_its_own_orders_up_to_the_owners_tiers_limit() {
     // Tier 2 allows four resting orders an account.
-    let (mut h, owner, subs) = family(V97);
+    let (mut h, owner, subs) = family(V98);
     count_gold(&mut h, &owner, &[owner.account], "244");
     for account in [owner.account, subs[0], subs[1]] {
         assert_eq!(rests(&mut h, &owner, account, 5), Reject::TierOrderLimit { tier: 2, max: 4 });
