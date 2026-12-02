@@ -153,6 +153,17 @@ pub struct NotesRedemptionQueued {
     pub due: Millis,
 }
 
+/// The head of the redemption queue, due and unpaid because house cash does not cover it (`Engine::notes_redemption_held`):
+/// `owed` is what it pays at a note's value now, `available` the house cash it can be paid from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldRedemption {
+    pub ticket: u64,
+    pub account: AccountId,
+    pub due: Millis,
+    pub owed: Fixed,
+    pub available: Fixed,
+}
+
 /// `NotesRedeemed`: the redemption under `ticket` took `amount` of `account`'s claim and credited `paid` to its
 /// balance, at a note's value `value`; its claim is then `claim`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

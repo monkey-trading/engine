@@ -264,6 +264,47 @@ async fn the_house_loss_alert_pages_once_while_the_loss_crosses_its_threshold() 
     assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [fired]);
 }
 
+/// A held senior notes redemption pages once per ticket, with the ticket as its episode and the shortfall in the
+/// message, pages no more while later commands still find it unpaid, and resolves when the ticket is paid or the next
+/// one is held; a new process pages a head still held again.
+#[test]
+fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is_paid() {
+    use engine_core::notes::HeldRedemption;
+    let held = |ticket: u64| {
+        Some(HeldRedemption {
+            ticket,
+            account: AccountId([0xa1; 20]),
+            due: 7,
+            owed: Fixed::from_int(10_000_000),
+            available: Fixed::from_int(4_000_000),
+        })
+    };
+    let (fired, resolved) = (
+        |ticket: u64| (format!("notes_redemption_held{{ticket={ticket}}}"), false),
+        |ticket: u64| (format!("notes_redemption_held{{ticket={ticket}}}"), true),
+    );
+    let mut alert = NotesAlert::default();
+    let mut note = |held: Option<HeldRedemption>| -> Vec<(String, bool)> {
+        let lines = capture(|| alert.note(held));
+        lines.iter().map(|line| (line.key(), line.severity.is_none())).collect()
+    };
+    assert!(note(None).is_empty(), "nothing is held");
+    assert_eq!(note(held(3)), [fired(3)]);
+    assert!(note(held(3)).is_empty(), "every command that finds it unpaid pages nothing more");
+    assert_eq!(note(None), [resolved(3)], "the ticket is paid");
+    assert!(note(None).is_empty(), "resolved once");
+    assert_eq!(note(held(3)), [fired(3)], "a later hold of the ticket is a new episode");
+    assert_eq!(note(held(4)), [resolved(3), fired(4)], "the next ticket's hold ends the one before it");
+
+    let lines = capture(|| NotesAlert::default().note(held(4)));
+    let [line] = lines.as_slice() else { panic!("{lines:?}") };
+    assert!(line.summary.contains("6000000 USD more than house cash can pay"), "{}", line.summary);
+    assert_eq!(line.severity, Some(Severity::Warning));
+    assert_eq!(note(None), [resolved(4)]);
+    // After a restart a head still held pages again.
+    assert_eq!(capture(|| NotesAlert::default().note(held(4))).len(), 1);
+}
+
 // ── Helpers ──
 
 fn checkpoint(seq: u64, root: String) -> LogEntry {

@@ -69,7 +69,7 @@ use crate::history::derived::Derived;
 use crate::log::{LogEntry, LogWriter, SegmentedLog};
 use crate::metrics::Metrics;
 use crate::sequencer::alerts::{
-    BenchmarkAlerts, DeficitAlert, LossAlert, alert_on, reinstated_receipts, resolve_reversal,
+    BenchmarkAlerts, DeficitAlert, LossAlert, NotesAlert, alert_on, reinstated_receipts, resolve_reversal,
 };
 use crate::snapshot::{Progress, RecoveryBase};
 use crate::tee::EnclaveKey;
@@ -116,6 +116,8 @@ pub struct Sequencer {
     deficit: DeficitAlert,
     /// From `V62`, the alert for a house that has lost money to its clients over the trailing day.
     loss: LossAlert,
+    /// From `V95`, the alert for a due senior notes redemption that house cash cannot pay.
+    notes_alert: NotesAlert,
     /// Benchmark clears already emitted during this process, limited to listed names.
     benchmark_alerts: BenchmarkAlerts,
     access_alerts: AccessAlerts,
@@ -453,6 +455,7 @@ impl Sequencer {
         }
         self.deficit.note(self.engine.house_nav());
         self.loss.note(self.engine.house_loss_level(), || self.engine.house_loss().map_or(Fixed::ZERO, |r| r.loss));
+        self.notes_alert.note(self.engine.notes_redemption_held());
         if self.last_checkpoint != self.engine.last_seq()
             && (self.next_seq.is_multiple_of(self.checkpoint_every)
                 || (self.gate.is_some()

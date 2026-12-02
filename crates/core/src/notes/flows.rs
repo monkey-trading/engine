@@ -9,7 +9,7 @@ use crate::engine::Engine;
 use crate::event::{Event, Reject};
 use crate::fixed::Rounding;
 use crate::notes::{
-    MAX_PAYMENTS_PER_COMMAND, MIN_NOTES, NoteHolding, NoteRedemption, NotesAccrued, NotesRedeemed,
+    HeldRedemption, MAX_PAYMENTS_PER_COMMAND, MIN_NOTES, NoteHolding, NoteRedemption, NotesAccrued, NotesRedeemed,
     NotesRedemptionQueued, NotesSubscribed, YEAR_MS, refused, worth,
 };
 use crate::protocol::ProtocolVersion;
@@ -17,6 +17,15 @@ use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 
 /// Basis points in a whole.
 const BPS: i128 = 10_000;
+
+/// The queue's head once due: what `Engine::due_head` reads.
+struct DueHead {
+    ticket: u64,
+    queued: NoteRedemption,
+    amount: Fixed,
+    value: Fixed,
+    paid: Fixed,
+}
 
 impl Engine {
     /// Authorises and screens the request, then moves `amount` of the account's withdrawable cash into its notes at
@@ -104,16 +113,9 @@ impl Engine {
         }
         self.apply_waiting_terms(self.now, events);
         for _ in 0..MAX_PAYMENTS_PER_COMMAND {
-            let notes = self.notes.as_ref().expect("checked above");
-            let Some((&ticket, &queued)) = notes.queue.first_key_value() else { break };
-            if queued.due > self.now {
-                break;
-            }
-            let claim = notes.holdings.get(&queued.account).expect("a queued redemption's holding").claim;
-            let amount = if queued.whole { claim } else { queued.amount };
-            let value = self.note_value();
-            let paid = worth(amount, value);
-            if paid > self.house_cash - self.unfinalised_house_deposits {
+            let Some(head) = self.due_head() else { break };
+            let DueHead { ticket, queued, amount, value, paid } = head;
+            if paid > self.payable_cash() {
                 break;
             }
             let notes = self.notes.as_mut().expect("checked above");
@@ -132,6 +134,42 @@ impl Engine {
             let redeemed = NotesRedeemed { account: queued.account, ticket, amount, value, paid, claim: left };
             events.push(Event::NotesRedeemed(redeemed));
         }
+    }
+
+    /// The head of the queue if it is due: its ticket and redemption, the claim it takes, a note's value now and what
+    /// it pays, none for an empty queue or a head not yet due.
+    fn due_head(&self) -> Option<DueHead> {
+        let notes = self.notes.as_ref()?;
+        let (&ticket, &queued) = notes.queue.first_key_value()?;
+        if queued.due > self.now {
+            return None;
+        }
+        let claim = notes.holdings.get(&queued.account).expect("a queued redemption's holding").claim;
+        let amount = if queued.whole { claim } else { queued.amount };
+        let value = self.note_value();
+        Some(DueHead { ticket, queued, amount, value, paid: worth(amount, value) })
+    }
+
+    /// The house cash a redemption can be paid from: not the house's deposits awaiting finality.
+    fn payable_cash(&self) -> Fixed {
+        self.house_cash - self.unfinalised_house_deposits
+    }
+
+    /// The head of the redemption queue while it is due and house cash cannot pay it, which holds every ticket behind
+    /// it: what `process_notes` stops at.
+    pub fn notes_redemption_held(&self) -> Option<HeldRedemption> {
+        if self.protocol_version < ProtocolVersion::V95 {
+            return None;
+        }
+        let DueHead { ticket, queued, paid, .. } = self.due_head()?;
+        let available = self.payable_cash();
+        (paid > available).then_some(HeldRedemption {
+            ticket,
+            account: queued.account,
+            due: queued.due,
+            owed: paid,
+            available,
+        })
     }
 
     /// From `V95`, before every command acts: accrues every holding to each staking epoch's end the sequenced time has
