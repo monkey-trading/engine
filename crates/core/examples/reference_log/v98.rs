@@ -2,16 +2,19 @@
 //! open period results and emission ledgers of the `V94` part's two sub-accounts to their owner's, and leaves each
 //! one's entitlement at its address. The owner's main account and its second sub-account each lose on a BTC round
 //! trip: every account of the owner reads one volume standing and one toxicity score, and the period's close
-//! allocates to the owner alone. The session then freezes again, as a carry's source must.
+//! allocates to the owner alone. The session ends holding a trail on a long and a resting order naming one, whose
+//! record price the root binds, and freezes again, as a carry's source must.
 
 use engine_core::Fixed;
-use engine_core::command::{AdminCommand, Command};
+use engine_core::command::{AdminCommand, Command, OrderKind};
 use engine_core::event::Event;
+use engine_core::levels::{PositionLevels, Trail};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Side};
 
 use crate::common::events::only_fill;
+use crate::common::levels::order_with;
 use crate::common::sub_accounts::{sub, trade};
 use crate::common::{BTC, Client, Harness};
 use crate::v81::{applied, mark, scheduled};
@@ -70,5 +73,18 @@ pub(crate) fn session(h: &mut Harness) {
         .collect();
     assert!(allocated.contains(&owner.account), "{events:?}");
     assert!(!allocated.contains(&closed_out) && !allocated.contains(&kept), "{events:?}");
+    // The `V97` part's gap filled the `V96` part's trails; the session ends holding a trail on a long and a
+    // resting order naming one again, which the root binds.
+    let now = mark(h, BTC);
+    h.price(BTC, &now.to_string());
+    let trail =
+        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(150)), guaranteed: false };
+    let quoted = OrderKind::Market { quoted: now, max_slippage_bps: None };
+    let events = order_with(h, &owner, BTC, Side::Buy, "0.1", quoted, false, trail);
+    assert!(h.engine.trailing_stop(owner.account, BTC).is_some(), "{events:?}");
+    let limit = OrderKind::Limit { price: now - now.mul_bps(300) };
+    let events = order_with(h, &owner, BTC, Side::Buy, "0.1", limit, false, trail);
+    assert!(events.iter().any(|event| matches!(event, Event::OrderAccepted { .. })), "{events:?}");
+    assert_eq!(h.engine.markets()[&BTC].trail_peaks.held(), 1);
     freeze(h);
 }

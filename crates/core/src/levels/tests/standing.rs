@@ -108,6 +108,7 @@ fn set_for(
         take_profit: levels.take_profit,
         stop_loss: levels.stop_loss,
         trail_bps: None,
+        guaranteed_stop: false,
         auth: None,
     };
     let (nonce, expires_at) = (h.engine.next_request_nonce(account), h.ts + 60_000);
