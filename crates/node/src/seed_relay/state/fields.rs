@@ -107,9 +107,10 @@ pub(super) const FULU: [Field; 38] = [
     Field::Integers(64),                                   // proposer_lookahead
 ];
 
-/// The Gloas `BeaconState`'s 46 fields, in order, all active in its progressive container: Fulu's,
-/// with its lists progressive, `latest_block_hash` in place of the execution payload header, and the
-/// builders' fields after `proposer_lookahead`.
+/// The Gloas `BeaconState`'s 46 fields, in order, all active in its progressive container: Fulu's, with
+/// its per-validator and pending lists progressive (`historical_roots`, `eth1_data_votes` and
+/// `historical_summaries` keep their limits), `latest_block_hash` in place of the execution payload
+/// header, and the builders' fields after `proposer_lookahead`.
 pub(super) const GLOAS: [Field; 46] = [
     Field::Fixed(&[8]),                                      // genesis_time
     Field::Fixed(&[32]),                                     // genesis_validators_root

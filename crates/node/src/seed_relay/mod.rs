@@ -12,8 +12,9 @@
 //!   `seed_relayer_balance_unreadable` (Warning) once it has stayed unreadable for ten minutes;
 //! - relays the earlier of the two later turns that has no seed: from the beacon node's finalized
 //!   header, or its child when the child carries no execution payload, the EIP-4788 entry that holds its
-//!   root, found through the Ethereum quorum, and its state's proof, in the layout the relay reads the state's fork version in. A failure raises
-//!   `seed_relay_failed` (Warning), which ends once both turns have seeds.
+//!   root, found through the Ethereum quorum, and its state's proof, in the layout the relay reads the
+//!   state's fork version in. A failure raises `seed_relay_failed` (Warning), which ends once both turns
+//!   have seeds.
 //!
 //! One relay transaction is in flight at a time, so none queues behind another, and every send names
 //! its nonce: one still waiting for a block after `resend_after` is replaced at its own nonce, and a
@@ -318,7 +319,14 @@ impl<C: SeedChains> SeedRelayer<C> {
         let value = submission + U256::from(L2_GAS_LIMIT) * self.l2_max_fee_per_gas;
         let input = ISeedRelay::relayCall { turn, witness: witness(timestamp, &header, &proof), fees }.abi_encode();
         let hash = self.chains.send(input, value, slot.nonce, slot.replacing).await?;
-        info!(relayed_turn = turn, epoch, seed = %proof.mix, tx = %hash, "relayed the turn's seed to Arbitrum");
+        info!(
+            relayed_turn = turn,
+            epoch,
+            slot = header.slot,
+            seed = %proof.mix,
+            tx = %hash,
+            "relayed the turn's seed to Arbitrum"
+        );
         self.metrics.relays.inc();
         self.in_flight = Some(InFlight { hash, turn, nonce: slot.nonce, at: Instant::now() });
         Ok(())
@@ -389,6 +397,12 @@ impl<C: SeedChains> SeedRelayer<C> {
                     // A child of `header`, after it and before the execution block that names the child.
                     let between = child.slot > header.slot && child.slot < header.slot + next;
                     ensure!(child.root() == found && child.parent_root == root && between, foreign());
+                    info!(
+                        finalized_slot = header.slot,
+                        slot = child.slot,
+                        "the execution block after the finalized block names its child, whose payload was withheld: \
+                         proving from the child"
+                    );
                     return Ok((child, timestamp));
                 }
                 None => continue,

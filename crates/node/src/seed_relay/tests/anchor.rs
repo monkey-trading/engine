@@ -56,3 +56,22 @@ async fn a_named_block_that_is_not_the_finalized_ones_child_is_refused() {
         assert!(failed.iter().any(|a| a["message"].contains("as its parent")), "{failed:?}");
     }
 }
+
+#[tokio::test]
+async fn a_child_header_that_does_not_hash_to_the_named_root_is_refused() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let finalized = slot_past(FINAL + 1);
+    let mut fake = Fake::of(Layout::Gloas, GLOAS, finalized + 1);
+    let parent = BeaconBlockHeader { slot: finalized, ..fake.header };
+    fake.header.parent_root = parent.root();
+    fake.finalized = Some(parent);
+    fake.roots = BTreeMap::from([(GENESIS + 12 * (finalized + 2), fake.header.root())]);
+    // The beacon node answers the named root with another block on the finalized one, in the window.
+    fake.served = Some(BeaconBlockHeader { proposer_index: fake.header.proposer_index + 1, ..fake.header });
+    let fake = Arc::new(fake);
+    relayer(&fake).poll().await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+    assert_eq!(*fake.states.lock().unwrap(), 0, "no state is read for a block the chain does not name");
+    let failed = named(&mut alerts, "seed_relay_failed");
+    assert!(failed.iter().any(|a| a["message"].contains("as its parent")), "{failed:?}");
+}

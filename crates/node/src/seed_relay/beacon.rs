@@ -182,6 +182,7 @@ mod tests {
     use axum::Router;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
+    use axum::routing::get;
     use tokio::net::TcpListener;
 
     use super::*;
@@ -242,6 +243,31 @@ mod tests {
         for version in ["fulu", "gloas"] {
             assert_eq!(serving(200, Some(version), b"state").await.state(7).await.unwrap(), b"state");
         }
+    }
+
+    #[tokio::test]
+    async fn a_block_header_is_read_at_its_root_under_the_base_path() {
+        let header = BeaconBlockHeader {
+            slot: 7,
+            proposer_index: 1,
+            parent_root: B256::repeat_byte(1),
+            state_root: B256::repeat_byte(2),
+            body_root: B256::repeat_byte(3),
+        };
+        let root = header.root();
+        let message = format!(
+            r#"{{"slot":"7","proposer_index":"1","parent_root":"{}","state_root":"{}","body_root":"{}"}}"#,
+            header.parent_root, header.state_root, header.body_root
+        );
+        let body = format!(r#"{{"data":{{"root":"{root}","header":{{"message":{message}}}}}}}"#);
+        let app = Router::new().route(&format!("/node/eth/v1/beacon/headers/{root}"), get(move || async move { body }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/node/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = BeaconApi::new(&cfg(&url)).unwrap();
+        assert_eq!(api.block_header(root).await.unwrap(), header);
+        let other = api.block_header(B256::repeat_byte(9)).await.unwrap_err();
+        assert!(format!("{other:#}").contains("the beacon API answered 404"), "{other:#}");
     }
 
     #[tokio::test]
