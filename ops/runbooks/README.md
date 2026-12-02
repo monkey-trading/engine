@@ -63,8 +63,9 @@ following parts says so where it does:
   floor, and a guest's sealed keys open again after a restart, as [SEV-SNP host](sev-snp-host.md)
   records. That host's firmware is below the floor that the release configurations set. The
   delivery of secrets and a handover between enclaves have not yet run on a real host.
-- **Staging is not yet running.** Its configuration is in
-  [config/release/staging.toml](../../config/release/staging.toml), but no host runs it. The
+- **Staging is not yet running.** Its three members' configurations are in
+  [config/release/](../../config/release), `staging.toml`, `staging-b.toml` and `staging-c.toml`,
+  but no host runs them. The
   deployment and rollback procedures have been checked against the parts that run locally, but not
   end to end.
 - **The values marked `OWNER` in [config/release/](../../config/release)** wait on the vendor

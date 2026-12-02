@@ -273,6 +273,14 @@ fn the_script_refuses_a_dev_image_no_secure_tsc_unlike_cpu_models_and_a_tags_mar
     // A staging member that takes another CPU model than the others, which check its quotes.
     fs::write(&staging, edit_line(&text, "stepping = ", |_| "stepping = 0x7F".into())).unwrap();
     refused(release_files(&repo, &scratch("models"), &[]), "differ from staging.toml's, which names the same vault");
+    fs::write(&staging, &text).unwrap();
+
+    // An operator candidate on production's vault is held to production's models, as its peers are.
+    let production = fs::read_to_string(repo.join("config/release/production.toml")).unwrap();
+    let candidate = edit_line(&production, "stepping = ", |_| "stepping = 0x7F".into());
+    write(&repo, "config/release/candidate.toml", &candidate);
+    let why = "candidate.toml's [[tee.cpu_models]] differ from production.toml's, which names the same vault";
+    refused(release_files(&repo, &scratch("candidate"), &[]), why);
 }
 
 #[test]

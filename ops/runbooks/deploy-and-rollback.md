@@ -76,14 +76,16 @@ from a tag of `main` and publishes them as a draft GitHub release, as
 touches a live system, but a tag and a published release need the owner's approval.
 
 1. **Set the configurations.** Through a pull request, set every value in
-   `config/release/production.toml`, `config/release/staging.toml` and
+   `config/release/production.toml`, staging's configurations in `config/release/` and
    `config/production-genesis.toml` that carries an `OWNER` or `REPLACE` marker, and delete each
    marker comment as you set its value. The release ships every
    file in `config/release/`, an operator candidate's included. For a first deployment, the
    contracts' addresses are the ones that [Deploy the contracts](#deploy-the-contracts) plans. CI
    loads each configuration as a production build does. It also holds staging to production's
-   values, apart from its chain, its contracts, accounts and providers, its archive's bucket and its
-   domain. It holds production to [production-node.toml](production-node.toml) in the same way, apart
+   values, apart from its chain, its contracts, accounts and providers, its archive's bucket, its
+   domain, its CPU floor and its rotation switch, as [Staging](#staging) describes. It holds each
+   staging member to `staging.toml` apart from its admin key, API name and relayers. It holds
+   production to [production-node.toml](production-node.toml) in the same way, apart
    from the host's product names, the rotation contracts and `[snapshots]`. A value decided for every
    operator, such as `confirmations`, therefore changes in `production-node.toml` too, where it keeps
    its marker until every operator has set it. The `[archive]` values name a bucket that the owner
@@ -199,9 +201,10 @@ touches a live system, but a tag and a published release need the owner's approv
    The command prints `on main`. **If any check fails, stop.**
 
 7. **Take the environment's configuration.** The procedures below call it `node.toml`: copy the
-   release's `production.toml` to it, or `staging.toml` in staging. Its SHA-256 is the
-   environment's entry in the release's `release.toml`, and is `$CONFIG_HASH`, the second argument
-   of `setCurrentRelease`:
+   release's `production.toml` to it, or in staging the member's own file, `staging.toml` for A,
+   `staging-b.toml` for B or `staging-c.toml` for C. Its SHA-256 is the configuration's entry in
+   the release's `release.toml`, or in staging's `release-staging.toml`, and is `$CONFIG_HASH`, the
+   second argument of `setCurrentRelease`:
 
    ```shell
    cp <release>/production.toml node.toml
@@ -556,11 +559,13 @@ Before step 1, complete and check each of the following:
    the vault does not yet name this key. If the console shows `secrets_start_failed` instead, a
    provider refused a delivered key: see [Alerts](alerts.md).
 
-4. **Verify the attestation** against `release.toml`, and take `$SIGNER` and `$PIN` from it, as
+4. **Verify the attestation** against `release.toml`, or in staging against
+   `release-staging.toml`, and take `$SIGNER` and `$PIN` from it, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
    describes. `verify-attestation` exits 0 and prints
-   `verified: release <name>, enclave 0x…, config production.toml`, or `config staging.toml` in
-   staging. The configuration it names is the `[config_hashes]` entry whose hash is `$CONFIG_HASH`.
+   `verified: release <name>, enclave 0x…, config production.toml`, or the member's file, such as
+   `config staging.toml`, in staging. The configuration it names is the `[config_hashes]` entry
+   whose hash is `$CONFIG_HASH`.
 
 5. **Register the signer.** The timelock calls `setSigner($SIGNER)`, with these values:
 

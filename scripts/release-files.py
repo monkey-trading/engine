@@ -103,9 +103,10 @@ def main():
             if any(marker in line for marker in MARKERS):
                 markers.append(f"{file}:{number}: {line.strip()}")
 
+    # Production first, so a configuration on production's vault is held to production's models.
     for environment in environments:
-        first = next(other for other in environments if vaults[other] == vaults[environment])
-        if models[environment] != models[first]:
+        first = next(other for other in ["production", *environments] if vaults[other] == vaults[environment])
+        if environment != first and models[environment] != models[first]:
             fail(f"{environment}.toml's [[tee.cpu_models]] differ from {first}.toml's, which names the same vault")
     # Each set of models, production's first, and the configurations that take it.
     manifests = {"production": []}
