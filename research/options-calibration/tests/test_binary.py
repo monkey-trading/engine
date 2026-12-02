@@ -1,0 +1,98 @@
+import math
+
+import numpy as np
+import pytest
+
+from opts import binary as B
+from opts.house import ncdf
+
+
+def test_flat_smile_price_is_the_risk_neutral_probability_of_the_money():
+    # no carry: P(S_T >= K) = N(d2), d2 = (ln(S/K) - s^2/2) / s
+    s = 0.5 * math.sqrt(1 / 365)
+    p = B.price(100.0, 100.0, 50.0, 0.0, 0.0, 1 / 365)
+    assert float(p) == pytest.approx(float(ncdf(-s / 2)), abs=1e-9)
+    assert float(B.price(100.0, 80.0, 50.0, 0.0, 0.0, 1 / 365)) > 0.99
+    assert float(B.price(100.0, 125.0, 50.0, 0.0, 0.0, 1 / 365)) < 0.01
+
+
+def test_price_falls_with_strike_and_is_a_probability():
+    k = np.linspace(80, 125, 60)
+    p = B.price(100.0, k, 60.0, -4.0, 3.0, 0.02)
+    assert np.all((p >= 0) & (p <= 1))
+    assert np.all(np.diff(p) <= 1e-12)
+
+
+def test_negative_skew_raises_the_yes_price_of_a_strike_below_the_money():
+    # puts are dear: a downside binary pays less often on a skewed smile, so the yes price of a low strike is higher
+    flat = float(B.price(100.0, 90.0, 60.0, 0.0, 0.0, 0.05))
+    skewed = float(B.price(100.0, 90.0, 60.0, -6.0, 0.0, 0.05))
+    assert skewed > flat
+
+
+def test_price_is_minus_the_derivative_of_a_call_with_respect_to_strike():
+    # the digital as the limit of a call spread, on the same smile
+    def call(k):
+        te = 0.04
+        m = float(np.clip(math.log(k / 100.0) / (0.6 * math.sqrt(te)), -3, 3))
+        sig = (60.0 - 4.0 * m + 3.0 * m * m) / 100.0
+        s = sig * math.sqrt(te)
+        d1 = (math.log(100.0 / k) + 0.5 * s * s) / s
+        return 100.0 * float(ncdf(d1)) - k * float(ncdf(d1 - s))
+
+    h = 1e-3
+    fd = -(call(105.0 + h) - call(105.0 - h)) / (2 * h)
+    assert float(B.price(100.0, 105.0, 60.0, -4.0, 3.0, 0.04)) == pytest.approx(fd, abs=2e-4)
+
+
+def test_averaging_shortens_the_effective_life():
+    assert float(B.t_eff(1.0, 0.0)) == 1.0
+    assert float(B.t_eff(1.0, 0.3)) == pytest.approx(0.8)
+    assert float(B.t_eff(1.0, 5.0)) == pytest.approx(1.0 / 3.0)  # the window cannot exceed the life: the whole life averaged
+    # an average pulls probabilities toward one half for a strike away from the money
+    far_last = float(B.price(100.0, 103.0, 50.0, 0, 0, 1 / 365))
+    far_avg = float(B.price(100.0, 103.0, 50.0, 0, 0, 1 / 365, 0.3 / 365))
+    assert far_avg < far_last
+
+
+def test_delta_is_largest_at_the_money_near_expiry():
+    d = [float(B.delta_per_bp(100.0, 100.0, 50.0, 0, 0, t)) for t in (1 / 8760, 1 / 365, 7 / 365)]
+    assert d[0] > d[1] > d[2] > 0
+
+
+def test_tail_floor_lifts_the_longshot_and_caps_the_favourite_each_by_its_own_side():
+    floors = {"up": [(2.0, 0.02), (3.0, 0.005), (4.0, 0.001)], "down": [(2.0, 0.03), (3.0, 0.01), (4.0, 0.002)]}
+    assert float(B.floored(0.0001, 3.5, floors)) == pytest.approx(0.003)  # above the index: the up table
+    assert float(B.floored(0.9999, -3.5, floors)) == pytest.approx(1 - 0.006)  # below it: the down table
+    assert float(B.floored(0.4, 0.2, floors)) == pytest.approx(0.4)
+    assert float(B.floored(0.5, 0.0, floors)) == 0.5
+    assert float(B.floored(0.0, 9.0, floors)) == pytest.approx(0.001)  # past the table the last floor holds
+
+
+def test_round_step_picks_the_nearest_round_number_in_log_distance():
+    assert B.round_step(140) == 100.0
+    assert B.round_step(170) == 200.0
+    assert B.round_step(240) == 250.0
+    assert B.round_step(380) == 500.0
+    assert B.round_step(0.9) == 1.0 and B.round_step(7.0) == 5.0
+    with pytest.raises(ValueError):
+        B.round_step(0.0)
+
+
+def test_ladder_is_round_numbers_around_the_index():
+    k = B.ladder(60_130.0, 250.0, 3)
+    assert k == [59_250.0, 59_500.0, 59_750.0, 60_000.0, 60_250.0, 60_500.0, 60_750.0]
+    assert len(k) == 7 and k[3] <= 60_130.0 < k[4]
+
+
+def test_lag_spread_is_delta_times_lag():
+    assert float(B.lag_spread(0.04, 1.68)) == pytest.approx(0.0672)
+
+
+def test_floors_follow_the_horizon_of_the_life_left():
+    def t(x):
+        return {"up": [(2.0, x)], "down": [(2.0, x)]}
+
+    tables = {"hourly": t(0.10), "daily": t(0.05), "weekly": t(0.02)}
+    got = B.floored_by_life(np.zeros(4), np.full(4, 2.0), [0.5, 2.0, 24.0, 100.0], tables)
+    assert list(got) == pytest.approx([0.10, 0.10, 0.05, 0.02])

@@ -1,0 +1,334 @@
+"""The `shortvol` stage: the daily series' ATM level by hours to expiry, its bounds, and the index's tails."""
+
+import json
+from datetime import datetime, timezone
+from functools import lru_cache
+
+import numpy as np
+
+from opts import bounds as B
+from opts import io
+from opts import shortvol as S
+from opts.common import CURRENCIES, DAY_MS, HOUR_MS, RESULTS
+from opts.fetch import SHORT_FIRST
+from opts.smile import parse
+from opts.stage_bounds import read_csv, write_csv
+
+EXPIRY_H = 8  # every daily series expires at 08:00 UTC
+MIN_TRADES = 8
+HORIZONS_H = {"hourly": 1, "daily": 24, "weekly": 168}
+# the horizon's quoted volatility is the index times the median ratio of the series' ATM level to it: these buckets
+RATIO_BUCKET = {"hourly": 1, "daily": 7, "weekly": None}  # S.BUCKETS_H index; the weekly class uses the weekly fits
+HOUR_STEP_EDGES = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+
+
+@lru_cache(maxsize=None)
+def _parse(name):
+    return parse(name)
+
+
+def daily_trades(ts, names, iv, idx, amt):
+    """Trades on the nearest 08:00 UTC expiry after each trade, with the hours left: columns of arrays."""
+    keep, expiry, strike = [], [], []
+    for i in range(len(ts)):
+        p = _parse(names[i])
+        if p is None:
+            continue
+        nxt = (int(ts[i]) // DAY_MS) * DAY_MS + EXPIRY_H * HOUR_MS
+        if nxt <= ts[i]:
+            nxt += DAY_MS
+        if p[0] == nxt:
+            keep.append(i)
+            expiry.append(nxt)
+            strike.append(p[1])
+    k = np.array(keep, int)
+    expiry = np.array(expiry, np.int64)
+    return {"ts": ts[k], "expiry": expiry, "strike": np.array(strike), "iv": iv[k], "index": idx[k], "amount": amt[k],
+            "tte_h": (expiry - ts[k]) / HOUR_MS}
+
+
+def load(cur):
+    """Every daily-series trade of a currency as arrays, one row each.
+
+    A day with a short pull takes 02:00 to 08:00 from it and not from the other window's file, which may hold the
+    same trades.
+    """
+    short = {d: p for d, p in io.short_days(cur)}
+    cols = {k: [] for k in ("ts", "expiry", "strike", "iv", "index", "amount", "tte_h")}
+
+    def take(path, mask_day=None):
+        ts, names, iv, idx, amt = io.trades(path)
+        if not len(ts):
+            return
+        d = daily_trades(ts, names, iv, idx, amt)
+        keep = np.ones(len(d["ts"]), bool)
+        if mask_day is not None:
+            lo = int(mask_day.timestamp() * 1000) + 2 * HOUR_MS
+            keep = ~((d["ts"] >= lo) & (d["ts"] < lo + 6 * HOUR_MS))
+        for k in cols:
+            cols[k].append(d[k][keep])
+
+    for day, path in io.trades_days(cur):
+        if day >= SHORT_FIRST:  # the sample is the one the short pull covers, whatever else a fuller pull holds
+            take(path, day if day in short else None)
+    for path in short.values():
+        take(path)
+    return {k: np.concatenate(v) for k, v in cols.items()}
+
+
+def estimates(t, edges, min_trades=MIN_TRADES, collect=None):
+    """One ATM estimate per (expiry, bucket of hours to expiry): dicts with the level, trades, mean time and index.
+
+    `collect`, a dict, takes each estimate's pooled-shape points (`shape`: bucket, moneyness, IV less the level) and the
+    seconds between its near-the-money trades (`gaps`: bucket, gap)."""
+    e = np.array(edges)
+    b = np.searchsorted(e, t["tte_h"], side="right") - 1
+    ok = np.nonzero((b >= 0) & (b < len(e) - 1))[0]
+    key = (t["expiry"][ok] // HOUR_MS) * 16 + b[ok]
+    order = ok[np.argsort(key, kind="stable")]
+    skey = np.sort(key)
+    cuts = np.concatenate([[0], np.nonzero(np.diff(skey))[0] + 1, [len(skey)]])
+    out = []
+    for lo, hi in zip(cuts[:-1], cuts[1:]):
+        sel = order[lo:hi]
+        if len(sel) < min_trades:
+            continue
+        tt = t["tte_h"][sel] / 8760.0
+        est = S.atm_estimate(t["strike"][sel], t["index"][sel], t["iv"][sel], tt, np.minimum(t["amount"][sel], 5.0) ** 0.5)
+        if est:
+            i = sel[0]
+            if collect is not None:
+                m = np.log(t["strike"][sel] / t["index"][sel]) / (est[0] / 100.0 * np.sqrt(tt))
+                collect.setdefault("shape", []).append((int(b[i]), m, t["iv"][sel] - est[0]))
+                near = np.sort(t["ts"][sel][np.abs(m) <= 1.0])
+                collect.setdefault("gaps", []).extend((int(b[i]), float(g) / 1000.0) for g in np.diff(near))
+            out.append({"expiry_ms": int(t["expiry"][i]), "bucket": int(b[i]), "atm": est[0], "n": len(sel), "n_near": est[1],
+                        "tte_h": float(np.mean(t["tte_h"][sel])), "ts_ms": int(np.mean(t["ts"][sel])),
+                        "spot": float(np.median(t["index"][sel]))})
+    return out
+
+
+def write_derived(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_csv(path, rows)
+
+
+def hour_floor(ms_):
+    return int(ms_ // HOUR_MS * HOUR_MS)
+
+
+def attach(rows, cur):
+    """Add the volatility index at each estimate's hour and the day's weekly ATM level when the smile fits exist."""
+    ts, op, _ = io.dvol(cur, 3600)
+    look = dict(zip(ts.tolist(), op.tolist()))
+    for r in rows:
+        r["dvol"] = look.get(hour_floor(r["ts_ms"]), float("nan"))
+    return rows
+
+
+def level_rows(cur, rows):
+    out = []
+    for b in range(len(S.BUCKETS_H) - 1):
+        x = [r for r in rows if r["bucket"] == b]
+        if len(x) < 20:
+            continue
+        atm = np.array([r["atm"] for r in x])
+        ratio = np.array([r["atm"] / r["dvol"] for r in x if np.isfinite(r["dvol"])])
+        out.append({"currency": cur, "from_h": S.BUCKETS_H[b], "to_h": S.BUCKETS_H[b + 1], "n": len(x)}
+                   | {f"atm_{k}": v for k, v in B.quantiles(atm, (0.001, 0.01, 0.05, 0.5, 0.95, 0.99, 0.999)).items()}
+                   | {f"ratio_{k}": v for k, v in B.quantiles(ratio, (0.05, 0.5, 0.95)).items()})
+    return out
+
+
+def _weekly_ratio(cur):
+    """Median of the weekly class's ATM level over the volatility index, at the daily window's hour."""
+    p = io.RAW.parent / "derived" / f"daily_{cur}.csv"
+    ts, op, _ = io.dvol(cur, 3600)
+    look = dict(zip(ts.tolist(), op.tolist()))
+    r = []
+    for row in read_csv(p):
+        if row["cls"] == "weekly" and row["rmse"] <= 10.0 and row["date"] >= f"{SHORT_FIRST:%Y-%m-%d}":
+            d = int(datetime.strptime(row["date"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000) + 13 * HOUR_MS
+            if look.get(d):
+                r.append(row["atm"] / look[d])
+    return float(np.median(r)), len(r)
+
+
+CORE = 0.6745  # the median of |z| for a standard normal
+
+
+def hourly_implied(est):
+    """The daily series' ATM level over the volatility index by UTC hour of the last hours before 08:00, where seen."""
+    implied = {}
+    for r in est:
+        if r["bucket"] <= 4 and np.isfinite(r["dvol"]):
+            implied.setdefault(int(r["ts_ms"] // HOUR_MS % 24), []).append(r["atm"] / r["dvol"])
+    return {h: float(np.median(v)) for h, v in implied.items() if len(v) >= 20}
+
+
+def year_rows(cur, name, years, z, ks=(1.0, 2.0, 3.0)):
+    """The share of moves beyond each k on each side, by calendar year of the move's first hour."""
+    out = []
+    for y in sorted(set(years.tolist())):
+        sel = z[years == y]
+        if len(sel) >= 500:
+            out += [{"currency": cur, "horizon": name, "year": int(y)} | r for r in S.tail_table(sel, ks)]
+    return out
+
+
+def tails(cur, derived):
+    """The index's move over each horizon in standard deviations of the quoted volatility, from the hourly series.
+
+    The quoted volatility is the volatility index times a ratio chosen so the median move is the normal's: the core of
+    the distribution is a normal's by construction and the table shows what is left in the tails. For the hourly horizon
+    the ratio is that of the UTC hour of the hour moved, 24 of them. Returns the rows, the ratios and each horizon's counts.
+    """
+    hours, ret, d = io.hour_series(cur)
+    hod = ((hours // HOUR_MS) % 24).astype(int)
+    rows, info, ratios, by_year = [], {}, {}, []
+    for name, h in HORIZONS_H.items():
+        sums, idx = S.windows_sum(ret, h)
+        vol = d[idx] / 100.0 * np.sqrt(h / 8760.0)  # the index over the window's first hour: a 30-day measure
+        ok = np.isfinite(vol) & (vol > 0)
+        unit = sums[ok] / vol[ok]
+        if name == "hourly":
+            h_of = hod[idx][ok]
+            rho = np.array([float(np.median(np.abs(unit[h_of == i])) / CORE) for i in range(24)])
+            z = unit / rho[h_of]
+            ratios[name] = rho.tolist()
+        else:
+            rho = float(np.median(np.abs(unit)) / CORE)
+            z = unit / rho
+            ratios[name] = rho
+        np.save(derived / f"z_{cur}_{name}.npy", z.astype(np.float32))
+        years = (hours[idx][ok] // 1000 // 31_556_952 + 1970).astype(int)
+        by_year += year_rows(cur, name, years, z)
+        info[name] = {"n": int(ok.sum()), "n_independent": int(ok.sum() // h), "rms_z": float(np.sqrt(np.mean(z ** 2))),
+                      "mult_q99": S.vol_multiplier(z, 0.99), "mult_q999": S.vol_multiplier(z, 0.999)}
+        for r in S.tail_table(z):
+            rows.append({"currency": cur, "horizon": name, "horizon_h": h} | r)
+    return rows, ratios, info, by_year
+
+
+def direct_tails(cur, rows, kappa, core_by_hour):
+    """The daily series' last hours: the index's move to the 30-minute average at 08:00 over the level each estimate quoted,
+    times `kappa` (the core over the implied level), by bucket of hours to expiry; and the same moves over the volatility
+    index times the core ratio of the hour. Returns ({bucket: z}, {bucket: log likelihood per observation of each base})."""
+    ts_s, hi, lo, close = io.index_minutes(f"{cur}-USD")
+    look = dict(zip(ts_s.tolist(), close.tolist()))
+    z, ll = {}, {}
+    for r in rows:
+        if r["bucket"] > 4:
+            continue
+        exp_s = r["expiry_ms"] // 1000
+        mins = [look.get(exp_s - 60 * i) for i in range(1, 31)]
+        if any(m is None for m in mins):
+            continue
+        tau = max(r["tte_h"] / 8760.0 - 2 * (0.5 / 8760.0) / 3.0, 1e-12)
+        move = np.log(np.mean(mins) / r["spot"])
+        s_iv = kappa * r["atm"] / 100.0 * np.sqrt(tau)
+        s_dv = core_by_hour[int(r["ts_ms"] // HOUR_MS % 24)] * r["dvol"] / 100.0 * np.sqrt(tau)
+        z.setdefault(r["bucket"], []).append(move / s_iv)
+        ll.setdefault(r["bucket"], []).append((-np.log(s_iv) - 0.5 * (move / s_iv) ** 2, -np.log(s_dv) - 0.5 * (move / s_dv) ** 2))
+    return z, {b: np.array(v) for b, v in ll.items()}
+
+
+GAP_LIMITS_S = (30, 60, 120, 300, 600, 900, 1800)
+
+
+def run(derived):
+    out, level_q, shape_q, kind_shape, gap_rows, step_rows, tail_rows, prof_rows, floor_rows, direct_rows, base_rows, year_tail_rows = {}, [], [], [], [], [], [], [], [], [], [], []
+    for cur in CURRENCIES:
+        t = load(cur)
+        collect = {}
+        est = attach(estimates(t, S.BUCKETS_H, collect=collect), cur)
+        write_derived(derived / f"short_{cur}.csv", est)
+        level_q += level_rows(cur, est)
+        o = out.setdefault(cur, {"trades": int(len(t["ts"])), "estimates": len(est)})
+        # the shape the smile takes in the last hours, pooled over days
+        for b in range(len(S.BUCKETS_H) - 1):
+            pts = [(m, d) for bb, m, d in collect["shape"] if bb == b]
+            if len(pts) >= 20:
+                sk, cv, n = S.pooled_shape(np.concatenate([p[0] for p in pts]), np.concatenate([p[1] for p in pts]))
+                shape_q.append({"currency": cur, "from_h": S.BUCKETS_H[b], "to_h": S.BUCKETS_H[b + 1], "skew": sk, "curv": cv, "n": n})
+        for kind, bs in (("hourly", (0, 1, 2)), ("daily", (7,))):
+            pts = [(m, d) for bb, m, d in collect["shape"] if bb in bs]
+            sk, cv, n = S.pooled_shape(np.concatenate([p[0] for p in pts]), np.concatenate([p[1] for p in pts]))
+            kind_shape.append({"currency": cur, "kind": kind, "skew": sk, "curv": cv, "n": n})
+        wk = {r["parameter"]: r["q50"] for r in read_csv(RESULTS / "shape_quantiles.csv") if r["currency"] == cur and r["class"] == "weekly"}
+        kind_shape.append({"currency": cur, "kind": "weekly", "skew": wk["skew"], "curv": wk["curv"], "n": 0})
+        # quote ages on the tape
+        write_derived(derived / f"short_gaps_{cur}.csv", [{"bucket": b, "gap_s": g} for b, g in collect["gaps"]])
+        gaps = np.array([g for b, g in collect["gaps"] if b <= 4])
+        for lim, share, n in B.gap_table(gaps, GAP_LIMITS_S):
+            gap_rows.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps)})
+        # steps between hourly estimates of the same expiry
+        est1 = estimates(t, HOUR_STEP_EDGES)
+        write_derived(derived / f"short_hourly_{cur}.csv", est1)
+        by = {}
+        for r in est1:
+            by.setdefault(r["expiry_ms"], {})[r["bucket"]] = r
+        ts_h, open_h, _ = io.dvol(cur, 3600)
+        look = dict(zip(ts_h.tolist(), open_h.tolist()))
+        d_atm, d_dvol = [], []
+        for f in by.values():
+            for b, r in f.items():
+                nxt = f.get(b - 1)  # one hour closer to expiry
+                if nxt and hour_floor(r["ts_ms"]) in look and hour_floor(nxt["ts_ms"]) in look:
+                    d_atm.append(nxt["atm"] - r["atm"])
+                    d_dvol.append(look[hour_floor(nxt["ts_ms"])] - look[hour_floor(r["ts_ms"])])
+        da, dd = np.abs(d_atm), np.abs(d_dvol)
+        ratio = float(np.quantile(da, 0.99) / np.quantile(dd, 0.99))
+        step_rows.append({"currency": cur, "pairs": len(da), "atm_hour_q50": float(np.quantile(da, 0.5)), "atm_hour_q99": float(np.quantile(da, 0.99)),
+                          "atm_hour_q99.9": float(np.quantile(da, 0.999)), "atm_hour_max": float(da.max()),
+                          "dvol_hour_q99": float(np.quantile(dd, 0.99)), "ratio_q99": ratio})
+        o["iv_step_per_hour"] = {"q99": float(np.quantile(da, 0.99)), "q99.9": float(np.quantile(da, 0.999)), "dvol_q99": float(np.quantile(dd, 0.99))}
+        # the volatility the house quotes: the index times a ratio fixed by the realised core, and how far the series' own level sits above it
+        rows, ratios, info, by_year = tails(cur, derived)
+        tail_rows += rows
+        year_tail_rows += by_year
+        imp_h = hourly_implied(est)
+        imp = {"hourly": float(np.mean(list(imp_h.values()))),
+               "daily": float(np.median([r["atm"] / r["dvol"] for r in est if r["bucket"] == 7 and np.isfinite(r["dvol"])])),
+               "weekly": _weekly_ratio(cur)[0]}
+        core_mean = {"hourly": float(np.mean(ratios["hourly"])), "daily": ratios["daily"], "weekly": ratios["weekly"]}
+        hours_seen = sorted(imp_h)
+        kappa = float(np.median([ratios["hourly"][h] / imp_h[h] for h in hours_seen]))
+        o["ratios"] = core_mean
+        o["ratios_by_hour"] = ratios["hourly"]
+        o["implied_ratios"] = imp
+        o["core_over_implied"] = {"hourly": kappa, "daily": core_mean["daily"] / imp["daily"], "weekly": core_mean["weekly"] / imp["weekly"]}
+        o["tails"] = info
+        for name, x in info.items():
+            x["core_over_implied"] = o["core_over_implied"][name]
+        # the same test on the quotes themselves: each estimate's own level against the 08:00 average
+        dz, dll = direct_tails(cur, est, kappa, ratios["hourly"])
+        for b, z in sorted(dz.items()):
+            if len(z) >= 30:
+                for r in S.tail_table(z, (1.0, 1.5, 2.0, 2.5)):
+                    direct_rows.append({"currency": cur, "from_h": S.BUCKETS_H[b], "to_h": S.BUCKETS_H[b + 1], "rms_z": float(np.sqrt(np.mean(np.square(z)))), **r})
+                diff = dll[b][:, 0] - dll[b][:, 1]
+                base_rows.append({"currency": cur, "from_h": S.BUCKETS_H[b], "to_h": S.BUCKETS_H[b + 1], "n": len(diff),
+                                  "loglik_series_level": float(dll[b][:, 0].mean()), "loglik_index_ratio": float(dll[b][:, 1].mean()),
+                                  "series_better_by": float(diff.mean()), "se": float(diff.std() / np.sqrt(len(diff)))})
+        # the hour of the day
+        o["hour_profile"] = [x / core_mean["hourly"] for x in ratios["hourly"]]
+        prof_rows += [{"currency": cur, "utc_hour": h, "core_over_dvol": ratios["hourly"][h], "implied_over_dvol": imp_h.get(h, ""),
+                       "factor": o["hour_profile"][h]} for h in range(24)]
+        # the price floors by distance, from each horizon's tails
+        for name in HORIZONS_H:
+            tab = [r for r in rows if r["horizon"] == name]
+            up, down = S.tail_floors(tab, "up"), S.tail_floors(tab, "down")
+            for (k, fu), (_, fd) in zip(up, down):
+                floor_rows.append({"currency": cur, "horizon": name, "k": k, "floor_up": fu, "floor_down": fd})
+        # the levels' bounds
+        atm_all = np.array([r["atm"] for r in est if r["bucket"] <= 4])
+        o["level_q"] = B.quantiles(atm_all, (0.0, 0.001, 0.01, 0.5, 0.99, 0.999, 1.0))
+        o["short_atm_obs"] = int(len(atm_all))
+    RESULTS.mkdir(exist_ok=True)
+    for name, rows in (("short_levels", level_q), ("short_shape", shape_q), ("short_shape_by_kind", kind_shape), ("short_gaps", gap_rows), ("short_steps", step_rows),
+                       ("jump_tails", tail_rows), ("jump_tails_by_year", year_tail_rows), ("jump_tails_direct", direct_rows), ("quote_base", base_rows),
+                       ("hour_profile", prof_rows), ("tail_floors", floor_rows)):
+        write_csv(RESULTS / f"{name}.csv", rows)
+    (RESULTS / "short.json").write_text(json.dumps(out, indent=1))
+    return out

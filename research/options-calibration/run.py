@@ -8,6 +8,14 @@ Usage (from a virtualenv with requirements.txt, in this directory, after `python
     python -I run.py settle                  the 30-minute settlement average against a single print
     python -I run.py mathvec                 the known-answer vectors for exp, ln, the normal CDF and Black-Scholes
     python -I run.py proposal                results/proposal.toml, the genesis-format proposal
+
+Binary options, in this order, after `fetch.py short`, `fetch.py depth` and the stages above:
+    python -I run.py shortvol                short-dated levels, bounds and the index's tails by horizon
+    python -I run.py ladder                  strike spacing and length for each expiry
+    python -I run.py window                  the settlement average's lag, flips and what moving it costs
+    python -I run.py binrules                window, cut-off, base spread and payout ceiling for each expiry
+    python -I run.py binhouse                the house's day against client flow, and the payout caps
+    python -I run.py binproposal             results/binary_proposal.toml, the genesis-format proposal
 """
 
 import argparse
@@ -29,6 +37,9 @@ def stage_smiles(args):
     for cur in CURRENCIES:
         fits.write(DERIVED / f"daily_{cur}.csv", fits.daily(cur))
         f, a = fits.hourly(cur)
+        if not f:  # a pull with the two-hour windows alone holds no whole day: the hourly fits and quote ages need them
+            print(f"{cur}: no day fetched whole; hourly fits and quote ages skipped")
+            continue
         fits.write(DERIVED / f"hourly_{cur}.csv", f)
         fits.write(DERIVED / f"ages_{cur}.csv", a)
 
@@ -80,8 +91,45 @@ def stage_proposal(args):
     (RESULTS / "proposal.toml").write_text(proposal.toml(vals))
 
 
+def stage_shortvol(args):
+    from opts import stage_short
+
+    stage_short.run(DERIVED)
+
+
+def stage_ladder(args):
+    from opts import stage_ladder
+
+    stage_ladder.run(DERIVED)
+
+
+def stage_window(args):
+    from opts import stage_window
+
+    stage_window.run()
+
+
+def stage_binrules(args):
+    from opts import stage_binrules
+
+    stage_binrules.run()
+
+
+def stage_binhouse(args):
+    from opts import stage_binhouse
+
+    stage_binhouse.run(DERIVED)
+
+
+def stage_binproposal(args):
+    from opts import stage_binproposal
+
+    stage_binproposal.run(DERIVED)
+
+
 STAGES = {"smiles": stage_smiles, "bounds": stage_bounds, "house": stage_house, "settle": stage_settle,
-          "mathvec": stage_mathvec, "proposal": stage_proposal}
+          "mathvec": stage_mathvec, "proposal": stage_proposal, "shortvol": stage_shortvol, "ladder": stage_ladder,
+          "window": stage_window, "binrules": stage_binrules, "binhouse": stage_binhouse, "binproposal": stage_binproposal}
 
 
 def main():

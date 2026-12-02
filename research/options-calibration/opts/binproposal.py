@@ -1,0 +1,133 @@
+"""The rules that turn the binary stages' tables into the proposal's values, and the proposal in genesis format."""
+
+import math
+
+from opts.common import CURRENCIES
+
+KINDS = ("hourly", "daily", "weekly")
+LIFE_MIN = {"hourly": 60, "daily": 1440, "weekly": 10_080}
+LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
+WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
+OPTION_WINDOW_MIN = 30  # the option series' settlement average (#640): the daily and weekly bets settle as they do
+MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life takes more than a tenth of its variance
+REACH = 0.25  # of a rung's spacing: how far an attacker must move the settlement to flip the strike beside it
+DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
+BAD_QUOTE_S = 60
+MAX_SPREAD = 0.05  # the widest spread the lag term may ask at the money, which sets the cut-off
+BASE_SPREAD_STEP = 0.005
+BASE_SPREAD_FLOOR = 0.01
+FLOOR_FROM_K = 1.0  # a tail floor holds from this many standard deviations out; inside it the normal price stands
+TICK = 0.001
+STEP_TENTHS = [10, 20, 25, 50]  # a strike step is one of these tenths times a power of ten: 1, 2, 2.5 or 5 (opts.binary.STEPS)
+HORIZON_UP_TO_MS = (("hourly", 2 * 3_600_000), ("daily", 48 * 3_600_000), ("weekly", 0))  # the table that prices a bet with this much life left; 0: all longer
+
+
+def bps(x: float) -> int:
+    return int(round(x * 1e4))
+
+
+def bad_quote_shift_bps(window_min):
+    """The most a source that is wrong by the divergence limit and live for `BAD_QUOTE_S` seconds moves an average."""
+    return DIVERGENCE_BPS / 2.0 * (BAD_QUOTE_S / 60.0) / window_min
+
+
+def pick_window(kind, spacing_bps):
+    """The settlement window, minutes. Daily and weekly bets settle as the option series do. An hourly one takes the
+    shortest window within `MAX_WINDOW_SHARE` of its life under which a bad quote moves the average by no more than
+    `REACH` of a rung's spacing (`spacing_bps`, in bps of the index)."""
+    if kind != "hourly":
+        return OPTION_WINDOW_MIN
+    allowed = [w for w in WINDOW_GRID_MIN if w <= LIFE_MIN[kind] * MAX_WINDOW_SHARE]
+    ok = [w for w in allowed if bad_quote_shift_bps(w) <= REACH * spacing_bps]
+    return min(ok) if ok else max(allowed)
+
+
+def pick_cutoff(window_min, lag_spreads):
+    """The shortest cut-off, minutes, no shorter than the window, whose lag spread at the money is within `MAX_SPREAD`.
+    `lag_spreads` maps cut-off minutes to that spread."""
+    ok = sorted(c for c, s in lag_spreads.items() if s <= MAX_SPREAD and c >= window_min)
+    return ok[0] if ok else max(lag_spreads)
+
+
+def base_spread(tails):
+    """The base spread: twice the largest gap, inside the first floor's distance, between the normal price of a strike and
+    the share of history that finished beyond it (the mean of the two sides, so the sample's drift is not priced), rounded up,
+    and at least `BASE_SPREAD_FLOOR`. Beyond that distance the tail floors take the price to history's share. `tails` is the
+    horizon's rows of jump_tails: k, up, down and the normal's one-sided share."""
+    edge = 0.0
+    for r in tails:
+        if r["k"] < FLOOR_FROM_K:
+            edge = max(edge, abs((r["up"] + r["down"]) / 2.0 - r["normal_one_side"]))
+    return max(BASE_SPREAD_FLOOR, math.ceil(2.0 * edge / BASE_SPREAD_STEP - 1e-9) * BASE_SPREAD_STEP)
+
+
+def payout_ceiling(cost_usd, window_min=1, step=100.0):
+    """The most one strike may pay: the cheapest sweep that moves the settlement by `REACH` of a rung, once for each minute
+    of the window it must be held through (the book refills at least that often), down to $100."""
+    return float(math.floor(cost_usd * window_min / step) * step)
+
+
+def tenth_bps(share: float) -> int:
+    """A share of NAV in tenths of a basis point, rounded down: a cap errs tight."""
+    return int(math.floor(share * 100_000))
+
+
+def toml(p: dict) -> str:
+    """`p` is {"tick": float, "underlyings": {cur: {...}}}, built by the stage."""
+    lines = [
+        "# Proposed by research/options-calibration for the owner's decision; not applied. The section and its keys are",
+        "# a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is",
+        "# 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of",
+        "# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. Times are milliseconds.",
+        "# The quoted level of a bet is the 30-day volatility index times `vol_ratio_bps`, and for an hourly bet times the factor",
+        "# of the UTC hour it is struck in (the median move of the index is a normal's at that level). A yes price is then floored to",
+        "# `tail_floors` by the strike's distance in standard deviations of it, and quoted with the larger of",
+        "# `base_spread_bps` and the lag term: the price's change for `lag_move_tenth_bps` of index move. A ladder's strike step is",
+        "# the round number in `strike_steps_tenths` nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its",
+        "# listing, and it holds the rungs that cover `ladder_half_length_sd_bps` of them either side of the index.",
+        "[genesis.params.binaries]",
+        f"price_tick_bps = {bps(p['tick'])}",
+        "",
+    ]
+    for cur in CURRENCIES:
+        u = p["underlyings"][cur]
+        lines += [
+            "[[genesis.params.binaries.underlyings]]",
+            f'symbol = "{cur}-USD"',
+            f"lag_move_tenth_bps = {u['lag_tenth_bps']}",
+            f"atm_vol_floor_bps = {bps(u['level_floor_pts'] / 100)}",
+            f"atm_vol_ceiling_bps = {bps(u['level_ceiling_pts'] / 100)}",
+            f"max_step_per_minute_bps = {bps(u['step_minute_pts'] / 100)}",
+            f"max_step_per_hour_bps = {bps(u['step_hour_pts'] / 100)}",
+            f"staleness_ms = {u['staleness_ms']}",
+            f"hour_factor_bps = [{', '.join(str(bps(f)) for f in u['hour_factor'])}]",
+            "",
+        ]
+        for horizon, up_to in HORIZON_UP_TO_MS:
+            t = u["tail_floors"][horizon]
+            lines += [
+                "[[genesis.params.binaries.underlyings.tail_floors]]",
+                f"remaining_up_to_ms = {up_to}",
+                f"up_bps = [{', '.join(f'[{bps(k)}, {bps(f)}]' for k, f in t['up'])}]",
+                f"down_bps = [{', '.join(f'[{bps(k)}, {bps(f)}]' for k, f in t['down'])}]",
+                "",
+            ]
+        for kind in KINDS:
+            e = u["expiries"][kind]
+            lines += [
+                "[[genesis.params.binaries.underlyings.expiries]]",
+                f'kind = "{kind}"',
+                f"life_ms = {LIFE_MS[kind]}",
+                f"settlement_window_ms = {e['window_min'] * 60_000}",
+                f"cutoff_ms = {e['cutoff_min'] * 60_000}",
+                f"vol_ratio_bps = {bps(e['vol_ratio'])}",
+                f"rung_spacing_sd_bps = {bps(e['alpha'])}",
+                f"strike_steps_tenths = {STEP_TENTHS}",
+                f"ladder_half_length_sd_bps = {bps(e['half_width_sd'])}",
+                f"base_spread_bps = {bps(e['base_spread'])}",
+                f"max_strike_payout_tenth_bps = {e['cap_strike_tenth_bps']}",
+                f"max_expiry_payout_tenth_bps = {e['cap_expiry_tenth_bps']}",
+                f"max_strike_payout_usdc = \"{e['payout_ceiling_usdc']:.0f}\"",
+                "",
+            ]
+    return "\n".join(lines)

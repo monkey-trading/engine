@@ -1,0 +1,105 @@
+"""The `ladder` stage: strike spacing and length for each expiry."""
+
+import json
+import math
+
+import numpy as np
+
+from opts import binary as B
+from opts import io
+from opts.common import CURRENCIES, RESULTS
+from opts.house import ncdf
+from opts.stage_bounds import read_csv, write_csv
+
+LIFE_H = {"hourly": 1.0, "daily": 24.0, "weekly": 168.0}
+PER_YEAR = {"hourly": 8760, "daily": 365, "weekly": 52}
+ALPHAS = (0.25, 0.5, 0.75, 1.0)  # rung spacing in standard deviations of the bet's life
+HALF_WIDTHS = (1.5, 2.0, 2.5, 3.0)  # ladder half-length in the same
+
+
+def rungs_each_side(half_width_sd, step, sigma_spot):
+    """Rungs on each side of the index that cover `half_width_sd` standard deviations at this spacing."""
+    return max(1, math.ceil(half_width_sd * sigma_spot / step - 1e-9))
+
+
+def price_step_at_the_money(alpha_eff):
+    """The yes price's drop from the rung just below the index to the one just above, for a flat smile."""
+    return float(ncdf(alpha_eff / 2.0) - ncdf(-alpha_eff / 2.0))
+
+
+def outside_share(z, k):
+    """Share of outcomes beyond +-k standard deviations of the quoted volatility, either side."""
+    z = np.asarray(z, float)
+    return float(np.mean(np.abs(z) >= k))
+
+
+def slope_prices(atm, skew, curv, life_h, zs):
+    """The yes price on the smile and on a flat one at strikes `zs` standard deviations from the index (negative: below it)."""
+    t = life_h / 8760.0
+    k = np.exp(np.asarray(zs, float) * atm / 100.0 * math.sqrt(t))
+    return B.price(1.0, k, atm, skew, curv, t), B.price(1.0, k, atm, 0.0, 0.0, t)
+
+
+def slope_effect(atm, skew, curv, life_h, zs):
+    """The yes price on the smile less the price on a flat one: what the smile's slope and curvature add to a binary."""
+    smile, flat = slope_prices(atm, skew, curv, life_h, zs)
+    return smile - flat
+
+
+def history_price(tails, z):
+    """The share of history that finished at or above a strike `z` standard deviations from the index: the up table above
+    the index, one less the down table below it. `tails` is a horizon's rows of jump_tails; None where `z` is not on its grid."""
+    row = [r for r in tails if abs(r["k"] - abs(z)) < 1e-9]
+    if not row:
+        return None
+    return row[0]["up"] if z >= 0 else 1.0 - row[0]["down"]
+
+
+def last_price(cur):
+    ts, _, _, close = io.index_minutes(f"{cur}-USD")
+    return float(close[-1])
+
+
+def dvol_regimes(cur, days=730):
+    _, _, close = io.dvol(cur, 3600)
+    x = close[-24 * days:]
+    return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
+
+
+def run(derived):
+    short = json.loads((RESULTS / "short.json").read_text())
+    rows, slope_rows, out = [], [], {}
+    shapes = {(r["currency"], r["kind"]): r for r in read_csv(RESULTS / "short_shape_by_kind.csv")}
+    tails = read_csv(RESULTS / "jump_tails.csv")
+    for cur in CURRENCIES:
+        spot = last_price(cur)
+        reg = dvol_regimes(cur)
+        ratios = short[cur]["ratios"]
+        out[cur] = {"spot": spot, "dvol": reg, "kinds": {}}
+        for kind, life in LIFE_H.items():
+            z = np.load(derived / f"z_{cur}_{kind}.npy")
+            for lab, d in reg.items():
+                atm = d * ratios[kind]
+                sd = atm / 100.0 * math.sqrt(life / 8760.0)
+                for a in ALPHAS:
+                    step = B.round_step(a * sd * spot)
+                    a_eff = step / (sd * spot)
+                    for hw in HALF_WIDTHS:
+                        n = rungs_each_side(hw, step, sd * spot)
+                        rows.append({"currency": cur, "kind": kind, "vol_regime": lab, "atm_pts": atm, "sd_bps": sd * 1e4, "alpha": a,
+                                     "step_usd": step, "alpha_eff": a_eff, "half_width_sd": hw, "rungs_each_side": n,
+                                     "rungs": 2 * n + 1, "covers_sd": n * a_eff, "price_step_at_the_money": price_step_at_the_money(a_eff),
+                                     "outside_share": outside_share(z, n * a_eff), "series_per_year": (2 * n + 1) * PER_YEAR[kind]})
+            sh = shapes[(cur, kind)]
+            kappa = short[cur]["core_over_implied"][kind]  # the shape was measured on the implied level; the quote is the core's
+            atm = reg["q50"] * ratios[kind]
+            zs = [-3.0, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.0]
+            smile, flat = slope_prices(atm, sh["skew"] * kappa, sh["curv"] * kappa, life, zs)
+            for z, a_, f_ in zip(zs, smile, flat):
+                slope_rows.append({"currency": cur, "kind": kind, "strike_sd": z, "flat_price": float(f_), "smile_price": float(a_),
+                                   "history_price": history_price([r for r in tails if r["currency"] == cur and r["horizon"] == kind], z)})
+            out[cur]["kinds"][kind] = {"sd_bps_median": 1e4 * reg["q50"] * ratios[kind] / 100.0 * math.sqrt(life / 8760.0)}
+    write_csv(RESULTS / "ladder.csv", rows)
+    write_csv(RESULTS / "smile_slope.csv", slope_rows)
+    (RESULTS / "ladder.json").write_text(json.dumps(out, indent=1))
+    return rows

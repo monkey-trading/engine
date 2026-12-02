@@ -83,3 +83,9 @@ def hour_series(cur: str, only_cap_hours: bool = False):
     look = dict(zip(ts.tolist(), op.tolist()))
     d = np.array([look.get(int(h), np.nan) for h in hours] + [look.get(int(hours[-1]) + HOUR_MS, np.nan)])
     return hours, ret, d
+
+
+def short_days(cur: str):
+    """Every day of the six-hours-before-expiry pull: (date, path), in order."""
+    return [(datetime.strptime(p.name[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc), p)
+            for p in sorted((RAW / "short" / cur).glob("*.csv.gz"))]
