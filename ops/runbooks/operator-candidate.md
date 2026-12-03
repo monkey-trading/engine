@@ -281,13 +281,18 @@ A candidate cannot leave in any of these cases:
 `holdsTurn` names a candidate in any of these cases:
 
 - It has held any assignment of the turn in effect, or of the last drawn turn.
-- It owns the release that signed the newest log head, even after it has moved to another release.
+- It owns the release that signed the newest log head, even after it has moved to another release,
+  while that head is a v2 head signed since the start of the first turn or, after an installation,
+  of the first turn drawn since.
 - It may hold the keys that the member of the turn in effect takes. A member of the turn drawn
   before the turn in effect may hold them. Once a head latched that earlier turn, or a promotion
   named its member, only that turn's last member counts. While no member of a turn has taken the
   keys, the members of the turns before it count as well, up to seven turns back.
 - It is the source of the earliest turn reached in that way, when that turn is the first turn, the
   first turn after an installation, or the turn seven turns back.
+
+Once the timelock has installed an operator after the turn in effect ended, only a member of the last
+drawn turn counts, until that turn starts.
 
 A holder is free from the boundary of the turn after the one whose member took its keys. The
 exception is the source of the turn seven turns back, which stays held until a later turn starts or

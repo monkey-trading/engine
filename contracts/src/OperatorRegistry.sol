@@ -752,10 +752,12 @@ contract OperatorRegistry {
 
     /// @notice Whether `candidate` holds a turn of the schedule, or may hold the keys the turn in
     /// effect's member takes; `deregister` refuses such a member while turns run. Before any turn
-    /// starts, a member of the last drawn turn holds one. From then on, a member that held any
-    /// assignment of the turn in effect or of the last drawn turn; the candidate the release that signed
-    /// the newest head of the vault's signer epoch belongs to (`releaseOwner`), whose enclave holds the
-    /// keys; and, walking back from the turn in effect, the members of the turn drawn before each turn that
+    /// starts, and once the registry has named an operator of its own after the turn in effect ended, a
+    /// member of the last drawn turn holds one. Otherwise, a member that held any assignment of the turn in
+    /// effect or of the last drawn turn; the candidate the release whose enclave holds the keys belongs to
+    /// (`LogHeads.freshRelease`, `releaseOwner`), none while the newest head was signed before
+    /// `registryTurn` began; and, walking back from the turn in effect, the members of the turn drawn
+    /// before each turn that
     /// may hold the keys: once a head latched that earlier turn's latest assignment, or it is a promotion,
     /// only its member, and the walk ends; otherwise any member that held an assignment of it, which a take
     /// before a skip leaves the keys with, the later turn's source among them, and the walk goes on to it,
@@ -768,16 +770,16 @@ contract OperatorRegistry {
         if (address(turns) == address(0)) return false;
         (uint64 turn, OperatorSchedule.Turn memory named) = turns.turnAt(uint64(block.timestamp));
         if (_held(turns, turns.lastDrawnTurn(), candidate)) return true;
-        if (turn == 0) return false;
+        if (turn == 0 || _namedAfter(turns, turn)) return false;
         if (_held(turns, turn, candidate)) return true;
         LogHeads heads = turns.logHeads();
-        bytes32 release = heads.headRelease(vault.signerEpoch());
+        bytes32 release = heads.freshRelease();
         if (release != 0 && releaseOwner[release] == candidate) return true;
         for (uint256 back = 0;; ++back) {
             turn = named.prior;
             // Short of a stop, the registry named the earlier turn's member at the draw, so the source
             // held an assignment of it.
-            if (back == HOLDER_LOOKBACK || turn == 0 || current.since >= turns.boundary(turn + 1)) {
+            if (back == HOLDER_LOOKBACK || turn == 0 || _namedAfter(turns, turn)) {
                 return candidate == named.source;
             }
             named = turns.turnOf(turn);
@@ -785,6 +787,12 @@ contract OperatorRegistry {
             if (latchedAt != 0 || named.reason == PROMOTED) return candidate == named.candidate;
             if (_held(turns, turn, candidate)) return true;
         }
+    }
+
+    /// @dev Whether the registry named an operator of its own after `turn` of `turns` ended, by an
+    /// installation or an election while rotation was off.
+    function _namedAfter(OperatorSchedule turns, uint64 turn) private view returns (bool) {
+        return current.since >= turns.boundary(turn + 1);
     }
 
     /// @dev Whether `candidate` held any assignment of `turn` in `turns`.

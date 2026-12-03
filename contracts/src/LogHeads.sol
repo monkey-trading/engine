@@ -234,10 +234,8 @@ contract LogHeads {
         OperatorSchedule schedule = registry.schedule();
         epoch = vault.signerEpoch();
         uint64 first = schedule.registryTurn();
-        bytes32 release = headRelease[epoch];
-        if (release != 0 && heads[epoch].signedAt >= uint256(schedule.boundary(first)) * 1000) {
-            return (registry.releaseOwner(release), epoch);
-        }
+        bytes32 release = _freshRelease(epoch, schedule.boundary(first));
+        if (release != 0) return (registry.releaseOwner(release), epoch);
         uint64 since = vault.signerSince();
         (uint64 turn, OperatorSchedule.Turn memory named) = schedule.turnAt(uint64(block.timestamp));
         while (named.reason != REASON_PROMOTED && latches[turn][named.position].at == 0) {
@@ -251,6 +249,21 @@ contract LogHeads {
             named = schedule.turnOf(turn);
         }
         return (named.candidate, epoch);
+    }
+
+    /// @notice The release of the vault's signer epoch's newest head while it is a v2 head its enclave signed
+    /// since the schedule's `registryTurn` began, however late it was relayed: the release whose enclave
+    /// holds the keys, as `keyHolder` reads it. Zero otherwise, as after a v1 head, or for a head signed
+    /// before that turn began, whose enclave an installation since has replaced.
+    function freshRelease() external view returns (bytes32) {
+        OperatorSchedule schedule = vault.registry().schedule();
+        return _freshRelease(vault.signerEpoch(), schedule.boundary(schedule.registryTurn()));
+    }
+
+    /// @dev `epoch`'s `headRelease` while its newest head is a v2 head signed at or after `since`, in
+    /// seconds; zero otherwise.
+    function _freshRelease(uint64 epoch, uint64 since) private view returns (bytes32) {
+        return heads[epoch].signedAt >= uint256(since) * 1000 ? headRelease[epoch] : bytes32(0);
     }
 
     /// @dev Reverts unless the head extends the epoch's held head: its parent is the held head, and
