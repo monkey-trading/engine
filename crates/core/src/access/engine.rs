@@ -27,6 +27,7 @@ impl Engine {
             Command::AccessOrder { request, evidence } => self.place_order(request, Some(evidence), events),
             Command::AccessCloseAll { request, evidence } => self.close_all(request, evidence, events),
             Command::AccessPlaceOco { request, evidence } => self.place_oco(request, evidence, events),
+            Command::AccessMultiOrder { request, evidence } => self.multi_order(request, evidence, events),
             Command::AccessSetPositionLevels { request, evidence } => {
                 self.set_position_levels(request, evidence, events)
             }

@@ -30,8 +30,10 @@ use crate::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, TransferRequ
 use crate::turns::{RegistryRotationSet, RegistryTurn};
 use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
 
+mod multi;
 mod predicates;
 mod requests;
+pub use multi::*;
 pub use requests::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,6 +136,13 @@ pub enum Command {
     /// order, with the API's actual screening input as `AccessOrder` has for an order. `V44` is screened throughout, so there is no unscreened form.
     AccessCloseAll {
         request: CloseAllRequest,
+        evidence: AccessEvidence,
+    },
+    /// From `V101`, opens or closes positions in several markets as one all-or-nothing order, with the
+    /// API's actual screening input as `AccessCloseAll` has. Every leg fills, or none does and the
+    /// account is left as it was.
+    AccessMultiOrder {
+        request: MultiOrderRequest,
         evidence: AccessEvidence,
     },
     /// From `V79`, sets, moves or removes the levels of a position, with the API's actual screening

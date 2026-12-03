@@ -143,8 +143,10 @@ maximum `limit`.
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
+| GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
 | POST | `/v1/orders` | Places an order |
 | POST | `/v1/orders/oco` | Places two working orders of which a fill or cancel of either cancels the other |
+| POST | `/v1/orders/multi` | Places market orders in two to ten markets that all fill or none does |
 | POST | `/v1/orders/cancel` | Cancels one working order |
 | POST | `/v1/orders/cancel-all` | Cancels every working order of an account |
 | POST | `/v1/positions/close-all` | Closes whole positions in the markets named |
@@ -268,6 +270,7 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | `POST /v1/orders/oco` | `OcoRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `OcoLeg[2] legs`, where `OcoLeg` is `uint64 clientId`, `uint32 market`, `string side`, `int128 qty`, `string kind`, `int128 price`, `bool reduceOnly` |
 | `POST /v1/orders/cancel` | `CancelRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint64 orderId` |
 | `POST /v1/orders/cancel-all` | `CancelAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt` |
+| `POST /v1/orders/multi` | `MultiOrderRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `MultiLeg[] legs`, `bool reduceOnly`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `MultiLeg` is `uint32 market`, `string side`, `int128 qty`, `int128 quoted` |
 | `POST /v1/positions/close-all` | `CloseAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `CloseEntry[] closes`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `CloseEntry` is `uint32 market`, `int128 quoted` |
 | `POST /v1/withdrawals` | `WithdrawalRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `int128 amount` |
 | `POST /v1/notes/subscribe` | `SubscribeNotes` | `address account`, `uint64 nonce`, `int64 expiresAt`, `int128 amount` |
@@ -287,7 +290,9 @@ The values in the signed message relate to the request body as follows:
 - `side` is `buy` or `sell`, and `kind` is `market`, `limit` or `stop`.
 - An order's `price` is a market order's `quoted` price, or a limit or stop order's `price`.
 - A value that the body leaves out is signed with its `has…` flag set to false and the value 0.
-- A close-all signs its `closes` in the order in which the body lists them, and a pair of linked orders its two `legs`.
+- A close-all signs its `closes`, a multi-leg order its `legs`, and a pair of linked orders its two `legs`, in the order in
+  which the body lists them.
+- A multi-leg order's leg `side` is `buy` or `sell`, and its `reduceOnly` is the body's `reduce_only`.
 - A declaration's `statement` is the exact sentence of the declared class, given under
   [Eligibility declarations](#eligibility-declarations).
 - A session-key registration's `sessionExpiresAt` is the body's `expires_at`, the time at which the
@@ -311,7 +316,7 @@ Before a signed request reaches the log, the server checks it in the following w
   and the expiry must not have passed.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
-- For an order, a pair of linked orders, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
+- For an order, a multi-leg order, a pair of linked orders, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
   opening of a sub-account or a transfer, the server then screens the request, as
   [Screening](#screening) describes. A sub-account's request is screened as its owner's, and takes
   its owner's share of the screening capacity.
@@ -501,7 +506,7 @@ waiting for it takes no token from these budgets, but is held to a rate of its o
 
 ### Screening
 
-The server screens orders, pairs of linked orders, close-all requests, take profit and stop loss requests, withdrawals,
+The server screens orders, multi-leg orders, pairs of linked orders, close-all requests, take profit and stop loss requests, withdrawals,
 payout reissues and declarations before they reach the log. Screening uses the configured access
 source's decision about the account and the client's address. The server keeps one decision for each
 account and address and uses it for each of their requests while it is fresh, and asks the source
@@ -522,7 +527,8 @@ holds a position, a close-all request naming at least one such market, a withdra
 account has cash it can withdraw, and a payout reissue. A pair of linked orders takes one of the kept slots when
 both its legs are reduce-only in markets where the account holds a position. An account holds at most one of the kept
 slots at a time. Any other request, including a reduce-only order in a market where the account
-holds no position, takes one of the other slots.
+holds no position, takes one of the other slots. A multi-leg order takes one of the kept slots only when it is
+reduce-only and the account holds a position in every market it names; any other takes one of the other slots.
 
 A request that finds every slot it may take in use is refused with 503 `screening is at capacity`,
 or `declaration screening is at capacity` for a declaration, with `Retry-After`. Neither refusal
@@ -753,6 +759,7 @@ use.
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
+| GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
 
 Account data is public, as the log it comes from is public. None of these routes needs a signature.
 
@@ -854,6 +861,34 @@ position and admitted a larger one that hedges more, and a hedge that grows past
 adds risk of its own. Closing one leg of a hedge can be refused, as described under closing positions.
 The preview answers for one size; the executable quotes answer only for the sizes of their steps.
 
+### Previewing a multi-leg order
+
+`GET /v1/accounts/{address}/preview/multi?legs={market:side:qty,...}&reduce_only={bool}` answers what a
+multi-leg order of exactly those legs would do now, were it processed next with nothing moved. `legs` lists
+two to ten legs in the order's list order, each `market:side:qty` with `side` `buy` or `sell`, and
+`reduce_only` is optional and false by default. Each leg is priced as a single order is, against the state as it
+stands, and checked against the house's exposure caps; the account's margin is then read once, on what all the
+legs leave it. Screening and each leg's quoted price are not part of it, and a leg after the first is priced
+before the legs ahead of it have moved the market's stress level or the house's exposure, which the order
+itself sees, so near a house limit or a slippage limit the preview can pass a leg the order refuses, or refuse
+one the order fills, as when an earlier leg frees the capacity a later one needs. The route answers like the order preview, with 404 for an account that has never been credited
+and 400 for a malformed address or parameter, or more than ten legs.
+
+```json
+{"seq": 4211, "account": "0x…", "reduce_only": false,
+ "legs": [{"market": 1, "side": "buy", "fill": {"qty": "6", "price": "100010.4", "mid": "100000", "spread_bps": 1, "increases": true}},
+          {"market": 2, "side": "sell", "fill": {"qty": "150", "price": "3999.6", "mid": "4000", "spread_bps": 1, "increases": true}}],
+ "equity": "59000.5", "initial_margin": "62000", "maintenance_margin": "31000",
+ "refused": {"leg": null, "reason": {"kind": "insufficient_margin", "equity": "59000.5", "required": "62000"}}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `seq`, `account`, `reduce_only` | As for an order's preview. |
+| `legs` | The legs that price, in list order, each with its `market`, `side` and `fill` as an order's preview gives it. With a refused leg, only those before it. |
+| `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after every leg, each leg's market valued at its fill's `mid` and every other at its current price. With a refused leg, the account as it is now. |
+| `refused` | Why the order would be rejected, or `null` when it would be executed: the `leg` whose refusal it is, as its list index, or `null` for the order as a whole, and the `reason`. |
+
 ### Eligibility
 
 `GET /v1/accounts/{address}/eligibility` returns the class that an account has declared, with its
@@ -881,7 +916,7 @@ the retention holds no event before its first command, so its history begins the
 
 `kind` takes any of the following event types: `deposited`, `deposit_rejected`, `deposit_pending`,
 `deposit_held`, `custody_deposit_changed`, `custody_deposit_rejected`, `eligibility_attested`,
-`eligibility_rejected`, `order_accepted`, `order_rejected`, `order_cancelled`, `fill`,
+`eligibility_rejected`, `order_accepted`, `order_rejected`, `multi_order_accepted`, `multi_order_rejected`, `order_cancelled`, `fill`,
 `position_levels_set`, `position_level_triggered`, `guaranteed_stop_filled`, `position_levels_removed`, `close_out`,
 `bad_debt`, `write_off_repaid`, `financing`, `corporate_dividend`, `corporate_cash_in_lieu`, `withdrawal_queued`,
 `withdrawal_queue_updated`, `withdrawal_approved`, `withdrawal_rejected`, `session_key_registered`,
@@ -952,6 +987,7 @@ latest checkpoint is not in its root yet, and gets 404 until the next checkpoint
 | --- | --- | --- |
 | POST | `/v1/orders` | Places an order |
 | POST | `/v1/orders/oco` | Places two working orders of which a fill or cancel of either cancels the other |
+| POST | `/v1/orders/multi` | Places market orders in two to ten markets that all fill or none does |
 | POST | `/v1/orders/cancel` | Cancels one working order |
 | POST | `/v1/orders/cancel-all` | Cancels every working order of an account |
 | POST | `/v1/positions/close-all` | Closes whole positions in the markets named |
@@ -1057,6 +1093,54 @@ cannot fill when the price reaches it, or that a share split cancels, takes its 
 with the reason `unfillable` or `split` for the leg and `linked` for the other, a split listing its cancels in
 order id order. A cancel-all cancels both legs, each with the reason `client`. Both legs rest before either is checked against the price, so a leg that the price
 has already reached fills at once, in the same answer, and cancels the other.
+
+### Multi-leg orders
+
+`POST /v1/orders/multi` places market orders in two to ten markets as one order that fills every leg or none
+does, such as a gold against silver pair or a basket, on one signature, one nonce and one screening; the
+request counts once against the rate limits. Its body holds `account`, `legs`, an optional `reduce_only`,
+an optional `max_slippage_bps` and `auth`. Each leg holds a `market`, a `side`, a `qty` and `quoted`, the
+price that the client was shown for it. The legs name distinct markets, and a request with fewer than two
+legs, more than ten or a market named twice is refused as a whole. Weights and ratios between the legs are the
+client's to work out: the engine takes each leg's size as given. More than ten legs is refused with 400
+`more legs than a multi-leg order has` before the signature is checked, using no nonce.
+
+The legs run in the order listed, each as a market order of its own: its market's stress level, the account's
+toxicity add-on and volume tier, its size spread and its profit fee are those a single order in that market
+would pay, and each leg's volume counts towards the account's tier as an order's does. There is no discount
+for a pair. One `max_slippage_bps` bounds every leg, and each market's own bound caps it. With `reduce_only`,
+every leg only reduces: each is capped at what the account holds in its market, and a leg with nothing to reduce
+is refused.
+
+The account's margin is checked once, after the last leg, on what all the legs leave it, under the rules an
+order is held to: a pair that adds risk must leave equity at or above the initial margin, which while the
+protocol parameters name offset groups credits a hedge, and a pair that only reduces is checked only when it
+raises the margin. No leg is refused for margin alone. The house's exposure caps are checked leg by leg, in
+list order, each leg seeing the legs before it.
+
+An order whose legs all fill produces `multi_order_accepted`, then one `fill` for each leg:
+
+```json
+{"type": "multi_order_accepted", "account": "0x…", "group": 4211, "legs": [[0, 90], [1, 91]]}
+```
+
+`group` is the command's seq, and `legs` pairs each leg's index in the request with the `order_id` of its
+`fill`. Positions net per market, so a leg that trades a market the account already holds merges into that
+position: a group names the order that opened or closed a leg, not a position, and a client that shows a pair
+groups its fills by `group` and closes it with another multi-leg order sized to match.
+
+An order that is refused produces one `multi_order_rejected`, with `leg`, the index of the leg whose
+refusal it is, or `null` when the order as a whole is refused, and `reason`, as a rejection reason:
+
+```json
+{"type": "multi_order_rejected", "account": "0x…", "leg": 1, "reason": {"kind": "slippage", "quoted": "4000", "live": "3999.6", "slippage_bps": 1}}
+```
+
+A refused order leaves the account, its markets and the house as they were: no leg fills and nothing a leg
+changed stays. A request the server refuses before it reaches the log uses no nonce, and neither does one
+the engine refuses for a nonce that is not the signer's next or for the protocol version, which the answer
+shows as `invalid_nonce` or `batch_unsupported`. Any other `multi_order_rejected` in the log, an expiry or
+screening refusal included, has used its nonce.
 
 ### Closing positions
 

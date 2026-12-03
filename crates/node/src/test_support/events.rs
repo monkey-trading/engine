@@ -204,6 +204,9 @@ pub fn every_event() -> Vec<Event> {
         Event::WithdrawalRejected { account, amount, reason: Reject::InsufficientFunds { available: amount } },
         Event::HouseCapitalMoved { amount, nav: amount },
         Event::OrderAccepted { account, client_id: 1, order_id: 3 },
+        Event::MultiOrderAccepted { account, group: 12, legs: vec![(0, 3), (1, 4)] },
+        Event::MultiOrderRejected { account, leg: Some(1), reason: Reject::MarketClosed },
+        Event::MultiOrderRejected { account, leg: None, reason: Reject::BatchUnsupported },
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Client },
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Unfillable },
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Split },
@@ -428,6 +431,8 @@ pub fn every_event() -> Vec<Event> {
             | Event::HouseCapitalMoved { .. }
             | Event::OrderAccepted { .. }
             | Event::OrderRejected { .. }
+            | Event::MultiOrderAccepted { .. }
+            | Event::MultiOrderRejected { .. }
             | Event::OrderCancelled { .. }
             | Event::Fill(_)
             | Event::CloseOut { .. }

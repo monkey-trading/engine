@@ -37,8 +37,8 @@ pub struct AccessSection {
     pub max_in_flight_per_account: NonZeroUsize,
     /// How many of them one client's requests may hold, for every account it acts for.
     pub max_in_flight_per_client: NonZeroUsize,
-    /// How many of them only requests that can reduce risk may take: closes, close-alls and take-profit
-    /// and stop-loss requests in a market where the account holds a position, withdrawals while it has
+    /// How many of them only requests that can reduce risk may take: closes, close-alls, reduce-only multi-leg orders over markets the account holds every
+    /// one of, and take-profit and stop-loss requests in a market where the account holds a position, withdrawals while it has
     /// withdrawable cash, and reissues of an unpaid payout; one at a time for an account.
     pub reserved_in_flight: usize,
 }

@@ -85,6 +85,7 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
     let health = |event: &Event| match event {
         Event::EligibilityAttested { .. }
         | Event::OrderAccepted { .. }
+        | Event::MultiOrderAccepted { .. }
         | Event::PositionLevelsSet { .. }
         | Event::WithdrawalQueued { .. }
         | Event::NotesSubscribed(_)
@@ -101,6 +102,7 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
         Event::DepositHeld { reason, .. } | Event::DepositPending { reason, .. } => source_result(*reason),
         Event::EligibilityRejected { reason, .. }
         | Event::OrderRejected { reason, .. }
+        | Event::MultiOrderRejected { reason, .. }
         | Event::WithdrawalRejected { reason, .. }
         | Event::NotesRejected { reason, .. } => match reason {
             Reject::Access { reason } => source_result(*reason),
@@ -167,6 +169,7 @@ fn observed_at(cmd: &Command) -> Option<Millis> {
         Command::AttestEligibility { evidence, .. }
         | Command::AccessOrder { evidence, .. }
         | Command::AccessCloseAll { evidence, .. }
+        | Command::AccessMultiOrder { evidence, .. }
         | Command::AccessPlaceOco { evidence, .. }
         | Command::AccessSetPositionLevels { evidence, .. }
         | Command::AccessOpenSubAccount { evidence, .. }
@@ -229,6 +232,7 @@ pub(super) fn is_access_command(cmd: &Command) -> bool {
         Command::AttestEligibility { .. }
             | Command::AccessOrder { .. }
             | Command::AccessCloseAll { .. }
+            | Command::AccessMultiOrder { .. }
             | Command::AccessPlaceOco { .. }
             | Command::AccessSetPositionLevels { .. }
             | Command::AccessOpenSubAccount { .. }

@@ -9,12 +9,12 @@
 use alloy_dyn_abi::TypedData;
 use alloy_primitives::hex;
 use engine_core::command::{
-    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OcoRequest, OrderKind, OrderRequest,
+    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderKind, OrderRequest,
     PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, notes_redemption_hash,
-    notes_subscription_hash, oco_hash, open_sub_account_hash, order_hash, position_levels_hash,
+    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, multi_order_hash,
+    notes_redemption_hash, notes_subscription_hash, oco_hash, open_sub_account_hash, order_hash, position_levels_hash,
     session_key_registration_hash, session_key_revocation_hash, transfer_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};
@@ -164,6 +164,25 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     "maxSlippageBps": req.max_slippage_bps.unwrap_or(0),
                 });
                 (close_all_hash(&domain, &req, nonce, expires_at), message)
+            }
+            "multi_order" => {
+                let req: MultiOrderRequest = serde_json::from_value(vector.body.clone()).unwrap();
+                let legs: Vec<Value> = req
+                    .legs
+                    .iter()
+                    .map(|leg| {
+                        json!({
+                            "market": leg.market, "side": leg.side, "qty": leg.qty.raw().to_string(),
+                            "quoted": leg.quoted.raw().to_string(),
+                        })
+                    })
+                    .collect();
+                let message = json!({
+                    "account": req.account.to_string(), "nonce": nonce, "expiresAt": expires_at,
+                    "legs": legs, "reduceOnly": req.reduce_only, "hasMaxSlippage": req.max_slippage_bps.is_some(),
+                    "maxSlippageBps": req.max_slippage_bps.unwrap_or(0),
+                });
+                (multi_order_hash(&domain, &req, nonce, expires_at), message)
             }
             "oco" => {
                 let req: OcoRequest = serde_json::from_value(vector.body.clone()).unwrap();

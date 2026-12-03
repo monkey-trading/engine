@@ -3,7 +3,7 @@
 //! ```text
 //! SIGNER_KEY=<private key> cargo run -p engine-core --example sign_request -- \
 //!     <chain id> <vault> <nonce> <expires at> \
-//!     <order|oco|cancel|cancel_all|close_all|position_levels|withdrawal|notes_subscription|notes_redemption|
+//!     <order|oco|cancel|cancel_all|close_all|multi_order|position_levels|withdrawal|notes_subscription|notes_redemption|
 //!     eligibility|session_key_registration|session_key_revocation> \
 //!     '<body>'
 //! ```
@@ -25,12 +25,12 @@ use anyhow::{Context, anyhow, bail};
 use engine_core::access::EligibilityClass;
 use engine_core::auth::RequestAuth;
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OcoRequest, OrderRequest, PositionLevelsRequest,
-    WithdrawalRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderRequest,
+    PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, cancel_all_hash, cancel_hash, close_all_hash, eligibility_hash, notes_redemption_hash,
-    notes_subscription_hash, oco_hash, order_hash, position_levels_hash, session_key_registration_hash,
+    self, cancel_all_hash, cancel_hash, close_all_hash, eligibility_hash, multi_order_hash,
+    notes_redemption_hash, notes_subscription_hash, oco_hash, order_hash, position_levels_hash, session_key_registration_hash,
     session_key_revocation_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};
@@ -70,7 +70,7 @@ fn main() -> anyhow::Result<()> {
     let [chain_id, vault, nonce, expires_at, kind, body] = args.as_slice() else {
         bail!(
             "usage: SIGNER_KEY=<private key> sign_request <chain id> <vault> <nonce> <expires at> \
-             <order|cancel|cancel_all|close_all|position_levels|withdrawal|notes_subscription|notes_redemption|\
+             <order|cancel|cancel_all|close_all|multi_order|position_levels|withdrawal|notes_subscription|notes_redemption|\
              eligibility|session_key_registration|session_key_revocation> <body>"
         );
     };
@@ -95,6 +95,9 @@ fn main() -> anyhow::Result<()> {
         "cancel_all" => {
             let cancel: CancelAllRequest = serde_json::from_value(body.clone())?;
             cancel_all_hash(&domain, cancel.account, nonce, expires_at)
+        }
+        "multi_order" => {
+            multi_order_hash(&domain, &serde_json::from_value::<MultiOrderRequest>(body.clone())?, nonce, expires_at)
         }
         "close_all" => {
             close_all_hash(&domain, &serde_json::from_value::<CloseAllRequest>(body.clone())?, nonce, expires_at)
@@ -122,7 +125,7 @@ fn main() -> anyhow::Result<()> {
             session_key_revocation_hash(&domain, key.account, key.session_key, nonce, expires_at)
         }
         other => bail!(
-            "unknown request kind {other:?}; expected order, oco, cancel, cancel_all, close_all, position_levels, \
+            "unknown request kind {other:?}; expected order, oco, cancel, cancel_all, close_all, multi_order, position_levels, \
              withdrawal, notes_subscription, notes_redemption, eligibility, session_key_registration, or \
              session_key_revocation"
         ),

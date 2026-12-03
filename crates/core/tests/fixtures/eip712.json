@@ -1794,6 +1794,252 @@
         }
       },
       "signature": "0x61440d4eee784fd84cb8d7ed47ba98cd54c635e8f2c108ee396ea228a09443b13cc105b0b2840fd1c953b467419d63b017f5885719db97c66b3d3383cba7a1571b"
+    },
+    {
+      "kind": "multi_order",
+      "nonce": 9,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "legs": [
+          {
+            "market": 1,
+            "side": "buy",
+            "qty": "0.5",
+            "quoted": "100000"
+          },
+          {
+            "market": 2,
+            "side": "sell",
+            "qty": "10",
+            "quoted": "3000"
+          }
+        ],
+        "max_slippage_bps": 50
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "MultiOrderRequest": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "legs",
+              "type": "MultiLeg[]"
+            },
+            {
+              "name": "reduceOnly",
+              "type": "bool"
+            },
+            {
+              "name": "hasMaxSlippage",
+              "type": "bool"
+            },
+            {
+              "name": "maxSlippageBps",
+              "type": "int64"
+            }
+          ],
+          "MultiLeg": [
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "side",
+              "type": "string"
+            },
+            {
+              "name": "qty",
+              "type": "int128"
+            },
+            {
+              "name": "quoted",
+              "type": "int128"
+            }
+          ]
+        },
+        "primaryType": "MultiOrderRequest",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 9,
+          "expiresAt": 1792540800000,
+          "legs": [
+            {
+              "market": 1,
+              "side": "buy",
+              "qty": "500000000",
+              "quoted": "100000000000000"
+            },
+            {
+              "market": 2,
+              "side": "sell",
+              "qty": "10000000000",
+              "quoted": "3000000000000"
+            }
+          ],
+          "reduceOnly": false,
+          "hasMaxSlippage": true,
+          "maxSlippageBps": 50
+        }
+      },
+      "signature": "0x1408d8da433f51e1e79cc9a94b5ff839be7f9901c2b15f49431495f9d384231a5589b4fcc384667ed690f73f4fdf4a5dc5c8f273ebb10cd090a95b397e59a1701c"
+    },
+    {
+      "kind": "multi_order",
+      "nonce": 10,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "legs": [
+          {
+            "market": 2,
+            "side": "buy",
+            "qty": "10",
+            "quoted": "3000"
+          },
+          {
+            "market": 1,
+            "side": "sell",
+            "qty": "0.5",
+            "quoted": "100000"
+          }
+        ],
+        "reduce_only": true
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "MultiOrderRequest": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "legs",
+              "type": "MultiLeg[]"
+            },
+            {
+              "name": "reduceOnly",
+              "type": "bool"
+            },
+            {
+              "name": "hasMaxSlippage",
+              "type": "bool"
+            },
+            {
+              "name": "maxSlippageBps",
+              "type": "int64"
+            }
+          ],
+          "MultiLeg": [
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "side",
+              "type": "string"
+            },
+            {
+              "name": "qty",
+              "type": "int128"
+            },
+            {
+              "name": "quoted",
+              "type": "int128"
+            }
+          ]
+        },
+        "primaryType": "MultiOrderRequest",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 10,
+          "expiresAt": 1792540800000,
+          "legs": [
+            {
+              "market": 2,
+              "side": "buy",
+              "qty": "10000000000",
+              "quoted": "3000000000000"
+            },
+            {
+              "market": 1,
+              "side": "sell",
+              "qty": "500000000",
+              "quoted": "100000000000000"
+            }
+          ],
+          "reduceOnly": true,
+          "hasMaxSlippage": false,
+          "maxSlippageBps": 0
+        }
+      },
+      "signature": "0x7da7388d88cb7387755a11215a3f2d861b2d18d78b76648113e09c39e43b95cc12ef08c671c3937482928959d0a6b57ea5faf6f8eaeb5d8cd83f1a99c42c48181b"
     }
   ]
 }

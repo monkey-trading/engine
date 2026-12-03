@@ -484,12 +484,14 @@ impl Engine {
 
 mod batch;
 mod cancel;
+mod multi;
 mod oco;
 mod quote;
-pub use quote::{OrderPreview, PreviewFill, Quote, Quoter};
+pub use quote::{MultiPreview, MultiPreviewLeg, MultiRefusal, OrderPreview, PreviewFill, Quote, Quoter};
 mod risk;
 use risk::HouseTotals;
 mod trigger;
+mod undo;
 mod validation;
 pub(crate) use validation::profit_fee;
 

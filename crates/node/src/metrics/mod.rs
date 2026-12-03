@@ -304,6 +304,7 @@ impl Metrics {
         metrics.storage.register(r);
         let typed = [
             "order_rejected",
+            "multi_order_rejected",
             "withdrawal_rejected",
             "deposit_rejected",
             "staking_rejected",
@@ -348,6 +349,9 @@ impl Metrics {
             }
             Event::OrderRejected { reason, .. } => {
                 rejection("order_rejected", reject_kind(reason));
+            }
+            Event::MultiOrderRejected { reason, .. } => {
+                rejection("multi_order_rejected", reject_kind(reason));
             }
             Event::WithdrawalRejected { reason, .. } => {
                 rejection("withdrawal_rejected", reject_kind(reason));

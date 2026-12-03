@@ -344,6 +344,7 @@ jobs:
                   | scripts/dev-holding-fee.sh | scripts/dev-volume-tiers.sh | scripts/dev-weekend-margin.sh \
                   | scripts/dev-earned-leverage.sh | scripts/dev-tier-limits.sh | scripts/dev-volume-benefits.sh \
                   | scripts/dev-spreads.sh | scripts/dev-portfolio-margin.sh | scripts/dev-position-levels.sh \
+                  | scripts/dev-multi-leg-orders.sh \
                   | scripts/dev-trailing-stops.sh \
                   | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
@@ -936,6 +937,8 @@ jobs:
         run: ./scripts/dev-portfolio-margin.sh
       - name: Run the position levels dev scenario
         run: ./scripts/dev-position-levels.sh
+      - name: Run the multi-leg orders dev scenario
+        run: ./scripts/dev-multi-leg-orders.sh
       - name: Run the senior notes dev scenario
         run: ./scripts/dev-senior-notes.sh
       - name: Run the trailing stops dev scenario

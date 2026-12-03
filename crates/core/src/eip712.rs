@@ -470,5 +470,8 @@ pub fn sign(key: &SigningKey, hash: &B256) -> Signature {
     Signature::from(out)
 }
 
+mod multi;
+pub use multi::multi_order_hash;
+
 #[cfg(test)]
 mod tests;
