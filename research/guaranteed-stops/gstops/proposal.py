@@ -16,8 +16,13 @@ HEADER = """# PROPOSAL for the owner (#636). Nothing here is decided, and nothin
 #   loaded for tail error, rounded up to a tenth of a basis point.
 # - min_distance_bps: the least distance at which the premium is within a third of the distance (a wider
 #   share where none is, see share_used in premium.csv), and at least the market's min_level_distance_bps.
-#   max_distance_bps: the widest distance at which that premium still covers the stop's cost within 25%;
-#   wider stops cost the house more.
+# - premium_slope_milli: the premium rises with the stop's distance d, in tenths of a basis point,
+#   premium(d) = premium_bps x 10 + ceil(premium_slope_milli x (d - min_distance_bps) / 1000), with d in bps.
+#   It is the least slope at which every priced distance up to max_distance_bps costs the house no more
+#   than 125% of the premium there (slope.csv), and at least 1.
+# - max_distance_bps: the widest distance at which that sloped premium is within a third of the distance
+#   and within 1,000 bps (10% of notional), and no wider than the last distance priced without a gap
+#   from the minimum distance.
 # - min_distance_multiplier_bps: the minimum distance at stress levels 0, 1 and 2, by asset class.
 # - cap_bps and cap_floor: the market's guaranteed-stop notional cap, as the exposure cap's
 #   own pair (a share of house NAV, and a dollar floor under it); total_cap_* the same for all
@@ -40,6 +45,7 @@ def three_figures(x: float) -> int:
 def proposal_toml() -> str:
     g = genesis()
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
+    slope = {r["symbol"]: r for r in io.read_rows("slope.csv")}
     cap = {r["symbol"]: r for r in io.read_rows("caps_market.csv")}
     total = io.read_json("caps_total.json")
     stress = {(r["asset_class"], r["level"]): r["proposed_multiple"] for r in io.read_rows("stress_widening.csv")}
@@ -55,7 +61,8 @@ def proposal_toml() -> str:
         out.append(f'symbol = "{s}"')
         out.append(f'premium_bps = "{round_up(p["premium_bps"], 0.1):.1f}"')
         out.append(f'min_distance_bps = {int(round(p["min_distance_bps"]))}')
-        out.append(f'max_distance_bps = {int(round(p["max_distance_bps"]))}')
+        out.append(f'max_distance_bps = {int(round(slope[s]["max_distance_bps"]))}')
+        out.append(f'premium_slope_milli = {int(slope[s]["slope_milli"])}')
         out.append(f"min_distance_multiplier_bps = {mult}")
         out.append(f'cap_bps = {int(c["cap_over_house_cap"] * m["house_cap_bps"])}')
         out.append(f'cap_floor = "{three_figures(c["cap_over_house_cap"] * float(m["house_cap_floor"]))}"')

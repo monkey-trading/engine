@@ -68,10 +68,23 @@ def premium_section() -> str:
             cells.append(f"{f(r.get('min_distance_bps'), 0) or '-'} / {f(r.get('premium_bps')) or '-'}")
         hold_rows.append([s, *cells])
     return ("## Premium and minimum distance\n\n"
-            + table(["Market", "Tail ratio", "Close spread bps", "Min distance bps", "Premium bps", "Random entries bps", "Gap-timed bps", "Earnings-timed bps", "Max distance bps", "Premium over cost at next distance", "Worst, wider"], rows)
+            + table(["Market", "Tail ratio", "Close spread bps", "Min distance bps", "Premium bps", "Random entries bps", "Gap-timed bps", "Earnings-timed bps", "Fixed-premium max distance bps", "Premium over cost at next distance", "Worst, wider"], rows)
             + "\n\nMinimum distance (bps) and premium (bps) at each share of distance:\n\n" + table(["Market", *[f"{sh:.2f}" for sh in shares]], s_rows)
             + "\n\nMinimum distance (bps) and premium (bps) at each share of stops timed to a gap:\n\n" + table(["Market", *[f"{p:.2f}" for p in picks]], sel_rows)
             + "\n\nMinimum distance (bps) and premium (bps) with random entries held this many days:\n\n" + table(["Market", *[f"{h:g}" for h in holds]], hold_rows))
+
+
+def slope_section() -> str:
+    from gstops import slope
+
+    rows = []
+    for r in io.read_rows("slope.csv"):
+        d, base, m, top = r["min_distance_bps"], r["base_premium_bps"], int(r["slope_milli"]), r["max_distance_bps"]
+        double = f(slope.premium_tenth(base, m, 2 * d, d) / 10) if 2 * d <= top else "-"
+        rows.append([r["symbol"], f(d, 0), f(base), m, double, f(top, 0), f(r["premium_at_max_bps"]), f(r["premium_share_of_max"], 3),
+                     r["priced_distances_used"], f(r["fixed_premium_max_distance_bps"], 0)])
+    return ("## Sloped premium\n\n" + table(["Market", "Min distance bps", "Premium at min bps", "Slope milli", "Premium at 2x min bps", "Max distance bps",
+                                             "Premium at max bps", "Share of max distance", "Priced distances used", "Fixed-premium max bps"], rows))
 
 
 def stress_section() -> str:
@@ -101,8 +114,8 @@ def events_section() -> str:
     return ("## Earnings gaps in the window against the history\n\n"
             + table(["Share", "Releases", "Mean absolute gap bps", "In window", "Window mean bps", "Window over history"], window)
             + "\n\n## The checked share's largest gaps in the window\n\n" + table(["Share", "Date", "Hourly bars bps", "Daily bars bps"], largest)
-            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Share", "Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Max distance bps"], sens))
+            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Share", "Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Fixed-premium max distance bps"], sens))
 
 
 def write() -> None:
-    (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, stress_section, caps_section, events_section)) + "\n")
+    (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, slope_section, stress_section, caps_section, events_section)) + "\n")

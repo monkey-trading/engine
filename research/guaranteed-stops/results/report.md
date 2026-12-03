@@ -196,7 +196,7 @@
 
 ## Premium and minimum distance
 
-| Market | Tail ratio | Close spread bps | Min distance bps | Premium bps | Random entries bps | Gap-timed bps | Earnings-timed bps | Max distance bps | Premium over cost at next distance | Worst, wider |
+| Market | Tail ratio | Close spread bps | Min distance bps | Premium bps | Random entries bps | Gap-timed bps | Earnings-timed bps | Fixed-premium max distance bps | Premium over cost at next distance | Worst, wider |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | BTC-USD | 1.56 | 2.0 | 30 | 8.0 | 8.0 |  |  | 30 | -0.22 | -0.97 |
 | ETH-USD | 1.27 | 3.0 | 50 | 11.4 | 11.4 |  |  | 50 | -0.22 | -0.88 |
@@ -350,6 +350,45 @@ Minimum distance (bps) and premium (bps) with random entries held this many days
 | AMD | 400 / 106.7 | 300 / 96.2 | 400 / 133.2 | 400 / 114.8 |
 | ORCL | 175 / 79.7 | 300 / 143.8 | 400 / 126.6 | 300 / 97.2 |
 
+## Sloped premium
+
+| Market | Min distance bps | Premium at min bps | Slope milli | Premium at 2x min bps | Max distance bps | Premium at max bps | Share of max distance | Priced distances used | Fixed-premium max bps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| BTC-USD | 30 | 8.1 | 2127 | 14.5 | 1000 | 214.5 | 0.214 | 13 | 30 |
+| ETH-USD | 50 | 11.5 | 938 | 16.2 | 1000 | 100.7 | 0.101 | 12 | 50 |
+| SOL-USD | 50 | 11.8 | 735 | 15.5 | 1000 | 81.7 | 0.082 | 12 | 75 |
+| EUR-USD | 20 | 4.5 | 1555 | 7.7 | 400 | 63.6 | 0.159 | 11 | 30 |
+| GBP-USD | 20 | 4.9 | 791 | 6.5 | 250 | 23.1 | 0.092 | 9 | 30 |
+| USD-JPY | 20 | 6.6 | 1006 | 8.7 | 400 | 44.9 | 0.112 | 11 | 30 |
+| AUD-USD | 20 | 5.9 | 1998 | 9.9 | 300 | 61.9 | 0.206 | 10 | 50 |
+| US500 | 50 | 12.6 | 2997 | 27.6 | 750 | 222.4 | 0.297 | 11 | 75 |
+| US100 | 50 | 11.4 | 1837 | 20.6 | 1000 | 186.0 | 0.186 | 12 | 75 |
+| US30 | 50 | 16.1 | 2673 | 29.5 | 500 | 136.4 | 0.273 | 10 | 75 |
+| JP225 | 50 | 13.8 | 1158 | 19.6 | 1000 | 123.9 | 0.124 | 12 | 75 |
+| XAU-USD | 50 | 13.7 | 1221 | 19.9 | 1000 | 129.7 | 0.130 | 12 | 100 |
+| XAG-USD | 100 | 30.6 | 1277 | 43.4 | 1000 | 145.6 | 0.146 | 10 | 150 |
+| WTI | 300 | 97.0 | 1807 | 151.3 | 1000 | 223.5 | 0.224 | 4 | 300 |
+| AAPL | 150 | 47.5 | 2141 | 79.7 | 1000 | 229.5 | 0.230 | 8 | 200 |
+| MSFT | 750 | 179.0 | 1 | - | 1000 | 179.1 | 0.179 | 1 | 1000 |
+| NVDA | 175 | 53.8 | 1323 | 77.0 | 1000 | 163.0 | 0.163 | 7 | 300 |
+| AMZN | 200 | 62.0 | 3077 | 123.6 | 1000 | 308.2 | 0.308 | 6 | 250 |
+| GOOGL | 150 | 45.4 | 802 | 57.5 | 1000 | 113.6 | 0.114 | 8 | 200 |
+| META | 400 | 133.3 | 1 | 133.4 | 1000 | 133.4 | 0.133 | 3 | 1000 |
+| TSLA | 250 | 77.1 | 500 | 89.6 | 1000 | 114.6 | 0.115 | 5 | 500 |
+| AVGO | 300 | 97.9 | 3276 | 196.2 | 1000 | 327.3 | 0.327 | 4 | 400 |
+| BRK.B | 75 | 23.1 | 2896 | 44.9 | 500 | 146.2 | 0.292 | 9 | 75 |
+| JPM | 150 | 46.3 | 1794 | 73.3 | 1000 | 198.8 | 0.199 | 8 | 250 |
+| V | 100 | 29.9 | 2066 | 50.6 | 1000 | 215.9 | 0.216 | 10 | 150 |
+| MA | 125 | 40.9 | 1569 | 60.6 | 750 | 139.0 | 0.185 | 8 | 200 |
+| LLY | 175 | 54.9 | 1173 | 75.5 | 1000 | 151.7 | 0.152 | 7 | 250 |
+| JNJ | 75 | 18.8 | 561 | 23.1 | 500 | 42.7 | 0.085 | 9 | 125 |
+| XOM | 100 | 32.4 | 474 | 37.2 | 750 | 63.3 | 0.084 | 9 | 300 |
+| WMT | 100 | 27.1 | 1250 | 39.6 | 1000 | 139.6 | 0.140 | 10 | 125 |
+| COST | 75 | 21.2 | 1402 | 31.8 | 750 | 115.9 | 0.155 | 10 | 125 |
+| NFLX | 500 | 166.1 | 2326 | - | 750 | 224.3 | 0.299 | 1 | 500 |
+| AMD | 400 | 133.3 | 2439 | 230.9 | 1000 | 279.7 | 0.280 | 3 | 500 |
+| ORCL | 400 | 126.6 | 2705 | - | 750 | 221.3 | 0.295 | 2 | 500 |
+
 ## Stress widening
 
 | Class | Level | Markets | Median multiple | Max | Proposed |
@@ -483,7 +522,7 @@ Total cap over the total house cap: 0.204
 
 ## The checked share's row with its largest gaps changed
 
-| Share | Scenario | Gaps changed | Min distance bps | Premium bps | Max distance bps |
+| Share | Scenario | Gaps changed | Min distance bps | Premium bps | Fixed-premium max distance bps |
 | --- | --- | --- | --- | --- | --- |
 | MSFT | committed | 0 | 750 | 178.9 | 1000 |
 | MSFT | without 2026-07-30 | 1 | 175 | 56.0 | 200 |
