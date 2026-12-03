@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import numpy as np
 
@@ -75,3 +75,30 @@ def test_repriced_gives_the_committed_row_with_no_gap_changed_and_moves_with_a_r
     moved = events.repriced("MSFT", hourly, {largest["step"]: -gap}, stops_rows, tail, sigma)
     assert moved["min_distance_bps"] < committed["min_distance_bps"]
     assert np.array_equal(hourly.close, before, equal_nan=True)   # the caller's track is not changed
+
+
+def test_the_window_is_closed_at_both_ends_and_a_release_after_it_counts_only_in_the_history():
+    first = date.fromisoformat(str(events.WINDOW[0])) - timedelta(days=2)
+    at = lambda d: (date.fromisoformat(str(d)) - first).days  # the session index of a calendar day
+    low, high = at(events.WINDOW[0]), at(events.WINDOW[1])
+    # a release the day before the window, on each endpoint, and the day after the window's last day, each with its own size
+    gaps = {low - 1: 100.0, low: 200.0, high: 300.0, high + 1: 1000.0}
+    t = share_track(first, gaps, set(gaps), n=high + 5)
+    (row,) = events.earnings_window([t])
+    assert row["releases"] == 4 and row["window_releases"] == 2  # both endpoints are in the window
+    assert np.isclose(row["window_mean_abs_gap_bps"], 250.0) and np.isclose(row["mean_abs_gap_bps"], 400.0)
+
+
+def test_largest_gaps_keeps_closures_on_both_window_endpoints_and_drops_those_outside_it():
+    start = datetime.combine(events.WINDOW[0] - timedelta(days=3), datetime.min.time())
+    days = (events.WINDOW[1] - events.WINDOW[0]).days + 6
+    rows = [DAY] * (24 * days)
+    placed = {events.WINDOW[0] - timedelta(days=1): -100.0, events.WINDOW[0]: 200.0, events.WINDOW[1]: -300.0, events.WINDOW[1] + timedelta(days=1): 1000.0}
+    for d, gap in placed.items():  # a 13-hour closure that reopens at noon of the day
+        k = int((datetime.combine(d, datetime.min.time()) - start).total_seconds() // 3600) + 12
+        rows[k - 13:k] = [[CLOSED] * 4] * 13
+        rows[k] = [round(gap * 100), 1000, -1000, 0]
+    t = build("T", "fx", np.array(rows, dtype=np.int32), 1 / 24, 1.0, start)
+    assert sorted(round(g * 1e4) for g in events.closure_gaps(t).values()) == [-300, -100, 200, 1000]  # all four are closures
+    out = events.largest_gaps(t)
+    assert [(e["date"], round(e["hourly_gap_bps"])) for e in out] == [(str(events.WINDOW[1]), -300), (str(events.WINDOW[0]), 200)]
