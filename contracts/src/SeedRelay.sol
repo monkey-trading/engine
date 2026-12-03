@@ -105,6 +105,10 @@ contract SeedRelay is SeedSchedule {
     /// @notice The layout of each fork version's states this relay reads; `None` for any other version.
     mapping(bytes4 version => Layout) public forkLayout;
 
+    /// @notice The Inbox accepted the retryable ticket that carries `seed` for `turn`. This reports a ticket
+    /// sent, not a seed delivered: the ticket's automatic redemption on Arbitrum may still fail, for one,
+    /// when `fees.gasLimit` is too low, and then no seed is recorded until the ticket is redeemed or the
+    /// seed is relayed again. `SeedReceiver.SeedRecorded` is the delivery event.
     event SeedRelayed(uint64 indexed turn, uint64 epoch, bytes32 seed, uint256 ticket);
 
     error ZeroAddress();
