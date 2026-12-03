@@ -123,7 +123,23 @@ the address the relay will have.
    Give the receiver the network's beacon genesis time, which is `1606824023` on mainnet, and a turn
    length of `86400` seconds, which is a day.
 
-3. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
+3. Check that the receiver's address has no code on Ethereum:
+
+   ```shell
+   cast code <receiver> --rpc-url $L1_RPC
+   ```
+
+   `<receiver>` is the address from step 2. The command must print `0x`. If it prints code, stop and
+   start again from step 1 with another deployer or nonce, so that the receiver's and the relay's
+   addresses are both new, and update the planned addresses in the release configuration.
+   Arbitrum's Inbox applies the L1-to-L2 alias to a refund address with code on Ethereum, and whoever
+   controls that alias could then cancel a seed ticket whose redemption failed.
+
+   The check holds for as long as the address stays empty. The receiver's address comes from the
+   deployer's nonce on Arbitrum, so the deployer must never deploy a contract on Ethereum at the same
+   address, which its Ethereum nonce would reach at the same value.
+
+4. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
    inbox and the receiver.
 
    **The deployer must send no other transaction on Ethereum before this deployment. Otherwise the
@@ -138,13 +154,14 @@ the address the relay will have.
    specification fixes its layout. On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
    `0x07000000`. On Sepolia, Electra is `0x90000074`, Fulu `0x90000075` and Gloas `0x90000076`.
 
-4. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
+5. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
    time and the turn length from the receiver.
 
    **Changes the live system.** The owner must approve each deployment.
 
-**How to tell it is resolved.** The relay is at the address that the receiver names, and every check
-in [Variables and checks](#variables-and-checks) passes.
+**How to tell it is resolved.** The receiver's address has no code on Ethereum, the relay is at the
+address that the receiver names, and every check in
+[Variables and checks](#variables-and-checks) passes.
 
 A later Ethereum fork needs a release of the trading server whose relayer reads the new fork's
 state. It also needs a new relay and receiver, unless the new fork's version was listed at
@@ -159,7 +176,7 @@ Use this procedure when Ethereum has forked to a version the relay does not list
 the trading server reads the new fork's state. The relay and the receiver are immutable, so a new
 pair replaces them, and the timelock points the operator schedule at the new receiver.
 
-1. Deploy a new receiver and relay as steps 1 to 3 of
+1. Deploy a new receiver and relay as steps 1 to 4 of
    [Deploy the relay and receiver](#deploy-the-relay-and-receiver) describe, with the schedule's
    beacon genesis time and turn length, and with the new fork's version in the list of its layout.
 

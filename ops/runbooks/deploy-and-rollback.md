@@ -386,7 +386,7 @@ already names.
    Set `LOG_HEADS` to the address that the command prints after `Deployed to:`, which must be the
    planned one.
 
-2. **Deploy the seed receiver and the seed relay,** as steps 1 to 3 of
+2. **Deploy the seed receiver and the seed relay,** as steps 1 to 4 of
    [Deploy the relay and receiver](seed-relay.md#deploy-the-relay-and-receiver) describe, with the
    receiver deployed from `<deployer>` at its planned address.
 
