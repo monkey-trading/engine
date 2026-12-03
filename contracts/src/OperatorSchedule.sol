@@ -471,7 +471,7 @@ contract OperatorSchedule is SeedSchedule {
     /// candidate's new release: the registry calls it when the candidate's release moves. Both share
     /// one. A move that leaves the candidate a promotable standby key, back to the release it was
     /// registered for, ends its run of carries with no key (`endKeylessRun`). A turn
-    /// that has ended and, after an installation, no longer names the operator is left as it was.
+    /// an installation has ended is left as it was.
     function releaseMoved(address candidate) external onlyRegistry {
         endKeylessRun(candidate);
         (uint64 inEffect, Turn memory current) = turnAt(uint64(block.timestamp));
@@ -482,7 +482,7 @@ contract OperatorSchedule is SeedSchedule {
             generation = _reserve();
             _move(inEffect, generation, release);
         }
-        if (last != inEffect && turns[last].candidate == candidate && _live(last)) {
+        if (last != inEffect && turns[last].candidate == candidate) {
             if (generation == 0) generation = _reserve();
             _move(last, generation, release);
         }
