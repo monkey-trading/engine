@@ -1,5 +1,5 @@
 //! The bounds a listed market's guaranteed-stop spec moves within: premium, minimum and maximum distance, gap
-//! budget and stress multiples from their launch values to twice them, the cap from one up to its launch value,
+//! budget, stress multiples and premium slope from their launch values to twice them, the cap from one up to its launch value,
 //! and every cap within the headroom the parameters leave.
 
 use crate::engine::Engine;
@@ -130,22 +130,6 @@ impl Engine {
                 .get_mut(id)
                 .expect("V52's activation records every market listed then, and each first listing after it");
             launch.guaranteed_stop = market.spec.guaranteed_stop;
-        }
-    }
-
-    /// On an activation carrying the log to `V102` from before it: takes the maximum distance and stress multiples
-    /// each listed market's spec names as its launch ones, where its launch spec names none.
-    pub(crate) fn start_guaranteed_distances(&mut self, version: ProtocolVersion) {
-        if self.protocol_version >= ProtocolVersion::V102 || version < ProtocolVersion::V102 {
-            return;
-        }
-        for (id, market) in self.markets.iter() {
-            let launch = self
-                .operator_bounds
-                .launch_bands
-                .get_mut(id)
-                .expect("V52's activation records every market listed then, and each first listing after it");
-            launch.guaranteed_stop = with_launch_distances(launch.guaranteed_stop, market.spec.guaranteed_stop);
         }
     }
 

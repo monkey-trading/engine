@@ -1,6 +1,6 @@
 //! A guaranteed stop while its market is shut: moved further away or removed, never set or moved nearer.
 
-use crate::common::guaranteed::{SPEC, SPEC_V102, funded, funded_at};
+use crate::common::guaranteed::{SPEC, SPEC_SLOPE, SPEC_V102, funded, funded_at};
 use crate::common::levels::{guaranteed, held, levels, open_with, refused, set, set_event};
 use crate::common::{AAPL, BTC, ny};
 use engine_core::command::Command;
@@ -118,4 +118,26 @@ fn an_unpriced_open_market_takes_no_guaranteed_stop_move_where_the_spec_names_a_
     let (events, kept) = move_further(SPEC);
     assert_eq!(set_event(&events), guaranteed("97000"));
     assert_eq!(kept, Some(guaranteed("97000")));
+}
+
+#[test]
+fn a_split_keeps_the_rate_a_guaranteed_stop_was_set_at() {
+    use engine_core::command::AdminCommand;
+    use engine_core::corporate::{Adjustment, CorporateAction};
+    let (mut h, a, _) = funded_at(ProtocolVersion::V102, SPEC_SLOPE, 1_000);
+    h.price(AAPL, "80");
+    open_with(&mut h, &a, AAPL, Side::Buy, "3", "80", guaranteed("74"));
+    let rate = h.engine.accounts()[&a.account].levels[&AAPL].premium_tenth_bps;
+    assert!(rate.is_some_and(|rate| rate > SPEC_SLOPE.premium_tenth_bps), "{rate:?}");
+    let split = CorporateAction {
+        id: "rate".into(),
+        market: AAPL,
+        previous_close: ny(2026, 10, 28, 16, 0),
+        ex_open: ny(2026, 10, 29, 9, 30),
+        adjustment: Adjustment::Split { new_units: 3, old_units: 4 },
+    };
+    assert!(h.operate(AdminCommand::ScheduleCorporateAction(split)).contains(&Event::AdminApplied));
+    h.advance_to(ny(2026, 10, 29, 9, 30));
+    h.price(AAPL, "106.666666667");
+    assert_eq!(h.engine.accounts()[&a.account].levels[&AAPL].premium_tenth_bps, rate);
 }

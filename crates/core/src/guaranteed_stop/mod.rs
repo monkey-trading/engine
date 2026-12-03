@@ -1,4 +1,5 @@
-//! Guaranteed stops, from `V97`; their maximum distance and class stress multiples from `V102`.
+//! Guaranteed stops, from `V97`; their maximum distance, class stress multiples
+//! and premium slope from `V102`.
 //!
 //! A market's listing may name a [`GuaranteedStopSpec`]. In such a market a position's stop loss may be
 //! flagged guaranteed (`PositionLevels::guaranteed`): when the position's closing price reaches it, gap
@@ -9,6 +10,11 @@
 //! - **Premium.** `GuaranteedStopSpec::premium_tenth_bps` of the position's notional at the level, in USD,
 //!   rounded up, charged from the account's balance beside the fill (`fill`). A stop that never fires, is
 //!   removed, or is closed with its position any other way charges nothing.
+//!   From `V102`, where the spec names a `premium_slope_milli`, the rate is the spec's plus that slope times the
+//!   stop's distance beyond the minimum distance at the stress level it is set at, in whole bps rounded up, at most
+//!   10% of notional. It is recorded with the stop (`PositionLevels::premium_tenth_bps`) when the stop is set or
+//!   moved, and a later change of the spec does not change it. A spec with no slope records none, and its stops
+//!   pay the spec's rate as it stands.
 //! - **Reservation.** While a stop is guaranteed, the premium on the position as it stands, at the stop's level
 //!   and the market's FX mark, joins the account's initial requirement (`reserve`): new risk and withdrawals
 //!   see it, and the close-out level does not.

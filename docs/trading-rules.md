@@ -134,8 +134,9 @@ You pay a premium only if a guaranteed stop closes the position. The premium is 
 position's value at the stop's level, and it is taken from your balance beside the loss. The rate is
 the market's base rate for a stop at the minimum distance, plus an amount for each basis point the
 stop lies beyond that distance, as the table below gives; a stop set further out costs the house more,
-so it pays more. The rate is fixed when the stop is set or moved, and does not change if the market's
-values change later. A stop that is removed, or a position closed in any other way, pays nothing. While a
+so it pays more. Where the market has a rise per basis point, the rate is fixed when the stop is set or moved and does not
+change if the market's values change later; the distance counts in whole basis points, rounded up, beyond
+the minimum distance at the stress level the stop is set at. Otherwise the stop pays the market's rate as it stands. A stop that is removed, or a position closed in any other way, pays nothing. While a
 guaranteed stop is set, its premium on the position as it stands is held back from the cash you can
 withdraw and the margin you can use for new positions. The close-out level does not include it.
 

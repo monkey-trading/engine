@@ -1,7 +1,7 @@
 //! From `V102` a guaranteed stop lies at most its market's maximum distance from the closing price, and the
 //! minimum distance widens at stress levels 1 and 2 by the spec's multiples, in place of the stress table's.
 
-use crate::common::guaranteed::{SPEC, SPEC_SLOPE, SPEC_V102, funded_at, premium};
+use crate::common::guaranteed::{SPEC, SPEC_SLOPE, SPEC_V102, funded_at};
 use crate::common::levels::{closing_price, guaranteed, held, levels, open_with, refused, set, set_event};
 use crate::common::{BTC, Client, Harness, f};
 use engine_core::Fixed;
@@ -265,10 +265,6 @@ fn a_premium_slope_raises_the_rate_with_the_stops_distance_beyond_the_minimum() 
         let expected = f("1").mul_rounded(level, Rounding::Up).mul_tenth_bps_rounded(rate, Rounding::Up);
         assert_eq!(held_premium, expected, "{bps} bp");
     }
-    assert_eq!(
-        premium("1", "99890"),
-        f("1").mul_rounded(f("99890"), Rounding::Up).mul_tenth_bps_rounded(20, Rounding::Up)
-    );
 }
 
 #[test]
@@ -315,4 +311,42 @@ fn a_rate_is_never_more_than_ten_percent_of_notional() {
     let reference = closing_price(&h, &a, BTC);
     set(&mut h, &a, BTC, below(reference, 5_000));
     assert_eq!(h.engine.accounts()[&a.account].levels[&BTC].premium_tenth_bps, Some(10_000));
+}
+
+/// 9.4 BTC at 10% margin leave almost all of $100k's cash committed, so a premium at the ceiling cannot be held back
+/// while one at the base rate can.
+const STEEP: GuaranteedStopSpec = GuaranteedStopSpec { premium_slope_milli: Some(1_000_000), ..SPEC_V102 };
+
+fn is_insufficient_margin(events: &[Event]) -> bool {
+    matches!(refused(events), Reject::InsufficientMargin { .. })
+}
+
+#[test]
+fn a_levels_request_holds_back_the_premium_at_the_rate_the_stop_would_be_set_at() {
+    for (spec, refused_for_margin) in [(STEEP, true), (SPEC_V102, false)] {
+        let (mut h, a, _) = funded_at(ProtocolVersion::V102, spec, 1_000);
+        open_with(&mut h, &a, BTC, Side::Buy, "9.4", "100000", levels(None, None));
+        let reference = closing_price(&h, &a, BTC);
+        let events = set(&mut h, &a, BTC, below(reference, 300));
+        if refused_for_margin {
+            assert!(is_insufficient_margin(&events), "{events:?}");
+            assert_eq!(held(&h, &a, BTC), None);
+        } else {
+            assert!(not_refused(&events), "{events:?}");
+        }
+    }
+}
+
+#[test]
+fn an_order_naming_a_stop_holds_back_the_premium_at_the_rate_it_would_be_set_at() {
+    for (spec, refused_for_margin) in [(STEEP, true), (SPEC_V102, false)] {
+        let (mut h, a, _) = funded_at(ProtocolVersion::V102, spec, 1_000);
+        let events = open_with(&mut h, &a, BTC, Side::Buy, "9.4", "100000", guaranteed("96900"));
+        if refused_for_margin {
+            assert!(is_insufficient_margin(&events), "{events:?}");
+            assert!(h.engine.accounts()[&a.account].positions.is_empty());
+        } else {
+            assert!(accepted(&events), "{events:?}");
+        }
+    }
 }
