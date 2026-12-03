@@ -134,8 +134,8 @@ impl<'a> Collector<'a> {
         if ts < self.window.from || ts >= self.window.until {
             return;
         }
-        let Some(leg) = (0..self.legs.len())
-            .find(|&leg| self.resolved[leg] == Some(fill.market) && self.legs[leg].side == fill.side)
+        let Some(leg) =
+            (0..self.legs.len()).find(|&leg| self.markets[leg] == fill.market && self.legs[leg].side == fill.side)
         else {
             return;
         };
