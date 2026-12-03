@@ -8,6 +8,7 @@ use super::*;
 use common::batch::multi_order_screened;
 use common::close_spread::{attest, ceilings, install_expect, source_key};
 use common::{HOUSE_CAPITAL, Harness};
+use engine_core::Fixed;
 use engine_core::access::AccessPolicy;
 use engine_core::command::{AdminCommand, Command};
 use engine_core::deposits::DepositUpdate;
@@ -29,8 +30,6 @@ fn harness() -> Harness {
     h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
     h
 }
-
-use engine_core::Fixed;
 
 #[test]
 fn a_refusal_puts_back_a_write_off_counted_against_a_reversed_deposit() {
