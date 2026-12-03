@@ -500,11 +500,11 @@ contract OperatorRegistry {
     /// effect, its operator release moves too: while rotation is on the vault names the new release
     /// at once, the running release hands it the keys and the log, and `syncRelease` folds the change
     /// into the vault's generation. An operator the timelock installed moves the same way. A move
-    /// is one-way, and refused (`ReleaseUnchanged`) for the release the caller already holds, which would
-    /// take a new generation for nothing: the approval of each release it leaves is withdrawn — the candidacy's, and for
+    /// is one-way: the approval of each release it leaves is withdrawn — the candidacy's, and for
     /// the operator in effect the one it ran, which a deployment or an installation may have named
     /// apart from its candidacy — so moving back needs the timelock to approve it again, as naming a
-    /// release does while rotation is off. A candidate whose registered release was unapproved is
+    /// release does while rotation is off. A move to the release the caller already holds, as the operator in
+    /// effect or as a candidate, is refused (`ReleaseUnchanged`). A candidate whose registered release was unapproved is
     /// listed again, under the candidate cap. While an election or promotion waits to take effect,
     /// neither the operator it replaces nor the candidate it names may move: the election keeps the
     /// release and the handover source it was made with. A turn member's move names the new release
