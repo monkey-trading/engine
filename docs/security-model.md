@@ -2241,6 +2241,8 @@ contract. `GET /v1/operators` marks the open proposals unavailable while the con
 is not the one the record names.
 The vote contract itself takes proposals and votes only while the registry names its schedule, so once the
 timelock moves the registry to another schedule the old vote contract takes none.
+A vote is weighed by the weight its set snapshotted, so the constructor refuses a window longer than the staking
+cooldown: no member can unstake, withdraw and still vote on a proposal that is open.
 
 Votes govern only while a rotation set with members is in effect, since only its members can
 propose. From rotation's start until the first set takes effect, and while an empty set is in

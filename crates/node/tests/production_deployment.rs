@@ -234,6 +234,9 @@ fn the_schedule_accepts_the_values() {
 fn the_parameter_vote_accepts_its_windows() {
     let ParameterVote { normal_window, fast_window } = inputs().parameter_vote;
     assert!((1..=MAX_VOTE_WINDOW).contains(&normal_window) && (1..=MAX_VOTE_WINDOW).contains(&fast_window));
+    // The constructor refuses a window above the staking cooldown, so no member can unstake and still vote.
+    let cooldown = inputs().staking.cooldown;
+    assert!(normal_window <= cooldown && fast_window <= cooldown);
 }
 
 #[test]

@@ -57,10 +57,18 @@ contract ParameterVoteTest is ScheduleTest {
         new ParameterVote(schedule, max + 1, FAST);
         vm.expectRevert(ParameterVote.InvalidWindow.selector);
         new ParameterVote(schedule, NORMAL, max + 1);
-        ParameterVote widest = new ParameterVote(schedule, max, max);
-        assertEq(widest.normalWindow(), 30 days);
+        ParameterVote widest = new ParameterVote(schedule, uint64(COOLDOWN), uint64(COOLDOWN));
+        assertEq(widest.normalWindow(), COOLDOWN);
         ParameterVote narrowest = new ParameterVote(schedule, 1, 1);
         assertEq(narrowest.fastWindow(), 1);
+    }
+
+    function test_TheConstructorRefusesAWindowAboveTheStakingCooldown() public {
+        uint64 above = uint64(COOLDOWN) + 1;
+        vm.expectRevert(abi.encodeWithSelector(ParameterVote.WindowAboveCooldown.selector, above, COOLDOWN));
+        new ParameterVote(schedule, above, FAST);
+        vm.expectRevert(abi.encodeWithSelector(ParameterVote.WindowAboveCooldown.selector, above, COOLDOWN));
+        new ParameterVote(schedule, NORMAL, above);
     }
 
     function test_AProposalRecordsItselfAndTheProposersVote() public {

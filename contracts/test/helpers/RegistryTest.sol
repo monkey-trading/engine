@@ -16,7 +16,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 abstract contract RegistryTest is GovernanceTest {
     using stdStorage for StdStorage;
 
-    uint256 internal constant COOLDOWN = 3 days;
+    uint256 internal constant COOLDOWN = 10 days;
     uint256 internal constant DISTRIBUTION_EPOCH = 30 minutes;
     /// @dev Test values only.
     uint64 internal constant EPOCH = 1 days;
