@@ -30,7 +30,7 @@ of the trading server's keys.
 | --- | --- |
 | Three Ethereum execution providers | Each run by a different operator, listed in `seed_relay.providers`. The relayer acts only on a read that a strict majority of the providers answer identically. |
 | A signing endpoint and a relayer key | `seed_relay.rpc_url` signs and sends transactions as `seed_relay.relayer`, which must not be the checkpoint relayer. Keep about a week of relays in the relayer's balance. A relay is one Ethereum transaction. Its gas is set by the relay's checks and by Arbitrum's inbox, and the trading server logs each relay's transaction hash, so `cast receipt` shows what it paid. Each relay also pays a ticket deposit of 150,000 times `l2_max_fee_per_gas`, and the unspent part of the deposit is refunded to the relayer on Arbitrum. |
-| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/beacon/headers/finalized`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
+| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/beacon/headers/finalized`, `/eth/v1/beacon/states/{slot}/fork`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
 | Custody providers | The relayer reads the receiver on Arbitrum through `custody.evm.providers`. |
 
 ## Variables and checks
@@ -198,10 +198,16 @@ relay succeeds.
      serves states:
 
      ```shell
+     curl -sf $BEACON/eth/v1/beacon/states/<slot>/fork | jq .data.current_version
      curl -sfo /dev/null -w '%{http_code}' -H 'Accept: application/octet-stream' $BEACON/eth/v2/debug/beacon/states/<slot>
      ```
 
-     `<slot>` is the slot that the finalized header returned. The command prints `200`.
+     `<slot>` is the slot that the finalized header returned. The first command prints the state's fork
+     version, and the second prints `200`.
+
+   - **The message says a state `names fork …, not the … its beacon node named`.** The beacon node
+     named one fork version for the state and served a state of another. Relaying fails until it
+     answers both alike. Check the beacon node, and replace it if it keeps answering so.
 
    - **No majority of the Ethereum providers agree.** The message lists each provider's answer.
      Replace the failing provider. A provider is part of the configuration, so replacing it is a new

@@ -70,6 +70,10 @@ impl SeedChains for Chains {
         self.ethereum.beacon_root(timestamp).await
     }
 
+    async fn state_fork(&self, slot: u64) -> anyhow::Result<[u8; 4]> {
+        self.beacon.state_fork(slot).await
+    }
+
     async fn state(&self, slot: u64) -> anyhow::Result<Vec<u8>> {
         self.beacon.state(slot).await
     }

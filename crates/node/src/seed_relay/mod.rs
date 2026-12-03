@@ -24,8 +24,9 @@
 //! What bounds each read from the host's network: the receiver's state is a custody quorum's; the
 //! EIP-4788 entry, the relay's pairing, its layout for a fork and the Inbox's fee are an Ethereum
 //! quorum's, and the base fee and nonces are the signing endpoint's; the header counts only once that
-//! entry holds its root, and the state only once it hashes to the header's; and `SeedRelay` checks all
-//! of it again on chain, so a wrong answer costs a relay that reverts, never a wrong seed.
+//! entry holds its root, the state's fork only once the state names it, and the state only once it hashes
+//! to the header's; and `SeedRelay` checks all of it again on chain, so a wrong answer costs a relay that
+//! reverts, never a wrong seed.
 
 mod abi;
 mod balance;
@@ -85,6 +86,8 @@ pub(crate) trait SeedChains {
     fn block_header(&self, root: B256) -> impl Future<Output = anyhow::Result<BeaconBlockHeader>> + Send;
     /// The EIP-4788 entry for the block at `timestamp`.
     fn beacon_root(&self, timestamp: u64) -> impl Future<Output = anyhow::Result<Option<B256>>> + Send;
+    /// The `fork.current_version` of the state after the block at `slot`, as the beacon node names it.
+    fn state_fork(&self, slot: u64) -> impl Future<Output = anyhow::Result<[u8; 4]>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
     /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
@@ -335,7 +338,8 @@ impl<C: SeedChains> SeedRelayer<C> {
     /// Keeps a proven block for `epochs`: the one already proven while it serves and holds them all,
     /// else `header`'s, anchored and proven from its state, which must hash to the header's state root.
     /// Error cases:
-    /// - no execution block anchors `header`, or its state does not download, prove, or hash to its
+    /// - no execution block anchors `header`, the beacon node does not name its state's fork, the relay
+    ///   refuses that fork, or the state does not download, name the same fork, prove, or hash to its
     ///   state root
     async fn prove(&mut self, header: BeaconBlockHeader, genesis: u64, epochs: Vec<u64>) -> anyhow::Result<()> {
         let serves = self.proven.as_ref().is_some_and(|proven| {
@@ -346,15 +350,24 @@ impl<C: SeedChains> SeedRelayer<C> {
             return Ok(());
         }
         let (header, timestamp) = self.anchor(header, genesis).await?;
-        let state = self.chains.state(header.slot).await?;
-        // The state's fork version picks its layout as the relay picks it; the state root then holds the
-        // state, version included, to the header.
-        let version = fork_version(&state)?;
+        // The state's fork version, as the beacon node names it, picks its layout as the relay picks it before
+        // the state downloads, so a fork the relay refuses costs no download. The state must name the same
+        // version, which its root then holds to the header.
+        let version = self.chains.state_fork(header.slot).await?;
         let layout = self
             .chains
             .fork_layout(version)
             .await?
             .with_context(|| format!("the relay refuses fork {}", Bytes::from(version)))?;
+        let state = self.chains.state(header.slot).await?;
+        let named = fork_version(&state)?;
+        ensure!(
+            named == version,
+            "the state at slot {} names fork {}, not the {} its beacon node named",
+            header.slot,
+            Bytes::from(named),
+            Bytes::from(version)
+        );
         // Hashing a mainnet state takes seconds of CPU, kept off the runtime's workers.
         let wanted = epochs.clone();
         let proofs = spawn_blocking(move || prove_mixes(&state, layout, &wanted)).await.context("the proof task")??;
