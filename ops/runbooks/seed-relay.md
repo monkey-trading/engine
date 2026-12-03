@@ -123,7 +123,18 @@ the address the relay will have.
    Give the receiver the network's beacon genesis time, which is `1606824023` on mainnet, and a turn
    length of `86400` seconds, which is a day.
 
-3. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
+3. Check that the receiver's address has no code on Ethereum:
+
+   ```shell
+   cast code <receiver> --rpc-url $L1_RPC
+   ```
+
+   `<receiver>` is the address from step 2. The command must print `0x`. If it prints code, stop and
+   deploy the receiver from another deployer or nonce, naming the relay's address from step 1 again.
+   Arbitrum's Inbox applies the L1-to-L2 alias to a refund address with code on Ethereum, and whoever
+   controls that alias could then cancel a seed ticket whose redemption failed.
+
+4. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
    inbox and the receiver.
 
    **The deployer must send no other transaction on Ethereum before this deployment. Otherwise the
@@ -138,7 +149,7 @@ the address the relay will have.
    specification fixes its layout. On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
    `0x07000000`. On Sepolia, Electra is `0x90000074`, Fulu `0x90000075` and Gloas `0x90000076`.
 
-4. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
+5. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
    time and the turn length from the receiver.
 
    **Changes the live system.** The owner must approve each deployment.

@@ -45,8 +45,10 @@ interface IInbox {
 ///   refused, and the turn draws from `SeedReceiver`'s fallback.
 /// - At least one relayer: nothing here runs by itself.
 /// The ticket's beneficiary is the receiver, which cannot cancel a ticket, so a ticket whose
-/// automatic redemption fails stays redeemable by anyone until it expires. No key administers this
-/// contract.
+/// automatic redemption fails stays redeemable by anyone until it expires. That holds only while the
+/// receiver's address has no code on Ethereum: Arbitrum's Inbox aliases a refund address that has code
+/// there, and whoever controls that alias could cancel a ticket. The deployment checks that the address
+/// is empty before it deploys the relay. No key administers this contract.
 contract SeedRelay is SeedSchedule {
     /// @notice The EIP-4788 beacon block root contract, at the same address on every network that has it.
     address public constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;
@@ -166,7 +168,8 @@ contract SeedRelay is SeedSchedule {
     }
 
     /// @dev Sends `data` to the receiver as a retryable ticket paid with `msg.value`. The caller gets
-    /// the unspent fees on Arbitrum; the receiver is the beneficiary, so no one can cancel the ticket.
+    /// the unspent fees on Arbitrum; the receiver is the beneficiary, so no one can cancel the ticket while its
+    /// address has no code on Ethereum.
     function send(bytes memory data, Fees calldata fees) internal returns (uint256) {
         return inbox.createRetryableTicket{value: msg.value}(
             receiver, 0, fees.maxSubmissionCost, msg.sender, receiver, fees.gasLimit, fees.maxFeePerGas, data
