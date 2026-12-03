@@ -33,6 +33,8 @@ pub(crate) const WARM_LEAD: Duration = Duration::from_secs(60);
 
 /// A node's request channel, which its sequencer reads.
 type Channel = (mpsc::Sender<Request>, mpsc::Receiver<Request>);
+/// Trusted time's latest sample, which the node's venue connections wait for before they open.
+type Samples = watch::Receiver<Option<Sample>>;
 
 /// Venue feeds a member opened ahead of its turn, on the request channel the node it starts sequences
 /// from, their quotes held back until that node lets them through (`Live::start`). Dropping it closes
@@ -119,7 +121,7 @@ pub(super) fn start(
     (feeds, delivered): (FeedsSection, &Delivered),
     tx: &mpsc::Sender<Request>,
     status: &FeedStatus,
-    (clock, sampled): (&Arc<dyn Clock>, &watch::Receiver<Option<Sample>>),
+    (clock, sampled): (&Arc<dyn Clock>, &Samples),
 ) -> anyhow::Result<()> {
     let reading = (status, clock, Some(sampled));
     match warm {
@@ -174,7 +176,7 @@ fn spawn(
     feeds: FeedsSection,
     delivered: &Delivered,
     (tx, held): (&mpsc::Sender<Request>, &Held),
-    (status, clock, sampled): (&FeedStatus, &Arc<dyn Clock>, Option<&watch::Receiver<Option<Sample>>>),
+    (status, clock, sampled): (&FeedStatus, &Arc<dyn Clock>, Option<&Samples>),
     opens: Opens,
 ) -> anyhow::Result<()> {
     match feeds.provider {
