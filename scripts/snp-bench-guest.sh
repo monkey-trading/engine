@@ -62,8 +62,8 @@ build() {
   mkdir -p "$out"
   out="$(cd "$out" && pwd)"
   rm -rf "$out/initramfs" "$out/disk"
-  mkdir -p "$out/initramfs/bin" "$out/initramfs/bench" "$out/initramfs/data" "$out/initramfs/dev" \
-    "$out/initramfs/proc" "$out/initramfs/sys" "$out/disk/src"
+  mkdir -p "$out/initramfs/bin" "$out/initramfs/usr/local/bin" "$out/initramfs/bench" "$out/initramfs/data" \
+    "$out/initramfs/dev" "$out/initramfs/proc" "$out/initramfs/sys" "$out/disk/src"
   bench="$out/initramfs/bench"
 
   for target in $(benchmarks "$list" | grep -oE '/bench/[A-Za-z0-9_]+' | sed 's|^/bench/||' | sort -u); do
@@ -80,16 +80,49 @@ build() {
   done
 
   cp "$busybox" "$out/initramfs/bin/busybox"
+  # The benchmarks read their own resident memory and CPU time with `ps -o rss=,time= -p <pid>`, which
+  # busybox's ps does not take: this ps answers those fields from /proc and hands anything else to busybox.
+  cat > "$out/initramfs/usr/local/bin/ps" << 'PS'
+#!/bin/busybox sh
+fields= pid=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) fields=$2; shift 2 ;;
+    -p) pid=$2; shift 2 ;;
+    *) exec busybox ps "$@" ;;
+  esac
+done
+{ [ -n "$fields" ] && [ -n "$pid" ]; } || exec busybox ps
+[ -r "/proc/$pid/stat" ] || exit 1
+out=
+for field in $(echo "$fields" | tr , ' '); do
+  case ${field%=} in
+    # Resident memory in KiB.
+    rss) out="$out $(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")" ;;
+    # The process's user and system CPU time, every thread's, in clock ticks of 1/100 s, as mm:ss.ss.
+    time) out="$out $(awk '{ s = ($14 + $15) / 100; m = int(s / 60); printf "%d:%05.2f", m, s - m * 60 }' "/proc/$pid/stat")" ;;
+    *) exit 1 ;;
+  esac
+done
+echo $out
+PS
+  chmod 0755 "$out/initramfs/usr/local/bin/ps"
   cat > "$out/initramfs/init" << 'INIT'
 #!/bin/busybox sh
 # PID 1 of the benchmark guest: runs each benchmark of /data/bench.list from the source tree's build
-# path, its output to the console and to /data/results/<name>.txt, then powers the guest off.
+# path, its output to the console and to /data/results/<name>.txt, then powers the guest off. The data
+# disk is /data, and a second disk, when attached, /log.
 /bin/busybox --install -s /bin
-export PATH=/bin
+export PATH=/usr/local/bin:/bin
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t ext4 /dev/vda /data
+# A second disk, when the launch attaches one, is the log's own drive: a soak names it with SOAK_LOG_DIR=/log/...
+if [ -b /dev/vdb ]; then
+  mkdir -p /log
+  mount -t ext4 /dev/vdb /log
+fi
 ip link set lo up 2> /dev/null || true
 src=$(cat /data/src-path)
 mkdir -p "${src%/*}" /data/results /data/tmp
@@ -102,6 +135,7 @@ cd "$src"
   echo "vcpus: $(nproc)"
   grep MemTotal /proc/meminfo
   dmesg | grep -E 'SEV: Status|Memory Encryption Features active'
+  df -h /data /log 2> /dev/null
 } | tee /data/results/guest.txt
 : > /data/results/status.txt
 awk '!/^[[:space:]]*(#|$)/' /data/bench.list > /data/tmp/bench.list
