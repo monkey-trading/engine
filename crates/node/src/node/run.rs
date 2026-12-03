@@ -13,11 +13,11 @@ use tokio::task::JoinSet;
 use tracing::{error, warn};
 
 use crate::clock::{Clock, SystemClock};
-use crate::config::NodeConfig;
+use crate::config::{NodeConfig, TeeProvider};
 use crate::node::member::{Member, is_member, run_turns};
 use crate::node::{FAILED_START_HOLD, KeyStart, SHUTDOWN_GRACE, secrets, serve_node};
 use crate::telemetry::Telemetry;
-use crate::trusted_time::DisciplinedClock;
+use crate::trusted_time::{DisciplinedClock, set_guest_wall};
 
 /// Runs the node until a shutdown signal, or until the first supervised task stops, then delivers
 /// the alerts already logged, for up to `SHUTDOWN_GRACE`.
@@ -82,7 +82,12 @@ pub(crate) async fn run_with_cpu(
     let mut chain_read = false;
     // One clock for the process's life, so trusted time disciplines it while a member follows as well as
     // while it holds a turn.
-    let clock: Arc<dyn Clock> = Arc::new(DisciplinedClock::new(Arc::new(SystemClock), cfg.time.max_drift));
+    let disciplined = DisciplinedClock::new(Arc::new(SystemClock), cfg.time.max_drift);
+    // Inside the enclave the guest's wall clock follows it too, for the readers that still read that.
+    let clock: Arc<dyn Clock> = Arc::new(match cfg.tee.provider {
+        TeeProvider::ConfigfsTsm => disciplined.keeping_wall(Box::new(set_guest_wall)),
+        TeeProvider::Mock => disciplined,
+    });
     // A rotation-set member follows between its holdings, and goes back to following once it hands over.
     let member = is_member(&cfg, &start);
     // On the heap, with everything it awaits: tests pin the node's future on a libtest thread's stack.

@@ -25,6 +25,7 @@ use crate::node::CHANNEL_CAPACITY;
 use crate::node::secrets::Delivered;
 use crate::node::shutdown::TaskResult;
 use crate::sequencer::Request;
+use crate::trusted_time::Sample;
 
 /// How long before its own turn's boundary a member opens its venue connections: past a connection's
 /// subscription, its first books and its first answered pings, with time to spare for a reconnect.
@@ -66,7 +67,9 @@ impl Warm {
         let (channel, (live, switch)) = (mpsc::channel(CHANNEL_CAPACITY), watch::channel(false));
         let (mut tasks, status) = (JoinSet::new(), FeedStatus::default());
         let held = Held { live: switch, hours: Arc::new(hours) };
-        spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), (&status, clock), Opens::Warm)?;
+        // The member's own samples set the clock before it opens them (`member::warm`).
+        let reading = (&status, clock, None);
+        spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), reading, Opens::Warm)?;
         Ok(Some(Self { channel, feeds: Live { tasks, live, status } }))
     }
 }
@@ -106,7 +109,8 @@ pub(super) fn channel(warm: Option<Warm>, status: &mut FeedStatus) -> (Channel, 
 
 /// Starts the node's price feeds: lets through the quotes of those a member opened before its turn and
 /// spawns the rest, the connections that open only at the turn (`VenueConnection::warms`), or spawns
-/// all of `feeds`', sending to `tx`, reporting to `status` and reading their quotes' times by `clock`.
+/// all of `feeds`', sending to `tx`, reporting to `status` and reading their quotes' times by `clock`,
+/// which the venue connections it opens wait for `sampled`'s first trusted time sample to set.
 /// Error cases:
 /// - as `spawn`
 pub(super) fn start(
@@ -115,14 +119,15 @@ pub(super) fn start(
     (feeds, delivered): (FeedsSection, &Delivered),
     tx: &mpsc::Sender<Request>,
     status: &FeedStatus,
-    clock: &Arc<dyn Clock>,
+    (clock, sampled): (&Arc<dyn Clock>, &watch::Receiver<Option<Sample>>),
 ) -> anyhow::Result<()> {
+    let reading = (status, clock, Some(sampled));
     match warm {
         Some(warm) => {
             warm.start(tasks);
-            spawn(tasks, feeds, delivered, (tx, &Held::never()), (status, clock), Opens::Rest)
+            spawn(tasks, feeds, delivered, (tx, &Held::never()), reading, Opens::Rest)
         }
-        None => spawn(tasks, feeds, delivered, (tx, &Held::never()), (status, clock), Opens::All),
+        None => spawn(tasks, feeds, delivered, (tx, &Held::never()), reading, Opens::All),
     }
 }
 
@@ -159,7 +164,8 @@ impl Opens {
 }
 
 /// Spawns into `tasks` the feeds `feeds` configures that `opens` includes, each sending its prices to
-/// `tx` as `held` lets it, reporting to `status` and reading the time from `clock`.
+/// `tx` as `held` lets it, reporting to `status` and reading the time from `clock`, each venue connection
+/// waiting first for `sampled`'s first trusted time sample if given.
 /// Error cases:
 /// - `provider = "venues"` without `[feeds.venues]`, or the venues' TLS config or a connection's
 ///   credentials do not read
@@ -168,7 +174,7 @@ fn spawn(
     feeds: FeedsSection,
     delivered: &Delivered,
     (tx, held): (&mpsc::Sender<Request>, &Held),
-    (status, clock): (&FeedStatus, &Arc<dyn Clock>),
+    (status, clock, sampled): (&FeedStatus, &Arc<dyn Clock>, Option<&watch::Receiver<Option<Sample>>>),
     opens: Opens,
 ) -> anyhow::Result<()> {
     match feeds.provider {
@@ -205,9 +211,11 @@ fn spawn(
                 }
                 let credentials = delivered.credentials(&conn, &tls, timing.timeout)?;
                 info!(venue = name, url = %conn.url, symbols = conn.symbols.len(), "starting venue feed");
-                let (report, held, wall) = ((status.clone(), index), held.clone(), clock.clone());
+                let (report, held, wall, sampled) =
+                    ((status.clone(), index), held.clone(), clock.clone(), sampled.cloned());
                 tasks.spawn(async move {
-                    (name, venue::run_reporting(conn, credentials, timing, tls, (feed_tx, held, wall), report).await)
+                    let quotes = (feed_tx, held, wall);
+                    (name, venue::run_reporting(conn, credentials, timing, tls, quotes, report, sampled).await)
                 });
             }
         }
@@ -217,7 +225,57 @@ fn spawn(
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt;
+    use tokio::time::timeout;
+
     use super::*;
+    use crate::clock::test_clock::TestClock;
+    use crate::feeds::tests::fake::{FakeEngine, WAIT, accept, kraken_book, listen, send};
+
+    /// The venue connections a node starts read the time from the node's clock, not the host's: a book its
+    /// venue dates five seconds past the host's clock is sequenced once a sample has come, when the node's
+    /// clock reads that time.
+    #[tokio::test]
+    async fn the_venue_feeds_a_node_starts_read_its_clock() {
+        let (listener, url) = listen().await;
+        let mut feeds = crate::test_support::dev_config().feeds;
+        feeds.provider = FeedProvider::Venues;
+        feeds.venues = Some(
+            toml::from_str(&format!(
+                "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
+                 min_quote_spacing = '10ms'\nping_interval = '1s'\nmax_delay = '3s'\n[[connections]]\n\
+                 venue = 'kraken'\nurl = {url:?}\nsymbols = [{{ market = 1, symbol = 'BTC/USD' }}]"
+            ))
+            .unwrap(),
+        );
+        let clock: Arc<dyn Clock> = Arc::new(TestClock::at(crate::clock::now_ms() + 5_000));
+        let sampled = watch::channel(Some(crate::test_support::sample_around(clock.as_ref()))).1;
+        let ((tx, mut rx), mut tasks) = (mpsc::channel(64), JoinSet::new());
+        let status = FeedStatus::default();
+        start(&mut tasks, None, (feeds, &Delivered::default()), &tx, &status, (&clock, &sampled)).unwrap();
+        let (mut ws, _) = accept(&listener).await;
+        let venue_ts = clock.now_ms();
+        send(&mut ws, &[kraken_book("BTC/USD", "200", "201", venue_ts)]).await;
+        let engine = FakeEngine::new();
+        let sequenced = async {
+            loop {
+                match rx.recv().await.expect("the feed running") {
+                    Request::Quote { cmd: engine_core::command::Command::Prices { quotes, .. }, .. } => {
+                        return quotes[0].ts;
+                    }
+                    Request::Query(query) => engine.answer(query),
+                    _ => {}
+                }
+            }
+        };
+        // Reading the venue's side answers the feed's pings.
+        let answering = async { while ws.next().await.is_some() {} };
+        let ts = tokio::select! {
+            ts = timeout(WAIT, sequenced) => ts.expect("the book sequenced in time"),
+            () = answering => panic!("the venue connection closed"),
+        };
+        assert_eq!(ts, venue_ts);
+    }
 
     /// Warm feeds go live when the node starts them, and their tasks join the node's: a feed task's
     /// stopping ends the node's supervising task with its result, but with every connection off for

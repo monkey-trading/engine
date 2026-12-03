@@ -77,7 +77,7 @@ impl Halt {
     fn alert(self) -> Option<(&'static str, &'static str)> {
         match self {
             Halt::Starting => None,
-            Halt::Drift => Some(("clock_drift", "the host clock is back within the drift bound of trusted time")),
+            Halt::Drift => Some(("clock_drift", "the clock is back within the drift bound of trusted time")),
             Halt::NoSample => Some(("trusted_time_unavailable", "a trusted time sample is back within the grace")),
         }
     }
@@ -114,10 +114,15 @@ impl TimeGate {
         self.pace.holding_start(host_ms, now)
     }
 
-    /// The stamp for a command at monotonic time `now`, from the host clock reading `host_ms`:
-    /// never before `last_ts`, nor behind the pace of monotonic time (`StampPace`), unless that pace
-    /// is past what the latest sample admits.
+    /// The stamp for a command at monotonic time `now`, from the clock reading `host_ms`: never
+    /// before `last_ts`, nor behind the pace of monotonic time (`StampPace`), unless that pace is past
+    /// what the latest sample admits. Once a halt for drift or a missing sample ends, the pace runs on
+    /// from the stamp it ends with, not from before the halt: monotonic time running fast across a long
+    /// halt would otherwise put stamps ahead of the clock.
     pub fn stamp(&self, host_ms: Millis, last_ts: Millis, now: Instant) -> Millis {
+        if self.halted() {
+            return host_ms.max(last_ts);
+        }
         let admitted = self.sample.map_or(Millis::MAX, |sample| {
             let age = now.saturating_duration_since(sample.at);
             sample.earliest_ms.saturating_add(floor_millis(age)).saturating_add(self.max_drift_ms)
@@ -145,9 +150,14 @@ impl TimeGate {
     /// `now`. Raises a Critical alert when sequencing halts, or halts for another reason, and logs
     /// when it resumes.
     pub fn admit(&mut self, host_ms: Millis, ts: Millis, now: Instant) -> bool {
+        let resuming = self.halted();
         let admitted = self.observe(host_ms, ts, now);
-        if admitted {
+        if admitted && resuming {
+            self.pace.restart(ts, now);
+        } else if admitted {
             self.pace.stamped(host_ms, ts, now);
+        }
+        if admitted {
             self.stamped_at = now;
         }
         admitted

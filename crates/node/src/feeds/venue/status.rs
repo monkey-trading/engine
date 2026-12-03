@@ -4,11 +4,13 @@
 
 use std::sync::Arc;
 
+use tokio::sync::{mpsc, watch};
+
 use crate::clock::Clock;
 use crate::feeds::status::{Connection, FeedStatus, SymbolState, SymbolStatus};
 use crate::feeds::venue::{Credentials, Held, Timing, VenueConnection, VenueFeed};
 use crate::sequencer::Request;
-use tokio::sync::mpsc;
+use crate::trusted_time::Sample;
 
 /// Where a connection publishes: the shared snapshots, and its place among them.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +29,8 @@ impl Report {
 
 /// As `run`, publishing what the connection's symbols are doing to `status` as its `index`th
 /// connection, holding its quotes back as `held` says (see `live`), and reading the time from `clock`.
+/// With `sampled`, it connects only once that holds a trusted time sample, which has set `clock`, so it
+/// judges no book by the host's clock.
 /// Error cases:
 /// - the sequencer has gone away, or the node its quotes were held back for has
 pub async fn run_reporting(
@@ -36,7 +40,12 @@ pub async fn run_reporting(
     tls: Arc<rustls::ClientConfig>,
     (tx, held, clock): (mpsc::Sender<Request>, Held, Arc<dyn Clock>),
     (status, index): (FeedStatus, usize),
+    sampled: Option<watch::Receiver<Option<Sample>>>,
 ) -> anyhow::Result<()> {
+    // A sampler that has gone stops the node, so the feed need not wait on it.
+    if let Some(mut sampled) = sampled {
+        let _ = sampled.wait_for(Option::is_some).await;
+    }
     let mut feed = VenueFeed::new(conn, credentials, timing, tls, tx).held_back_by(held);
     feed.report = Report::new(status, index);
     feed.wall = Arc::new(move || clock.now_ms());

@@ -21,6 +21,7 @@ use crate::feeds::tests::fake::{
 use crate::feeds::venue::{self, Credentials, Held, Timing};
 use crate::sequencer::Request;
 use crate::test_support::capture_alerts;
+use crate::trusted_time::Sample;
 
 const BTC: [(MarketId, &str); 1] = [(1, "BTC/USD")];
 /// The connection's read deadline and silence window, which the hold outlasts three times over.
@@ -45,6 +46,7 @@ async fn a_held_back_feed_sends_nothing_until_live_and_then_its_newest_kept_book
         venue::tls_config().expect("tls config"),
         (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
+        None,
     ));
     let (mut ws, _) = accept(&listener).await;
     // An older book and then the newest, both read while the feed holds back.
@@ -87,6 +89,7 @@ async fn a_feed_judges_a_books_lead_by_the_clock_it_is_given() {
         venue::tls_config().expect("tls config"),
         (tx, Held::never(), clock.clone()),
         (FeedStatus::default(), 0),
+        None,
     ));
     let (mut ws, _) = accept(&listener).await;
     let venue_ts = clock.now_ms();
@@ -95,6 +98,27 @@ async fn a_feed_judges_a_books_lead_by_the_clock_it_is_given() {
     let (taken, ()) = tokio::join!(next_quote(&mut rx, &mut engine), beat(&mut ws, TIMEOUT));
     let (taken, _) = taken.expect("the feed running");
     assert_eq!(taken, quote(Venue::Kraken, "200.5", venue_ts), "the book five seconds past the host's clock");
+}
+
+/// A feed given trusted time's samples connects only once the first has come, so it reads no book by a
+/// clock trusted time has not set.
+#[tokio::test]
+async fn a_feed_connects_only_once_trusted_time_has_sampled() {
+    let (listener, url) = listen().await;
+    let (tx, _rx) = fake_sequencer();
+    let (samples, sampled) = watch::channel(None);
+    let _feed = tokio::spawn(venue::run_reporting(
+        connection(&url),
+        Credentials::Public,
+        fast(TIMEOUT),
+        venue::tls_config().expect("tls config"),
+        (tx, Held::never(), Arc::new(SystemClock)),
+        (FeedStatus::default(), 0),
+        Some(sampled),
+    ));
+    assert!(timeout(TIMEOUT, listener.accept()).await.is_err(), "the feed connected before a sample");
+    samples.send_replace(Some(Sample { at: std::time::Instant::now(), earliest_ms: 0, latest_ms: 0 }));
+    accept(&listener).await;
 }
 
 /// A connection that drops while its feed holds back is no outage: it raises no alert. The backoff
@@ -116,6 +140,7 @@ async fn a_held_back_connection_that_drops_raises_nothing_and_starts_afresh_once
         venue::tls_config().expect("tls config"),
         (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
+        None,
     ));
     // Four drops held back build its wait up to 1.6 s.
     for _ in 0..4 {
@@ -153,6 +178,7 @@ async fn stopping_the_feeds_closes_their_connections_at_once() {
             venue::tls_config().expect("tls config"),
             (tx, Held::never(), Arc::new(SystemClock)),
             (FeedStatus::default(), 0),
+            None,
         )
         .await;
     });

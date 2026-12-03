@@ -35,7 +35,7 @@ use tokio::time::{Instant as TokioInstant, MissedTickBehavior, interval, timeout
 use tracing::{debug, info, warn};
 
 mod discipline;
-pub use crate::trusted_time::discipline::DisciplinedClock;
+pub use crate::trusted_time::discipline::{DisciplinedClock, set_guest_wall};
 mod gate;
 #[cfg(test)]
 pub use crate::trusted_time::gate::HeldCause;

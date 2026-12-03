@@ -1,5 +1,8 @@
+use std::sync::Mutex;
+
 use super::*;
 use crate::clock::test_clock::TestClock;
+use crate::trusted_time::tests::logs::Logs;
 
 /// The drift bound the release configs set.
 const MAX_DRIFT: Duration = Duration::from_secs(15);
@@ -71,15 +74,69 @@ fn a_sample_beyond_the_drift_bound_moves_nothing_and_one_within_it_slews_without
 }
 
 #[test]
-fn after_a_gap_longer_than_the_grace_the_next_sample_sets_the_clock_afresh() {
+fn after_a_gap_longer_than_the_grace_a_sample_within_the_bound_sets_the_clock_and_keeps_its_rate() {
+    let (host, clock) = clocks(GUEST_FAST_PPM);
+    for _ in 0..60 {
+        clock.sampled(&honest_sample(&host, 0));
+        host.advance(Duration::from_millis(ROUND_TRUE_MS));
+    }
+    let rate_ppb = line(&clock).rate_ppb;
+    assert!(rate_ppb < -1_000_000, "a rate is fitted: {rate_ppb}");
+    host.advance(Duration::from_secs(3_000));
+    // Ten seconds ahead, within the bound: set at once, not slewed, with the fitted rate kept.
+    clock.sampled(&honest_sample(&host, 10_000));
+    let error = clock.now_ms() - host.true_ms();
+    assert!((9_400..=10_600).contains(&error), "{error}");
+    assert!(line(&clock).rate_ppb < -1_000_000, "the rate is kept across the gap");
+    assert_eq!(line(&clock).slew_ppb, 0);
+}
+
+#[test]
+fn after_a_gap_longer_than_the_grace_a_sample_beyond_the_bound_sets_the_clock_and_starts_the_fit_again() {
     let (host, clock) = clocks(0);
     clock.sampled(&honest_sample(&host, 0));
-    host.advance(NO_SAMPLE_GRACE + Duration::from_secs(1));
-    // Far beyond the drift bound, as a clock left running for long might be: it is set, not refused.
+    host.advance(Duration::from_secs(60));
+    clock.sampled(&honest_sample(&host, 0));
+    host.advance(NO_SAMPLE_GRACE * 3);
+    // Far beyond the drift bound, as a clock left running for hours unfitted might be: set, not refused.
     clock.sampled(&honest_sample(&host, 60_000));
     let error = clock.now_ms() - host.true_ms();
-    assert!((59_500..=60_500).contains(&error), "{error}");
+    assert!((59_400..=60_600).contains(&error), "{error}");
     assert_eq!(clock.discipline.borrow().points.len(), 1, "the samples before the gap are dropped");
+}
+
+#[test]
+fn the_wall_clock_is_set_only_when_it_is_more_than_a_second_off_and_a_failure_is_alerted_once() {
+    let (logs, _guard) = Logs::capture();
+    let host = Arc::new(TestClock::default());
+    let set: Arc<Mutex<Vec<Millis>>> = Arc::default();
+    let (fails, recorded) = (Arc::new(AtomicBool::new(false)), set.clone());
+    let failing = fails.clone();
+    let clock = DisciplinedClock::new(host.clone(), MAX_DRIFT).keeping_wall(Box::new(move |ms| {
+        recorded.lock().unwrap().push(ms);
+        if failing.load(Ordering::SeqCst) { anyhow::bail!("refused") } else { Ok(()) }
+    }));
+    // Within a second of the clock: left alone.
+    host.skew(-500);
+    clock.sampled(&honest_sample(&host, 0));
+    assert!(set.lock().unwrap().is_empty(), "a wall clock within a second was set");
+    // Three seconds slow: set to the clock.
+    host.skew(-3_000);
+    host.advance(Duration::from_secs(10));
+    clock.sampled(&honest_sample(&host, 0));
+    assert_eq!(set.lock().unwrap().as_slice(), [clock.now_ms()]);
+    // Setting fails: alerted once however often, and resolved once it succeeds.
+    fails.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        host.advance(Duration::from_secs(10));
+        clock.sampled(&honest_sample(&host, 0));
+    }
+    assert_eq!(logs.warnings("wall_clock_unset"), 1);
+    fails.store(false, Ordering::SeqCst);
+    host.advance(Duration::from_secs(10));
+    clock.sampled(&honest_sample(&host, 0));
+    assert_eq!(logs.count("alert_resolved=\"wall_clock_unset\""), 1);
+    assert_eq!(set.lock().unwrap().len(), 5);
 }
 
 #[test]

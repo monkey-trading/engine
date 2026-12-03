@@ -4,38 +4,50 @@
 //! then run at another rate than true time (`docs/enclave.md`, "The guest's clock"). Once a sample has
 //! come, `DisciplinedClock` reads none of it: it reads monotonic time, whose rate Secure TSC keeps out
 //! of the host's hands, moved onto true time as the samples place it. Each sample places true time half
-//! a second past its midpoint, since the servers sign the second rounded down. The first sample, or the
-//! first after more than `NO_SAMPLE_GRACE` without one, sets the clock there. From then on it never
-//! steps: it runs at monotonic time's rate corrected by a rate estimated across the last hour of samples,
-//! and slews off each sample's error over `SLEW_TIME`. Both are bounded, so it never runs backwards and
-//! never moves more than `MAX_RATE_PPB` plus `MAX_SLEW_PPB` away from monotonic time's rate. A sample
-//! that puts true time beyond `time.max_drift` of the clock moves nothing, and the gate halts on it as it
-//! does on any clock beyond the bound.
+//! a second past its midpoint, since the servers sign the second rounded down. The first sample sets the
+//! clock there, as does the first after more than `NO_SAMPLE_GRACE` without one, across which nothing
+//! passes the gate; that one keeps the rate fitted before the gap if it is within `time.max_drift` of the
+//! clock. Otherwise a sample never steps the clock: one that puts true time beyond `time.max_drift` of it
+//! moves nothing, and the gate halts on it as it does on any clock beyond the bound, and one within it
+//! corrects the clock, which runs at monotonic time's rate corrected by a rate fitted across the samples
+//! of the last `RATE_WINDOW`, and slews off each sample's error over `SLEW_TIME`. Both are bounded, so
+//! between sets the clock never runs backwards and never moves more than `MAX_RATE_PPB` plus
+//! `MAX_SLEW_PPB` away from monotonic time's rate.
+//!
+//! Inside the enclave the clock also keeps the guest kernel's wall clock within `WALL_STEP_MS` of itself
+//! (`keeping_wall`), so the readers that still read it, as TLS and the archive's signatures do, stay on
+//! trusted time however long the guest runs.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use engine_core::types::Millis;
+use nix::sys::time::TimeSpec;
+use nix::time::{ClockId, clock_settime};
 use tokio::sync::watch;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::clock::Clock;
 use crate::trusted_time::gate::check_sample;
 use crate::trusted_time::{NO_SAMPLE_GRACE, Sample, floor_millis};
 
 const NANOS_PER_MILLI: i128 = 1_000_000;
-const NANOS_PER_MICRO: i128 = 1_000;
 /// Parts per billion in one.
 const PPB: i128 = 1_000_000_000;
 /// How far past a sample's midpoint true time is placed. Every server the release configs name signs
 /// the second rounded down, so true time was half a second past the midpoint on average.
 const MIDPOINT_LAG_NS: i128 = 500 * NANOS_PER_MILLI;
-/// The span of samples the rate is estimated across.
-const RATE_WINDOW: Duration = Duration::from_secs(3_600);
-/// The most samples kept. With `RATE_WINDOW` and the drift bound it keeps the estimate's sums within
-/// `i128`.
+/// The span of samples the rate is fitted across: long enough to hold several of the hourly samples a
+/// rotation-set member takes between its turns.
+const RATE_WINDOW: Duration = Duration::from_secs(3 * 3_600);
+/// The most samples kept: under three hours of a node's rounds ten seconds apart.
 const MAX_POINTS: usize = 1_024;
+/// How far the guest kernel's wall clock may be from this clock before it is set to it: well inside the
+/// minutes that certificate, signature and alert dates are judged in.
+const WALL_STEP_MS: Millis = 1_000;
 /// The least span a rate is estimated from. Over a shorter span, a midpoint's whole second weighs more
 /// than the rate.
 const MIN_RATE_SPAN: Duration = Duration::from_secs(300);
@@ -78,7 +90,7 @@ enum Taken {
 struct Discipline {
     max_drift_ms: Millis,
     /// Each accepted sample's monotonic time and true time estimate, in nanoseconds since the epoch,
-    /// since the clock was last set.
+    /// within `RATE_WINDOW` of the newest.
     points: VecDeque<(Instant, i128)>,
     line: Option<Line>,
     /// The newest sample seen, accepted or not.
@@ -93,7 +105,12 @@ pub struct DisciplinedClock {
     /// lets the sequencer, the feeds and the API read at once, and a member's samples between its turns
     /// feed the same discipline as its node's sampler during them.
     discipline: watch::Sender<Discipline>,
+    /// Sets the guest kernel's wall clock, with whether the last attempt failed; none outside the enclave.
+    wall: Option<(WallSetter, AtomicBool)>,
 }
+
+/// Sets a wall clock to the milliseconds since the epoch it is given.
+pub type WallSetter = Box<dyn Fn(Millis) -> anyhow::Result<()> + Send + Sync>;
 
 impl Line {
     /// A clock reading `ns` at `at`, at monotonic time's rate.
@@ -128,26 +145,29 @@ impl Discipline {
         let gap = self.newest.map(|newest| sample.at.saturating_duration_since(newest));
         self.newest = Some(sample.at);
         let estimate = estimate_ns(sample);
-        let line = match self.line {
-            Some(line) if gap.is_some_and(|gap| gap <= NO_SAMPLE_GRACE) => line,
-            // Nothing passes the gate across such a gap, so setting the clock afresh moves no stamp
-            // that a slew would have.
-            _ => {
-                self.points = VecDeque::from([(sample.at, estimate)]);
-                self.line = Some(Line::set(sample.at, estimate));
-                return Taken::Set;
-            }
+        let Some(line) = self.line else {
+            self.points = VecDeque::from([(sample.at, estimate)]);
+            self.line = Some(Line::set(sample.at, estimate));
+            return Taken::Set;
         };
         let at_ms = line.ms_at(sample.at);
-        if check_sample(sample, self.max_drift_ms, at_ms, at_ms, sample.at).is_some() {
+        let within = check_sample(sample, self.max_drift_ms, at_ms, at_ms, sample.at).is_none();
+        // Nothing passes the gate across such a gap, so setting the clock afresh moves no stamp that a
+        // slew would have. Within the bound the samples before it still fit the hardware's rate; beyond
+        // it they no longer fit with this one, and the fit starts again.
+        if gap.is_some_and(|gap| gap > NO_SAMPLE_GRACE) {
+            if !within {
+                self.points.clear();
+            }
+            self.keep(sample.at, estimate);
+            self.line = Some(Line { rate_ppb: self.rate_ppb(), ..Line::set(sample.at, estimate) });
+            return Taken::Set;
+        }
+        if !within {
             return Taken::Refused;
         }
-        self.points.push_back((sample.at, estimate));
-        while self.points.len() > MAX_POINTS
-            || self.points.front().is_some_and(|(at, _)| sample.at.saturating_duration_since(*at) > RATE_WINDOW)
-        {
-            self.points.pop_front();
-        }
+        self.keep(sample.at, estimate);
+        let rate_ppb = self.rate_ppb();
         let error = estimate - line.ns_at(sample.at);
         let slew_ppb = (error * PPB / nanos(SLEW_TIME)).clamp(-MAX_SLEW_PPB, MAX_SLEW_PPB);
         let slew_for = match slew_ppb {
@@ -156,8 +176,18 @@ impl Discipline {
             _ => Duration::from_nanos(u64::try_from(error * PPB / slew_ppb).unwrap_or(u64::MAX)),
         };
         let now = now.max(sample.at);
-        self.line = Some(Line { at: now, ns: line.ns_at(now), rate_ppb: self.rate_ppb(), slew_ppb, slew_for });
+        self.line = Some(Line { at: now, ns: line.ns_at(now), rate_ppb, slew_ppb, slew_for });
         Taken::Corrected
+    }
+
+    /// Keeps the sample taken at `at` placing true time at `estimate`, dropping those past the window.
+    fn keep(&mut self, at: Instant, estimate: i128) {
+        self.points.push_back((at, estimate));
+        while self.points.len() > MAX_POINTS
+            || self.points.front().is_some_and(|(first, _)| at.saturating_duration_since(*first) > RATE_WINDOW)
+        {
+            self.points.pop_front();
+        }
     }
 
     /// The least-squares rate of true time against monotonic time across the samples, as a departure
@@ -170,13 +200,14 @@ impl Discipline {
         if last_at.saturating_duration_since(first_at) < MIN_RATE_SPAN {
             return 0;
         }
-        // In microseconds from the first sample: x is monotonic time, y how far true time has moved
-        // from it. Each accepted sample is within the drift bound of a clock that keeps within 0.75% of
-        // monotonic time, so with `RATE_WINDOW` and `MAX_POINTS` the sums stay far inside `i128`.
+        // In milliseconds from the first sample: x is monotonic time, y how far true time has moved from
+        // it. x is within `RATE_WINDOW`, and each kept sample is within the drift bound of a clock that
+        // keeps within 0.75% of monotonic time but for sets within the bound, so with `MAX_POINTS` the sums
+        // stay far inside `i128`.
         let n = self.points.len() as i128;
         let (sx, sy, sxx, sxy) = self.points.iter().fold((0, 0, 0, 0), |(sx, sy, sxx, sxy), &(at, ns)| {
-            let x = nanos(at.saturating_duration_since(first_at)) / NANOS_PER_MICRO;
-            let y = (ns - first_ns) / NANOS_PER_MICRO - x;
+            let x = nanos(at.saturating_duration_since(first_at)) / NANOS_PER_MILLI;
+            let y = (ns - first_ns) / NANOS_PER_MILLI - x;
             (sx + x, sy + y, sxx + x * x, sxy + x * y)
         });
         // Positive: the samples span at least `MIN_RATE_SPAN`.
@@ -189,15 +220,55 @@ impl DisciplinedClock {
     /// A clock disciplined by samples within `max_drift` of it, reading `inner`'s monotonic time, and
     /// its wall clock until the first sample.
     pub fn new(inner: Arc<dyn Clock>, max_drift: Duration) -> Self {
-        Self { inner, discipline: watch::Sender::new(Discipline::new(max_drift)) }
+        Self { inner, discipline: watch::Sender::new(Discipline::new(max_drift)), wall: None }
     }
+
+    /// This clock, setting `inner`'s wall clock through `set` whenever a sample finds it more than
+    /// `WALL_STEP_MS` from this one, as a node does to its guest's inside the enclave.
+    pub fn keeping_wall(self, set: WallSetter) -> Self {
+        Self { wall: Some((set, AtomicBool::new(false))), ..self }
+    }
+
+    /// Sets the wall clock to `ms` if it is more than `WALL_STEP_MS` from it, warning once while that fails.
+    fn keep_wall(&self, ms: Millis) {
+        let Some((set, failing)) = &self.wall else { return };
+        let off_ms = ms.saturating_sub(self.inner.now_ms());
+        if off_ms.abs() <= WALL_STEP_MS {
+            return;
+        }
+        match set(ms) {
+            Ok(()) => {
+                debug!(off_ms, "the guest's wall clock is set to trusted time");
+                if failing.swap(false, Ordering::Relaxed) {
+                    info!(alert_resolved = "wall_clock_unset", "the guest's wall clock is set to trusted time again");
+                }
+            }
+            // The offset grows while it fails, so it is in the message, not the episode key.
+            Err(e) if !failing.swap(true, Ordering::Relaxed) => {
+                warn!(
+                    alert = "wall_clock_unset",
+                    "the guest's wall clock, {off_ms}ms from trusted time, cannot be set: {e:#}"
+                )
+            }
+            Err(e) => debug!(off_ms, "setting the guest's wall clock failed again: {e:#}"),
+        }
+    }
+}
+
+/// Sets the guest kernel's wall clock to `ms`. Monotonic time, which every bound rests on, is untouched.
+/// Error cases:
+/// - `ms` is before the epoch, or the kernel refuses the setting
+pub fn set_guest_wall(ms: Millis) -> anyhow::Result<()> {
+    let since_epoch = Duration::from_millis(u64::try_from(ms).context("a time before the epoch")?);
+    clock_settime(ClockId::CLOCK_REALTIME, TimeSpec::from(since_epoch)).context("setting CLOCK_REALTIME")
 }
 
 impl Clock for DisciplinedClock {
     /// The clock on the course the samples set, or `inner`'s wall clock before the first.
     fn now_ms(&self) -> Millis {
         // Monotonic time is read under the lock, as a correction takes it under the lock, so each
-        // reading falls wholly before or after a correction, and none is earlier than the last.
+        // reading falls wholly before or after a correction, and none is earlier than the last but
+        // across a set.
         let discipline = self.discipline.borrow();
         discipline.line.map_or_else(|| self.inner.now_ms(), |line| line.ms_at(self.inner.instant()))
     }
@@ -207,12 +278,16 @@ impl Clock for DisciplinedClock {
         self.inner.instant()
     }
 
-    /// Takes `sample`, logging when it sets the clock and how far that is from the host's.
+    /// Takes `sample`, logging when it sets the clock and how far that is from the host's, and keeps the
+    /// guest's wall clock with it.
     fn sampled(&self, sample: &Sample) {
         let mut taken = Taken::Stale;
         // The correction starts when it takes the lock, so no reading after an earlier one precedes it.
         self.discipline.send_modify(|discipline| taken = discipline.sampled(sample, self.inner.instant()));
         let line = self.discipline.borrow().line.expect("a sample was taken");
+        if matches!(taken, Taken::Set | Taken::Corrected) {
+            self.keep_wall(line.ms_at(self.inner.instant()));
+        }
         // How far the host's clock is behind trusted time: a guest clock's start and drift show here.
         let host_behind_ms = line.ms_at(self.inner.instant()).saturating_sub(self.inner.now_ms());
         let (rate_ppm, slew_ppm) = (line.rate_ppb / 1_000, line.slew_ppb / 1_000);

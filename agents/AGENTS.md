@@ -504,10 +504,12 @@ an index: load only the rule whose hint matches the current action.
   the registry's recorded source and fetches the published log first), the trusted time check against
   Roughtime servers with sequenced time held to monotonic time's pace (`clock.rs`), and the node's one clock
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
-  after it but across a gap past the grace, its rate fitted over an hour and each error slewed off, read by
-  the sequencer, the feeds, the API and a member's standby, the host's wall clock read only before it
-  (`trusted_time/discipline.rs`, `DisciplinedClock`; the guest's 0.2% fast TSC on the EPYC 8224P host in
-  `docs/enclave.md`), the custody adapter (mock, which from V75 records a staking frontier at the engine's time once an epoch has ended past it, `custody/mock_frontier.rs`, or EVM vault deposits over alloy, each window of blocks read once with the hash of its last block and checked for a reorganisation each poll by that boundary's header read again, walking back through the stored window ends on a mismatch, and each receipt's block and the deposit count read again once final before its principal is released (`custody/evm/progress.rs`, `custody/tests/confirmed/scan/boundary.rs`), from V83 holding a reorganisation's transitions until each orphan is paired or, at the eligible head, disproved, and moving its receipts in one command, `custody/evm/lifecycle/transitions.rs`, mirroring the
+  after it but across a gap past the grace (keeping its fitted rate within the bound), its rate fitted over
+  three hours and each error slewed off, the stamp pace starting from it when a halt ends, read by the
+  sequencer, the feeds (whose venue connections open only after the first sample), the API and a member's
+  standby, and inside the enclave keeping the guest's wall clock within a second of it, `wall_clock_unset`
+  while that fails (`trusted_time/discipline.rs`, `DisciplinedClock`; the guest's 0.2% fast TSC on the
+  EPYC 8224P host in `docs/enclave.md`), the custody adapter (mock, which from V75 records a staking frontier at the engine's time once an epoch has ended past it, `custody/mock_frontier.rs`, or EVM vault deposits over alloy, each window of blocks read once with the hash of its last block and checked for a reorganisation each poll by that boundary's header read again, walking back through the stored window ends on a mismatch, and each receipt's block and the deposit count read again once final before its principal is released (`custody/evm/progress.rs`, `custody/tests/confirmed/scan/boundary.rs`), from V83 holding a reorganisation's transitions until each orphan is paired or, at the eligible head, disproved, and moving its receipts in one command, `custody/evm/lifecycle/transitions.rs`, mirroring the
   staking contract's finalised events once `InitStaking` has applied, with V27 scan progress
   authenticated in engine state rather than trusted from the host cursor, and from V37 the operator
   registry's rotation switches and elections in the same proven blocks, and from V51 its schedule's

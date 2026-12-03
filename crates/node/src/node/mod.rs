@@ -296,7 +296,6 @@ async fn serve_node(
     // A member's first stamps are admitted under the sample it took before connecting.
     let sample = ready.as_ref().map(|ready| ready.sample);
     if let Some(sample) = sample {
-        clock.sampled(&sample);
         tx.send(Request::TimeSample(sample)).await.map_err(|_| anyhow!("the sequencer's queue is closed"))?;
     }
     let marks_live = marks::live(marks_rx);
@@ -377,10 +376,10 @@ async fn serve_node(
     let operator_hostname = ticker::start_operator_hostname(cfg, &mut tasks, trusted())?;
     // The monitor exports quote times only for the sources this config still feeds.
     let sources = feeds::configured_sources(&cfg.feeds);
-    // Sampling first, so its first round, a UDP round trip, sets the clock before the feeds read a book.
     let (time_cfg, time_tx, time_clock) = (cfg.time.clone(), tx.clone(), clock.clone());
     tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, time_clock, time_tx, samples).await) });
-    price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered), &tx, &status.feeds, &clock)?;
+    let reading = (&clock, &samples_rx);
+    price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered), &tx, &status.feeds, reading)?;
 
     let sealed = certificates.map(|certificates| Sealed { store: store.clone(), certificates, trusted: trusted() });
     let trusted_clock = trusted();

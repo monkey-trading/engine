@@ -1675,14 +1675,15 @@ The guest kernel reads that frequency from the hardware.
 - A trading server with real attestation refuses to start when the host has had the kernel mark the
   counter unstable at boot, which would move the kernel to a clock the host emulates.
 
-The trading server does not read the guest's wall clock for time, since the host sets it at boot and
-it runs at whatever rate the kernel's frequency gives. Once its first trusted time sample arrives,
-its clock is monotonic time moved onto true time by the signed Roughtime samples:
+The trading server does not take its time from the guest's wall clock, since the host sets it at boot
+and it runs at whatever rate the kernel's frequency gives. Once its first trusted time sample arrives,
+its clock is monotonic time moved onto true time by the signed Roughtime samples, and inside the
+enclave it sets the wall clock to that clock whenever the two are more than a second apart:
 
 - The first sample sets the clock, as does the first after a gap longer than the 60-second grace, by
   which time sequencing has halted. Otherwise the clock never steps or runs backwards. It runs at a
-  rate fitted across the last hour of samples, within 0.5% of monotonic time's, and slews off each
-  sample's error at no more than 0.25%.
+  rate fitted across the last three hours of samples, within 0.5% of monotonic time's, and slews off
+  each sample's error at no more than 0.25%.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`.
 - The host cannot forge a sample. By delaying replies it can move the clock within the samples'

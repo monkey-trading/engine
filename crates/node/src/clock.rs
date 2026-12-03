@@ -124,6 +124,11 @@ impl StampPace {
         }
     }
 
+    /// Runs the pace on from `ts`, stamped at monotonic time `now`, as after a halt that ended there.
+    pub fn restart(&mut self, ts: Millis, now: Instant) {
+        self.anchor = Some((ts, now));
+    }
+
     /// Where the pace has reached at `now`: the anchor moved on by the monotonic time since.
     fn pace(&self, now: Instant) -> Millis {
         self.anchor.map_or(Millis::MIN, |(ms, at)| {

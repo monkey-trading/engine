@@ -27,8 +27,8 @@ running trading server a node, as the first one below does.
   `tee.kds_base`, so the deployment must allow outbound HTTPS to that address. It relays them only
   when the chip's certificate names the product line `tee.processor` names.
 - **The wall clock**, which the kernel sets once at boot from the emulated real-time clock. The
-  engine reads it only until its first trusted time sample, and from then on takes its time from
-  signed Roughtime readings, as [Where the engine's time comes from](#where-the-engines-time-comes-from)
+  engine takes its own time from signed Roughtime readings once the first arrives, and keeps the wall
+  clock within a second of it, as [Where the engine's time comes from](#where-the-engines-time-comes-from)
   describes.
 - **The data disk**, an ext4 filesystem on the first virtio disk, mounted at `/data` with `nosuid`,
   `nodev` and `noexec`. It holds `config.toml`, the history index, the recovery caches, the alert
@@ -98,17 +98,21 @@ hardware, because every guest on that host launched with Secure TSC.
 
 The guest runs no time service. Its kernel sets the wall clock once at boot from the emulated
 real-time clock, which the host controls and which counts whole seconds, so a guest starts seconds
-away from true time. The engine reads that clock only until its first trusted time sample. From then
-on it reads its own clock: monotonic time, moved onto true time by the signed Roughtime samples that
-it takes every `time.interval`. The sequencer's stamps, the venue feeds' quote ages and leads, the
-time signed into each answer, the screening decisions' expiries and the status read all use it.
+away from true time. The engine stamps nothing and opens no venue connection before its first trusted
+time sample. From then on it reads its own clock: monotonic time, moved onto true time by the signed
+Roughtime samples that it takes every `time.interval`. The sequencer's stamps, the venue feeds' quote
+ages and leads, the time signed into each answer, the screening decisions' expiries and the status
+read all use it.
 
 - Each sample places true time half a second past the middle of the times that its servers agree
   on, because the servers that the release configurations name sign whole seconds rounded down.
 - The first sample sets the clock. So does the first sample after more than 60 seconds without one,
-  by which time sequencing has halted.
-- After that, the clock never steps. It runs at monotonic time's rate, corrected by the rate that a
-  least-squares fit gives across the last hour of samples once they span five minutes, within 0.5%.
+  by which time sequencing has halted; when it is within `time.max_drift` of the clock it keeps the
+  rate fitted before the gap. When sequencing resumes, its pace starts from the clock, not from the
+  stamps before the halt.
+- Otherwise the clock never steps. It runs at monotonic time's rate, corrected by the rate that a
+  least-squares fit gives across the last three hours of samples once they span five minutes, within
+  0.5%.
   It also slews off each sample's error over a minute, at no more than 0.25%. It therefore never runs
   backwards, and never runs more than 0.75% faster or slower than monotonic time, which is inside the
   1% by which sequenced time gives way to it.
@@ -121,11 +125,15 @@ uncertainty. While samples keep arriving, delays that grow or shrink steadily ca
 fitted rate and the slew, so the host can make the clock run up to 0.75% faster or slower than
 monotonic time: 0.5% through the rate and 0.25% through the slew. `time.max_drift` and the 60-second
 grace keep their meaning against this clock. Monotonic time is not disciplined, so the
-bounds that rest on its rate still rest on the hardware rather than the network. Checks that run
-before trusted time does, or that only date certificates or raise alerts, still read the host's
-clock: a successor's check of its predecessor's quote, the validity of attestation collateral and
-TLS certificates, the custody endpoint's block age, the log archive's upload signatures and alert
-timestamps.
+bounds that rest on its rate still rest on the hardware rather than the network.
+
+Inside the enclave the engine also sets the guest's wall clock to its own whenever a sample finds the
+two more than a second apart, and raises the Warning `wall_clock_unset` while the kernel refuses. The
+readers that still read the wall clock therefore stay within a second of trusted time however long the
+guest runs: TLS certificate checks, the log archive's upload signatures, attestation collateral
+dates, the custody endpoint's block age and alert timestamps. Setting the wall clock moves neither
+monotonic time nor the engine's own clock. A check that runs before the first sample, such as a
+successor's check of its predecessor's quote, reads the wall clock as the host set it.
 
 ### The clock's rate on the EPYC 8224P host
 

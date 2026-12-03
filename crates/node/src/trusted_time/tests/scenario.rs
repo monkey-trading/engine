@@ -237,6 +237,13 @@ async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_v
     node.tx.send(Request::Submit { cmd, reply: Some(reply) }).await.unwrap();
     let events = events.await.expect("sequenced");
     assert!(!events.iter().any(|e| matches!(e, Event::PricesRejected { .. })), "{events:?}");
+    // And they price the market at its stamp.
+    let (reply, index) = oneshot::channel();
+    let query = Box::new(move |engine: &engine_core::Engine| {
+        let _ = reply.send(engine.markets()[&1].index(engine.now()).ok().map(|index| index.mid));
+    });
+    node.tx.send(Request::Query(query)).await.unwrap();
+    assert_eq!(index.await.unwrap(), Some("100000".parse().unwrap()), "the quotes give no price");
     node.stop(true).await;
 }
 

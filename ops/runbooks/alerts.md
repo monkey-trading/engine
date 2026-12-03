@@ -185,6 +185,7 @@ The trading server rebuilds these stores from the log. None of these alerts affe
 | --- | --- | --- |
 | `clock_drift` | Critical | A Roughtime reading puts true time outside the drift bound of the server's clock, or a stamp is outside it, and sequencing is halted. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `host_clock_behind` | Warning | The server's clock has fallen a second behind monotonic time, and stamps keep pace with monotonic time. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
+| `wall_clock_unset` | Warning | The guest kernel refuses to have its wall clock set to the server's clock, so TLS checks, archive signatures and alert dates drift with it. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `trusted_time_unavailable` | Critical | No trusted time sample was taken within the grace period, and sequencing is halted. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `trusted_time_no_sample` | Warning | No trusted time sample could be taken. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `roughtime_server_failing` | Warning | One Roughtime server keeps failing. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
