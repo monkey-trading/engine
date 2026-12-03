@@ -1686,8 +1686,9 @@ its clock is monotonic time moved onto true time by the signed Roughtime samples
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`.
 - The host cannot forge a sample. By delaying replies it can move the clock within the samples'
-  uncertainty, and only at the slew limit while samples keep arriving. Monotonic time, on which the
-  bounds above rest, is not disciplined by the network.
+  uncertainty. While samples keep arriving, it can steer both the fitted rate and the slew, so the
+  clock runs at most 0.75% faster or slower than monotonic time. Monotonic time, on which the bounds
+  above rest, is not disciplined by the network.
 
 [The enclave guest](enclave.md#the-guests-clock) describes the guest's clock in full.
 

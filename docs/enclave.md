@@ -117,8 +117,10 @@ time signed into each answer, the screening decisions' expiries and the status r
 
 The host cannot forge a sample, but it can delay the replies, which widens a sample and moves its
 middle by up to half the delay. It can therefore move the engine's clock only within the samples'
-uncertainty, and only as fast as the slew limit while samples keep arriving. `time.max_drift` and the
-60-second grace keep their meaning against this clock. Monotonic time is not disciplined, so the
+uncertainty. While samples keep arriving, delays that grow or shrink steadily can steer both the
+fitted rate and the slew, so the host can make the clock run up to 0.75% faster or slower than
+monotonic time: 0.5% through the rate and 0.25% through the slew. `time.max_drift` and the 60-second
+grace keep their meaning against this clock. Monotonic time is not disciplined, so the
 bounds that rest on its rate still rest on the hardware rather than the network. Checks that run
 before trusted time does, or that only date certificates or raise alerts, still read the host's
 clock: a successor's check of its predecessor's quote, the validity of attestation collateral and
