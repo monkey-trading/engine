@@ -264,6 +264,51 @@ async fn the_house_loss_alert_pages_once_while_the_loss_crosses_its_threshold() 
     assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [fired]);
 }
 
+/// A held senior notes redemption pages once, however many commands find it unpaid, and resolves when it is paid;
+/// the next ticket held ends that episode and starts another. A new process holds an episode open from before a
+/// restart, which a head held pages again and no head held resolves.
+#[test]
+fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is_paid() {
+    use engine_core::notes::HeldRedemption;
+    let held = |ticket: u64| {
+        Some(HeldRedemption {
+            ticket,
+            account: AccountId([0xa1; 20]),
+            due: 7,
+            owed: Fixed::from_int(10_000_000),
+            available: Fixed::from_int(4_000_000),
+        })
+    };
+    let (fired, resolved) =
+        (("notes_redemption_held{}".to_owned(), false), ("notes_redemption_held{}".to_owned(), true));
+    let mut alert = NotesAlert::default();
+    let mut note = |held: Option<HeldRedemption>| -> Vec<(String, bool)> {
+        let lines = capture(|| alert.note(held));
+        lines.iter().map(|line| (line.key(), line.severity.is_none())).collect()
+    };
+    assert_eq!(note(held(3)), std::slice::from_ref(&fired), "a head held after a start pages");
+    assert!(note(held(3)).is_empty(), "every command that finds it unpaid pages nothing more");
+    assert_eq!(note(None), std::slice::from_ref(&resolved), "the ticket is paid");
+    assert!(note(None).is_empty(), "resolved once");
+    assert_eq!(note(held(3)), std::slice::from_ref(&fired), "a later hold is a new episode");
+    assert_eq!(note(held(4)), [resolved.clone(), fired.clone()], "the next ticket's hold ends the one before it");
+
+    let lines = capture(|| NotesAlert::default().note(held(4)));
+    let [line] = lines.as_slice() else { panic!("{lines:?}") };
+    assert!(line.summary.contains("6000000 USD more than house cash can pay"), "{}", line.summary);
+    assert!(line.summary.contains("redemption 4 "), "{}", line.summary);
+    assert_eq!(line.severity, Some(Severity::Warning));
+    // After a restart on a log that queued a redemption, with nothing held, an episode from before it resolves, once.
+    let mut restarted = NotesAlert::after_start(true);
+    let lines = capture(|| restarted.note(None));
+    assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [resolved]);
+    assert!(capture(|| restarted.note(None)).is_empty());
+    // A head still held after a restart pages again.
+    assert_eq!(capture(|| NotesAlert::after_start(true).note(held(4))).len(), 1);
+    // On a log that never queued one, nothing is open.
+    assert!(capture(|| NotesAlert::after_start(false).note(None)).is_empty());
+}
+
 // ── Helpers ──
 
 fn checkpoint(seq: u64, root: String) -> LogEntry {

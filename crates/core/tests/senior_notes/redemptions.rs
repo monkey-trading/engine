@@ -136,9 +136,14 @@ fn a_due_redemption_house_cash_cannot_pay_waits_with_its_coupon_whole_and_is_pai
     let events = trade(&mut h, &winner, BTC, Side::Sell, "500", "400000");
     assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
     assert!(h.engine.house_cash() < held.claim && h.engine.note_value() == Fixed::ONE);
+    assert_eq!(h.engine.notes_redemption_held(), None, "a redemption not yet due is not held");
     h.advance_to(due);
     for _ in 0..5 {
         assert!(redeemed(&h.cmd(Command::Tick)).is_none(), "nothing is paid past house cash");
+        let held_head = h.engine.notes_redemption_held().expect("the due head waits for house cash");
+        assert_eq!((held_head.ticket, held_head.account, held_head.due), (0, lp.account, due));
+        assert_eq!(held_head.available, h.engine.house_cash());
+        assert!(held_head.owed > held_head.available, "{held_head:?}");
         let claim = h.engine.notes().unwrap().holdings()[&lp.account].claim;
         assert_eq!(claim, claim_at(&h), "an unpaid attempt accrues nothing; only an epoch's end does");
         h.advance(10);
@@ -148,6 +153,7 @@ fn a_due_redemption_house_cash_cannot_pay_waits_with_its_coupon_whole_and_is_pai
     let paid = redeemed(&trade(&mut h, &loser, BTC, Side::Buy, "500", "400000")).expect("paid once cash covers it");
     let claim = claim_at(&h);
     assert_eq!((paid.amount, paid.value, paid.paid, paid.claim), (claim, Fixed::ONE, claim, Fixed::ZERO));
+    assert_eq!(h.engine.notes_redemption_held(), None, "a paid ticket is no longer held");
 }
 
 #[test]
