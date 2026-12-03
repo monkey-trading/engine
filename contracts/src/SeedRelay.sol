@@ -48,7 +48,8 @@ interface IInbox {
 /// automatic redemption fails stays redeemable by anyone until it expires. That holds only while the
 /// receiver's address has no code on Ethereum: Arbitrum's Inbox aliases a refund address that has code
 /// there, and whoever controls that alias could cancel a ticket. The deployment checks that the address
-/// is empty before it deploys the relay. No key administers this contract.
+/// is empty before it deploys the relay, and the deployer must never deploy a contract at that address on
+/// Ethereum afterwards. No key administers this contract.
 contract SeedRelay is SeedSchedule {
     /// @notice The EIP-4788 beacon block root contract, at the same address on every network that has it.
     address public constant BEACON_ROOTS = 0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02;

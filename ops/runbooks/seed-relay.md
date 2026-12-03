@@ -130,9 +130,14 @@ the address the relay will have.
    ```
 
    `<receiver>` is the address from step 2. The command must print `0x`. If it prints code, stop and
-   deploy the receiver from another deployer or nonce, naming the relay's address from step 1 again.
+   start again from step 1 with another deployer or nonce, so that the receiver's and the relay's
+   addresses are both new, and update the planned addresses in the release configuration.
    Arbitrum's Inbox applies the L1-to-L2 alias to a refund address with code on Ethereum, and whoever
    controls that alias could then cancel a seed ticket whose redemption failed.
+
+   The check holds for as long as the address stays empty. The receiver's address comes from the
+   deployer's nonce on Arbitrum, so the deployer must never deploy a contract on Ethereum at the same
+   address, which its Ethereum nonce would reach at the same value.
 
 4. Deploy `SeedRelay` on Ethereum from the deployer, at the nonce used in step 1. Name Arbitrum's
    inbox and the receiver.
@@ -154,8 +159,9 @@ the address the relay will have.
 
    **Changes the live system.** The owner must approve each deployment.
 
-**How to tell it is resolved.** The relay is at the address that the receiver names, and every check
-in [Variables and checks](#variables-and-checks) passes.
+**How to tell it is resolved.** The receiver's address has no code on Ethereum, the relay is at the
+address that the receiver names, and every check in
+[Variables and checks](#variables-and-checks) passes.
 
 A later Ethereum fork needs a release of the trading server whose relayer reads the new fork's
 state. It also needs a new relay and receiver, unless the new fork's version was listed at
