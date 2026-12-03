@@ -11,7 +11,7 @@ use crate::engine::Engine;
 use crate::event::Reject;
 use crate::execution::{Exec, HouseTotals, PriceGuard, Priced};
 use crate::spread_tier::SpreadTier;
-use crate::types::{AccountId, MarketId, Side};
+use crate::types::{AccountId, MarketId, Millis, Side};
 use crate::volume_tier::{AccountBands, VolumeTier};
 
 /// What a market order of the quoted size would pay now, were it sequenced next with nothing moved.
@@ -75,6 +75,14 @@ pub struct Quoter<'a> {
 }
 
 impl Engine {
+    /// The time each `Event::Fill` of the last command was booked at, in the events' order: the command's stamp, or,
+    /// for a fill booked while the engine walks a boundary the command is later than (a rollover, a weekend gap's
+    /// start, a corporate action), that boundary's time, from which the engine schedules the fill's markout. Derived
+    /// output, which the log does not carry and no root covers.
+    pub fn fill_times(&self) -> &[Millis] {
+        &self.fill_times
+    }
+
     /// A [`Quoter`] over the engine as it is now.
     pub fn quoter(&self) -> Quoter<'_> {
         Quoter { engine: self, house: HouseTotals::of(self), tiers: RefCell::new(BTreeMap::new()) }

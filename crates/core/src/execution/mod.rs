@@ -28,7 +28,7 @@ use crate::holding_fee;
 use crate::levels::FillCause;
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::FillMark;
-use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
+use crate::types::{AccountId, MarketId, OrderId, Side};
 use crate::volume_tier::AccountBands;
 
 use self::validation::{closing, growth};
@@ -259,14 +259,6 @@ impl Engine {
         self.settle_levels(account, market, position - side.signed(qty), position, cause, events);
         self.settle_bad_debt(account, events);
         self.note_filled(account, cause);
-    }
-
-    /// The time each `Event::Fill` of the last command was booked at, in the events' order: the command's stamp, or,
-    /// for a fill booked while the engine walks a boundary the command is later than (a rollover, a weekend gap's
-    /// start, a corporate action), that boundary's time, from which the engine schedules the fill's markout. Derived
-    /// output, which the log does not carry and no root covers.
-    pub fn fill_times(&self) -> &[Millis] {
-        &self.fill_times
     }
 
     /// The next order id; ids are never reused.
