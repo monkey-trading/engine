@@ -969,11 +969,11 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia. A
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
-   1. Have the timelock set the registry's parameters for staging, within the bounds the deployment
-      set: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
-      one-day epoch, the shortest a schedule allows, so that the close that adopts the first
-      rotation set can be made a day after the registry's deployment, and a finality margin of 0, so
-      that a set takes effect seven days after its close.
+   1. Give the registry staging's parameters, as its constructor's parameters or later through the
+      timelock, within the bounds the deployment set: a minimum self-bond of 0, since no candidate
+      holds MONKEY before the engine emits it, a one-day epoch, the shortest a schedule allows, so
+      that the close that adopts the first rotation set can be made a day after the registry's
+      deployment, and a finality margin of 0, so that a set takes effect seven days after its close.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
       `staging.toml`, and approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
