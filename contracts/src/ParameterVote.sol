@@ -13,7 +13,8 @@ import {OperatorSchedule} from "./OperatorSchedule.sol";
 /// that same set vote yes until the window closes, and the vote that first takes the yes weight past
 /// two thirds of the set's total passes it. A member that does not vote counts against. The engine
 /// mirrors `ProposalPassed` from finalised blocks and applies the command.
-/// @dev Rotation is on while the registry's `rotationEnabled()` holds. The contract neither reads the
+/// @dev Rotation is on while the registry's `rotationEnabled()` holds, and the contract takes proposals
+/// and votes only while the registry still names its schedule. The contract neither reads the
 /// command bytes nor limits the parameters: the engine decodes the command and holds every change to
 /// its own limits, and `fast` asks for the engine's fast path, which it keeps for risk-reducing
 /// restrictions and applies without notice. A proposal keeps the set it opened under, so a newer set
@@ -50,7 +51,7 @@ contract ParameterVote {
     /// @notice The schedule whose rotation sets vote.
     OperatorSchedule public immutable schedule;
 
-    /// @notice The schedule's registry, whose `rotationEnabled()` opens voting.
+    /// @notice The schedule's registry, whose `rotationEnabled()` opens voting while its `schedule()` is `schedule`.
     OperatorRegistry public immutable registry;
 
     /// @notice How long a proposal on the normal path takes votes, in seconds.
