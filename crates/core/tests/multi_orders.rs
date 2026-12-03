@@ -125,7 +125,7 @@ fn distinct_legs(count: u32) -> Vec<MultiLeg> {
 }
 
 #[test]
-fn the_leg_count_bounds_are_the_order_s_own_refusals() {
+fn the_leg_count_bounds_refuse_the_whole_order() {
     let (mut h, a) = book(V101, "100000");
     // Eleven distinct markets: refused for their count alone, naming no leg.
     let events = send(&mut h, &a, distinct_legs(11), false, None);
