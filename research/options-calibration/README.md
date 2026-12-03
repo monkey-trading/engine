@@ -240,10 +240,10 @@ and ETH-USD at daily and weekly expiries, with hourly ones analysed and deferred
   either side: 17 and 13 rungs (BTC, daily and weekly) at the median level. Each expiry has a grid of its own:
   the weekly step is a whole multiple of the daily step and its grid is shifted by half a daily rung, so a
   daily push reaches no weekly strike.
-- **The caps** are per expiry 1.14% to 1.16% of NAV for daily bets and 1.63% to 1.72% for weekly ones, per strike 1.33
+- **The caps** are per expiry 1.14% to 1.15% of NAV for daily bets and 1.60% to 1.69% for weekly ones, per strike 1.33
   times that. Both markets are sized together on the same days, to the lowest of eight flows, so that the
   day's loss at the 99.9th percentile stays within 5% of NAV under each. The cost of sweeping the venues'
-  books bounds a strike's payout in dollars below that, for any NAV above $8.6M on a daily BTC bet.
+  books bounds a strike's payout in dollars below that, for any NAV above $8.5M on a daily BTC bet.
 - **Hourly expiries** are not proposed: at a 5-minute window their per-strike ceilings are $11 for BTC and
   $110 for ETH, too small to list.
 - **The price** the window and ceilings hold for is a band around the index they were derived at, and `run.py
@@ -256,8 +256,8 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | Settlement window | 30 minutes | 30 minutes | 30 minutes | 30 minutes |
 | Cut-off | 45 minutes | 45 minutes | 45 minutes | 45 minutes |
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
-| Per-expiry cap, share of NAV | 1.14% | 1.72% | 1.16% | 1.63% |
-| Per-strike cap, share of NAV | 1.52% | 2.29% | 1.55% | 2.17% |
+| Per-expiry cap, share of NAV | 1.15% | 1.69% | 1.14% | 1.60% |
+| Per-strike cap, share of NAV | 1.54% | 2.26% | 1.53% | 2.14% |
 | Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 ## Method

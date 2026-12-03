@@ -105,7 +105,7 @@ def weekly_steps(step, daily_step):
     """`opts.stage_ladder.weekly_step` over arrays: the whole number of daily steps nearest `step` in the log (a tie takes the larger)."""
     lo = np.maximum(1.0, np.floor(step / daily_step + 1e-9))
     a, b = np.abs(np.log(step / (lo * daily_step))), np.abs(np.log(step / ((lo + 1.0) * daily_step)))
-    return daily_step * np.where(b < a, lo + 1.0, lo)
+    return daily_step * np.where(b <= a, lo + 1.0, lo)
 
 
 def grid_strikes(day, rules, cum, kind, u, phase, lb, n, sig_list):

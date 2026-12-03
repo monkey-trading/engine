@@ -103,10 +103,12 @@ def test_window_tables_on_a_random_walk_grow_with_the_window(monkeypatch):
 
 def test_the_house_day_takes_the_proposals_grids_at_the_reference_price(tmp_path, monkeypatch):
     monkeypatch.setattr(SB, "RESULTS", tmp_path)
-    monkeypatch.setattr(SB, "read_csv", lambda path: [{"currency": "BTC", "horizon": "daily", "k": 1.0, "floor_up": 0.1, "floor_down": 0.9}])
-    kinds = {k: {"alpha": 0.5, "half_width_sd": 2.5, "window_min": 30, "cutoff_min": 45, "base_spread": 0.035, "max_spread": 0.2, "spacing_bps": 240.0}
+    tables = {"tail_floors.csv": [{"currency": "BTC", "horizon": "daily", "k": 1.0, "floor_up": 0.1, "floor_down": 0.9}],
+              "ladder.csv": [{"currency": "BTC", "kind": "weekly", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": s} for s in (2000.0, 3000.0, 5000.0)]}
+    monkeypatch.setattr(SB, "read_csv", lambda path: tables[path.name])
+    kinds = {k: {"alpha": 0.5, "half_width_sd": 2.5, "window_min": 30, "cutoff_min": 45, "base_spread": 0.035, "max_spread": 0.2}
              for k in H.KINDS}
     short = {"ratios": {k: 0.7 for k in H.KINDS}, "hour_profile": [1.0] * 24}
     rl = SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short, 80_000.0)
-    assert rl.grid == H.Grid(spot_usd=80_000.0, phase_usd=0.024 * 80_000.0, weekly_shift=0.5)  # the weekly step's width, half a daily rung
+    assert rl.grid == H.Grid(spot_usd=80_000.0, phase_usd=5000.0, weekly_shift=0.5)  # the widest weekly step, and half a daily rung of shift
     assert SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short).grid is None  # no price, no grid

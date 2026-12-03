@@ -9,7 +9,7 @@ from opts import binhouse as H
 from opts import io
 from opts.binproposal import FLOOR_FROM_K, LAUNCH_KINDS, WEEKLY_OFFSET_OF_DAILY_RUNG
 from opts.common import CURRENCIES, RESULTS
-from opts.stage_binrules import LAG_BPS
+from opts.stage_binrules import ALPHA, HALF_WIDTH_SD, LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
 
 PATHS = 20_000
@@ -22,10 +22,16 @@ FLOW_CASES = ("base", "flow leans harder (tilt Beta(2 2))", "no longshot habit",
               "flow on all strikes alike", "half the trades a series", "twice the trades a series")
 
 
+def widest_weekly_step(cur):
+    """The widest weekly strike step in dollars the ladder lists for `cur` at the levels it tried at the proposal's spacing."""
+    return max(r["step_usd"] for r in read_csv(RESULTS / "ladder.csv")
+               if r["currency"] == cur and r["kind"] == "weekly" and r["alpha"] == ALPHA and r["half_width_sd"] == HALF_WIDTH_SD)
+
+
 def rules_for(cur, rules_json, short, spot=None):
     """The rules of a currency from the stages' results (`binary_rules.json`, `short.json` and the tables beside them). With the
     index's reference price `spot` the daily and weekly strikes are on the proposal's grids (`H.Grid`) in place of exact multiples
-    of a deviation: the lattices' phase is drawn over the weekly step the ladder lists at that price."""
+    of a deviation: the lattices' phase is drawn over the widest weekly step the ladder lists at that price, over every level."""
     shape = {x: (0.0, 0.0) for x in H.KINDS}  # a flat smile: the tail floors carry what its wings would
     floors = {}
     for r in read_csv(RESULTS / "tail_floors.csv"):
@@ -38,7 +44,7 @@ def rules_for(cur, rules_json, short, spot=None):
                    window_h={x: k[x]["window_min"] / 60.0 for x in H.KINDS}, cutoff_h={x: k[x]["cutoff_min"] / 60.0 for x in H.KINDS},
                    base_spread={x: k[x]["base_spread"] for x in H.KINDS}, lag_bps=LAG_BPS[cur], max_spread=k["hourly"]["max_spread"],
                    floors=floors, ratio=short["ratios"], shape=shape, profile=tuple(short["hour_profile"]),
-                   grid=spot and H.Grid(spot, k["weekly"]["spacing_bps"] / 1e4 * spot, WEEKLY_OFFSET_OF_DAILY_RUNG))
+                   grid=spot and H.Grid(spot, widest_weekly_step(cur), WEEKLY_OFFSET_OF_DAILY_RUNG))
 
 
 def simulate(rules_by, mix, seed, paths=PATHS):
