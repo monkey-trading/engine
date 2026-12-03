@@ -74,6 +74,19 @@ def premium_section() -> str:
             + "\n\nMinimum distance (bps) and premium (bps) with random entries held this many days:\n\n" + table(["Market", *[f"{h:g}" for h in holds]], hold_rows))
 
 
+def slope_section() -> str:
+    from gstops import slope
+
+    rows = []
+    for r in io.read_rows("slope.csv"):
+        d, base, m, top = r["min_distance_bps"], r["base_premium_bps"], int(r["slope_milli"]), r["max_distance_bps"]
+        double = f(slope.premium_tenth(base, m, 2 * d, d) / 10) if 2 * d <= top else "-"
+        rows.append([r["symbol"], f(d, 0), f(base), m, double, f(top, 0), f(r["premium_at_max_bps"]), f(r["premium_share_of_max"], 3),
+                     r["priced_distances_used"], f(r["previous_max_distance_bps"], 0)])
+    return ("## Sloped premium\n\n" + table(["Market", "Min distance bps", "Premium at min bps", "Slope milli", "Premium at 2x min bps", "Max distance bps",
+                                             "Premium at max bps", "Share of max distance", "Priced distances used", "Fixed-premium max bps"], rows))
+
+
 def stress_section() -> str:
     rows = [[r["asset_class"], r["level"], r["markets"], f(r["median_multiple"], 2), f(r["max_multiple"], 2), f(r["proposed_multiple"], 1)] for r in io.read_rows("stress_widening.csv")]
     return "## Stress widening\n\n" + table(["Class", "Level", "Markets", "Median multiple", "Max", "Proposed"], rows)
@@ -105,4 +118,4 @@ def events_section() -> str:
 
 
 def write() -> None:
-    (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, stress_section, caps_section, events_section)) + "\n")
+    (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, slope_section, stress_section, caps_section, events_section)) + "\n")

@@ -426,6 +426,29 @@ def stage_events() -> None:
     io.write_rows("gap_sensitivity.csv", events.gap_sensitivity(CHECKED_SHARE, hourly, largest))
 
 
+def stage_slope() -> None:
+    """Per market, the premium's slope and the maximum distance it allows (results/slope.csv)."""
+    from gstops import slope
+
+    grid = sim.DISTANCES * 1e4
+    curves: dict = {}
+    for r in io.read_rows("premium_curves.csv"):
+        curves.setdefault(r["symbol"], {})[round(r["distance_bps"], 6)] = r["loaded_bps"]
+    rows = []
+    for r in io.read_rows("premium.csv"):
+        s = r["symbol"]
+        loaded = np.array([float(curves[s].get(round(d, 6), np.nan)) if curves[s].get(round(d, 6)) not in (None, "") else np.nan for d in grid])
+        at = int(np.argmin(np.abs(grid - r["min_distance_bps"])))
+        base = slope.round_up_tenth(r["premium_bps"])
+        f = slope.fit(grid, loaded, at, base)
+        d_max = float(grid[f["top"]])
+        rows.append({"symbol": s, "asset_class": r["asset_class"], "min_distance_bps": r["min_distance_bps"], "base_premium_bps": base,
+                     "slope_milli": f["slope_milli"], "max_distance_bps": d_max, "premium_at_max_bps": f["premium_tenth"] / 10,
+                     "premium_share_of_max": f["premium_tenth"] / 10 / d_max, "priced_distances_used": f["top"] - at,
+                     "previous_max_distance_bps": r["max_distance_bps"]})
+    io.write_rows("slope.csv", rows)
+
+
 def stage_proposal() -> None:  # results/proposal.toml
     from gstops import proposal
 
