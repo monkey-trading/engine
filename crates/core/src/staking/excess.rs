@@ -31,7 +31,8 @@ impl Engine {
     /// `V31`'s activation reserves every earlier allocation once, and a negative gap it leaves blocks
     /// approvals until funded. From `V75` the clients' parts are what their reversals would leave the
     /// house to bear (`reversal_shortfalls`). From `V95` `NAV'` and `cash'` are both less the senior notes'
-    /// value (`notes`), so only junior equity is distributed. A close's work is
+    /// value (`notes`), so only junior equity is distributed, and from `V100` less what the notes are owed out of NAV
+    /// exactly (`senior_reserve`) in place of that value rounded down. A close's work is
     /// `O(accounts + open positions + stakers + note holders)`.
     pub(super) fn excess_over(&self, floor: Fixed) -> Fixed {
         self.excess_with(floor, self.account_reserves())
@@ -40,8 +41,16 @@ impl Engine {
     /// `excess_over` with the accounts' part already walked (`account_reserves`), which an epoch close
     /// leaves as it was, so the closes one command makes in turn walk the accounts once.
     pub(super) fn excess_with(&self, floor: Fixed, (reserved, uncollectible, principal): (i128, i128, i128)) -> Fixed {
-        // From `V95` the senior notes' value is owed first, from NAV and from cash alike (`notes`).
-        let notes = if self.protocol_version >= ProtocolVersion::V95 { self.notes_value().raw() } else { 0 };
+        // From `V95` the senior notes' value is owed first, from NAV and from cash alike (`notes`), and from `V100` the
+        // exact amount of NAV they are owed rather than their value rounded down, which would let rounding dust of
+        // written-down notes through.
+        let notes = if self.protocol_version >= ProtocolVersion::V100 {
+            self.senior_reserve().raw()
+        } else if self.protocol_version >= ProtocolVersion::V95 {
+            self.notes_value().raw()
+        } else {
+            0
+        };
         let nav = self.house_nav() - Fixed::from_raw(notes);
         // Reversible principal and outstanding client gains must remain covered together.
         // Cash debt is already in the independent funded-cash ceiling, so it is not deducted here.

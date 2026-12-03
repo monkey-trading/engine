@@ -583,4 +583,10 @@ pub enum ProtocolVersion {
     /// market on one nonce, both or neither, and a fill of either cancels the other, as does a cancel of
     /// either. A pair takes two resting-order slots.
     V99,
+    /// Senior notes' hardening (`notes`): a subscription is refused while staking is not initialised, since the coupon
+    /// accrues only at staking epochs' ends, with no capacity read while it is not; an epoch close distributes nothing
+    /// the notes' exact claim on NAV holds back, `min(max(NAV, 0), claims)`, rather than the rounded value of the notes;
+    /// and a command accrues the notes to at most `MAX_NOTE_EPOCHS_PER_COMMAND` epochs' ends and is deferred
+    /// (`Event::CatchUpDeferred`) with more left, before any close.
+    V100,
 }

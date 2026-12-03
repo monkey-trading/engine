@@ -459,3 +459,16 @@ impl Engine {
         self.admin(&req.command, false, events)
     }
 }
+
+/// The outcome of an admin command: `AdminApplied`, or `AdminRejected` for its refusal.
+pub(crate) fn admin_event(result: Result<(), String>) -> Event {
+    match result {
+        Ok(()) => Event::AdminApplied,
+        Err(reason) => Event::AdminRejected { reason },
+    }
+}
+
+/// Pushes the outcome of an admin command to `events`.
+pub(crate) fn push_admin_event(result: Result<(), String>, events: &mut Vec<Event>) {
+    events.push(admin_event(result));
+}

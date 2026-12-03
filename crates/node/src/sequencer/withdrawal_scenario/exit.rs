@@ -46,7 +46,18 @@ sol! {
 /// Error cases:
 /// - any node, chain, proof or balance step differs from the above
 pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
-    let mut node = Node::start("exit-against-root").await?;
+    // The notes' coupon accrues at staking epochs' ends, so a subscription needs staking initialised: its first epoch
+    // starts in 2100, which no scenario reaches, so nothing accrues or closes.
+    let staking = |cfg: &mut Value| {
+        cfg["genesis"]["staking"] = json!({
+            "liquidity_floor": "1",
+            "epoch_ms": 24 * 60 * 60 * 1000,
+            "start_ms": 4_102_444_800_000_i64,
+            "cooldown_ms": DEV_EXIT_SCHEDULE.1 * 1000,
+        });
+        Ok(())
+    };
+    let mut node = Node::start_with("exit-against-root", staking).await?;
     let trader = User::new(1)?;
     let late = User::new(2)?;
     let holder = User::new(3)?;

@@ -126,6 +126,16 @@ impl Node {
     /// Error cases:
     /// - setup, node startup, or the API/genesis deadline fails
     pub async fn start(name: &str) -> anyhow::Result<Self> {
+        Self::start_with(name, |_| Ok(())).await
+    }
+
+    /// `start` with `edit` applied to the node's config before it boots.
+    /// Error cases:
+    /// - as `start`, or `edit` fails
+    pub async fn start_with(
+        name: &str,
+        edit: impl FnOnce(&mut serde_json::Value) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
         let root = std::env::var_os("SCENARIO_LOG_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join(format!("engine-withdrawals-{}", std::process::id())));
@@ -138,7 +148,7 @@ impl Node {
         let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
         let api_port = free_port()?;
         let metrics = free_port()?;
-        write_config(&config, &dir, api_port, metrics, &chain, &services, |_| Ok(()))?;
+        write_config(&config, &dir, api_port, metrics, &chain, &services, edit)?;
         let client = Client::new(api_port, chain.vault)?;
         let mut node = Self { dir, chain, services, client, config, metrics, child: None };
         node.restart().await?;

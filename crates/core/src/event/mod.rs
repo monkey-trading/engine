@@ -519,7 +519,9 @@ pub enum Event {
     /// From `V94`, a transfer the engine refused.
     TransferRejected(TransferRejected),
     /// From `V33`, a command stamped more than `MAX_CATCH_UP_BOUNDARIES` boundaries past the schedule caught up on that
-    /// many and did nothing else; `due` is the first boundary still waiting.
+    /// many and did nothing else but for a benchmark batch's outcome; `due` is the first boundary still waiting. From
+    /// `V100` the same for a command stamped past more than `MAX_NOTE_EPOCHS_PER_COMMAND` staking epochs' ends the
+    /// senior notes have yet to accrue to: it accrued that many, and `due` is the next epoch's end.
     CatchUpDeferred {
         due: Millis,
     },

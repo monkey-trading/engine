@@ -99,6 +99,10 @@ pub fn vote_in(h: &mut Harness, proposal: u64, command: &AdminCommand) -> Vec<Ev
     let events = pass(h, proposal, false, command);
     assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");
     h.advance(NOTICE_MS);
+    // From `V100` the node's ticks first accrue the epochs the notice spanned, a bounded few to a command.
+    while h.engine.catch_up_pending(h.ts) {
+        h.cmd(Command::Tick);
+    }
     let events = apply(h, proposal, command);
     assert_eq!(events.last(), Some(&Event::AdminApplied), "{events:?}");
     events

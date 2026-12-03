@@ -288,7 +288,9 @@ market = 2
 max_close_spread_bps = 30
 
 # The senior notes' terms (`engine_core::notes`), labelled fixtures: open at k = 3, so the vault scenarios can hold
-# notes without a vote, with a 5% coupon, a 28-day redemption notice and a 35-day cut notice.
+# notes without a vote, with a 5% coupon, a 28-day redemption notice and a 35-day cut notice. A subscription also
+# needs staking initialised (V100), which this file leaves to the scenario that subscribes: the exit scenario's config
+# names a `[genesis.staking]` whose first epoch starts in 2100.
 [genesis.notes]
 coupon_bps = 500
 tier_boosts_bps = []

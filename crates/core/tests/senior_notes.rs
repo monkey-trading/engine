@@ -2,12 +2,16 @@
 //! operator's and the node's own commands in every state and on the fast path, and worse ones waiting out the cut
 //! notice (`senior_notes/terms.rs`); subscriptions within k times the junior equity, the coupon each epoch close
 //! accrues ahead of the stakers, the write-down once the junior equity is gone and redemptions after their notice
-//! (`senior_notes/flows.rs`); and the leaves the vault's exit pays a holding from.
+//! (`senior_notes/flows.rs`); from `V100` a subscription refused with no staking, the excess's exact reserve and the
+//! accrual of a long gap in bounded commands (`senior_notes/hardening.rs`); and the leaves the vault's exit pays a
+//! holding from.
 
 mod common;
 
 #[path = "senior_notes/flows.rs"]
 mod flows;
+#[path = "senior_notes/hardening.rs"]
+mod hardening;
 #[path = "senior_notes/redemptions.rs"]
 mod redemptions;
 #[path = "senior_notes/terms.rs"]

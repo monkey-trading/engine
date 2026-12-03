@@ -294,6 +294,17 @@ fn next(block: &mut u64) -> u64 {
     *block
 }
 
+/// Initialises staking in one-day epochs from now, which the notes' coupon accrues at the end of and a subscription needs.
+async fn start_staking(node: &Node) {
+    let staking = StakingConfig {
+        liquidity_floor: Fixed::from_int(1_000),
+        epoch_ms: DAY_MS,
+        start_ms: node.clock.now_ms(),
+        cooldown_ms: 3 * DAY_MS,
+    };
+    Operator::serving(node).await.applies(node, AdminCommand::InitStaking(staking)).await;
+}
+
 /// An owner subscribes and redeems for its sub-account through the routes, signing on the sub-account's own nonce
 /// and screened as itself, as the engine checks it.
 #[tokio::test(flavor = "multi_thread")]
@@ -307,6 +318,7 @@ async fn an_owner_subscribes_and_redeems_for_its_sub_account_through_the_routes_
         cut_notice_ms: 35 * DAY_MS,
     });
     let node = Node::start_from("senior-notes-sub-account", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    start_staking(&node).await;
     let owner = key(0x93);
     let id = eip712::address(owner.verifying_key());
     node.onboard(&owner).await;
@@ -345,6 +357,7 @@ async fn a_subscription_naming_the_whole_claim_is_refused_before_it_spends_a_non
         cut_notice_ms: 35 * DAY_MS,
     });
     let node = Node::start_from("senior-notes-whole", true, true, false, &genesis, ProtocolVersion::LATEST).await;
+    start_staking(&node).await;
     let client = key(0x94);
     let account = eip712::address(client.verifying_key());
     node.onboard(&client).await;
