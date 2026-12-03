@@ -95,6 +95,7 @@ contract ParameterVote {
 
     error ZeroAddress();
     error InvalidWindow();
+    error WindowAboveCooldown(uint64 window, uint256 cooldown);
     error RotationOff();
     error ScheduleReplaced();
     error NoSetInEffect();
@@ -107,14 +108,20 @@ contract ParameterVote {
     error AlreadyVoted(uint256 id, address member);
 
     /// @dev Takes the operator schedule, whose registry it reads, and each path's window, from one second
-    /// to `MAX_WINDOW` (`InvalidWindow` otherwise).
+    /// to `MAX_WINDOW` (`InvalidWindow` otherwise) and at most the staking cooldown
+    /// (`WindowAboveCooldown`): a vote is weighed by the weight its set snapshotted, so a window longer
+    /// than the cooldown would let a member unstake, withdraw, and still vote with that weight.
     constructor(OperatorSchedule schedule_, uint64 normalWindow_, uint64 fastWindow_) {
         if (address(schedule_).code.length == 0) revert ZeroAddress();
         if (normalWindow_ == 0 || normalWindow_ > MAX_WINDOW || fastWindow_ == 0 || fastWindow_ > MAX_WINDOW) {
             revert InvalidWindow();
         }
+        OperatorRegistry registry_ = schedule_.registry();
+        uint256 cooldown = registry_.staking().cooldown();
+        if (normalWindow_ > cooldown) revert WindowAboveCooldown(normalWindow_, cooldown);
+        if (fastWindow_ > cooldown) revert WindowAboveCooldown(fastWindow_, cooldown);
         schedule = schedule_;
-        registry = schedule_.registry();
+        registry = registry_;
         normalWindow = normalWindow_;
         fastWindow = fastWindow_;
     }

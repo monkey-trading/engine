@@ -368,7 +368,7 @@ contract RotationSetWeightsTest is ScheduleTest {
 
     /// Leaving and registering again on the release her kept key was registered for, which the timelock
     /// approves again, leaves alice a promotable key with no new key, and ends her run too: a move
-    /// before the next close is carried afresh. The test's 3-day bond cooldown lets her return within
+    /// before the next close is carried afresh. The test's 10-day bond cooldown lets her return within
     /// the epoch.
     function test_ARegistrationBackOnAKeyedReleaseStartsANewRun() public {
         assertTrue(_quorumWhileBetweenKeys());
