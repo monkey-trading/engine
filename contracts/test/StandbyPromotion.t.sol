@@ -88,6 +88,28 @@ contract StandbyPromotionTest is RegistryTest {
         assertEq(_inEffect(), deployerKey);
     }
 
+    /// With the eligibility share and the quorum at their lowest bound, zero, a candidate with no votes is still
+    /// no standby and no winner: eligibility needs votes.
+    function test_ACandidateWithNoVotesIsNoStandbyAtZeroEligibilityAndQuorum() public {
+        OperatorRegistry.Parameters memory open = _parameters();
+        (open.eligibilityBps, open.quorumBps) = (0, 0);
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (open)));
+        _candidate(alice, 30_000e18, 1);
+        _stake(bob, 20_000e18);
+        _setRotation(true);
+        _lapsed();
+        vm.expectRevert(OperatorRegistry.NoQualifiedStandby.selector);
+        registry.promote();
+        _closeNext();
+        assertEq(registry.pendingElection().effectiveAt, 0, "no one is elected on no votes");
+        assertEq(_inEffect(), deployerKey);
+
+        // One vote makes alice eligible at the same bounds.
+        _delegate(alice, alice);
+        assertEq(registry.promote(), _nextEpoch() - 1);
+        assertEq(registry.pendingElection().candidate, alice);
+    }
+
     function test_PromotionPromotesTheTopEligibleStandby() public {
         _standbys();
         _lapsed();
