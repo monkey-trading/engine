@@ -96,8 +96,8 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @notice A drawn turn. `candidate`, `position`, `reason` and `generation` are its latest
     /// assignment's; `setId`, `prior` (the turn drawn before it, zero for the first), `seed` and
-    /// `source` (the operator the registry named at the draw, which hands the member the keys) are
-    /// the draw's. `reason` is 0 for a draw, 1 for a skip and 2 for a promotion.
+    /// `source` (the operator the registry named at the draw, which a skip or a promotion leaves as
+    /// it was) are the draw's. `reason` is 0 for a draw, 1 for a skip and 2 for a promotion.
     struct Turn {
         address candidate;
         uint16 position;
@@ -860,9 +860,11 @@ contract OperatorSchedule is SeedSchedule {
         return last == 0 ? 0 : boundary(last + 1);
     }
 
-    /// @notice The operator the registry named when `turn` was drawn, which hands its member the keys;
-    /// zero when it was not drawn. That is the member of the turn drawn before it, or, for the first
-    /// turn and the first after an installation, the operator the registry named itself.
+    /// @notice The operator the registry named when `turn` was drawn, where its member is to take the keys
+    /// from; zero when it was not drawn. That is the member of the turn drawn before it, or, for the first
+    /// turn and the first after an installation, the operator the registry named itself. A skip or a
+    /// promotion leaves it as drawn, so it need not be where the keys are: `LogHeads.keyHolder` names the
+    /// key holder.
     function sourceOf(uint64 turn) external view returns (address) {
         return turns[turn].source;
     }
