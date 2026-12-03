@@ -992,10 +992,15 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
       enclave that the operator's candidacy names, so A's candidate account first calls the
       registry's `setEnclave` with the enclave address that A's attestation names. For steps 9 and
-      10, `$START` is staging's own, a few minutes after A sequences its first commands, not
-      `production-deployment.toml`'s `start`. Staging's members earn their stake from its
-      emissions, and a log takes its schedule once, so a start in the future holds back every turn
-      until then.
+      10, `$START` is staging's own, not `production-deployment.toml`'s `start`. Choose it after the
+      owner has approved both commands, such as the next whole hour, so that the trading server
+      sequences both instructions before it. The engine refuses a start before its sequenced time,
+      and both instructions take the same start. A refused instruction records nothing. If the start
+      passes before an instruction is sequenced, choose a later start for each instruction not yet
+      recorded, and have the owner approve it again. Step 9's midnight start applies to production
+      alone. Staging's members earn their stake from staging's emissions. A log records its schedule
+      once. With production's start, the day mainnet trading opens, no member could stake and no
+      turn would rotate before that day.
    7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
       describes, and deliver their secrets.
    8. Give each member votes and a promotable standby key, without which a close does not adopt it.
