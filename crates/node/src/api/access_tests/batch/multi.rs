@@ -76,7 +76,8 @@ async fn a_multi_leg_order_is_one_screened_request_one_log_entry_and_one_nonce()
     node.onboard(&account).await;
     price(&node, 2, "3000").await;
     node.forget_decisions();
-    let (screened, nonce) = (node.source.lock().unwrap().requests.len(), next_nonce(&node, &account).await);
+    let screened = node.source.lock().unwrap().requests.len();
+    let nonce = next_nonce(&node, &account).await;
     let (status, events) = node.post("/v1/orders/multi", multi(&account, &account, nonce, pair(), false)).await;
     assert_eq!((status, types(&events)), (StatusCode::OK, vec!["multi_order_accepted", "fill", "fill"]), "{events}");
     assert_eq!(node.source.lock().unwrap().requests.len(), screened + 1, "one screening request");

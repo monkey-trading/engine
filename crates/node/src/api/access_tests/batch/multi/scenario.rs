@@ -94,7 +94,8 @@ async fn dev_scenario_a_multi_leg_order_fills_every_leg_or_none() {
     assert_eq!(refused[0]["reason"]["kind"], "insufficient_margin", "{refused}");
     let pair = vec![leg(BTC, Side::Buy, "4.5", 100000), leg(ETH, Side::Sell, "112.5", 4000)];
     node.forget_decisions();
-    let (nonce, screened) = (next_nonce(&node, &a).await, node.source.lock().unwrap().requests.len());
+    let nonce = next_nonce(&node, &a).await;
+    let screened = node.source.lock().unwrap().requests.len();
     let events = post(&node, &a, pair.clone(), false).await;
     assert_eq!(types(&events), ["multi_order_accepted", "fill", "fill"], "{events}");
     assert_eq!(node.source.lock().unwrap().requests.len(), screened + 1, "one screening request");
