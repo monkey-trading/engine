@@ -98,12 +98,11 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
     rules = {c: {"kinds": {k: {"window_min": 30, "cutoff_min": 45, "alpha": 0.5, "half_width_sd": 2.5, "base_spread": 0.035, "payout_ceiling_usdc": g}
                            for k, g in (("daily", 10_000.0), ("weekly", 100_000.0))}} for c in ("BTC", "ETH")}
     house = {c: {"caps": {k: [0.01, 0.02] for k in ("daily", "weekly")}} for c in ("BTC", "ETH")}
-    steps = {"daily": 100.0, "weekly": 1000.0}  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+    for c in rules:  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+        rules[c]["kinds"]["weekly"]["step_pairs_usd"] = [[1000.0, 100.0]]
     for name, obj in (("short", short), ("binary_rules", rules), ("binary_house", house)):
         (tmp_path / f"{name}.json").write_text(json.dumps(obj))
-    for name, rows in (("tail_floors", [{"currency": c, "horizon": h, "k": 1.0, "floor_up": 0.3, "floor_down": 0.7} for c in ("BTC", "ETH") for h in kinds]),
-                       ("ladder", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": s}
-                                   for c in ("BTC", "ETH") for k, s in steps.items()])):
+    for name, rows in (("tail_floors", [{"currency": c, "horizon": h, "k": 1.0, "floor_up": 0.3, "floor_down": 0.7} for c in ("BTC", "ETH") for h in kinds]),):
         with (tmp_path / f"{name}.csv").open("w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]))
             w.writeheader()
