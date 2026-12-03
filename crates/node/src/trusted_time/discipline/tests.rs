@@ -82,13 +82,15 @@ fn after_a_gap_longer_than_the_grace_a_sample_within_the_bound_sets_the_clock_an
     }
     let rate_ppb = line(&clock).rate_ppb;
     assert!(rate_ppb < -1_000_000, "a rate is fitted: {rate_ppb}");
+    // Fifty minutes with no sample, as between a member's hourly samples: the fitted rate carries the
+    // clock across, and the next sample sets it at once, not slewed, with the rate kept.
     host.advance(Duration::from_secs(3_000));
-    // Ten seconds ahead, within the bound: set at once, not slewed, with the fitted rate kept.
-    clock.sampled(&honest_sample(&host, 10_000));
+    assert!((clock.now_ms() - host.true_ms()).abs() <= 1_000, "the fitted rate carried the clock");
+    clock.sampled(&honest_sample(&host, 0));
     let error = clock.now_ms() - host.true_ms();
-    assert!((9_400..=10_600).contains(&error), "{error}");
-    assert!(line(&clock).rate_ppb < -1_000_000, "the rate is kept across the gap");
-    assert_eq!(line(&clock).slew_ppb, 0);
+    assert!(error.abs() <= 600, "{error}");
+    assert!(line(&clock).rate_ppb < -1_500_000, "the rate is kept across the gap: {}", line(&clock).rate_ppb);
+    assert_eq!((line(&clock).at, line(&clock).slew_ppb), (host.instant(), 0), "set, not slewed");
 }
 
 #[test]
