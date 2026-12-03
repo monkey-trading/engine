@@ -4,14 +4,13 @@
 use tokio::time::{Duration, Instant};
 
 use super::{Adapter, VenueFeed};
-use crate::clock::now_ms;
 
 impl VenueFeed {
     /// Whether the read deadline may lapse: the connection has its subscription on a venue that may
     /// go quiet, and no market it quotes is open. The login and the subscription stay bound by the
     /// deadline, and pings still end a dead transport at any hour.
     fn quiet_allowed(&self, adapter: &Adapter) -> bool {
-        adapter.may_go_quiet() && self.subscribed && !self.expects_quotes(now_ms())
+        adapter.may_go_quiet() && self.subscribed && !self.expects_quotes(self.now_ms())
     }
 
     /// Moves the read deadline when `quiet_allowed` changes: a day out while silence is allowed, and

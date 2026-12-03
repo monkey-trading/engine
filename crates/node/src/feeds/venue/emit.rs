@@ -58,7 +58,7 @@ impl VenueFeed {
             self.keep_newest(buffered);
             return Ok(None);
         }
-        let now = (self.wall)();
+        let now = self.now_ms();
         let interval = self.timing.interval;
         let mut wake: Option<Instant> = None;
         for (symbol, quotes) in buffered.iter_mut() {

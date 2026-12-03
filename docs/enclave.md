@@ -26,7 +26,10 @@ running trading server a node, as the first one below does.
   names. The server also fetches its chip's certificates from AMD's key distribution service at
   `tee.kds_base`, so the deployment must allow outbound HTTPS to that address. It relays them only
   when the chip's certificate names the product line `tee.processor` names.
-- **The wall clock**, which stamps every command and which signed Roughtime readings bound.
+- **The wall clock**, which the kernel sets once at boot from the emulated real-time clock. The
+  engine takes its own time from signed Roughtime readings once the first arrives, and keeps the wall
+  clock within a second of it, as [Where the engine's time comes from](#where-the-engines-time-comes-from)
+  describes.
 - **The data disk**, an ext4 filesystem on the first virtio disk, mounted at `/data` with `nosuid`,
   `nodev` and `noexec`. It holds `config.toml`, the history index, the recovery caches, the alert
   outbox, the custody cursor and the sealed keys. The log is on the second virtio disk, mounted at
@@ -87,6 +90,73 @@ QEMU provides, and the simulated enclave skips the server's check.
 The documentation of `crates/node/src/tee/clock.rs` cites the processor manual, the SEV-SNP firmware
 interface and the Linux sources for each of these steps. All three hold on an AMD EPYC 8224P host.
 On that host, each guest's kernel reports `SEV: Status: SEV SEV-ES SEV-SNP SecureTSC`. The kernel
-then switches to the `tsc` clocksource at the host's 2550 MHz. The server's check passes, and the
+then switches to the `tsc` clocksource at 2549.890 MHz. The server's check passes, and the
 server opens its keys. The server's refusal of an unprotected clock has not been seen on SEV-SNP
 hardware, because every guest on that host launched with Secure TSC.
+
+### Where the engine's time comes from
+
+The guest runs no time service. Its kernel sets the wall clock once at boot from the emulated
+real-time clock, which the host controls and which counts whole seconds, so a guest starts seconds
+away from true time. The engine stamps nothing and opens no venue connection before its first trusted
+time sample. From then on it reads its own clock: monotonic time, moved onto true time by the signed
+Roughtime samples that it takes every `time.interval`. The sequencer's stamps, the venue feeds' quote
+ages and leads, the time signed into each answer, the screening decisions' expiries and the status
+read all use it.
+
+- Each sample places true time half a second past the middle of the times that its servers agree
+  on, because the servers that the release configurations name sign whole seconds rounded down.
+- The first sample sets the clock. So does the first sample after more than 60 seconds without one,
+  by which time sequencing has halted; when it is within `time.max_drift` of the clock it keeps the
+  rate fitted before the gap. When sequencing resumes, its pace starts from the clock, not from the
+  stamps before the halt.
+- Otherwise the clock never steps. It runs at monotonic time's rate, corrected by the rate that a
+  least-squares fit gives across the last three hours of samples once they span five minutes, within
+  0.5%.
+  It also slews off each sample's error over a minute, at no more than 0.25%. It therefore never runs
+  backwards, and never runs more than 0.75% faster or slower than monotonic time, which is inside the
+  1% by which sequenced time gives way to it.
+- A sample that puts true time more than `time.max_drift` from the clock does not move it, and the
+  sequencer halts on it with `clock_drift`, as it does for any clock beyond the bound.
+
+The host cannot forge a sample, but it can delay the replies, which widens a sample and moves its
+middle by up to half the delay. It can therefore move the engine's clock only within the samples'
+uncertainty. While samples keep arriving, delays that grow or shrink steadily can steer both the
+fitted rate and the slew, so the host can make the clock run up to 0.75% faster or slower than
+monotonic time: 0.5% through the rate and 0.25% through the slew. `time.max_drift` and the 60-second
+grace keep their meaning against this clock. Monotonic time is not disciplined, so the
+bounds that rest on its rate still rest on the hardware rather than the network.
+
+Inside the enclave the engine also sets the guest's wall clock to its own, at each sample and every
+10 seconds between them, whenever the two are more than 100 milliseconds apart, and raises the Warning
+`wall_clock_unset` while the kernel refuses. Once the first sample has come, the readers that still
+read the wall clock therefore stay within about 100 milliseconds of the engine's clock however long
+the guest runs: TLS certificate checks, the log archive's upload signatures, attestation collateral
+dates, the custody endpoint's block age and alert timestamps. A setting steps the wall clock, back as
+well as forward, and the alert outbox accepts a page dated up to a minute past the wall clock for that
+reason. Setting the wall clock moves neither monotonic time nor the engine's own clock. A check that
+runs before the first sample, such as a successor's check of its predecessor's quote, reads the wall
+clock as the host set it.
+
+### The clock's rate on the EPYC 8224P host
+
+On the AMD EPYC 8224P host, every guest's clock runs 0.2% fast. A benchmark guest counted 300.13
+seconds of uptime in 299.51 seconds of the host's clock, which chrony holds within 4 parts per
+million of true time. The cause is the TSC frequency that the guest kernel takes:
+
+- The host's TSC runs at its nominal 2550 MHz; the host kernel calibrates it at 2550.002 MHz.
+- QEMU sets no `tsc-frequency`, and the firmware (SEV-SNP API 1.58) reports a GUEST_TSC_FREQ of
+  2555 MHz.
+- Linux 6.18 takes the guest's TSC frequency as GUEST_TSC_FREQ less the TSC_FACTOR in the SNP
+  secrets page, which is 0.2% here, so the kernel reports `tsc: Detected 2549.890 MHz processor`.
+- The guest's counter runs at about 2555.1 MHz, the host's TSC scaled up by 0.2%. The kernel
+  therefore counts 0.2% more time than passes.
+
+TSC_FACTOR corrects for a counter that runs below its nominal frequency, which this host's does not.
+Nothing in the image causes the error: the kernel takes the frequency from the firmware, and the
+measured command line cannot carry a frequency for each host. Whether a host BIOS setting, such as
+spread-spectrum clocking, would make the counter run at the frequency that the kernel takes is not
+known. The clock discipline corrects the engine's time for the error, so a price's age, which
+sequenced time measures, is unaffected. Monotonic time stays 0.2% fast on this host, so every bound
+kept in it, such as a venue connection's `max_delay`, the pace of sequenced time and the 60-second
+grace, runs out 0.2% sooner in true time: the grace ends after about 59.88 seconds.

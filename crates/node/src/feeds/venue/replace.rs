@@ -22,7 +22,6 @@ use futures_util::StreamExt;
 use tokio::time::{Instant, timeout_at};
 use tracing::info;
 
-use crate::clock::now_ms;
 use crate::feeds::venue::adapter::Adapter;
 use crate::feeds::venue::auth::Token;
 use crate::feeds::venue::delay::DelayProbe;
@@ -50,14 +49,14 @@ impl VenueFeed {
         let (conn, tls, bearer, expires_at) =
             (self.conn.clone(), self.tls.clone(), token.bearer().clone(), token.expires_at());
         let (wait, max_delay, ping_interval) = (self.timing.timeout, self.timing.max_delay, self.timing.ping_interval);
-        let symbols: Vec<String> = self.instruments.keys().cloned().collect();
+        let (symbols, wall): (Vec<String>, _) = (self.instruments.keys().cloned().collect(), self.wall.clone());
         // Whether a frame read now is within the delay bound, as `VenueFeed::stream_current` judges.
         let current = move |delay: &DelayProbe| delay.behind(Instant::now()).is_some_and(|behind| behind <= max_delay);
         Box::pin(async move {
             let opened = async {
                 let mut link = transport::connect(&conn, Some(bearer.expose()), tls).await.context("connect")?;
                 let mut delay = DelayProbe::default();
-                link.ping(delay.sent(Instant::now(), now_ms())).await.context("ping")?;
+                link.ping(delay.sent(Instant::now(), wall())).await.context("ping")?;
                 let symbols: Vec<&str> = symbols.iter().map(String::as_str).collect();
                 let mut adapter = Adapter::new(&conn, &Credentials::Public, &symbols);
                 link.send_all(adapter.opening(&symbols)).await.context("subscribe")?;
@@ -66,7 +65,7 @@ impl VenueFeed {
                 while books.is_empty() {
                     if subscribed && ready_from.is_none() {
                         let now = Instant::now();
-                        link.ping(delay.sent(now, now_ms())).await.context("ping")?;
+                        link.ping(delay.sent(now, wall())).await.context("ping")?;
                         ready_from = Some(now);
                     }
                     // Read after the ready ping's answer, a frame was sent after that ping.
@@ -89,7 +88,7 @@ impl VenueFeed {
                         Incoming::Pong(payload) => {
                             delay.answered(&payload);
                         }
-                        Incoming::Text(text) => match adapter.read(&text, now_ms()) {
+                        Incoming::Text(text) => match adapter.read(&text, wall()) {
                             Ok(Frame::Reply(messages)) => link.send_all(messages).await.context("reply")?,
                             Ok(Frame::Control) => {}
                             Err(Refusal::Message(reason)) => refused.push((reason, text)),

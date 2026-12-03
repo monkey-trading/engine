@@ -61,7 +61,7 @@ Use this procedure when a feed alert fires, or when a market that should be open
    | `venue_stale` | Warning | A venue has kept sending a symbol's books that were already too old to count when it sent them, for 2 seconds, or for `feeds.venues.timeout` if that is shorter. The venue is streaming that symbol from behind, and the message gives the age. The symbol is subscribed again at once, on Coinbase first alone on its connection and then on a new connection. It is subscribed again after each further 2 seconds of such books, with a backoff from `reconnect_min` to `reconnect_max`. The alert resolves at the next book young enough to count. Its fields are `venue`, `feed`, `symbol` and `market`. | Check the venue's status page. While the other source quotes, nothing needs to be done on the trading server, but the market has no price until this source is current. |
    | `venue_token_failed` | Warning | CME Group's token endpoint failed or refused a request for a bearer token. While the connection's current token has life left, the feed still prices. The alert resolves at the next request the endpoint grants. Its fields are `venue` and `feed`. | See [CME Group's feed](#cme-groups-feed). |
    | `venue_message_refused` | Warning | The trading server refused a vendor's message because it was malformed or unknown, or CME Group or Alpaca refused a login or a subscription. The alert fires at most once a minute, with a count. For a venue that holds no credential, the message is quoted in part. For a venue that holds one, such as Alpaca, CME Group, Massive or TraderMade, the message is identified by its length and a prefix of its SHA-256, because it could echo the credential. | Read the reason and the excerpt, or tell messages apart by their hashes. A change in a vendor's format needs a new release of the trading server. For refusals by CME Group, see [CME Group's feed](#cme-groups-feed). For refusals by Alpaca, see [Alpaca's feed](#alpacas-feed). |
-   | `venue_clock_ahead` | Warning | A venue's timestamps are well ahead of the host's clock. | Check `clock_drift` and the host's clock. Quotes ahead of sequenced time are refused, and `prices_rejected` fires with the reason `quote_ahead`. |
+   | `venue_clock_ahead` | Warning | A venue's timestamps are well ahead of the server's clock. | Check `clock_drift` and the [trusted time](#trusted-time) alerts. Quotes ahead of sequenced time are refused, and `prices_rejected` fires with the reason `quote_ahead`. |
    | `venue_delayed` | Warning | A connection's pings show that its stream may be further behind than `feeds.venues.max_delay`. What it reads then counts as no quote, and a market that needs that venue has no price. The alert resolves when a frame next counts. Its fields are `venue` and `feed`. | Check the network path to the venue, and the host's load. If the path is healthy, the host may be holding the stream back, as [Incident response](incident-response.md) describes. |
    | `prices_rejected` | Warning | The engine refused a price update. The `reason` is one of `unknown_market`, `malformed_quote`, `quote_ahead`, `market_closed`, `contract_not_taken` or `other`. | For `contract_not_taken` on a futures market, see [Futures markets](#futures-markets). |
    | `market_no_price` | Critical | An open market that a feed prices has had no usable price for `alerts.no_price_after`, which is 5 seconds in the template. The time counts from trusted time's first sample of the run. | Follow [A market has no price](#a-market-has-no-price-market_no_price). |
@@ -523,11 +523,14 @@ alert resolves when a snapshot applies.
 
 Use this procedure when a Roughtime alert, `clock_drift` or `host_clock_behind` fires.
 
-Every stamp is checked against signed Roughtime readings from independent servers. Nothing is
-sequenced before the first sample of the run, so no market raises `market_no_price` before it.
-Sequencing halts when the host's clock is outside `time.max_drift` of the readings, which is 15
-seconds in the template, or when no sample has arrived for 60 seconds. A halt does not hold
-`market_no_price` back, so each market raises it while its feeds have not priced it again.
+The trading server takes its time from signed Roughtime readings from independent servers, not from
+the host's clock: the first sample of a run sets its clock, and each later sample corrects it
+([The enclave guest](../../docs/enclave.md#where-the-engines-time-comes-from)). Every stamp is checked
+against the readings. Nothing is sequenced before the first sample of the run, so no market raises
+`market_no_price` before it. Sequencing halts when a reading puts true time outside `time.max_drift`
+of the server's clock, which is 15 seconds in the template, or when no sample has arrived for 60
+seconds. A halt does not hold `market_no_price` back, so each market raises it while its feeds have
+not priced it again.
 
 | Alert | Level | Meaning | What to do |
 | --- | --- | --- | --- |
@@ -535,11 +538,12 @@ seconds in the template, or when no sample has arrived for 60 seconds. A halt do
 | `roughtime_server_disagrees` | Warning | One server signed a time outside the agreed sample. | Do not act on one server. If it persists, the owner may remove the server, which is a new release. |
 | `trusted_time_no_sample` | Warning | No sample could be taken. | Check outbound UDP traffic to the servers, and the host's resolver. |
 | `trusted_time_unavailable` | Critical | No sample arrived within the 60-second grace, and sequencing has halted. | As for `trusted_time_no_sample`. Sequencing resumes by itself when a sample arrives. |
-| `host_clock_behind` | Warning | The host's clock has fallen a second behind monotonic time. Stamps keep monotonic time's pace, so quotes still age out. A clock that ran ahead and came back leaves stamps ahead of it, and markets may have no price until that gap drains, at 1% of the elapsed time. | Fix the host's clock. The host controls the clock, so also read [Incident response](incident-response.md). |
-| `clock_drift` | Critical | The host's clock, or a stamp, is outside the drift limit of trusted time, and sequencing has halted. | Fix the host's clock. If the clock jumped a long way, also read [Incident response](incident-response.md), because the host controls the clock. |
+| `host_clock_behind` | Warning | The server's clock has fallen a second behind monotonic time, as when a sample after a gap of over a minute sets it back, or a restart starts it behind the log's last stamp. Stamps keep monotonic time's pace, so quotes still age out, but markets may have no price until that gap drains, at 1% of the elapsed time. | Nothing, if it resolves. If it repeats, check the Roughtime servers' path for gaps, and read [Incident response](incident-response.md). |
+| `wall_clock_unset` | Warning | The guest kernel refused to have its wall clock set to the server's clock. Sequencing and prices are unaffected, but the readers of the wall clock, such as TLS certificate checks, the archive's upload signatures and alert timestamps, drift with it, about 3 minutes a day on the EPYC 8224P host. | Restart the trading server in a maintenance window. If it fires again, the image runs the engine without the right to set the clock: read [Incident response](incident-response.md). |
+| `clock_drift` | Critical | A reading puts true time outside the drift limit of the server's clock, or a stamp is outside it, and sequencing has halted. The host's clock plays no part. | Check what the servers sign against an independent clock, and read [Incident response](incident-response.md): a majority of the servers, or the network to them, has moved the time. Sequencing resumes once the readings are within the limit again, and a restart sets the clock from the readings afresh. |
 
 **How to tell it is resolved.** The alert resolves, and sequencing resumes by itself once a sample
-arrives and the host's clock is within the drift limit.
+arrives and the server's clock is within the drift limit.
 
 ## Custody RPC providers
 

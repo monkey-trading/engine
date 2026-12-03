@@ -68,7 +68,7 @@ async fn clock_alerts_are_held_to_one_a_window() {
 
     let first = next_alert(&mut alerts).await;
     assert_eq!(first["alert"].as_str(), "venue_clock_ahead");
-    assert!(first["message"].contains("60000ms ahead of the host clock (0 more since the last alert)"), "{first:?}");
+    assert!(first["message"].contains("60000ms ahead of the node's clock (0 more since the last alert)"), "{first:?}");
     let again = next_alert(&mut alerts).await;
     assert!(again["message"].contains("(4 more since the last alert)"), "{again:?}");
     assert!(alerts.try_recv().is_err());

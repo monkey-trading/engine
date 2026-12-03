@@ -209,6 +209,45 @@ fn the_drift_bounds_widen_both_ways_from_one_sample() {
     assert_eq!(estimate.drift_bounds_ms(0), estimate.reached_ms().zip(estimate.since_sample_ms()));
 }
 
+#[test]
+fn stamps_after_a_long_halt_follow_the_clock_not_the_pace_from_before_it() {
+    let at = Instant::now();
+    let mut gate = sampled(at);
+    let ts = gate.stamp(TRUE_MS, 0, at);
+    assert!(gate.admit(TRUE_MS, ts, at));
+    // An hour with no sample on a monotonic clock running 0.2% fast: 3607.2s of it, 3600s of true time.
+    let later = at + Duration::from_millis(3_607_200);
+    let true_ms = TRUE_MS + 3_600_000;
+    assert!(!gate.admit(true_ms, gate.stamp(true_ms, ts, later), later), "the grace has run out");
+    // A fresh sample resumes sequencing at the clock, not 7.2s ahead of it where the old pace has run.
+    gate.update(Sample { at: later, earliest_ms: true_ms - 3_000, latest_ms: true_ms + 3_000 });
+    let resumed = gate.stamp(true_ms, ts, later);
+    assert_eq!(resumed, true_ms);
+    assert!(gate.admit(true_ms, resumed, later));
+    // From there the pace runs on from the resumed stamp.
+    let next = later + SECOND;
+    assert_eq!(gate.stamp(true_ms + 1_000, resumed, next), true_ms + 1_000);
+}
+
+#[test]
+fn stamps_after_a_halt_that_ended_while_something_else_held_sequencing_follow_the_clock() {
+    let at = Instant::now();
+    let mut gate = sampled(at);
+    let ts = gate.stamp(TRUE_MS, 0, at);
+    assert!(gate.admit(TRUE_MS, ts, at));
+    let later = at + Duration::from_millis(3_607_200);
+    let true_ms = TRUE_MS + 3_600_000;
+    assert!(!gate.admit(true_ms, gate.stamp(true_ms, ts, later), later), "the grace has run out");
+    // The halt ends while the liveness rule holds stamps, which records it through `observe` alone.
+    gate.update(Sample { at: later, earliest_ms: true_ms - 3_000, latest_ms: true_ms + 3_000 });
+    assert!(gate.observe(true_ms, true_ms, later));
+    // The first stamp once the hold lifts is still the clock's, not the pace from before the halt.
+    let resumed = gate.stamp(true_ms, ts, later);
+    assert_eq!(resumed, true_ms);
+    assert!(gate.admit(true_ms, resumed, later));
+    assert_eq!(gate.stamp(true_ms + 1_000, resumed, later + SECOND), true_ms + 1_000);
+}
+
 // ── Helpers ──
 
 /// A sample taken at `at`, when true time was `TRUE_MS` ± 3s.

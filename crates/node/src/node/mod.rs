@@ -18,7 +18,7 @@ use tracing::{error, info, warn};
 
 use crate::alerts::Routing;
 use crate::api::{ApiState, Feed, MAX_BACKFILLS, ServedSnapshots, Signing, router};
-use crate::clock::{Clock, SystemClock};
+use crate::clock::Clock;
 use crate::config::{AuthMode, CustodyProvider, NodeConfig};
 mod shutdown;
 use shutdown::{TaskResult, answer_then_finish_history, handed_over, sequencer_outcome, supervise};
@@ -92,6 +92,7 @@ const CHANNEL_CAPACITY: usize = 65_536;
 async fn serve_node(
     cfg: &NodeConfig,
     metrics: Arc<Metrics>,
+    clock: Arc<dyn Clock>,
     routing: &mut Routing,
     cpu: Option<usize>,
     start: &KeyStart,
@@ -192,7 +193,6 @@ async fn serve_node(
     if let Some(archive) = &delivered.archive {
         archive.send_replace(Some(manifest_rx.clone()));
     }
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let (signing_tx, signing_rx) = watch::channel(true);
     // Only a rotating node with sealed keys holds a release the schedule can name; reading the vault,
     // it takes each turn once the keys are sealed in the generation the schedule holds for it.
@@ -376,15 +376,15 @@ async fn serve_node(
     let operator_hostname = ticker::start_operator_hostname(cfg, &mut tasks, trusted())?;
     // The monitor exports quote times only for the sources this config still feeds.
     let sources = feeds::configured_sources(&cfg.feeds);
-    price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered), &tx, &status.feeds)?;
+    let (time_cfg, time_tx, time_clock) = (cfg.time.clone(), tx.clone(), clock.clone());
+    tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, time_clock, time_tx, samples).await) });
+    let reading = (&clock, &samples_rx);
+    price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered), &tx, &status.feeds, reading)?;
 
     let sealed = certificates.map(|certificates| Sealed { store: store.clone(), certificates, trusted: trusted() });
     let trusted_clock = trusted();
     // What trusted time had reached once a successor confirms, which the member never falls below.
     let handover_clock = trusted();
-    let time_cfg = cfg.time.clone();
-    let time_tx = tx.clone();
-    tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, clock, time_tx, samples).await) });
 
     let mock_custody = cfg.custody.provider == CustodyProvider::Mock;
     let custody_tx = tx.clone();
@@ -406,13 +406,14 @@ async fn serve_node(
     let (history_task, history_stopper) = shutdown::spawn_history(history, history_feed, deriver);
     let (history_finished, handing_over) = (false, None);
 
-    let monitoring = monitor::run(tx.clone(), metrics.clone(), cfg.alerts.no_price_after, sources, samples_rx.clone());
+    let (no_price_after, latest) = (cfg.alerts.no_price_after, samples_rx.clone());
+    let monitoring = monitor::run(tx.clone(), metrics.clone(), no_price_after, sources, latest, clock.clone());
     tasks.spawn(async move { ("monitor", monitoring.await) });
 
     let certificates = CertificateTask::configured(&cfg.api, tls.key, &metrics, sealed)?;
     let listener = TcpListener::bind(cfg.node.listen).await.with_context(|| format!("binding {}", cfg.node.listen))?;
     let limits = Arc::new(ApiLimits::new(&cfg.api).with_timing(&metrics.latency).frozen(start.frozen));
-    ticker::start_screening_refresh(access.as_ref(), &client_auth, &operator, &mut tasks);
+    ticker::start_screening_refresh(access.as_ref(), &client_auth, &operator, &clock, &mut tasks);
     let signing = Signing::new(key, cfg.custody.chain_id, vault, cfg.api.heartbeat_interval, trusted_clock);
     let app = router(ApiState {
         protocol: engine_core::protocol::ProtocolVersion::LATEST,
@@ -424,7 +425,7 @@ async fn serve_node(
         operator,
         mock_custody,
         payouts_enabled: mock_custody || cfg.checkpoints.is_some(),
-        clock: Arc::new(SystemClock),
+        clock: clock.clone(),
         log_dir: cfg.node.log_dir.clone(),
         daily_snapshots: ServedSnapshots::for_config(cfg)?,
         manifest: manifest_rx,

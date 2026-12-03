@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tracing::{error, info, warn};
 
-use crate::clock::now_ms;
+use crate::clock::Clock;
 use crate::metrics::{MarketLabel, Metrics, QuoteLabels, to_f64};
 use crate::sequencer::Request;
 use crate::trusted_time;
@@ -318,7 +318,7 @@ impl Stall {
 
 /// Samples every second until the sequencer goes away. A sample the sequencer has not answered
 /// within a second is skipped; the queue depth is still recorded, so a stalled sequencer shows.
-/// `samples` holds trusted time's latest sample, none before the run's first.
+/// `samples` holds trusted time's latest sample, none before the run's first, and `clock` the node's time.
 /// Error cases:
 /// - the sequencer has gone away
 pub async fn run(
@@ -327,8 +327,9 @@ pub async fn run(
     no_price_after: Duration,
     sources: BTreeMap<MarketId, BTreeSet<String>>,
     samples: watch::Receiver<Option<trusted_time::Sample>>,
+    clock: Arc<dyn Clock>,
 ) -> anyhow::Result<()> {
-    let started_ms = now_ms();
+    let started_ms = clock.now_ms();
     let mut every = interval(SAMPLE_EVERY);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (mut no_price, mut stall) = (NoPrice::new(sources.keys().copied().collect()), Stall::default());
@@ -337,8 +338,9 @@ pub async fn run(
         every.tick().await;
         metrics.queue_depth.set(queue_depth(&tx));
         let (reply, sample) = oneshot::channel();
+        let reading = clock.clone();
         let query = Request::Query(Box::new(move |engine| {
-            let _ = reply.send(Sample::at(engine, now_ms()));
+            let _ = reply.send(Sample::at(engine, reading.now_ms()));
         }));
         let answered = timeout(SAMPLE_EVERY, async {
             tx.send(query).await.map_err(|_| anyhow!("sequencer gone"))?;

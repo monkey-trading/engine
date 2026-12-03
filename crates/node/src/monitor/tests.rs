@@ -310,7 +310,14 @@ async fn the_monitor_pages_a_stalled_sequencer_resolves_it_and_stops_when_the_se
     let (layer, router) = channel(Routes::default(), metrics.clone());
     let _logging = set_default(registry().with(layer.with_filter(filter_fn(is_alert_callsite))));
     let (tx, mut rx) = mpsc::channel(8);
-    let monitor = tokio::spawn(run(tx, metrics, Duration::from_secs(3), BTreeMap::new(), watch::channel(None).1));
+    let monitor = tokio::spawn(run(
+        tx,
+        metrics,
+        Duration::from_secs(3),
+        BTreeMap::new(),
+        watch::channel(None).1,
+        Arc::new(crate::clock::SystemClock),
+    ));
     // A stalled sequencer takes queries but answers none; dropping one would mean it is gone.
     let mut unanswered = Vec::new();
     for _ in 0..6 {

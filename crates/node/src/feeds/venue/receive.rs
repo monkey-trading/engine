@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use anyhow::{Context, bail};
 use tokio::time::timeout;
 
-use crate::clock::now_ms;
 use crate::feeds::venue::adapter::Adapter;
 use crate::feeds::venue::transport::Link;
 use crate::feeds::venue::{Frame, Pending, Refusal, VenueFeed, to_quote};
@@ -24,7 +23,7 @@ impl VenueFeed {
         text: &str,
         buffered: &mut BTreeMap<String, Pending>,
     ) -> anyhow::Result<()> {
-        let (now, received) = (now_ms(), std::time::Instant::now());
+        let (now, received) = (self.now_ms(), std::time::Instant::now());
         let books = match adapter.read(text, now) {
             Ok(Frame::Books(books)) => books,
             Ok(Frame::PartlyRefused { books, refused }) => {

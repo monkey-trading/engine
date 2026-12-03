@@ -85,6 +85,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
     let running = crate::node::serve_node(
         &cfg,
         metrics.clone(),
+        Arc::new(crate::clock::SystemClock),
         &mut routing,
         None,
         &keys,

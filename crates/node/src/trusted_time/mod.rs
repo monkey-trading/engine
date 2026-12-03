@@ -7,8 +7,9 @@
 //! servers, and at least two of them share an instant. As many servers as fall outside that
 //! majority may sign a wrong time, so true time lies wherever all but that many replies overlap;
 //! the sample spans those instants, and counts only if it is no wider than the drift bound. The
-//! sequencer checks every stamp against the latest sample through `TimeGate`, and the API the time
-//! it signs answers with through `TrustedClock`.
+//! node's wall clock follows the samples (`DisciplinedClock`); the sequencer checks every stamp of it
+//! against the latest sample through `TimeGate`, and the API the time it signs answers with through
+//! `TrustedClock`.
 //!
 //! The servers and their keys come from the config file, on host storage; the attestation binds that
 //! file's SHA-256, so a verifier checks them against a published copy.
@@ -33,6 +34,8 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant as TokioInstant, MissedTickBehavior, interval, timeout};
 use tracing::{debug, info, warn};
 
+mod discipline;
+pub use crate::trusted_time::discipline::{DisciplinedClock, set_guest_wall};
 mod gate;
 #[cfg(test)]
 pub use crate::trusted_time::gate::HeldCause;
@@ -249,9 +252,9 @@ impl Sampler {
     }
 }
 
-/// Samples the configured servers every `interval`, and publishes each agreed sample on `published`
-/// and sends it to the sequencer. Network failures are retried here, so it returns only when the
-/// sequencer has gone.
+/// Samples the configured servers every `interval`, hands each agreed sample to `clock`, and publishes
+/// it on `published` and sends it to the sequencer. Network failures are retried here, so it returns
+/// only when the sequencer has gone.
 /// Error cases:
 /// - the sequencer has gone away
 /// - a query task panicked
@@ -267,14 +270,26 @@ pub async fn run(
     loop {
         rounds.tick().await;
         if let Some(sample) = sampler.round(&clock).await? {
+            clock.sampled(&sample);
             published.send_replace(Some(sample));
             tx.send(Request::TimeSample(sample)).await.map_err(|_| anyhow!("sequencer gone"))?;
         }
     }
 }
 
+/// Brings the guest's wall clock to `clock` every `WALL_EVERY`, between the samples that also do, for the
+/// process's life.
+pub async fn keep_guest_wall(clock: Arc<DisciplinedClock>) -> (&'static str, anyhow::Result<()>) {
+    let mut every = interval(discipline::WALL_EVERY);
+    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        clock.keep_wall_now();
+    }
+}
+
 /// One sample from `cfg`'s servers, for a check before the sequencer's own sampling runs, as a
-/// successor's at its start: up to three rounds, `cfg.interval` apart.
+/// successor's at its start: up to three rounds, `cfg.interval` apart. `clock` takes it.
 /// Error cases:
 /// - no round makes a sample, or a round fails
 pub(crate) async fn sample_once(cfg: &TimeSection, clock: &Arc<dyn Clock>) -> anyhow::Result<Sample> {
@@ -284,6 +299,7 @@ pub(crate) async fn sample_once(cfg: &TimeSection, clock: &Arc<dyn Clock>) -> an
             tokio::time::sleep(cfg.interval).await;
         }
         if let Some(sample) = sampler.round(clock).await? {
+            clock.sampled(&sample);
             return Ok(sample);
         }
     }

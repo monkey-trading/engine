@@ -38,7 +38,7 @@ use rand::{Rng, SeedableRng};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, interval};
 
-use crate::clock::now_ms;
+use crate::clock::Clock;
 use crate::config::{FeedProvider, FeedsSection};
 use crate::sequencer::{Query, Request};
 
@@ -144,16 +144,16 @@ impl Walks {
 /// A random walk per market, quoted by three venues that differ by about a bp, until the market's
 /// `stop_after`, and only while the engine's hours have it open, since the engine refuses a quote
 /// from outside them. A walk stays in its market's current share units across splits. Returns only
-/// when the sequencer has gone away.
-pub async fn run_mock(cfg: &FeedsSection, tx: mpsc::Sender<Request>) {
+/// when the sequencer has gone away. Quotes are stamped by `clock`.
+pub async fn run_mock(cfg: &FeedsSection, tx: mpsc::Sender<Request>, clock: &dyn Clock) {
     let mut rng = StdRng::from_entropy();
-    let Some((_, view)) = market_view(&tx, now_ms()).await else { return };
+    let Some((_, view)) = market_view(&tx, clock.now_ms()).await else { return };
     let mut walks = Walks::start(cfg, &view);
     let started = Instant::now();
     let mut every = interval(cfg.interval);
     loop {
         every.tick().await;
-        let ts = now_ms();
+        let ts = clock.now_ms();
         let Some((closed, view)) = market_view(&tx, ts).await else { return };
         walks.follow(view, ts);
         let updates: Vec<Command> = walks

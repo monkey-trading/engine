@@ -25,7 +25,7 @@ async fn a_mock_market_stops_quoting_at_its_stop_after_and_the_others_carry_on()
     let cfg = feeds(&[(1, "100", Some(Duration::from_millis(250))), (2, "100", None)]);
     let (tx, mut rx) = mpsc::channel(64);
     let started = Instant::now();
-    tokio::spawn(async move { run_mock(&cfg, tx).await });
+    tokio::spawn(async move { run_mock(&cfg, tx, &crate::clock::SystemClock).await });
     let engine = FakeEngine::new();
     let mut quoted = Vec::new();
     // The feed asks for the market view before each round of quotes; keep reading through the 1s round.
@@ -63,7 +63,7 @@ async fn a_mock_market_the_engine_has_closed_is_not_quoted() {
     let closed = MarketSpec { schedule: serde_json::from_value(schedule).expect("a schedule"), ..listing(40) };
     engine.apply(Command::Admin(AdminCommand::UpsertMarket(closed)));
     let (tx, mut rx) = mpsc::channel(64);
-    tokio::spawn(async move { run_mock(&cfg, tx).await });
+    tokio::spawn(async move { run_mock(&cfg, tx, &crate::clock::SystemClock).await });
     let mut quoted = 0;
     while quoted < 10 {
         match rx.recv().await {

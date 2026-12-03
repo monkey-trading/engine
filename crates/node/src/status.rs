@@ -12,7 +12,6 @@ use engine_core::types::{MarketId, Millis};
 use serde::Serialize;
 
 use crate::api::pricing::{Pricing, Unpriced, pricing};
-use crate::clock::now_ms;
 use crate::feeds::status::{FeedStatus, VenueStatus};
 use crate::trusted_time::TimeState;
 
@@ -37,13 +36,14 @@ impl Cause {
 pub(crate) struct Operating(Arc<[AtomicU64; 3]>);
 
 impl Operating {
-    /// Records whether `cause` holds sequencing now; the time a read first saw it is kept while it goes on.
-    pub(crate) fn hold(&self, cause: Cause, held: bool) {
+    /// Records whether `cause` holds sequencing at `now_ms`; the time a read first saw it is kept while it
+    /// goes on.
+    pub(crate) fn hold(&self, cause: Cause, held: bool, now_ms: Millis) {
         let slot = &self.0[cause as usize];
         if held == (slot.load(Ordering::Relaxed) != 0) {
             return;
         }
-        slot.store(if held { now_ms().max(1).unsigned_abs() } else { 0 }, Ordering::Relaxed);
+        slot.store(if held { now_ms.max(1).unsigned_abs() } else { 0 }, Ordering::Relaxed);
     }
 
     /// The causes holding sequencing, with when each began, in a fixed order.
@@ -114,14 +114,16 @@ impl Status {
         Self { rollback, log_sync_held: Some(metrics.log_sync_held.clone()), ..Self::default() }
     }
 
-    /// The operating state at `engine`'s last stamp, with trusted time as `time` shows it.
-    pub(crate) fn view(&self, engine: &Engine, time: TimeState) -> StatusView {
+    /// The operating state at `engine`'s last stamp, read at the node's time `now_ms`, with trusted time
+    /// as `time` shows it.
+    pub(crate) fn view(&self, engine: &Engine, time: TimeState, now_ms: Millis) -> StatusView {
         // Every hold is read here, from what the sequencer and the poster already publish, so the
         // sequencer's path holds nothing for this read.
         let halted = matches!(time, TimeState::Held { .. });
-        self.operating.hold(Cause::TrustedTime, halted);
-        self.operating.hold(Cause::LogSyncHeld, self.log_sync_held.as_ref().is_some_and(|gauge| gauge.get() > 0));
-        self.operating.hold(Cause::LogRollback, self.rollback.as_ref().is_some_and(|latch| latch.frozen()));
+        let sync_held = self.log_sync_held.as_ref().is_some_and(|gauge| gauge.get() > 0);
+        self.operating.hold(Cause::TrustedTime, halted, now_ms);
+        self.operating.hold(Cause::LogSyncHeld, sync_held, now_ms);
+        self.operating.hold(Cause::LogRollback, self.rollback.as_ref().is_some_and(|latch| latch.frozen()), now_ms);
         let holds = self.operating.holds();
         let (now, venues) = (engine.now(), self.feeds.venues());
         let unpriced_markets = engine
@@ -140,7 +142,7 @@ impl Status {
             })
             .collect();
         StatusView {
-            as_of_ms: now_ms(),
+            as_of_ms: now_ms,
             takes_orders: holds.is_empty(),
             holds,
             trusted_time: time,

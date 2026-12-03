@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use tokio::time::interval;
 
 use crate::access::{AccessClient, screening_domain};
-use crate::clock::SystemClock;
+use crate::clock::Clock;
 use crate::config::{ApiSection, CustodySection, NodeConfig};
 use crate::custody::{OperatorsFeed, OperatorsReader};
 use crate::handover::hostname::{HostnameFeed, watch_hostname};
@@ -31,17 +31,18 @@ pub(super) async fn run_ticker(tx: mpsc::Sender<Request>, every: Duration) -> an
 }
 
 /// Spawns the loop that refreshes the API's screening decisions for active traders before they run
-/// out (`AccessClient::refresh`), checked under the domain `auth` and `operator` record, when the node
-/// has a screening source.
+/// out (`AccessClient::refresh`), checked under the domain `auth` and `operator` record and timed by
+/// `clock`, when the node has a screening source.
 pub(super) fn start_screening_refresh(
     access: Option<&Arc<AccessClient>>,
     auth: &ClientAuth,
     operator: &Operator,
+    clock: &Arc<dyn Clock>,
     tasks: &mut JoinSet<TaskResult>,
 ) {
     if let Some(access) = access.cloned() {
-        let domain = screening_domain(auth, operator);
-        tasks.spawn(async move { ("screening refresh", access.refresh(domain, Arc::new(SystemClock)).await) });
+        let (domain, clock) = (screening_domain(auth, operator), clock.clone());
+        tasks.spawn(async move { ("screening refresh", access.refresh(domain, clock).await) });
     }
 }
 

@@ -1,0 +1,231 @@
+use std::sync::Mutex;
+
+use super::*;
+use crate::clock::test_clock::TestClock;
+use crate::trusted_time::tests::logs::Logs;
+
+/// The drift bound the release configs set.
+const MAX_DRIFT: Duration = Duration::from_secs(15);
+/// The radius the release configs' servers sign, and a round trip to them.
+const RADIUS_MS: Millis = 3_000;
+const ROUND_TRIP_MS: Millis = 40;
+/// How fast the staging guests' clocks ran, in parts per million.
+const GUEST_FAST_PPM: i64 = 2_000;
+/// True time between rounds ten seconds apart on a clock running `GUEST_FAST_PPM` fast.
+const ROUND_TRUE_MS: u64 = 9_980;
+
+#[test]
+fn before_any_sample_the_clock_reads_the_host_and_the_first_sets_it_half_a_second_past_the_midpoint() {
+    let (host, clock) = clocks(0);
+    host.skew(-3_000);
+    assert_eq!(clock.now_ms(), host.now_ms(), "the host's clock before any sample");
+    let sample = Sample { at: host.instant(), earliest_ms: 10_000_000, latest_ms: 10_006_040 };
+    clock.sampled(&sample);
+    assert_eq!(clock.now_ms(), 10_003_520);
+    host.advance(Duration::from_millis(250));
+    assert_eq!(clock.now_ms(), 10_003_770, "it runs on with monotonic time");
+}
+
+#[test]
+fn a_guest_started_3s_slow_and_running_fast_keeps_within_600ms_of_true_time() {
+    let (host, clock) = clocks(GUEST_FAST_PPM);
+    host.skew(-3_000);
+    let mut last = clock.now_ms();
+    for round in 0..720 {
+        let sample = honest_sample(&host, 0);
+        clock.sampled(&sample);
+        for _ in 0..10 {
+            let (ms, at) = (clock.now_ms(), host.instant());
+            let error = ms - host.true_ms();
+            assert!(error.abs() <= 600, "round {round}: {error}ms from true time");
+            let (earliest, latest) = moved_on(&sample, at);
+            assert!((earliest..=latest).contains(&ms), "round {round}: outside the sample's bounds");
+            assert!(ms >= last, "round {round}: the clock ran backwards");
+            last = ms;
+            host.advance(Duration::from_millis(ROUND_TRUE_MS / 10));
+        }
+    }
+    let rate_ppm = line(&clock).rate_ppb / 1_000;
+    assert!((-2_100..=-1_900).contains(&rate_ppm), "the rate is the guest's: {rate_ppm}ppm");
+    assert!(host.now_ms() - host.true_ms() > 10_000, "the host's clock ran ahead regardless");
+}
+
+#[test]
+fn a_sample_beyond_the_drift_bound_moves_nothing_and_one_within_it_slews_without_a_step() {
+    let (host, clock) = clocks(0);
+    clock.sampled(&honest_sample(&host, 0));
+    host.advance(Duration::from_secs(10));
+    let kept = || {
+        let discipline = clock.discipline.borrow();
+        (discipline.line, discipline.points.len())
+    };
+    let before = kept();
+    clock.sampled(&honest_sample(&host, 20_000));
+    assert_eq!(kept(), before, "a refused sample moved it");
+
+    // Ten seconds ahead, within the bound: the clock slews towards it at the fastest slew, no faster.
+    host.advance(Duration::from_secs(10));
+    let from = clock.now_ms();
+    clock.sampled(&honest_sample(&host, 10_000));
+    assert!(clock.now_ms() - from <= 1, "a correction stepped the clock");
+    host.advance(Duration::from_secs(10));
+    let moved = clock.now_ms() - from;
+    assert!((10_020..=10_026).contains(&moved), "{moved}ms in 10s at the fastest slew");
+}
+
+#[test]
+fn after_a_gap_longer_than_the_grace_a_sample_within_the_bound_sets_the_clock_and_keeps_its_rate() {
+    let (host, clock) = clocks(GUEST_FAST_PPM);
+    // Half an hour of rounds, over which the whole seconds' rounding averages out of the fit.
+    for _ in 0..180 {
+        clock.sampled(&honest_sample(&host, 0));
+        host.advance(Duration::from_millis(ROUND_TRUE_MS));
+    }
+    let rate_ppb = line(&clock).rate_ppb;
+    assert!(rate_ppb < -1_000_000, "a rate is fitted: {rate_ppb}");
+    // Fifty minutes with no sample, as between a member's hourly samples: the fitted rate carries the
+    // clock across, and the next sample sets it at once, not slewed, with the rate kept.
+    host.advance(Duration::from_secs(3_000));
+    assert!((clock.now_ms() - host.true_ms()).abs() <= 1_000, "the fitted rate carried the clock");
+    clock.sampled(&honest_sample(&host, 0));
+    let error = clock.now_ms() - host.true_ms();
+    assert!(error.abs() <= 600, "{error}");
+    assert!(line(&clock).rate_ppb < -1_500_000, "the rate is kept across the gap: {}", line(&clock).rate_ppb);
+    assert_eq!((line(&clock).at, line(&clock).slew_ppb), (host.instant(), 0), "set, not slewed");
+}
+
+#[test]
+fn after_a_gap_longer_than_the_grace_a_sample_beyond_the_bound_sets_the_clock_and_starts_the_fit_again() {
+    let (host, clock) = clocks(0);
+    clock.sampled(&honest_sample(&host, 0));
+    host.advance(Duration::from_secs(60));
+    clock.sampled(&honest_sample(&host, 0));
+    host.advance(NO_SAMPLE_GRACE * 3);
+    // Far beyond the drift bound, as a clock left running for hours unfitted might be: set, not refused.
+    clock.sampled(&honest_sample(&host, 60_000));
+    let error = clock.now_ms() - host.true_ms();
+    assert!((59_400..=60_600).contains(&error), "{error}");
+    assert_eq!(clock.discipline.borrow().points.len(), 1, "the samples before the gap are dropped");
+}
+
+#[test]
+fn the_wall_clock_is_set_when_more_than_100ms_off_between_samples_too_and_a_failure_is_alerted_once() {
+    let (logs, _guard) = Logs::capture();
+    let host = Arc::new(TestClock::default());
+    let set: Arc<Mutex<Vec<Millis>>> = Arc::default();
+    let (fails, recorded) = (Arc::new(AtomicBool::new(false)), set.clone());
+    let failing = fails.clone();
+    let clock = DisciplinedClock::new(host.clone(), MAX_DRIFT).keeping_wall(Box::new(move |ms| {
+        recorded.lock().unwrap().push(ms);
+        if failing.load(Ordering::SeqCst) { anyhow::bail!("refused") } else { Ok(()) }
+    }));
+    let sets = || set.lock().unwrap().clone();
+    // Nothing is set before a sample has set the clock.
+    host.skew(-3_000);
+    clock.keep_wall_now();
+    assert!(sets().is_empty(), "the wall clock was set before a sample");
+    // The first sample finds the wall clock three seconds slow and sets it.
+    clock.sampled(&honest_sample(&host, 0));
+    assert_eq!(sets(), [clock.now_ms()]);
+    // Within 100ms of the clock it is left alone.
+    host.skew(clock_offset(&host, &clock) - 50);
+    clock.keep_wall_now();
+    assert_eq!(sets().len(), 1, "a wall clock within 100ms was set");
+    // Between samples, a wall clock gone three seconds slow is set again.
+    host.skew(-3_000);
+    host.advance(Duration::from_secs(10));
+    clock.keep_wall_now();
+    assert_eq!(sets().len(), 2);
+    assert_eq!(sets()[1], clock.now_ms());
+    // Setting fails: alerted once however often, and resolved once it succeeds.
+    fails.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        host.advance(Duration::from_secs(10));
+        clock.sampled(&honest_sample(&host, 0));
+    }
+    assert_eq!(logs.warnings("wall_clock_unset"), 1);
+    fails.store(false, Ordering::SeqCst);
+    host.advance(Duration::from_secs(10));
+    clock.keep_wall_now();
+    assert_eq!(logs.count("alert_resolved=\"wall_clock_unset\""), 1);
+    assert_eq!(sets().len(), 6);
+}
+
+#[test]
+fn refused_samples_keep_the_gap_from_opening() {
+    let (host, clock) = clocks(0);
+    clock.sampled(&honest_sample(&host, 0));
+    for _ in 0..12 {
+        host.advance(Duration::from_secs(10));
+        clock.sampled(&honest_sample(&host, 60_000));
+    }
+    let error = clock.now_ms() - host.true_ms();
+    assert!(error.abs() <= 1_000, "a stream of refused samples set the clock: {error}");
+}
+
+#[test]
+fn a_sample_no_newer_than_one_seen_is_passed_over() {
+    let (host, clock) = clocks(0);
+    let first = honest_sample(&host, 0);
+    clock.sampled(&first);
+    let set = clock.now_ms();
+    clock.sampled(&Sample { earliest_ms: first.earliest_ms + 5_000, latest_ms: first.latest_ms + 5_000, ..first });
+    assert_eq!(clock.now_ms(), set);
+}
+
+#[test]
+fn whatever_the_samples_the_clock_never_runs_backwards_nor_faster_or_slower_than_the_bounds() {
+    let (host, clock) = clocks(0);
+    let mut seed = 0x2545_f491_u64;
+    clock.sampled(&honest_sample(&host, 0));
+    let mut last = (clock.now_ms(), host.instant());
+    for round in 0..2_000 {
+        // Samples up to 14s either side of true time, all within the bound of a clock near it.
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        let lie = (seed >> 33) as Millis % 28_000 - 14_000;
+        clock.sampled(&honest_sample(&host, lie));
+        for _ in 0..4 {
+            host.advance(Duration::from_millis(2_500));
+            let (ms, at) = (clock.now_ms(), host.instant());
+            let elapsed = at.duration_since(last.1).as_millis() as Millis;
+            // The rate's and the slew's bounds, and a millisecond's rounding at each end.
+            let bound = elapsed * 75 / 10_000 + 2;
+            assert!(ms >= last.0, "round {round}: backwards");
+            assert!((ms - last.0 - elapsed).abs() <= bound, "round {round}: {}ms in {elapsed}ms", ms - last.0);
+            last = (ms, at);
+        }
+    }
+}
+
+// ── Helpers ──
+
+/// A test clock running `fast_ppm` fast, and a clock disciplined over it by `MAX_DRIFT`.
+fn clocks(fast_ppm: i64) -> (Arc<TestClock>, DisciplinedClock) {
+    let host = Arc::new(TestClock::running_fast(fast_ppm));
+    let clock = DisciplinedClock::new(host.clone(), MAX_DRIFT);
+    (host, clock)
+}
+
+/// A sample taken now from servers signing true time, plus `lie_ms`, in whole seconds rounded down, as
+/// the release configs' servers do.
+fn honest_sample(host: &TestClock, lie_ms: Millis) -> Sample {
+    let signed = host.true_ms() + lie_ms - ROUND_TRIP_MS / 2;
+    let midpoint = signed.div_euclid(1_000) * 1_000;
+    Sample { at: host.instant(), earliest_ms: midpoint - RADIUS_MS, latest_ms: midpoint + RADIUS_MS + ROUND_TRIP_MS }
+}
+
+/// `sample`'s bounds on true time moved on to monotonic time `at`, on a monotonic clock up to 0.3% fast.
+fn moved_on(sample: &Sample, at: Instant) -> (Millis, Millis) {
+    let since = at.duration_since(sample.at).as_millis() as Millis;
+    (sample.earliest_ms + since - since * 3 / 1_000 - 1, sample.latest_ms + since)
+}
+
+/// The skew at which `host`'s wall clock reads what `clock` does.
+fn clock_offset(host: &TestClock, clock: &DisciplinedClock) -> Millis {
+    clock.now_ms() - host.true_ms()
+}
+
+/// The clock's course.
+fn line(clock: &DisciplinedClock) -> Line {
+    clock.discipline.borrow().line.expect("a sample was taken")
+}

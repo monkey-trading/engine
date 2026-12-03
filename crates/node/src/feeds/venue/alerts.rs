@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
-use crate::clock::now_ms;
 use crate::feeds::venue::VenueFeed;
 use crate::feeds::venue::auth::redact;
 use crate::feeds::venue::stale::STALE_GRACE;
@@ -52,7 +51,7 @@ impl VenueFeed {
     pub(super) fn check_quoting(&mut self) -> Vec<String> {
         let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
         let now = Instant::now();
-        let now_ms = now_ms();
+        let now_ms = self.now_ms();
         let grace = STALE_GRACE.min(self.timing.timeout);
         let since = self.resubscription.since();
         let mut needed = Vec::new();
@@ -106,9 +105,9 @@ impl VenueFeed {
     }
 
     /// Alerts, at most once per `REALERT_AFTER`, that a quote for `market` is dated `lead_ms` ahead
-    /// of the host clock, past the `MAX_QUOTE_LEAD_MS` the engine accepts, so it was dropped: the
-    /// venue's clock or the host's is wrong. The quotes the engine holds then age out, since
-    /// sequenced time keeps monotonic time's pace whatever the host clock does (`StampPace`).
+    /// of the feed's clock, past the `MAX_QUOTE_LEAD_MS` the engine accepts, so it was dropped: the
+    /// venue's clock or the node's is wrong. The quotes the engine holds then age out, since
+    /// sequenced time keeps monotonic time's pace whatever the clock does (`StampPace`).
     pub(super) fn clock_ahead(&mut self, market: MarketId, lead_ms: Millis) {
         if let Some(suppressed) = self.clock_alerts.ready(Instant::now()) {
             let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
@@ -118,7 +117,7 @@ impl VenueFeed {
                 venue,
                 feed,
                 market,
-                "venue time {lead_ms}ms ahead of the host clock ({suppressed} more since the last alert)"
+                "venue time {lead_ms}ms ahead of the node's clock ({suppressed} more since the last alert)"
             );
         }
     }

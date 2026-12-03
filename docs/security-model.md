@@ -40,8 +40,8 @@ funds with the vault's `depositFor`.
 The enclave signs every API response that a client relies on with its attested key. The signature
 covers the request, the response, and a challenge that the client chose. A client that sends a fresh
 challenge can therefore tell a forged, replayed or substituted response from a genuine one. The
-enclave signs only while its trusted time, which it takes from public Roughtime servers, bounds the
-host's clock. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
+enclave signs only while its clock is within the bound of its trusted time, which it takes from public
+Roughtime servers. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
 chains every frame, so the client can also tell when a frame was dropped, repeated or taken from
 another connection.
 
@@ -61,13 +61,14 @@ Known limits:
   request.
 - These responses are unsigned: a browser's preflight; a refusal by the origin check, the rate
   limiter or the body read; a refusal of a malformed `X-Engine-Challenge`; every response while
-  trusted time does not bound the host's clock; and every response while the operator's enclave is
+  the trading server's clock is not within the bound of trusted time; and every response while the operator's enclave is
   fenced before a possible [promotion](#liveness-and-promotion).
 - While responses are unsigned, a signed stream connection closes, unless it carries
   [log heads](#the-published-log), in which case it sends the heads without frames.
 - The attestation, its collateral, the public archive and the health check are unsigned, because
   they prove themselves or carry nothing to rely on.
-- The time that a response carries is the host's clock. It is signed only while it lies within
+- The time that a response carries is the trading server's clock, which signed Roughtime readings
+  discipline ([The enclave's clock](#the-enclaves-clock)). It is signed only while it lies within
   `time.max_drift` of trusted time, which is 15 seconds in production, so it is accurate to that
   bound.
 - A contract account cannot sign a request, so it cannot trade, withdraw or declare its eligibility.
@@ -351,11 +352,11 @@ feeds or Kraken's two connections, carry one source name. The engine holds one q
 later-stamped, so a venue read twice still counts once, and either connection keeps the venue's part
 of the price while the other fails.
 
-The host carries every byte to and from the enclave, and it sets the wall clock. A host could hold
-back a venue's stream and set its clock back to match, so that the venue's timestamps would still
-look fresh. The drift bound on the wall clock alone would then let prices run up to `time.max_drift`
-plus `max_age_ms` behind the market. The age of a price is therefore bounded on the enclave's
-monotonic clock instead:
+The host carries every byte to and from the enclave, including the Roughtime replies that set the
+trading server's clock. A host could hold back a venue's stream and delay those replies to move the
+clock back to match, so that the venue's timestamps would still look fresh. The drift bound on the
+clock alone would then let prices run up to `time.max_drift` plus `max_age_ms` behind the market.
+The age of a price is therefore bounded on the enclave's monotonic clock instead:
 
 - Each venue connection sends a ping every `feeds.venues.ping_interval`. A TLS stream is ordered, so
   the venue's reply to a ping arrives only after every frame the venue sent before it. Any frame
@@ -363,12 +364,12 @@ monotonic clock instead:
 - A quote is processed only within `feeds.venues.max_delay` of the newest ping that had been
   answered when the quote was read. This holds whether the host held the quote back on the network,
   or held back the trading server by stalling its disk or its processor.
-- Sequenced time keeps pace with monotonic time whatever the host clock does, falling behind by at
-  most 10 milliseconds per second. After a restart, the trading server stamps nothing and drops
-  venue quotes until that pace, counted from the last stamp, has passed every quote carried across
-  the restart. For a market whose `max_age_ms` is longer than `time.max_drift`, this holds only as
-  far as trusted time admits. A quote therefore counts for at most about its market's `max_age_ms`
-  once it reaches the engine.
+- Sequenced time keeps pace with monotonic time whatever the trading server's clock does, falling
+  behind by at most 10 milliseconds per second. After a restart, the trading server stamps nothing
+  and drops venue quotes until that pace, counted from the last stamp, has passed every quote
+  carried across the restart. For a market whose `max_age_ms` is longer than `time.max_drift`, this
+  holds only as far as trusted time admits. A quote therefore counts for at most about its market's
+  `max_age_ms` once it reaches the engine.
 - A stall after an instruction is stamped delays that instruction, but not the stamp of any
   instruction after it.
 - A rotation-set member opens its keyless venue connections a minute before its own turn, and holds
@@ -384,15 +385,17 @@ that a venue has stopped updating can be priced for longer, as the limits below 
 
 Known limits:
 
-- Certificate validity is judged by the host clock, and revocation is not checked. A host holding a
-  venue's private key that has expired or been revoked could therefore pose as that venue.
+- Certificate validity is judged by the guest's wall clock, which the trading server keeps on trusted
+  time inside the enclave, and revocation is not checked. A host holding a venue's private key that
+  has been revoked could therefore pose as that venue, as could one holding an expired key before the
+  first trusted time sample of a start.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
 - A venue sends a book only when the book changes. On a Coinbase, Kraken or Bitstamp connection, a
   ping reply with no change to a symbol's book since a read before the ping went out processes that
   book's mid price again, which re-dates the book. The re-dated book is stamped no later than the
-  venue's clock, or the host clock, when the ping went out, and is held to that ping's deadline. It
-  therefore keeps the same bound, and a host that delays the reply only ages it.
+  venue's clock, or the trading server's, when the ping went out, and is held to that ping's
+  deadline. It therefore keeps the same bound, and a host that delays the reply only ages it.
 - Pings re-date a book for at most 5 seconds after the newest ping that had been answered when the
   book was read. A venue whose book stream stalls while its connection still answers pings can
   therefore hold its part of the reference price for 5 seconds plus `max_delay` plus `max_age_ms`
@@ -1673,6 +1676,23 @@ The guest kernel reads that frequency from the hardware.
 - A trading server with real attestation refuses to start when the host has had the kernel mark the
   counter unstable at boot, which would move the kernel to a clock the host emulates.
 
+The trading server does not take its time from the guest's wall clock, since the host sets it at boot
+and it runs at whatever rate the kernel's frequency gives. Once its first trusted time sample arrives,
+its clock is monotonic time moved onto true time by the signed Roughtime samples, and inside the
+enclave it sets the wall clock to that clock, at each sample and every 10 seconds between them,
+whenever the two are more than 100 milliseconds apart:
+
+- The first sample sets the clock, as does the first after a gap longer than the 60-second grace, by
+  which time sequencing has halted. Otherwise the clock never steps or runs backwards. It runs at a
+  rate fitted across the last three hours of samples, within 0.5% of monotonic time's, and slews off
+  each sample's error at no more than 0.25%.
+- A sample that puts true time more than `time.max_drift` from the clock does not move it, and
+  sequencing halts with `clock_drift`.
+- The host cannot forge a sample. By delaying replies it can move the clock within the samples'
+  uncertainty. While samples keep arriving, it can steer both the fitted rate and the slew, so the
+  clock runs at most 0.75% faster or slower than monotonic time. Monotonic time, on which the bounds
+  above rest, is not disciplined by the network.
+
 [The enclave guest](enclave.md#the-guests-clock) describes the guest's clock in full.
 
 Known limits:
@@ -1680,6 +1700,11 @@ Known limits:
 - These steps have run on one SEV-SNP host, an AMD EPYC 8224P, where every guest launched with
   Secure TSC. The trading server's refusal of an unprotected clock has therefore not been seen on
   SEV-SNP hardware.
+- On that host the guest kernel's TSC frequency is 0.2% below the frequency at which the guest's
+  counter runs, so monotonic time runs 0.2% fast, past the 0.1% that the frequency check bounds.
+  Every bound kept in monotonic time therefore runs out 0.2% sooner in true time there.
+- Roughtime readings carry whole seconds. With the servers rounding down, the clock lands within about
+  half a second of true time, not the milliseconds a time service on the host would give.
 
 ## Public certificates
 

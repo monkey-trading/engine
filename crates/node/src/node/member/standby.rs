@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
+use crate::clock::Clock;
 use crate::config::NodeConfig;
 use crate::custody::StandbyReader;
 use crate::handover::evidence::Quoting;
@@ -72,6 +73,8 @@ pub(crate) struct Standby {
     vouching: Option<Arc<Service<StandbyReader>>>,
     /// Held for each send from the liveness caller's account, shared with the process's fallback fixer.
     sends: Arc<crate::liveness::fallback::Sends>,
+    /// The process's clock, which the member link and the standby certificate read.
+    clock: Arc<dyn Clock>,
 }
 
 /// Whether a member runs the rule's standby side: rotation on, `[log_heads]`, EVM custody, sealing.
@@ -136,7 +139,7 @@ pub(crate) async fn named_at_latest(cfg: &NodeConfig, from: u64) -> anyhow::Resu
 impl Standby {
     /// Opens or generates this release's standby keys for the candidate whose admin key `cfg` names,
     /// and starts the member link, with `[liveness]` the liveness caller, and with `[api.tls.acme]` the
-    /// standby certificate beside the following.
+    /// standby certificate beside the following, all reading the time from `clock`.
     /// With them it returns the promotion that made the key the vault's signer, if its reseal waits.
     /// Error cases:
     /// - the chain cannot be read, the admin key belongs to no candidate, or the keys cannot be opened
@@ -147,6 +150,7 @@ impl Standby {
         answering: Option<Arc<Answering>>,
         metrics: Arc<Metrics>,
         sends: Arc<crate::liveness::fallback::Sends>,
+        clock: Arc<dyn Clock>,
     ) -> anyhow::Result<(Self, Option<Promotion>)> {
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?.contract;
         let sealing = cfg.tee.sealing.as_ref().context("a member seals its keys")?;
@@ -187,6 +191,7 @@ impl Standby {
             certificates: certificate::store(cfg, start).map(|store| (store, metrics)),
             vouching: None,
             sends,
+            clock,
         };
         let samples = standby.samples.subscribe();
         standby.spawn(cfg, samples)?;
@@ -200,7 +205,7 @@ impl Standby {
     fn spawn(&mut self, cfg: &NodeConfig, samples: watch::Receiver<Option<Sample>>) -> anyhow::Result<()> {
         if let Some((certificates, metrics)) = &self.certificates {
             let identity = TlsIdentity::new(self.keys.tls_key()?)?;
-            let trusted = TrustedClock::new(Arc::new(crate::clock::SystemClock), samples.clone(), cfg.time.max_drift);
+            let trusted = TrustedClock::new(self.clock.clone(), samples.clone(), cfg.time.max_drift);
             let sealed = certificate::sealed(&self.keys, certificates, trusted);
             if let Some(task) = CertificateTask::configured(&cfg.api, identity.key, metrics, Some(sealed))? {
                 let (listen, api) = (cfg.node.listen, cfg.api.clone());
@@ -214,8 +219,7 @@ impl Standby {
         let vault = self.domain.vault;
         let handover = cfg.tee.sealing.as_ref().and_then(|sealing| sealing.handover.as_ref());
         if let Some(handover) = handover {
-            let clock: Arc<dyn crate::clock::Clock> = Arc::new(crate::clock::SystemClock);
-            let platform = self.keys.platform();
+            let (clock, platform) = (self.clock.clone(), self.keys.platform());
             let server = Server {
                 listen: handover.listen,
                 deployment: (cfg.custody.chain_id, vault),
@@ -240,11 +244,7 @@ impl Standby {
                 copy: self.copy.clone(),
                 min_balance: liveness.min_balance,
                 poll: liveness.read_interval,
-                clock: Arc::new(Reached(TrustedClock::new(
-                    Arc::new(crate::clock::SystemClock),
-                    samples,
-                    cfg.time.max_drift,
-                ))),
+                clock: Arc::new(Reached(TrustedClock::new(self.clock.clone(), samples, cfg.time.max_drift))),
                 sends: self.sends.clone(),
             };
             self.tasks.spawn(async move {

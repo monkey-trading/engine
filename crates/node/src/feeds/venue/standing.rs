@@ -37,7 +37,6 @@ use engine_core::types::{MarketId, Millis};
 use tokio::time::Instant;
 use tracing::{debug, trace};
 
-use crate::clock::now_ms;
 use crate::config::Venue;
 use crate::feeds::venue::adapter::Adapter;
 use crate::feeds::venue::delay::{DelayProbe, Ping};
@@ -205,7 +204,7 @@ impl VenueFeed {
         if Instant::now().saturating_duration_since(ping.sent) > self.timing.max_delay {
             return false;
         }
-        let now = now_ms();
+        let now = self.now_ms();
         let mut redated = false;
         for Redated { symbol, read_ts, venue_ts, quote } in self.standing.redate(ping) {
             let market = self.instruments[&symbol].market;

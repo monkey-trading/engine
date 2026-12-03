@@ -12,10 +12,12 @@ use anyhow::anyhow;
 use tokio::task::JoinSet;
 use tracing::{error, warn};
 
-use crate::config::NodeConfig;
+use crate::clock::{Clock, SystemClock};
+use crate::config::{NodeConfig, TeeProvider};
 use crate::node::member::{Member, is_member, run_turns};
 use crate::node::{FAILED_START_HOLD, KeyStart, SHUTDOWN_GRACE, secrets, serve_node};
 use crate::telemetry::Telemetry;
+use crate::trusted_time::{DisciplinedClock, set_guest_wall};
 
 /// Runs the node until a shutdown signal, or until the first supervised task stops, then delivers
 /// the alerts already logged, for up to `SHUTDOWN_GRACE`.
@@ -78,6 +80,19 @@ pub(crate) async fn run_with_cpu(
         process.spawn(async move { ("fallback fixer", fixer.run().await) });
     }
     let mut chain_read = false;
+    // One clock for the process's life, so trusted time disciplines it while a member follows as well as
+    // while it holds a turn.
+    let disciplined = DisciplinedClock::new(Arc::new(SystemClock), cfg.time.max_drift);
+    let clock: Arc<dyn Clock> = match cfg.tee.provider {
+        // Inside the enclave the guest's wall clock follows it too, at each sample and between them, for
+        // the readers that still read that.
+        TeeProvider::ConfigfsTsm => {
+            let keeping = Arc::new(disciplined.keeping_wall(Box::new(set_guest_wall)));
+            process.spawn(crate::trusted_time::keep_guest_wall(keeping.clone()));
+            keeping
+        }
+        TeeProvider::Mock => Arc::new(disciplined),
+    };
     // A rotation-set member follows between its holdings, and goes back to following once it hands over.
     let member = is_member(&cfg, &start);
     // On the heap, with everything it awaits: tests pin the node's future on a libtest thread's stack.
@@ -88,14 +103,17 @@ pub(crate) async fn run_with_cpu(
         let mut waiting = None;
         if member {
             if crate::node::member::standby::prepares(&cfg).await {
-                let member = Member::new(&cfg, &start, metrics.clone(), sends.clone())?.with_feeds(&delivered);
+                let member =
+                    Member::new(&cfg, &start, metrics.clone(), sends.clone(), clock.clone())?.with_feeds(&delivered);
                 let prepared = waiting.insert(member);
                 // On the heap, as the member's turns below: a test awaits `run` on its own stack.
                 Box::pin(prepared.prepare_standby(&mut chain_read)).await;
             }
             crate::node::handover::check_rotation_switch(&cfg, &mut chain_read).await?;
             if waiting.is_none() {
-                waiting = Some(Member::new(&cfg, &start, metrics.clone(), sends.clone())?.with_feeds(&delivered));
+                waiting = Some(
+                    Member::new(&cfg, &start, metrics.clone(), sends.clone(), clock.clone())?.with_feeds(&delivered),
+                );
             }
         }
         let operator = cfg.operator()?.address;
@@ -111,7 +129,8 @@ pub(crate) async fn run_with_cpu(
             },
             async |replica, handed| {
                 let chain_read = &mut chain_read;
-                serve_node(&cfg, metrics.clone(), &mut routing, cpu, &start, &delivered, chain_read, replica, handed)
+                let (metrics, clock) = (metrics.clone(), clock.clone());
+                serve_node(&cfg, metrics, clock, &mut routing, cpu, &start, &delivered, chain_read, replica, handed)
                     .await
             },
         )

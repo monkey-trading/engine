@@ -14,7 +14,6 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
-use crate::clock::now_ms;
 use crate::feeds::venue::VenueFeed;
 use crate::feeds::venue::quotes::counts;
 use crate::sequencer::{Query, Request};
@@ -62,9 +61,9 @@ impl VenueFeed {
             .map(|(symbol, instrument)| (symbol.clone(), instrument.market, instrument.contract.clone()))
             .collect();
         let known = Arc::clone(&self.schedules);
-        let sent = self.sent.clone();
+        let (sent, wall) = (self.sent.clone(), self.wall.clone());
         let query: Query = Box::new(move |engine| {
-            let at = now_ms().max(engine.now());
+            let at = wall().max(engine.now());
             let mut confirmation = Confirmation { sent, ..Confirmation::default() };
             for (symbol, market, contract) in asked {
                 let Some(state) = engine.markets().get(&market) else {

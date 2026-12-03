@@ -19,7 +19,6 @@ use engine_core::types::Millis;
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
-use crate::clock::now_ms;
 use crate::feeds::venue::VenueFeed;
 use crate::feeds::venue::transport::Link;
 
@@ -151,7 +150,7 @@ impl VenueFeed {
         {
             bail!("a ping unanswered for {waiting:?}");
         }
-        let payload = self.delay.sent(now, now_ms());
+        let payload = self.delay.sent(now, self.now_ms());
         timeout(self.timing.timeout, link.ping(payload)).await.context("ping timed out")?.context("ping")
     }
 

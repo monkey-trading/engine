@@ -78,9 +78,10 @@ webpki-roots.workspace = true
 x509-parser.workspace = true
 zstd.workspace = true
 
-# `statvfs` reads each data volume's free space; the `sched` feature the workspace sets is Linux's.
+# `statvfs` reads each data volume's free space, and `clock_settime` sets the guest's wall clock from
+# trusted time; the `sched` feature the workspace sets is Linux's.
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["fs"] }
+nix = { workspace = true, features = ["fs", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sev.workspace = true

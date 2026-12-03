@@ -43,7 +43,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 if standby.is_none() {
                     let (answering, metrics, sends) =
                         (self.answering.clone(), self.metrics.clone(), self.sends.clone());
-                    match Standby::open(self.cfg, &self.start, answering, metrics, sends).await {
+                    match Standby::open(self.cfg, &self.start, answering, metrics, sends, self.clock.clone()).await {
                         Ok((opened, _)) => standby = Some(opened),
                         Err(e) => warn!("opening the member's standby keys failed, trying again: {e:#}"),
                     }

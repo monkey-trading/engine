@@ -67,7 +67,7 @@ pub(in crate::feeds) fn check_time(symbol: &str, ts: Millis, now: Millis) -> Res
         return Err(format!("{symbol} timestamp {ts} before the epoch"));
     }
     if ts > now.saturating_add(MAX_PLAUSIBLE_LEAD_MS) {
-        return Err(format!("{symbol} timestamp {ts} is further ahead of the host clock than any clock error"));
+        return Err(format!("{symbol} timestamp {ts} is further ahead of the node's clock than any clock error"));
     }
     Ok(())
 }

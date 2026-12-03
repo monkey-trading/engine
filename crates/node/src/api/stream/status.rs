@@ -67,7 +67,7 @@ impl StatusFeed {
             if self.sent.as_deref() == Some(key.as_str()) {
                 continue;
             }
-            view.as_of_ms = crate::clock::now_ms();
+            view.as_of_ms = self.state.clock.now_ms();
             let text = serde_json::to_string(&Frame { view: &view }).expect("a status frame encodes");
             self.sent = Some(key);
             return vec![text];
