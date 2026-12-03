@@ -22,7 +22,13 @@ pub fn funded() -> (Harness, Client, Client) {
 
 /// A take profit and a stop loss, each optional, written as decimals.
 pub fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLevels {
-    PositionLevels { take_profit: take_profit.map(f), stop_loss: stop_loss.map(f), trail: None, guaranteed: false }
+    PositionLevels {
+        take_profit: take_profit.map(f),
+        stop_loss: stop_loss.map(f),
+        trail: None,
+        guaranteed: false,
+        premium_tenth_bps: None,
+    }
 }
 
 /// A take profit and a trailing stop of `trail_bps`, each optional.
@@ -32,12 +38,19 @@ pub fn trailing(take_profit: Option<&str>, trail_bps: Option<i64>) -> PositionLe
         stop_loss: None,
         trail: trail_bps.map(Trail::named),
         guaranteed: false,
+        premium_tenth_bps: None,
     }
 }
 
 /// A stop loss written as a decimal, flagged guaranteed.
 pub fn guaranteed(stop_loss: &str) -> PositionLevels {
-    PositionLevels { take_profit: None, stop_loss: Some(f(stop_loss)), trail: None, guaranteed: true }
+    PositionLevels {
+        take_profit: None,
+        stop_loss: Some(f(stop_loss)),
+        trail: None,
+        guaranteed: true,
+        premium_tenth_bps: None,
+    }
 }
 
 /// The client's signed, screened order of `kind` naming `levels`.
@@ -126,6 +139,7 @@ pub fn set_event(events: &[Event]) -> PositionLevels {
             stop_loss: *stop_loss,
             trail: trail_bps.map(Trail::named),
             guaranteed: *guaranteed_stop,
+            premium_tenth_bps: None,
         }),
         _ => None,
     });

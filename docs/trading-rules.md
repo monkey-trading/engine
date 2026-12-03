@@ -130,28 +130,87 @@ price at which the whole position would close reaches a guaranteed stop, the who
 exactly the stop's level, with no spread, even if the market has gapped past the level. An ordinary
 stop loss closes at the prevailing price instead.
 
-You pay a premium only if a guaranteed stop closes the position. The premium is a fixed rate of the
-position's value at the stop's level, set for each market, and it is taken from your balance beside
-the loss. A stop that is removed, or a position closed in any other way, pays nothing. While a
+You pay a premium only if a guaranteed stop closes the position. The premium is a rate on the
+position's value at the stop's level, and it is taken from your balance beside the loss. The rate is
+the market's base rate for a stop at the minimum distance, plus an amount for each basis point the
+stop lies beyond that distance, as the table below gives; a stop set further out costs the house more,
+so it pays more. The rate is fixed when the stop is set or moved, and does not change if the market's
+values change later. A stop that is removed, or a position closed in any other way, pays nothing. While a
 guaranteed stop is set, its premium on the position as it stands is held back from the cash you can
 withdraw and the margin you can use for new positions. The close-out level does not include it.
 
-- A guaranteed stop must lie at least a set distance from the price at which the position would
-  close, which is wider while the market is under stress.
+- A guaranteed stop must lie at least a minimum distance from the price at which the position would
+  close, and at most a maximum distance from it. The minimum distance is wider while the market is
+  under stress, by a multiple that depends on the market's asset class. The maximum is the furthest
+  distance at which the premium covers what a stop costs the house, and it widens under stress by the
+  same multiple as the minimum.
+  An order or request that sets or moves a guaranteed stop beyond the maximum is refused, and a
+  stop already set is not checked again if these distances change later.
 - Only a market order can set one on the order that opens or adds to a position. A limit or stop
   order cannot carry one. A request can mark the stop loss of an existing position.
 - A position has one stop loss, ordinary or guaranteed. Adding to a position keeps its guarantee over
   the larger position.
 - While a market is shut, or has no price, a guaranteed stop can be moved further away, made an
   ordinary stop, or removed. It cannot be set, or moved nearer, until the market has a price again.
+  Where the market names a maximum distance, a stop moved further away while the market is shut
+  must stay within it of the position's last price, and while the market is open but has no price it
+  cannot be moved further away either.
 - The house caps what it could lose on guaranteed stops if the market gapped by the budget it sets for
   each market, in each market and across all markets. A guaranteed stop, or an order that adds to a
   guaranteed position, is refused when it would take the total past a cap. A resting order whose fill
   would do so is cancelled when its price is reached. Stops already set stay.
 - A split scales a guaranteed stop's level as it scales any level.
 
-The premium rate, the minimum distance and the caps are set for each market and move only after a
-notice of at least seven days or a vote, as spreads do.
+The premium rate and its rise with distance, the distances, the multiples and the caps are set for each market and move only
+after a notice of at least seven days or a vote, as spreads do.
+
+| Market | Premium at the minimum, bps | Rise per bp of distance, bps | Minimum distance, bps | Maximum distance, bps |
+| --- | --- | --- | --- | --- |
+| BTC-USD | 8.1 | 0.2127 | 30 | 1000 |
+| ETH-USD | 11.5 | 0.0938 | 50 | 1000 |
+| SOL-USD | 11.8 | 0.0735 | 50 | 1000 |
+| EUR-USD | 4.5 | 0.1555 | 20 | 400 |
+| GBP-USD | 4.9 | 0.0791 | 20 | 250 |
+| USD-JPY | 6.6 | 0.1006 | 20 | 400 |
+| AUD-USD | 5.9 | 0.1998 | 20 | 300 |
+| US500 | 12.6 | 0.2997 | 50 | 750 |
+| US100 | 11.4 | 0.1837 | 50 | 1000 |
+| US30 | 16.1 | 0.2673 | 50 | 500 |
+| JP225 | 13.8 | 0.1158 | 50 | 1000 |
+| XAU-USD | 13.7 | 0.1221 | 50 | 1000 |
+| XAG-USD | 30.6 | 0.1277 | 100 | 1000 |
+| WTI | 97.0 | 0.1807 | 300 | 1000 |
+| AAPL | 47.5 | 0.2141 | 150 | 1000 |
+| MSFT | 179.0 | 0.0001 | 750 | 1000 |
+| NVDA | 53.8 | 0.1323 | 175 | 1000 |
+| AMZN | 62.0 | 0.3077 | 200 | 1000 |
+| GOOGL | 45.4 | 0.0802 | 150 | 1000 |
+| META | 133.3 | 0.0001 | 400 | 1000 |
+| TSLA | 77.1 | 0.0500 | 250 | 1000 |
+| AVGO | 97.9 | 0.3276 | 300 | 1000 |
+| BRK.B | 23.1 | 0.2896 | 75 | 500 |
+| JPM | 46.3 | 0.1794 | 150 | 1000 |
+| V | 29.9 | 0.2066 | 100 | 1000 |
+| MA | 40.9 | 0.1569 | 125 | 750 |
+| LLY | 54.9 | 0.1173 | 175 | 1000 |
+| JNJ | 18.8 | 0.0561 | 75 | 500 |
+| XOM | 32.4 | 0.0474 | 100 | 750 |
+| WMT | 27.1 | 0.1250 | 100 | 1000 |
+| COST | 21.2 | 0.1402 | 75 | 750 |
+| NFLX | 166.1 | 0.2326 | 500 | 750 |
+| AMD | 133.3 | 0.2439 | 400 | 1000 |
+| ORCL | 126.6 | 0.2705 | 400 | 750 |
+
+The minimum distance at stress level 1 or 2 is the market's minimum distance times its asset
+class's multiple. A market at a stress level above 2 takes the level 2 multiple.
+
+| Asset class | Level 1 | Level 2 |
+| --- | --- | --- |
+| Crypto | 7 | 15 |
+| FX | 2 | 2.5 |
+| Indices | 15 | 15 |
+| Commodities | 10 | 10 |
+| US shares | 2 | 2.5 |
 
 ## Spreads
 

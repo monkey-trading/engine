@@ -15,7 +15,13 @@ const BTC: MarketId = 1;
 /// A take profit and a stop loss, each optional, written as decimals.
 pub(super) fn levels(take_profit: Option<&str>, stop_loss: Option<&str>) -> PositionLevels {
     let parse = |level: Option<&str>| level.map(|level| level.parse().unwrap());
-    PositionLevels { take_profit: parse(take_profit), stop_loss: parse(stop_loss), trail: None, guaranteed: false }
+    PositionLevels {
+        take_profit: parse(take_profit),
+        stop_loss: parse(stop_loss),
+        trail: None,
+        guaranteed: false,
+        premium_tenth_bps: None,
+    }
 }
 
 /// A stop loss, written as a decimal, flagged guaranteed.
@@ -86,7 +92,7 @@ pub(super) fn levels_body(
     levels: PositionLevels,
 ) -> Value {
     let account = eip712::address(client.verifying_key());
-    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
     let mut request =
         PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop, auth: None };

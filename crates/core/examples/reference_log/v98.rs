@@ -77,8 +77,13 @@ pub(crate) fn session(h: &mut Harness) {
     // resting order naming one again, which the root binds.
     let now = mark(h, BTC);
     h.price(BTC, &now.to_string());
-    let trail =
-        PositionLevels { take_profit: None, stop_loss: None, trail: Some(Trail::named(150)), guaranteed: false };
+    let trail = PositionLevels {
+        take_profit: None,
+        stop_loss: None,
+        trail: Some(Trail::named(150)),
+        guaranteed: false,
+        premium_tenth_bps: None,
+    };
     let quoted = OrderKind::Market { quoted: now, max_slippage_bps: None };
     let events = order_with(h, &owner, BTC, Side::Buy, "0.1", quoted, false, trail);
     assert!(h.engine.trailing_stop(owner.account, BTC).is_some(), "{events:?}");

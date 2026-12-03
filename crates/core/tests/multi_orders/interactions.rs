@@ -17,8 +17,15 @@ use engine_core::market::MarketSpec;
 use engine_core::params::ProtocolParams;
 
 /// BTC's guaranteed stops, capped at $100k of notional at their levels.
-const SMALL: GuaranteedStopSpec =
-    GuaranteedStopSpec { premium_tenth_bps: 20, min_distance_bps: 100, gap_budget_bps: 500, cap_bps: 1 };
+const SMALL: GuaranteedStopSpec = GuaranteedStopSpec {
+    premium_tenth_bps: 20,
+    min_distance_bps: 100,
+    gap_budget_bps: 500,
+    cap_bps: 1,
+    max_distance_bps: None,
+    stress_multiples: None,
+    premium_slope_milli: None,
+};
 
 /// A `V101` log whose BTC offers guaranteed stops under `SMALL`, and a client holding 0.5 BTC under a guaranteed stop.
 fn guarded() -> (Harness, Client) {
@@ -48,8 +55,15 @@ fn a_leg_that_grows_a_guaranteed_stops_position_past_the_cap_is_refused_at_its_i
 }
 
 /// A premium of 10% of a stop's notional, so that BTC's, on a hedged pair, outweighs the pair's requirement.
-const PREMIUM: GuaranteedStopSpec =
-    GuaranteedStopSpec { premium_tenth_bps: 10_000, min_distance_bps: 100, gap_budget_bps: 500, cap_bps: 500 };
+const PREMIUM: GuaranteedStopSpec = GuaranteedStopSpec {
+    premium_tenth_bps: 10_000,
+    min_distance_bps: 100,
+    gap_budget_bps: 500,
+    cap_bps: 500,
+    max_distance_bps: None,
+    stress_multiples: None,
+    premium_slope_milli: None,
+};
 
 #[test]
 fn the_combined_margin_holds_back_the_premium_of_a_guaranteed_stop() {

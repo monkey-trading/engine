@@ -1,11 +1,12 @@
 //! A guaranteed stop while its market is shut: moved further away or removed, never set or moved nearer.
 
-use crate::common::guaranteed::funded;
+use crate::common::guaranteed::{SPEC, SPEC_V102, funded, funded_at};
 use crate::common::levels::{guaranteed, held, levels, open_with, refused, set, set_event};
-use crate::common::{AAPL, ny};
+use crate::common::{AAPL, BTC, ny};
 use engine_core::command::Command;
 use engine_core::event::{Event, Reject};
 use engine_core::levels::PositionLevels;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 
 #[test]
@@ -84,4 +85,37 @@ fn a_take_profit_beside_a_guaranteed_stop_moving_further_is_measured_while_shut(
     assert_eq!(held(&h, &a, AAPL), Some(guaranteed("70")));
     assert_eq!(set_event(&set(&mut h, &a, AAPL, with("90"))), with("90"));
     assert!(h.engine.guaranteed_notional_matches());
+}
+
+#[test]
+fn a_shut_market_takes_a_guaranteed_stop_further_away_only_within_the_maximum_distance_of_its_last_mark() {
+    let (mut h, a, _) = funded_at(ProtocolVersion::V102, SPEC_V102, 1_000);
+    h.price(AAPL, "80");
+    open_with(&mut h, &a, AAPL, Side::Buy, "10", "80", guaranteed("76"));
+    h.advance_to(ny(2026, 10, 20, 17, 0));
+    h.cmd(Command::Tick);
+    assert!(!h.engine.markets()[&AAPL].open);
+    // The spec's maximum is 1,000 bp: 70 is 12.5% below the last mark, 74 is 7.5% below it.
+    let events = set(&mut h, &a, AAPL, guaranteed("70"));
+    assert!(matches!(refused(&events), Reject::GuaranteedStopTooFar { max_distance_bps: 1_000, .. }), "{events:?}");
+    assert_eq!(held(&h, &a, AAPL), Some(guaranteed("76")));
+    assert_eq!(set_event(&set(&mut h, &a, AAPL, guaranteed("74"))), guaranteed("74"));
+}
+
+#[test]
+fn an_unpriced_open_market_takes_no_guaranteed_stop_move_where_the_spec_names_a_maximum_distance() {
+    let move_further = |spec| {
+        let (mut h, a, _) = funded_at(ProtocolVersion::V102, spec, 1_000);
+        open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", guaranteed("98000"));
+        // The quotes go stale: BTC is open with no price, and no mark stands in for one.
+        h.advance(5_000);
+        (set(&mut h, &a, BTC, guaranteed("97000")), held(&h, &a, BTC))
+    };
+    let (events, kept) = move_further(SPEC_V102);
+    assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");
+    assert_eq!(kept, Some(guaranteed("98000")));
+    // A spec with no maximum keeps the rule from before: further away is accepted.
+    let (events, kept) = move_further(SPEC);
+    assert_eq!(set_event(&events), guaranteed("97000"));
+    assert_eq!(kept, Some(guaranteed("97000")));
 }

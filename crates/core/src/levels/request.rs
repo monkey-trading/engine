@@ -63,6 +63,7 @@ impl Engine {
             stop_loss: req.stop_loss,
             trail: req.trail_bps.map(Trail::named),
             guaranteed: req.guaranteed_stop,
+            premium_tenth_bps: None,
         };
         if let Err(reason) = authorised.and_then(|()| {
             self.check_access(Some(account), None, request_hash, Some(evidence), false, true)
@@ -293,7 +294,7 @@ impl Engine {
         let Some(levels) = named else { return };
         let qty = self.accounts[&account].position(market).qty;
         if qty.is_zero() || qty.signum() != side.sign() {
-            let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+            let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
             let (trail_bps, reason) = (trail.map(|trail| trail.bps), LevelsRemoved::NotOpened);
             events.push(Event::PositionLevelsRemoved {
                 account,
@@ -346,6 +347,7 @@ impl Engine {
                 }
             }
         }
+        levels.premium_tenth_bps = self.recorded_premium_rate(account, market, held, levels);
         let guaranteed_before = self.guaranteed_contribution(account, market);
         let acct = self.accounts.get_mut(&account).expect("a position's account exists");
         if levels.is_empty() {
@@ -356,7 +358,7 @@ impl Engine {
         let guaranteed_after = self.guaranteed_contribution(account, market);
         self.move_guaranteed(market, guaranteed_before, guaranteed_after);
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
         let trail_bps = trail.map(|trail| trail.bps);
         events.push(Event::PositionLevelsSet { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop });
     }
@@ -402,7 +404,7 @@ impl Engine {
         }
         self.move_guaranteed(market, guaranteed_before, Fixed::ZERO);
         self.record_levels(account, market);
-        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+        let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
         let trail_bps = trail.map(|trail| trail.bps);
         events.push(Event::PositionLevelsRemoved {
             account,

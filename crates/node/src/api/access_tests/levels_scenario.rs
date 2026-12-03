@@ -423,7 +423,7 @@ pub(super) fn triggered(client: &SigningKey, market: MarketId, level: LevelKind,
 }
 
 pub(super) fn removed(client: &SigningKey, market: MarketId, levels: PositionLevels, reason: LevelsRemoved) -> Event {
-    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
     Event::PositionLevelsRemoved {
         account: id(client),
@@ -437,7 +437,7 @@ pub(super) fn removed(client: &SigningKey, market: MarketId, levels: PositionLev
 }
 
 pub(super) fn set_event(client: &SigningKey, market: MarketId, levels: PositionLevels) -> Event {
-    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop } = levels;
+    let PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. } = levels;
     let trail_bps = trail.map(|trail| trail.bps);
     Event::PositionLevelsSet { account: id(client), market, take_profit, stop_loss, trail_bps, guaranteed_stop }
 }

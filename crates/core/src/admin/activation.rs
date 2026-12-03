@@ -25,6 +25,7 @@ impl Engine {
         self.start_portfolio_margin(version);
         self.start_carried_frontier(version);
         self.start_guaranteed_stops(version);
+        self.start_guaranteed_distances(version);
         self.start_owner_standing(version);
     }
 }

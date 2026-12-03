@@ -248,8 +248,18 @@ impl Engine {
         // From `V97` the account's guaranteed stops, as the fill leaves them, hold their premiums back.
         sim.levels.remove(&exec.market);
         if let Some(level) = self.guaranteed_stop_after(exec, sim.position(exec.market).qty) {
-            sim.levels
-                .insert(exec.market, PositionLevels { stop_loss: Some(level), guaranteed: true, ..Default::default() });
+            let held = self.accounts[&exec.account]
+                .levels
+                .get(&exec.market)
+                .filter(|l| l.guaranteed && l.stop_loss == Some(level));
+            let premium_tenth_bps = match held {
+                Some(held) => held.premium_tenth_bps,
+                None => self.order_stop_rate(exec, priced, sim.position(exec.market), level),
+            };
+            sim.levels.insert(
+                exec.market,
+                PositionLevels { stop_loss: Some(level), guaranteed: true, premium_tenth_bps, ..Default::default() },
+            );
         }
         let realised = market.spec.quote_currency.to_usd(realised, priced.fx, Rounding::Down);
         // From `V55` the fee is the closing slice's, at its hold.
