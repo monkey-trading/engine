@@ -385,7 +385,7 @@ contract OperatorSchedule is SeedSchedule {
     /// `seedAnchor`, and the block hash the new receiver fixes for each turn. The new receiver keeps the
     /// schedule's turn length.
     function setSeedReceiver(SeedReceiver receiver) external {
-        if (msg.sender != address(registry.governance())) revert UnauthorizedGovernance();
+        _onlyGovernance();
         // A receiver without code, or numbering turns by another length, is refused.
         uint64 length = receiver.turnLength();
         if (length != turnLength) revert InvalidTurnLength(length);
@@ -470,14 +470,15 @@ contract OperatorSchedule is SeedSchedule {
     /// their latest assignment's member, recording it as a revision of that assignment with the
     /// candidate's new release: the registry calls it when the candidate's release moves. Both share
     /// one. A move that leaves the candidate a promotable standby key, back to the release it was
-    /// registered for, ends its run of carries with no key (`endKeylessRun`).
+    /// registered for, ends its run of carries with no key (`endKeylessRun`). A turn
+    /// an installation has ended is left as it was.
     function releaseMoved(address candidate) external onlyRegistry {
         endKeylessRun(candidate);
         (uint64 inEffect, Turn memory current) = turnAt(uint64(block.timestamp));
         uint64 last = lastDrawnTurn;
         bytes32 release = _releaseOf(candidate);
         uint64 generation = 0;
-        if (inEffect != 0 && current.candidate == candidate) {
+        if (inEffect != 0 && current.candidate == candidate && _live(inEffect)) {
             generation = _reserve();
             _move(inEffect, generation, release);
         }
@@ -1150,8 +1151,19 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @dev Reverts unless the registry's timelock calls while no turn names the operator.
     function _governWithNoTurn() private view {
-        if (msg.sender != address(registry.governance())) revert UnauthorizedGovernance();
+        _onlyGovernance();
         if (!_noTurn()) revert TurnNamesTheOperator();
+    }
+
+    /// @dev Reverts unless the caller is the registry's timelock.
+    function _onlyGovernance() private view {
+        if (msg.sender != address(registry.governance())) revert UnauthorizedGovernance();
+    }
+
+    /// @dev Whether `turn` has yet to end or still names the operator: once an installation has ended a turn
+    /// it takes no new generation.
+    function _live(uint64 turn) private view returns (bool) {
+        return boundary(turn + 1) > block.timestamp || !_noTurn();
     }
 
     /// @dev Whether no turn names the operator: the registry's operator generation is zero.
