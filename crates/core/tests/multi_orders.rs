@@ -4,6 +4,12 @@
 //! once, on what every leg leaves it (`margin`); its legs' shape, reduce-only closes and the preview are here.
 
 mod common;
+#[allow(dead_code)]
+#[path = "deposit_reorganisation/support.rs"]
+mod reorg;
+#[allow(dead_code)]
+#[path = "staking/support.rs"]
+mod support;
 
 use common::batch::{legs, multi_order, replayed};
 use common::close_spread::trade;
@@ -197,3 +203,5 @@ mod margin;
 mod preview;
 #[path = "multi_orders/rollback.rs"]
 mod rollback;
+#[path = "multi_orders/write_off.rs"]
+mod write_off;

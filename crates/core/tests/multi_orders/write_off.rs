@@ -1,0 +1,73 @@
+//! A refused multi-leg order puts back the write-off a leg's fill counted against a reversed deposit. A leg can leave an
+//! account flat with negative cash only where its equity lies between its close-out level and what closing costs, so
+//! the close-out level is set to 0.01% of the requirement here; the client's deposit is reversed while a long it holds
+//! carries equity of a few cents, and its close then costs more than that.
+
+use super::rollback::refused_command;
+use super::*;
+use common::batch::multi_order_screened;
+use common::close_spread::{attest, ceilings, install_expect, source_key};
+use common::{HOUSE_CAPITAL, Harness};
+use engine_core::access::AccessPolicy;
+use engine_core::command::{AdminCommand, Command};
+use engine_core::deposits::DepositUpdate;
+use engine_core::params::ProtocolParams;
+use reorg::{credit, receipt, rejected, revision};
+use support::{DAY_MS, EXCESS, USDC};
+
+/// `support::harness(V101)` with the close-out level at 1 bp of the requirement.
+fn harness() -> Harness {
+    let floor = Fixed::from_int(HOUSE_CAPITAL) - Fixed::from_raw(EXCESS as i128 * USDC);
+    let mut h = Harness::staking(floor, DAY_MS, 3 * DAY_MS);
+    let params =
+        ProtocolParams { closeout_level_bps: 1, ..h.engine.params().expect("genesis sets parameters").clone() };
+    h.operator_admin(AdminCommand::SetParams(params));
+    install_expect(&mut h, ceilings());
+    h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 }));
+    h.admin(AdminCommand::ActivateProtocol { version: V101 });
+    let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h
+}
+
+use engine_core::Fixed;
+
+#[test]
+fn a_refusal_puts_back_a_write_off_counted_against_a_reversed_deposit() {
+    let mut h = harness();
+    h.price(BTC, "100000");
+    h.cmd(Command::Tick);
+    let client = Client::new(82);
+    attest(&mut h, &client);
+    let deposit = receipt(1, 9_001, 0xa1, 0xb1, client.account, "1000");
+    assert_eq!(rejected(&credit(&mut h, &deposit, client.account)), None);
+    let bought = trade(&mut h, &client, BTC, Side::Buy, "0.05", "100000");
+    assert_eq!(fills(&bought).len(), 1, "{bought:?}");
+    // The deposit is reversed with the long at a few cents of equity, above its close-out level.
+    h.price(BTC, "100015");
+    let observed_at_seq = revision(&h, &deposit);
+    let reverse = DepositUpdate::Reverse { receipt: deposit.clone(), observed_at_seq };
+    let events = h.cmd(Command::CustodyDeposit(Box::new(reverse)));
+    assert!(!events.iter().any(|e| matches!(e, Event::BadDebt { .. } | Event::CloseOut { .. })), "{events:?}");
+    assert!(h.engine.accounts()[&client.account].positions.contains_key(&BTC), "the long is held");
+    // Closing it costs more than its equity: a close-all on a copy leaves the account flat below zero and the house
+    // writes the shortfall off against the reversed deposit.
+    let mut probe = replayed(&h);
+    let closing = common::batch::close_all(
+        &h,
+        &client,
+        client.account,
+        h.engine.next_request_nonce(client.account),
+        common::batch::closes(&[BTC], "100015"),
+        None,
+    );
+    let at = engine_core::command::Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: closing };
+    let written_off = probe.apply(&at).expect("in sequence");
+    assert!(written_off.iter().any(|event| matches!(event, Event::BadDebt { .. })), "{written_off:?}");
+    // The order's BTC leg does the same, and its second leg, with no price, refuses the order.
+    let specs = legs(&[(BTC, Side::Sell, "0.05", "100015"), (ETH, Side::Sell, "1", "4000")]);
+    let n = h.engine.next_request_nonce(client.account);
+    let cmd = multi_order_screened(&h, &client, (client.account, client.account), n, specs, true, None);
+    let ((leg, reason), _) = refused_command(&mut h, (&client, client.account), cmd);
+    assert_eq!(leg, Some(1), "{reason:?}");
+}
