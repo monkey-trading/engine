@@ -9,13 +9,13 @@
 use alloy_dyn_abi::TypedData;
 use alloy_primitives::hex;
 use engine_core::command::{
-    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OrderKind, OrderRequest,
+    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OcoRequest, OrderKind, OrderRequest,
     PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
     self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, notes_redemption_hash,
-    notes_subscription_hash, open_sub_account_hash, order_hash, position_levels_hash, session_key_registration_hash,
-    session_key_revocation_hash, transfer_hash, withdrawal_hash,
+    notes_subscription_hash, oco_hash, open_sub_account_hash, order_hash, position_levels_hash,
+    session_key_registration_hash, session_key_revocation_hash, transfer_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};
 use k256::ecdsa::SigningKey;
@@ -164,6 +164,21 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                     "maxSlippageBps": req.max_slippage_bps.unwrap_or(0),
                 });
                 (close_all_hash(&domain, &req, nonce, expires_at), message)
+            }
+            "oco" => {
+                let req: OcoRequest = serde_json::from_value(vector.body.clone()).unwrap();
+                let leg = |l: &engine_core::command::OcoLeg| {
+                    let (kind, price) = match l.kind {
+                        OrderKind::Market { quoted, .. } => ("market", quoted),
+                        OrderKind::Limit { price } => ("limit", price),
+                        OrderKind::Stop { price } => ("stop", price),
+                    };
+                    json!({ "clientId": l.client_id, "market": l.market, "side": l.side, "qty": l.qty.raw().to_string(),
+                        "kind": kind, "price": price.raw().to_string(), "reduceOnly": l.reduce_only })
+                };
+                let legs: Vec<Value> = req.legs.iter().map(leg).collect();
+                let message = json!({ "account": req.account.to_string(), "nonce": nonce, "expiresAt": expires_at, "legs": legs });
+                (oco_hash(&domain, &req, nonce, expires_at), message)
             }
             "withdrawal" => {
                 let body: WithdrawalRequest = serde_json::from_value(vector.body.clone()).unwrap();

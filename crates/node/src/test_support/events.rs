@@ -21,8 +21,7 @@ use engine_core::types::{AccountId, Side};
 
 use super::guaranteed;
 
-/// One event of each kind, and an order rejection for each reason. The matches stop compiling when
-/// a variant is added, until it has a sample here.
+/// One event of each kind and an order rejection for each reason; a new variant needs a sample here.
 pub fn every_event() -> Vec<Event> {
     let (account, amount, market) = (AccountId([1; 20]), Fixed::from_int(5), 2);
     let reasons = [
@@ -77,6 +76,7 @@ pub fn every_event() -> Vec<Event> {
         Reject::TrailsUnsupported,
         Reject::TrailOutOfRange { bps: 5_001, min_bps: 30, max_bps: 5_000 },
         Reject::TooManyTrails { max: 100_000 },
+        Reject::OcoUnsupported,
     ];
     let reasons: Vec<Reject> = reasons.into_iter().chain(guaranteed::rejects(amount)).collect();
     for reason in &reasons {
@@ -132,7 +132,8 @@ pub fn every_event() -> Vec<Event> {
             | Reject::TooManyTrails { .. }
             | Reject::GuaranteedStopUnavailable { .. }
             | Reject::GuaranteedStopTooClose { .. }
-            | Reject::GuaranteedStopCap { .. } => {}
+            | Reject::GuaranteedStopCap { .. }
+            | Reject::OcoUnsupported => {}
         }
     }
     let fill = Fill {
@@ -206,6 +207,7 @@ pub fn every_event() -> Vec<Event> {
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Client },
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Unfillable },
         Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Split },
+        Event::OrderCancelled { account, order_id: 3, reason: CancelReason::Linked },
         Event::Fill(fill),
         Event::CloseOut { account, equity: amount, margin: amount },
         Event::BadDebt { account, amount },

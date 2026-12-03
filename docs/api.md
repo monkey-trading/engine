@@ -144,6 +144,7 @@ maximum `limit`.
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
 | POST | `/v1/orders` | Places an order |
+| POST | `/v1/orders/oco` | Places two working orders of which a fill or cancel of either cancels the other |
 | POST | `/v1/orders/cancel` | Cancels one working order |
 | POST | `/v1/orders/cancel-all` | Cancels every working order of an account |
 | POST | `/v1/positions/close-all` | Closes whole positions in the markets named |
@@ -264,6 +265,7 @@ Each route signs one EIP-712 type. The fields are signed in the order shown.
 | `POST /v1/positions/levels`, naming a trailing stop | `SetPositionTrail` | The fields of `SetPositionLevels`, then `int64 trailBps` |
 | `POST /v1/orders`, marking a guaranteed stop | `OrderWithGuaranteedStop` | The fields of `OrderWithLevels`, then `bool guaranteedStop` |
 | `POST /v1/positions/levels`, marking a guaranteed stop | `SetPositionLevelsGuaranteed` | The fields of `SetPositionLevels`, then `bool guaranteedStop` |
+| `POST /v1/orders/oco` | `OcoRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `OcoLeg[2] legs`, where `OcoLeg` is `uint64 clientId`, `uint32 market`, `string side`, `int128 qty`, `string kind`, `int128 price`, `bool reduceOnly` |
 | `POST /v1/orders/cancel` | `CancelRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `uint64 orderId` |
 | `POST /v1/orders/cancel-all` | `CancelAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt` |
 | `POST /v1/positions/close-all` | `CloseAllRequest` | `address account`, `uint64 nonce`, `int64 expiresAt`, `CloseEntry[] closes`, `bool hasMaxSlippage`, `int64 maxSlippageBps`, where `CloseEntry` is `uint32 market`, `int128 quoted` |
@@ -285,7 +287,7 @@ The values in the signed message relate to the request body as follows:
 - `side` is `buy` or `sell`, and `kind` is `market`, `limit` or `stop`.
 - An order's `price` is a market order's `quoted` price, or a limit or stop order's `price`.
 - A value that the body leaves out is signed with its `has…` flag set to false and the value 0.
-- A close-all signs its `closes` in the order in which the body lists them.
+- A close-all signs its `closes` in the order in which the body lists them, and a pair of linked orders its two `legs`.
 - A declaration's `statement` is the exact sentence of the declared class, given under
   [Eligibility declarations](#eligibility-declarations).
 - A session-key registration's `sessionExpiresAt` is the body's `expires_at`, the time at which the
@@ -309,7 +311,7 @@ Before a signed request reaches the log, the server checks it in the following w
   and the expiry must not have passed.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
-- For an order, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
+- For an order, a pair of linked orders, a close-all, a take profit and stop loss request, a withdrawal, a declaration, an
   opening of a sub-account or a transfer, the server then screens the request, as
   [Screening](#screening) describes. A sub-account's request is screened as its owner's, and takes
   its owner's share of the screening capacity.
@@ -325,7 +327,7 @@ the first is still being screened is refused with 409 `the same request is alrea
 ### Session keys
 
 A session key is a short-lived key, typically held in a browser, that an account authorises to trade
-on its behalf without a wallet prompt for every order. A session key may sign orders, cancels,
+on its behalf without a wallet prompt for every order. A session key may sign orders, pairs of linked orders, cancels,
 cancel-all and close-all requests, and take profit and stop loss requests. A session key can never
 move funds. A withdrawal that a session key signs reaches the log and is rejected with the reason
 `session_key_scope`.
@@ -499,7 +501,7 @@ waiting for it takes no token from these budgets, but is held to a rate of its o
 
 ### Screening
 
-The server screens orders, close-all requests, take profit and stop loss requests, withdrawals,
+The server screens orders, pairs of linked orders, close-all requests, take profit and stop loss requests, withdrawals,
 payout reissues and declarations before they reach the log. Screening uses the configured access
 source's decision about the account and the client's address. The server keeps one decision for each
 account and address and uses it for each of their requests while it is fresh, and asks the source
@@ -517,7 +519,8 @@ Declarations may hold at most half of the slots.
 Some slots are kept for requests that the account's state shows can reduce risk when the request
 arrives: a reduce-only order or a take profit and stop loss request in a market where the account
 holds a position, a close-all request naming at least one such market, a withdrawal while the
-account has cash it can withdraw, and a payout reissue. An account holds at most one of the kept
+account has cash it can withdraw, and a payout reissue. A pair of linked orders takes one of the kept slots when
+both its legs are reduce-only in markets where the account holds a position. An account holds at most one of the kept
 slots at a time. Any other request, including a reduce-only order in a market where the account
 holds no position, takes one of the other slots.
 
@@ -770,7 +773,7 @@ prices.
 | `withdrawable` | The cash a withdrawal may take now. |
 | `max_leverage` | For every listed market, the most leverage a position opened now could reach. |
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. |
-| `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, and any take profit and stop loss it will attach. |
+| `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
 | `toxicity_bps` | Kept for logs written under earlier rules, and always 0 under the current rules. |
 | `closeouts` | For each position, where its market must move for the account to fall below its close-out level, as described below. |
@@ -948,6 +951,7 @@ latest checkpoint is not in its root yet, and gets 404 until the next checkpoint
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/v1/orders` | Places an order |
+| POST | `/v1/orders/oco` | Places two working orders of which a fill or cancel of either cancels the other |
 | POST | `/v1/orders/cancel` | Cancels one working order |
 | POST | `/v1/orders/cancel-all` | Cancels every working order of an account |
 | POST | `/v1/positions/close-all` | Closes whole positions in the markets named |
@@ -1010,7 +1014,7 @@ The most common rejection reasons are these:
 | `reduce_only` | The market or the order allows only trades that reduce a position. |
 | `house_capacity` | The trade would take the house's exposure past its cap. |
 | `close_spread_ceiling` | A reversal's spread would exceed the market's closing spread cap. Closing the position alone stays possible. |
-| `tier_order_limit`, `too_many_orders` | The account already has as many working orders as its volume tier, or the trading settings, allow. |
+| `tier_order_limit`, `too_many_orders` | The account already has as many working orders as its volume tier, or the trading settings, allow. A pair of linked orders needs two places free. |
 | `trail_out_of_range` | A trailing stop's `trail_bps` is below the market's minimum distance or above 5,000. The rejection gives `bps`, `min_bps` and `max_bps`. |
 | `too_many_trails` | The market already holds the most trailing stops it allows, or the record of its highs or lows has no room for a stop that attaches short of its newest entry. `max` gives the limit reached. |
 | `level_too_close` | A take profit or stop loss lies closer than the market's minimum distance, as described below. |
@@ -1021,11 +1025,38 @@ The most common rejection reasons are these:
 
 `POST /v1/orders/cancel` takes `account`, the engine's `order_id` and `auth`, and produces
 `order_cancelled` with the reason `client`, or `order_rejected` with `client_id` 0 and the reason
-`unknown_order`.
+`unknown_order`. A cancel of a leg of [linked orders](#linked-orders) also cancels the other leg.
 
 `POST /v1/orders/cancel-all` takes `account` and `auth`, and cancels every working order of the
 account on one signature and one nonce. It produces one `order_cancelled` for each order, and an
 empty array when the account has none.
+
+### Linked orders
+
+`POST /v1/orders/oco` rests two limit or stop orders in one market on one signature, one nonce and one
+screening. Either both rest or neither does. Its body holds `account`, `legs`
+and `auth`. `legs` is a list of exactly two objects, each with `client_id`, `market`, `side`, `qty`, `kind`
+and an optional `reduce_only`, as described under placing an order, where `kind` is a limit or a stop. A
+breakout pair is a buy stop above the price and a sell stop below it, and a pair of exits is two reduce-only
+orders against a position, such as a take profit as a limit and a stop loss as a stop. A leg names no take
+profit or stop loss.
+
+Each leg is checked as an order of its own, and a refusal of either refuses the pair. The rejection carries the
+`client_id` of the leg it refuses, or 0 when the request is refused before its legs are checked, for its signature,
+nonce, expiry or screening. The legs must be in the same market, or the pair is refused as
+`invalid_order`, and each must be a limit or a stop order. The pair takes two of the account's working-order
+places, so it is refused with `tier_order_limit` or `too_many_orders`, naming the second leg, unless two are free.
+A reduce-only leg is clamped to the position, as a reduce-only order is when it fills.
+
+Each leg is a working order of its own, listed in `orders` with its `link`, the other leg's order id. A leg never
+rests part filled: when the price reaches it, it fills in one piece, as a single order does, and the other leg is
+then cancelled with `order_cancelled` and the reason `linked`, after the `fill`. When one price reaches both legs,
+the first leg in `legs` that can fill at it does. A cancel of either leg cancels both: the
+`order_cancelled` with the reason `client` is followed by one with the reason `linked` for the other leg. A leg that
+cannot fill when the price reaches it, or that a share split cancels, takes its partner with it in the same way,
+with the reason `unfillable` or `split` for the leg and `linked` for the other, a split listing its cancels in
+order id order. A cancel-all cancels both legs, each with the reason `client`. Both legs rest before either is checked against the price, so a leg that the price
+has already reached fills at once, in the same answer, and cancels the other.
 
 ### Closing positions
 

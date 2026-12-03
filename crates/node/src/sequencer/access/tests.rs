@@ -88,6 +88,46 @@ fn an_approval_of_an_older_queued_withdrawal_neither_resolves_nor_reopens_an_epi
 }
 
 #[test]
+fn a_pair_drives_the_source_episode_by_its_own_screening() {
+    use engine_core::command::{OcoLeg, OcoRequest, OrderKind};
+    use engine_core::types::Side;
+    let (logs, _guard) = crate::trusted_time::tests::logs::Logs::capture();
+    let leg = |client_id| OcoLeg {
+        client_id,
+        market: 1,
+        side: Side::Buy,
+        qty: Fixed::ONE,
+        kind: OrderKind::Stop { price: Fixed::ONE },
+        reduce_only: false,
+    };
+    let pair = Command::AccessPlaceOco {
+        request: OcoRequest { account: ACCOUNT, legs: [leg(1), leg(2)], auth: None },
+        evidence: AccessEvidence::Failed { reason: SourceFailure::Unavailable },
+    };
+    let rejected = |client_id, reason| Event::OrderRejected { account: ACCOUNT, client_id, reason };
+    let note = |state: &mut AccessAlerts, events: &[Event]| state.note(&Engine::default(), &pair, events);
+
+    let mut state = AccessAlerts::default();
+    note(&mut state, &[rejected(0, Reject::Access { reason: AccessReject::SourceUnavailable })]);
+    assert!(state.failed, "a refused pair opens the episode");
+    assert_eq!(logs.count("alert=\"access_source_failed\""), 1);
+    // Before `V99` the request reads no evidence, so it says nothing about the source.
+    note(&mut state, &[rejected(0, Reject::OcoUnsupported)]);
+    assert!(state.failed);
+    // Every outcome after a passed screening resolves it: a leg's refusal, a lack of places, an acceptance.
+    for (resolved, outcome) in (1..).zip([
+        rejected(2, Reject::InvalidOrder { reason: "qty out of range".into() }),
+        rejected(2, Reject::TierOrderLimit { tier: 0, max: 25 }),
+        Event::OrderAccepted { account: ACCOUNT, client_id: 1, order_id: 1 },
+    ]) {
+        state.failed = true;
+        note(&mut state, &[outcome]);
+        assert!(!state.failed);
+        assert_eq!(logs.count("alert_resolved=\"access_source_failed\""), resolved);
+    }
+}
+
+#[test]
 fn a_close_all_drives_the_source_episode_by_its_own_screening() {
     use engine_core::command::{CloseAllRequest, CloseEntry};
     let (logs, _guard) = crate::trusted_time::tests::logs::Logs::capture();

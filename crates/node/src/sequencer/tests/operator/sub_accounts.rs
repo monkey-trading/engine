@@ -36,14 +36,14 @@ fn the_config_factory_is_recorded_once_and_another_or_none_is_refused() {
 }
 
 #[test]
-fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation_of_v98() {
+fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation_of_the_latest_version() {
     let (dir, _clock, mut seq) = voted_v94("sub-accounts-voted");
-    // From `V65` no vote governs without a rotation set, so the node's own activation brings `V98`, and the
-    // factory after it.
+    // From `V65` no vote governs without a rotation set, so the node's own activation brings the latest
+    // version, and the factory after it.
     seq.activate_protocol().unwrap();
     seq.flush().unwrap();
     let written = commands(&log_entries(&dir));
-    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V98 });
+    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
     let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
     assert_eq!(written[written.len() - 2..], [activated, record], "recorded after it, once");
     assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));

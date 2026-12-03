@@ -1659,6 +1659,141 @@
         }
       },
       "signature": "0xb85fec18f0f5846b4d4629031424b7b8f9d712b76ac3a45e7e14b6c0793a70fa4a3f2bb8bd9b4031e09d24eefc038c8c8a57f828f6abad5daf4167483df0e2681b"
+    },
+    {
+      "kind": "oco",
+      "nonce": 9,
+      "expires_at": 1792540800000,
+      "body": {
+        "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "legs": [
+          {
+            "client_id": 1,
+            "market": 1,
+            "side": "sell",
+            "qty": "0.5",
+            "kind": {
+              "kind": "limit",
+              "price": "110000"
+            },
+            "reduce_only": true
+          },
+          {
+            "client_id": 2,
+            "market": 1,
+            "side": "sell",
+            "qty": "0.5",
+            "kind": {
+              "kind": "stop",
+              "price": "90000"
+            },
+            "reduce_only": true
+          }
+        ]
+      },
+      "typed_data": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "OcoRequest": [
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "int64"
+            },
+            {
+              "name": "legs",
+              "type": "OcoLeg[2]"
+            }
+          ],
+          "OcoLeg": [
+            {
+              "name": "clientId",
+              "type": "uint64"
+            },
+            {
+              "name": "market",
+              "type": "uint32"
+            },
+            {
+              "name": "side",
+              "type": "string"
+            },
+            {
+              "name": "qty",
+              "type": "int128"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "price",
+              "type": "int128"
+            },
+            {
+              "name": "reduceOnly",
+              "type": "bool"
+            }
+          ]
+        },
+        "primaryType": "OcoRequest",
+        "domain": {
+          "name": "monkeytrading",
+          "version": "1",
+          "chainId": 31337,
+          "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+        },
+        "message": {
+          "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "nonce": 9,
+          "expiresAt": 1792540800000,
+          "legs": [
+            {
+              "clientId": 1,
+              "market": 1,
+              "side": "sell",
+              "qty": "500000000",
+              "kind": "limit",
+              "price": "110000000000000",
+              "reduceOnly": true
+            },
+            {
+              "clientId": 2,
+              "market": 1,
+              "side": "sell",
+              "qty": "500000000",
+              "kind": "stop",
+              "price": "90000000000000",
+              "reduceOnly": true
+            }
+          ]
+        }
+      },
+      "signature": "0x61440d4eee784fd84cb8d7ed47ba98cd54c635e8f2c108ee396ea228a09443b13cc105b0b2840fd1c953b467419d63b017f5885719db97c66b3d3383cba7a1571b"
     }
   ]
 }

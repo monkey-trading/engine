@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::auth::RequestAuth;
-use crate::types::{AccountId, MarketId, OrderId};
+use crate::command::{OrderKind, OrderRequest};
+use crate::types::{AccountId, MarketId, OrderId, Side};
 
 /// From `V79`, a client's request to set, move or remove the levels of its position in `market`, as
 /// it signs and posts it: the position takes exactly the levels named, and one left out is removed.
@@ -27,6 +28,55 @@ pub struct PositionLevelsRequest {
     /// The account's signature, nonce, and expiry, where the log's rules require them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,
+}
+
+/// From `V99`, one leg of a one-cancels-other pair, as a client signs and posts it: a limit or stop order, the
+/// fields of an `OrderRequest` that a resting order that names no level has.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcoLeg {
+    /// Client-chosen id, echoed back so clients can match responses.
+    pub client_id: u64,
+    pub market: MarketId,
+    pub side: Side,
+    pub qty: Fixed,
+    pub kind: OrderKind,
+    /// Only reduce an existing position, never open or flip it.
+    #[serde(default)]
+    pub reduce_only: bool,
+}
+
+/// From `V99`, a client's request to rest two orders of which a fill or a cancel of either cancels the other,
+/// as it signs and posts it (`oco`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OcoRequest {
+    pub account: AccountId,
+    /// The two legs, in the order in which they rest and are checked against the price.
+    pub legs: [OcoLeg; 2],
+    /// The account's signature, nonce, and expiry, where the log's rules require them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RequestAuth>,
+}
+
+impl OcoRequest {
+    /// Each leg as the order it rests as.
+    pub fn orders(&self) -> [OrderRequest; 2] {
+        self.legs.map(|OcoLeg { client_id, market, side, qty, kind, reduce_only }| OrderRequest {
+            account: self.account,
+            client_id,
+            market,
+            side,
+            qty,
+            kind,
+            reduce_only,
+            take_profit: None,
+            stop_loss: None,
+            trail_bps: None,
+            guaranteed_stop: false,
+            auth: None,
+        })
+    }
 }
 
 /// One market a close-all closes, with the price the client saw for the closing order.

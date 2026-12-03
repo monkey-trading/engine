@@ -142,6 +142,12 @@ pub enum Command {
         request: PositionLevelsRequest,
         evidence: AccessEvidence,
     },
+    /// From `V99`, rests a one-cancels-other pair, with the API's actual screening input as `AccessCloseAll` has
+    /// (`oco`).
+    AccessPlaceOco {
+        request: OcoRequest,
+        evidence: AccessEvidence,
+    },
     /// From `V94`, an owner opens its next sub-account, with the API's actual screening input of the owner
     /// (`sub_accounts`).
     AccessOpenSubAccount {

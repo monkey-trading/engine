@@ -19,9 +19,9 @@ use crate::limits::{SHARED_CAP_FULL, ThrottledAlert, client_key};
 /// What a request takes a slot as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SlotKind {
-    /// A close, a close-all, a position's take profit and stop loss or a withdrawal that the API's engine
-    /// copy shows can reduce risk, or a reissue of an unpaid payout the sequencer holds: any free slot,
-    /// the reserve included while its account holds none of the reserve's.
+    /// A close, a close-all, a pair of reduce-only orders, a position's take profit and stop loss or a
+    /// withdrawal that the API's engine copy shows can reduce risk, or a reissue of an unpaid payout the
+    /// sequencer holds: any free slot, the reserve included while its account holds none of the reserve's.
     Reducing,
     /// Any other request but a declaration: a free slot outside the reserve.
     Opening,

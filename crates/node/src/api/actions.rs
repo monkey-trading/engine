@@ -8,10 +8,11 @@ use axum::{Extension, Json};
 use engine_core::Engine;
 use engine_core::access::{AccessDeposit, AccessEvidence, EligibilityRequest, SourceFailure};
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, Command, OrderRequest, PositionLevelsRequest, WithdrawalRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, Command, OcoRequest, OrderRequest, PositionLevelsRequest,
+    WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, cancel_all_hash, cancel_hash, close_all_hash, deposit_screening_hash, eligibility_hash, order_hash,
+    self, cancel_all_hash, cancel_hash, close_all_hash, deposit_screening_hash, eligibility_hash, oco_hash, order_hash,
     position_levels_hash, withdrawal_hash,
 };
 use engine_core::event::Event;
@@ -94,6 +95,36 @@ pub(super) async fn place_order(
         Command::PlaceOrder(req)
     };
     Ok(Json(s.submit(cmd).await?))
+}
+
+/// Rests a one-cancels-other pair, from `V99`, on one signature, one nonce and one screening; the request
+/// counts once against the rate limits. A pair whose legs both only reduce a position the account holds takes
+/// a slot of the screening reserve, as a close does.
+/// Error cases:
+/// - the request is not authorised for its account
+/// - access screening refuses the account, or its capacity or source is unavailable
+/// - the sequencer has stopped, or sequencing is halted
+pub(super) async fn place_oco(
+    State(s): State<ApiState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Json(mut req): Json<OcoRequest>,
+) -> ApiResult<Vec<Event>> {
+    Span::current().record("id", display(req.account));
+    let auth = req.auth.take();
+    let admitted = s
+        .admit_screened(req.account, auth, true, |domain, auth| oco_hash(domain, &req, auth.nonce, auth.expires_at))
+        .await?;
+    req.auth = admitted.auth;
+    let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
+    let hash = oco_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
+    let kind = if req.legs.iter().all(|leg| leg.reduce_only) {
+        let (account, markets) = (req.account, req.legs.map(|leg| leg.market));
+        SlotFor::reducing(move |engine| markets.iter().all(|&market| holds_position(engine, account, market)))
+    } else {
+        SlotFor::Kind(SlotKind::Opening)
+    };
+    let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
+    Ok(Json(s.submit(Command::AccessPlaceOco { request: req, evidence }).await?))
 }
 
 /// Cancels a resting order.

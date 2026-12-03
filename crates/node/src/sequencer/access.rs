@@ -121,6 +121,7 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
             | Reject::SessionKeyUnsupported
             | Reject::BatchUnsupported
             | Reject::LevelsUnsupported
+            | Reject::OcoUnsupported
             | Reject::NotesRefused { .. }
             | Reject::TooManySessionKeys { .. } => None,
             _ => Some(SourceHealth::Verified),
@@ -166,6 +167,7 @@ fn observed_at(cmd: &Command) -> Option<Millis> {
         Command::AttestEligibility { evidence, .. }
         | Command::AccessOrder { evidence, .. }
         | Command::AccessCloseAll { evidence, .. }
+        | Command::AccessPlaceOco { evidence, .. }
         | Command::AccessSetPositionLevels { evidence, .. }
         | Command::AccessOpenSubAccount { evidence, .. }
         | Command::AccessTransferFunds { evidence, .. }
@@ -227,6 +229,7 @@ pub(super) fn is_access_command(cmd: &Command) -> bool {
         Command::AttestEligibility { .. }
             | Command::AccessOrder { .. }
             | Command::AccessCloseAll { .. }
+            | Command::AccessPlaceOco { .. }
             | Command::AccessSetPositionLevels { .. }
             | Command::AccessOpenSubAccount { .. }
             | Command::AccessTransferFunds { .. }

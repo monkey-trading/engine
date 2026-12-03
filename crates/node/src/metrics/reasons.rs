@@ -3,7 +3,7 @@
 use engine_core::event::Reject;
 
 /// Every `kind` a typed rejection reason can have; see `reject_kind`.
-pub(super) const REJECT_KINDS: [&str; 52] = [
+pub(super) const REJECT_KINDS: [&str; 53] = [
     "access",
     "payout_unavailable",
     "unknown_market",
@@ -45,6 +45,7 @@ pub(super) const REJECT_KINDS: [&str; 52] = [
     "trails_unsupported",
     "trail_out_of_range",
     "too_many_trails",
+    "oco_unsupported",
     "sub_accounts_unavailable",
     "sub_account_refused",
     "not_credited",
@@ -120,6 +121,7 @@ pub(super) fn reject_kind(reason: &Reject) -> &'static str {
         Reject::TrailsUnsupported => "trails_unsupported",
         Reject::TrailOutOfRange { .. } => "trail_out_of_range",
         Reject::TooManyTrails { .. } => "too_many_trails",
+        Reject::OcoUnsupported => "oco_unsupported",
         Reject::SubAccountsUnavailable => "sub_accounts_unavailable",
         Reject::SubAccountRefused => "sub_account_refused",
         Reject::NotCredited => "not_credited",

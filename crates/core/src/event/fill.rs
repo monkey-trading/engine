@@ -14,6 +14,9 @@ pub enum CancelReason {
     Unfillable,
     /// A split rounded its quantity or price to zero, or took its quantity past the input bound.
     Split,
+    /// From `V99`, the other leg of a one-cancels-other pair, which a fill, a cancel or a cancellation of its
+    /// partner took off the book with it.
+    Linked,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

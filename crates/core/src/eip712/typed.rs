@@ -127,6 +127,26 @@ sol! {
         int128 stopLoss;
     }
 
+    /// One leg of `Command::AccessPlaceOco`, from `V99`: the order it rests as. `price` is the limit or stop
+    /// price.
+    struct OcoLeg {
+        uint64 clientId;
+        uint32 market;
+        string side;
+        int128 qty;
+        string kind;
+        int128 price;
+        bool reduceOnly;
+    }
+
+    /// `Command::AccessPlaceOco`, from `V99`. The legs are signed in the order they rest in.
+    struct OcoRequest {
+        address account;
+        uint64 nonce;
+        int64 expiresAt;
+        OcoLeg[2] legs;
+    }
+
     /// `Command::CancelOrder`.
     struct CancelRequest {
         address account;
