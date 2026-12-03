@@ -159,9 +159,13 @@ may be moves the index by 12.5 bps for that minute and the average by 12.5 bps d
 minutes. Against that hourly rung, a one-minute window lets that cross 1.05 of a rung, and five minutes hold
 it to 0.21.
 
-The rung spacing that protection is set on is the ladder's at the 10th percentile level, as it is rounded:
-12.0 bps for an hourly BTC bet, where the median level's would be 12.0 bps. In nine hours of ten the ladder is
-no tighter at today's price. The rounded step changes with the price, and a rung that is tighter in basis
+The rung spacing that protection is set on is the tightest the ladder lists at any level from the 10th percentile
+up, as it is rounded: 12.0 bps for an hourly BTC bet, where the median level's would be 12.0 bps. In nine hours
+of ten the ladder is no tighter at today's price. Steps round to the nearest in the log, so a weekly step, held
+to a multiple of the daily step, can fall as the daily step grows: re-derived at BTC $35,000, the 10th percentile
+level lists $200 dailies and a $600 weekly step, and a level 3% above it $250 and $500, so the weekly figures are
+taken at the smallest step over the levels (each weekly ceiling's net of daily strikes at the pair that has that
+step). At today's price no level lists a weekly step below the 10th percentile level's. The rounded step changes with the price, and a rung that is tighter in basis
 points lets a bad quote move the average further and a push cost less. So the window holds only while the
 index stays between $72,049 and $99,638 for BTC hourly bets ($2,328 and $4,634 for ETH), the prices at which
 the step and the quarter-rung rule hold, and the payout ceilings are priced at the tightest rung the band

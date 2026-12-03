@@ -122,6 +122,17 @@ def level_quantiles(cur, short, kind, days=730):
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
 
 
+LEVELS_ABOVE_Q10 = tuple(q / 100 for q in range(10, 101))  # the quantiles of the listing level from the 10th up, which the protections must hold on
+
+
+def level_deviations(cur, short, kind, days=730):
+    """The deviation of a bet of `kind`'s life (a fraction of the index) at each listing level from the 10th percentile up, in order: the
+    levels `level_quantiles` has three of."""
+    _, _, close = io.dvol(cur, 3600)
+    x = (Q.levels_at(cur, short, "hourly", 1.0) if kind == "hourly" else close * short["ratios"][kind])[-24 * days:]
+    return [float(np.quantile(x, q)) / 100.0 * math.sqrt(LIFE_H[kind] / 8760.0) for q in LEVELS_ABOVE_Q10]
+
+
 def run(derived, spots=None):
     short = json.loads((RESULTS / "short.json").read_text())
     rows, slope_rows, out = [], [], {}

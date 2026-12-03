@@ -115,3 +115,10 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
         assert e["weekly"]["payout_ceiling_gross_usdc"] == 100_000.0 and e["weekly"]["daily_strikes_in_reach"] == 3
         assert e["weekly"]["payout_ceiling_usdc"] == P.payout_ceiling(100_000.0 - 3 * 10_000.0) == 70_000.0  # less each of the three at the daily ceiling
     assert "max_strike_payout_usdc = \"70000\"" in (tmp_path / "binary_proposal.toml").read_text()
+
+
+def test_the_weekly_net_is_taken_at_the_smallest_weekly_step_a_week_can_be_listed_with():
+    # at $35,000 a week listed at the 10th percentile level has a $600 weekly step over $200 days, and one listed 3% above has $500 over $250
+    assert SP.net_pair([(600.0, 200.0), (500.0, 250.0), (1000.0, 250.0)]) == (500.0, 250.0)
+    # of the pairs at that step, the one whose push (a quarter of $2,000) reaches the most daily strikes: $500 apart, offset $250
+    assert SP.net_pair([(2000.0, 1000.0), (2000.0, 500.0), (5000.0, 1000.0)]) == (2000.0, 500.0)

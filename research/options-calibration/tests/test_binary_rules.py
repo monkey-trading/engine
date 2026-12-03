@@ -224,3 +224,21 @@ def test_the_weekly_band_stops_where_its_step_changes_and_does_not_reach_a_later
     assert step == 5000.0 and at(240_000.0) == 6000.0 and at(360_000.0) == 5000.0  # the step leaves 5,000 and returns to it past a gap
     lo, hi = R.spot_band("BTC", "weekly", rows, spot, 30)
     assert lo < spot < hi < 226_000.0
+
+
+def test_a_weekly_step_can_fall_as_the_daily_step_grows_and_the_protections_are_set_on_the_smallest():
+    from opts import stage_binrules as R
+    spot, dsd, wsd = 35_000.0, 0.01256, 0.03639  # BTC's q10 deviations, re-derived at $35,000
+    at = lambda f: (L.ladder_step("daily", 0.5, dsd * f, spot), L.ladder_step("weekly", 0.5, wsd * f, spot, L.ladder_step("daily", 0.5, dsd * f, spot)))
+    assert at(1.0) == (200.0, 600.0) and at(1.03) == (250.0, 500.0)  # the daily step grows from 200 to 250 and the weekly falls from 600 to 500
+    rows = [{"currency": "BTC", "kind": "daily", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": dsd * 1e4, "step_usd": 200.0},
+            {"currency": "BTC", "kind": "weekly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": wsd * 1e4, "step_usd": 600.0}]
+    assert R.rung_spacing_bps("BTC", "weekly", rows, spot) == pytest.approx(600.0 / spot * 1e4)  # on the 10th percentile level alone
+    sds = {k: [x * f for f in (1.0, 1.03, 1.2, 1.5)] for k, x in (("daily", dsd), ("weekly", wsd))}  # the levels above it
+    smallest = min(at(f)[1] for f in (1.0, 1.03, 1.2, 1.5))
+    assert smallest == 500.0
+    assert R.rung_spacing_bps("BTC", "weekly", rows, spot, sds) == pytest.approx(smallest / spot * 1e4)
+    lo, hi = R.spot_band("BTC", "weekly", rows, spot, 30, sds)
+    assert lo < spot < hi  # the reference price is inside the band of the smaller step
+    step_at = lambda s: min(L.ladder_step("weekly", 0.5, wsd * f, s, L.ladder_step("daily", 0.5, dsd * f, s)) for f in (1.0, 1.03, 1.2, 1.5))
+    assert step_at(lo) == step_at(hi) == smallest and step_at(hi * 1.005) != smallest

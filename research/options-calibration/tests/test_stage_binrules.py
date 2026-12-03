@@ -26,7 +26,7 @@ def write(path, rows):
 def tables(tmp_path, monkeypatch):
     for mod in (SR, SB):
         monkeypatch.setattr(mod, "RESULTS", tmp_path)
-    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "hour_profile": [0.8] * 12 + [1.2] * 12} for c in ("BTC", "ETH")}
+    short = {c: {"ratios": {"hourly": 0.6, "daily": 0.9, "weekly": 0.75}, "hour_profile": [0.8] * 12 + [1.2] * 12} for c in ("BTC", "ETH")}
     n = 24 * 800
     ts = 3_600_000 * np.arange(n, dtype=np.int64)
     close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
@@ -116,3 +116,8 @@ def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top_when_it_lies_above
         assert k["ceiling_spacing_bps"] == pytest.approx(spacing * spot / k["spot_band_high_usd"]) and k["ceiling_spacing_bps"] < spacing
         assert k["shift_bps"] == pytest.approx(P.REACH * k["ceiling_spacing_bps"])  # the quarter-rung push at the tightest rung the band allows
         assert k["attack_cost_usd"]["cheapest"] == pytest.approx(20.0 * k["shift_bps"])  # the push cost is read at that shift
+
+
+def test_a_weeks_listing_pairs_are_the_distinct_weekly_and_daily_steps_over_its_levels():
+    sds = {"daily": [0.01256 * f for f in (1.0, 1.03, 1.03)], "weekly": [0.03639 * f for f in (1.0, 1.03, 1.03)]}
+    assert SR.step_pairs(sds, 35_000.0) == [(500.0, 250.0), (600.0, 200.0)]

@@ -12,7 +12,7 @@ from opts import binproposal as P
 from opts.bounds import round_down, round_up
 from opts.common import CURRENCIES, RESULTS
 from opts.binproposal import FLOOR_FROM_K
-from opts.stage_binrules import ALPHA, HALF_WIDTH_SD, LAG_BPS
+from opts.stage_binrules import LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
 
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
@@ -71,10 +71,11 @@ def hits(cur, v, short):
     return rows
 
 
-def q10_step(ladder_rows, cur, kind):
-    """The strike step in dollars at the 10th percentile level, as the binary rules read it."""
-    return [r["step_usd"] for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10"
-            and r["alpha"] == ALPHA and r["half_width_sd"] == HALF_WIDTH_SD][0]
+def net_pair(pairs):
+    """The (weekly step, daily step) the weekly ceiling's net is taken at: of the pairs a week can be listed with, those at the smallest
+    weekly step, which the gross ceiling is priced on, and of them the one whose weekly push reaches the most daily strikes."""
+    smallest = min(w for w, _ in pairs)
+    return max((p for p in pairs if p[0] == smallest), key=lambda p: P.daily_strikes_in_reach(P.REACH * p[0], p[1], compatible=P.steps_compatible(*p)))
 
 
 def run(derived):
@@ -82,7 +83,6 @@ def run(derived):
     rules = json.loads((RESULTS / "binary_rules.json").read_text())
     house = json.loads((RESULTS / "binary_house.json").read_text())
     floors = read_csv(RESULTS / "tail_floors.csv")
-    ladder_rows = read_csv(RESULTS / "ladder.csv")
     vals = {cur: bounds_for(cur, short[cur]) for cur in CURRENCIES}
     write_csv(RESULTS / "binary_hits.csv", [r for cur in CURRENCIES for r in hits(cur, vals[cur], short[cur])])
     prop = {"tick": P.TICK, "underlyings": {}}
@@ -93,12 +93,14 @@ def run(derived):
             cs, ce = house[cur]["caps"][kind]
             u["expiries"][kind] = {k: r[k] for k in ("window_min", "cutoff_min", "alpha", "half_width_sd", "base_spread", "payout_ceiling_usdc")} | {
                 "cap_strike_tenth_bps": P.tenth_bps(cs), "cap_expiry_tenth_bps": P.tenth_bps(ce)}
-        steps = {k: q10_step(ladder_rows, cur, k) for k in P.LAUNCH_KINDS}
         daily, weekly = u["expiries"]["daily"], u["expiries"]["weekly"]
         weekly["payout_ceiling_gross_usdc"] = weekly["payout_ceiling_usdc"]
-        ok = P.steps_compatible(steps["weekly"], steps["daily"])
-        weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * steps["weekly"], steps["daily"], compatible=ok)
-        weekly["payout_ceiling_usdc"] = P.weekly_ceiling_net_of_daily(weekly["payout_ceiling_gross_usdc"], daily["payout_ceiling_usdc"], P.REACH * steps["weekly"], steps["daily"], compatible=ok)
+        # the gross ceiling is priced on the push of the smallest weekly step any level above the 10th percentile lists, and the week's
+        # dailies keep the daily step it was listed with: the net takes the pair at that weekly step whose push reaches the most daily strikes
+        pair = net_pair(rules[cur]["kinds"]["weekly"]["step_pairs_usd"])
+        ok = P.steps_compatible(*pair)
+        weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * pair[0], pair[1], compatible=ok)
+        weekly["payout_ceiling_usdc"] = P.weekly_ceiling_net_of_daily(weekly["payout_ceiling_gross_usdc"], daily["payout_ceiling_usdc"], P.REACH * pair[0], pair[1], compatible=ok)
         u["tail_floors"] = {h: {side: [(x["k"], x[f"floor_{side}"]) for x in floors if x["currency"] == cur and x["horizon"] == h and x["k"] >= FLOOR_FROM_K]
                                 for side in ("up", "down")} for h, _ in P.LIFE_KNOTS_MS}
         prop["underlyings"][cur] = u
