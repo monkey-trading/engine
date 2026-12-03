@@ -205,6 +205,53 @@ contract OperatorRegistryTest is RegistryTest {
         registry.register(_registration(_key(alice), MIN_BOND, 1), abi.encodePacked(r, s, v));
     }
 
+    /// A registration consumes the admin key's authorization: the same signature registers nothing a
+    /// second time, and a new one is signed over the key's next nonce.
+    function test_AnAuthorizationIsUsedOnce() public {
+        assertEq(registry.authorizationNonce(_key(alice)), 0);
+        _stake(alice, 5_000e18);
+        bytes memory used = _authorization(alice);
+        vm.prank(alice);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), used);
+        assertEq(registry.authorizationNonce(_key(alice)), 1, "the registration consumed the nonce");
+        vm.prank(alice);
+        registry.deregister();
+        vm.warp(block.timestamp + COOLDOWN);
+
+        vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
+        vm.prank(alice);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), used);
+        assertEq(registry.candidateOf(alice).adminKey, address(0), "the refusal registers nothing");
+
+        bytes memory fresh = _authorization(alice);
+        vm.prank(alice);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), fresh);
+        assertEq(registry.authorizationNonce(_key(alice)), 2);
+    }
+
+    /// A candidate the key once authorized cannot return under that authorization after the key served
+    /// another candidate: the other's registration moved the key's nonce past it.
+    function test_AnAuthorizationDiesOnceTheKeyRegisteredAnotherCandidate() public {
+        _stake(alice, 5_000e18);
+        _stake(bob, 5_000e18);
+        address key = _key(alice);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(alice), registry.registrationDigest(alice, key));
+        bytes memory forAlice = abi.encodePacked(r, s, v);
+        (v, r, s) = vm.sign(_adminKey(alice), registry.registrationDigest(bob, key));
+        bytes memory forBob = abi.encodePacked(r, s, v);
+
+        vm.prank(bob);
+        registry.register(_registration(key, MIN_BOND, 2), forBob);
+        vm.prank(bob);
+        registry.deregister();
+        assertEq(registry.keyHolder(key), address(0), "the key is free again");
+
+        vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
+        vm.prank(alice);
+        registry.register(_registration(key, MIN_BOND, 1), forAlice);
+        assertEq(registry.keyHolder(key), address(0));
+    }
+
     function test_UnapprovedRegistrationsDoNotFillTheCandidateCap() public {
         // Twice the cap registers freely while none of them counts toward it.
         for (uint256 i = 0; i < 2 * MAX_CANDIDATES; ++i) {

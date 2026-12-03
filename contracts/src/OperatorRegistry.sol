@@ -149,7 +149,7 @@ contract OperatorRegistry {
 
     /// @notice The EIP-712 type the admin key signs to authorize its registration by a candidate.
     bytes32 public constant REGISTRATION_AUTHORIZATION_TYPEHASH =
-        keccak256("RegistrationAuthorization(address candidate,address adminKey)");
+        keccak256("RegistrationAuthorization(address candidate,address adminKey,uint256 nonce)");
 
     /// @dev The EIP-712 domain this registry signs registrations under, as the vault's vocabulary
     /// builds it, without the inherited contract: the registry sits at the contract size limit.
@@ -210,6 +210,10 @@ contract OperatorRegistry {
 
     /// @notice Each registered candidate's admin key's holder, so no two share a key.
     mapping(address adminKey => address candidate) public keyHolder;
+
+    /// @notice The nonce the admin key's next authorization is signed over: each registration under the key
+    /// consumes one, so an authorization registers once and a stale one never registers again.
+    mapping(address adminKey => uint256) public authorizationNonce;
 
     /// @notice Releases the timelock approved, keyed by `keccak256(abi.encode(candidate, release))`.
     mapping(bytes32 approval => bool approved) public releaseApproved;
@@ -372,6 +376,7 @@ contract OperatorRegistry {
         if (adminKey == address(0) || registration.enclave == address(0)) revert ZeroAddress();
         _refuseStandbyKey(registration.enclave);
         if (!_authorizedByAdminKey(msg.sender, adminKey, signature)) revert UnauthorizedAdminKey();
+        ++authorizationNonce[adminKey];
         if (keyHolder[adminKey] != address(0)) revert AdminKeyTaken(keyHolder[adminKey]);
         if (registration.bond < parameters.minSelfBond) {
             revert BondBelowMinimum(registration.bond, parameters.minSelfBond);
@@ -415,7 +420,11 @@ contract OperatorRegistry {
         );
         return keccak256(
             abi.encodePacked(
-                hex"1901", domain, keccak256(abi.encode(REGISTRATION_AUTHORIZATION_TYPEHASH, candidate, adminKey))
+                hex"1901",
+                domain,
+                keccak256(
+                    abi.encode(REGISTRATION_AUTHORIZATION_TYPEHASH, candidate, adminKey, authorizationNonce[adminKey])
+                )
             )
         );
     }
