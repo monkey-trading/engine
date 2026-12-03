@@ -114,12 +114,12 @@ mock_mids = [
   { market = 2, mid = "4000" },
 ]
 
-# Trusted time. The node's clock follows signed Roughtime readings (RFC 10049),
-# and the sequencer checks every stamp against them and stamps nothing, genesis
-# included, before its first sample. It halts when a reading is not within
-# `max_drift` of the clock, or when no sample has arrived for 60 seconds, and
-# resumes once a sample is within the bound again. Readings carry whole seconds and a radius of a few seconds, so the
-# bound is coarse.
+# Trusted time. The sequencer checks every stamp against signed Roughtime
+# readings (RFC 10049), which also set the node's clock, and stamps nothing,
+# genesis included, before its first sample. It halts when a reading is not
+# within `max_drift` of the clock, or when no sample has arrived for 60 seconds,
+# and resumes once a sample is within the bound again. Readings carry whole
+# seconds and a radius of a few seconds, so the bound is coarse.
 [time]
 max_drift = "15s"
 interval = "10s"

@@ -214,8 +214,11 @@ async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_v
         for _ in 0..10 {
             host.advance(Duration::from_millis(998));
             let stamp = node.tick().await.expect("a stamp within the bound");
+            // Readings carry whole seconds, and an advance can fall inside a round trip and widen a
+            // reading by its second, so a stamp lands within about half a second of true time and,
+            // with every margin, inside the quote lead.
             let error = stamp - host.true_ms();
-            assert!(error.abs() <= 600, "round {round}: stamped {error}ms from true time");
+            assert!(error.abs() <= 900, "round {round}: stamped {error}ms from true time");
         }
         node.until_forwarded(forwarded + 2).await;
     }

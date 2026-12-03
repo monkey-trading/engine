@@ -196,9 +196,10 @@ impl DisciplinedClock {
 impl Clock for DisciplinedClock {
     /// The clock on the course the samples set, or `inner`'s wall clock before the first.
     fn now_ms(&self) -> Millis {
-        // The line is read before monotonic time, so the reading is never before the line's start.
-        let line = self.discipline.borrow().line;
-        line.map_or_else(|| self.inner.now_ms(), |line| line.ms_at(self.inner.instant()))
+        // Monotonic time is read under the lock, as a correction takes it under the lock, so each
+        // reading falls wholly before or after a correction, and none is earlier than the last.
+        let discipline = self.discipline.borrow();
+        discipline.line.map_or_else(|| self.inner.now_ms(), |line| line.ms_at(self.inner.instant()))
     }
 
     /// `inner`'s monotonic time.
@@ -208,9 +209,9 @@ impl Clock for DisciplinedClock {
 
     /// Takes `sample`, logging when it sets the clock and how far that is from the host's.
     fn sampled(&self, sample: &Sample) {
-        let now = self.inner.instant();
         let mut taken = Taken::Stale;
-        self.discipline.send_modify(|discipline| taken = discipline.sampled(sample, now));
+        // The correction starts when it takes the lock, so no reading after an earlier one precedes it.
+        self.discipline.send_modify(|discipline| taken = discipline.sampled(sample, self.inner.instant()));
         let line = self.discipline.borrow().line.expect("a sample was taken");
         // How far the host's clock is behind trusted time: a guest clock's start and drift show here.
         let host_behind_ms = line.ms_at(self.inner.instant()).saturating_sub(self.inner.now_ms());

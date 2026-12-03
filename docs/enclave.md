@@ -143,6 +143,7 @@ TSC_FACTOR corrects for a counter that runs below its nominal frequency, which t
 Nothing in the image causes the error: the kernel takes the frequency from the firmware, and the
 measured command line cannot carry a frequency for each host. Whether a host BIOS setting, such as
 spread-spectrum clocking, would make the counter run at the frequency that the kernel takes is not
-known. The clock discipline corrects the engine's time for the error. Monotonic time stays 0.2% fast
-on this host, so every bound kept in it, such as a price's age, the pace of sequenced time and the
-grace, is 0.2% longer in true time. For example, a `max_age_ms` of one second is 1.002 seconds.
+known. The clock discipline corrects the engine's time for the error, so a price's age, which
+sequenced time measures, is unaffected. Monotonic time stays 0.2% fast on this host, so every bound
+kept in it, such as a venue connection's `max_delay`, the pace of sequenced time and the 60-second
+grace, runs out 0.2% sooner in true time: the grace ends after about 59.88 seconds.

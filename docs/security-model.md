@@ -1698,7 +1698,7 @@ Known limits:
   SEV-SNP hardware.
 - On that host the guest kernel's TSC frequency is 0.2% below the frequency at which the guest's
   counter runs, so monotonic time runs 0.2% fast, past the 0.1% that the frequency check bounds.
-  Every bound kept in monotonic time is therefore 0.2% longer in true time there.
+  Every bound kept in monotonic time therefore runs out 0.2% sooner in true time there.
 - Roughtime readings carry whole seconds. With the servers rounding down, the clock lands within about
   half a second of true time, not the milliseconds a time service on the host would give.
 

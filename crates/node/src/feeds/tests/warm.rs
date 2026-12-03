@@ -11,7 +11,8 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::clock::{SystemClock, now_ms};
+use crate::clock::test_clock::TestClock;
+use crate::clock::{Clock, SystemClock, now_ms};
 use crate::config::{Venue, VenueConnection, VenueSymbol};
 use crate::feeds::status::FeedStatus;
 use crate::feeds::tests::fake::{
@@ -69,6 +70,31 @@ async fn a_held_back_feed_sends_nothing_until_live_and_then_its_newest_kept_book
     send(&mut ws, &[KRAKEN_HEARTBEAT.to_owned()]).await;
     let replaced = timeout(TIMEOUT / 2, next_quote(&mut rx, &mut engine)).await;
     assert!(replaced.is_err(), "a book replaced while held back was sent too: {replaced:?}");
+}
+
+/// A feed judges a book's lead by the clock it is given, not the host's: a book its venue dates five
+/// seconds past the host's clock is taken at once by a feed whose clock reads that time, as the clock
+/// trusted time disciplines does in a guest that started slow.
+#[tokio::test]
+async fn a_feed_judges_a_books_lead_by_the_clock_it_is_given() {
+    let (listener, url) = listen().await;
+    let (tx, mut rx) = mpsc::channel(1024);
+    let clock = Arc::new(TestClock::at(now_ms() + 5_000));
+    let _feed = tokio::spawn(venue::run_reporting(
+        connection(&url),
+        Credentials::Public,
+        fast(TIMEOUT),
+        venue::tls_config().expect("tls config"),
+        (tx, Held::never(), clock.clone()),
+        (FeedStatus::default(), 0),
+    ));
+    let (mut ws, _) = accept(&listener).await;
+    let venue_ts = clock.now_ms();
+    send(&mut ws, &[kraken_book("BTC/USD", "200", "201", venue_ts)]).await;
+    let mut engine = FakeEngine::new();
+    let (taken, ()) = tokio::join!(next_quote(&mut rx, &mut engine), beat(&mut ws, TIMEOUT));
+    let (taken, _) = taken.expect("the feed running");
+    assert_eq!(taken, quote(Venue::Kraken, "200.5", venue_ts), "the book five seconds past the host's clock");
 }
 
 /// A connection that drops while its feed holds back is no outage: it raises no alert. The backoff
