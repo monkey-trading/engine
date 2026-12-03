@@ -1134,6 +1134,13 @@ Known limits:
 - While a daily turn is in effect whose set names two or more members, the enclave also signs a
   withdrawal only once a check by another member covers its approval, as
   [the log check before withdrawals](#the-log-check-before-withdrawals) describes.
+- Every USDC payout the vault makes depends on USDC's issuer: withdrawals, distribution claims, exit
+  claims, deposit refunds and the release of the house remainder. Each reverts unless the vault's
+  balance falls, and the recipient's rises, by exactly the amount sent. The token address is
+  immutable. If the issuer adds a transfer fee, pauses the token or blocks the vault's address, every
+  payout reverts, the exit's included. Neither the operator nor the timelock can work around it, as
+  the token cannot be changed once the vault is deployed. The exact-transfer check is deliberate: it
+  stops a fee from being paid out of other clients' funds.
 
 ## Sub-accounts
 
