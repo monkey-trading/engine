@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Multi-leg orders (V94) on a dev node through the signed order route, the preview route and the public log, on
+# Multi-leg orders (V101) on a dev node through the signed order route, the preview route and the public log, on
 # deterministic time with isolated temporary state. One test runs, on config/dev.toml's genesis with a BTC-USD/ETH-USD group,
 # 2.5% bands and the earned leverage scenario's tier floors set by the test:
 #  1. A, on about $20,000, is refused a lone $450k BTC-USD long for margin, and a BTC-USD/ETH-USD pair of $450k

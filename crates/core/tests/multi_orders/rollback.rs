@@ -11,7 +11,7 @@ use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::{CloseoutOracle, Fixed};
 
 use common::batch::cancel_all;
-use common::levels::{levels, open_with};
+use common::levels::{levels, open_with, trailing};
 
 /// Sends `specs`, which must be refused, and checks the engine is that of a command that only used the nonce.
 pub(super) fn refused_as_if_not_run(
@@ -209,4 +209,21 @@ fn a_refusal_restores_the_level_schedule_a_consumed_opening_lot_moved() {
     let specs = legs(&[(BTC, Side::Sell, "4", "100000"), (ETH, Side::Buy, "1", "3000")]);
     let (leg, reason) = refused_as_if_not_run(&mut h, &a, specs, false);
     assert!(leg == Some(1) && matches!(reason, Reject::Slippage { .. }), "{reason:?}");
+}
+
+#[test]
+fn a_refusal_restores_the_trailing_stop_a_leg_released_so_a_later_price_fires_it() {
+    let (mut h, a) = emitting("500000");
+    let opened = open_with(&mut h, &a, BTC, Side::Buy, "4", "100000", trailing(None, Some(200)));
+    assert_eq!(fills(&opened).len(), 1, "{opened:?}");
+    // The BTC leg closes the position and releases its trail; the ETH leg slips.
+    let specs = legs(&[(BTC, Side::Sell, "4", "100000"), (ETH, Side::Sell, "1", "9000")]);
+    let ((leg, reason), mut control) = refused_with_control(&mut h, &a, specs, false);
+    assert!(leg == Some(1) && matches!(reason, Reject::Slippage { .. }), "{reason:?}");
+    // BTC falls well through the trail: it fires on both engines, from the index the rollback put back.
+    h.advance(1_000);
+    let ts = h.ts;
+    let events = both(&mut h, &mut control, quote_command(ts, BTC, "95000"));
+    assert!(events.iter().any(|event| matches!(event, Event::PositionLevelTriggered { .. })), "{events:?}");
+    assert_same(&mut h.engine, &mut control);
 }

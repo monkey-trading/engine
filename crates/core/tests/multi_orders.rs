@@ -17,7 +17,7 @@ use engine_core::event::{Event, Reject};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Side};
 
-const V93: ProtocolVersion = ProtocolVersion::V93;
+const V100: ProtocolVersion = ProtocolVersion::V100;
 const V101: ProtocolVersion = ProtocolVersion::V101;
 
 /// A `version` log under the BTC and ETH offset group: client 1 holding `amount`, BTC at 100,000 and ETH at 4,000.
@@ -54,13 +54,13 @@ fn nonce(h: &Harness, account: AccountId) -> u64 {
     h.engine.next_request_nonce(account)
 }
 
-/// BTC long and ETH short, $400k each, opened with `v94`'s own orders.
+/// BTC long and ETH short, $400k each, opened with `V101`'s own orders.
 pub(crate) const PAIR: [(u32, Side, &str, &str); 2] =
     [(BTC, Side::Buy, "4", "100000"), (ETH, Side::Sell, "100", "4000")];
 
 #[test]
-fn before_v94_the_order_is_refused_and_spends_no_nonce() {
-    let (mut h, a) = book(V93, "100000");
+fn before_v101_the_order_is_refused_and_spends_no_nonce() {
+    let (mut h, a) = book(V100, "100000");
     let before = nonce(&h, a.account);
     let events = send(&mut h, &a, legs(&PAIR), false, None);
     assert_eq!(rejected(&events), (None, &Reject::BatchUnsupported));

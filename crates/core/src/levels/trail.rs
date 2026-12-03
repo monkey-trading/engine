@@ -302,6 +302,25 @@ impl Engine {
         }
     }
 
+    /// Indexes `account`'s trailing stop in `market`, if it holds one, at the entry of the market's record prices
+    /// that covers it, as a rebuild does; a stop already indexed there stays as it is.
+    pub(crate) fn index_account_trail(&mut self, account: AccountId, market: MarketId) {
+        if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {
+            return;
+        }
+        let Some(trail) = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).and_then(|l| l.trail)
+        else {
+            return;
+        };
+        let ceiling = self.close_spread_ceiling(market);
+        let (seq, peak) = self.markets[&market]
+            .trail_peaks
+            .covering(trail.long, trail.since)
+            .expect("a trail's entry holds while it does");
+        let trails = &mut self.hot_indexes.as_mut().expect("checked above").levels.trails;
+        trails.add(market, trail.long, ceiling, seq, peak.price, (trail.bps, account));
+    }
+
     fn index_trails(&mut self, only: Option<MarketId>) {
         let held: Vec<(AccountId, MarketId, Trail)> = self
             .accounts

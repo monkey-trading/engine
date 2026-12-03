@@ -1,8 +1,9 @@
 //! What a multi-leg order's legs can change, kept so a refusal puts it all back (`execution::multi`).
 //!
-//! A fill books its account's position, balance and open times, its market's aggregates, stress state
-//! and open flag, house cash, the account's emission period result, volume book, write-off record and
-//! markouts, the order id counter, and the indexes derived from them. This snapshot holds each of those
+//! A fill books its account's position, balance and open times, its market's aggregates, stress state,
+//! open flag, trailing-stop record prices and guaranteed notional, house cash, the standing account's emission
+//! period result, the account's volume book, write-off record and markouts, the order id counter, the fill
+//! times of the command, and the indexes derived from them, a released trailing stop's among them. This snapshot holds each of those
 //! as it stood before the first leg and restores them through the same recording methods a fill uses, so
 //! the state root and the derived indexes see exactly what they would after a command that changed
 //! nothing.
@@ -120,9 +121,11 @@ impl Engine {
             market.guaranteed_notional = kept.guaranteed_notional;
             self.index_position(account, kept.id);
             self.record_levels(account, kept.id);
+            // A leg that closed the position took its trailing stop out of the trail index.
+            self.index_account_trail(account, kept.id);
         }
         self.restore_markouts(account, undo.markouts_len, undo.markouts);
-        // The legs' volume fills moved when the account's levels next read their inputs; read them from the book put back.
+        // The legs' fills moved the volume books the account's level inputs read; read them again from the books put back.
         self.refresh_level_inputs(account);
     }
 

@@ -45,8 +45,8 @@ fn the_preview_refuses_as_the_order_does() {
 }
 
 #[test]
-fn before_v94_the_preview_refuses_as_the_order_does() {
-    let (h, a) = book(V93, "100000");
+fn before_v101_the_preview_refuses_as_the_order_does() {
+    let (h, a) = book(V100, "100000");
     let preview = h.engine.preview_multi_order(a.account, &specs(&PAIR), false).expect("credited");
     assert_eq!(preview.refused, Some(MultiRefusal { leg: None, reason: Reject::BatchUnsupported }));
 }
