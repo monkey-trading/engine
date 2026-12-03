@@ -58,7 +58,9 @@ abstract contract RegistryTest is GovernanceTest {
         staking = registry.staking();
         uint256 found =
             stdstore.target(address(registry)).sig("authorizationNonce(address)").with_key(address(1)).find();
-        while (uint256(keccak256(abi.encode(address(1), nonceSlot))) != found) ++nonceSlot;
+        while (uint256(keccak256(abi.encode(address(1), nonceSlot))) != found) {
+            require(++nonceSlot < 100, "authorizationNonce is not a mapping in the first slots");
+        }
     }
 
     function _parameters() internal pure returns (OperatorRegistry.Parameters memory) {
