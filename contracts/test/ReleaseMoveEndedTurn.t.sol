@@ -22,8 +22,7 @@ contract ReleaseMoveEndedTurnTest is LivenessTest {
     function test_AMoveWhileTheTurnNamesTheOperatorTakesAGeneration() public {
         uint256 before = _revisions(turn);
         uint64 counter = vault.generationCounter();
-        vm.prank(alice);
-        registry.setRelease(_digest(1), CONFIG);
+        _moveRelease(alice, 200, 0);
         assertEq(_revisions(turn), before + 1);
         assertEq(vault.generationCounter(), counter + 1);
     }
@@ -33,8 +32,7 @@ contract ReleaseMoveEndedTurnTest is LivenessTest {
     function test_AMoveAfterTheTurnEndedWithNoInstallationStillTakesAGeneration() public {
         vm.warp(schedule.boundary(turn + 1));
         uint256 before = _revisions(turn);
-        vm.prank(alice);
-        registry.setRelease(_digest(1), CONFIG);
+        _moveRelease(alice, 200, 0);
         assertEq(_revisions(turn), before + 1);
     }
 
@@ -56,16 +54,12 @@ contract ReleaseMoveEndedTurnTest is LivenessTest {
 
         uint256 endedBefore = _revisions(turn);
         uint64 counter = vault.generationCounter();
-        vm.prank(alice);
-        registry.setRelease(_digest(1), CONFIG);
+        _moveRelease(alice, 200, 0);
         assertEq(_revisions(turn), endedBefore, "no revision on the ended turn");
         assertEq(vault.generationCounter(), counter, "no generation reserved");
 
-        vm.prank(address(governance));
-        registry.setReleaseApproval(bob, _digest(2), CONFIG, true);
         uint256 laterBefore = _revisions(later);
-        vm.prank(bob);
-        registry.setRelease(_digest(2), CONFIG);
+        _moveRelease(bob, 300, 0);
         assertEq(_revisions(later), laterBefore + 1, "the drawn turn yet to start moves");
         assertEq(vault.generationCounter(), counter + 1);
     }
