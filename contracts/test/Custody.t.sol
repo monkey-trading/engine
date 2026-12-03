@@ -142,13 +142,12 @@ contract CustodyTest is ScheduleTest {
         vm.expectRevert(OperatorSchedule.NoTurn.selector);
         oldSchedule.promote();
 
-        // With rotation back on, the old set still draws in the old schedule, but its draw reaches the
-        // new vault for a generation and is refused there.
+        // With rotation back on, the old set cannot draw in the old schedule: the registry no longer names it.
         _setRotation(true);
         uint64 later = _nextTurn() + 1;
         _relay(later, keccak256("later seed"));
         vm.warp(oldSchedule.drawDeadline(later));
-        vm.expectRevert(Vault.UnauthorizedSchedule.selector);
+        vm.expectRevert(OperatorSchedule.RotationOff.selector);
         oldSchedule.draw(later);
         assertEq(next.signerEpoch(), 1);
         assertEq(next.checkpointSigner(), vm.addr(NEXT_KEY));
@@ -247,10 +246,9 @@ contract CustodyTest is ScheduleTest {
         assertEq(address(registry.schedule()), address(oldSchedule));
     }
 
-    /// A schedule the registry has left still draws while rotation is on, and a draw whose member the
-    /// registry already names, on the release the new vault synced, takes no new generation there. The
-    /// registry moves back to that schedule only once the turn it drew has run.
-    function test_TheCustodyMovesBackOnlyOnceTheNamedSchedulesTurnsHaveRun() public {
+    /// A schedule the registry has left draws no turn and witnesses no slot while rotation is on, even for
+    /// a member the registry already names, so it holds no turn that would keep the registry from moving back.
+    function test_AScheduleTheRegistryHasLeftDrawsAndWitnessesNothing() public {
         Vault old = vault;
         OperatorSchedule oldSchedule = schedule;
         _rotateOne(alice);
@@ -267,22 +265,47 @@ contract CustodyTest is ScheduleTest {
         next.syncRelease();
         uint64 turn = _nextTurn() + 1;
         _relay(turn, keccak256("seed"));
-        assertEq(_draw(turn), alice, "the old schedule drew a turn after the registry left it");
-        vm.prank(address(governance));
-        registry.setRotation(false);
+        vm.warp(oldSchedule.drawDeadline(turn));
+        // The drawn member is the operator the registry names, on the release the new vault synced.
+        vm.expectRevert(OperatorSchedule.RotationOff.selector);
+        oldSchedule.draw(turn);
+        assertEq(oldSchedule.turnsRunUntil(), 0, "the old schedule drew no turn");
+        vm.expectRevert(OperatorSchedule.NoTurn.selector);
+        oldSchedule.witness();
+
+        _setRotation(false);
         _retire(next);
-
-        uint64 until = oldSchedule.turnsRunUntil();
-        assertGt(until, block.timestamp);
-        assertEq(nextSchedule.turnsRunUntil(), 0, "the followed schedule drew no turn");
-        vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.TurnsPending.selector, until));
-        vm.prank(address(governance));
-        registry.setCustody(address(old), oldSchedule);
-
-        vm.warp(until);
         vm.prank(address(governance));
         registry.setCustody(address(old), oldSchedule);
         assertEq(address(registry.schedule()), address(oldSchedule));
+    }
+
+    /// While a turn of the schedule the registry names now names the operator, the schedule it left
+    /// witnesses no slot and the one it names does.
+    function test_AScheduleTheRegistryHasLeftWitnessesNoSlotWhileTheNewOneHasATurn() public {
+        Vault old = vault;
+        OperatorSchedule oldSchedule = schedule;
+        _retire(old);
+        (Vault next, OperatorSchedule nextSchedule) = _nextPair();
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setCustody, (address(next), nextSchedule)));
+        _govern(address(next), abi.encodeCall(Vault.setRegistry, (address(registry))));
+        _govern(
+            address(registry),
+            abi.encodeCall(OperatorRegistry.installOperator, (deployerKey, deployerKey, _digest(0), CONFIG))
+        );
+        (vault, schedule, logHeads) = (next, nextSchedule, nextSchedule.logHeads());
+        privateKeyOf[next.checkpointSigner()] = NEXT_KEY;
+        _rotateOne(alice);
+        next.syncRelease();
+        uint64 turn = _nextTurn() + 1;
+        _relay(turn, keccak256("seed"));
+        assertEq(_draw(turn), alice);
+        vm.warp(schedule.boundary(turn));
+        assertGt(registry.operatorGeneration(), 0, "a turn of the new schedule names the operator");
+
+        vm.expectRevert(OperatorSchedule.NoTurn.selector);
+        oldSchedule.witness();
+        assertTrue(nextSchedule.witness());
     }
 
     /// @dev Registers and rotates `a` and `b`, draws the next turn, turns rotation off and waits out the

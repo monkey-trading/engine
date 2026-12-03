@@ -438,13 +438,14 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @notice Draws turn `turn` from the set in effect at its draw deadline: anyone may call from the
-    /// deadline until the turn's boundary, while the registry's rotation switch is on. For a turn with
+    /// deadline until the turn's boundary, while the registry's rotation switch is on and the registry
+    /// names this schedule (`RotationOff` otherwise). For a turn with
     /// no relayed seed, a call before the receiver has fixed its fallback's block hash moves that on
     /// and draws no one: call again from a later block.
     /// @dev A position from `MAX_DRAW_POSITIONS` on is the scan's, at most 164 for a set of 101 members.
     /// @return candidate The member drawn, or zero when the call only moved the fallback on.
     function draw(uint64 turn) external returns (address candidate) {
-        if (!registry.rotationSwitch()) revert RotationOff();
+        if (!registry.rotationSwitch() || !_current()) revert RotationOff();
         uint64 opensAt = drawDeadline(turn);
         if (block.timestamp < opensAt || block.timestamp >= boundary(turn)) {
             revert NotDrawable(turn, opensAt, boundary(turn));
@@ -513,7 +514,8 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @notice Marks the current slot, once, with its block time and Arbitrum block: anyone may call
-    /// while a turn names the operator. No other slot is ever marked.
+    /// while a turn of this schedule names the operator, which the registry must name. No other slot is
+    /// ever marked.
     /// @return marked False when the slot was already marked, which changes nothing.
     function witness() external returns (bool marked) {
         if (_noTurn()) revert NoTurn();
@@ -700,14 +702,13 @@ contract OperatorSchedule is SeedSchedule {
     /// `vouchDigest` until `expiry`, by the vault's current signer or any candidate's standby key that
     /// is promotable now, so the operator in effect cannot keep a candidate out.
     function registerStandby(address key, uint64 nonce, uint64 expiry, bytes calldata vouch) external {
-        OperatorRegistry.Candidate memory registered = registry.candidateOf(msg.sender);
-        if (registered.adminKey == address(0)) revert NotRegistered();
+        (address adminKey, bytes32 release) = _registered(msg.sender);
+        if (adminKey == address(0)) revert NotRegistered();
         Vault vault = _vault();
         if (key == address(0) || standbyHolder[key] != address(0) || vault.wasSigner(key)) {
             revert InvalidStandbyKey(key);
         }
         if (expiry < block.timestamp) revert VouchExpired(expiry);
-        bytes32 release = registered.release;
         if (!_approved(msg.sender, release)) revert ReleaseNotApproved(release);
         address voucher = logHeads.recover(vouchDigest(msg.sender, key, release, nonce, expiry), vouch);
         if (
@@ -987,8 +988,14 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @dev The release the registry records for `candidate`.
-    function _releaseOf(address candidate) private view returns (bytes32) {
-        return registry.candidateOf(candidate).release;
+    function _releaseOf(address candidate) private view returns (bytes32 release) {
+        (, release) = _registered(candidate);
+    }
+
+    /// @dev The admin key and release the registry records for `candidate`, zero when it is not registered.
+    function _registered(address candidate) private view returns (address adminKey, bytes32 release) {
+        OperatorRegistry.Candidate memory registered = registry.candidateOf(candidate);
+        return (registered.adminKey, registered.release);
     }
 
     /// @dev Whether the registry lists `member` under the admin key its set adopted.
@@ -1166,9 +1173,15 @@ contract OperatorSchedule is SeedSchedule {
         return boundary(turn + 1) > block.timestamp || !_noTurn();
     }
 
-    /// @dev Whether no turn names the operator: the registry's operator generation is zero.
+    /// @dev Whether no turn of this schedule names the operator: the registry names another schedule, or its
+    /// operator generation is zero.
     function _noTurn() private view returns (bool) {
-        return registry.operatorGeneration() == 0;
+        return !_current() || registry.operatorGeneration() == 0;
+    }
+
+    /// @dev Whether the registry still names this schedule.
+    function _current() private view returns (bool) {
+        return registry.schedule() == this;
     }
 
     function _approved(address candidate, bytes32 release) private view returns (bool) {

@@ -1230,7 +1230,7 @@ another, and, but to name a first schedule for the vault the registry follows, o
 has retired that vault's signer. A vault reads its registry's schedule, so after either change it reads
 one that drew none of its turns, and names the release it held before its own turns again. The vault promotes a signer, and hands out a turn's
 generation, only for the schedule the registry names, so a schedule the registry has left cannot act
-on the vault it follows. Log heads follow one vault for good, so those of a vault whose signer is
+on the vault it follows. It also draws no turn and witnesses no slot. Log heads follow one vault for good, so those of a vault whose signer is
 retired take no head.
 
 The vault's guardian is fixed at deployment, and the deployment sets it to the same multisig, which
