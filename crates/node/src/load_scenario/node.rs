@@ -208,7 +208,14 @@ impl Node {
             tasks.push(tokio::spawn(feed).abort_handle());
         }
         let no_price_after = Duration::from_secs(5);
-        let monitor = crate::monitor::run(tx.clone(), metrics.clone(), no_price_after, sources, samples.clone());
+        let monitor = crate::monitor::run(
+            tx.clone(),
+            metrics.clone(),
+            no_price_after,
+            sources,
+            samples.clone(),
+            Arc::new(SystemClock),
+        );
         tasks.push(tokio::spawn(monitor).abort_handle());
 
         let api = api_section();

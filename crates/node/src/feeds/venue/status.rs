@@ -2,7 +2,9 @@
 //! once a check interval and when its connection is lost. Read from the task's own fields, so the
 //! sequencer's path does no work for it.
 
-use crate::clock::now_ms;
+use std::sync::Arc;
+
+use crate::clock::Clock;
 use crate::feeds::status::{Connection, FeedStatus, SymbolState, SymbolStatus};
 use crate::feeds::venue::{Credentials, Held, Timing, VenueConnection, VenueFeed};
 use crate::sequencer::Request;
@@ -24,26 +26,27 @@ impl Report {
 }
 
 /// As `run`, publishing what the connection's symbols are doing to `status` as its `index`th
-/// connection, and holding its quotes back as `held` says (see `live`).
+/// connection, holding its quotes back as `held` says (see `live`), and reading the time from `clock`.
 /// Error cases:
 /// - the sequencer has gone away, or the node its quotes were held back for has
 pub async fn run_reporting(
     conn: VenueConnection,
     credentials: Credentials,
     timing: Timing,
-    tls: std::sync::Arc<rustls::ClientConfig>,
-    (tx, held): (mpsc::Sender<Request>, Held),
+    tls: Arc<rustls::ClientConfig>,
+    (tx, held, clock): (mpsc::Sender<Request>, Held, Arc<dyn Clock>),
     (status, index): (FeedStatus, usize),
 ) -> anyhow::Result<()> {
     let mut feed = VenueFeed::new(conn, credentials, timing, tls, tx).held_back_by(held);
     feed.report = Report::new(status, index);
+    feed.wall = Arc::new(move || clock.now_ms());
     feed.run().await
 }
 
 impl VenueFeed {
     /// What each of the connection's symbols is doing now.
     pub(super) fn symbol_states(&self) -> Vec<SymbolStatus> {
-        let now = now_ms();
+        let now = self.now_ms();
         self.instruments
             .iter()
             .map(|(symbol, instrument)| {

@@ -62,8 +62,9 @@ their output call a running trading server a node.
   start waits for it before it opens the log, for up to `custody.evm.finality_stalled_after`, which
   is 30 minutes in the template. After a restart that follows a recent post, expect the API to take
   up to that long to answer.
-- **Time must be trusted first.** Nothing is sequenced until the first Roughtime sample arrives, and
-  sequencing halts if the host's clock drifts. See `clock_drift` in [Alerts](alerts.md).
+- **Time must be trusted first.** Nothing is sequenced until the first Roughtime sample arrives,
+  which sets the trading server's clock, and sequencing halts if a later sample is beyond the drift
+  bound of it. See `clock_drift` in [Alerts](alerts.md).
 - **Deadlines run while the trading server is down,** as
   [Deadlines that run while the trading server is down](reference.md#deadlines-that-run-while-the-trading-server-is-down)
   describes. Note the time of the last checkpoint before you begin.

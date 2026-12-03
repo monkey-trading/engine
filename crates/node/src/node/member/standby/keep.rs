@@ -45,7 +45,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 }
             }
             let (answering, metrics, sends) = (self.answering.clone(), self.metrics.clone(), self.sends.clone());
-            match Standby::open(self.cfg, &self.start, answering, metrics, sends).await {
+            match Standby::open(self.cfg, &self.start, answering, metrics, sends, self.clock.clone()).await {
                 Ok((opened, promotion)) => {
                     // Until the follower links the copy, an operator that handed its keys over answers
                     // from its log's last command: the successor may have no other member to ask.

@@ -212,7 +212,8 @@ struct VenueFeed {
     /// The books a ping's answer may re-date (see `standing`).
     standing: StandingBooks,
     report: status::Report,
-    /// The wall clock `emit` judges a quote's age by, in milliseconds: the host's, but for a test's.
+    /// The wall clock the feed reads, in milliseconds: the node's (`run_reporting`), or else the host's
+    /// or a test's.
     wall: Arc<dyn Fn() -> Millis + Send + Sync>,
 }
 
@@ -269,6 +270,11 @@ impl VenueFeed {
             report: status::Report::default(),
             wall: Arc::new(now_ms),
         }
+    }
+
+    /// The feed's wall clock now, in milliseconds.
+    fn now_ms(&self) -> Millis {
+        (self.wall)()
     }
 
     /// One connection: connect, send the opening messages, then read messages and sequence each
@@ -439,7 +445,7 @@ impl VenueFeed {
                         self.resubscribe(&adapter, &mut link, &resubscribing).await?;
                     }
                     // The count waits while no market the connection quotes is open.
-                    if !self.expects_quotes(now_ms()) {
+                    if !self.expects_quotes(self.now_ms()) {
                         waiting_since = Instant::now();
                     }
                     // Covers a connection that stays open but carries nothing usable: silent,

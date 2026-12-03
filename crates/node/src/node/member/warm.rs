@@ -33,7 +33,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         }
         let Some(delivered) = self.delivered.filter(|_| self.warm.is_none()) else { return };
         let hours = copy.map(|(follower, ..)| market_hours(follower.replica().engine())).unwrap_or_default();
-        match Warm::open(&self.cfg.feeds, delivered, hours) {
+        match Warm::open(&self.cfg.feeds, delivered, hours, &self.clock) {
             Ok(warm) => {
                 match (&warm, taking) {
                     (Some(_), false) => {

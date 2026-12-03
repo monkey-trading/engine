@@ -131,7 +131,7 @@ fn the_status_names_what_stops_orders_and_the_open_markets_with_no_price() {
     let gauge = prometheus_client::metrics::gauge::Gauge::default();
     let status = Status { log_sync_held: Some(gauge.clone()), ..Default::default() };
     status.feeds.publish("kraken", 0, symbol(SymbolState::Delayed));
-    let healthy = status.view(&engine, TimeState::Sampled { last_sample_ms: T0 });
+    let healthy = status.view(&engine, TimeState::Sampled { last_sample_ms: T0 }, T0);
     assert!(healthy.takes_orders && healthy.holds.is_empty());
     assert_eq!(
         healthy.venues.iter().map(|v| (v.venue.as_str(), v.state)).collect::<Vec<_>>(),
@@ -146,12 +146,12 @@ fn the_status_names_what_stops_orders_and_the_open_markets_with_no_price() {
         [(1, Unpriced::TooFewSources, 1, 2)]
     );
     gauge.set(1);
-    let held = status.view(&engine, TimeState::Held { cause: HeldCause::NoSample, last_sample_ms: T0 });
+    let held = status.view(&engine, TimeState::Held { cause: HeldCause::NoSample, last_sample_ms: T0 }, T0);
     assert!(!held.takes_orders);
     assert_eq!(held.holds.iter().map(|h| h.cause).collect::<Vec<_>>(), [Cause::TrustedTime, Cause::LogSyncHeld]);
     assert!(held.holds.iter().all(|h| h.since_ms > 0));
     gauge.set(0);
-    assert!(status.view(&engine, TimeState::Sampled { last_sample_ms: T0 }).takes_orders);
+    assert!(status.view(&engine, TimeState::Sampled { last_sample_ms: T0 }, T0).takes_orders);
 }
 
 #[test]
@@ -159,9 +159,9 @@ fn a_rollback_latch_set_by_the_poster_shows_as_a_hold_from_the_first_read_that_s
     let engine = engine();
     let latch = crate::log_heads::FreezeLatch::default();
     let status = Status { rollback: Some(latch.clone()), ..Default::default() };
-    assert!(status.view(&engine, TimeState::Starting).takes_orders);
+    assert!(status.view(&engine, TimeState::Starting, T0).takes_orders);
     latch.freeze();
-    let view = status.view(&engine, TimeState::Starting);
+    let view = status.view(&engine, TimeState::Starting, T0);
     assert_eq!(view.holds.iter().map(|h| h.cause).collect::<Vec<_>>(), [Cause::LogRollback]);
     assert!(!view.takes_orders);
 }

@@ -4,12 +4,16 @@
 //! with a Critical alert, and removing the skew resumes it. With the servers silent, sequencing
 //! runs on for the grace, then halts with a Critical alert until they answer again. Stamps never
 //! run backwards, and nothing refused reaches the log. The API's signing clock, fed the same
-//! samples, reads a time exactly while the sequencer stamps. Run it alone with
+//! samples, reads a time exactly while the sequencer stamps. A guest whose clock starts 3 s slow and
+//! runs 0.2% fast stamps within the samples' uncertainty of true time once its clock is disciplined
+//! by them, and takes quotes the venues stamp at true time. Run it alone with
 //! `cargo test -p engine-node trusted_time::tests::scenario`.
 
 use std::path::PathBuf;
 
 use engine_core::command::{Command, Sequenced};
+use engine_core::event::Event;
+use engine_core::price::{MAX_QUOTE_LEAD_MS, SourceQuote};
 use tokio::sync::{broadcast, oneshot, watch};
 use tokio::time::sleep;
 
@@ -194,6 +198,45 @@ async fn a_genesis_held_back_by_a_skewed_clock_goes_in_ahead_of_the_first_admitt
     assert!(matches!(before_tick, LogEntry::Checkpoint(cp) if cp.seq == last_genesis), "{before_tick:?}");
 }
 
+#[tokio::test]
+async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_venue_quotes() {
+    let host = Arc::new(TestClock::running_fast(2_000));
+    host.skew(-3_000);
+    let servers = honest_servers(&host).await;
+    let cfg = scenario_config(servers.iter().map(server_config).collect());
+    let clock = Arc::new(DisciplinedClock::new(host.clone(), cfg.time.max_drift));
+    let node = Node::boot("disciplined", clock, cfg, true).await;
+    node.until_forwarded(1).await;
+    // Ten seconds of the guest's clock a round, a tick each second of it, past the span a rate is
+    // estimated from.
+    for round in 0..45 {
+        let forwarded = node.forwarded.load(Ordering::SeqCst);
+        for _ in 0..10 {
+            host.advance(Duration::from_millis(998));
+            let stamp = node.tick().await.expect("a stamp within the bound");
+            let error = stamp - host.true_ms();
+            assert!(error.abs() <= 600, "round {round}: stamped {error}ms from true time");
+        }
+        node.until_forwarded(forwarded + 2).await;
+    }
+    // The host's clock is past the quote lead: its stamps would refuse every venue's quote.
+    assert!(host.true_ms() - host.now_ms() > MAX_QUOTE_LEAD_MS, "{}", host.true_ms() - host.now_ms());
+    // Quotes the venues stamp at true time, read 50ms later, are taken.
+    let venue_ts = host.true_ms() - 50;
+    let quotes = ["venue-a", "venue-b"].map(|source| SourceQuote {
+        source: source.into(),
+        mid: "100000".parse().unwrap(),
+        ts: venue_ts,
+        contract: None,
+    });
+    let (reply, events) = oneshot::channel();
+    let cmd = Command::Prices { market: 1, quotes: quotes.to_vec() };
+    node.tx.send(Request::Submit { cmd, reply: Some(reply) }).await.unwrap();
+    let events = events.await.expect("sequenced");
+    assert!(!events.iter().any(|e| matches!(e, Event::PricesRejected { .. })), "{events:?}");
+    node.stop(true).await;
+}
+
 // ── Helpers ──
 
 impl Node {
@@ -202,7 +245,7 @@ impl Node {
         Self::open(name, clock, servers, true).await
     }
 
-    /// `boot` under the dev config, checked against `servers`.
+    /// `boot` under the dev config, checked against `servers`, reading the host's clock as it is.
     async fn open(name: &str, clock: Arc<TestClock>, servers: Vec<RoughtimeServer>, fresh: bool) -> Self {
         Self::boot(name, clock, scenario_config(servers), fresh).await
     }
@@ -210,7 +253,7 @@ impl Node {
     /// Recovers a sequencer from the log directory named after `name`, emptied first when `fresh`,
     /// queues `cfg`'s genesis if the log is empty, and starts the trusted time task, whose samples
     /// are handed to the sequencer as they come.
-    async fn boot(name: &str, clock: Arc<TestClock>, cfg: NodeConfig, fresh: bool) -> Self {
+    async fn boot(name: &str, clock: Arc<dyn Clock>, cfg: NodeConfig, fresh: bool) -> Self {
         let dir = crate::test_support::scratch_path(&format!("trusted-time-{name}"));
         if fresh {
             let _ = std::fs::remove_dir_all(&dir);

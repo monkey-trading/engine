@@ -1,11 +1,14 @@
-//! The node's clocks. Inside a TEE the host supplies the wall clock, so the sequencer only uses it
-//! to stamp commands, checks it against trusted time, never moves sequenced time backwards, and
-//! keeps it moving with monotonic time.
+//! The node's clocks. Inside a TEE the host supplies the wall clock, so the node reads its time from
+//! monotonic time disciplined by trusted time (`trusted_time::DisciplinedClock`). The sequencer stamps
+//! commands with it, checks it against trusted time, never moves sequenced time backwards, and keeps it
+//! moving with monotonic time.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine_core::types::Millis;
 use tracing::{info, warn};
+
+use crate::trusted_time::Sample;
 
 /// How long the pace of sequenced time runs from one anchor before it may give way.
 const PACE_WINDOW: Duration = Duration::from_secs(1);
@@ -19,7 +22,8 @@ const PACE_ALERT_MS: Millis = 1_000;
 
 /// The clocks the sequencer and the trusted time check read.
 pub trait Clock: Send + Sync {
-    /// Wall-clock milliseconds since the epoch, as the host reports them.
+    /// Wall-clock milliseconds since the epoch: the host's, or trusted time's once a sample disciplines
+    /// it (`trusted_time::DisciplinedClock`).
     fn now_ms(&self) -> Millis;
 
     /// Monotonic time, for round trips, the age of a trusted time sample, the pace of sequenced
@@ -30,6 +34,9 @@ pub trait Clock: Send + Sync {
     /// real attestation starts only once the kernel times on that TSC in the frequency the hardware
     /// reports (`tee::clock::GuestClock`).
     fn instant(&self) -> Instant;
+
+    /// Takes a trusted time sample, which a clock trusted time disciplines follows; the host's ignores it.
+    fn sampled(&self, _sample: &Sample) {}
 }
 
 /// The operating system's clocks.
@@ -103,11 +110,11 @@ impl StampPace {
             // The gap changes while the clock stays behind, so it is in the message, not the key.
             warn!(
                 alert = "host_clock_behind",
-                "host clock {}ms behind monotonic time: stamps keep monotonic pace",
+                "the clock is {}ms behind monotonic time: stamps keep monotonic pace",
                 pace.saturating_sub(host_ms)
             );
         } else if self.behind && !behind {
-            info!(alert_resolved = "host_clock_behind", "host clock back with monotonic time");
+            info!(alert_resolved = "host_clock_behind", "the clock is back with monotonic time");
         }
         self.behind = behind;
         if host_ms > pace {
@@ -299,12 +306,13 @@ pub mod test_clock {
 
     /// A host clock that stands still unless a test moves it. True time is the system's at
     /// creation plus `advance`; the wall clock adds `skew` on top, and monotonic time moves with
-    /// `advance`.
+    /// `advance`, both `fast_ppm` faster than true time.
     pub struct TestClock {
         wall_ms: Millis,
         instant: Instant,
         skew_ms: AtomicI64,
         advanced_ms: AtomicU64,
+        fast_ppm: i64,
     }
 
     impl Default for TestClock {
@@ -315,6 +323,7 @@ pub mod test_clock {
                 instant: Instant::now(),
                 skew_ms: AtomicI64::new(0),
                 advanced_ms: AtomicU64::new(0),
+                fast_ppm: 0,
             }
         }
     }
@@ -323,6 +332,16 @@ pub mod test_clock {
         /// A clock whose true time starts at `wall_ms`.
         pub fn at(wall_ms: Millis) -> Self {
             Self { wall_ms, ..Self::default() }
+        }
+
+        /// A clock whose wall clock and monotonic time run `ppm` parts per million faster than true time.
+        pub fn running_fast(ppm: i64) -> Self {
+            Self { fast_ppm: ppm, ..Self::default() }
+        }
+
+        /// How far the wall clock and monotonic time have run ahead of true time since creation.
+        fn gained_ms(&self) -> Millis {
+            self.advanced_ms.load(Ordering::SeqCst) as Millis * self.fast_ppm / 1_000_000
         }
 
         /// Sets how far the wall clock runs ahead of true time (behind when negative).
@@ -342,14 +361,15 @@ pub mod test_clock {
     }
 
     impl Clock for TestClock {
-        /// True time plus the skew.
+        /// True time plus the skew and what the clock has gained.
         fn now_ms(&self) -> Millis {
-            self.true_ms() + self.skew_ms.load(Ordering::SeqCst)
+            self.true_ms() + self.skew_ms.load(Ordering::SeqCst) + self.gained_ms()
         }
 
-        /// The creation instant plus the advance.
+        /// The creation instant plus the advance and what the clock has gained.
         fn instant(&self) -> Instant {
-            self.instant + Duration::from_millis(self.advanced_ms.load(Ordering::SeqCst))
+            let ms = self.advanced_ms.load(Ordering::SeqCst) as Millis + self.gained_ms();
+            self.instant + Duration::from_millis(ms as u64)
         }
     }
 }

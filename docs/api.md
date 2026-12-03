@@ -429,10 +429,11 @@ the chain id and vault from the deployment you trade on.
 
 ### When an answer is unsigned
 
-The server signs its time only while that time is trustworthy. It checks its clock against signed
-readings from independent Roughtime servers. While the latest reading is more than 60 seconds old,
-or while the host clock has drifted from it by more than `time.max_drift`, the server signs nothing.
-Its answers then go out without `X-Engine-Signature`, and its signed stream connections close.
+The server signs its time only while that time is trustworthy. It takes its clock from signed
+readings from independent Roughtime servers and checks it against them. While the latest reading is
+more than 60 seconds old, or while its clock is more than `time.max_drift` from it, the server signs
+nothing. Its answers then go out without `X-Engine-Signature`, and its signed stream connections
+close.
 
 Some answers are produced before the signing step and are never signed:
 
@@ -703,7 +704,7 @@ server first saw it, `since_ms`. The causes are as follows:
 
 | Cause | Meaning |
 | --- | --- |
-| `trusted_time` | The server has no recent signed time reading, or the host clock has drifted beyond its bound. |
+| `trusted_time` | The server has no recent signed time reading, or its clock is beyond the bound of the latest. |
 | `log_sync_held` | Writing a batch of commands to storage has taken more than 5 seconds. |
 | `log_rollback` | A log head posted on chain is ahead of, or differs from, the server's own log, so the server has stopped processing until it restarts. |
 

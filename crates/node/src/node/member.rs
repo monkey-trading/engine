@@ -14,6 +14,7 @@ use engine_core::types::{AccountId, Millis};
 use tracing::info;
 
 use crate::checkpoints::CheckpointRpc;
+use crate::clock::Clock;
 use crate::config::{NodeConfig, TimeSection};
 use crate::handover::Requester;
 use crate::handover::assigned::Assigned;
@@ -183,13 +184,15 @@ pub(crate) trait Sampling {
     async fn sample(&self) -> anyhow::Result<Sample>;
 }
 
-/// The Roughtime servers `[time]` names.
-pub(crate) struct Roughtime(TimeSection);
+/// The Roughtime servers `[time]` names, whose samples discipline `clock`.
+pub(crate) struct Roughtime {
+    time: TimeSection,
+    clock: Arc<dyn Clock>,
+}
 
 impl Sampling for Roughtime {
     async fn sample(&self) -> anyhow::Result<Sample> {
-        let clock: Arc<dyn crate::clock::Clock> = Arc::new(crate::clock::SystemClock);
-        crate::trusted_time::sample_once(&self.0, &clock).await
+        crate::trusted_time::sample_once(&self.time, &self.clock).await
     }
 }
 
@@ -245,10 +248,13 @@ pub(crate) struct Member<'a, C = CheckpointRpc, H = PostedHeads, T = Roughtime> 
     delivered: Option<&'a Delivered>,
     /// The venue feeds it opened for its own next turn, which the node it starts takes (`warm`).
     warm: Option<Warm>,
+    /// The process's clock, which its samples discipline and its venue feeds and standby read.
+    clock: Arc<dyn Clock>,
 }
 
 impl<'a> Member<'a> {
-    /// The member `cfg` runs, with `start`'s stand-in measurement under the mock TEE.
+    /// The member `cfg` runs, with `start`'s stand-in measurement under the mock TEE, reading the time from
+    /// `clock`, which its samples discipline.
     /// Error cases:
     /// - the vault, the posted-head reader, the sealing or the attestor cannot be built
     pub(super) fn new(
@@ -256,12 +262,13 @@ impl<'a> Member<'a> {
         start: &KeyStart,
         metrics: Arc<Metrics>,
         sends: Arc<crate::liveness::fallback::Sends>,
+        clock: Arc<dyn Clock>,
     ) -> anyhow::Result<Self> {
         let vault = crate::handover::vault_reader(cfg)?.context("a rotation-set member reads the vault")?;
         let sealer = sealer(cfg.tee.provider, start)?;
         let release = Release { launch_digest: sealer.platform()?.launch_digest, config_sha256: cfg.file_sha256 };
         let attestor = attestor_for(cfg.tee.provider, &GuestClock::default())?;
-        let (heads, time) = (PostedHeads::new(cfg)?, Roughtime(cfg.time.clone()));
+        let (heads, time) = (PostedHeads::new(cfg)?, Roughtime { time: cfg.time.clone(), clock: clock.clone() });
         let checked = CheckedHeads::default();
         let quoting = attestor_for(cfg.tee.provider, &GuestClock::default())?;
         let answering = Answering::new(cfg, quoting, sealer.platform()?, checked.clone())?.map(Arc::new);
@@ -287,6 +294,7 @@ impl<'a> Member<'a> {
             sends,
             delivered: None,
             warm: None,
+            clock,
         })
     }
 }
@@ -334,6 +342,7 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
             sends: Arc::default(),
             delivered: None,
             warm: None,
+            clock: Arc::new(crate::clock::SystemClock),
         }
     }
 }

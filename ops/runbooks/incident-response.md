@@ -309,9 +309,10 @@ the certificate authority are all signs of a misbehaving host.
 
 1. Do not trust what the host says about the trading server. Trust the attestation, the signed
    answers, which `engine verify-response` checks, and the replay.
-2. For `clock_drift` and `trusted_time_unavailable`, fix the host's clock, and its UDP path to the
-   Roughtime servers. Both alerts halt sequencing by themselves, and sequencing resumes once the
-   time checks out again. [Trusted time](feed-and-custody-failures.md#trusted-time) has the details.
+2. For `clock_drift` and `trusted_time_unavailable`, check the host's UDP path to the Roughtime
+   servers, from which the trading server takes its time; the host's own clock plays no part. Both
+   alerts halt sequencing by themselves, and sequencing resumes once the time checks out again.
+   [Trusted time](feed-and-custody-failures.md#trusted-time) has the details.
 
 ### Checkpoints cannot resume
 

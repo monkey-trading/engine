@@ -159,7 +159,7 @@ The trading server rebuilds these stores from the log. None of these alerts affe
 | `venue_contract_unlisted` | Warning | A connection's symbol names a futures contract that the market's listing does not name, names a contract for a market that is not priced from futures, or names none for a market that is, so that symbol's quotes are held back. The fields and the resolution are those of `venue_market_unlisted`. Compare the symbol's contract with the market's contracts in `GET /v1/markets`, and follow [Futures markets](feed-and-custody-failures.md#futures-markets). |
 | `venue_token_failed` | Warning | CME Group's token endpoint failed or refused a request for a bearer token. The alert resolves at the next request that the endpoint grants. The alert's fields are `venue` and `feed`. Follow [CME Group's feed](feed-and-custody-failures.md#cme-groups-feed). |
 | `venue_message_refused` | Warning | A venue's message was refused, or CME Group or Alpaca refused a login or a subscription. The message is quoted only from a venue that holds no credential. Follow [Find what is down](feed-and-custody-failures.md#find-what-is-down), [CME Group's feed](feed-and-custody-failures.md#cme-groups-feed) or [Alpaca's feed](feed-and-custody-failures.md#alpacas-feed). |
-| `venue_clock_ahead` | Warning | A venue's timestamps are well ahead of the host's clock. Follow [Find what is down](feed-and-custody-failures.md#find-what-is-down). |
+| `venue_clock_ahead` | Warning | A venue's timestamps are well ahead of the server's clock. Follow [Find what is down](feed-and-custody-failures.md#find-what-is-down). |
 | `venue_delayed` | Warning | A venue's stream may be further behind than `feeds.venues.max_delay`, so its quotes do not count. Follow [Find what is down](feed-and-custody-failures.md#find-what-is-down). |
 | `prices_rejected` | Warning | The engine refused a price update, for the reason in the message. Follow [Find what is down](feed-and-custody-failures.md#find-what-is-down). |
 | `futures_roll_overdue` | Warning | A futures market is past its roll time, and no price gap between its contracts has been recorded. Follow [Futures markets](feed-and-custody-failures.md#futures-markets). |
@@ -183,8 +183,8 @@ The trading server rebuilds these stores from the log. None of these alerts affe
 
 | Alert | Level | What it means and what to do |
 | --- | --- | --- |
-| `clock_drift` | Critical | The host's clock, or a stamp, is outside the drift bound, and sequencing is halted. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
-| `host_clock_behind` | Warning | The host's clock has fallen a second behind monotonic time, and stamps keep pace with monotonic time. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
+| `clock_drift` | Critical | A Roughtime reading puts true time outside the drift bound of the server's clock, or a stamp is outside it, and sequencing is halted. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
+| `host_clock_behind` | Warning | The server's clock has fallen a second behind monotonic time, and stamps keep pace with monotonic time. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `trusted_time_unavailable` | Critical | No trusted time sample was taken within the grace period, and sequencing is halted. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `trusted_time_no_sample` | Warning | No trusted time sample could be taken. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |
 | `roughtime_server_failing` | Warning | One Roughtime server keeps failing. Follow [Trusted time](feed-and-custody-failures.md#trusted-time). |

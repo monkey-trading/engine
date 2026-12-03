@@ -158,6 +158,7 @@ async fn soak_live_venues() {
         NO_PRICE_AFTER,
         sources,
         watch::channel(Some(trusted_now())).1,
+        Arc::new(crate::clock::SystemClock),
     ));
     let mut feeds: Vec<_> = connections.iter().map(|conn| spawn(conn, timing, &tx)).collect();
     wait_priced(&tx, &CRYPTO, DEADLINE * 3, "start").await;

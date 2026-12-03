@@ -41,7 +41,8 @@ const GUEST_TSC_FREQ_MHZ_MASK: u64 = 0x3_FFFF;
 /// The least frequency the check accepts. Under it the firmware rounds the host's requested
 /// frequency below what the hardware reports, and the kernel calibrates against clocks the host
 /// emulates instead (`docs/enclave.md`, "The guest's clock"). 1000 MHz also bounds the whole-MHz
-/// rounding to 0.1%, the most a bound resting on the clock's rate can give up.
+/// rounding to 0.1%. The TSC_FACTOR the kernel takes off can put its frequency further from the
+/// counter's: 0.2% on the EPYC 8224P host (`docs/enclave.md`, "The clock's rate on the EPYC 8224P host").
 const MIN_GUEST_TSC_FREQ_MHZ: u64 = 1000;
 
 /// The guest kernel's clock as the start check reads it: the clocksource it times on and the

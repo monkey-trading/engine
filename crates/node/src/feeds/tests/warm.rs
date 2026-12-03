@@ -1,6 +1,7 @@
 //! A feed opened before its node runs, its quotes held back until the node lets them through, against
 //! a loopback Kraken that sends books and heartbeats and answers the opening ping.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use engine_core::command::Command;
@@ -10,7 +11,7 @@ use futures_util::StreamExt;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::clock::now_ms;
+use crate::clock::{SystemClock, now_ms};
 use crate::config::{Venue, VenueConnection, VenueSymbol};
 use crate::feeds::status::FeedStatus;
 use crate::feeds::tests::fake::{
@@ -41,7 +42,7 @@ async fn a_held_back_feed_sends_nothing_until_live_and_then_its_newest_kept_book
         Credentials::Public,
         fast(TIMEOUT),
         venue::tls_config().expect("tls config"),
-        (tx, Held { live: held, hours: Default::default() }),
+        (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
     ));
     let (mut ws, _) = accept(&listener).await;
@@ -87,7 +88,7 @@ async fn a_held_back_connection_that_drops_raises_nothing_and_starts_afresh_once
         Credentials::Public,
         timing,
         venue::tls_config().expect("tls config"),
-        (tx, Held { live: held, hours: Default::default() }),
+        (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
     ));
     // Four drops held back build its wait up to 1.6 s.
@@ -124,7 +125,7 @@ async fn stopping_the_feeds_closes_their_connections_at_once() {
             Credentials::Public,
             fast(TIMEOUT),
             venue::tls_config().expect("tls config"),
-            (tx, Held::never()),
+            (tx, Held::never(), Arc::new(SystemClock)),
             (FeedStatus::default(), 0),
         )
         .await;

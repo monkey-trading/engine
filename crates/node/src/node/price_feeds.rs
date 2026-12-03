@@ -16,6 +16,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tracing::info;
 
+use crate::clock::Clock;
 use crate::config::{FeedProvider, FeedsSection, VenueConnection};
 use crate::feeds;
 use crate::feeds::status::{Connection, FeedStatus, SymbolState, SymbolStatus};
@@ -49,14 +50,15 @@ pub(crate) struct Live {
 
 impl Warm {
     /// Opens `feeds`' warm venue connections with their quotes held back, on a channel of their own, judging
-    /// their markets' hours by `hours` until the engine answers; `None` for the mock feed, which opens
-    /// nothing.
+    /// their markets' hours by `hours` until the engine answers and their quotes' times by `clock`; `None`
+    /// for the mock feed, which opens nothing.
     /// Error cases:
     /// - as `spawn`
     pub(crate) fn open(
         feeds: &FeedsSection,
         delivered: &Delivered,
         hours: BTreeMap<MarketId, Schedule>,
+        clock: &Arc<dyn Clock>,
     ) -> anyhow::Result<Option<Self>> {
         if feeds.provider != FeedProvider::Venues {
             return Ok(None);
@@ -64,7 +66,7 @@ impl Warm {
         let (channel, (live, switch)) = (mpsc::channel(CHANNEL_CAPACITY), watch::channel(false));
         let (mut tasks, status) = (JoinSet::new(), FeedStatus::default());
         let held = Held { live: switch, hours: Arc::new(hours) };
-        spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), &status, Opens::Warm)?;
+        spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), (&status, clock), Opens::Warm)?;
         Ok(Some(Self { channel, feeds: Live { tasks, live, status } }))
     }
 }
@@ -104,7 +106,7 @@ pub(super) fn channel(warm: Option<Warm>, status: &mut FeedStatus) -> (Channel, 
 
 /// Starts the node's price feeds: lets through the quotes of those a member opened before its turn and
 /// spawns the rest, the connections that open only at the turn (`VenueConnection::warms`), or spawns
-/// all of `feeds`', sending to `tx` and reporting to `status`.
+/// all of `feeds`', sending to `tx`, reporting to `status` and reading their quotes' times by `clock`.
 /// Error cases:
 /// - as `spawn`
 pub(super) fn start(
@@ -113,13 +115,14 @@ pub(super) fn start(
     (feeds, delivered): (FeedsSection, &Delivered),
     tx: &mpsc::Sender<Request>,
     status: &FeedStatus,
+    clock: &Arc<dyn Clock>,
 ) -> anyhow::Result<()> {
     match warm {
         Some(warm) => {
             warm.start(tasks);
-            spawn(tasks, feeds, delivered, (tx, &Held::never()), status, Opens::Rest)
+            spawn(tasks, feeds, delivered, (tx, &Held::never()), (status, clock), Opens::Rest)
         }
-        None => spawn(tasks, feeds, delivered, (tx, &Held::never()), status, Opens::All),
+        None => spawn(tasks, feeds, delivered, (tx, &Held::never()), (status, clock), Opens::All),
     }
 }
 
@@ -156,7 +159,7 @@ impl Opens {
 }
 
 /// Spawns into `tasks` the feeds `feeds` configures that `opens` includes, each sending its prices to
-/// `tx` as `held` lets it.
+/// `tx` as `held` lets it, reporting to `status` and reading the time from `clock`.
 /// Error cases:
 /// - `provider = "venues"` without `[feeds.venues]`, or the venues' TLS config or a connection's
 ///   credentials do not read
@@ -165,14 +168,14 @@ fn spawn(
     feeds: FeedsSection,
     delivered: &Delivered,
     (tx, held): (&mpsc::Sender<Request>, &Held),
-    status: &FeedStatus,
+    (status, clock): (&FeedStatus, &Arc<dyn Clock>),
     opens: Opens,
 ) -> anyhow::Result<()> {
     match feeds.provider {
         FeedProvider::Mock => {
-            let feed_tx = tx.clone();
+            let (feed_tx, clock) = (tx.clone(), clock.clone());
             tasks.spawn(async move {
-                feeds::run_mock(&feeds, feed_tx).await;
+                feeds::run_mock(&feeds, feed_tx, clock.as_ref()).await;
                 ("feeds", Ok(()))
             });
         }
@@ -202,9 +205,9 @@ fn spawn(
                 }
                 let credentials = delivered.credentials(&conn, &tls, timing.timeout)?;
                 info!(venue = name, url = %conn.url, symbols = conn.symbols.len(), "starting venue feed");
-                let (report, held) = ((status.clone(), index), held.clone());
+                let (report, held, wall) = ((status.clone(), index), held.clone(), clock.clone());
                 tasks.spawn(async move {
-                    (name, venue::run_reporting(conn, credentials, timing, tls, (feed_tx, held), report).await)
+                    (name, venue::run_reporting(conn, credentials, timing, tls, (feed_tx, held, wall), report).await)
                 });
             }
         }

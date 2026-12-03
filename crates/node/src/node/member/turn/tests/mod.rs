@@ -129,6 +129,7 @@ impl Fixture {
             sends: Default::default(),
             delivered: None,
             warm: None,
+            clock: Arc::new(crate::clock::SystemClock),
         }
     }
 

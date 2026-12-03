@@ -14,8 +14,8 @@ impl ApiState {
     /// Error cases:
     /// - the sequencer has stopped
     pub(super) async fn operating_state(&self) -> Result<StatusView, ApiError> {
-        let (status, time) = (self.status.clone(), self.signing.time_state());
-        self.read(move |engine| status.view(engine, time)).await
+        let (status, time, now_ms) = (self.status.clone(), self.signing.time_state(), self.clock.now_ms());
+        self.read(move |engine| status.view(engine, time, now_ms)).await
     }
 }
 

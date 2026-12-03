@@ -163,6 +163,7 @@ async fn dev_scenario_venue_load() {
         NO_PRICE_AFTER,
         sources,
         watch::channel(Some(trusted_now())).1,
+        Arc::new(crate::clock::SystemClock),
     ));
 
     // Coinbase's books at the depth Coinbase sends, and Kraken's, each behind a link of its own.

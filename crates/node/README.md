@@ -10,8 +10,8 @@ state root with a key that only its enclave holds, serves the REST API and the W
 reads deposits from the custody vault, and takes prices from the venues' feeds.
 
 The host machine controls the enclave's clock, disk and network, so the server trusts none of them
-without a check. It bounds the host's clock with signed Roughtime readings, refuses a log that
-does not match the checkpoints the vault holds, and terminates TLS inside the enclave. The same
+without a check. It takes its time from signed Roughtime readings, refuses a log that does not match
+the checkpoints the vault holds, and terminates TLS inside the enclave. The same
 binary also replays a published log, verifies attestations and signed answers, and provides the
 operator's signing tools.
 

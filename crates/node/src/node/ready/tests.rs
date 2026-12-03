@@ -151,6 +151,7 @@ async fn run_member(
     let mut running = Box::pin(crate::node::serve_node(
         &cfg,
         metrics.clone(),
+        Arc::new(crate::clock::SystemClock),
         &mut routing,
         None,
         &keys,
@@ -298,8 +299,9 @@ async fn a_start_that_is_not_a_members_checks_its_genesis_staking_config_against
     };
     let keys = crate::node::KeyStart::default();
     let mut chain_read = false;
+    let (clock, read) = (Arc::new(crate::clock::SystemClock), &mut chain_read);
     let serving =
-        crate::node::serve_node(&cfg, metrics, &mut routing, None, &keys, &delivered, &mut chain_read, None, None);
+        crate::node::serve_node(&cfg, metrics, clock, &mut routing, None, &keys, &delivered, read, None, None);
     let outcome = tokio::time::timeout(Duration::from_secs(60), serving).await.expect("the start refused, not served");
     let Err(err) = outcome else { panic!("a start whose staking contract cannot be read served") };
     assert!(format!("{err:#}").contains("the config's genesis: cannot read the staking contract"), "{err:#}");

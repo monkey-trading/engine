@@ -25,7 +25,7 @@ enum Halt {
 
 /// Why a stamp was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Refusal {
+pub(super) enum Refusal {
     /// The stamp, or the host clock reading it came from, is not within the drift bound of every
     /// time the sample allows.
     Drift { host_ms: Millis, earliest_ms: Millis, latest_ms: Millis },
@@ -206,8 +206,8 @@ impl TimeGate {
             // The readings change from stamp to stamp, so they go in the message, not the episode key.
             Refusal::Drift { host_ms, earliest_ms, latest_ms } => error!(
                 alert = "clock_drift",
-                "host clock or stamp is not within the drift bound of trusted time: sequencing halted \
-                 (stamp {ts}, host {host_ms}, trusted {earliest_ms} to {latest_ms}, bound {}ms)",
+                "the clock or stamp is not within the drift bound of trusted time: sequencing halted \
+                 (stamp {ts}, clock {host_ms}, trusted {earliest_ms} to {latest_ms}, bound {}ms)",
                 self.max_drift_ms
             ),
             Refusal::NoSample { waited, sampled } => error!(
@@ -328,7 +328,13 @@ fn widened_millis(elapsed: Duration, slow_ppm: u64) -> Millis {
 /// Why `ts`, stamped from `host_ms`, may not be logged at `now` under `sample`, if it may not: the
 /// sample is older than the grace, or either time is not within `max_drift_ms` of every time the
 /// sample allows.
-fn check_sample(sample: &Sample, max_drift_ms: Millis, host_ms: Millis, ts: Millis, now: Instant) -> Option<Refusal> {
+pub(super) fn check_sample(
+    sample: &Sample,
+    max_drift_ms: Millis,
+    host_ms: Millis,
+    ts: Millis,
+    now: Instant,
+) -> Option<Refusal> {
     let age = now.saturating_duration_since(sample.at);
     if age > NO_SAMPLE_GRACE {
         return Some(Refusal::NoSample { waited: age, sampled: true });
