@@ -409,8 +409,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         (order[0], order[1]) = (bob, carol);
         _aliceIsTheSource(order, false, false);
         for (uint256 i = 0; i < 300; ++i) {
-            vm.prank(bob);
-            registry.setRelease(_digest(2), CONFIG);
+            _moveRelease(bob, 200, i);
         }
         (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, 0);
         assertGt(revisions.length, 300);

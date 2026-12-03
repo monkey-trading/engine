@@ -88,8 +88,7 @@ contract LivenessGasTest is LivenessTest {
         uint256 made = 0;
         for (uint256 k = 0; k < 2; ++k) {
             for (; made < counts[k]; ++made) {
-                vm.prank(alice);
-                registry.setRelease(_digest(1), CONFIG);
+                _moveRelease(alice, 200, made);
             }
             (OperatorSchedule.Assignment memory assignment, OperatorSchedule.Revision[] memory list) =
                 schedule.assignmentOf(turn, position);

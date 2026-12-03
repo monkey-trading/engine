@@ -566,6 +566,7 @@ In these steps the running release is `A` and the new release is `B`.
 
    - `NotRegistered`, when the account has no candidacy;
    - `ReleaseNotApproved(<release>)`, when the approval in step 2 has not executed;
+   - `ReleaseUnchanged`, when the candidate already holds the release;
    - `ElectionPending`, when an election or promotion that replaces you, or names you, waits to take
      effect. Upgrade after it takes effect, or let the successor run its own release;
    - `CandidateCapReached`, when your candidacy was delisted and the list is full. The operator in

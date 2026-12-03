@@ -301,6 +301,7 @@ contract OperatorRegistry {
     error ReleaseTaken(address candidate);
     error BondBelowMinimum(uint256 bond, uint256 minimum);
     error OperatorCannotLeave();
+    error ReleaseUnchanged();
     error UnauthorizedAdminKey();
     error RotationUnchanged(bool enabled);
     error EpochNotEnded(uint256 endsAt);
@@ -502,7 +503,8 @@ contract OperatorRegistry {
     /// is one-way: the approval of each release it leaves is withdrawn — the candidacy's, and for
     /// the operator in effect the one it ran, which a deployment or an installation may have named
     /// apart from its candidacy — so moving back needs the timelock to approve it again, as naming a
-    /// release does while rotation is off. A candidate whose registered release was unapproved is
+    /// release does while rotation is off. A move to the release the caller already holds, as the operator in
+    /// effect or as a candidate, is refused (`ReleaseUnchanged`). A candidate whose registered release was unapproved is
     /// listed again, under the candidate cap. While an election or promotion waits to take effect,
     /// neither the operator it replaces nor the candidate it names may move: the election keeps the
     /// release and the handover source it was made with. A turn member's move names the new release
@@ -517,6 +519,7 @@ contract OperatorRegistry {
         if (!releaseApproved[keccak256(abi.encode(msg.sender, release))]) revert ReleaseNotApproved(release);
         _settle();
         bool operator = msg.sender == current.candidate;
+        if (release == (operator ? current.release : registered.release)) revert ReleaseUnchanged();
         if (pending.effectiveAt != 0 && (operator || msg.sender == pending.candidate)) revert ElectionPending();
         _leave(msg.sender, registered.release, release);
         registered.release = release;

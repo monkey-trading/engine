@@ -159,6 +159,17 @@ abstract contract RegistryTest is GovernanceTest {
         return keccak256(abi.encodePacked(hex"1901", domain, structHash));
     }
 
+    /// @dev Has the timelock approve release `seed` for `member`, then has `member` move to it. A move
+    /// withdraws the approval of the release it leaves and is refused for the one held, so repeated moves
+    /// alternate between two releases (`seed` and `seed + 1`) by `step`.
+    function _moveRelease(address member, uint256 seed, uint256 step) internal {
+        uint256 target = seed + (step % 2);
+        vm.prank(address(governance));
+        registry.setReleaseApproval(member, _digest(target), CONFIG, true);
+        vm.prank(member);
+        registry.setRelease(_digest(target), CONFIG);
+    }
+
     /// @dev Stakes `stake` for `candidate`, registers it with a minimum bond and release `seed`, and
     /// has the timelock approve that release. The authorization is read before the prank: the view
     /// call would otherwise consume it.
