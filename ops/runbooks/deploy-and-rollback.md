@@ -458,6 +458,10 @@ already names.
 5. **Deploy the parameter vote** on Arbitrum, over the schedule, with the `[parameter_vote]`
    windows.
 
+   Each window must be at most the staking contract's unstake cooldown, which
+   `cast call $STAKING 'cooldown()(uint256)' --rpc-url $RPC` prints, or the constructor reverts
+   `WindowAboveCooldown`.
+
    **Changes the live system.** The owner must approve the deployment.
 
    ```shell

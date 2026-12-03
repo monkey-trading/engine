@@ -45,7 +45,7 @@ contract ParameterVote {
     /// @notice The longest command a proposal takes, in bytes.
     uint256 public constant MAX_COMMAND_BYTES = 32_768;
 
-    /// @notice The longest window either path may have, in seconds.
+    /// @notice The longest window either path may have, in seconds; the staking cooldown may cap it lower.
     uint64 public constant MAX_WINDOW = 30 days;
 
     /// @notice The schedule whose rotation sets vote.
