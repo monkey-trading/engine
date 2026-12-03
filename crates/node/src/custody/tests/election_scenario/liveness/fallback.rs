@@ -17,8 +17,8 @@
 //!    the first resumed block, and the turn's member, A, takes the turn;
 //! 4. at the next boundary A refuses every successor: the callers skip past B to C, A beats on and
 //!    stops by its own clock before a promotion past it becomes legal, the promotion moves the vault's
-//!    signer to D's standby key within `heartbeatMisses + 1` slots of the boundary plus a poll, and a
-//!    checkpoint signed by A's key is refused;
+//!    signer to D's standby key once C's take window has run, a slot past `heartbeatMisses + 1` slots
+//!    of the boundary, plus a poll, and a checkpoint signed by A's key is refused;
 //! 5. no seed was relayed for the turn after: the members' fallback fixers fix it through the receiver,
 //!    which records the hash of the block the first fix landed in, made from the turn's draw deadline.
 
@@ -77,8 +77,9 @@ const B: usize = 1;
 const C: usize = 2;
 const D: usize = 3;
 /// The heartbeat rule: 30 s slots, 20 s tolerance, 3 misses, 10 blocks, so a promotion past an untaken
-/// turn is due five slots after its boundary, two past the take window's first skip and one before its
-/// second.
+/// turn is due five slots after its boundary, or once a skip's take window has run if that is later: the
+/// first skip falls due three slots after the boundary, and the promotion with the second, at the end of
+/// the first's window.
 const RULE: (u64, u64, u16, u16) = (30, 20, 3, 10);
 /// The take window, in slots, its bounds, and the heartbeat rule's bounds under a 5 s switch budget: one
 /// slot past the minimum's first, 30 s at the shortest interval, exceeds the budget plus the longest
@@ -195,10 +196,14 @@ async fn dev_scenario_a_down_successor_falls_back_to_the_next_member() {
     world.draw(turns[4]).await;
     warp(&world.chain, &world.clock, boundary(turns[4]) + 1).await;
     let (promoted_at, fenced_at) = world.until_promoted().await;
-    let window = (u64::from(RULE.2) + 2) * RULE.0;
     assert!(fenced_at < promoted_at, "A fenced at {fenced_at}, not before the promotion at {promoted_at}");
+    // The promotion waits out the take window of C's skip, at position 1, past the untaken count.
+    let skipped = world.chain.view(schedule, assignmentOfCall { turn: turns[4], position: 1 }).await._0;
+    assert_eq!((skipped.candidate, skipped.reason), (world.members[C].candidate, 1), "the skip named C");
+    let counted = (boundary(turns[4]) / RULE.0 + u64::from(RULE.2) + 2) * RULE.0;
+    let window = (skipped.at / RULE.0 + u64::from(TAKE) + 1) * RULE.0;
     assert!(
-        promoted_at <= boundary(turns[4]) + window + 15,
+        promoted_at <= counted.max(window) + 15,
         "promoted {} s after the boundary",
         promoted_at - boundary(turns[4])
     );

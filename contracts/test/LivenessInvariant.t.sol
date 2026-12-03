@@ -52,7 +52,8 @@ contract LivenessInvariantTest is LivenessTest {
     /// @dev `promotionDueAt` as its doc comment states it, read from the heads, latches and marks on
     /// chain: the earlier of the missed-head count, from the later slot of the epoch's latest head and of
     /// the signer change over `misses` slots, and, while the turn's current assignment is unlatched, the
-    /// untaken-turn count, from the later slot of the boundary and of the signer change over `misses + 1`.
+    /// untaken-turn count, from the later slot of the boundary and of the signer change over `misses + 1`,
+    /// and no earlier than `skipDueAt`, the end of the take window, while that assignment is a skip.
     function _modelDue() internal view returns (uint64 due) {
         (uint64 interval,, uint16 misses,) = schedule.liveness();
         (,,,, uint64 postedAt) = logHeads.heads(vault.signerEpoch());
@@ -65,6 +66,7 @@ contract LivenessInvariantTest is LivenessTest {
         uint64 since = schedule.boundary(turn) / interval;
         if (changed > since) since = changed;
         uint64 untaken = _modelCount(since, misses + 1, interval);
+        if (schedule.turnOf(turn).reason == 1 && schedule.skipDueAt() > untaken) untaken = schedule.skipDueAt();
         if (untaken < due) due = untaken;
     }
 
