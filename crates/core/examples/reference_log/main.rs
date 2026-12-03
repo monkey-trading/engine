@@ -5,6 +5,7 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 mod helpers;
+mod late;
 mod session;
 mod stress;
 mod v10;

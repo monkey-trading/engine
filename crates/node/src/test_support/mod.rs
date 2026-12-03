@@ -3,6 +3,7 @@
 
 mod alerts;
 mod copy;
+mod covered;
 pub(crate) mod events;
 mod guaranteed;
 mod ports;

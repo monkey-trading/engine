@@ -5,12 +5,14 @@
 
 use engine_core::command::{MultiLeg, MultiOrderRequest};
 
-use super::session_keys::registration;
-use super::spreads::price;
-use super::*;
+use crate::api::access_tests::session_keys::registration;
+use crate::api::access_tests::spreads::price;
+use crate::api::access_tests::*;
+
+mod scenario;
 
 /// A leg in `market` of `qty` quoted at `quoted`.
-pub(super) fn leg(market: u32, side: Side, qty: &str, quoted: i64) -> MultiLeg {
+pub(in crate::api::access_tests) fn leg(market: u32, side: Side, qty: &str, quoted: i64) -> MultiLeg {
     MultiLeg { market, side, qty: qty.parse().unwrap(), quoted: Fixed::from_int(quoted) }
 }
 
@@ -20,7 +22,7 @@ fn pair() -> Vec<MultiLeg> {
 }
 
 /// A signed multi-leg order of `legs` for `account`, signed by `signer` with `nonce`, as a JSON body.
-pub(super) fn multi(
+pub(in crate::api::access_tests) fn multi(
     account: &SigningKey,
     signer: &SigningKey,
     nonce: u64,
@@ -31,7 +33,7 @@ pub(super) fn multi(
 }
 
 /// `multi`, expiring at `expires_at`.
-pub(super) fn multi_until(
+pub(in crate::api::access_tests) fn multi_until(
     account: &SigningKey,
     signer: &SigningKey,
     nonce: u64,
@@ -46,11 +48,11 @@ pub(super) fn multi_until(
     json!(request)
 }
 
-pub(super) fn types(events: &Value) -> Vec<&str> {
+pub(in crate::api::access_tests) fn types(events: &Value) -> Vec<&str> {
     events.as_array().unwrap().iter().map(|event| event["type"].as_str().unwrap()).collect()
 }
 
-pub(super) fn logged(node: &Node) -> Vec<u64> {
+pub(in crate::api::access_tests) fn logged(node: &Node) -> Vec<u64> {
     node.entries()
         .iter()
         .filter_map(|entry| match entry {
@@ -62,7 +64,7 @@ pub(super) fn logged(node: &Node) -> Vec<u64> {
         .collect()
 }
 
-pub(super) async fn next_nonce(node: &Node, account: &SigningKey) -> u64 {
+pub(in crate::api::access_tests) async fn next_nonce(node: &Node, account: &SigningKey) -> u64 {
     let id = eip712::address(account.verifying_key());
     node.get(&format!("/v1/accounts/{id}/nonce")).await["next_nonce"].as_u64().unwrap()
 }
@@ -201,7 +203,7 @@ async fn only_a_multi_leg_order_over_held_markets_takes_the_screening_reserve() 
     node.onboard(&account).await;
     price(&node, 2, "3000").await;
     let held = |markets: &'static [u32]| {
-        node.state.query(move |engine| crate::api::actions::holds_every_leg(engine, id, markets))
+        node.state.query(move |engine| crate::api::multi::holds_every_leg(engine, id, markets))
     };
     assert!(!held(&[1, 2]).await.unwrap(), "nothing held");
     let (status, events) = node

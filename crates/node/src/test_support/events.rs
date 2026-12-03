@@ -19,7 +19,7 @@ use engine_core::sub_accounts::{
 };
 use engine_core::types::{AccountId, Side};
 
-use super::guaranteed;
+use super::{covered, guaranteed};
 
 /// One event of each kind and an order rejection for each reason; a new variant needs a sample here.
 pub fn every_event() -> Vec<Event> {
@@ -407,99 +407,6 @@ pub fn every_event() -> Vec<Event> {
             reason: Reject::TransferTarget,
         }),
     ]);
-    for event in &events {
-        match event {
-            Event::CorporateActionScheduled { .. }
-            | Event::CorporateEntitlementsCaptured { .. }
-            | Event::CorporateDividend { .. }
-            | Event::CorporateSplit { .. }
-            | Event::CorporateCashInLieu { .. }
-            | Event::CorporateActionApplied { .. }
-            | Event::CorporateActionFailed { .. }
-            | Event::EligibilityAttested { .. }
-            | Event::EligibilityRejected { .. }
-            | Event::DepositHeld { .. }
-            | Event::DepositPending { .. }
-            | Event::Deposited { .. }
-            | Event::DepositRejected { .. }
-            | Event::CustodyDepositChanged { .. }
-            | Event::CustodyDepositRejected { .. }
-            | Event::WithdrawalApproved { .. }
-            | Event::WithdrawalQueued { .. }
-            | Event::WithdrawalQueueUpdated { .. }
-            | Event::WithdrawalRejected { .. }
-            | Event::HouseCapitalMoved { .. }
-            | Event::OrderAccepted { .. }
-            | Event::OrderRejected { .. }
-            | Event::MultiOrderAccepted { .. }
-            | Event::MultiOrderRejected { .. }
-            | Event::OrderCancelled { .. }
-            | Event::Fill(_)
-            | Event::CloseOut { .. }
-            | Event::BadDebt { .. }
-            | Event::WriteOffRepaid { .. }
-            | Event::Financing { .. }
-            | Event::FinancingApplied { .. }
-            | Event::BenchmarkRateMissing { .. }
-            | Event::BenchmarkRateObserved { .. }
-            | Event::BenchmarkRateUndated { .. }
-            | Event::MarketOpened { .. }
-            | Event::MarketClosed { .. }
-            | Event::MarketRolled { .. }
-            | Event::StressChanged { .. }
-            | Event::HouseLossChanged { .. }
-            | Event::PricesRejected { .. }
-            | Event::AdminApplied
-            | Event::AdminRejected { .. }
-            | Event::EmissionAllocated { .. }
-            | Event::EmissionPeriodClosed { .. }
-            | Event::EmissionPeriodsCancelled { .. }
-            | Event::Staked { .. }
-            | Event::Unstaked { .. }
-            | Event::StakingRejected { .. }
-            | Event::DistributionAllocated { .. }
-            | Event::OperatorShareAllocated { .. }
-            | Event::OperatorShareWithheld { .. }
-            | Event::OperatorFaultProven { .. }
-            | Event::OperatorFaultRefused { .. }
-            | Event::DistributionEpochClosed { .. }
-            | Event::DistributionEpochsSkipped { .. }
-            | Event::AwardApproved(_)
-            | Event::AwardPaid(_)
-            | Event::NotesSubscribed(_)
-            | Event::NotesRedemptionQueued(_)
-            | Event::NotesRedeemed(_)
-            | Event::NotesAccrued(_)
-            | Event::NoteTermsSet(_)
-            | Event::NotesRejected { .. }
-            | Event::StateCarried(_)
-            | Event::RotationSwitched { .. }
-            | Event::OperatorElected { .. }
-            | Event::OperatorInstalled { .. }
-            | Event::ElectionRejected { .. }
-            | Event::RotationSetAdopted { .. }
-            | Event::TurnAssigned { .. }
-            | Event::TurnRefused { .. }
-            | Event::TurnTaken { .. }
-            | Event::TurnTakenRejected { .. }
-            | Event::ProposalScheduled { .. }
-            | Event::RestrictionApplied { .. }
-            | Event::ProposalRefused { .. }
-            | Event::RestrictionLapsed { .. }
-            | Event::SessionKeyRegistered { .. }
-            | Event::SessionKeyRevoked { .. }
-            | Event::SessionKeyRejected { .. }
-            | Event::PositionLevelsSet { .. }
-            | Event::PositionLevelTriggered { .. }
-            | Event::GuaranteedStopFilled(_)
-            | Event::PositionLevelsRemoved { .. }
-            | Event::SubAccountOpened(_)
-            | Event::SubAccountRejected(_)
-            | Event::FundsTransferred(_)
-            | Event::FundsReceived(_)
-            | Event::TransferRejected(_)
-            | Event::CatchUpDeferred { .. } => {}
-        }
-    }
+    covered::every_variant(&events);
     events
 }

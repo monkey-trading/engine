@@ -15,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(
-  api::access_tests::multi_scenario::dev_scenario_a_multi_leg_order_fills_every_leg_or_none
+  api::access_tests::batch::multi::scenario::dev_scenario_a_multi_leg_order_fills_every_leg_or_none
 )
 for test in "${tests[@]}"; do
   output=$(cargo test -p engine-node --lib --locked "$test" -- --exact 2>&1) || { echo "$output"; exit 1; }
