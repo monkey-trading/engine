@@ -36,7 +36,7 @@ def rung_spacing_bps(cur, kind, ladder_rows, spot):
 def spot_band(cur, kind, ladder_rows, spot, window_min):
     """The prices of the index between which the settlement window and its rule still hold on the ladder as it rounds: the step at
     the 10th percentile level is the one used (the round number nearest half a deviation at that price), and a bad quote
-    moves the window's average by no more than `REACH` of the rung it leaves. Prices in USD, found on a 0.5% grid."""
+    moves the window's average by no more than `REACH` of the rung it leaves. Prices in USD, the unbroken run around the reference price on a 0.5% grid."""
     row = [r for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
            and r["half_width_sd"] == HALF_WIDTH_SD][0]
     step, sd = row["step_usd"], row["sd_bps"] / 1e4
@@ -50,9 +50,16 @@ def spot_band(cur, kind, ladder_rows, spot, window_min):
         return ladder_step(kind, ALPHA, sd, s, ladder_step("daily", ALPHA, daily_sd, s) if daily_sd else None)
 
     ok = lambda s: step_at(s) == step and shift <= P.REACH * step / s * 1e4
-    grid = [spot * 1.005 ** i for i in range(-200, 201)]
-    inside = [s for s in grid if ok(s)]
-    return (min(inside), max(inside)) if inside else (spot, spot)
+    lo = hi = spot  # the unbroken run of prices on a 0.5% grid that holds the reference price: past a gap the rule fails somewhere between
+    for i in range(1, 201):
+        if not ok(spot * 1.005 ** i):
+            break
+        hi = spot * 1.005 ** i
+    for i in range(1, 201):
+        if not ok(spot * 1.005 ** -i):
+            break
+        lo = spot * 1.005 ** -i
+    return lo, hi
 
 
 def ceiling_spacing_bps(spacing_bps, spot, band_high):

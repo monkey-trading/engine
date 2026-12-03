@@ -31,9 +31,11 @@ def covered_sd(n, step, spot, sd):
 
 
 def weekly_step(step, daily_step):
-    """The weekly step as the whole number of daily steps nearest it (at least one), so that every weekly strike is a fixed distance
-    from the daily grid once the weekly grid is shifted by part of a daily rung."""
-    return daily_step * max(1, round(step / daily_step))
+    """The weekly step as the whole number of daily steps nearest it in log distance, as `round_step` measures it (at least one; a tie
+    takes the larger), so that every weekly strike is a fixed distance from the daily grid once the weekly grid is shifted by part of a
+    daily rung."""
+    lo = max(1, math.floor(step / daily_step + 1e-9))
+    return daily_step * min((lo, lo + 1), key=lambda k: (abs(math.log(step / (k * daily_step))), -k))
 
 
 def ladder_step(kind, alpha, sd, spot, daily_step=None):

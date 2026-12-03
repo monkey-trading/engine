@@ -195,7 +195,7 @@ attacker who sees the average near a strike needs less, and the ceiling falls st
 | ETH hourly | $0 | $10 | $110 | $1,500 |
 | BTC daily | $780 | $11,000 | $130,000 | $380,000 |
 | ETH daily | $6,000 | $32,000 | $130,000 | $400,000 |
-| BTC weekly | $17,000 | $240,000 | $440,000 | $1,400,000 |
+| BTC weekly | $110,000 | $340,000 | $1,000,000 | $2,400,000 |
 | ETH weekly | $76,000 | $250,000 | $670,000 | $2,200,000 |
 
 A longer window multiplies the ceiling and divides the bad quote's move, and costs variance and answers (BTC,
@@ -222,7 +222,7 @@ A rung is `alpha` standard deviations of the bet's life, in the quote's own devi
 out to `H` deviations either side of the index, as round numbers: the strike step is the one of 1, 2, 2.5 and
 5 times a power of ten nearest `alpha` times a deviation at listing, in dollars. At `alpha` 0.5 adjacent yes
 prices at the money differ by 15 to 22 cents at the median level, which a trader reads as a change of odds. At
-0.25 they differ by 8 to 12 and the ladder holds twice the markets, and at 0.75 by 21 to 37
+0.25 they differ by 8 to 13 and the ladder holds twice the markets, and at 0.75 by 21 to 37
 (`results/ladder.csv`). The length covers 2.5 deviations either side. History settles outside a ladder that
 long at most 4% to 7.2% of the time (the tails above, taken at the ladder's nearer end on both sides, so a
 bound), and a yes price at an end rung is floored at 2.5 deviations at 3% to 4%; the rounded ladders reach
@@ -231,8 +231,8 @@ beyond that, to 1.4% to 2.8% at the median level.
 | BTC at the minute data's last price, $83,678 | Hourly | Daily | Weekly |
 |---|---|---|---|
 | A deviation of the quote at the median level | 26.5 bps | 150 bps | 435 bps |
-| Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $2,000 |
-| Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 17 |
+| Strike step at the 10th, 50th and 90th percentile of the quoted level | $100, $100, $200 | $500, $500, $1,000 | $2,000, $2,000, $3,000 |
+| Rungs, same levels | 13, 15, 11 | 15, 17, 13 | 11, 13, 13 |
 | Yes price step at the money | 0.18 | 0.16 | 0.22 |
 | Settles outside the ladder, at most | 6.4% | 5.4% | 6.4% |
 | Series listed a year, one market | 131,400 | 6,205 | 676 |
@@ -318,8 +318,8 @@ bound a day's loss, which also takes the marks at its start: a bet bought before
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars. A strike of a daily BTC bet may
-pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $180,000: the
-ceiling its own push would allow, $440,000, less the 2 daily strikes the same push still reaches (see [the
+pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $740,000: the
+ceiling its own push would allow, $1,000,000, less the 2 daily strikes the same push still reaches (see [the
 offset grids](#the-offset-grids)).
 
 ### The offset grids
@@ -332,12 +332,15 @@ every weekly strike lies half a daily rung from the nearest daily one, and a dai
 rung, reaches none. A weekly push, a quarter of a weekly rung, still sweeps up to 2 daily strikes around the
 weekly strike it flips, shifted or not, so the weekly ceiling is the cost of its push less those daily
 ceilings: everything one push flips pays no more than the push costs. A weekly step is the whole number of
-daily steps nearest the round number its own rule gives, and the days of a week keep the daily step the weekly
-was listed with, whatever their own level, so the shift holds all week; a daily step held larger or smaller
-than a day's own only widens or narrows its rungs, and the ceilings are priced at the 10th percentile level's
-step. Where the weekly step is not a whole multiple of the daily step the grids may coincide, and the stage
-nets as if they do. The shift is `strike_offset_of_daily_rung_bps` in the proposal. The house's simulated day
-lists its strikes at the series' listing index, with no rounding or shift (see the limits).
+daily steps nearest the round number its own rule gives, in log distance as the round steps are measured and a
+tie taking the larger, and the days of a week keep the daily step the weekly was listed with, whatever their
+own level, so the shift holds all week. A held step wider than a day's own only widens its rungs; one
+narrower, because the index has risen past the step's band mid-week, narrows them below what the daily ceiling
+was priced on, so the daily ceilings hold only while the index stays inside the held step's band for the week
+(`spot_band_low_usd` and `spot_band_high_usd`), and a refresh takes effect for the next weekly's listing, not
+for the week in force. The stage nets the weekly ceiling as if the grids coincide for steps given by hand that
+are not whole multiples. The shift is `strike_offset_of_daily_rung_bps` in the proposal. The house's simulated
+day lists its strikes at the series' listing index, with no rounding or shift (see the limits).
 
 ### Hourly expiries
 
@@ -398,7 +401,7 @@ max_strike_payout_usdc = "130000"
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
 | Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
 | Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
-| Per-strike ceiling | $130,000 | $180,000 | $130,000 | $410,000 |
+| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
 of 2.5, the start of the floors at one deviation, the share of series (a tenth) a strike cap may bind in, the

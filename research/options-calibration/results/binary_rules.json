@@ -69,16 +69,16 @@
     "base_spread": 0.035,
     "spacing_bps": 239.0106203174085,
     "spot_band_low_usd": 78034.72999689443,
-    "spot_band_high_usd": 193424.36141545806,
-    "ceiling_spacing_bps": 103.39959172485935,
-    "shift_bps": 25.849897931214837,
+    "spot_band_high_usd": 122856.8997569001,
+    "ceiling_spacing_bps": 162.79101979273838,
+    "shift_bps": 40.697754948184595,
     "attack_cost_usd": {
      "one_venue": null,
-     "both_venues": 14755.190702838268,
-     "cheapest": 14755.190702838268
+     "both_venues": 36412.74420096715,
+     "cheapest": 36412.74420096715
     },
-    "payout_ceiling_usdc": 440000.0,
-    "payout_ceiling_one_sweep_usdc": 14000.0,
+    "payout_ceiling_usdc": 1000000.0,
+    "payout_ceiling_one_sweep_usdc": 36000.0,
     "bad_quote_shift_bps": 0.4166666666666667,
     "flip_mean": 0.00784313725490196,
     "lag_spread_at_cutoff": 0.09108841140356923,

@@ -185,17 +185,26 @@ def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top():
 
 
 def test_a_weekly_step_follows_the_daily_step_it_is_held_with():
-    assert L.ladder_step("daily", 0.5, 0.0027, 83_000.0) == B.round_step(0.5 * 0.0027 * 83_000.0)
-    d = L.ladder_step("daily", 0.5, 0.0027, 83_000.0)
-    w = L.ladder_step("weekly", 0.5, 0.0195, 83_000.0, d)
-    assert P.steps_compatible(w, d) and w >= d
+    d = L.ladder_step("daily", 0.5, 0.02, 100_000.0)
+    assert d == 1000.0 and B.round_step(0.5 * 0.05 * 100_000.0) == 2500.0  # the round weekly step is not a multiple of the daily one
+    w = L.ladder_step("weekly", 0.5, 0.05, 100_000.0, d)
+    assert w == 3000.0  # the nearest whole multiple in log distance; 2,000 and 3,000 are the candidates and 3,000 is nearer 2,500
+    assert L.weekly_step(2400.0, 1000.0) == 2000.0 and L.weekly_step(2600.0, 1000.0) == 3000.0 and L.weekly_step(100.0, 500.0) == 500.0
 
 
-def test_the_weekly_band_uses_the_weekly_step_rule_and_holds_the_reference_price():
+def test_the_weekly_band_uses_the_weekly_step_rule_and_is_one_unbroken_run():
     from opts import stage_binrules as R
-    rows = [{"currency": "BTC", "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": sd,
-             "step_usd": L.ladder_step(k, 0.5, sd / 1e4, 150_000.0, 1000.0 if k == "weekly" else None)} for k, sd in (("daily", 27.0), ("weekly", 195.0))]
-    rows[0]["step_usd"] = L.ladder_step("daily", 0.5, 0.0027, 150_000.0)
-    rows[1]["step_usd"] = L.ladder_step("weekly", 0.5, 0.0195, 150_000.0, rows[0]["step_usd"])
-    lo, hi = R.spot_band("BTC", "weekly", rows, 150_000.0, 30)
-    assert lo <= 150_000.0 <= hi
+    d = L.ladder_step("daily", 0.5, 0.02, 100_000.0)
+    step = L.ladder_step("weekly", 0.5, 0.05, 100_000.0, d)
+    rows = [{"currency": "BTC", "kind": "daily", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": 200.0, "step_usd": d},
+            {"currency": "BTC", "kind": "weekly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": 500.0, "step_usd": step}]
+    lo, hi = R.spot_band("BTC", "weekly", rows, 100_000.0, 30)
+
+    def at(s):
+        return L.ladder_step("weekly", 0.5, 0.05, s, L.ladder_step("daily", 0.5, 0.02, s))
+
+    def ok(s):
+        return at(s) == step and P.bad_quote_shift_bps(30) <= P.REACH * step / s * 1e4
+
+    assert lo < 100_000.0 < hi and ok(lo) and ok(hi)
+    assert not ok(lo / 1.005) and not ok(hi * 1.005)
