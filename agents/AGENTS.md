@@ -504,7 +504,8 @@ an index: load only the rule whose hint matches the current action.
   the registry's recorded source and fetches the published log first), the trusted time check against
   Roughtime servers with sequenced time held to monotonic time's pace (`clock.rs`), and the node's one clock
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
-  after it but across a gap past the grace (keeping its fitted rate within the bound), its rate fitted over
+  after it but across a gap past the grace, for a sample within the drift bound widened by 1.25% of the gap
+  (`GAP_DRIFT_PPB`, keeping the fitted rate; beyond it `clock_drift` halts), its rate fitted over
   three hours and each error slewed off, the stamp pace starting from it when a halt ends, read by the
   sequencer, the feeds (whose venue connections open only after the first sample), the API and a member's
   standby, and inside the enclave keeping the guest's wall clock within 100 ms of it at each sample and every

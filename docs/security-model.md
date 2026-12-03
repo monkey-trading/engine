@@ -1682,12 +1682,15 @@ its clock is monotonic time moved onto true time by the signed Roughtime samples
 enclave it sets the wall clock to that clock, at each sample and every 10 seconds between them,
 whenever the two are more than 100 milliseconds apart:
 
-- The first sample sets the clock, as does the first after a gap longer than the 60-second grace, by
-  which time sequencing has halted. Otherwise the clock never steps or runs backwards. It runs at a
-  rate fitted across the last three hours of samples, within 0.5% of monotonic time's, and slews off
-  each sample's error at no more than 0.25%.
+- The first sample sets the clock. Otherwise the clock never steps or runs backwards but after a gap
+  in samples. It runs at a rate fitted across the last three hours of samples, within 0.5% of monotonic
+  time's, and slews off each sample's error at no more than 0.25%.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
-  sequencing halts with `clock_drift`.
+  sequencing halts with `clock_drift`. After a gap longer than the 60-second grace, by which time
+  sequencing has halted, the bound widens by 1.25% of the time since the clock last took a sample, as
+  far as its projection can have drifted (monotonic time within 0.5% of true time's rate, a fitted rate
+  of up to as much again and a 0.25% slew). A sample within it sets the clock, so an honest outage
+  recovers without a restart; one beyond it halts.
 - The host cannot forge a sample. By delaying replies it can move the clock within the samples'
   uncertainty. While samples keep arriving, it can steer both the fitted rate and the slew, so the
   clock runs at most 0.75% faster or slower than monotonic time. Monotonic time, on which the bounds

@@ -106,18 +106,22 @@ read all use it.
 
 - Each sample places true time half a second past the middle of the times that its servers agree
   on, because the servers that the release configurations name sign whole seconds rounded down.
-- The first sample sets the clock. So does the first sample after more than 60 seconds without one,
-  by which time sequencing has halted; when it is within `time.max_drift` of the clock it keeps the
-  rate fitted before the gap. When sequencing resumes, its pace starts from the clock, not from the
-  stamps before the halt.
+- The first sample sets the clock.
+- A later sample that puts true time more than `time.max_drift` from the clock does not move it, and
+  the sequencer halts on it with `clock_drift`, as it does for any clock beyond the bound.
+- After more than 60 seconds without a sample, by which time sequencing has halted, the clock has run
+  on its own projection, which can drift from true time by up to 1.25% of the time since it last took
+  a sample: 0.5% for monotonic time's rate, which the clock takes to be within that of true time's, as
+  much again for a fitted rate it may have run at, and 0.25% for a slew. The bound then widens by that
+  much, so the next sample sets the clock, keeping the fitted rate, if it is within `time.max_drift`
+  plus 1.25% of that time. An honest outage of any length therefore recovers without a restart, while a
+  time that the servers moved further halts with `clock_drift`. When sequencing resumes, its pace starts
+  from the clock, not from the stamps before the halt.
 - Otherwise the clock never steps. It runs at monotonic time's rate, corrected by the rate that a
   least-squares fit gives across the last three hours of samples once they span five minutes, within
-  0.5%.
-  It also slews off each sample's error over a minute, at no more than 0.25%. It therefore never runs
-  backwards, and never runs more than 0.75% faster or slower than monotonic time, which is inside the
-  1% by which sequenced time gives way to it.
-- A sample that puts true time more than `time.max_drift` from the clock does not move it, and the
-  sequencer halts on it with `clock_drift`, as it does for any clock beyond the bound.
+  0.5%. It also slews off each sample's error over a minute, at no more than 0.25%. It therefore never
+  runs backwards, and never runs more than 0.75% faster or slower than monotonic time, which is inside
+  the 1% by which sequenced time gives way to it.
 
 The host cannot forge a sample, but it can delay the replies, which widens a sample and moves its
 middle by up to half the delay. It can therefore move the engine's clock only within the samples'
