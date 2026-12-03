@@ -17,6 +17,7 @@ use tokio::time::timeout;
 
 use crate::config::{SeedRelaySection, redact};
 use crate::seed_relay::BeaconBlockHeader;
+use crate::seed_relay::fork_watch::ScheduledFork;
 
 /// The most a header or fork answer may hold.
 const MAX_JSON_BYTES: usize = 64 * 1024;
@@ -45,6 +46,18 @@ struct HeaderData {
 #[derive(Deserialize)]
 struct SignedHeader {
     message: BeaconBlockHeader,
+}
+
+#[derive(Deserialize)]
+struct ScheduleAnswer {
+    data: Vec<ScheduleEntry>,
+}
+
+/// One fork of the schedule; the beacon API writes its epoch as a decimal string.
+#[derive(Deserialize)]
+struct ScheduleEntry {
+    current_version: FixedBytes<4>,
+    epoch: String,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +124,23 @@ impl BeaconApi {
         let body = read.with_context(|| format!("the fork of the state at slot {slot}"))?;
         let answer: ForkAnswer = serde_json::from_slice(&body).context("decoding a state's fork")?;
         Ok(answer.data.current_version.0)
+    }
+
+    /// The forks the beacon node schedules, in the order it lists them.
+    /// Error cases:
+    /// - the request fails, times out, answers other than 200, or answers more than 64 KiB or not a schedule
+    pub(crate) async fn fork_schedule(&self) -> anyhow::Result<Vec<ScheduledFork>> {
+        let url = self.url("eth/v1/config/fork_schedule");
+        let body = self.read(self.http.get(url), self.timeout, MAX_JSON_BYTES).await.context("the fork schedule")?;
+        let answer: ScheduleAnswer = serde_json::from_slice(&body).context("decoding the fork schedule")?;
+        answer
+            .data
+            .into_iter()
+            .map(|entry| {
+                let epoch = entry.epoch.parse().with_context(|| format!("a fork's epoch {:?}", entry.epoch))?;
+                Ok(ScheduledFork { version: entry.current_version.0, epoch })
+            })
+            .collect()
     }
 
     /// The header the beacon API names by `id`, a root or `finalized`.
@@ -304,6 +334,30 @@ mod tests {
         assert_eq!(api.state_fork(7).await.unwrap(), [0x90, 0, 0, 0x76]);
         let other = api.state_fork(8).await.unwrap_err();
         assert!(format!("{other:#}").contains("the beacon API answered 404"), "{other:#}");
+    }
+
+    #[tokio::test]
+    async fn the_fork_schedule_is_read_with_its_epochs_as_numbers_and_a_bad_epoch_is_refused() {
+        let body = r#"{"data":[{"previous_version":"0x00000000","current_version":"0x06000000","epoch":"411392"},{"previous_version":"0x06000000","current_version":"0x07000000","epoch":"18446744073709551615"}]}"#;
+        let app = Router::new().route("/node/eth/v1/config/fork_schedule", get(move || async move { body }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/node/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let schedule = BeaconApi::new(&cfg(&url)).unwrap().fork_schedule().await.unwrap();
+        assert_eq!(
+            schedule,
+            [
+                ScheduledFork { version: [6, 0, 0, 0], epoch: 411_392 },
+                ScheduledFork { version: [7, 0, 0, 0], epoch: u64::MAX },
+            ]
+        );
+        let bad = r#"{"data":[{"previous_version":"0x00000000","current_version":"0x06000000","epoch":"soon"}]}"#;
+        let app = Router::new().route("/eth/v1/config/fork_schedule", get(move || async move { bad }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let error = BeaconApi::new(&cfg(&url)).unwrap().fork_schedule().await.unwrap_err();
+        assert!(format!("{error:#}").contains("a fork's epoch"), "{error:#}");
     }
 
     #[tokio::test]

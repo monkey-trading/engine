@@ -9,6 +9,7 @@ use crate::custody::ContractQuorum;
 use crate::seed_relay::abi::ISeedReceiver;
 use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
+use crate::seed_relay::fork_watch::ScheduledFork;
 use crate::seed_relay::schedule::last_final_turn;
 use crate::seed_relay::state::Layout;
 use crate::seed_relay::{BeaconBlockHeader, MESSAGE_LENGTH, ReceiverView, SeedChains};
@@ -76,6 +77,14 @@ impl SeedChains for Chains {
 
     async fn state(&self, slot: u64) -> anyhow::Result<Vec<u8>> {
         self.beacon.state(slot).await
+    }
+
+    async fn fork_schedule(&self) -> anyhow::Result<Vec<ScheduledFork>> {
+        self.beacon.fork_schedule().await
+    }
+
+    async fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> anyhow::Result<bool> {
+        self.ethereum.relay_accepts(relay, version).await
     }
 
     async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {

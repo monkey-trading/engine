@@ -8,7 +8,8 @@ use alloy::primitives::utils::parse_ether;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::config::SeedRelaySection;
-use crate::seed_relay::schedule::{draw_deadline, last_final_turn};
+use crate::seed_relay::fork_watch::ScheduledFork;
+use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, draw_deadline, last_final_turn};
 use crate::seed_relay::state::{Layout, prove_mix, synthetic_state};
 use crate::test_support::{Alert, capture_alerts_and_resolutions};
 
@@ -16,6 +17,7 @@ use super::*;
 
 mod anchor;
 mod balance;
+mod fork_watch;
 mod forks;
 mod nonce;
 pub(crate) mod scenario;
@@ -286,6 +288,11 @@ struct Fake {
     balance_error: Mutex<Option<String>>,
     /// The relayer's nonce at the latest block, and counting its pending transactions.
     nonces: Mutex<(u64, u64)>,
+    /// The beacon node's fork schedule, or the message its read fails with.
+    schedule: Mutex<Vec<ScheduledFork>>,
+    schedule_error: Mutex<Option<String>>,
+    /// Fork versions the relay has come to accept, beyond `forks`.
+    accepted: Mutex<Vec<[u8; 4]>>,
 }
 
 impl Fake {
@@ -339,7 +346,15 @@ impl Fake {
             lose_answer: Mutex::new(false),
             balance_error: Mutex::new(None),
             nonces: Mutex::new((0, 0)),
+            schedule: Mutex::new(vec![ScheduledFork { version: FULU, epoch: 0 }]),
+            schedule_error: Mutex::new(None),
+            accepted: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The relay now accepts fork `version`.
+    fn accept(&self, version: [u8; 4]) {
+        self.accepted.lock().unwrap().push(version);
     }
 
     fn seeds(&self, change: impl FnOnce(&mut [B256; 3])) {
@@ -392,6 +407,18 @@ impl SeedChains for Arc<Fake> {
         }
         assert_eq!(slot, self.header.slot);
         Ok(self.state.clone())
+    }
+
+    async fn fork_schedule(&self) -> anyhow::Result<Vec<ScheduledFork>> {
+        if let Some(message) = self.schedule_error.lock().unwrap().clone() {
+            anyhow::bail!(message);
+        }
+        Ok(self.schedule.lock().unwrap().clone())
+    }
+
+    async fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> anyhow::Result<bool> {
+        assert_eq!(relay, self.view.lock().unwrap().relay);
+        Ok(self.forks.iter().any(|fork| fork.0 == version) || self.accepted.lock().unwrap().contains(&version))
     }
 
     async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {

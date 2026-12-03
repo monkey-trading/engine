@@ -33,6 +33,7 @@ mod balance;
 mod beacon;
 mod chains;
 mod ethereum;
+mod fork_watch;
 mod header;
 pub(crate) mod schedule;
 mod settle;
@@ -63,6 +64,7 @@ use crate::seed_relay::abi::ISeedRelay;
 use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::chains::Chains;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
+use crate::seed_relay::fork_watch::{ScheduledFork, Unsupported};
 use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, seed_epoch};
 use crate::seed_relay::state::{Layout, MixProof, fork_version, prove_mixes};
 
@@ -90,6 +92,10 @@ pub(crate) trait SeedChains {
     fn state_fork(&self, slot: u64) -> impl Future<Output = anyhow::Result<[u8; 4]>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
+    /// The forks the beacon node schedules, past, current and future.
+    fn fork_schedule(&self) -> impl Future<Output = anyhow::Result<Vec<ScheduledFork>>> + Send;
+    /// Whether the relay at `relay` accepts states of fork `version`.
+    fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> impl Future<Output = anyhow::Result<bool>> + Send;
     /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
     fn fork_layout(&self, version: [u8; 4]) -> impl Future<Output = anyhow::Result<Option<Layout>>> + Send;
     /// What a ticket's submission is offered: the Inbox's fee at twice the latest base fee.
@@ -163,6 +169,8 @@ pub(crate) struct SeedRelayer<C> {
     resend_after: Duration,
     l2_max_fee_per_gas: U256,
     min_balance: U256,
+    fork_warn_lead: Duration,
+    fork_critical_lead: Duration,
     metrics: RelayMetrics,
     in_flight: Option<InFlight>,
     /// Turns whose relay from this node is in a block, and since when, until their seed is on Arbitrum.
@@ -176,6 +184,8 @@ pub(crate) struct SeedRelayer<C> {
     /// Since when the relayer's balance has been unreadable, and whether that has been alerted.
     unreadable_since: Option<Instant>,
     unreadable: bool,
+    /// The fork `seed_relay_fork_unsupported` is open for.
+    fork_unsupported: Option<Unsupported>,
 }
 
 impl RelayMetrics {
@@ -201,6 +211,8 @@ impl<C: SeedChains> SeedRelayer<C> {
             resend_after: cfg.resend_after,
             l2_max_fee_per_gas: cfg.l2_max_fee_per_gas,
             min_balance: cfg.min_balance,
+            fork_warn_lead: cfg.fork_warn_lead,
+            fork_critical_lead: cfg.fork_critical_lead,
             metrics,
             in_flight: None,
             mined: BTreeMap::new(),
@@ -211,6 +223,7 @@ impl<C: SeedChains> SeedRelayer<C> {
             unfunded: false,
             unreadable_since: None,
             unreadable: false,
+            fork_unsupported: None,
         }
     }
 
@@ -226,6 +239,7 @@ impl<C: SeedChains> SeedRelayer<C> {
             self.metrics.latest_turn.set(i64::try_from(view.final_turn + latest as u64).unwrap_or(i64::MAX));
         }
         self.watch(&view);
+        self.watch_forks(&view).await;
         self.check_balance().await;
         let open: Vec<u64> = (1..3).filter(|&i| view.seeds[i].is_zero()).map(|i| view.final_turn + i as u64).collect();
         self.mined.retain(|turn, _| open.contains(turn));

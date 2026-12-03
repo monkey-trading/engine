@@ -10,6 +10,7 @@ running trading server a node.
 - [Variables and checks](#variables-and-checks)
 - [Deploy the relay and receiver](#deploy-the-relay-and-receiver)
 - [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
+- [When `seed_relay_fork_unsupported` fires](#when-seed_relay_fork_unsupported-fires)
 - [When `seed_relay_failed` fires](#when-seed_relay_failed-fires)
 - [When `seed_relayer_unfunded` fires](#when-seed_relayer_unfunded-fires)
 - [When `seed_relayer_balance_unreadable` fires](#when-seed_relayer_balance_unreadable-fires)
@@ -197,6 +198,27 @@ pair replaces them, and the timelock points the operator schedule at the new rec
 the new receiver, every check in [Variables and checks](#variables-and-checks) passes for the new
 pair, and the next turns' seeds arrive in the new receiver. Until the first one does, turns draw from
 the schedule's fallback.
+
+## When `seed_relay_fork_unsupported` fires
+
+Use this procedure when `seed_relay_fork_unsupported` fires. The beacon node's fork schedule names an
+Ethereum fork, within `seed_relay.fork_warn_lead` (14 days by default) or already active, whose version
+the relay does not accept. The alert is Critical within `seed_relay.fork_critical_lead` (3 days). The
+alert's fields give the fork's version, epoch and unix time, and the relay.
+
+1. Confirm that the relay refuses the version, with
+   `cast call $SEED_RELAY 'acceptedFork(bytes4)(bool)' <fork version> --rpc-url $RPC`, which prints
+   `false`.
+
+2. Check whether the fork changes the layout of the beacon state. If it does not, the relay still
+   cannot prove against a version it does not list, so a new pair is needed all the same.
+
+3. Ship a release of the trading server that reads the fork's state, then follow
+   [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork). The
+   timelock's delay applies, so begin as soon as the fork is scheduled.
+
+**How to tell it is resolved.** The alert resolves at the first poll after the receiver names a relay
+that accepts every fork in the window.
 
 ## When `seed_relay_failed` fires
 

@@ -193,6 +193,14 @@ impl Ethereum {
         }
     }
 
+    /// Whether the relay at `relay` accepts states of fork `version`.
+    /// Error cases:
+    /// - the providers do not agree, or the call reverts
+    pub(crate) async fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> anyhow::Result<bool> {
+        let call = ISeedRelay::forkLayoutCall { version: version.into() };
+        Ok(self.view_at("fork layout", relay, call).await? != 0)
+    }
+
     /// The Inbox's submission fee for a `length`-byte message at `base_fee` wei per gas.
     /// Error cases:
     /// - the providers do not agree
