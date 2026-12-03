@@ -98,12 +98,11 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
     rules = {c: {"kinds": {k: {"window_min": 30, "cutoff_min": 45, "alpha": 0.5, "half_width_sd": 2.5, "base_spread": 0.035, "payout_ceiling_usdc": g}
                            for k, g in (("daily", 10_000.0), ("weekly", 100_000.0))}} for c in ("BTC", "ETH")}
     house = {c: {"caps": {k: [0.01, 0.02] for k in ("daily", "weekly")}} for c in ("BTC", "ETH")}
-    steps = {"daily": 100.0, "weekly": 1000.0}  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+    for c in rules:  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+        rules[c]["kinds"]["weekly"]["step_pairs_usd"] = [[1000.0, 100.0]]
     for name, obj in (("short", short), ("binary_rules", rules), ("binary_house", house)):
         (tmp_path / f"{name}.json").write_text(json.dumps(obj))
-    for name, rows in (("tail_floors", [{"currency": c, "horizon": h, "k": 1.0, "floor_up": 0.3, "floor_down": 0.7} for c in ("BTC", "ETH") for h in kinds]),
-                       ("ladder", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": s}
-                                   for c in ("BTC", "ETH") for k, s in steps.items()])):
+    for name, rows in (("tail_floors", [{"currency": c, "horizon": h, "k": 1.0, "floor_up": 0.3, "floor_down": 0.7} for c in ("BTC", "ETH") for h in kinds]),):
         with (tmp_path / f"{name}.csv").open("w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]))
             w.writeheader()
@@ -115,3 +114,10 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
         assert e["weekly"]["payout_ceiling_gross_usdc"] == 100_000.0 and e["weekly"]["daily_strikes_in_reach"] == 3
         assert e["weekly"]["payout_ceiling_usdc"] == P.payout_ceiling(100_000.0 - 3 * 10_000.0) == 70_000.0  # less each of the three at the daily ceiling
     assert "max_strike_payout_usdc = \"70000\"" in (tmp_path / "binary_proposal.toml").read_text()
+
+
+def test_the_weekly_net_is_taken_at_the_smallest_weekly_step_a_week_can_be_listed_with():
+    # at $35,000 a week listed at the 10th percentile level has a $600 weekly step over $200 days, and one listed 3% above has $500 over $250
+    assert SP.net_pair([(600.0, 200.0), (500.0, 250.0), (1000.0, 250.0)]) == (500.0, 250.0)
+    # of the pairs at that step, the one whose push (a quarter of $2,000) reaches the most daily strikes: $500 apart, offset $250
+    assert SP.net_pair([(2000.0, 1000.0), (2000.0, 500.0), (5000.0, 1000.0)]) == (2000.0, 500.0)
