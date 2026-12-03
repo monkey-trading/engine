@@ -208,3 +208,19 @@ def test_the_weekly_band_uses_the_weekly_step_rule_and_is_one_unbroken_run():
 
     assert lo < 100_000.0 < hi and ok(lo) and ok(hi)
     assert not ok(lo / 1.005) and not ok(hi * 1.005)
+
+
+def test_the_weekly_band_stops_where_its_step_changes_and_does_not_reach_a_later_run():
+    from opts import stage_binrules as R
+    spot, dsd, wsd = 200_000.0, 0.01256, 0.03639  # BTC's q10 deviations: the weekly step is $5,000 from about $194.3k to $225.1k, $6,000 to $356.0k
+    d = L.ladder_step("daily", 0.5, dsd, spot)
+    step = L.ladder_step("weekly", 0.5, wsd, spot, d)
+    rows = [{"currency": "BTC", "kind": "daily", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": dsd * 1e4, "step_usd": d},
+            {"currency": "BTC", "kind": "weekly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": wsd * 1e4, "step_usd": step}]
+
+    def at(s):
+        return L.ladder_step("weekly", 0.5, wsd, s, L.ladder_step("daily", 0.5, dsd, s))
+
+    assert step == 5000.0 and at(240_000.0) == 6000.0 and at(360_000.0) == 5000.0  # the step leaves 5,000 and returns to it past a gap
+    lo, hi = R.spot_band("BTC", "weekly", rows, spot, 30)
+    assert lo < spot < hi < 226_000.0
