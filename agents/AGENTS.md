@@ -1180,7 +1180,7 @@ an index: load only the rule whose hint matches the current action.
   `config/release/`, and `release.toml`
   (format 2) from the image's `measurement.json` for `release-build.yaml`, with production's `[[tee.cpu_models]]` and
   the configurations that take them, and a `release-<name>.toml` for each other set of models (staging's), refusing a
-  dev or non-Secure-TSC measurement, configurations of one vault whose `[[tee.cpu_models]]` differ, a configuration
+  dev or non-Secure-TSC measurement (with `--staging`, for an `-rc.N` pre-release, writing staging's configurations and manifest only and checking markers in their own files only), configurations of one vault whose `[[tee.cpu_models]]` differ, a configuration
   pinning other sub-account code than `contracts/test/fixtures/sub_account_code.json`, and with `--final` a marker
   left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
@@ -1520,7 +1520,7 @@ an index: load only the rule whose hint matches the current action.
   `merge-approved` status on the head of every PR in the group is `success` from the owner's
   account. It never runs on a pull request, where the owner's commit status is the check.
   `release.yaml` runs on a `v*` tag and, as a dry run that publishes nothing, on `workflow_dispatch` with a
-  `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH` on a commit of
+  `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N`, a staging pre-release with staging's configurations and manifest only, on a commit of
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
   builds the production image
   and the browser verifier twice each through the composite actions `ci.yaml`'s own builds use

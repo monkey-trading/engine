@@ -8,7 +8,9 @@ name: Release build
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
 # (a push to main, the nightly run or a manual run), and the configurations must carry no marker. A
-# dry run checks the same and reports each failure as a warning, so it can build any commit.
+# dry run checks the same and reports each failure as a warning, so it can build any commit. A tag of
+# the form vMAJOR.MINOR.PATCH-rc.N is a staging pre-release: it writes only staging's configurations and
+# manifest, and refuses a marker left in a staging configuration but not one in production's.
 
 on:
   workflow_call:
@@ -35,6 +37,7 @@ jobs:
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       name: ${{ steps.check.outputs.name }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +140,7 @@ jobs:
           NAME: ${{ needs.gate.outputs.name }}
           SHA: ${{ needs.gate.outputs.sha }}
           TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
         run: |
           set -euo pipefail
           files=out/release/files
@@ -154,14 +158,21 @@ jobs:
           cp out/release-wasm-verifier-first/SHA256SUMS "$files/engine-verify.SHA256SUMS"
           final=()
           if [[ -n "$TAG" ]]; then final=(--final); fi
+          if [[ "$PRERELEASE" == true ]]; then final+=(--staging); fi
           python3 -I scripts/release-files.py "${final[@]}" "$NAME" "$files/measurement.json" "$files"
 
           previous=$(git tag --merged "$SHA^" --list 'v*' --sort=-v:refname \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           {
-            echo "Built from $SHA. \`release.toml\` is the manifest that \`engine verify-attestation\` checks a"
-            echo "trading server's attestation against. A deployment whose CPU floor differs from production's has"
-            echo "its own, \`release-<name>.toml\`."
+            if [[ "$PRERELEASE" == true ]]; then
+              echo "Staging pre-release, built from $SHA. It carries staging's configurations only, and"
+              echo "\`release-staging.toml\` is the manifest that \`engine verify-attestation\` checks a staging"
+              echo "attestation against."
+            else
+              echo "Built from $SHA. \`release.toml\` is the manifest that \`engine verify-attestation\` checks a"
+              echo "trading server's attestation against. A deployment whose CPU floor differs from production's has"
+              echo "its own, \`release-<name>.toml\`."
+            fi
             if [[ -n "$TAG" ]]; then echo "Each file carries a GitHub artifact attestation."; fi
             echo
             echo "Launch digest: \`0x$(jq -r .launch_digest "$files/measurement.json")\`"

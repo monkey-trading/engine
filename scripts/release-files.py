@@ -15,10 +15,16 @@ members of a deployment check each other's quotes, and a configuration whose [cu
 pins other runtime code than contracts/test/fixtures/sub_account_code.json holds for this tree's
 contracts. With --final, for a tag, it also refuses a configuration that still carries an owner or
 replace marker; without it, it prints each as a warning.
+
+With --staging, for a pre-release, it writes only the configurations other than production's, and the
+manifests that pin them, never release.toml. Production's configuration is still read, to hold a staging
+configuration on production's vault to production's CPU models. --final then refuses a marker left in a
+staging configuration's own file under config/release/ and ignores those in production's file and in the
+appended genesis, which is shared with production and is not yet fully set.
 crates/node/tests/release_files.rs runs it and loads what it writes. It needs Python 3.11 or later, for
 tomllib.
 
-Usage: python3 -I scripts/release-files.py [--final] [--repo <dir>] <name> <measurement.json> <out-dir>
+Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] <name> <measurement.json> <out-dir>
 """
 
 import argparse
@@ -78,6 +84,7 @@ def check_code(repo, file, pinned):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--final", action="store_true", help="refuse any marker left in a configuration")
+    parser.add_argument("--staging", action="store_true", help="a pre-release: staging's configurations only")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("name")
     parser.add_argument("measurement", type=Path)
@@ -104,16 +111,20 @@ def main():
         parts = [f"config/release/{environment}.toml", *APPENDED]
         text = b"".join((args.repo / part).read_bytes() for part in parts)
         file = f"{environment}.toml"
-        (args.out / file).write_bytes(text)
-        hashes[file] = hashlib.sha256(text).hexdigest()
+        released = not (args.staging and environment == "production")
+        if released:
+            (args.out / file).write_bytes(text)
+            hashes[file] = hashlib.sha256(text).hexdigest()
         config = tomllib.loads(text.decode())
         models[environment] = config["tee"]["cpu_models"]
         vaults[environment] = (config["custody"]["chain_id"], config["custody"]["vault"].lower())
         pinned = config.get("custody", {}).get("sub_accounts")
         if pinned is not None:
             check_code(args.repo, file, pinned)
-        for number, line in enumerate(text.decode().splitlines(), 1):
-            if any(marker in line for marker in MARKERS):
+        # A pre-release holds a staging configuration to its own file's values only.
+        scanned = text if not args.staging else (args.repo / parts[0]).read_bytes()
+        for number, line in enumerate(scanned.decode().splitlines(), 1):
+            if released and any(marker in line for marker in MARKERS):
                 markers.append(f"{file}:{number}: {line.strip()}")
 
     # Production first, so a configuration on production's vault is held to production's models.
@@ -122,8 +133,10 @@ def main():
         if environment != first and models[environment] != models[first]:
             fail(f"{environment}.toml's [[tee.cpu_models]] differ from {first}.toml's, which names the same vault")
     # Each set of models, production's first, and the configurations that take it.
-    manifests = {"production": []}
+    manifests = {} if args.staging else {"production": []}
     for environment in environments:
+        if args.staging and environment == "production":
+            continue
         same = next((other for other in manifests if models[other] == models[environment]), None)
         manifests.setdefault(environment if same is None else same, []).append(environment)
     if markers:
@@ -145,7 +158,7 @@ def main():
             + "\n[config_hashes]\n"
             + "".join(f'"{member}.toml" = "0x{hashes[f"{member}.toml"]}"\n' for member in members)
         )
-        file = "release.toml" if first == "production" else f"release-{first}.toml"
+        file = "release.toml" if first == "production" and not args.staging else f"release-{first}.toml"
         (args.out / file).write_text(manifest)
         print(f"# {file}\n{manifest}", end="")
 

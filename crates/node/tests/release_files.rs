@@ -19,6 +19,8 @@ use std::process::{Command, Output};
 use engine_node::NodeConfig;
 use engine_verify::ReleaseManifest;
 
+#[path = "release_files/pre_release.rs"]
+mod pre_release;
 #[path = "common/production_config.rs"]
 mod production_config;
 
