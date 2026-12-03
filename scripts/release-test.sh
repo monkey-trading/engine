@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the release workflow's logic with `gh` stubbed: scripts/release-gate.sh on a scratch repository,
-# a tag released only when it is a `v` and MAJOR.MINOR.PATCH naming the checked-out commit of main with a
-# passing push, nightly or manual CI run, and a dry run warning instead of refusing; and release.yaml's
+# a tag released only when it is a `v` and MAJOR.MINOR.PATCH, or MAJOR.MINOR.PATCH-rc.N for a staging
+# pre-release, naming the checked-out commit of main with a passing push, nightly or manual CI run, and a
+# dry run warning instead of refusing; and release.yaml's
 # step that creates the draft release, run as the workflow runs it, creating a draft, completing a
 # partial one, and refusing to touch a published release. Prints one line per case and exits 1 if any
 # fails. Needs git, jq and yq; touches nothing outside a temporary directory.
@@ -48,9 +49,10 @@ second=$(commit second)
 git -C "$repo" update-ref refs/remotes/origin/main "$second"
 git -C "$repo" checkout -q -b side
 side=$(commit side)
-for tag in v0.1.0 v1.0.0 v0.2.0-rc1 v01.0.0 0.1.0; do git -C "$repo" tag "$tag" "$second"; done
+for tag in v0.1.0 v1.0.0 v0.2.0-rc1 v0.2.0-beta.1 v0.2.0-rc.01 v0.2.0-rc.1 v01.0.0 0.1.0; do git -C "$repo" tag "$tag" "$second"; done
 git -C "$repo" tag v0.3.0 "$first"
 git -C "$repo" tag v0.4.0 "$side"
+git -C "$repo" tag v0.4.0-rc.1 "$side"
 # runs <sha> <event>:<conclusion>...
 runs() {
   jq -n --args '{workflow_runs: [$ARGS.positional[] | split(":") | {event: .[0], conclusion: .[1]}]}' "${@:2}" \
@@ -71,7 +73,13 @@ gate() {
 gate "a tag on main with a push run" "$second" v0.1.0 0 "name=v0.1.0"
 gate "the commit it releases" "$second" v0.1.0 0 "sha=$second"
 gate "a later major version" "$second" v1.0.0 0 "name=v1.0.0"
-gate "a pre-release" "$second" v0.2.0-rc1 1 "is not a v followed by MAJOR.MINOR.PATCH"
+gate "a pre-release without a dot" "$second" v0.2.0-rc1 1 "is not a v followed by MAJOR.MINOR.PATCH"
+gate "a pre-release of another kind" "$second" v0.2.0-beta.1 1 "is not a v followed by MAJOR.MINOR.PATCH"
+gate "a release candidate leading zero" "$second" v0.2.0-rc.01 1 "is not a v followed by MAJOR.MINOR.PATCH"
+gate "a staging pre-release" "$second" v0.2.0-rc.1 0 "name=v0.2.0-rc.1"
+gate "a staging pre-release is flagged" "$second" v0.2.0-rc.1 0 "prerelease=true"
+gate "a release is not" "$second" v0.1.0 0 "prerelease=false"
+gate "a pre-release off main" "$side" v0.4.0-rc.1 1 "$side is not a commit of main"
 gate "a leading zero" "$second" v01.0.0 1 "is not a v followed by MAJOR.MINOR.PATCH"
 gate "no v" "$second" 0.1.0 1 "is not a v followed by MAJOR.MINOR.PATCH"
 gate "a tag naming another commit" "$second" v0.3.0 1 "v0.3.0 does not name the commit $second"
@@ -95,11 +103,11 @@ step=$(yq '.jobs.publish.steps[] | select(.name == "Create the draft release") |
   "$root/.github/workflows/release.yaml")
 mkdir -p "$tmp/publish/release/files"
 touch "$tmp/publish/release/files/vmlinuz" "$tmp/publish/release/files/release.toml" "$tmp/publish/release/notes.md"
-# publish <case> <release state> <expected exit> <expected call pattern> <forbidden call pattern>
+# publish <case> <release state> <expected exit> <expected call pattern> <forbidden call pattern> [tag]
 publish() {
   local name=$1 got=0
   : > "$CALLS"
-  (cd "$tmp/publish" && RELEASE=$2 TAG=v0.1.0 bash --noprofile --norc -e -c "$step") > "$tmp/log" 2>&1 || got=$?
+  (cd "$tmp/publish" && RELEASE=$2 TAG=${6:-v0.1.0} bash --noprofile --norc -e -c "$step") > "$tmp/log" 2>&1 || got=$?
   if [[ "$got" == "$3" ]] && grep -qE -- "$4" "$CALLS" && ! grep -qE -- "$5" "$CALLS"; then pass "publish: $name"; else
     fail "publish: $name (exit $got)"; sed 's/^/     /' "$CALLS" "$tmp/log"; fi
 }
@@ -108,6 +116,11 @@ publish "creates the draft" none 0 \
 publish "completes a partial draft" draft 0 \
   "^release upload v0.1.0 --clobber release/files/release.toml release/files/vmlinuz$" "create"
 publish "rewrites a draft's notes" draft 0 "^release edit v0.1.0 --notes-file release/notes.md$" "create"
+publish "creates a pre-release's draft flagged" none 0 \
+  "^release create v0.2.0-rc.1 --draft --prerelease --verify-tag --title v0.2.0-rc.1 " "upload|edit" v0.2.0-rc.1
+publish "flags a partial pre-release's draft" draft 0 \
+  "^release edit v0.2.0-rc.1 --notes-file release/notes.md --prerelease$" "create" v0.2.0-rc.1
+publish "does not flag a release" none 0 "^release create v0.1.0 --draft --verify-tag" "prerelease"
 publish "refuses a published release" published 1 "^release view v0.1.0" "create|upload|edit"
 
 exit "$failed"

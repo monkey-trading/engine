@@ -280,6 +280,25 @@ certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is n
    workflow once that CI run has passed.
 6. Review the draft, and publish it.
 
+### Make a staging pre-release
+
+While production's configuration still carries markers, a tag `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>`, such as
+`v0.1.0-rc.1`, publishes a draft pre-release for staging. It follows the steps above, with these
+differences:
+
+- The gate takes the tag under the same rules for the commit and its CI run.
+- The workflow refuses a marker left in a staging configuration's own file in `config/release/`
+  (`staging.toml`, `staging-b.toml`, `staging-c.toml`), and ignores the markers in `production.toml`
+  and in `config/production-genesis.toml`, which every configuration appends.
+- The release holds the image, `measurement.json`, the browser verifier and their sums, each with an
+  attestation, the three staging configurations and `release-staging.toml`. It holds no
+  `production.toml` and no `release.toml`.
+- GitHub marks the draft as a pre-release, so it is never shown as the latest release.
+
+Staging runs it as it runs a release, and `gh attestation verify` checks its files as below, with
+`--source-ref refs/tags/v<version>-rc.<N>`. A tag without `-rc.<N>` keeps every rule above and
+refuses a marker anywhere.
+
 ### Verify a release
 
 Each file's attestation shows that the release workflow built it from the tag:

@@ -1,8 +1,8 @@
 name: Release
 
-# A `v` tag on a commit of `main` whose CI passed becomes a draft GitHub release: release-build.yaml
-# builds and checks its files, and the `publish` job attests each file and creates the draft, which
-# the owner reviews and publishes. A manual run is a dry run of a commit: it builds and checks every
+# A `v` tag on a commit of `main` whose CI passed becomes a draft GitHub release, a pre-release when the
+# tag is `vMAJOR.MINOR.PATCH-rc.N`: release-build.yaml builds and checks its files, and the `publish` job
+# attests each file and creates the draft, which the owner reviews and publishes. A manual run is a dry run of a commit: it builds and checks every
 # file, leaves them in the run's `release` artifact, and publishes nothing.
 #
 #   gh workflow run release.yaml -f commit=<sha>
@@ -65,13 +65,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # The gate admitted only vMAJOR.MINOR.PATCH and vMAJOR.MINOR.PATCH-rc.N, so a dash marks a pre-release.
+          pre=()
+          if [[ "$TAG" == *-* ]]; then pre=(--prerelease); fi
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
             if [[ "$draft" != true ]]; then
               echo "::error::$TAG is already published, and a published release is never changed"
               exit 1
             fi
             gh release upload "$TAG" --clobber release/files/*
-            gh release edit "$TAG" --notes-file release/notes.md
+            gh release edit "$TAG" --notes-file release/notes.md ${pre[@]+"${pre[@]}"}
           else
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file release/notes.md release/files/*
+            gh release create "$TAG" --draft ${pre[@]+"${pre[@]}"} --verify-tag --title "$TAG" --notes-file release/notes.md release/files/*
           fi

@@ -99,6 +99,13 @@ touches a live system, but a tag and a published release need the owner's approv
    The command prints nothing when every value is set. The release workflow refuses a tag while any
    marker is left.
 
+   While production is not fully specified, a staging pre-release needs only staging's own
+   configuration files, `config/release/staging*.toml`, free of markers. Tag the commit
+   `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>` instead of the plain version, as
+   [Make a staging pre-release](../../image/README.md#make-a-staging-pre-release) describes. It
+   publishes a draft pre-release with the image, the verifier and `release-staging.toml`, and no
+   production files.
+
    The release configurations leave `[snapshots]` out, because its `trusted_signers` names the
    enclave address, which does not exist until a first release starts. Unpinned, every start would
    replay the whole log and also rebuild the history index from it. In each later release while rotation is off
