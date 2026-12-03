@@ -1,0 +1,11 @@
+currency,bound,value,observations,hits,share
+BTC,level floor,10.0,297018,0,0.0
+BTC,level ceiling,175.0,297018,0,0.0
+BTC,step per minute (index change times the largest ratio),0.75,267312,4,1.4963787633925899e-05
+BTC,step per hour (index change times the largest ratio),6.5,49501,48,0.0009696773802549443
+BTC,staleness: relative drift of the level over 10 minutes against 4.1%,10,267157,208,0.0007785684073410017
+ETH,level floor,10.0,297018,0,0.0
+ETH,level ceiling,225.0,297018,0,0.0
+ETH,step per minute (index change times the largest ratio),0.75,267316,17,6.359514581992847e-05
+ETH,step per hour (index change times the largest ratio),7.5,49501,41,0.0008282660956344316
+ETH,staleness: relative drift of the level over 15 minutes against 4.1%,15,267090,147,0.000550376277659216

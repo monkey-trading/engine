@@ -1066,7 +1066,11 @@ an index: load only the rule whose hint matches the current action.
   spread that covers a hedging-free day's loss at them (a Monte Carlo of client flow on the cap study's hours,
   read in place), the 30-minute settlement average against a single print, known-answer vectors from an
   arbitrary-precision reference for exp, ln, the normal CDF and Black-Scholes (`vectors/`, for the fixed-point maths),
-  and the proposal in genesis format. Its `README.md` gives the method, results, limits and how to re-run.
+  and the proposal in genesis format; it also sets the yes/no bets on BTC and ETH (#1487): the short-dated volatility of
+  hourly and daily expiries and how often history broke each bound, the index's tails by horizon and the price floors they
+  give, the settlement average of each expiry against the cost of moving it (public order books of both index venues), the
+  strike ladder (each expiry's grid offset, daily and weekly listed, hourly analysed and deferred), the spread, cut-off and payout caps that hold the house's worst day to the options' loss budget, and the
+  proposal in genesis format (`results/binary_proposal.toml`). Its `README.md` gives the method, results, limits and how to re-run.
   `guaranteed-stops/` (#636) calibrates guaranteed stops: each launch market's closure gaps and intraday jumps with the
   observations behind each tail (the cap study's hourly bars, the portfolio-margin study's daily closes read in place, and
   for the US shares the daily bars from 2016 and each earnings release from EDGAR's 8-K Item 2.02 filings, fetched into
@@ -2061,9 +2065,11 @@ Run from the repo root:
   `outage`, `proposal`, and `sensitivity`; minutes, run under `nice`), and its tests with `python -I -m pytest tests`
 - Options calibration research (#640), from a virtualenv outside the repo with
   `research/options-calibration/requirements.txt`, in `research/options-calibration/`: `python -I fetch.py <stage>`
-  (`dvol`, `trades --currency BTC|ETH`, `index`, `hours`; public endpoints, no key, about three requests a second,
-  hours in all, run under `nice`), then `python -I run.py <stage>` (`smiles`, `bounds`, `house`, `settle`, `mathvec`,
-  `proposal`; minutes), and its tests with `python -I -m pytest tests`
+  (`dvol`, `trades --currency BTC|ETH`, `index`, `hours`, and for the binary bets `short --currency BTC|ETH` and
+  `depth`; public endpoints, no key, about three requests a second, hours in all, run under `nice`), then
+  `python -I run.py <stage>` (`smiles`, `bounds`, `house`, `settle`, `mathvec`, `proposal`, and for the binary bets, in this
+  order, `shortvol`, `ladder [--spot BTC=P --spot ETH=P]`, `window`, `binrules`, `binhouse`, `binproposal`; minutes), and its tests with
+  `python -I -m pytest tests`
 - Guaranteed-stop research (#636), from a virtualenv outside the repo with
   `research/guaranteed-stops/requirements.txt`, in `research/guaranteed-stops/`: `python -I run.py <stage>` (`fetch` and
   `derive` for the shares' daily bars and earnings releases, then `all`, or `gaps`, `stops`, `premium`, `hold`, `stress`, `caps`,

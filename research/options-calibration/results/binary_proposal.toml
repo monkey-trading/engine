@@ -1,0 +1,141 @@
+# Proposed by research/options-calibration for the owner's decision; not applied. The section and its keys are
+# a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is
+# 4500), a price or spread in basis points of the 1 USDC a contract pays (a 2 cent spread is 200). A cap is a share of
+# house NAV in tenths of a basis point and, in USDC, a ceiling that holds whatever the NAV. A payout cap bounds what the house
+# could lose on a series, its payout less the premiums it collected, checked after every fill: over one strike for its larger
+# side, or over all of an expiry's strikes whichever way it settles. A USDC ceiling bounds the gross payout of a strike's
+# larger side, whatever the premiums. The settlement window and the USDC ceilings hold while the index stays inside the band,
+# at a quoted level at or above the 10th percentile (about nine hours in ten),
+# `spot_band_low_usd` to `spot_band_high_usd` of each kind in results/binary_rules.json. Times are milliseconds.
+# The quoted level of a bet is the 30-day volatility index times the ratio of its life left (`vol_ratio_by_life_bps`, straight
+# between its lives in the log of the life, held at its ends; the median move of the index is a normal's at that level), times the
+# root mean square of `hour_factor_bps` over the UTC hours the bet has left, over its value for a whole day. A yes price is the
+# normal's chance that the settlement ends at or above the strike with no drift of the log index, N(ln(S/K)/s), where s is the
+# level's deviation over the life left less two thirds of the settlement window (the average's variance). A yes price is then
+# floored by `tail_floors` at the strike's distance in standard deviations of that level, the tables of the lives either side of the
+# bet's life weighted by the log of it: `up_bps` is the least a yes price is worth above the index and `down_bps` is one less its
+# greatest below it, each holding at its first value inside its first distance. The price is quoted with the larger of
+# `base_spread_bps` and twice the lag term, the largest change of the floored price for `lag_move_tenth_bps` of index move either
+# way: a spread is the width between what a client pays and what the client sells back at, and half of it is paid on the way in. A
+# bet whose spread would exceed `max_spread_bps` is refused. A ladder's strike step is the round number in `strike_steps_tenths`
+# nearest `rung_spacing_sd_bps` of a standard deviation of the bet's life at its listing, and it holds the rungs that cover
+# `ladder_half_length_sd_bps` of them either side of the index. A weekly step is the whole number of daily steps nearest that round
+# number in log distance, a tie taking the larger (it is then not always in `strike_steps_tenths`), and the days of a week keep
+# the daily step the weekly was listed with, so that the shift below holds all week; the daily ceilings hold while the index
+# stays inside that step's band for the week. Each expiry has a grid of its own: the weekly grid is shifted by
+# `strike_offset_of_daily_rung_bps` of a daily rung, so that a daily push reaches no weekly strike (the weekly step is a whole multiple of the daily step), and the
+# weekly ceiling is net of the daily strikes a weekly push still reaches. Hourly expiries are not listed.
+[genesis.params.binaries]
+price_tick_bps = 10
+
+[[genesis.params.binaries.underlyings]]
+symbol = "BTC-USD"
+lag_move_tenth_bps = 17
+atm_vol_floor_bps = 1000
+atm_vol_ceiling_bps = 17500
+max_step_per_minute_bps = 75
+max_step_per_hour_bps = 650
+staleness_ms = 600000
+vol_ratio_by_life_bps = [[3600000, 5843], [86400000, 6626], [604800000, 7254]]
+hour_factor_bps = [11449, 10268, 9181, 8225, 7623, 7873, 8003, 8421, 8822, 8453, 7929, 8493, 9933, 12276, 14599, 13090, 11063, 11528, 10461, 10352, 10167, 9336, 9504, 9253]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 3600000
+up_bps = [[10000, 1750], [12500, 1320], [15000, 990], [17500, 760], [20000, 590], [25000, 370], [30000, 250], [35000, 170], [40000, 120]]
+down_bps = [[10000, 1690], [12500, 1280], [15000, 980], [17500, 770], [20000, 600], [25000, 400], [30000, 260], [35000, 180], [40000, 130]]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 86400000
+up_bps = [[10000, 1780], [12500, 1340], [15000, 1030], [17500, 780], [20000, 590], [25000, 370], [30000, 210], [35000, 130], [40000, 80]]
+down_bps = [[10000, 1760], [12500, 1340], [15000, 1020], [17500, 780], [20000, 600], [25000, 330], [30000, 200], [35000, 130], [40000, 90]]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 604800000
+up_bps = [[10000, 1770], [12500, 1340], [15000, 1000], [17500, 740], [20000, 600], [25000, 370], [30000, 220], [35000, 140], [40000, 100]]
+down_bps = [[10000, 1660], [12500, 1230], [15000, 900], [17500, 660], [20000, 520], [25000, 330], [30000, 230], [35000, 150], [40000, 100]]
+
+[[genesis.params.binaries.underlyings.expiries]]
+kind = "daily"
+life_ms = 86400000
+settlement_window_ms = 1800000
+cutoff_ms = 2700000
+rung_spacing_sd_bps = 5000
+strike_steps_tenths = [10, 20, 25, 50]
+ladder_half_length_sd_bps = 25000
+base_spread_bps = 350
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1524
+max_expiry_payout_tenth_bps = 1143
+strike_offset_of_daily_rung_bps = 0
+max_strike_payout_usdc = "130000"
+
+[[genesis.params.binaries.underlyings.expiries]]
+kind = "weekly"
+life_ms = 604800000
+settlement_window_ms = 1800000
+cutoff_ms = 2700000
+rung_spacing_sd_bps = 5000
+strike_step_whole_multiple_of_daily = true
+ladder_half_length_sd_bps = 25000
+base_spread_bps = 350
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 2242
+max_expiry_payout_tenth_bps = 1682
+strike_offset_of_daily_rung_bps = 5000
+max_strike_payout_usdc = "740000"
+
+[[genesis.params.binaries.underlyings]]
+symbol = "ETH-USD"
+lag_move_tenth_bps = 26
+atm_vol_floor_bps = 1000
+atm_vol_ceiling_bps = 22500
+max_step_per_minute_bps = 75
+max_step_per_hour_bps = 750
+staleness_ms = 900000
+vol_ratio_by_life_bps = [[3600000, 6235], [86400000, 7255], [604800000, 8011]]
+hour_factor_bps = [11218, 10800, 9284, 8219, 7485, 7755, 7935, 8461, 8633, 8305, 7832, 8358, 9467, 12436, 14709, 13025, 11242, 11634, 10275, 10056, 10557, 9446, 9936, 8956]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 3600000
+up_bps = [[10000, 1750], [12500, 1320], [15000, 1000], [17500, 760], [20000, 600], [25000, 370], [30000, 240], [35000, 160], [40000, 120]]
+down_bps = [[10000, 1710], [12500, 1280], [15000, 980], [17500, 760], [20000, 610], [25000, 390], [30000, 260], [35000, 180], [40000, 140]]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 86400000
+up_bps = [[10000, 1790], [12500, 1330], [15000, 990], [17500, 730], [20000, 560], [25000, 300], [30000, 160], [35000, 80], [40000, 50]]
+down_bps = [[10000, 1750], [12500, 1340], [15000, 1000], [17500, 760], [20000, 580], [25000, 330], [30000, 200], [35000, 120], [40000, 80]]
+
+[[genesis.params.binaries.underlyings.tail_floors]]
+life_ms = 604800000
+up_bps = [[10000, 1750], [12500, 1310], [15000, 980], [17500, 710], [20000, 510], [25000, 290], [30000, 160], [35000, 90], [40000, 60]]
+down_bps = [[10000, 1680], [12500, 1290], [15000, 980], [17500, 700], [20000, 510], [25000, 300], [30000, 220], [35000, 140], [40000, 90]]
+
+[[genesis.params.binaries.underlyings.expiries]]
+kind = "daily"
+life_ms = 86400000
+settlement_window_ms = 1800000
+cutoff_ms = 2700000
+rung_spacing_sd_bps = 5000
+strike_steps_tenths = [10, 20, 25, 50]
+ladder_half_length_sd_bps = 25000
+base_spread_bps = 350
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 1526
+max_expiry_payout_tenth_bps = 1145
+strike_offset_of_daily_rung_bps = 0
+max_strike_payout_usdc = "130000"
+
+[[genesis.params.binaries.underlyings.expiries]]
+kind = "weekly"
+life_ms = 604800000
+settlement_window_ms = 1800000
+cutoff_ms = 2700000
+rung_spacing_sd_bps = 5000
+strike_step_whole_multiple_of_daily = true
+ladder_half_length_sd_bps = 25000
+base_spread_bps = 350
+max_spread_bps = 2000
+max_strike_payout_tenth_bps = 2245
+max_expiry_payout_tenth_bps = 1684
+strike_offset_of_daily_rung_bps = 5000
+max_strike_payout_usdc = "410000"

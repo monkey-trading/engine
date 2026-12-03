@@ -12,10 +12,16 @@ bounds, steps and the book's risk off the history. The values in [the proposal](
 owner to confirm; nothing here is applied. Volatilities and spreads are in vol points, one point being one
 percentage point of annualised volatility, and a basis point (bps) is one hundredth of one percent.
 
+The study also sizes yes/no bets on the same two markets, at daily and weekly expiries, and why not hourly
+ones: the short-dated volatility they need, how jumps are priced, the settlement average, the strike ladder,
+and the spread, cut-off and payout caps that hold the house's worst day to a loss budget ([Binary
+options](#binary-options)).
+
 - [Results](#results): [the volatility source](#the-volatility-source), [the smile](#the-smile),
   [bounds](#bounds-on-the-smile), [the house's book and its caps](#the-houses-book-and-its-caps),
   [the settlement average](#the-settlement-average), [the maths reference](#the-maths-reference),
   [the proposal](#the-proposal)
+- [Binary options](#binary-options)
 - [Method](#method)
 - [Data and sources](#data-and-sources)
 - [Limits](#limits)
@@ -212,6 +218,48 @@ The caps are in tenths of a basis point of NAV, rounded down. The proposal fixes
 data does not: the loss budget (5% of NAV at the 99.9th percentile over 24 hours), the window the spread
 covers (one hour at the 99th percentile, which also sets the staleness limit) and the equal split of the budget among delta, gamma and vega.
 
+## Binary options
+
+A binary is a bet that pays one USDC if the index settles at or above a strike and nothing otherwise, bought
+at a price between 0 and 1 and sold back at the live price less the spread.
+[results/binary_options.md](results/binary_options.md) gives the evidence for each value below, for BTC-USD
+and ETH-USD at daily and weekly expiries, with hourly ones analysed and deferred; nothing here is applied.
+
+- **The quote** is the 30-day volatility index times a ratio that makes the median move a normal's (0.58 to
+  0.80 of the index, and for the hours a bet has left their factors, which run from 0.76 to 1.46 for BTC and
+  0.75 to 1.47 for ETH), not the daily series' own level, which is 16% to 62% wider. The tails are not a
+  normal's: a yes price is floored at history's share of moves that far, from one deviation out, where a
+  normal gives three deviations 0.13 cents against 2% in history.
+- **The settlement window** is the options' 30 minutes for daily and weekly bets. An hourly bet would need 5
+  minutes, the shortest under which a bad quote the engine admits moves the average by at most a quarter of a
+  rung.
+- **The spread** is the larger of a base (3.5 cents) and twice what a client could win by acting on a move of
+  the index the quote has not yet priced, and no bet is taken after a cut-off, 45 minutes before a daily or
+  weekly expiry, where that width falls to 10 cents at the median level.
+- **The ladder** has rungs half a deviation of the bet's life apart, as round numbers, out to 2.5 deviations
+  either side: 17 and 13 rungs (BTC, daily and weekly) at the median level. Each expiry has a grid of its own:
+  the weekly step is a whole multiple of the daily step and its grid is shifted by half a daily rung, so a
+  daily push reaches no weekly strike.
+- **The caps** are per expiry 1.14% to 1.15% of NAV for daily bets and 1.68% for weekly ones, per strike 1.33
+  times that. Both markets are sized together on the same days, to the lowest of eight flows, so that the
+  day's loss at the 99.9th percentile stays within 5% of NAV under each. The cost of sweeping the venues'
+  books bounds a strike's payout in dollars below that, for any NAV above $8.5M on a daily BTC bet.
+- **Hourly expiries** are not proposed: at a 5-minute window their per-strike ceilings are $11 for BTC and
+  $110 for ETH, too small to list.
+- **The price** the window and ceilings hold for is a band around the index they were derived at, and `run.py
+  ladder --spot BTC=<price> --spot ETH=<price>` derives them again at another.
+
+The values, for the owner to confirm, in `results/binary_proposal.toml`:
+
+| | BTC daily | BTC weekly | ETH daily | ETH weekly |
+|---|---|---|---|---|
+| Settlement window | 30 minutes | 30 minutes | 30 minutes | 30 minutes |
+| Cut-off | 45 minutes | 45 minutes | 45 minutes | 45 minutes |
+| Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
+| Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
+| Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
+| Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
+
 ## Method
 
 **Surfaces.** For each day from 10 April 2021 the trades between 12:00 and 14:00 UTC on each tenor class's
@@ -238,6 +286,20 @@ scaled by the square root of the window over a day, one triple a class so the tw
 **The settlement.** 08:00 UTC each day over the cap study's 102 weeks: the close of the minute before 08:00
 against the mean of the 30 closes ending there.
 
+**Binary options.** The daily series' ATM level is the median IV, weighted by the square root of the trade
+size capped at 5, of the trades within one standard deviation of the forward, for each 08:00 expiry and bucket
+of hours to expiry, from at least 8 trades with 5 within the deviation. The moves are sums of 1, 24 and 168
+hourly returns (the cap study's bars joined to Coinbase's hourly candles, 2021 to 2026) over the 30-day index
+at the window's first hour. The core ratio is the median absolute move over 0.6745, one for each UTC hour for
+the hourly horizon, and a tail share is the fraction of moves beyond k core deviations. A floor is that share
+rounded up to a tenth of a cent. The settlement tables use the minute candles of both markets over 102 weeks:
+expiries every hour, at 08:00 each day and at 08:00 each Friday, the average against the last print, the share
+of strikes whose answer flips, and the range of every minute for a bad quote. A push is the slippage of
+walking each book to a depth, the thinner side of the thinnest snapshot, at each venue or at one venue by
+twice the depth. The house's day is `opts/binhouse.py`, which documents the paths, and
+`opts/stage_binhouse.py` the sizing, over 20,000 windows with both markets on the same ones and the seed
+fixed.
+
 ## Data and sources
 
 - Deribit public API (`www.deribit.com`, `history.deribit.com`): option trades (3.85 million BTC, 2.93 million
@@ -245,6 +307,10 @@ against the mean of the 30 closes ending there.
 - Coinbase Exchange public candles: one-minute BTC-USD and ETH-USD over the cap study's hours (2024-10-28 to
   2026-10-12) and hourly candles before them.
 - `research/cap-calibration/data/derived/hourly_bars.npz`, read in place.
+- Deribit trades on the daily series, from 2023-01-01: 884,000 on BTC and 574,000 on ETH, from the two-hour
+  windows and the six hours before each 08:00 expiry.
+- Coinbase's and Kraken's public order books for BTC-USD and ETH-USD, a snapshot of each every 15 minutes (the
+  full Coinbase book, 500 levels a side of Kraken's).
 - `results/vol_source.md`: the terms and the other venues. Raw pulls are in `data/raw/` and the fits in
   `data/derived/`; git ignores both, since the terms above limit what may be republished.
 
@@ -277,6 +343,32 @@ against the mean of the 30 closes ending there.
 - The settlement figures use Coinbase alone; the engine's index averages two venues.
 - The reference maths is verified against an independent integral and against put-call parity in the tests,
   not against a second library.
+- The binary quote's ratios and floors are fitted to the history they are read against, and the sample drifts
+  up (BTC), so the tails are in-sample. By year the shares beyond one deviation of the hourly moves run from
+  13% to 20%, and the base spread does not cover a change of regime. The daily series' level scaled to the
+  core, tried on the series' own last hours, finishes beyond one deviation 19% to 34% of the time (125 to 619
+  estimates a bucket) against the table's 17%: a quote on that level needs its own table.
+- The shortest bucket, under half an hour to expiry, holds 43 BTC and 20 ETH estimates, and the tape is thin
+  there. The weekly tails rest on 286 independent weeks and 102 Friday settlements.
+- A push's cost is the sweep of a visible book. That the books refill at least once a minute is an assumption,
+  as are a quarter of a rung for a push that flips a strike and a minute for a bad quote. The snapshots are 8
+  books over 15:34 to 17:20 UTC on one day, and Asian hours, when books are thinnest, are not sampled. The lag
+  term uses the markout spread of a CFD fill, which a binary may not share.
+- The house's day fills every series to its cap, every day, with no hedging and no sell-backs, which sets the
+  spread income it reports for those flows and no ceiling on revenue, since sell-backs release capacity and
+  collect the spread again. The 99.9th percentile of the loss rests on about 2,000 independent days. A bet is
+  taken at a uniformly random time in its open life, and the flow's lean, longshot habit and sizes are
+  assumed. The caps take the lowest of eight such flows, and none of them trades on information. The caps
+  bound each series' loss from the premiums it collected, not a day's loss, which also takes the marks at its
+  start, so against clients who trade on information the day's loss has no bound the caps give.
+- The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
+  that ends at an hour; the ladder's round-number rounding and the weekly grid's shift are not simulated, a
+  bet struck with under an hour left is quoted at the hourly ratio and floors, which were measured at one
+  hour, a jump at a random moment inside an hour and one after the cut-off are not modelled, each fill draws
+  its own point of the bridge, and the settlement average is taken over the log path, which differs from the
+  arithmetic one by about a basis point for an hour's move of 10%, so a daily bet's loss in its last hour is
+  understated; and the series' own level, which the next hours' moves follow more closely, is not a quote
+  input.
 
 ## Re-running
 
@@ -294,6 +386,36 @@ python -I run.py smiles && python -I run.py bounds && python -I run.py house
 python -I run.py settle && python -I run.py proposal && python -I run.py mathvec
 python -I -m pytest tests
 ```
+
+The binary options use the two-hour windows alone, from 2023-01-01, the last hours of each daily series and
+the order books. A pull that also fetched whole days gives the same results, since the stages read the windows
+only. The block that follows comes after the `dvol`, `index` and `hours` pulls and `run.py smiles` above it.
+Live books give different figures from the committed ones. The books are taken over hours, so start them
+first:
+
+```shell
+python -I fetch.py depth --snapshots 24 --every 900 &
+DEPTH=$!
+python -I fetch.py short --currency BTC && python -I fetch.py short --currency ETH
+python -I fetch.py trades --currency BTC --from 2023-01-01 --windows-only
+python -I fetch.py trades --currency ETH --from 2023-01-01 --windows-only
+python -I run.py smiles
+wait $DEPTH   # the books take six hours
+python -I run.py shortvol && python -I run.py ladder && python -I run.py window
+python -I run.py binrules && python -I run.py binhouse && python -I run.py binproposal
+```
+
+The window and the payout ceilings hold for a band of index prices around the one they are derived at, which
+is the last candle of the cap study's bars and does not follow the price. When the index leaves the band
+(`spot_band_low_usd` and `spot_band_high_usd` in `results/binary_rules.json`), give the current price and
+derive them again, in this order (the quote, the tails and the house's caps do not depend on the price):
+
+```shell
+python -I run.py ladder --spot BTC=<price> --spot ETH=<price>
+python -I run.py binrules && python -I run.py binproposal
+```
+
+The ladder records the price it was given in `results/ladder.json` (`spot_given`).
 
 The pulls need the network and no key, at about three requests a second. Each stage is deterministic given
 the pulls (the Monte Carlo seeds are fixed), and the tests need no pulled data.

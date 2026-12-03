@@ -98,14 +98,14 @@ def fetch_trades(cur: str, start_ms: int, end_ms: int, host: str = HISTORY):
     return out
 
 
-def stage_trades(cur: str, first: datetime, last: datetime):
-    """Two hours of every day (12:00 to 14:00 UTC), and every seventh day in full."""
+def stage_trades(cur: str, first: datetime, last: datetime, windows_only: bool = False):
+    """Two hours of every day (12:00 to 14:00 UTC), and every seventh day in full unless `windows_only`."""
     day = first
     n = 0
     while day <= last:
         path = RAW / "trades" / cur / f"{day:%Y-%m-%d}.csv.gz"
         if not path.exists():
-            full = n % 7 == 0
+            full = n % 7 == 0 and not windows_only
             start = ms(day) + (0 if full else 12 * HOUR_MS)
             end = ms(day) + (DAY_MS if full else 14 * HOUR_MS)
             write_gz(path, ["ts_ms", "instrument", "iv", "index", "amount"], fetch_trades(cur, start, end))
@@ -147,3 +147,56 @@ def stage_hours(symbol: str, first: datetime, last: datetime):
             rows[c[0]] = c[:5]
         t = t2
     write_gz(path, ["ts_s", "low", "high", "open", "close"], sorted(rows.values()))
+
+
+SHORT_FIRST = datetime(2023, 1, 1, tzinfo=timezone.utc)
+
+
+def stage_short(cur: str, first: datetime, last: datetime):
+    """The six hours before each day's 08:00 UTC expiry (02:00 to 08:00), every day: the daily series' last hours.
+
+    Only trades on the day's own expiry and the next day's are kept, which drops the long-dated tape the other stages read.
+    """
+    from opts.smile import parse
+
+    day = first
+    while day <= last:
+        path = RAW / "short" / cur / f"{day:%Y-%m-%d}.csv.gz"
+        if not path.exists():
+            rows = fetch_trades(cur, ms(day) + 2 * HOUR_MS, ms(day) + 8 * HOUR_MS)
+            keep = [r for r in rows if (p := parse(r[1])) and p[0] <= ms(day) + 2 * DAY_MS]
+            write_gz(path, ["ts_ms", "instrument", "iv", "index", "amount"], keep)
+        day += timedelta(days=1)
+
+
+BOOKS = {
+    "coinbase": ("https://api.exchange.coinbase.com/products/{sym}/book", {"level": 3}),
+    "kraken": ("https://api.kraken.com/0/public/Depth", {"count": 500}),
+}
+KRAKEN_PAIR = {"BTC-USD": "XBTUSD", "ETH-USD": "ETHUSD"}
+
+
+def book_snapshot(venue: str, symbol: str):
+    """One public order book: (bids, asks), each a list of (price, size), best first."""
+    url, params = BOOKS[venue]
+    if venue == "coinbase":
+        d = get(url.format(sym=symbol), params)
+        side = lambda k: [(float(x[0]), float(x[1])) for x in d[k]]  # noqa: E731
+        return side("bids"), side("asks")
+    d = get(url, params | {"pair": KRAKEN_PAIR[symbol]})["result"]
+    d = next(iter(d.values()))
+    side = lambda k: [(float(x[0]), float(x[1])) for x in d[k]]  # noqa: E731
+    return side("bids"), side("asks")
+
+
+def stage_depth(snapshots: int, every_s: int):
+    """Order books of both venues for both markets, one snapshot a round, `every_s` apart (a stopped pull resumes)."""
+    for i in range(snapshots):
+        now = datetime.now(timezone.utc)
+        for venue in BOOKS:
+            for sym in ("BTC-USD", "ETH-USD"):
+                path = RAW / "depth" / venue / sym / f"{now:%Y%m%dT%H%M%S}.csv.gz"
+                bids, asks = book_snapshot(venue, sym)
+                write_gz(path, ["side", "price", "size"], [("b", p, s) for p, s in bids] + [("a", p, s) for p, s in asks])
+        if i + 1 < snapshots:
+            time.sleep(every_s)

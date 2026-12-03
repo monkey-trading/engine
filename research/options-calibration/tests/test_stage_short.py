@@ -1,0 +1,100 @@
+import gzip
+from datetime import datetime, timezone
+
+import numpy as np
+import pytest
+
+from opts import io
+from opts import shortvol as S
+from opts import stage_short as SS
+from opts.common import DAY_MS, HOUR_MS
+
+
+def ms(y, mo, d, h=0, mi=0):
+    return int(datetime(y, mo, d, h, mi, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def trades(day_ms, hours, tokens, strikes, iv=50.0, index=60_000.0):
+    n = len(hours)
+    ts = np.array([day_ms + int(h * HOUR_MS) for h in hours], np.int64)
+    names = [f"BTC-{t}-{int(k)}-C" for t, k in zip(tokens, strikes)]
+    return ts, names, np.full(n, iv), np.full(n, index), np.ones(n)
+
+
+def test_daily_trades_keeps_only_the_nearest_eight_oclock_expiry():
+    day = ms(2026, 11, 20)
+    ts, names, iv, idx, amt = trades(day, [3.0, 3.0, 9.0, 9.0], ["20NOV26", "27NOV26", "21NOV26", "20NOV26"], [60_000] * 4)
+    d = SS.daily_trades(ts, names, iv, idx, amt)
+    assert len(d["ts"]) == 2  # 03:00 on the 20th takes the 20th's expiry; 09:00 takes the 21st's
+    assert list(d["tte_h"]) == [5.0, 23.0]
+    assert d["expiry"][0] == ms(2026, 11, 20, 8) and d["expiry"][1] == ms(2026, 11, 21, 8)
+
+
+def test_estimates_one_level_per_expiry_and_bucket():
+    day = ms(2026, 11, 20)
+    hours = [2.5 + 0.01 * i for i in range(40)] + [6.5 + 0.01 * i for i in range(40)]
+    strikes = [59_800 + 100 * (i % 5) for i in range(80)]
+    ts, names, iv, idx, amt = trades(day, hours, ["20NOV26"] * 80, strikes)
+    d = SS.daily_trades(ts, names, np.concatenate([np.full(40, 40.0), np.full(40, 60.0)]), idx, amt)
+    est = SS.estimates(d, S.BUCKETS_H)
+    assert len(est) == 2
+    by = {e["bucket"]: e["atm"] for e in est}
+    assert by[S.bucket_of(5.4)] == pytest.approx(40.0, abs=1.0) and by[S.bucket_of(1.4)] == pytest.approx(60.0, abs=1.0)
+
+
+def test_estimates_skips_thin_buckets():
+    day = ms(2026, 11, 20)
+    ts, names, iv, idx, amt = trades(day, [3.0] * 5, ["20NOV26"] * 5, [60_000, 60_100, 60_200, 59_900, 59_800])
+    assert SS.estimates(SS.daily_trades(ts, names, iv, idx, amt), S.BUCKETS_H) == []
+
+
+def test_the_sample_is_each_days_two_hour_window_and_its_short_pull_whatever_else_a_file_holds(tmp_path, monkeypatch):
+    monkeypatch.setattr(io, "RAW", tmp_path)
+    day = ms(2026, 11, 20)
+    ts, names, iv, idx, amt = trades(day, [3.0, 3.1], ["20NOV26"] * 2, [60_000, 60_100])
+
+    def write(path, rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(path, "wt") as fh:
+            fh.write("ts_ms,instrument,iv,index,amount\n")
+            fh.writelines(f"{a},{b},{c},{d},{e}\n" for a, b, c, d, e in rows)
+
+    rows = list(zip(ts, names, iv, idx, amt))
+    write(tmp_path / "short" / "BTC" / "2026-11-20.csv.gz", rows)
+    # a whole day's file holds the same early trades, one at 12:30 in the window and one at 20:00 outside it
+    extra = trades(day, [12.5, 20.0], ["21NOV26", "21NOV26"], [60_000, 60_000])
+    write(tmp_path / "trades" / "BTC" / "2026-11-20.csv.gz", rows + list(zip(*extra)))
+    t = SS.load("BTC")
+    assert len(t["ts"]) == 3 and sorted(t["tte_h"]) == pytest.approx([4.9, 5.0, 19.5])
+    assert (t["ts"] == ts[0]).sum() == 1  # not twice
+
+
+def test_hourly_implied_is_the_median_ratio_by_hour_with_enough_estimates():
+    est = [{"bucket": 1, "dvol": 50.0, "atm": 40.0, "ts_ms": 5 * HOUR_MS + i * DAY_MS} for i in range(30)]
+    est += [{"bucket": 1, "dvol": 50.0, "atm": 30.0, "ts_ms": 6 * HOUR_MS + i * DAY_MS} for i in range(5)]  # too few
+    est += [{"bucket": 7, "dvol": 50.0, "atm": 30.0, "ts_ms": 7 * HOUR_MS + i * DAY_MS} for i in range(30)]  # a daily-class one
+    assert SS.hourly_implied(est) == {5: pytest.approx(0.8)}
+
+
+def test_tails_standardise_by_the_core_and_leave_the_excess_in_the_tails(tmp_path, monkeypatch):
+    n = 24 * 400
+    rng = np.random.default_rng(7)
+    hours = HOUR_MS * np.arange(n, dtype=np.int64)
+    ret = rng.standard_t(3, n) * 0.001  # fat-tailed
+    dvol = np.full(n + 1, 50.0)
+    monkeypatch.setattr(SS.io, "hour_series", lambda cur: (hours, ret, dvol))
+    rows, ratios, info, by_year = SS.tails("BTC", tmp_path)
+    h = [r for r in rows if r["horizon"] == "hourly"]
+    # the core is a normal's by construction: half the mass inside 0.6745
+    z = np.load(tmp_path / "z_BTC_hourly.npy")
+    assert np.mean(np.abs(z) < 0.6745) == pytest.approx(0.5, abs=0.01)
+    far = [r for r in h if r["k"] == 4.0][0]
+    assert far["up"] > 20 * far["normal_one_side"]  # a t(3) is far fatter than a normal there
+    assert len(ratios["hourly"]) == 24 and info["hourly"]["mult_q999"] > 1.5
+    y = [r for r in by_year if r["horizon"] == "hourly" and r["k"] == 1.0]
+    assert [r["year"] for r in y] == [1970, 1971] and y[0]["n"] > 8000  # the test's hours start at the epoch and run 400 days
+
+
+def test_a_timestamp_belongs_to_its_utc_calendar_year():
+    ms = np.array([1672531199999, 1672531200000, 1704067199999, 1704067200000], np.int64)  # the ends and starts of 2023 and 2024
+    assert SS.utc_year(ms).tolist() == [2022, 2023, 2023, 2024]
