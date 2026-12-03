@@ -247,7 +247,7 @@ and ETH-USD at daily and weekly expiries, with hourly ones analysed and deferred
 - **Hourly expiries** are not proposed: at a 5-minute window their per-strike ceilings are $11 for BTC and
   $110 for ETH, too small to list.
 - **The price** the window and ceilings hold for is a band around the index they were derived at, and `run.py
-  ladder --spot BTC=<price> --spot ETH=<price>` derives them again at another, from the next weekly's listing.
+  ladder --spot BTC=<price> --spot ETH=<price>` derives them again at another; a refresh takes effect from the next weekly's listing.
 
 The values, for the owner to confirm, in `results/binary_proposal.toml`:
 
@@ -417,9 +417,9 @@ python -I run.py binrules && python -I run.py binproposal
 
 The ladder records the price it was given in `results/ladder.json` (`spot_given`).
 
-A refresh takes effect from the next weekly's listing. The engine lists a week's dailies at the step the
-weekly was listed with and keeps it for the week, so until then they keep the held step, whose window and
-ceilings hold only inside its band: past the band's top a push costs less than the ceiling was priced on.
+A refresh takes effect from the next weekly's listing: the week's dailies keep the step they were listed with,
+whose window and ceilings hold only inside its band, until then. Past the band's top a push costs less than the
+ceiling was priced on.
 
 The pulls need the network and no key, at about three requests a second. Each stage is deterministic given
 the pulls (the Monte Carlo seeds are fixed), and the tests need no pulled data.
