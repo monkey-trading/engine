@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {stdStorage, StdStorage} from "forge-std/Test.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 
 import {MonkeyMinter} from "../../src/MonkeyMinter.sol";
@@ -13,6 +14,8 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 /// @notice A vault, MONKEY and its minter, and an operator registry with the staking contract it deploys,
 /// under test parameters that are not proposed production values (#360 decides those).
 abstract contract RegistryTest is GovernanceTest {
+    using stdStorage for StdStorage;
+
     uint256 internal constant COOLDOWN = 3 days;
     uint256 internal constant DISTRIBUTION_EPOCH = 30 minutes;
     /// @dev Test values only.
@@ -32,6 +35,9 @@ abstract contract RegistryTest is GovernanceTest {
     MonkeyToken internal monkey;
     OperatorRegistry internal registry;
     Staking internal staking;
+    /// @dev The storage index of the mapping `OperatorRegistry.authorizationNonce`, found once at deployment: reading a
+    /// nonce through the registry would consume the prank of the call a test is about to make.
+    uint256 internal nonceSlot;
     address internal deployerKey = makeAddr("deployer admin key");
 
     function _deployRegistry() internal {
@@ -50,6 +56,11 @@ abstract contract RegistryTest is GovernanceTest {
             _maximums()
         );
         staking = registry.staking();
+        uint256 found =
+            stdstore.target(address(registry)).sig("authorizationNonce(address)").with_key(address(1)).find();
+        while (uint256(keccak256(abi.encode(address(1), nonceSlot))) != found) {
+            require(++nonceSlot < 100, "authorizationNonce is not a mapping in the first slots");
+        }
     }
 
     function _parameters() internal pure returns (OperatorRegistry.Parameters memory) {
@@ -138,7 +149,12 @@ abstract contract RegistryTest is GovernanceTest {
             )
         );
         bytes32 structHash = keccak256(
-            abi.encode(keccak256("RegistrationAuthorization(address candidate,address adminKey)"), candidate, adminKey)
+            abi.encode(
+                keccak256("RegistrationAuthorization(address candidate,address adminKey,uint256 nonce)"),
+                candidate,
+                adminKey,
+                uint256(vm.load(address(target), keccak256(abi.encode(adminKey, nonceSlot))))
+            )
         );
         return keccak256(abi.encodePacked(hex"1901", domain, structHash));
     }

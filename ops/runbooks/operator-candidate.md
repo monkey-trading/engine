@@ -183,6 +183,11 @@ be elected or adopted into a rotation set.
    `<admin key address>` is the admin key's address. For a keystore instead of a Ledger, replace
    `--ledger` with `--account <keystore>`. `$SIG` then holds the signature.
 
+   The digest includes the admin key's authorisation nonce, which `authorizationNonce(address)` reads,
+   so a signature registers once: each registration under the key moves the nonce, and a signature made
+   before it, for this or another candidate, is refused. Sign again after any registration under the
+   key, and register soon after signing.
+
 6. Register the candidacy from the candidate account.
 
    **Changes the live system.** The owner must approve this transaction. It locks the bond.
@@ -208,7 +213,8 @@ be elected or adopted into a rotation set.
    - `AlreadyRegistered`, when the candidate account already has a candidacy;
    - `BondBelowMinimum`, when the bond is below the minimum self-bond;
    - `AdminKeyTaken`, when another candidate registered the admin key;
-   - `UnauthorizedAdminKey`, when the signature is not the admin key's over this candidate;
+   - `UnauthorizedAdminKey`, when the signature is not the admin key's over this candidate and the key's
+     current nonce;
    - `InvalidEndpoint`, when the hostname or the handover endpoint is not acceptable.
 
 7. Confirm the registration:
