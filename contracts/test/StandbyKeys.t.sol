@@ -303,8 +303,11 @@ contract StandbyKeysTest is LivenessTest {
         _delegate(alice, alice);
         _delegate(bob, bob);
         _delegate(carol, carol);
-        // 175k staked and delegated to no one: alice's and bob's 50k of 250k meet the 20% quorum.
+        // 175k for dave, listed with no standby key either: alice's and bob's 50k of the 250k of votes for
+        // listed candidates meet the 20% quorum.
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         _stake(voter, 175_000e18);
+        _delegate(voter, dave);
         _setRotation(true);
         (uint64 epochLength,,,,,,) = registry.parameters();
         assertGe(block.timestamp, uint256(registry.openEpochStart()) + epochLength, "the open epoch has ended");
@@ -337,8 +340,11 @@ contract StandbyKeysTest is LivenessTest {
         _delegate(alice, alice);
         _delegate(bob, bob);
         _delegate(carol, carol);
-        // 225k staked and delegated to no one: 75k of 300k would meet the 20% quorum, 50k does not.
+        // 225k for dave, listed with no standby key either: 75k of the 300k of votes for listed candidates
+        // would meet the 20% quorum, 50k does not.
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         _stake(voter, 225_000e18);
+        _delegate(voter, dave);
         _setRotation(true);
         _closeNext();
         assertEq(schedule.setCount(), 0, "no quorum and no set to carry");

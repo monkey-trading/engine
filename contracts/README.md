@@ -37,12 +37,16 @@ not upgradeable. None of the contracts has been deployed to a public network yet
 Each contract's NatSpec comments document its rules, its events and the reasons it reverts.
 
 While operator rotation is on, each close of a staking epoch adopts a rotation set, which takes
-effect seven days and a finality margin later. The quorum for a close counts only the votes of the
-eligible candidates that hold a promotable standby key. With a quorum, the set holds those
+effect seven days and a finality margin later. A candidate is eligible with at least the
+eligibility share of the votes of the listed candidates whose self-bond meets the minimum and that
+hold a promotable standby key. The quorum for a close counts only the votes of the eligible
+candidates that hold one, as a share of the votes for every listed candidate, so stake that votes
+for no listed candidate moves neither share.
+With a quorum, the set holds those
 candidates weighted by their votes. A member of the previous set that is between standby keys, as
 it is while it moves to a new release, is carried into the new set for about one epoch, at no more
 than its current votes. Without a quorum, the close keeps the previous set, less the members that
-are no longer eligible. The schedule draws each daily turn from the set in effect, using the seed
+are no longer listed under their adopted keys, are bonded under the minimum, or have no votes. The schedule draws each daily turn from the set in effect, using the seed
 relayed from Ethereum for that turn. When no seed was relayed, the draw takes two calls a block
 apart: the first records the block whose hash the fallback seed folds in, and the second draws.
 [The security model](../docs/security-model.md#the-seed-relay) states what Arbitrum's sequencer can do to a fallback draw.

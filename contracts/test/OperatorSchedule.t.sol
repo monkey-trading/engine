@@ -8,6 +8,7 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {SeedReceiver} from "../src/SeedReceiver.sol";
 import {SeedSchedule} from "../src/SeedSchedule.sol";
 import {Vault} from "../src/Vault.sol";
+import {RegistryTest} from "./helpers/RegistryTest.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockArbSys} from "./mocks/MockArbSys.sol";
 import {MockSeedReceiver} from "./mocks/MockSeedReceiver.sol";
@@ -69,19 +70,29 @@ contract OperatorScheduleTest is ScheduleTest {
         assertEq(weights[2], 25_000e18);
     }
 
-    function test_ACloseBelowQuorumKeepsTheSetInEffectLessMembersNoLongerEligible() public {
+    /// Below the quorum a close takes no one by votes, so it measures no member against the votes of others:
+    /// a member under the eligibility share stays at its votes, and one with no votes leaves.
+    function test_ACloseBelowQuorumKeepsTheSetInEffectLessMembersWithNoVotes() public {
+        // Dave is listed with no standby key, so a close cannot take him by votes.
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         address[] memory members = new address[](3);
         uint256[] memory stakes = new uint256[](3);
         (members[0], members[1], members[2]) = (alice, bob, carol);
         (stakes[0], stakes[1], stakes[2]) = (30_000e18, 20_000e18, 10_000e18);
         _rotate(members, stakes);
-        // 300k delegated to no candidate: 65k of 365k is under the 20% quorum, and carol's 10k is
-        // under the 5% eligibility share.
+        // 300k for dave: alice's 35k, the only eligible votes, of the 336k for listed candidates is under the
+        // 20% quorum. Bob's 1k is under 5% of the 36k a close may take by votes, and carol has no votes.
         _stake(voter, 300_000e18);
         _delegate(voter, dave);
+        vm.prank(bob);
+        staking.undelegate(bob, 19_000e18);
+        vm.prank(carol);
+        staking.undelegate(carol, 10_000e18);
         _stake(alice, 5_000e18);
         _delegate(alice, alice);
+        assertFalse(registry.isEligible(bob), "under the eligibility share");
         (address[] memory kept, uint256[] memory weights) = _two(alice, bob);
+        weights[1] = 1_000e18;
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.RotationSetAdopted(
             2, _closingEpoch(), uint64(block.timestamp + 7 days + FINALITY_MARGIN), false, kept, _keys(kept), weights
@@ -175,6 +186,8 @@ contract OperatorScheduleTest is ScheduleTest {
     }
 
     function test_ACloseBelowQuorumDerivesFromTheLatestSetEvenWhileItWaits() public {
+        // Dave is listed with no standby key, so a close cannot take him by votes.
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         address[] memory pair = new address[](2);
         uint256[] memory stakes = new uint256[](2);
         (pair[0], pair[1], stakes[0], stakes[1]) = (alice, bob, 30_000e18, 25_000e18);
@@ -183,8 +196,7 @@ contract OperatorScheduleTest is ScheduleTest {
         _delegate(carol, carol);
         _closeNext();
         assertEq(schedule.pendingSetId(), 2);
-        // 420k delegated to no candidate: 80k of 500k is under the quorum, and every member keeps
-        // the eligibility share.
+        // 420k for dave: 80k of 500k is under the quorum, and every member keeps the eligibility share.
         _stake(voter, 420_000e18);
         _delegate(voter, dave);
         address[] memory three = new address[](3);
@@ -223,10 +235,13 @@ contract OperatorScheduleTest is ScheduleTest {
         vm.recordLogs();
         _closeNext();
         assertEq(vm.getRecordedLogs().length, 1, "no eligible candidate: only EpochClosed");
-        // Below quorum with no set in effect, nothing is kept either.
+        // Below quorum with no set in effect, nothing is kept either: 10k of 110k, with dave listed with no
+        // standby key.
         _candidate(alice, 10_000e18, 1);
         _delegate(alice, alice);
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         _stake(voter, 100_000e18);
+        _delegate(voter, dave);
         assertTrue(registry.isEligible(alice));
         _closeNext();
         assertEq(schedule.setCount(), 0);
@@ -611,13 +626,14 @@ contract OperatorScheduleTest is ScheduleTest {
         uint64 turn = _nextTurn() + 1;
         _relay(turn, keccak256("seed"));
         _draw(turn);
-        // Alice unlisted: below quorum, and no member of the set in effect stays eligible.
+        // Alice unlisted: no listed candidate holds votes, so the quorum, a share of none, is met, and no
+        // member of the set in effect stays eligible.
         vm.prank(address(governance));
         registry.setReleaseApproval(alice, _digest(1), CONFIG, false);
         uint64 effectiveAt = uint64(block.timestamp + 7 days + FINALITY_MARGIN);
         address[] memory none = new address[](0);
         vm.expectEmit(address(schedule));
-        emit OperatorSchedule.RotationSetAdopted(2, _closingEpoch(), effectiveAt, false, none, none, new uint256[](0));
+        emit OperatorSchedule.RotationSetAdopted(2, _closingEpoch(), effectiveAt, true, none, none, new uint256[](0));
         registry.closeEpoch();
         vm.warp(effectiveAt);
         assertEq(schedule.currentSetId(), 2);
@@ -649,6 +665,8 @@ contract OperatorScheduleTest is ScheduleTest {
     }
 
     function test_ADrawSkipsAMemberRegisteredUnderAnotherAdminKey() public {
+        // Dave is listed with no standby key, so a close cannot take him by votes.
+        RegistryTest._candidate(dave, MIN_BOND, 9);
         uint32 setId = _rotateTwo(alice, bob);
         vm.prank(bob);
         registry.deregister();
@@ -1055,10 +1073,9 @@ contract OperatorScheduleTest is ScheduleTest {
         (,, address[] memory third,) = schedule.setOf(3);
         assertEq(third.length, members.length, "the quorum carries the members between keys");
 
-        // A quorum of every vote: the undelegated stake keeps the next close below it.
+        // A quorum of every vote: the votes of the hundred between keys keep the next close below it.
         wide.quorumBps = 10_000;
         _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (wide)));
-        _stake(dave, MIN_BOND);
         (uint64 epochLength,,,,,,) = registry.parameters();
         vm.warp(uint256(registry.openEpochStart()) + epochLength);
         _cool();

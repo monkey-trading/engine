@@ -388,8 +388,15 @@ contract OperatorRegistryTest is RegistryTest {
         registry.setRelease(_digest(3), CONFIG);
         assertTrue(registry.isEligible(alice));
 
-        // Below the eligibility share of total stake: 10k of 210k is under 5%, 10.6k of 210.6k is not.
+        // The share is of the votes of the listed candidates a close may take: stake that votes for none
+        // of them is no part of it, and bob's 200k is, so 10k of 210k is under 5% and 10.6k of 210.6k is not.
         _stake(voter, 200_000e18);
+        assertTrue(registry.isEligible(alice), "undelegated stake");
+        _delegate(voter, carol);
+        assertTrue(registry.isEligible(alice), "votes for no candidate");
+        _candidate(bob, MIN_BOND, 1);
+        vm.prank(voter);
+        staking.redelegate(carol, bob, 200_000e18);
         assertFalse(registry.isEligible(alice));
         _stake(alice, 600e18);
         _delegate(alice, alice);
@@ -515,16 +522,31 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(registry.pendingElection().candidate, alice);
     }
 
-    function test_TheRoleMovesOnlyWithAQuorumDelegated() public {
-        _candidate(alice, 10_000e18, 1);
+    /// The quorum is a share of the votes for listed candidates, which the eligible ones must hold: bob is
+    /// listed under a self-bond a raised minimum leaves short, so his votes count toward the total only.
+    function test_TheRoleMovesOnlyWithAQuorumOfTheVotesForListedCandidates() public {
+        _stake(alice, 10_000e18);
+        bytes memory authorization = _authorization(alice);
+        vm.prank(alice);
+        registry.register(_registration(_key(alice), 2 * MIN_BOND, 1), authorization);
+        _govern(
+            address(registry), abi.encodeCall(OperatorRegistry.setReleaseApproval, (alice, _digest(1), CONFIG, true))
+        );
         _delegate(alice, alice);
+        _candidate(bob, 50_000e18, 2);
+        _delegate(bob, bob);
+        OperatorRegistry.Parameters memory raised = _parameters();
+        raised.minSelfBond = 2 * MIN_BOND;
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (raised)));
         _setRotation(true);
-        // 10k of 60k delegated is under the 20% quorum; delegation to an address that is not a
-        // candidate counts for nobody.
-        _stake(voter, 50_000e18);
+        // 10k of 60k is under the 20% quorum; stake that votes for no listed candidate changes nothing.
+        _stake(voter, 1_000_000e18);
+        _closeNext();
+        assertEq(registry.pendingElection().effectiveAt, 0);
         _delegate(voter, carol);
         _closeNext();
         assertEq(registry.pendingElection().effectiveAt, 0);
+        // 12.5k of 62.5k reaches it.
         _stake(alice, 2_500e18);
         _delegate(alice, alice);
         _closeNext();
