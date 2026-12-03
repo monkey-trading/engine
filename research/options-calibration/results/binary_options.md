@@ -41,8 +41,11 @@ In those hours the smile is more curved than the weeklies': pooled over days, BT
 curvature 4.0 in the last two hours (ETH -2.2 and 5.1), against -1.9 and 2.8 for BTC's weekly. The level is
 noisy. Between estimates an hour apart it moves 3.1 points at the median and 25 at the 99th percentile (BTC;
 3.7 and 31 for ETH), against 2.6 at the 99th percentile for the index, so a bound set on it would be loose.
-Trades on the series near the money are more than 5 minutes apart in 8% of gaps for BTC (10% for ETH), and
-more than 30 minutes apart in 0.4% for BTC (0.6% for ETH) (`results/short_gaps.csv`).
+Trades on the series near the money are more than 5 minutes apart in 9% of gaps for BTC (11% for ETH), and
+more than 30 minutes apart in 0.5% for BTC (0.8% for ETH) (`results/short_gaps.csv`). A gap is the time between
+consecutive near-the-money trades of one expiry in its last six hours, across the edges of the hour buckets; 95 gaps
+for BTC and 59 for ETH span a bucket with trades and no level estimate, which cannot say which of its trades were
+near the money, and are left out.
 
 The house should not quote a binary from that level. A binary's price is the probability that the move exceeds
 a strike, and the index's moves have a narrower core than their variance suggests. Scale a move by the 30-day

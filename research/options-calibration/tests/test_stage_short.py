@@ -98,3 +98,36 @@ def test_tails_standardise_by_the_core_and_leave_the_excess_in_the_tails(tmp_pat
 def test_a_timestamp_belongs_to_its_utc_calendar_year():
     ms = np.array([1672531199999, 1672531200000, 1704067199999, 1704067200000], np.int64)  # the ends and starts of 2023 and 2024
     assert SS.utc_year(ms).tolist() == [2022, 2023, 2023, 2024]
+
+
+def collected(hours_by_bucket_group):
+    """Estimates of one expiry from near-the-money trades at the given hours of the day, with the trades the stage collects."""
+    day = ms(2026, 11, 20)
+    hours = [h for g in hours_by_bucket_group for h in g]
+    strikes = [59_900 + 100 * (i % 3) for i in range(len(hours))]
+    ts, names, iv, idx, amt = trades(day, hours, ["20NOV26"] * len(hours), strikes)
+    collect = {}
+    SS.estimates(SS.daily_trades(ts, names, iv, idx, amt), S.BUCKETS_H, collect=collect)
+    return collect
+
+
+def test_a_gap_that_crosses_a_bucket_edge_is_counted():
+    # 07:00 is an hour to expiry, the edge between the 1-2 hour bucket and the half hour to 1 hour one: the last trade before it is at
+    # 06:55 and the next at 07:20, 25 minutes on, with eight near-the-money trades in each bucket
+    before = [6.1 + 0.08 * i for i in range(9)] + [6.0 + 55 / 60]
+    after = [7.0 + 20 / 60 + 0.005 * i for i in range(8)]
+    c = collected([before, after])
+    gaps, unscored = SS.near_atm_gaps(c["near"], c.get("unusable", []))
+    assert unscored == 0 and not c.get("unusable")
+    assert 25 * 60.0 in [g for _, g in gaps]  # 07:20 less 06:55, in neither bucket
+    assert max(g for _, g in gaps) == 25 * 60.0
+
+
+def test_near_atm_gaps_across_a_bucket_with_trades_and_no_level_are_counted_apart():
+    e = 1_000_000_000
+    near = [(e, 4, 0), (e, 4, 60_000), (e, 1, 2_000_000), (e, 1, 2_030_000), (e + 1, 3, 0), (e + 1, 2, 90_000), (e, 5, 10)]
+    gaps, unscored = SS.near_atm_gaps(near, [(e, 2), (e, 3)])
+    assert sorted(g for _, g in gaps) == [30.0, 60.0, 90.0]  # (the bucket-5 point is out of range); the expiry e + 1 has no hole
+    assert unscored == 1  # 4 to 1 passes buckets 3 and 2 with trades and no level
+    gaps, unscored = SS.near_atm_gaps(near, [])
+    assert unscored == 0 and sorted(g for _, g in gaps) == [30.0, 60.0, 90.0, 1940.0]  # with every bucket usable, or empty, the gap is a gap

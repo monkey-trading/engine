@@ -77,8 +77,9 @@ def load(cur):
 def estimates(t, edges, min_trades=MIN_TRADES, collect=None):
     """One ATM estimate per (expiry, bucket of hours to expiry): dicts with the level, trades, mean time and index.
 
-    `collect`, a dict, takes each estimate's pooled-shape points (`shape`: bucket, moneyness, IV less the level) and the
-    seconds between its near-the-money trades (`gaps`: bucket, gap)."""
+    `collect`, a dict, takes each estimate's pooled-shape points (`shape`: bucket, moneyness, IV less the level), its near-the-money
+    trades (`near`: expiry, bucket, time) and the buckets with trades but no estimate (`unusable`: expiry, bucket), which
+    `near_atm_gaps` turns into the gaps between trades."""
     e = np.array(edges)
     b = np.searchsorted(e, t["tte_h"], side="right") - 1
     ok = np.nonzero((b >= 0) & (b < len(e) - 1))[0]
@@ -89,23 +90,46 @@ def estimates(t, edges, min_trades=MIN_TRADES, collect=None):
     out = []
     for lo, hi in zip(cuts[:-1], cuts[1:]):
         sel = order[lo:hi]
-        if len(sel) < min_trades:
-            continue
-        tt = t["tte_h"][sel] / 8760.0
-        est = S.atm_estimate(t["strike"][sel], t["index"][sel], t["iv"][sel], tt, np.minimum(t["amount"][sel], 5.0) ** 0.5)
+        est = None
+        if len(sel) >= min_trades:
+            tt = t["tte_h"][sel] / 8760.0
+            est = S.atm_estimate(t["strike"][sel], t["index"][sel], t["iv"][sel], tt, np.minimum(t["amount"][sel], 5.0) ** 0.5)
+        if not est and collect is not None:
+            collect.setdefault("unusable", []).append((int(t["expiry"][sel[0]]), int(b[sel[0]])))  # trades, but no level to say which are near the money
         if est:
             i = sel[0]
             last = sel[np.argmax(t["ts"][sel])]
             if collect is not None:
                 m = np.log(t["strike"][sel] / t["index"][sel]) / (est[0] / 100.0 * np.sqrt(tt))
                 collect.setdefault("shape", []).append((int(b[i]), m, t["iv"][sel] - est[0]))
-                near = np.sort(t["ts"][sel][np.abs(m) <= 1.0])
-                collect.setdefault("gaps", []).extend((int(b[i]), float(g) / 1000.0) for g in np.diff(near))
+                collect.setdefault("near", []).extend((int(t["expiry"][i]), int(b[i]), int(x)) for x in t["ts"][sel][np.abs(m) <= 1.0])
             out.append({"expiry_ms": int(t["expiry"][i]), "bucket": int(b[i]), "atm": est[0], "n": len(sel), "n_near": est[1],
                         "tte_h": float(np.mean(t["tte_h"][sel])), "ts_ms": int(np.mean(t["ts"][sel])),
                         "spot": float(np.median(t["index"][sel])), "ts_end": int(t["ts"][last]), "spot_end": float(t["index"][last]),
                         "tte_end_h": float(t["tte_h"][last])})
     return out
+
+
+def near_atm_gaps(near, unusable, last_bucket=4):
+    """The seconds between consecutive near-the-money trades of one expiry in the buckets up to `last_bucket`, across the buckets'
+    edges: `near` rows are (expiry, bucket, time in ms) and `unusable` (expiry, bucket) the buckets with trades and no level. A gap
+    across an unusable bucket cannot be told from the trades there, which may be near the money: it is counted apart. Returns
+    ([(bucket of the earlier trade, gap)], the number of gaps across an unusable bucket)."""
+    pts, holes = {}, {}
+    for e, b, ts in near:
+        if b <= last_bucket:
+            pts.setdefault(e, []).append((ts, b))
+    for e, b in unusable:
+        holes.setdefault(e, set()).add(b)
+    gaps, unscored = [], 0
+    for e, p in pts.items():
+        p.sort()
+        for (t0, b0), (t1, b1) in zip(p, p[1:]):
+            if any(min(b0, b1) < h < max(b0, b1) for h in holes.get(e, ())):
+                unscored += 1
+            else:
+                gaps.append((b0, (t1 - t0) / 1000.0))
+    return gaps, unscored
 
 
 def write_derived(path, rows):
@@ -265,10 +289,11 @@ def run(derived):
         wk = {r["parameter"]: r["q50"] for r in read_csv(RESULTS / "shape_quantiles.csv") if r["currency"] == cur and r["class"] == "weekly"}
         kind_shape.append({"currency": cur, "kind": "weekly", "skew": wk["skew"], "curv": wk["curv"], "n": 0})
         # quote ages on the tape
-        write_derived(derived / f"short_gaps_{cur}.csv", [{"bucket": b, "gap_s": g} for b, g in collect["gaps"]])
-        gaps = np.array([g for b, g in collect["gaps"] if b <= 4])
+        gap_list, unscored = near_atm_gaps(collect.get("near", []), collect.get("unusable", []))
+        write_derived(derived / f"short_gaps_{cur}.csv", [{"bucket": b, "gap_s": g} for b, g in gap_list])
+        gaps = np.array([g for b, g in gap_list])
         for lim, share, n in B.gap_table(gaps, GAP_LIMITS_S):
-            gap_rows.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps)})
+            gap_rows.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps), "gaps_across_unusable_buckets": unscored})
         # steps between hourly estimates of the same expiry
         est1 = estimates(t, HOUR_STEP_EDGES)
         write_derived(derived / f"short_hourly_{cur}.csv", est1)
