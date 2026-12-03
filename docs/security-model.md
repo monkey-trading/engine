@@ -2240,6 +2240,8 @@ them, including its notices. The trading server mirrors them only from a vote co
 contract, only from that one, as [Fault proofs](#fault-proofs) describes for the fault proof
 contract. `GET /v1/operators` marks the open proposals unavailable while the configured vote contract
 is not the one the record names.
+The vote contract itself takes proposals and votes only while the registry names its schedule, so once the
+timelock moves the registry to another schedule the old vote contract takes none.
 
 Votes govern only while a rotation set with members is in effect, since only its members can
 propose. From rotation's start until the first set takes effect, and while an empty set is in
