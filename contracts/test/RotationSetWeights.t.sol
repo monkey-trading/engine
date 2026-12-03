@@ -88,6 +88,22 @@ contract RotationSetWeightsTest is ScheduleTest {
         }
     }
 
+    /// With the eligibility share and the quorum at their lowest bound, zero, a close adopts no candidate that
+    /// holds no votes.
+    function test_ACloseAdoptsNoMemberWithNoVotesAtZeroEligibilityAndQuorum() public {
+        OperatorRegistry.Parameters memory open = _parameters();
+        (open.epochLength, open.finalityMargin, open.eligibilityBps, open.quorumBps) = (14 days, 1 days, 0, 0);
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (open)));
+        _candidate(alice, 60_000e18, 1);
+        _candidate(carol, 40_000e18, 2);
+        _delegate(alice, alice);
+        _setRotation(true);
+        _closeNext();
+        (,, address[] memory members,) = schedule.setOf(schedule.setCount());
+        assertEq(members.length, 1);
+        assertEq(members[0], alice);
+    }
+
     function test_BelowQuorumACarriedWeightIsAtMostTheMembersVotes() public {
         uint32 setId = _backedForOneClose();
         (uint256 weight, uint256 total) = _weightIn(setId, dave);
