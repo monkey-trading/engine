@@ -189,6 +189,8 @@ fn a_session_key_signs_the_order_for_its_account() {
 
 #[path = "multi_orders/equivalence.rs"]
 mod equivalence;
+#[path = "multi_orders/interactions.rs"]
+mod interactions;
 #[path = "multi_orders/margin.rs"]
 mod margin;
 #[path = "multi_orders/preview.rs"]

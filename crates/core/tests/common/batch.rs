@@ -97,11 +97,24 @@ pub fn multi_order(
     reduce_only: bool,
     max_slippage_bps: Option<i64>,
 ) -> Command {
+    multi_order_screened(h, signer, (account, account), nonce, legs, reduce_only, max_slippage_bps)
+}
+
+/// `multi_order` for `account` with evidence naming `screened`, the owner of a sub-account.
+pub fn multi_order_screened(
+    h: &Harness,
+    signer: &Client,
+    (account, screened): (AccountId, AccountId),
+    nonce: u64,
+    legs: Vec<MultiLeg>,
+    reduce_only: bool,
+    max_slippage_bps: Option<i64>,
+) -> Command {
     let mut request = MultiOrderRequest { account, legs, reduce_only, max_slippage_bps, auth: None };
     let expires_at = h.ts + 60_000;
     let hash = eip712::multi_order_hash(&signer.domain, &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
-    let ev = evidence(h, hash, Some(account), None);
+    let ev = evidence(h, hash, Some(screened), None);
     Command::AccessMultiOrder { request, evidence: ev }
 }
 

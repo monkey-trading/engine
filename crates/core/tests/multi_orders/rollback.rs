@@ -30,12 +30,24 @@ fn refused_with_control(
     specs: Vec<MultiLeg>,
     reduce_only: bool,
 ) -> ((Option<u32>, Reject), Engine) {
+    let n = nonce(h, a.account);
+    let cmd = multi_order(h, a, a.account, n, specs, reduce_only, None);
+    refused_command(h, (a, a.account), cmd)
+}
+
+/// Sequences `cmd`, a multi-leg order `signer` signed for `account`, which must be refused, and checks the engine
+/// is that of a cancel-all of the same account on the same nonce.
+pub(super) fn refused_command(
+    h: &mut Harness,
+    (signer, account): (&Client, AccountId),
+    cmd: engine_core::command::Command,
+) -> ((Option<u32>, Reject), Engine) {
     let mut control = replayed(h);
-    let (seq, ts, n) = (h.log.len() as u64, h.ts, nonce(h, a.account));
-    let events = send(h, a, specs, reduce_only, None);
+    let (seq, ts, n) = (h.log.len() as u64, h.ts, nonce(h, account));
+    let events = h.cmd(cmd);
     let (leg, reason) = rejected(&events);
     let refusal = (leg, reason.clone());
-    control.apply(&Sequenced { seq, ts, cmd: cancel_all(a, a.account, n) }).expect("in sequence");
+    control.apply(&Sequenced { seq, ts, cmd: cancel_all(signer, account, n) }).expect("in sequence");
     assert_same(&mut h.engine, &mut control);
     (refusal, control)
 }
@@ -45,8 +57,11 @@ fn assert_same(engine: &mut Engine, control: &mut Engine) {
     assert_eq!(encoded(engine), encoded(control), "the encoded state");
     assert_eq!(engine.state_root(), control.state_root(), "the state root");
     assert!(engine.indexes_match_restore(), "the derived indexes equal what a rebuild gives");
+    assert!(engine.trails_match_rebuild(), "the trail index is what a rebuild gives");
     assert!(engine.level_schedules_are_current(), "the levels index schedules what the restored books say");
     assert_eq!(engine.accounts(), control.accounts());
+    assert!(engine.guaranteed_notional_matches(), "every market's guaranteed notional is its accounts' sum");
+    assert_eq!(engine.fill_times(), control.fill_times(), "the command booked no fill");
 }
 
 /// A `V101` book with MONKEY emissions started, so fills accumulate period results.
@@ -226,4 +241,19 @@ fn a_refusal_restores_the_trailing_stop_a_leg_released_so_a_later_price_fires_it
     let events = both(&mut h, &mut control, quote_command(ts, BTC, "95000"));
     assert!(events.iter().any(|event| matches!(event, Event::PositionLevelTriggered { .. })), "{events:?}");
     assert_same(&mut h.engine, &mut control);
+}
+
+#[test]
+fn a_refusal_restores_the_trails_a_leg_released_by_turning_a_position_and_one_it_only_reduced() {
+    let (mut h, a) = emitting("500000");
+    for (market, side, quoted) in [(BTC, Side::Buy, "100000"), (ETH, Side::Buy, "4000")] {
+        let qty = if market == BTC { "4" } else { "100" };
+        let opened = open_with(&mut h, &a, market, side, qty, quoted, trailing(None, Some(300)));
+        assert_eq!(fills(&opened).len(), 1, "{opened:?}");
+    }
+    // The BTC leg turns the position over to a short, releasing its trail; the ETH leg only reduces its own; the
+    // third market's leg slips. Both trails are checked against a rebuild, with a price past each.
+    let specs = legs(&[(BTC, Side::Sell, "6", "100000"), (ETH, Side::Sell, "10", "4000"), (AAPL, Side::Buy, "1", "1")]);
+    let (leg, reason) = refused_as_if_not_run(&mut h, &a, specs, false);
+    assert!(leg == Some(2), "{reason:?}");
 }

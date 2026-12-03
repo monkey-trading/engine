@@ -599,7 +599,7 @@ an index: load only the rule whose hint matches the current action.
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
   maintenance requirement and each position's close-out price read from it, and from `V84` the initial requirement,
-  `/v1/orders/multi` (from `V101`, `api/actions.rs`), screened and admitted as close-all is but for its slot, the reserve's only
+  `/v1/orders/multi` (from `V101`, `api/multi.rs`), screened and admitted as close-all is but for its slot, the reserve's only
   when it reduces and the account holds every leg's market, `/v1/accounts/{address}/preview/multi` (`api/preview.rs`), a multi-leg
   order's legs and the margin after them read on the API's engine copy,
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine

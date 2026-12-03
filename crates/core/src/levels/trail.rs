@@ -340,6 +340,28 @@ impl Engine {
     }
 }
 
+impl Engine {
+    fn sync_market_trails_all(&mut self) {
+        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
+        ids.into_iter().for_each(|market| self.sync_market_trails(market));
+    }
+
+    /// Whether the trail index is what a rebuild from state gives, and holds every stop the markets count once: a
+    /// check for tests, which cannot reach the index.
+    #[doc(hidden)]
+    pub fn trails_match_rebuild(&mut self) -> bool {
+        self.sync_market_trails_all();
+        let Some(kept) = self.hot_indexes.as_ref().map(|indexes| indexes.levels.trails.snapshot()) else { return true };
+        let held = self.hot_indexes.take();
+        self.hot_indexes = Some(Default::default());
+        self.index_all_levels();
+        let rebuilt = self.hot_indexes.as_ref().map(|indexes| indexes.levels.trails.snapshot());
+        self.hot_indexes = held;
+        let stops: u32 = self.markets.values().map(|market| market.trail_peaks.held()).sum();
+        rebuilt.as_ref() == Some(&kept) && stops as usize == kept.len()
+    }
+}
+
 #[cfg(test)]
 impl Engine {
     /// Test-only: checks the trail index holds each account's trail at the entry that covers it, and every
@@ -355,10 +377,5 @@ impl Engine {
         assert_eq!(kept, rebuilt, "the trail index is what a rebuild gives");
         let stops: u32 = self.markets.values().map(|market| market.trail_peaks.held()).sum();
         assert_eq!(stops as usize, kept.len(), "every counted stop is indexed once");
-    }
-
-    fn sync_market_trails_all(&mut self) {
-        let ids: Vec<MarketId> = self.markets.keys().copied().collect();
-        ids.into_iter().for_each(|market| self.sync_market_trails(market));
     }
 }
