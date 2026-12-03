@@ -184,3 +184,80 @@ def test_the_worst_moment_and_per_strike_measures_on_three_fills():
                                          np.array([10.0, 10.0, 4.0]), np.array([0.5, 0.5, 0.25]), 1, 2)
     assert worst_e[0] == pytest.approx(5.0)  # after the first fill: 10 * (0.5 - 1); the later ones never exceed it
     assert worst_s[0] == pytest.approx(5.0)  # the larger side of rung 0 less its premium, 10 - 5, at the first fill
+
+
+def test_the_array_steps_match_the_scalar_rules():
+    from opts import binary as B
+    from opts import stage_ladder as L
+    x = np.exp(np.random.default_rng(3).uniform(np.log(0.7), np.log(40_000.0), 400))
+    assert H.round_steps(x).tolist() == [B.round_step(v) for v in x]
+    d = np.array([B.round_step(v) for v in x[:200]])
+    assert H.weekly_steps(x[200:], d).tolist() == [L.weekly_step(w, s) for w, s in zip(x[200:], d)]
+
+
+def grid_rules(shift=0.5):
+    rl = rules()
+    rl.alpha = {k: 0.5 for k in H.KINDS}
+    rl.grid = H.Grid(spot_usd=100_000.0, phase_usd=0.0, weekly_shift=shift)
+    return rl
+
+
+def listed(day, rl, kind, u, phase=None):
+    lb, eb, _ = H.series_table(day, u, kind)
+    cum = Q.cumulative_squares(rl.profile, day.hod)
+    sig = H.level_at(day, rl, cum, lb.astype(float), eb) / 100.0 * np.sqrt(H.LIFE_H[kind] / 8760.0)
+    phase = np.full(len(u), 0.5) if phase is None else phase
+    strikes = H.grid_strikes(day, rl, cum, kind, u, phase, lb, 5, sig)
+    price = (rl.grid.spot_usd + (phase[:, None] - 0.5) * rl.grid.phase_usd) * np.exp(day.level[lb] - day.level[u][:, None])
+    return strikes * price[..., None]  # in dollars
+
+
+def test_the_strikes_are_on_the_grids_of_the_proposal():
+    day = market(vol=60.0)
+    u = day.starts(192)[:300]
+    rl = grid_rules()
+    daily, weekly = listed(day, rl, "daily", u), listed(day, rl, "weekly", u)
+    step_d, step_w = np.diff(daily, axis=-1)[..., :1], np.diff(weekly, axis=-1)[..., :1]
+    assert np.allclose(np.diff(daily, axis=-1), step_d) and np.allclose(np.diff(weekly, axis=-1), step_w)  # evenly spaced rungs
+    assert np.allclose(daily / step_d, np.round(daily / step_d))  # daily strikes are multiples of the step
+    assert set(np.unique(np.round(step_d)).tolist()) <= {b * 10.0 ** e for b in (1, 2, 2.5, 5) for e in range(0, 5)}  # a round number
+    # the days of a week keep the daily step the weekly was listed with: where a weekly and a daily belong to one week, the weekly step is
+    # a whole number of daily steps, and the weekly strikes sit half a daily rung above its own multiples
+    cum = Q.cumulative_squares(rl.profile, day.hod)
+    lb_d, lb_w = H.series_table(day, u, "daily")[0], H.series_table(day, u, "weekly")[0]
+    same_week = (lb_d - (((day.dow[lb_d] - 4) % 7) * 24 + day.hod[lb_d] - 8) % 168) == lb_w
+    assert same_week.any()
+    ratio = (step_w / step_d)[same_week]
+    assert np.allclose(ratio, np.round(ratio)) and (np.round(ratio) >= 1).all()
+    off = (weekly[..., :1] / step_w - 0.5 * step_d / step_w)[same_week]
+    assert np.allclose(off, np.round(off))
+    del cum
+
+
+def test_changing_the_weekly_offset_changes_the_weekly_strikes_and_no_daily_ones():
+    day = market(vol=60.0)
+    u = day.starts(192)[:200]
+    a, b = grid_rules(0.5), grid_rules(0.0)
+    assert np.allclose(listed(day, a, "daily", u), listed(day, b, "daily", u))
+    wa, wb = listed(day, a, "weekly", u), listed(day, b, "weekly", u)
+    assert not np.allclose(wa, wb)
+    assert np.allclose(np.diff(wa, axis=-1), np.diff(wb, axis=-1))  # the same steps, the lattice moved
+    assert np.all(np.abs(wa - wb) > 0)  # by half a daily rung: no weekly strike keeps its place
+
+
+def test_the_strikes_the_house_prices_and_settles_on_follow_the_weekly_offset(monkeypatch):
+    day = market(vol=60.0)
+    u = day.starts(192)[:300]
+
+    def strikes_priced(shift, kind):
+        seen = []
+        real = H.yes_mid
+        monkeypatch.setattr(H, "yes_mid", lambda *a: seen.append(np.array(a[-1])) or real(*a))
+        rng = np.random.default_rng(9)
+        eps = rng.standard_normal((len(u), H.SETTLE_NOISE_SLOTS))
+        H.run_kind(day, u, kind, grid_rules(shift), H.Mix(longshot=0.0), rng, np.full(len(u), 0.5), eps)
+        monkeypatch.setattr(H, "yes_mid", real)
+        return np.concatenate(seen)
+
+    assert not np.allclose(strikes_priced(0.5, "weekly"), strikes_priced(0.0, "weekly"))
+    assert np.allclose(strikes_priced(0.5, "daily"), strikes_priced(0.0, "daily"))

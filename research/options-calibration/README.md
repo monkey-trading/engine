@@ -240,10 +240,10 @@ and ETH-USD at daily and weekly expiries, with hourly ones analysed and deferred
   either side: 17 and 13 rungs (BTC, daily and weekly) at the median level. Each expiry has a grid of its own:
   the weekly step is a whole multiple of the daily step and its grid is shifted by half a daily rung, so a
   daily push reaches no weekly strike.
-- **The caps** are per expiry 1.14% to 1.15% of NAV for daily bets and 1.68% for weekly ones, per strike 1.33
+- **The caps** are per expiry 1.14% to 1.16% of NAV for daily bets and 1.63% to 1.72% for weekly ones, per strike 1.33
   times that. Both markets are sized together on the same days, to the lowest of eight flows, so that the
   day's loss at the 99.9th percentile stays within 5% of NAV under each. The cost of sweeping the venues'
-  books bounds a strike's payout in dollars below that, for any NAV above $8.5M on a daily BTC bet.
+  books bounds a strike's payout in dollars below that, for any NAV above $8.6M on a daily BTC bet.
 - **Hourly expiries** are not proposed: at a 5-minute window their per-strike ceilings are $11 for BTC and
   $110 for ETH, too small to list.
 - **The price** the window and ceilings hold for is a band around the index they were derived at, and `run.py
@@ -256,8 +256,8 @@ The values, for the owner to confirm, in `results/binary_proposal.toml`:
 | Settlement window | 30 minutes | 30 minutes | 30 minutes | 30 minutes |
 | Cut-off | 45 minutes | 45 minutes | 45 minutes | 45 minutes |
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
-| Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
-| Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
+| Per-expiry cap, share of NAV | 1.14% | 1.72% | 1.16% | 1.63% |
+| Per-strike cap, share of NAV | 1.52% | 2.29% | 1.55% | 2.17% |
 | Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 ## Method
@@ -362,7 +362,9 @@ fixed.
   bound each series' loss from the premiums it collected, not a day's loss, which also takes the marks at its
   start, so against clients who trade on information the day's loss has no bound the caps give.
 - The averaging inside an hour is a Brownian bridge on the core volatility, one noise for every kind of series
-  that ends at an hour; the ladder's round-number rounding and the weekly grid's shift are not simulated, a
+  that ends at an hour; the strikes lie on the proposal's grids (round steps, the weekly step a multiple of the
+  daily and the weekly grid shifted) at one reference price, with the index's place against the lattices drawn at
+  random and the ladder a fixed number of rungs, not the price's own steps along a path, a
   bet struck with under an hour left is quoted at the hourly ratio and floors, which were measured at one
   hour, a jump at a random moment inside an hour and one after the cut-off are not modelled, each fill draws
   its own point of the bridge, and the settlement average is taken over the log path, which differs from the

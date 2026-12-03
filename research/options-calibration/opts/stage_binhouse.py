@@ -7,7 +7,7 @@ import numpy as np
 
 from opts import binhouse as H
 from opts import io
-from opts.binproposal import FLOOR_FROM_K, LAUNCH_KINDS
+from opts.binproposal import FLOOR_FROM_K, LAUNCH_KINDS, WEEKLY_OFFSET_OF_DAILY_RUNG
 from opts.common import CURRENCIES, RESULTS
 from opts.stage_binrules import LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
@@ -22,8 +22,10 @@ FLOW_CASES = ("base", "flow leans harder (tilt Beta(2 2))", "no longshot habit",
               "flow on all strikes alike", "half the trades a series", "twice the trades a series")
 
 
-def rules_for(cur, rules_json, short):
-    """The rules of a currency from the stages' results (`binary_rules.json`, `short.json` and the tables beside them)."""
+def rules_for(cur, rules_json, short, spot=None):
+    """The rules of a currency from the stages' results (`binary_rules.json`, `short.json` and the tables beside them). With the
+    index's reference price `spot` the daily and weekly strikes are on the proposal's grids (`H.Grid`) in place of exact multiples
+    of a deviation: the lattices' phase is drawn over the weekly step the ladder lists at that price."""
     shape = {x: (0.0, 0.0) for x in H.KINDS}  # a flat smile: the tail floors carry what its wings would
     floors = {}
     for r in read_csv(RESULTS / "tail_floors.csv"):
@@ -35,24 +37,28 @@ def rules_for(cur, rules_json, short):
     return H.Rules(alpha={x: k[x]["alpha"] for x in H.KINDS}, half_rungs={x: math.ceil(k[x]["half_width_sd"] / k[x]["alpha"]) for x in H.KINDS},
                    window_h={x: k[x]["window_min"] / 60.0 for x in H.KINDS}, cutoff_h={x: k[x]["cutoff_min"] / 60.0 for x in H.KINDS},
                    base_spread={x: k[x]["base_spread"] for x in H.KINDS}, lag_bps=LAG_BPS[cur], max_spread=k["hourly"]["max_spread"],
-                   floors=floors, ratio=short["ratios"], shape=shape, profile=tuple(short["hour_profile"]))
+                   floors=floors, ratio=short["ratios"], shape=shape, profile=tuple(short["hour_profile"]),
+                   grid=spot and H.Grid(spot, k["weekly"]["spacing_bps"] / 1e4 * spot, WEEKLY_OFFSET_OF_DAILY_RUNG))
 
 
 def simulate(rules_by, mix, seed, paths=PATHS):
     """Unit-scale results over `paths` windows drawn from the days both markets have, in chunks: {(market, kind): arrays}
     of shape (paths, series). Both markets trade the same windows and share each path's lean."""
     days = {cur: H.Day(*io.hour_series(cur)) for cur in rules_by}
-    starts = sorted(set.intersection(*[set(d.starts().tolist()) for d in days.values()]))
+    lookback = 192 if any(r.grid for r in rules_by.values()) else 168  # a week's days keep the step of the Friday listing before them
+    starts = sorted(set.intersection(*[set(d.starts(lookback).tolist()) for d in days.values()]))
     rng = np.random.default_rng(seed)
     u_all = rng.choice(np.array(starts, int), paths)
     tilt_all = rng.beta(*mix.tilt, paths)
+    phase_all = {cur: rng.random(paths) for cur, r in rules_by.items() if r.grid}  # where each market's index sits against the lattices
     parts = {(cur, k): [] for cur in rules_by for k in LAUNCH_KINDS}
     for lo in range(0, paths, CHUNK):
         u, tilt = u_all[lo:lo + CHUNK], tilt_all[lo:lo + CHUNK]
         for cur, day in days.items():
             eps = rng.standard_normal((len(u), H.SETTLE_NOISE_SLOTS))  # one noise for every kind that settles at the same hour
             for k in LAUNCH_KINDS:
-                parts[(cur, k)].append(H.run_kind(day, u, k, rules_by[cur], mix, rng, tilt, eps))
+                phase = phase_all[cur][lo:lo + CHUNK] if cur in phase_all else None
+                parts[(cur, k)].append(H.run_kind(day, u, k, rules_by[cur], mix, rng, tilt, eps, phase))
     return {key: {f: np.concatenate([p[f] for p in v]) for f in v[0]} for key, v in parts.items()}
 
 
@@ -121,7 +127,8 @@ def cases(rules_by):
 def run(derived):
     short = json.loads((RESULTS / "short.json").read_text())
     rules_json = json.loads((RESULTS / "binary_rules.json").read_text())
-    rules_by = {cur: rules_for(cur, rules_json, short[cur]) for cur in CURRENCIES}
+    ladder = json.loads((RESULTS / "ladder.json").read_text())
+    rules_by = {cur: rules_for(cur, rules_json, short[cur], ladder[cur]["spot"]) for cur in CURRENCIES}
     seed = 1487
     results = simulate(rules_by, H.Mix(), seed)
     best, table = choose_ratio(results)

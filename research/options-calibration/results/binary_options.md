@@ -299,26 +299,26 @@ one market (`results/binary_ratio.csv`):
 
 - The per-expiry cap does the work. A tighter per-strike cap only throttles volume at the same risk, so the
   proposal sets the tightest one that binds in at most 10% of series, 1.33 times the per-expiry cap. It binds
-  in 2% of series at most, and keeps 99.2% of the volume that a per-strike cap sixteen times the expiry's
+  in 2% of series at most, and keeps 99.1% of the volume that a per-strike cap sixteen times the expiry's
   allows.
 - The caps move with the flow (`results/binary_cases.csv`). Across the eight flows tried the per-expiry cap is
-  1.14% to 1.50% of NAV for BTC's daily bets and 1.68% to 2.25% for its weekly ones. The proposal takes the
-  lowest, so that the day's loss at the 99.9th percentile is within 5% under each flow: 3.6% to 4.9%
+  1.14% to 1.48% of NAV for BTC's daily bets and 1.72% to 2.40% for its weekly ones. The proposal takes the
+  lowest, so that the day's loss at the 99.9th percentile is within 5% under each flow: 3.7% to 5.0%
   (`results/binary_flows.csv`).
 - A budget of 2.5% halves every cap, and one of 10% doubles them. The budget is the binaries' own: the
   options' loss comes on top of it.
 
-The day's loss of both markets at the proposed caps and the base flow: a profit of 0.4% at the median, then
-1.0% at the 90th percentile, 2.8% at the 99th, 4.5% at the 99.9th and 5.4% at the 99.99th of NAV. BTC alone
-loses 2.5% at the 99.9th, ETH alone 2.6%. Spread income if every series filled to its cap each day would be
-about 0.33% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
+The day's loss of both markets at the proposed caps and the base flow: a profit of 0.3% at the median, then
+1.0% at the 90th percentile, 2.8% at the 99th, 4.4% at the 99.9th and 5.2% at the 99.99th of NAV. BTC alone
+loses 2.7% at the 99.9th, ETH alone 2.6%. Spread income if every series filled to its cap each day would be
+about 0.34% of NAV a day, under the flow assumed here, with no sell-backs, and not an estimate of revenue. The
 simulated flow is uninformed. Against clients who bought the side that wins, the caps bound each series' loss
 from the premiums collected over its life, at most 11.3% of NAV over the series a window can hold. They do not
 bound a day's loss, which also takes the marks at its start: a bet bought before the window at 0.90 and marked
 at 0.50 when it starts loses 0.50 in the window if it pays, five times the 0.10 of cap it used.
 
 The payout ceilings of [the window](#the-settlement-window) are in dollars. A strike of a daily BTC bet may
-pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.5M. A weekly strike's is $740,000: the
+pay at most $130,000, which is under 1.52% of NAV for any NAV above $8.6M. A weekly strike's is $740,000: the
 ceiling its own push would allow, $1,000,000, less the 2 daily strikes the same push still reaches (see [the
 offset grids](#the-offset-grids)).
 
@@ -340,7 +340,7 @@ was priced on, so the daily ceilings hold only while the index stays inside the 
 (`spot_band_low_usd` and `spot_band_high_usd`), and a refresh takes effect for the next weekly's listing, not
 for the week in force. The stage nets the weekly ceiling as if the grids coincide for steps given by hand that
 are not whole multiples. The shift is `strike_offset_of_daily_rung_bps` in the proposal. The house's simulated
-day lists its strikes at the series' listing index, with no rounding or shift (see the limits).
+day lists its strikes on these grids (`opts/binhouse.py`).
 
 ### Hourly expiries
 
@@ -399,8 +399,8 @@ max_strike_payout_usdc = "130000"
 | Settlement window | 30 minutes | 30 minutes | 30 minutes | 30 minutes |
 | Cut-off | 45 minutes | 45 minutes | 45 minutes | 45 minutes |
 | Base spread | 3.5 cents | 3.5 cents | 3.5 cents | 3.5 cents |
-| Per-expiry cap, share of NAV | 1.14% | 1.68% | 1.15% | 1.68% |
-| Per-strike cap, share of NAV | 1.52% | 2.24% | 1.53% | 2.25% |
+| Per-expiry cap, share of NAV | 1.14% | 1.72% | 1.16% | 1.63% |
+| Per-strike cap, share of NAV | 1.52% | 2.29% | 1.55% | 2.17% |
 | Per-strike ceiling | $130,000 | $740,000 | $130,000 | $410,000 |
 
 The proposal fixes choices that the data does not: the rung spacing of half a deviation and the ladder length
