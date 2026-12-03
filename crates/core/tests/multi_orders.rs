@@ -118,6 +118,29 @@ fn the_shape_of_an_order_is_checked_before_any_leg_fills() {
     assert!(h.engine.accounts()[&a.account].positions.is_empty());
 }
 
+/// `count` legs of 0.01 in distinct markets: the book's BTC, ETH and AAPL, then unlisted ids.
+fn distinct_legs(count: u32) -> Vec<MultiLeg> {
+    let markets = [BTC, ETH, AAPL].into_iter().chain(91..);
+    markets.take(count as usize).map(|market| legs(&[(market, Side::Buy, "0.01", "100")])[0]).collect()
+}
+
+#[test]
+fn the_leg_count_bounds_are_the_order_s_own_refusals() {
+    let (mut h, a) = book(V101, "100000");
+    // Eleven distinct markets: refused for their count alone, naming no leg.
+    let events = send(&mut h, &a, distinct_legs(11), false, None);
+    let (leg, reason) = rejected(&events);
+    assert!(leg.is_none(), "{events:?}");
+    assert!(matches!(reason, Reject::InvalidOrder { reason } if reason == "a multi-leg order has two to ten legs"));
+    // Ten distinct markets pass the shape check and meet their first unlisted market as a leg of their own.
+    let events = send(&mut h, &a, distinct_legs(10), false, None);
+    assert_eq!(rejected(&events), (Some(3), &Reject::UnknownMarket), "{events:?}");
+    // A repeated market is the other shape refusal, with its own reason.
+    let twice = legs(&[PAIR[0], PAIR[1], (BTC, Side::Sell, "1", "100000")]);
+    let events = send(&mut h, &a, twice, false, None);
+    assert!(matches!(rejected(&events), (None, Reject::InvalidOrder { reason }) if reason == "market named twice"));
+}
+
 #[test]
 fn a_leg_that_is_not_an_order_is_named_by_its_list_index() {
     let (mut h, a) = book(V101, "100000");
