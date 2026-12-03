@@ -8,7 +8,6 @@ use alloy::primitives::utils::parse_ether;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::config::SeedRelaySection;
-use crate::seed_relay::fork_watch::ScheduledFork;
 use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, draw_deadline, last_final_turn};
 use crate::seed_relay::state::{Layout, prove_mix, synthetic_state};
 use crate::test_support::{Alert, capture_alerts_and_resolutions};
@@ -18,6 +17,10 @@ use super::*;
 mod anchor;
 mod balance;
 mod fork_watch;
+mod helpers;
+use crate::seed_relay::fork_watch::ScheduledFork;
+use fork_watch::ForkFakes;
+use helpers::{fee, mix, named, slot_past};
 mod forks;
 mod nonce;
 pub(crate) mod scenario;
@@ -288,11 +291,8 @@ struct Fake {
     balance_error: Mutex<Option<String>>,
     /// The relayer's nonce at the latest block, and counting its pending transactions.
     nonces: Mutex<(u64, u64)>,
-    /// The beacon node's fork schedule, or the message its read fails with.
-    schedule: Mutex<Vec<ScheduledFork>>,
-    schedule_error: Mutex<Option<String>>,
-    /// Fork versions the relay has come to accept, beyond `forks`.
-    accepted: Mutex<Vec<[u8; 4]>>,
+    /// What the fork watch reads: the beacon node's schedule and the forks the relay has come to accept.
+    watch: ForkFakes,
 }
 
 impl Fake {
@@ -346,15 +346,8 @@ impl Fake {
             lose_answer: Mutex::new(false),
             balance_error: Mutex::new(None),
             nonces: Mutex::new((0, 0)),
-            schedule: Mutex::new(vec![ScheduledFork { version: FULU, epoch: 0 }]),
-            schedule_error: Mutex::new(None),
-            accepted: Mutex::new(Vec::new()),
+            watch: ForkFakes::default(),
         }
-    }
-
-    /// The relay now accepts fork `version`.
-    fn accept(&self, version: [u8; 4]) {
-        self.accepted.lock().unwrap().push(version);
     }
 
     fn seeds(&self, change: impl FnOnce(&mut [B256; 3])) {
@@ -410,15 +403,12 @@ impl SeedChains for Arc<Fake> {
     }
 
     async fn fork_schedule(&self) -> anyhow::Result<Vec<ScheduledFork>> {
-        if let Some(message) = self.schedule_error.lock().unwrap().clone() {
-            anyhow::bail!(message);
-        }
-        Ok(self.schedule.lock().unwrap().clone())
+        self.watch.read()
     }
 
     async fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> anyhow::Result<bool> {
         assert_eq!(relay, self.view.lock().unwrap().relay);
-        Ok(self.forks.iter().any(|fork| fork.0 == version) || self.accepted.lock().unwrap().contains(&version))
+        Ok(self.forks.iter().any(|fork| fork.0 == version) || self.watch.accepts(version))
     }
 
     async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {
@@ -488,31 +478,4 @@ fn cfg() -> SeedRelaySection {
          providers = []",
     )
     .unwrap()
-}
-
-fn fee() -> U256 {
-    U256::from(100_000_000u64)
-}
-
-/// The first slot of the epoch after `turn`'s seed epoch, plus a few.
-fn slot_past(turn: u64) -> u64 {
-    (seed_epoch(turn, GENESIS).unwrap() + 1) * SLOTS_PER_EPOCH + 5
-}
-
-/// The synthetic state's mix for `epoch`.
-fn mix(epoch: u64) -> [u8; 32] {
-    let mut chunk = [0u8; 32];
-    chunk[..8].copy_from_slice(&epoch.to_le_bytes());
-    crate::seed_relay::ssz::hash(&[0x5e; 32], &chunk)
-}
-
-/// The alerts or resolutions named `name` that have arrived.
-fn named(lines: &mut UnboundedReceiver<Alert>, name: &str) -> Vec<Alert> {
-    let mut found = Vec::new();
-    while let Ok(line) = lines.try_recv() {
-        if line.get("alert").or(line.get("alert_resolved")).is_some_and(|value| value == name) {
-            found.push(line);
-        }
-    }
-    found
 }

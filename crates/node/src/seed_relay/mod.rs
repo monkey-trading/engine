@@ -92,9 +92,7 @@ pub(crate) trait SeedChains {
     fn state_fork(&self, slot: u64) -> impl Future<Output = anyhow::Result<[u8; 4]>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
-    /// The forks the beacon node schedules, past, current and future.
     fn fork_schedule(&self) -> impl Future<Output = anyhow::Result<Vec<ScheduledFork>>> + Send;
-    /// Whether the relay at `relay` accepts states of fork `version`.
     fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> impl Future<Output = anyhow::Result<bool>> + Send;
     /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
     fn fork_layout(&self, version: [u8; 4]) -> impl Future<Output = anyhow::Result<Option<Layout>>> + Send;
@@ -184,7 +182,6 @@ pub(crate) struct SeedRelayer<C> {
     /// Since when the relayer's balance has been unreadable, and whether that has been alerted.
     unreadable_since: Option<Instant>,
     unreadable: bool,
-    /// The fork `seed_relay_fork_unsupported` is open for.
     fork_unsupported: Option<Unsupported>,
 }
 

@@ -3,6 +3,41 @@
 
 use super::*;
 
+/// The beacon node's fork schedule, or the message its read fails with, and the fork versions the relay has come to
+/// accept beyond the ones it was deployed with.
+pub(super) struct ForkFakes {
+    schedule: Mutex<Vec<ScheduledFork>>,
+    error: Mutex<Option<String>>,
+    accepted: Mutex<Vec<[u8; 4]>>,
+}
+
+impl Default for ForkFakes {
+    fn default() -> Self {
+        let schedule = Mutex::new(vec![ScheduledFork { version: FULU, epoch: 0 }]);
+        Self { schedule, error: Mutex::new(None), accepted: Mutex::new(Vec::new()) }
+    }
+}
+
+impl ForkFakes {
+    pub(super) fn read(&self) -> anyhow::Result<Vec<ScheduledFork>> {
+        match self.error.lock().unwrap().clone() {
+            Some(message) => anyhow::bail!(message),
+            None => Ok(self.schedule.lock().unwrap().clone()),
+        }
+    }
+
+    pub(super) fn accepts(&self, version: [u8; 4]) -> bool {
+        self.accepted.lock().unwrap().contains(&version)
+    }
+}
+
+impl Fake {
+    /// The relay now accepts fork `version`.
+    fn accept(&self, version: [u8; 4]) {
+        self.watch.accepted.lock().unwrap().push(version);
+    }
+}
+
 const NEXT: [u8; 4] = [8, 0, 0, 0];
 const DAY: u64 = 24 * 60 * 60;
 
@@ -13,7 +48,7 @@ fn fork(fake: &Fake, version: [u8; 4], secs: u64) -> ScheduledFork {
 }
 
 fn schedule(fake: &Fake, forks: Vec<ScheduledFork>) {
-    *fake.schedule.lock().unwrap() = forks;
+    *fake.watch.schedule.lock().unwrap() = forks;
 }
 
 #[tokio::test]
@@ -80,10 +115,10 @@ async fn a_fork_dropped_from_the_schedule_resolves_and_an_unreadable_schedule_ch
     let mut relayer = relayer(&fake);
     relayer.poll().await;
     assert_eq!(named(&mut alerts, "seed_relay_fork_unsupported").len(), 1);
-    *fake.schedule_error.lock().unwrap() = Some("the beacon node is down".to_owned());
+    *fake.watch.error.lock().unwrap() = Some("the beacon node is down".to_owned());
     relayer.poll().await;
     assert!(named(&mut resolved, "seed_relay_fork_unsupported").is_empty());
-    *fake.schedule_error.lock().unwrap() = None;
+    *fake.watch.error.lock().unwrap() = None;
     schedule(&fake, vec![ScheduledFork { version: FULU, epoch: 0 }]);
     relayer.poll().await;
     assert_eq!(named(&mut resolved, "seed_relay_fork_unsupported").len(), 1);
