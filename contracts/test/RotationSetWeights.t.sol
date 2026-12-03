@@ -5,6 +5,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {ParameterVote} from "../src/ParameterVote.sol";
+import {RegistryTest} from "./helpers/RegistryTest.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 
 /// @notice What a close weighs a rotation set's members by: the quorum counts only the votes of the
@@ -12,7 +13,9 @@ import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 /// for an epoch from the first close that carried it with none, and each carried weight is at most the
 /// member's votes at the close. At the launch
 /// parameters the candidate runbook gives: a 14-day epoch, a one-day finality margin, eligibility at 1%
-/// of total stake and a quorum of 25%.
+/// of the votes of the listed candidates a close may take by votes and a quorum of 25% of the votes for
+/// listed candidates. The holders' votes go to a listed candidate with no standby key, which a close
+/// cannot take by votes, so they count toward the quorum's total alone.
 contract RotationSetWeightsTest is ScheduleTest {
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
@@ -21,6 +24,7 @@ contract RotationSetWeightsTest is ScheduleTest {
     address internal erin = makeAddr("erin");
     address internal backer = makeAddr("backer");
     address internal holders = makeAddr("holders");
+    address internal keyless = makeAddr("keyless candidate");
 
     bytes internal command = abi.encode("a governed command");
     ParameterVote internal votes;
@@ -34,9 +38,17 @@ contract RotationSetWeightsTest is ScheduleTest {
         _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (launch)));
     }
 
+    /// @dev Lists the keyless candidate, with no standby key, and delegates `amount` of the holders' stake
+    /// to it.
+    function _holdersBehindTheKeyless(uint256 amount) internal {
+        RegistryTest._candidate(keyless, MIN_BOND, 9);
+        _stake(holders, amount);
+        _delegate(holders, keyless);
+    }
+
     /// @dev A backer delegates 210k to dave for one close, which has the quorum and weighs dave at
-    /// 220k of 320k. The backer then unstakes, which leaves 110k of 810k delegated, under the quorum,
-    /// and two more closes carry the set; dave's own 10k keeps it eligible.
+    /// 220k of 320k. The backer then unstakes, which leaves 110k of the 810k of votes for listed
+    /// candidates, under the quorum, and two more closes carry the set; dave's own 10k keeps it eligible.
     function _backedForOneClose() internal returns (uint32 setId) {
         _candidate(alice, 60_000e18, 1);
         _candidate(carol, 40_000e18, 2);
@@ -44,7 +56,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         _delegate(alice, alice);
         _delegate(carol, carol);
         _delegate(dave, dave);
-        _stake(holders, 700_000e18);
+        _holdersBehindTheKeyless(700_000e18);
         _stake(backer, 210_000e18);
         _delegate(backer, dave);
         _setRotation(true);
@@ -106,7 +118,7 @@ contract RotationSetWeightsTest is ScheduleTest {
     /// weights, and a member's added votes raise its weight only once a close has the quorum.
     function test_ACarriedWeightRisesOnlyWithAQuorum() public {
         uint32 setId = _backedForOneClose();
-        // 210k of 910k delegated is still under the quorum.
+        // 210k of the 910k of votes for listed candidates is still under the quorum.
         _stake(alice, 100_000e18);
         _delegate(alice, alice);
         _closeNext();
@@ -176,9 +188,9 @@ contract RotationSetWeightsTest is ScheduleTest {
         assertEq(schedule.promotable(bob), address(0));
     }
 
-    /// @dev Alice (30% of the stake) and bob (25%) move releases as the epoch ends, and erin, whose key
-    /// is in place and whose 25% alone makes the quorum, closes it in that window. Returns whether the
-    /// close had the quorum.
+    /// @dev Alice (30% of the votes for listed candidates) and bob (25%) move releases as the epoch ends,
+    /// and erin, whose key is in place and whose 25% alone makes the quorum, closes it in that window.
+    /// Returns whether the close had the quorum.
     function _quorumWhileBetweenKeys() internal returns (bool quorum) {
         _candidate(alice, 300_000e18, 1);
         _candidate(bob, 250_000e18, 2);
@@ -186,7 +198,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         _delegate(alice, alice);
         _delegate(bob, bob);
         _delegate(erin, erin);
-        _stake(holders, 200_000e18);
+        _holdersBehindTheKeyless(200_000e18);
         _setRotation(true);
         _closeNext();
         _moveReleasesAsTheEpochEnds();
@@ -254,7 +266,7 @@ contract RotationSetWeightsTest is ScheduleTest {
         _delegate(alice, alice);
         _delegate(bob, bob);
         _delegate(erin, erin);
-        _stake(holders, 200_000e18);
+        _holdersBehindTheKeyless(200_000e18);
         _setRotation(true);
         _closeNext();
         _moveReleases();
@@ -470,19 +482,19 @@ contract RotationSetWeightsTest is ScheduleTest {
         (p.epochLength, p.finalityMargin, p.eligibilityBps, p.quorumBps) = (14 days, 1 days, 2_000, 2_500);
         _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (p)));
         _candidate(alice, 30_000e18, 1);
-        _candidate(bob, 15_000e18, 2);
+        _candidate(bob, 7_000e18, 2);
         _delegate(alice, alice);
         _delegate(bob, bob);
-        // 45k of 145k would meet the 25% quorum; alice's 30k, the only eligible, does not.
-        _stake(holders, 100_000e18);
-        assertFalse(registry.isEligible(bob), "bob is under the 20% eligibility share");
+        // 37k of 137k would meet the 25% quorum; alice's 30k, the only eligible, does not.
+        _holdersBehindTheKeyless(100_000e18);
+        assertFalse(registry.isEligible(bob), "bob is under 20% of the 37k a close may take by votes");
         _setRotation(true);
         _closeNext();
         assertEq(schedule.setCount(), 0, "no quorum and no set to carry");
     }
 
-    /// With no eligibility share, a carried member whose votes are gone leaves the set, which never
-    /// weighs a member at zero; with every member's votes gone the close adopts an empty set.
+    /// With no eligibility share, a carried member whose votes are gone leaves the set, since a candidate
+    /// with no votes is never eligible; with every member's votes gone the close adopts an empty set.
     function test_ACarriedMemberWithNoVotesLeavesTheSet() public {
         OperatorRegistry.Parameters memory p = _parameters();
         (p.epochLength, p.finalityMargin, p.eligibilityBps, p.quorumBps) = (14 days, 1 days, 0, 2_500);
@@ -495,11 +507,11 @@ contract RotationSetWeightsTest is ScheduleTest {
         _closeNext();
         assertEq(schedule.setCount(), 1);
 
-        // 150k delegated to no one leaves 30k of 200k under the quorum, and bob's votes at zero.
-        _stake(holders, 150_000e18);
+        // 150k for the keyless candidate leaves 30k of 180k under the quorum, and bob's votes at zero.
+        _holdersBehindTheKeyless(150_000e18);
         vm.prank(bob);
         staking.undelegate(bob, 20_000e18);
-        assertTrue(registry.isEligible(bob), "bob stays eligible with no votes");
+        assertFalse(registry.isEligible(bob), "bob, with no votes, is not eligible");
         _closeNext();
         (,, address[] memory members, uint256[] memory weights) = schedule.setOf(2);
         assertEq(members.length, 1);

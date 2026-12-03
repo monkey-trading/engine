@@ -42,11 +42,16 @@ The registry's launch parameters are these:
 | --- | --- |
 | Election epoch | 14 days |
 | Finality margin, added to the seven-day notice | 1 day |
-| Eligibility | 1% of total stake |
-| Quorum | 25% of total stake |
+| Eligibility | 1% of the votes of the listed candidates that a close may take by votes |
+| Quorum | 25% of the votes for listed candidates |
 | Candidate cap | 25 candidates |
 | Minimum self-bond | 0.1% of MONKEY's maximum supply |
 | Liveness timeout | 3 days |
+
+The candidates that a close may take by votes are the listed ones whose self-bond meets the minimum
+and, once a schedule is named, that hold a promotable standby key. Stake that votes for no listed
+candidate, whether undelegated or delegated to another address, counts towards neither share. A
+candidate with no votes is never eligible.
 
 The deployed values are the ones that count. To read them, run:
 
@@ -252,7 +257,8 @@ be elected or adopted into a rotation set.
    ```
 
    The first command prints `true` once the release is approved and the candidate's votes, which the
-   second command prints, reach the eligibility share of total stake.
+   second command prints, reach the eligibility share of the votes of the listed candidates that a
+   close may take by votes.
 
 10. Run a standby, as [Running as a standby](standby.md) describes, so that the candidate is ready
     for a promotion. A candidate that wins an election takes the keys by handover instead, as
@@ -392,9 +398,9 @@ order of events.
    - no election is pending.
 
    It then elects the eligible candidate with the most votes, or, on a tie, the one that registered
-   earlier. It does so only when that candidate is not the operator in effect, and when the listed
-   candidates' votes reach the quorum. The operator in effect serves no minimum term, and it keeps
-   the role on a tie only when it registered first.
+   earlier. It does so only when that candidate is not the operator in effect, and when the eligible
+   candidates hold the quorum of the votes for listed candidates. The operator in effect serves no
+   minimum term, and it keeps the role on a tie only when it registered first.
 
    Before the epoch ends, the transaction reverts with `EpochNotEnded(<time>)`.
 
@@ -701,13 +707,17 @@ finality margin after the close. Each close's set waits out its own notice, howe
 waiting.
 
 - **The quorum** counts only the votes of eligible candidates that hold a promotable standby key,
-  which are the candidates that the set adopts by their votes.
+  which are the candidates that the set adopts by their votes, as a share of the votes for every
+  listed candidate. Votes for a listed candidate without a promotable key therefore count towards
+  the quorum's total, and are no part of the votes that any eligibility share is of.
 - **A member between standby keys** at a close, as while it moves to a new release, keeps its place
   for that close and for any close within one epoch length after it. Register the new release's
   standby key within an epoch, or the next close that reaches the quorum leaves the member out. Each
   key registered starts that epoch afresh for the next move.
-- **Without a quorum,** the latest set stands, less the members that are no longer eligible. Each
-  member carried over is weighted by no more than its votes at the close.
+- **Without a quorum,** the latest set stands, less the members that are no longer listed under the
+  admin key the set adopted, whose self-bond is under the minimum, or that have no votes. The close
+  adopts no one by votes, so it measures no member against the votes of others. Each member carried
+  over is weighted by no more than its votes at the close.
 
 Turns are a day long. Turn `n` starts at its boundary, 22:30 UTC on day `n` of the Unix epoch. A
 production trading server refuses a schedule whose `turnLength()` is anything other than 86400

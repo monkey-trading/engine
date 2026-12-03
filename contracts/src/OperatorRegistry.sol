@@ -21,14 +21,16 @@ interface IVault {
 /// stake. Anyone may register as a candidate with a self-bond of its own stake, which the staking
 /// contract this registry deploys locks while the candidate is registered and for one cooldown after
 /// it leaves. A candidate is eligible once the timelock has approved its release, and while its
-/// self-bond and its share of total stake meet the minimums.
+/// self-bond meets the minimum and it holds votes at the eligibility share of the votes of the listed
+/// candidates a close may take by votes. Stake that votes for no listed candidate, undelegated or
+/// delegated elsewhere, counts toward no share and no quorum.
 /// @notice Anyone may close an election epoch once it has ended; while rotation is on, the close
 /// moves the role in one of two modes. A registry that names a schedule rotates daily turns: each
 /// close adopts a rotation set in the schedule, and the member of the turn the schedule drew names
 /// the operator from the turn's boundary. A registry without one elects: while no election is
 /// waiting to take effect, the close elects the eligible candidate with the most delegated stake, if
-/// that is not the operator in effect and a quorum of total stake is delegated to approved
-/// candidates, seven days plus the finality margin after the close; the engine mirrors it and
+/// that is not the operator in effect and the eligible candidates hold a quorum of the votes for
+/// listed candidates, seven days plus the finality margin after the close; the engine mirrors it and
 /// applies the winner's admin key from then.
 /// @notice Liveness, without a schedule: while rotation is on and no election waits, anyone may
 /// promote the top eligible standby once the vault has had no checkpoint for
@@ -59,10 +61,13 @@ contract OperatorRegistry {
         /// @notice Added to the seven-day notice before an election or a rotation set takes effect,
         /// in seconds.
         uint64 finalityMargin;
-        /// @notice A candidate's smallest share of total stake to be eligible, in basis points.
+        /// @notice A candidate's smallest share, to be eligible, of the votes of the listed candidates a
+        /// close may take by votes: those with their release approved, their self-bond at the minimum
+        /// and, while the registry names a schedule, a promotable standby key. In basis points; a
+        /// candidate with no votes is never eligible.
         uint16 eligibilityBps;
-        /// @notice The smallest share of total stake delegated to approved candidates for the role to
-        /// move, in basis points.
+        /// @notice The smallest share of the votes for listed candidates that the eligible candidates a
+        /// close may take by votes must hold for the role to move, in basis points.
         uint16 quorumBps;
         /// @notice The most approved candidates listed at once.
         uint16 maxCandidates;
@@ -895,54 +900,69 @@ contract OperatorRegistry {
         return listed[candidate] != 0;
     }
 
-    /// @notice Whether `candidate` would count in a close now: registered, its release approved, its
-    /// self-bond at the minimum, and its votes at the eligibility share of total stake.
+    /// @notice Whether `candidate` would count in a close with the quorum now: registered, its release
+    /// approved, its self-bond at the minimum, and with votes at the eligibility share of the votes of the
+    /// listed candidates a close may take by votes: each with its release approved, its self-bond at the
+    /// minimum and, while the registry names a schedule, a promotable standby key.
     function isEligible(address candidate) external view returns (bool) {
-        return
-            listed[candidate] != 0 && _eligible(candidate, staking.votes(candidate), staking.totalStaked(), parameters);
+        Parameters memory p = parameters;
+        (, uint256 base) = _votes(p);
+        return listed[candidate] != 0 && _eligible(candidate, staking.votes(candidate), base, p);
     }
 
     /// @dev The eligible candidate with the most votes, the earlier registration on a tie, when the
-    /// role moves to it: it is not the operator in effect, and a quorum of total stake is delegated
-    /// to approved candidates. The zero address otherwise. The operator in effect serves no minimum
-    /// term: it keeps the role on a tie in votes only when it registered first.
+    /// role moves to it: it is not the operator in effect, and the eligible candidates' votes reach the
+    /// quorum share of the votes for listed candidates (`_votes`). The zero address otherwise. The
+    /// operator in effect serves no minimum term: it keeps the role on a tie in votes only when it
+    /// registered first.
     function _winner(Parameters memory p) private view returns (address winner) {
-        uint256 total = staking.totalStaked();
-        uint256 delegated = 0;
-        uint256 best = 0;
-        uint64 earliest = 0;
+        (uint256 listedVotes, uint256 base) = _votes(p);
+        uint256 eligibleVotes;
+        (winner, eligibleVotes) = _top(p, base, address(0));
+        if (winner == current.candidate || eligibleVotes * BPS < uint256(p.quorumBps) * listedVotes) {
+            return address(0);
+        }
+    }
+
+    /// @dev The votes delegated to listed candidates, and `base`, the votes of those a close may take by
+    /// votes: each with its release approved, its self-bond at the minimum and, while the registry names a
+    /// schedule, a promotable standby key. Eligibility is a share of `base` and the quorum of
+    /// `listedVotes`, so stake that votes for no listed candidate, undelegated or delegated elsewhere,
+    /// moves neither, and votes for a candidate a close cannot take by votes move only the quorum.
+    function _votes(Parameters memory p) private view returns (uint256 listedVotes, uint256 base) {
+        OperatorSchedule turns = schedule;
         for (uint256 i = 0; i < candidateList.length; ++i) {
             address candidate = candidateList[i];
-            uint256 cast = staking.votes(candidate);
-            delegated += cast;
-            if (!_eligible(candidate, cast, total, p)) continue;
-            uint64 registration = candidates[candidate].registration;
-            if (winner == address(0) || cast > best || (cast == best && registration < earliest)) {
-                (winner, best, earliest) = (candidate, cast, registration);
+            uint256 votes = staking.votes(candidate);
+            listedVotes += votes;
+            if (_qualified(candidate, p) && (address(turns) == address(0) || turns.promotable(candidate) != address(0)))
+            {
+                base += votes;
             }
         }
-        if (winner == current.candidate || delegated * BPS < uint256(p.quorumBps) * total) return address(0);
     }
 
     /// @dev Adopts in the schedule the rotation set the close of `epoch` makes, to take effect seven days
     /// plus the finality margin from now. The quorum counts only the votes of the eligible listed
-    /// candidates holding a promotable standby key. Without it the set is the latest adopted set less
-    /// the members no longer eligible or registered under another admin key. With it the set is those
-    /// with votes, by their votes, and the members of the latest set still eligible under their adopted
-    /// keys but between standby keys, unless sets have carried them with none since an epoch length ago
-    /// or longer with no promotable key held since (`OperatorSchedule.carryWithoutKey`): a member
-    /// upgrading its release keeps its place for at least one close and one epoch length, however soon
-    /// a late close's successor follows it, and a quorum then carries it no further until it holds a
-    /// key again. Each weight a set carries is at most the member's votes now, and a member with none
-    /// leaves.
+    /// candidates holding a promotable standby key, as a share of the votes for listed candidates
+    /// (`_votes`). Without it the close takes no one by votes and measures no member against the votes of
+    /// others: the set is the latest adopted set less the members no longer qualified (`_qualified`), with
+    /// no votes, or registered under another admin key. With it the set is those with votes, by their
+    /// votes, and the
+    /// members of the latest set still eligible under their adopted keys but between standby keys,
+    /// unless sets have carried them with none since an epoch length ago or longer with no promotable
+    /// key held since (`OperatorSchedule.carryWithoutKey`): a member upgrading its release keeps its
+    /// place for at least one close and one epoch length, however soon a late close's successor follows
+    /// it, and a quorum then carries it no further until it holds a key again. Each weight a set carries
+    /// is at most the member's votes now, and a member with none leaves.
     function _adopt(uint64 epoch, Parameters memory p) private {
-        uint256 total = staking.totalStaked();
         uint256 listedCount = candidateList.length;
         Chosen memory chosen =
             Chosen(new address[](listedCount), new address[](listedCount), new uint256[](listedCount), 0);
-        bool quorum = _keyed(total, p, chosen) * BPS >= uint256(p.quorumBps) * total;
+        (uint256 listedVotes, uint256 base) = _keyed(p, chosen);
+        bool quorum = _share(base, p, chosen) * BPS >= uint256(p.quorumBps) * listedVotes;
         if (!quorum) chosen.count = 0;
-        _carry(total, p, quorum, chosen);
+        _carry(base, p, quorum, chosen);
         (address[] memory members, address[] memory keys, uint256[] memory weights, uint256 count) =
             (chosen.members, chosen.keys, chosen.weights, chosen.count);
         assembly ("memory-safe") {
@@ -953,28 +973,44 @@ contract OperatorRegistry {
         schedule.adopt(epoch, uint64(block.timestamp + NOTICE + p.finalityMargin), members, keys, weights, quorum);
     }
 
-    /// @dev Adds to `chosen` the eligible listed candidates of `total` stake under `p` that hold a
-    /// promotable standby key and have votes, by their votes, and returns the votes of those holding a key.
-    function _keyed(uint256 total, Parameters memory p, Chosen memory chosen)
+    /// @dev Adds to `chosen` the listed candidates a close may take by votes that have votes, by their
+    /// votes, and returns the votes for listed candidates and the votes of those it may take, as `_votes`
+    /// does, reading each candidate's standby key once.
+    function _keyed(Parameters memory p, Chosen memory chosen)
         private
         view
-        returns (uint256 keyedVotes)
+        returns (uint256 listedVotes, uint256 base)
     {
         for (uint256 i = 0; i < candidateList.length; ++i) {
             address candidate = candidateList[i];
-            uint256 cast = staking.votes(candidate);
-            if (!_eligible(candidate, cast, total, p) || schedule.promotable(candidate) == address(0)) continue;
-            keyedVotes += cast;
-            if (cast > 0) _add(chosen, candidate, candidates[candidate].adminKey, cast);
+            uint256 votes = staking.votes(candidate);
+            listedVotes += votes;
+            if (!_qualified(candidate, p) || schedule.promotable(candidate) == address(0)) continue;
+            base += votes;
+            if (votes > 0) _add(chosen, candidate, candidates[candidate].adminKey, votes);
+        }
+    }
+
+    /// @dev Keeps in `chosen`, in order, the candidates whose weight reaches the eligibility share of
+    /// `base` votes under `p`, and returns their votes.
+    function _share(uint256 base, Parameters memory p, Chosen memory chosen) private pure returns (uint256 kept) {
+        uint256 count = chosen.count;
+        chosen.count = 0;
+        for (uint256 i = 0; i < count; ++i) {
+            uint256 weight = chosen.weights[i];
+            if (weight * BPS < uint256(p.eligibilityBps) * base) continue;
+            kept += weight;
+            _add(chosen, chosen.members[i], chosen.keys[i], weight);
         }
     }
 
     /// @dev Adds to `chosen` each member of the latest set the close carries, in that set's order: one
-    /// still listed and eligible under the admin key the set adopted, and with `quorum` only one with no
-    /// promotable standby key, which a quorum does not adopt by votes, that the schedule carries
-    /// (`carryWithoutKey`). Its weight is the lesser of its weight there and its votes now, and one with
-    /// no votes leaves.
-    function _carry(uint256 total, Parameters memory p, bool quorum, Chosen memory chosen) private {
+    /// still listed under the admin key the set adopted, qualified and with votes, and with `quorum` only
+    /// one eligible against `base` votes with no promotable standby key, which a quorum does not adopt by
+    /// votes, that the schedule carries (`carryWithoutKey`). Below the quorum the close takes no one by
+    /// votes, so it measures no member against the votes of others. Its weight is the lesser of its weight
+    /// there and its votes now.
+    function _carry(uint256 base, Parameters memory p, bool quorum, Chosen memory chosen) private {
         uint32 latest = schedule.setCount();
         uint256 below = 0;
         for (uint256 j = 0;; ++j) {
@@ -985,11 +1021,10 @@ contract OperatorRegistry {
             below = member.cumulative;
             uint256 cast = staking.votes(candidate);
             if (listed[candidate] == 0 || candidates[candidate].adminKey != adminKey) continue;
-            if (!_eligible(candidate, cast, total, p)) continue;
+            if (!_eligible(candidate, cast, quorum ? base : 0, p)) continue;
             bool keyless = schedule.promotable(candidate) == address(0);
             if (quorum && !keyless) continue;
             if (cast < weight) weight = cast;
-            if (weight == 0) continue;
             if (keyless && !schedule.carryWithoutKey(candidate, quorum, p.epochLength)) continue;
             _add(chosen, candidate, adminKey, weight);
         }
@@ -1005,30 +1040,43 @@ contract OperatorRegistry {
     /// than the operator in effect: the standby the liveness rule promotes. Unlike `_winner`, no
     /// quorum: the incumbent has failed, so any eligible standby serves.
     function _standby(Parameters memory p) private view returns (address standby) {
-        uint256 total = staking.totalStaked();
+        (, uint256 base) = _votes(p);
+        (standby,) = _top(p, base, current.candidate);
+    }
+
+    /// @dev The listed candidate other than `passed` eligible under `p` against `base` votes with the most
+    /// votes, the earlier registration on a tie, zero when none is, and the votes of every eligible
+    /// candidate other than `passed`.
+    function _top(Parameters memory p, uint256 base, address passed)
+        private
+        view
+        returns (address top, uint256 eligibleVotes)
+    {
         uint256 best = 0;
         uint64 earliest = 0;
         for (uint256 i = 0; i < candidateList.length; ++i) {
             address candidate = candidateList[i];
-            if (candidate == current.candidate) continue;
+            if (candidate == passed) continue;
             uint256 cast = staking.votes(candidate);
-            if (!_eligible(candidate, cast, total, p)) continue;
+            if (!_eligible(candidate, cast, base, p)) continue;
+            eligibleVotes += cast;
             uint64 registration = candidates[candidate].registration;
-            if (standby == address(0) || cast > best || (cast == best && registration < earliest)) {
-                (standby, best, earliest) = (candidate, cast, registration);
+            if (top == address(0) || cast > best || (cast == best && registration < earliest)) {
+                (top, best, earliest) = (candidate, cast, registration);
             }
         }
     }
 
-    /// @dev Whether registered `candidate`, with `cast` votes of `total` stake, is eligible under `p`.
-    function _eligible(address candidate, uint256 cast, uint256 total, Parameters memory p)
-        private
-        view
-        returns (bool)
-    {
+    /// @dev Whether registered `candidate`, with `cast` votes of `base`, is eligible under `p`: qualified
+    /// (`_qualified`), with votes, and at the eligibility share of `base`.
+    function _eligible(address candidate, uint256 cast, uint256 base, Parameters memory p) private view returns (bool) {
+        return cast != 0 && cast * BPS >= uint256(p.eligibilityBps) * base && _qualified(candidate, p);
+    }
+
+    /// @dev Whether registered `candidate`'s release is approved and its self-bond at the minimum under `p`.
+    function _qualified(address candidate, Parameters memory p) private view returns (bool) {
         Candidate storage registered = candidates[candidate];
-        return registered.bond >= p.minSelfBond && releaseApproved[keccak256(abi.encode(candidate, registered.release))]
-            && cast * BPS >= uint256(p.eligibilityBps) * total;
+        return registered.bond >= p.minSelfBond && releaseApproved[keccak256(abi.encode(candidate, registered.release))];
     }
 
     /// @dev Tells the schedule, if one is named, that `candidate` may hold a promotable standby key again.

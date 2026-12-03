@@ -100,8 +100,8 @@ contract ScheduleHandler is Test {
         vm.stopPrank();
     }
 
-    /// @dev Takes back part of an actor's delegation to itself, so closes fall under the quorum and
-    /// carried weights exceed votes.
+    /// @dev Takes back part of an actor's delegation to itself, so carried weights exceed votes and, with
+    /// actors between standby keys, closes fall under the quorum.
     function undelegate(uint256 actorSeed, uint256 amount) external observed {
         address account = actors[actorSeed % actors.length];
         uint256 delegation = staking.delegatedTo(account, account);
@@ -195,8 +195,8 @@ contract ScheduleHandler is Test {
         if (schedule.promotable(account) != address(0)) keylessIn[account] = 0;
     }
 
-    /// @dev Raises the eligibility share past every candidate's, so closes adopt empty sets, or
-    /// restores it.
+    /// @dev Raises the eligibility share to the whole of the votes a close may take, so a close with two
+    /// or more such candidates holding votes takes no one by votes, or restores it.
     function toggleEligibility() external observed {
         OperatorRegistry.Parameters memory p = _parameters();
         p.eligibilityBps = p.eligibilityBps == 10_000 ? 500 : 10_000;
@@ -319,7 +319,7 @@ contract ScheduleHandler is Test {
         }
     }
 
-    /// @dev Checks a set the call's close adopted against the votes, keys and stake at that close.
+    /// @dev Checks a set the call's close adopted against the votes and keys at that close.
     function _checkSet(uint32 setId, bytes memory data) internal {
         (, bool quorum, address[] memory members,, uint256[] memory weights) =
             abi.decode(data, (uint64, bool, address[], address[], uint256[]));
@@ -346,7 +346,14 @@ contract ScheduleHandler is Test {
             if (quorum && !carried) unbackedQuorums++;
         }
         (,,, uint16 quorumBps,,,) = registry.parameters();
-        if (quorum && weighed * 10_000 < uint256(quorumBps) * staking.totalStaked()) unbackedQuorums++;
+        if (quorum && weighed * 10_000 < uint256(quorumBps) * _listedVotes()) unbackedQuorums++;
+    }
+
+    /// @dev The votes for the registry's listed candidates now, which a close's quorum is a share of.
+    function _listedVotes() internal view returns (uint256 cast) {
+        for (uint256 i = 0; i < registry.candidateCount(); ++i) {
+            cast += staking.votes(registry.candidateList(i));
+        }
     }
 
     function _handOut(uint64 generation) internal {

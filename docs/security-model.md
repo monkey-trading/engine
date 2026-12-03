@@ -1762,6 +1762,17 @@ Known limits:
 - A member's listing and admin key are read when the draw lands. A deregistration, or a withdrawal
   of approval, that lands within the draw window therefore lets the drawer choose the outcome by
   ordering the draw around it.
+- A close's eligibility share and quorum count only the votes for listed candidates, so stake that
+  votes for no listed candidate moves no close. Votes for a listed candidate without a promotable
+  standby key count towards the quorum's total and are no part of the votes that any eligibility
+  share is of. Enough of them hold closes below the quorum: each such close adopts no one by votes,
+  keeps the latest set, less the members no longer listed under their adopted keys, bonded under the
+  minimum or with no votes, at weights no higher than their votes, and adds no candidate, until that
+  candidate holds a key or the votes move.
+- A close reads the votes at the moment it runs, so stake delegated only through one close counts in
+  full. Enough of it behind a candidate that a close may take by votes makes the quorum and puts the
+  other candidates under the eligibility share, so that candidate can be the whole set for that set's
+  time in effect.
 - Nothing in the trading server draws turns. A turn that nobody draws leaves the member before it
   named.
 - A turn drawn within a finality period of its boundary waits for finality, as does the handover

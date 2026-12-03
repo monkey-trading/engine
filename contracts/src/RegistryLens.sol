@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {OperatorRegistry} from "./OperatorRegistry.sol";
+import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {Staking} from "./Staking.sol";
 
 /// @title RegistryLens
@@ -56,6 +57,8 @@ contract RegistryLens {
         Role role;
     }
 
+    uint256 private constant BPS = 10_000;
+
     /// @notice The registry's `parameters` getter reverted, so the lens has none to return.
     error ParametersUnreadable();
 
@@ -95,6 +98,8 @@ contract RegistryLens {
 
     /// @notice Up to `limit` listed candidates from position `start` of the registry's list, in the
     /// list's order, which changes when a candidate leaves it. Empty from the end of the list.
+    /// @dev `eligible` is the registry's `isEligible`, with the votes its share is of read once for the page
+    /// rather than once a row.
     function candidates(uint256 start, uint256 limit) external view returns (Row[] memory rows) {
         uint256 count = registry.candidateCount();
         if (start >= count) return rows;
@@ -102,9 +107,12 @@ contract RegistryLens {
         rows = new Row[](end - start);
         address inEffect = registry.operatorInEffect().candidate;
         OperatorRegistry.Election memory pending = registry.pendingElection();
+        OperatorRegistry.Parameters memory p = _parameters();
+        uint256 base = _base(count, p);
         for (uint256 i = start; i < end; ++i) {
             address candidate = registry.candidateList(i);
             OperatorRegistry.Candidate memory registered = registry.candidateOf(candidate);
+            uint256 votes = staking.votes(candidate);
             Role role = Role.Candidate;
             if (candidate == inEffect) {
                 role = Role.Operator;
@@ -120,10 +128,35 @@ contract RegistryLens {
                 registration: registered.registration,
                 apiHostname: registered.apiHostname,
                 handoverEndpoint: registered.handoverEndpoint,
-                votes: staking.votes(candidate),
-                eligible: registry.isEligible(candidate),
+                votes: votes,
+                eligible: votes != 0 && votes * BPS >= uint256(p.eligibilityBps) * base
+                    && _qualified(candidate, registered, p),
                 role: role
             });
         }
+    }
+
+    /// @dev The votes a listed candidate's eligibility share is of, as the registry counts them, with
+    /// `count` candidates listed: those of the listed candidates a close may take by votes, each qualified
+    /// (`_qualified`) and, while the registry names a schedule, holding a promotable standby key.
+    function _base(uint256 count, OperatorRegistry.Parameters memory p) private view returns (uint256 base) {
+        OperatorSchedule schedule = registry.schedule();
+        for (uint256 i = 0; i < count; ++i) {
+            address candidate = registry.candidateList(i);
+            if (!_qualified(candidate, registry.candidateOf(candidate), p)) continue;
+            if (address(schedule) != address(0) && schedule.promotable(candidate) == address(0)) continue;
+            base += staking.votes(candidate);
+        }
+    }
+
+    /// @dev Whether `registered`, `candidate`'s registration, has its release approved and its self-bond at
+    /// the minimum under `p`.
+    function _qualified(
+        address candidate,
+        OperatorRegistry.Candidate memory registered,
+        OperatorRegistry.Parameters memory p
+    ) private view returns (bool) {
+        return registered.bond >= p.minSelfBond
+            && registry.releaseApproved(keccak256(abi.encode(candidate, registered.release)));
     }
 }
