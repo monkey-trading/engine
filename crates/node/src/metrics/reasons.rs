@@ -3,7 +3,7 @@
 use engine_core::event::Reject;
 
 /// Every `kind` a typed rejection reason can have; see `reject_kind`.
-pub(super) const REJECT_KINDS: [&str; 53] = [
+pub(super) const REJECT_KINDS: [&str; 54] = [
     "access",
     "payout_unavailable",
     "unknown_market",
@@ -56,6 +56,7 @@ pub(super) const REJECT_KINDS: [&str; 53] = [
     "notes_refused",
     "guaranteed_stop_unavailable",
     "guaranteed_stop_too_close",
+    "guaranteed_stop_too_far",
     "guaranteed_stop_cap",
 ];
 
@@ -132,6 +133,7 @@ pub(super) fn reject_kind(reason: &Reject) -> &'static str {
         Reject::NotesRefused { .. } => "notes_refused",
         Reject::GuaranteedStopUnavailable { .. } => "guaranteed_stop_unavailable",
         Reject::GuaranteedStopTooClose { .. } => "guaranteed_stop_too_close",
+        Reject::GuaranteedStopTooFar { .. } => "guaranteed_stop_too_far",
         Reject::GuaranteedStopCap { .. } => "guaranteed_stop_cap",
     }
 }

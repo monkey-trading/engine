@@ -29,8 +29,15 @@ use crate::v81::{applied, scheduled};
 /// The seed of the key this part trades through.
 const CLIENT_SEED: u8 = 0x97;
 /// BTC's spec: a 2 bp premium, a 100 bp minimum distance, a 5% gap budget and a cap of 5% of its house cap.
-const SPEC: GuaranteedStopSpec =
-    GuaranteedStopSpec { premium_tenth_bps: 20, min_distance_bps: 100, gap_budget_bps: 500, cap_bps: 500 };
+const SPEC: GuaranteedStopSpec = GuaranteedStopSpec {
+    premium_tenth_bps: 20,
+    min_distance_bps: 100,
+    gap_budget_bps: 500,
+    cap_bps: 500,
+    max_distance_bps: None,
+    stress_multiples: None,
+    premium_slope_milli: None,
+};
 
 /// Takes the cap and the spec up by vote and activates the version; then the stop, its refusals, its fill
 /// through a gap and the votes above.
@@ -57,7 +64,13 @@ pub(crate) fn session(h: &mut Harness) {
     attest(h, &client);
     fund(h, &client, "1000000");
     let stop = away(start, -200);
-    let flagged = PositionLevels { take_profit: None, stop_loss: Some(stop), trail: None, guaranteed: true };
+    let flagged = PositionLevels {
+        take_profit: None,
+        stop_loss: Some(stop),
+        trail: None,
+        guaranteed: true,
+        premium_tenth_bps: None,
+    };
 
     // A guaranteed stop inside the minimum distance and one on a limit order are refused.
     let near = PositionLevels { stop_loss: Some(away(start, -80)), ..flagged };

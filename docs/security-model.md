@@ -238,7 +238,8 @@ of its choosing. The bounds are:
 - A market's minimum distance for take profit and stop loss levels moves only after seven days'
   notice, and only between its launch value and twice that value.
 - A market's guaranteed-stop values move only after seven days' notice, or by a vote. The premium, the
-  minimum distance and the gap budget stay between their launch values and twice those values, and the
+  minimum and maximum distance, the multiples of the minimum distance at stress levels 1 and 2, the premium
+  slope and the gap budget stay between their launch values and twice those values, and the
   cap on the market's share of the worst-case loss never rises above its launch value. The house caps the
   shortfall on the guaranteed stops it holds at each market's gap budget, in each market and in total, below
   the headroom that stress level 1's utilisation trigger leaves, and it refuses a stop or an added fill that

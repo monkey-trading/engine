@@ -26,9 +26,11 @@ impl Engine {
         market: MarketId,
         level: Fixed,
     ) -> Option<GuaranteedClose> {
-        let qty = self.accounts.get(&account)?.positions.get(&market)?.qty;
+        let acct = self.accounts.get(&account)?;
+        let qty = acct.positions.get(&market)?.qty;
+        let rate = acct.levels.get(&market).and_then(|levels| levels.premium_tenth_bps);
         let closing_price = self.live_closing_price(account, market)?;
-        Some(GuaranteedClose { qty, level, closing_price, premium: self.guaranteed_premium(market, qty, level) })
+        Some(GuaranteedClose { qty, level, closing_price, premium: self.guaranteed_premium(market, qty, level, rate) })
     }
 
     /// Takes a guaranteed stop's premium from the account for the house, once its position has closed at the

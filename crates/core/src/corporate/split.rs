@@ -300,7 +300,7 @@ impl Engine {
                 let reason = if linked.contains(&order_id) { CancelReason::Linked } else { CancelReason::Split };
                 Event::OrderCancelled { account, order_id, reason }
             }));
-            if let Some(PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop }) = dropped {
+            if let Some(PositionLevels { take_profit, stop_loss, trail, guaranteed: guaranteed_stop, .. }) = dropped {
                 let (market, reason) = (action.market, LevelsRemoved::Split);
                 if let Some(trail) = trail.filter(|_| !trail_lost) {
                     self.release_trail(account, market, trail);
@@ -355,6 +355,7 @@ fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32) -> Optio
         stop_loss: scaled(levels.stop_loss, stop)?,
         trail: levels.trail,
         guaranteed: levels.guaranteed,
+        premium_tenth_bps: levels.premium_tenth_bps,
     })
 }
 

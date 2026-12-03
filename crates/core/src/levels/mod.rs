@@ -59,6 +59,11 @@ pub struct PositionLevels {
     /// From `V97`, whether the stop loss is guaranteed (`guaranteed_stop`): set only with a stop loss.
     #[serde(default, rename = "guaranteed_stop", skip_serializing_if = "std::ops::Not::not")]
     pub guaranteed: bool,
+    /// From `V102`, the premium rate a guaranteed stop was set at, in tenths of a bp, where its market's spec
+    /// names a premium slope: the stop's premium rises with its distance (`guaranteed_stop`). Without it the
+    /// spec's rate applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub premium_tenth_bps: Option<i64>,
 }
 
 /// Which of a position's levels.
@@ -117,6 +122,7 @@ impl PositionLevels {
             stop_loss,
             trail,
             guaranteed: false,
+            premium_tenth_bps: None,
         })
     }
 
@@ -146,6 +152,7 @@ impl PositionLevels {
             stop_loss: if names_stop { self.stop_loss } else { held.stop_loss },
             trail: if names_stop { self.trail } else { held.trail },
             guaranteed: if names_stop { self.guaranteed } else { held.guaranteed },
+            premium_tenth_bps: if names_stop { self.premium_tenth_bps } else { held.premium_tenth_bps },
         }
     }
 
@@ -157,6 +164,7 @@ impl PositionLevels {
             stop_loss: self.stop_loss.filter(|level| held.stop_loss != Some(*level)),
             trail: self.trail.filter(|trail| held.trail.map(|held| held.bps) != Some(trail.bps)),
             guaranteed: self.guaranteed,
+            premium_tenth_bps: None,
         }
     }
 

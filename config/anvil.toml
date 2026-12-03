@@ -255,7 +255,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
-guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
+guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000, max_distance_bps = 3000, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 [[genesis.markets]]
@@ -270,7 +270,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
-guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000 } # labelled dev fixture, not a launch value
+guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000, max_distance_bps = 3000, premium_slope_milli = 1000, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 # --- Close-spread ceilings (protocol V40, #344) -------------------------------

@@ -192,6 +192,13 @@ pub enum Reject {
         min_distance_bps: i64,
         reference: Fixed,
     },
+    /// From `V102`, a guaranteed stop further than `max_distance_bps`, its market's maximum distance, from
+    /// `reference`, the closing price it triggers on.
+    GuaranteedStopTooFar {
+        level: Fixed,
+        max_distance_bps: i64,
+        reference: Fixed,
+    },
     /// From `V97`, a guaranteed stop, or a fill that grows one, that would take the worst-case shortfall of the
     /// house's guaranteed stops past the cap of its market or the total cap.
     GuaranteedStopCap {

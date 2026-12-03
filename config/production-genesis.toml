@@ -79,6 +79,16 @@
 #   D1, and each listing's markout_floor_bps is the market's year's markout
 #   spread, rounded up to a hundredth of a bp (#699,
 #   research/spread-calibration/results/markout_floors.md).
+# - Guaranteed stops (#636, #1508): each listing's `guaranteed_stop` is research/guaranteed-stops'
+#   proposal in the engine's fields. `premium_tenth_bps` is its premium in tenths of a bp,
+#   `min_distance_bps` and `max_distance_bps` its distances at stress level 0 (both widen under stress by the
+#   market's multiples), `premium_slope_milli` how much its premium rises with distance (milli-tenths of a bp of
+#   premium for each bp beyond the minimum distance), and `stress_multiples` its multiples of the
+#   minimum distance at stress levels 1 and 2 for the market's asset class. `gap_budget_bps` is the worst-case
+#   shortfall of a stop at its minimum distance, rounded up to a whole bp, and `cap_bps` the study's cap as a
+#   share of the market's house cap times that gap budget, rounded down. `guaranteed_stop_total_cap_bps` is the
+#   study's total cap in the same measure: its share of the total house cap times the launch mix's weighted
+#   gap budget, 0.204 x 1,591 bps.
 # - house_capital is 0: the house starts with no capital and builds it from
 #   trader losses. Genesis records a zero house capital credit, which moves no
 #   cash and marks genesis done, so the vault holds only trader deposits.
@@ -214,7 +224,7 @@ house_capital = "0"
 profit_fee_bps = 1000
 closeout_level_bps = 5000
 house_total_cap_bps = 20000
-guaranteed_stop_total_cap_bps = 500 # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop_total_cap_bps = 324 # the study's total cap, in the engine's measure (#1508)
 # The floor under the house's gross exposure cap, a quarter of the market floors' $244M sum (#696).
 house_total_cap_floor = "61000000"
 # A fast move counts within this trailing window, and up to a tenth of it further back.
@@ -400,7 +410,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "1.68" # the year's markout spread (#699)
 min_level_distance_bps = 30 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 81, min_distance_bps = 30, gap_budget_bps = 1592, cap_bps = 324, max_distance_bps = 1000, premium_slope_milli = 2127, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 [[genesis.markets]]
@@ -416,7 +426,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "2.53" # the year's markout spread (#699)
 min_level_distance_bps = 35 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 115, min_distance_bps = 50, gap_budget_bps = 1815, cap_bps = 373, max_distance_bps = 1000, premium_slope_milli = 938, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 [[genesis.markets]]
@@ -432,7 +442,7 @@ schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "2.53" # the year's markout spread (#699)
 min_level_distance_bps = 35 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 118, min_distance_bps = 50, gap_budget_bps = 2818, cap_bps = 573, max_distance_bps = 1000, premium_slope_milli = 735, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 
 # --- FX majors: Cboe FX ---------------------------------------------------
@@ -449,7 +459,7 @@ spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
 markout_floor_bps = "0.28" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 45, min_distance_bps = 20, gap_budget_bps = 113, cap_bps = 26, max_distance_bps = 400, premium_slope_milli = 1555, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "ESTR", markup_bps = 100, day_basis = 360 }
 
 # FX: Cboe FX spot week, New York time.
@@ -477,7 +487,7 @@ spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
 markout_floor_bps = "0.27" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 49, min_distance_bps = 20, gap_budget_bps = 94, cap_bps = 22, max_distance_bps = 250, premium_slope_milli = 791, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SONIA", markup_bps = 100, day_basis = 365 }
 
 # FX: Cboe FX spot week, New York time.
@@ -506,7 +516,7 @@ spread_tiers = [{ up_to = "10000000", tenth_bps = 5 }, { up_to = "50000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
 markout_floor_bps = "0.38" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 66, min_distance_bps = 20, gap_budget_bps = 111, cap_bps = 26, max_distance_bps = 400, premium_slope_milli = 1006, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 100, day_basis = 360 }
 
 # FX: Cboe FX spot week, New York time.
@@ -534,7 +544,7 @@ spread_tiers = [{ up_to = "10000000", tenth_bps = 5 }, { up_to = "50000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
 markout_floor_bps = "0.36" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 59, min_distance_bps = 20, gap_budget_bps = 146, cap_bps = 33, max_distance_bps = 300, premium_slope_milli = 1998, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "AONIA", markup_bps = 100, day_basis = 365 }
 
 # FX: Cboe FX spot week, New York time.
@@ -564,7 +574,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 7 }, { up_to = "25000000", tent
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "0.70" # the year's markout spread (#699)
 min_level_distance_bps = 18 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 126, min_distance_bps = 50, gap_budget_bps = 165, cap_bps = 43, max_distance_bps = 750, premium_slope_milli = 2997, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "ESZ6", from = "2026-09-10T14:30:00Z" },
@@ -615,7 +625,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 9 }, { up_to = "25000000", tent
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "0.91" # the year's markout spread (#699)
 min_level_distance_bps = 19 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 114, min_distance_bps = 50, gap_budget_bps = 176, cap_bps = 45, max_distance_bps = 1000, premium_slope_milli = 1837, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "NQZ6", from = "2026-09-10T14:30:00Z" },
@@ -666,7 +676,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 7 }, { up_to = "25000000", tent
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "0.65" # the year's markout spread (#699)
 min_level_distance_bps = 18 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 161, min_distance_bps = 50, gap_budget_bps = 325, cap_bps = 75, max_distance_bps = 500, premium_slope_milli = 2673, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "YMZ6", from = "2026-09-10T14:30:00Z" },
@@ -718,7 +728,7 @@ spread_tiers = [{ up_to = "5000000", tenth_bps = 10 }, { up_to = "25000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "1.05" # the year's markout spread (#699)
 min_level_distance_bps = 19 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 138, min_distance_bps = 50, gap_budget_bps = 313, cap_bps = 72, max_distance_bps = 1000, premium_slope_milli = 1158, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } }
 financing = { benchmark = "TONA", markup_bps = 250, day_basis = 365 }
 contracts = [
   { contract = "NIYZ6", from = "2026-09-03T01:00:00Z" },
@@ -766,7 +776,7 @@ spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "1.22" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 137, min_distance_bps = 50, gap_budget_bps = 172, cap_bps = 44, max_distance_bps = 1000, premium_slope_milli = 1221, stress_multiples = { level_1_bps = 100000, level_2_bps = 100000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "GCZ6", from = "2026-09-28T14:30:00Z" },
@@ -820,7 +830,7 @@ spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "2.24" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 306, min_distance_bps = 100, gap_budget_bps = 503, cap_bps = 120, max_distance_bps = 1000, premium_slope_milli = 1277, stress_multiples = { level_1_bps = 100000, level_2_bps = 100000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "SIZ6", from = "2026-08-27T14:30:00Z" },
@@ -873,7 +883,7 @@ spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", ten
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
 markout_floor_bps = "2.04" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 970, min_distance_bps = 300, gap_budget_bps = 2452, cap_bps = 550, max_distance_bps = 1000, premium_slope_milli = 1807, stress_multiples = { level_1_bps = 100000, level_2_bps = 100000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 contracts = [
   { contract = "CLZ6", from = "2026-10-16T14:30:00Z" },
@@ -937,7 +947,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.83" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 475, min_distance_bps = 150, gap_budget_bps = 1146, cap_bps = 259, max_distance_bps = 1000, premium_slope_milli = 2141, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -984,7 +994,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.65" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 1790, min_distance_bps = 750, gap_budget_bps = 463, cap_bps = 242, max_distance_bps = 1000, premium_slope_milli = 1, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1031,7 +1041,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.71" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 538, min_distance_bps = 175, gap_budget_bps = 2440, cap_bps = 523, max_distance_bps = 1000, premium_slope_milli = 1323, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1078,7 +1088,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.03" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 620, min_distance_bps = 200, gap_budget_bps = 1053, cap_bps = 250, max_distance_bps = 1000, premium_slope_milli = 3077, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1125,7 +1135,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.03" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 454, min_distance_bps = 150, gap_budget_bps = 1028, cap_bps = 235, max_distance_bps = 1000, premium_slope_milli = 802, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1172,7 +1182,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.28" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 1333, min_distance_bps = 400, gap_budget_bps = 2053, cap_bps = 490, max_distance_bps = 1000, premium_slope_milli = 1, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1219,7 +1229,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "3.47" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 771, min_distance_bps = 250, gap_budget_bps = 1466, cap_bps = 343, max_distance_bps = 1000, premium_slope_milli = 500, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1266,7 +1276,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "3.03" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 979, min_distance_bps = 300, gap_budget_bps = 1540, cap_bps = 368, max_distance_bps = 1000, premium_slope_milli = 3276, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1313,7 +1323,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.24" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 231, min_distance_bps = 75, gap_budget_bps = 1066, cap_bps = 228, max_distance_bps = 500, premium_slope_milli = 2896, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1360,7 +1370,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.69" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 463, min_distance_bps = 150, gap_budget_bps = 1651, cap_bps = 360, max_distance_bps = 1000, premium_slope_milli = 1794, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1407,7 +1417,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.51" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 299, min_distance_bps = 100, gap_budget_bps = 1305, cap_bps = 281, max_distance_bps = 1000, premium_slope_milli = 2066, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1454,7 +1464,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.55" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 409, min_distance_bps = 125, gap_budget_bps = 1191, cap_bps = 263, max_distance_bps = 750, premium_slope_milli = 1569, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1501,7 +1511,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.33" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 549, min_distance_bps = 175, gap_budget_bps = 1359, cap_bps = 306, max_distance_bps = 1000, premium_slope_milli = 1173, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1548,7 +1558,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.38" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 188, min_distance_bps = 75, gap_budget_bps = 724, cap_bps = 159, max_distance_bps = 500, premium_slope_milli = 561, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1595,7 +1605,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.65" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 324, min_distance_bps = 100, gap_budget_bps = 1154, cap_bps = 250, max_distance_bps = 750, premium_slope_milli = 474, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1642,7 +1652,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.59" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 271, min_distance_bps = 100, gap_budget_bps = 997, cap_bps = 219, max_distance_bps = 1000, premium_slope_milli = 1250, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1689,7 +1699,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "1.48" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 212, min_distance_bps = 75, gap_budget_bps = 602, cap_bps = 135, max_distance_bps = 750, premium_slope_milli = 1402, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1736,7 +1746,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "2.14" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 1661, min_distance_bps = 500, gap_budget_bps = 2467, cap_bps = 593, max_distance_bps = 750, premium_slope_milli = 2326, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1783,7 +1793,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "3.44" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 1333, min_distance_bps = 400, gap_budget_bps = 3352, cap_bps = 750, max_distance_bps = 1000, premium_slope_milli = 2439, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.
@@ -1830,7 +1840,7 @@ spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
 markout_floor_bps = "3.10" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
-guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 100 } # OWNER: placeholder until research/guaranteed-stops sets the launch value
+guaranteed_stop = { premium_tenth_bps = 1266, min_distance_bps = 400, gap_budget_bps = 2817, cap_bps = 643, max_distance_bps = 750, premium_slope_milli = 2705, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
 financing = { benchmark = "SOFR", markup_bps = 250, day_basis = 360 }
 
 # US shares: NYSE and Nasdaq core session, New York time.

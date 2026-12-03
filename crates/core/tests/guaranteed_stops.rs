@@ -8,6 +8,8 @@ mod bounds;
 #[path = "guaranteed_stops/caps.rs"]
 mod caps;
 mod common;
+#[path = "guaranteed_stops/distances.rs"]
+mod distances;
 #[path = "guaranteed_stops/grid.rs"]
 mod grid;
 #[path = "guaranteed_stops/shut.rs"]
@@ -174,8 +176,13 @@ fn a_guaranteed_stop_is_refused_where_the_rules_offer_none() {
     let events = order_with(&mut h, &a, BTC, Side::Buy, "1", limit, false, guaranteed("97000"));
     assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");
     // A flag with no stop loss names nothing to guarantee.
-    let none =
-        engine_core::levels::PositionLevels { take_profit: None, stop_loss: None, trail: None, guaranteed: true };
+    let none = engine_core::levels::PositionLevels {
+        take_profit: None,
+        stop_loss: None,
+        trail: None,
+        guaranteed: true,
+        premium_tenth_bps: None,
+    };
     let events = open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", none);
     assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");
     let flagged = engine_core::levels::PositionLevels {
@@ -183,6 +190,7 @@ fn a_guaranteed_stop_is_refused_where_the_rules_offer_none() {
         stop_loss: None,
         trail: None,
         guaranteed: true,
+        premium_tenth_bps: None,
     };
     let events = open_with(&mut h, &a, BTC, Side::Buy, "1", "100000", flagged);
     assert!(matches!(refused(&events), Reject::GuaranteedStopUnavailable { .. }), "{events:?}");

@@ -110,6 +110,12 @@ pub fn production_harness_at(
     h.admin(AdminCommand::ActivateProtocol { version });
     h.admin(AdminCommand::SetParams(genesis.params));
     for mut market in genesis.markets {
+        // The maximum distance, stress multiples and premium slope of a guaranteed stop need `V102`.
+        if version < ProtocolVersion::V102
+            && let Some(spec) = market.guaranteed_stop.as_mut()
+        {
+            (spec.max_distance_bps, spec.stress_multiples, spec.premium_slope_milli) = (None, None, None);
+        }
         if let Some((_, bps)) = weekend_margins.iter().find(|(id, _)| *id == market.id) {
             market.weekend_margin_bps = *bps;
         }

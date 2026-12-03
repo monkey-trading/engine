@@ -3,13 +3,15 @@
 //! it, each market opens and closes on its venue's hours through weeks with holidays and early
 //! closes. `caps` checks the exposure-cap floors and level 1's utilisation, `divergence` the stress
 //! levels each market reaches, `futures` the contracts the index and commodity markets roll
-//! through, and `spreads` their size spreads. The senior notes start closed.
+//! through, `spreads` their size spreads and `guaranteed` their guaranteed-stop values. The senior notes
+//! start closed.
 
 #[path = "../common/access.rs"]
 pub mod access;
 mod caps;
 mod divergence;
 mod futures;
+mod guaranteed;
 mod spreads;
 
 use std::collections::BTreeMap;
@@ -152,7 +154,7 @@ fn the_production_genesis_applies_the_launch_decisions() {
             toxicity,
             volume_tiers,
             portfolio_grid: dev.params.portfolio_grid.clone(),
-            // A labelled fixture in dev, and a placeholder in production until its calibration study sets it.
+            // A labelled fixture in dev; production's is the owner's decision on #1508 (`guaranteed` checks it).
             guaranteed_stop_total_cap_bps: dev.params.guaranteed_stop_total_cap_bps,
             ..production.params.clone()
         },

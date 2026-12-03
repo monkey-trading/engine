@@ -1,7 +1,8 @@
-//! The `V97` dev scenario: guaranteed stops on a dev node, through the signed order and levels routes, the
+//! The `V97` and `V102` dev scenario: guaranteed stops on a dev node, through the signed order and levels routes, the
 //! account, market and house reads and the public log's replay, on deterministic time with BTC-USD's index
-//! starting at 100,000. The dev genesis's fixture offers BTC a 5 bp premium, a 100 bp minimum distance and,
-//! for WTI, a 6 bp premium; a fresh wallet's close of up to $500k pays BTC's 2 bp first band.
+//! starting at 100,000. The dev genesis's fixture offers BTC a 5 bp premium, a 100 bp minimum distance, a
+//! 3,000 bp maximum distance and 7 and 15 times the minimum at stress levels 1 and 2, and WTI a 6 bp premium;
+//! a fresh wallet's close of up to $500k pays BTC's 2 bp first band.
 //!
 //! 1. A and B each open 1 BTC with a stop loss at 98,000, A's guaranteed. A's premium on it, 49 USD, is
 //!    held back from its free margin and counts in its initial requirement; B holds nothing back.
@@ -12,7 +13,12 @@
 //! 5. W holds 1,000 WTI with a guaranteed stop at 68 over the weekend closure: while WTI is shut it cannot be
 //!    set again or moved nearer, can move further, to 67, and the first price after the reopening, 60, fills
 //!    it at 67.
-//! 6. The house state shows the worst-case shortfall of the stops held; the public log replays to the same
+//! 6. A guaranteed stop 40% below BTC's closing price is refused naming BTC's maximum distance, and one 25%
+//!    below is set. E sets a guaranteed stop 10% below. A fast move of 4.5% takes BTC to stress level 2, whose
+//!    minimum distance is 15 times 100 bp: D moving its stop to 10% is refused naming 1,500 bp, and to 16% is
+//!    set. E's stop, inside 15% of the price now, is not checked again and fills at its level when the price
+//!    falls through it.
+//! 7. The house state shows the worst-case shortfall of the stops held; the public log replays to the same
 //!    accounts, and a restarted node reports the same levels.
 
 use engine_core::types::MarketId;
@@ -36,11 +42,11 @@ fn initial_margin(read: &Value) -> Fixed {
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_charge_a_premium() {
     let (mut node, genesis) = levels_node("guaranteed-stops-dev-scenario").await;
-    let wallets: [SigningKey; 4] = std::array::from_fn(|n| key(0xa1 + u8::try_from(n).unwrap()));
+    let wallets: [SigningKey; 6] = std::array::from_fn(|n| key(0xa1 + u8::try_from(n).unwrap()));
     for wallet in &wallets {
         node.onboard(wallet).await;
     }
-    let [a, b, c, w] = &wallets;
+    let [a, b, c, w, d, e] = &wallets;
 
     // 1. A and B open 1 BTC with a stop loss at 98,000, A's guaranteed: its premium, 5 bp of 98,000, is held
     // back from A's free margin and counts in its initial requirement.
@@ -60,7 +66,14 @@ async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_cha
     let market_read = super::levels_scenario::listed(&node, BTC).await;
     assert_eq!(
         market_read["guaranteed_stop"],
-        json!({ "premium_tenth_bps": 50, "min_distance_bps": 100, "gap_budget_bps": 1000, "cap_bps": 2000 })
+        json!({
+            "premium_tenth_bps": 50,
+            "min_distance_bps": 100,
+            "gap_budget_bps": 1000,
+            "cap_bps": 2000,
+            "max_distance_bps": 3000,
+            "stress_multiples": { "level_1_bps": 70000, "level_2_bps": 150000 }
+        })
     );
     let state = node.get("/v1/house/state").await;
     assert!(fixed(state["guaranteed_stops"]["worst_case"].as_str().unwrap()) > Fixed::ZERO, "{state}");
@@ -123,7 +136,32 @@ async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_cha
     let fill = fill_of(&events, w);
     assert_eq!((fill.price, fill.spread_bps, fill.position), (fixed("67"), 0, Fixed::ZERO), "{events:?}");
 
-    // 6. The public log replays to the same accounts, and a restarted node recovers the same root.
+    // 6. A stop 40% below BTC's closing price is beyond its maximum distance, and one 25% below is set; E sets
+    // one 10% below. BTC's fast move of 4.5% takes it to stress level 2, whose minimum distance is 15 times
+    // 100 bp: D's stop moved to 10% below is inside it, and 16% below is set. E's stop is not checked again.
+    wait(&node, PAST_THE_MOVE_WINDOW_MS).await;
+    price(&node, BTC, "100000").await;
+    let events = accepted(order(&node, d, BTC, Side::Buy, "1", market("100000"), guaranteed("60000")).await);
+    let too_far =
+        json!({ "kind": "guaranteed_stop_too_far", "level": "60000", "max_distance_bps": 3000, "reference": "99980" });
+    assert_eq!((&events[0]["type"], &events[0]["reason"]), (&json!("order_rejected"), &too_far), "{events}");
+    let events = accepted(order(&node, d, BTC, Side::Buy, "1", market("100000"), guaranteed("75000")).await);
+    assert_eq!(of_type(&events, "position_levels_set").len(), 1, "{events}");
+    accepted(order(&node, e, BTC, Side::Buy, "1", market("100000"), guaranteed("90000")).await);
+    price(&node, BTC, "95500").await;
+    assert_eq!(super::levels_scenario::listed(&node, BTC).await["stress_level"], 2);
+    let events = accepted(set_levels(&node, d, d, BTC, guaranteed("90000")).await);
+    assert_eq!(events[0]["reason"]["kind"], "guaranteed_stop_too_close", "{events}");
+    assert_eq!(events[0]["reason"]["min_distance_bps"], 1500, "{events}");
+    let events = accepted(set_levels(&node, d, d, BTC, guaranteed("80000")).await);
+    assert_eq!(of_type(&events, "position_levels_set").len(), 1, "{events}");
+    assert_eq!(read(&node, d).await["levels"], json!({ "1": { "stop_loss": "80000", "guaranteed_stop": true } }));
+    assert_eq!(read(&node, e).await["levels"], json!({ "1": { "stop_loss": "90000", "guaranteed_stop": true } }));
+    let events = price(&node, BTC, "85000").await;
+    let fill = fill_of(&events, e);
+    assert_eq!((fill.price, fill.spread_bps, fill.position), (fixed("90000"), 0, Fixed::ZERO), "{events:?}");
+
+    // 7. The public log replays to the same accounts, and a restarted node recovers the same root.
     let ids: Vec<AccountId> = wallets.iter().map(id).collect();
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());

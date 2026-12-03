@@ -594,4 +594,11 @@ pub enum ProtocolVersion {
     /// capacity checked leg by leg and the account's margin once on what all the legs leave it at. A refused
     /// order leaves the account and the market books as they were, spending only its nonce.
     V101,
+    /// A guaranteed stop's distances (`guaranteed_stop`): a market's spec may name a maximum distance, which a
+    /// guaranteed stop set or moved further from the closing price than is refused, and the multiples of the
+    /// minimum distance at stress levels 1 and 2, in place of the stress table's size-spread multiples, by which the
+    /// maximum distance widens too. A premium slope makes a stop's premium rate rise with its distance beyond the
+    /// minimum distance at the stress level it is set at; the rate is recorded with the stop. All three move as the
+    /// spec's other values do, by listing notice or vote, from their launch values to twice them.
+    V102,
 }

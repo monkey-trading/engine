@@ -17,7 +17,7 @@ use alloy_primitives::U256;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const DECIMALS: u32 = 9;
-const SCALE: i128 = 10i128.pow(DECIMALS);
+pub(crate) const SCALE: i128 = 10i128.pow(DECIMALS);
 const BPS: i128 = 10_000;
 /// Tenths of a basis point in one.
 const TENTH_BPS: i128 = 100_000;

@@ -1,7 +1,7 @@
 //! `engine admin`'s minimum level distance flag, from `V79`, and its guaranteed stop spec file, from `V97`.
 
 use engine_core::command::AdminCommand;
-use engine_core::guaranteed_stop::GuaranteedStopSpec;
+use engine_core::guaranteed_stop::{GuaranteedStopSpec, StressMultiples};
 use engine_core::listing_bounds::ListingNotice;
 use engine_core::market::MarketSpec;
 
@@ -31,7 +31,15 @@ fn spec_file(name: &str, guaranteed_stop: Option<GuaranteedStopSpec>) -> String 
 
 #[test]
 fn announce_listing_takes_a_guaranteed_stop_from_a_spec_file_and_refuses_a_file_that_names_none() {
-    let spec = GuaranteedStopSpec { premium_tenth_bps: 30, min_distance_bps: 150, gap_budget_bps: 600, cap_bps: 400 };
+    let spec = GuaranteedStopSpec {
+        premium_tenth_bps: 30,
+        min_distance_bps: 150,
+        gap_budget_bps: 600,
+        cap_bps: 400,
+        max_distance_bps: Some(400),
+        premium_slope_milli: Some(1_000),
+        stress_multiples: Some(StressMultiples { level_1_bps: 20_000, level_2_bps: 40_000 }),
+    };
     let (named, unnamed) = (spec_file("admin-guaranteed-named", Some(spec)), spec_file("admin-guaranteed-none", None));
     let effective_at = ["--effective-at", "2027-01-01T00:00:00Z"];
     let args = ["announce-listing", "1", "--guaranteed-stop-from", &named, effective_at[0], effective_at[1]];

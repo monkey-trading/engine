@@ -17,8 +17,15 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 
 /// A 10% premium, so the premium on $1M of BTC outweighs the pair's whole portfolio requirement.
-const SPEC: GuaranteedStopSpec =
-    GuaranteedStopSpec { premium_tenth_bps: 10_000, min_distance_bps: 100, gap_budget_bps: 500, cap_bps: 500 };
+const SPEC: GuaranteedStopSpec = GuaranteedStopSpec {
+    premium_tenth_bps: 10_000,
+    min_distance_bps: 100,
+    gap_budget_bps: 500,
+    cap_bps: 500,
+    max_distance_bps: None,
+    stress_multiples: None,
+    premium_slope_milli: None,
+};
 
 /// A `V97` log under the crypto offset group whose BTC offers guaranteed stops, and a client holding $150k, a
 /// $1M BTC long and a $1M ETH short.

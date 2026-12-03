@@ -10,13 +10,20 @@ use crate::types::{AccountId, MarketId};
 
 impl Engine {
     /// The premium, in USD rounded up, of a guaranteed stop at `level` on `qty` units of `market`: the
-    /// market's rate on the position's notional at the level, converted at the market's FX mark. Zero in a
+    /// stop's rate (the spec's, or the one it was set at) on the position's notional at the level, converted at the market's FX mark. Zero in a
     /// market that names no guaranteed-stop spec.
-    pub(crate) fn guaranteed_premium(&self, market: MarketId, qty: Fixed, level: Fixed) -> Fixed {
+    /// `rate_tenth_bps` is the rate the stop was set at, where it names one in place of the spec's.
+    pub(crate) fn guaranteed_premium(
+        &self,
+        market: MarketId,
+        qty: Fixed,
+        level: Fixed,
+        rate_tenth_bps: Option<i64>,
+    ) -> Fixed {
         let state = &self.markets[&market];
         let Some(spec) = state.spec.guaranteed_stop else { return Fixed::ZERO };
         let notional = state.usd_at_mark(qty.abs().mul_rounded(level, Rounding::Up), Rounding::Up);
-        notional.mul_tenth_bps_rounded(spec.premium_tenth_bps, Rounding::Up)
+        notional.mul_tenth_bps_rounded(rate_tenth_bps.unwrap_or(spec.premium_tenth_bps), Rounding::Up)
     }
 
     /// The premium each of `acct`'s guaranteed stops would charge now on its position, by market, in USD.
@@ -26,7 +33,7 @@ impl Engine {
             .filter(|(_, levels)| levels.guaranteed)
             .filter_map(|(market, levels)| {
                 let pos = acct.positions.get(market)?;
-                Some((*market, self.guaranteed_premium(*market, pos.qty, levels.stop_loss?)))
+                Some((*market, self.guaranteed_premium(*market, pos.qty, levels.stop_loss?, levels.premium_tenth_bps)))
             })
             .collect()
     }

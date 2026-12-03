@@ -132,6 +132,7 @@ pub fn every_event() -> Vec<Event> {
             | Reject::TooManyTrails { .. }
             | Reject::GuaranteedStopUnavailable { .. }
             | Reject::GuaranteedStopTooClose { .. }
+            | Reject::GuaranteedStopTooFar { .. }
             | Reject::GuaranteedStopCap { .. }
             | Reject::OcoUnsupported => {}
         }
