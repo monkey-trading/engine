@@ -51,6 +51,9 @@ pub struct Mix {
     pub origin: Option<Origin>,
     /// Every account lost in the open emission period, so its close allocates to each.
     pub period_losses: bool,
+    /// Every account that is not a named one holds `NOTE_CLAIM_USD` of senior notes, accrued to the book's clock, so
+    /// each staking epoch's end accrues a coupon to each of them.
+    pub note_holders: bool,
     /// The share of accounts whose cash leaves them at their close-out level after a move of 1%
     /// against every position they hold, instead of `balance`.
     pub near_level: u64,
@@ -109,6 +112,7 @@ impl Mix {
             stakers: 0,
             origin: None,
             period_losses: false,
+            note_holders: false,
             near_level: 0,
             at: BOOK_TIME,
             always_open: false,

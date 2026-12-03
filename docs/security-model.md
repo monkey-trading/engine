@@ -1352,15 +1352,25 @@ What the engine guarantees:
 
 - A subscription moves only cash its account could withdraw, on the account key's signature and a
   screening, and moves it to house cash at par, so it changes neither the junior equity nor the
-  cash a staker can be paid.
+  cash a staker can be paid. It is refused while staking is not initialised, since the coupon
+  accrues only at staking epochs' ends.
 - A note's value is `min(1, max(0, NAV) / claims)`, so notes lose only once the junior equity is
   gone, and then in proportion to their claims. A holding is worth its claim at that value, rounded
   down. NAV here, as for the junior equity and the capacity, leaves out the house's own deposits
   still awaiting finality, which a reorganisation could reverse.
-- An epoch close measures its distributable excess after the notes' value, from net asset value and
-  from cash alike, after the coupon has accrued into every holding to the epoch's end, which the first
-  command at or after that end does however late the staking mirror lets the epoch close. No note
-  principal or accrued coupon is distributed, to stakers, the operator or bug bounty awards.
+- An epoch close measures its distributable excess after what the notes are owed out of net asset
+  value, from net asset value and from cash alike, after the coupon has accrued into every holding to
+  the epoch's end however late the staking mirror lets the epoch close. What the notes are owed is
+  exactly `min(max(NAV, 0), claims)`, as the junior equity reads it, so the rounding of a written-down
+  note's value never reaches stakers. No note principal or accrued coupon is distributed, to stakers,
+  the operator or bug bounty awards.
+- The coupon accrues in commands that each take at most four epochs' ends. A command stamped past
+  more of them accrues four and is deferred, so a long gap with no command cannot hold the
+  sequencer on one walk of every holder, and the node's ticks that follow accrue the rest, as they
+  catch up rollovers. A change of terms waiting to apply takes effect at its time as the accrual
+  passes it, and no distribution epoch closes before every ended epoch has accrued. An activation,
+  a turn taken and a refused benchmark snapshot are not deferred, and an applied snapshot reports
+  its outcome with the deferral.
 - New claims, with the coupon the subscriber's holding has accrued, stay within k times the junior
   equity, counted in full from the liquidity floor up and below it only as far as house capital given
   with no claim since the notes started covers it. An account with a redemption queued cannot

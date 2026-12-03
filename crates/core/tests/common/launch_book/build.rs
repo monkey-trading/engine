@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::common::close_spread::{attest, fund, rest, source_key, trade};
 use crate::common::launch_book::counts::{Counts, check, weak_cash};
-use crate::common::launch_book::encode::{entry, key_of};
+use crate::common::launch_book::encode::{entry, key_of, note_holding, notes_state};
 use crate::common::launch_book::genesis::{price_market, production_harness_at, publish_benchmarks};
 use crate::common::launch_book::mix::{Mix, NEAR_LEVEL_DRAWS, Rng, WeakKind, market_weights, near_level_cash};
 use crate::common::session_keys::{HOUR_MS, register};
@@ -316,6 +316,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
     let mut weak_accounts = 0usize;
     let mut stakes = String::from("{");
     let mut period_results = String::from("{");
+    let mut note_holdings = String::from("{");
     for index in named_total as u64..mix.accounts as u64 {
         let account_id = address(0xb7, index);
         let mut rng = Rng::new(index);
@@ -402,6 +403,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
             let result = PeriodResult { realised: -loss, losses: loss, written_off: Fixed::ZERO };
             entry(&mut period_results, &key, &serde_json::to_string(&result).expect("a result encodes"));
         }
+        note_holding(&mut note_holdings, mix, &key);
         entry(&mut scores, &key, &toxicity.to_string());
         let mut live = session_keys.clone();
         let key_addresses: Vec<String> = (0..mix.session_keys as u64)
@@ -445,6 +447,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
         state["period_results"] = json!("@period_results@");
         placeholders.push(("\"@period_results@\"".to_owned(), period_results + "}"));
     }
+    notes_state(&mut state, &mut placeholders, mix, note_holdings + "}", mix.accounts - named_total);
     state["credited_refs"] = json!("@credited_refs@");
     placeholders.push(("\"@credited_refs@\"".to_owned(), refs + "]"));
     for id in &ids {

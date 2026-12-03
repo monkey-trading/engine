@@ -1575,7 +1575,7 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 
 | Reason | Meaning |
 | --- | --- |
-| `notes_refused` | The notes' rules refuse it, as its `reason` says: the notes are not initialised or are closed, the subscription is below 10 USD or past the notes' capacity, the account has a redemption queued, the account holds no notes, or a redemption is below 10 USD and below the claim. |
+| `notes_refused` | The notes' rules refuse it, as its `reason` says: the notes are not initialised or are closed, or have no staking to accrue their coupon at, the subscription is below 10 USD or past the notes' capacity, the account has a redemption queued, the account holds no notes, or a redemption is below 10 USD and below the claim. |
 | `insufficient_funds` | A subscription exceeds the account's withdrawable cash, which the rejection gives as `available`. |
 | `session_key_scope` | A session key signed the request. |
 | `access` | Screening refused the account. |
@@ -1593,7 +1593,7 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 | `notes_value` | The claims at that value. |
 | `nav` | The house's net asset value with the notes' cash, which the exposure caps read. |
 | `junior_nav` | The junior equity, which epoch closes distribute above the liquidity floor: `nav`, less the house's own deposits still awaiting finality, less the claims while that covers them, 0 while it is positive and short of them, and itself at or below zero. A note's `value` reads the same figure. |
-| `capacity` | The most the claims may be now: `coverage_bps` of the junior equity, counted in full from the liquidity floor up and below it only as far as donated house capital covers it. |
+| `capacity` | The most the claims may be now: `coverage_bps` of the junior equity, counted in full from the liquidity floor up and below it only as far as donated house capital covers it; 0 while staking is not initialised. |
 | `available` | What a subscription may add now. |
 | `holders` | How many accounts hold notes. |
 | `queued` | How many redemptions are queued. |
@@ -1602,8 +1602,8 @@ A request that the engine refuses produces `notes_rejected` with one of these re
 `GET /v1/accounts/{address}` gives an account's holding as `notes`: its `claim`, the time it is
 `accrued_to`, its `value` now and the part a queued redemption is `redeeming`, which for a whole
 redemption is the claim as of the request: the coupon it earns while it waits is paid too. Every holding
-accrues to each staking epoch's end in the first command at or after it, before that epoch's close
-measures its excess. A redemption pays the claim as last accrued, and no coupon since.
+accrues to each staking epoch's end before that epoch's close measures its excess, in the first
+command at or after it or, after a gap of more than four epochs, in the commands that follow. A redemption pays the claim as last accrued, and no coupon since.
 
 A holding is a position in market `4294967295` at entry 0, in a market marked at a note's value, in
 the state tree. An account's proof, `GET /v1/accounts/{address}/proof`, and its exit proofs include

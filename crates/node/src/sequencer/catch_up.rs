@@ -1,12 +1,13 @@
 //! Finishes a catch-up before a command acts. From `V33` the engine applies only a bounded batch of
-//! rollovers and corporate boundaries per command and defers the command (`Event::CatchUpDeferred`).
+//! rollovers and corporate boundaries per command, and from `V100` of the senior notes' staking epochs, and defers the
+//! command (`Event::CatchUpDeferred`).
 //! The sequencer sequences `Tick`s while the engine reports a catch-up pending, so a command is not
 //! deferred. An applied benchmark snapshot goes first instead, because the rollovers need its rates;
 //! the engine reports its outcome with the deferral and the `Tick`s follow. A rejected snapshot and a
 //! protocol activation run no catch-up, so they drain nothing.
 //!
-//! A client command whose stamp passes a due rollover, MONKEY period close or epoch close takes a
-//! `Tick` at its own stamp first, so the mass event's events sit in the `Tick`'s entry and the
+//! A client command whose stamp passes a due rollover, MONKEY period close, epoch close or epoch end the notes have yet
+//! to accrue to takes a `Tick` at its own stamp first, so the mass event's events sit in the `Tick`'s entry and the
 //! client's reply holds only its own.
 
 use anyhow::{Result, bail};
@@ -78,7 +79,7 @@ impl Sequencer {
             ticks += 1;
         }
         if ticks > 0 {
-            info!(ticks, last_seq = ?self.engine.last_seq(), "caught up on rollovers and corporate boundaries");
+            info!(ticks, last_seq = ?self.engine.last_seq(), "caught up on rollovers, corporate boundaries and note accruals");
         }
         Ok(())
     }

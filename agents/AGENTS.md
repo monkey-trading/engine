@@ -173,7 +173,11 @@ an index: load only the rule whose hint matches the current action.
   awards are, a change worse for holders waiting out the cut notice, and the last queued redemption's due, while
   notes are outstanding; a redemption's signed `whole` taking the whole claim; each holding a
   position leaf at `NOTES_MARKET`, entry 0, counted in its account leaf, beside the notes' market leaf every root
-  writes, marked at a note's value, so the vault's exit pays it (`merkle/notes.rs`); no trading path reads them;
+  writes, marked at a note's value, so the vault's exit pays it (`merkle/notes.rs`); no trading path reads them; from
+  `V100` a subscription refused while staking is not initialised, an epoch's excess leaving out what the notes are owed
+  out of NAV exactly, `min(max(NAV, 0), claims)`, and at most `MAX_NOTE_EPOCHS_PER_COMMAND` epochs' accrual a command,
+  the command deferred past them (`Event::CatchUpDeferred`) so no close sees a partly accrued epoch,
+  `tests/senior_notes/hardening.rs`, its cost at 100k holders `tests/mass_events_benchmark/closes.rs`;
   `tests/senior_notes.rs` and `tests/senior_notes/`),
   protocol versions, and the
   state tree (a keccak-256 sparse Merkle tree over the state, with account and entitlement proofs, in
@@ -205,7 +209,8 @@ an index: load only the rule whose hint matches the current action.
   `engine-node`'s `stats::launch_bench`) and `tests/launch_book.rs` holds it to its mix; `tests/mass_events_benchmark.rs`
   runs the commands that act on every holder of a market, or every account, on it (#907), and `engine-node`'s
   `sequencer::wait_bench::mass` times what a price waits behind two of them, and `sequencer::wait_bench::rollover` behind
-  the daily rollover and the MONKEY period close, with the rollover's apply and log entry in parts (#933);
+  the daily rollover, the MONKEY period close and the notes' epoch accrual, with the rollover's apply and log entry in
+  parts (#933);
   `engine-node`'s `load_scenario` runs a node on the book, every market open around the clock (`Mix::always_open`), and
   loads it through its API, stream and feeds (#906), and its `sequencer::recovery_scale` writes a long log of launch
   flow on the book and times each way a node comes back on it (#908).
@@ -1577,13 +1582,13 @@ Run from the repo root:
   `cargo test -p engine-node --lib stats::launch_bench -- --ignored --nocapture --test-threads=1`; the builder's own
   test: `cargo test -p engine-core --test launch_book`
 - Mass-event latency (#907: the weekend gap's start at `WEEKEND_MARGINS`, a crash, a stress level change, a split and
-  a dividend, the MONKEY period close and the staking epoch close, an activation and V74's re-key, each on a launch-scale book of its own; an
+  a dividend, the MONKEY period close and the staking epoch close, the senior notes' accrual at an epoch's end and after a gap, an activation and V74's re-key, each on a launch-scale book of its own; an
   activation and the first price after a relisting are only reported against #904's 500 ms bar,
   and every case over it prints `OVER`): `cargo test -p engine-core --test
   mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_` (`MASS_ACCOUNTS` and `MASS_ORDERS`
   scale it down), and what a price waits behind the weekend close-out and the crash through the sequencer:
   `cargo test -p engine-node --lib sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1`, and behind the
-  daily rollover and the MONKEY period close, with the rollover's apply and each part of its log entry at the latest
+  daily rollover, the MONKEY period close and the notes' epoch accrual, with the rollover's apply and each part of its log entry at the latest
   version and the one before it (#933): `cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored
   --nocapture --test-threads=1`
 - Property tests: `cargo test -p engine-core --test invariants`

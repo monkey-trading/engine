@@ -1,5 +1,5 @@
-//! What a price waits behind the daily rollover and the MONKEY period close on the node's sequencer
-//! (#933): a weekday rollover, which finances every position on the core's launch book, and the close
+//! What a price waits behind the daily rollover, the MONKEY period close and a staking epoch's note accrual on the
+//! node's sequencer (#933): a weekday rollover, which finances every position on the core's launch book, and the close
 //! of an emission period every account lost in, each through the real `run` loop with prices 2 ms
 //! apart, as `mass` runs #907's close-outs. Each prints the time the command held the thread and the
 //! longest wait behind it against #904's 500 ms bar (`LATENCY bar ...`), and `rollover_parts` prints the
@@ -28,6 +28,8 @@ const PRICES: [&str; 2] = ["100", "100.01"];
 /// The emission period close comes well after the book's own clock, which its assembly moves a few
 /// minutes on, as the core's case sets it.
 const START_AFTER_MS: i64 = 15 * 60_000;
+/// Staking's epochs are 25 minutes, which no emission period's end falls on.
+const EPOCH_MS: i64 = 25 * 60_000;
 
 /// The book's next daily rollover, a weekday's, with every benchmark's rate published a millisecond
 /// before it and every market quoted at its own mark there, as a launch node's feeds keep them.
@@ -83,6 +85,35 @@ fn mass_period_close_measured() {
     let Outcome { emitted, .. } = sequence(book, case);
     let allocated = emitted.iter().filter(|e| matches!(e, Event::EmissionAllocated { .. })).count();
     assert_eq!(allocated, lost, "every account that lost is allocated");
+}
+
+/// The first command at the end of a staking epoch, which accrues the coupon to every holding on a book where every
+/// account holds senior notes, before it acts.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_note_accrual() {
+    rerun_once("mass_note_accrual", mass_note_accrual_measured);
+}
+
+fn mass_note_accrual_measured() {
+    let mix = Mix {
+        origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
+        note_holders: true,
+        ..Mix::proposal(accounts())
+    };
+    let mut book = build(&mix, NAMED);
+    let stream = stream_market(&mut book);
+    let end = book.h.engine.staking().expect("staking is initialised").config.epoch_end(0);
+    let holders = book.h.engine.notes().expect("notes are initialised").holdings().len();
+    assert_eq!(holders, accounts() - book.named_total(), "every account holds notes");
+    book.h.advance_to(end - 1);
+    book.apply(Command::Tick);
+    let at = end - 1;
+    let prices = PRICES.map(|mid| price_command(&book.h, stream, mid, at));
+    let case = Case { name: "note_accrual", market: BTC, at, step: true, event: Command::Tick, prices };
+    let Outcome { emitted, .. } = sequence(book, case);
+    let accrued = emitted.iter().filter(|e| matches!(e, Event::NotesAccrued(_))).count();
+    assert_eq!(accrued, 1, "the epoch's end accrues once: {emitted:?}");
 }
 
 /// The rollover's cost on the sequencer's thread in parts, on the same book at the latest version and

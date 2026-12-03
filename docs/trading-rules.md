@@ -435,7 +435,8 @@ Senior notes lend USDC to the house for a coupon. They are for anyone, trader or
 fixed return rather than a share of the house's profit, which belongs to MONKEY's stakers.
 
 - **Subscribing.** You move cash you could withdraw into notes, at least 10 USD at a time. Your
-  holding is a claim in USD. It is not margin: your account's equity leaves it out.
+  holding is a claim in USD. It is not margin: your account's equity leaves it out. Subscribing is
+  refused until staking has been set up, because the coupon is added at each staking epoch's end.
 - **Coupon.** Your claim grows by the coupon at the end of each day, raised by your volume tier's
   boost then. The coupon is owed before anything is distributed to stakers, the operator or bug
   bounty awards.

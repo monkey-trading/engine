@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::access::{AccessDeposit, AccessPolicy, CreditScreening, EligibilityClass, HeldDeposit};
 use crate::account::Account;
+use crate::admin::{admin_event, push_admin_event};
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::{Award, AwardCap};
 use crate::benchmark::BenchmarkHistory;
@@ -330,10 +331,11 @@ impl Engine {
         // does, so every effect of the command, market processing and rollovers included, belongs to
         // the next period.
         self.finalise_emissions(&mut events);
-        // From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`).
-        self.settle_notes(&mut events);
+        // From `V95` the notes accrue to each epoch's end passed and take any terms due, before any close (`notes`); from `V100` a
+        // command past more epochs than the bound accrues its share and closes nothing, and is deferred below.
+        let notes_behind = self.settle_notes(&mut events);
         let staking_activation = sequenced.cmd.changes_staking_reserves(self.protocol_version);
-        if !staking_activation {
+        if !staking_activation && !notes_behind {
             self.finalise_staking(&mut events);
         }
         // From `V51` a turn is taken before anything else in it: no market, rollover or corporate
@@ -361,10 +363,7 @@ impl Engine {
                 if staking_activation && result.is_ok() {
                     self.finalise_staking(&mut events);
                 }
-                early_outcome = Some(match result {
-                    Ok(()) => Event::AdminApplied,
-                    Err(reason) => Event::AdminRejected { reason },
-                });
+                early_outcome = Some(admin_event(result));
             }
             // An activation, like a rejected benchmark batch, leaves every missed rollover and due
             // corporate boundary to the next admitted command, which the node holds until the
@@ -373,6 +372,9 @@ impl Engine {
                 self.check_filled_accounts(None, &mut events);
                 events.extend(early_outcome);
                 return Ok(events);
+            }
+            if notes_behind {
+                return Ok(self.defer_notes_catch_up(events, early_outcome));
             }
             // From `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command,
             // reporting the outcome of a benchmark batch already applied above. The boundaries it walked
@@ -434,18 +436,9 @@ impl Engine {
                     self.cancel_order(*account, *order_id, auth.as_ref(), &mut events)
                 }
                 Command::CancelAll { account, auth } => self.cancel_all(*account, auth.as_ref(), &mut events),
-                Command::Admin(cmd) => match self.unsigned_admin(cmd, &mut events) {
-                    Ok(()) => events.push(Event::AdminApplied),
-                    Err(reason) => events.push(Event::AdminRejected { reason }),
-                },
-                Command::SignedAdmin(req) => match self.signed_admin(req, &mut events) {
-                    Ok(()) => events.push(Event::AdminApplied),
-                    Err(reason) => events.push(Event::AdminRejected { reason }),
-                },
-                Command::ApplyProposal(voted) => match self.apply_proposal(voted, &mut events) {
-                    Ok(()) => events.push(Event::AdminApplied),
-                    Err(reason) => events.push(Event::AdminRejected { reason }),
-                },
+                Command::Admin(cmd) => push_admin_event(self.unsigned_admin(cmd, &mut events), &mut events),
+                Command::SignedAdmin(req) => push_admin_event(self.signed_admin(req, &mut events), &mut events),
+                Command::ApplyProposal(voted) => push_admin_event(self.apply_proposal(voted, &mut events), &mut events),
                 Command::PassProposal(passed) => self.pass_proposal(passed, &mut events),
                 Command::ProveFault(fault) => self.prove_fault(fault, &mut events),
                 Command::Stake { account, amount, block, chain_ref } => {

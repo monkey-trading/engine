@@ -5,16 +5,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::corporate::{Adjustment, MAX_CATCH_UP_BOUNDARIES};
 use crate::engine::Engine;
 use crate::event::Event;
+use crate::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
 
 impl Engine {
-    /// Whether, from `V33`, a command stamped `ts` would be deferred: more than
-    /// `MAX_CATCH_UP_BOUNDARIES` distinct rollover and corporate boundaries precede `ts`. The
-    /// sequencer sequences `Tick`s while this holds, so no command is deferred.
+    /// Whether, from `V33`, a command stamped `ts` would be deferred: more than `MAX_CATCH_UP_BOUNDARIES` distinct
+    /// rollover and corporate boundaries precede `ts`, or from `V100` the notes have yet to accrue to more than
+    /// `MAX_NOTE_EPOCHS_PER_COMMAND` staking epochs' ends by `ts`. The sequencer sequences `Tick`s while this holds,
+    /// so no command is deferred.
     pub fn catch_up_pending(&self, ts: Millis) -> bool {
         if self.protocol_version < ProtocolVersion::V33 {
             return false;
+        }
+        // From `V100` more staking epochs' ends than `MAX_NOTE_EPOCHS_PER_COMMAND` to accrue the notes to defer it too.
+        if self.protocol_version >= ProtocolVersion::V100 && self.note_epochs_behind(ts) > MAX_NOTE_EPOCHS_PER_COMMAND {
+            return true;
         }
         let mut boundaries: BTreeSet<Millis> = self
             .corporate_actions
@@ -35,11 +41,14 @@ impl Engine {
         boundaries.len() > MAX_CATCH_UP_BOUNDARIES
     }
 
-    /// Whether a command stamped `ts` would carry a mass event in its own events: the daily rollover,
-    /// a MONKEY period close or a distribution epoch close. The sequencer sequences a `Tick` first, so
-    /// a client's reply holds only its own events.
+    /// Whether a command stamped `ts` would carry a mass event in its own events: the daily rollover, a MONKEY period
+    /// close, a distribution epoch close or the notes' accrual to an epoch's end. The sequencer sequences a `Tick`
+    /// first, so a client's reply holds only its own events.
     pub fn mass_event_due(&self, ts: Millis) -> bool {
-        self.next_rollover.is_some_and(|at| at <= ts) || self.emission_close_due(ts) || self.staking_close_due(ts)
+        self.next_rollover.is_some_and(|at| at <= ts)
+            || self.emission_close_due(ts)
+            || self.staking_close_due(ts)
+            || self.note_epochs_behind(ts) > 0
     }
 
     /// Advances past boundaries at recorded prices; target-time execution waits for the incoming

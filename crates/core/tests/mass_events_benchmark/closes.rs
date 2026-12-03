@@ -1,9 +1,10 @@
-//! The MONKEY period close, with every account having lost in the period, and the staking epoch close at
-//! 10k stakers, each at the latest rules.
+//! The MONKEY period close, with every account having lost in the period, the staking epoch close at
+//! 10k stakers, and the senior notes' accrual at an epoch's end with 100k holders, each at the latest rules.
 
 use alloy_primitives::B256;
 use engine_core::command::Command;
 use engine_core::event::Event;
+use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
 use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
 use crate::report::timed;
@@ -90,4 +91,55 @@ fn mass_staking_epoch_close_measured() {
     assert_eq!(paid, stakers, "the close distributes to every staker");
     report("mass_staking_epoch_close", us, &events, &format!("stakers={stakers} paid={paid} excess={excess}"));
     finish();
+}
+
+/// The first command at or after a staking epoch's end, which accrues the coupon to every holding before it acts, on a
+/// book where every account holds senior notes: one epoch, and a node's gap of ten, which a command accrues at most
+/// four of and defers (`MAX_NOTE_EPOCHS_PER_COMMAND`). Each prints its slowest command, the one a price waits behind.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_note_epoch_accrual() {
+    held("mass_note_epoch_accrual", || {
+        accrual_after("mass_note_epoch_accrual", 1);
+        accrual_after("mass_note_epoch_accrual_after_a_gap", GAP_EPOCHS);
+        finish();
+    });
+}
+
+/// Epochs a gap with no sequenced command spans.
+const GAP_EPOCHS: u64 = 10;
+
+/// The accrual after `epochs` epochs with no command, printed as `name`: its commands' slowest.
+fn accrual_after(name: &str, epochs: u64) {
+    let mix = Mix {
+        origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: EPOCH_MS }),
+        note_holders: true,
+        ..Mix::proposal(accounts())
+    };
+    let mut book = build(&mix, NAMED);
+    let holders = accounts() - book.named_total();
+    let config = book.h.engine.staking().expect("staking is initialised").config;
+    assert_eq!(book.h.engine.notes().expect("notes are initialised").holdings().len(), holders);
+    let claims = book.h.engine.notes().unwrap().claims;
+    // The clock walks to the last epoch's end in two commands, none of them in the span: the command at the end finds
+    // all `epochs` of them.
+    book.h.advance_to(config.epoch_end(0) - 1);
+    book.apply(Command::Tick);
+    book.h.advance_to(config.epoch_end(epochs - 1));
+    let (mut commands, mut slowest, mut emitted) = (0, 0, Vec::new());
+    loop {
+        let (events, us) = timed(|| book.apply(Command::Tick));
+        let deferred = events.iter().any(|e| matches!(e, Event::CatchUpDeferred { .. }));
+        (commands, slowest) = (commands + 1, slowest.max(us));
+        emitted.extend(events);
+        if !deferred {
+            break;
+        }
+    }
+    let accrued = count(&emitted, |e| matches!(e, Event::NotesAccrued(_)));
+    assert_eq!(accrued as u64, epochs, "each epoch's end accrues: {emitted:?}");
+    assert_eq!(commands, epochs.div_ceil(MAX_NOTE_EPOCHS_PER_COMMAND), "at most the bound's epochs a command");
+    assert_eq!(book.h.engine.notes().unwrap().accrued_epochs, epochs);
+    assert!(book.h.engine.notes().unwrap().claims > claims, "the coupon is added to the claims");
+    report(name, slowest, &emitted, &format!("holders={holders} epochs={epochs} commands={commands}"));
 }

@@ -4,9 +4,10 @@
 //! - **Holdings.** An account subscribes withdrawable cash by a signed, screened request; it leaves the account's
 //!   balance for house cash as a claim at par, which is not margin collateral and which no trading path reads.
 //! - **Coupon.** Each holding accrues `coupon_bps` a year, raised by the holder's volume tier's boost, into its
-//!   claim: every holding to each staking epoch's end, in the first command at or after it, before any close measures
-//!   its excess, and a holding to the command's time when its holder subscribes or asks to redeem. Each accrual rounds
-//!   down.
+//!   claim: every holding to each staking epoch's end, before any close measures its excess, and a holding to the
+//!   command's time when its holder subscribes or asks to redeem. From `V100` a command accrues at most
+//!   `MAX_NOTE_EPOCHS_PER_COMMAND` epochs' ends and defers when more remain, so a long gap takes several commands and no
+//!   close runs before every ended epoch has accrued. Each accrual rounds down.
 //! - **Value.** A note is worth `min(1, max(0, NAV) / claims)` of its claim, rounded down: in full while the junior
 //!   equity, house NAV less the notes' value, is positive, and pro rata once it is gone. A holding is worth its
 //!   claim at that value, rounded down, as the vault's exit values a position at entry 0 marked there.
@@ -60,6 +61,9 @@ pub const REDEMPTION_NOTICE_MS: RangeInclusive<Millis> = 7 * DAY_MS..=90 * DAY_M
 pub const MAX_CUT_NOTICE_MS: Millis = 180 * DAY_MS;
 /// The most queued redemptions one command pays.
 pub const MAX_PAYMENTS_PER_COMMAND: usize = 64;
+/// From `V100`, the most staking epochs' ends one command accrues every holding to: each walks every holder, so a
+/// command past more of them accrues this many and is deferred, the rest waiting for the commands after it.
+pub const MAX_NOTE_EPOCHS_PER_COMMAND: u64 = 4;
 const DAY_MS: Millis = 24 * 60 * 60 * 1000;
 
 /// What governs the notes.
@@ -245,6 +249,14 @@ impl Engine {
         self.notes.as_ref().map_or(Fixed::ZERO, |notes| worth(notes.claims, self.note_value()))
     }
 
+    /// What the notes are owed out of house NAV, exactly: `min(max(NAV, 0), claims)`, NAV as the notes' value reads it
+    /// (`final_nav`). The notes' value rounds each note down, which holds back less than this when the notes are
+    /// written down; an epoch's excess reads this from `V100` (`staking::excess`), as the junior equity does.
+    pub(crate) fn senior_reserve(&self) -> Fixed {
+        let claims = self.notes.as_ref().map_or(Fixed::ZERO, |notes| notes.claims);
+        self.final_nav().max(Fixed::ZERO).min(claims)
+    }
+
     /// What `account`'s notes are worth now.
     pub fn holding_value(&self, account: AccountId) -> Fixed {
         let claim = self.notes.as_ref().and_then(|notes| notes.holdings.get(&account)).map(|held| held.claim);
@@ -265,7 +277,7 @@ impl Engine {
 
     /// The most the claims may be now: `coverage_bps` of the junior equity, counted in full at or above the
     /// liquidity floor (none without staking) and below it only as far as donated capital covers it; zero for
-    /// notes not initialised.
+    /// notes not initialised, and from `V100` while staking is not.
     pub fn notes_capacity(&self) -> Fixed {
         self.notes_capacity_at(self.notes.as_ref().map_or(Fixed::ZERO, |notes| notes.claims))
     }
@@ -275,6 +287,10 @@ impl Engine {
     /// reverse, counts neither in the junior equity nor as donated.
     pub(crate) fn notes_capacity_at(&self, claims: Fixed) -> Fixed {
         let Some(notes) = &self.notes else { return Fixed::ZERO };
+        // From `V100` a subscription needs staking initialised, so no capacity is open without it.
+        if self.protocol_version >= ProtocolVersion::V100 && self.staking.is_none() {
+            return Fixed::ZERO;
+        }
         let junior = self.junior_at(claims);
         let floor = self.staking.as_ref().map_or(Fixed::ZERO, |staking| staking.config.liquidity_floor);
         let seeded = if junior >= floor { junior } else { junior.min(notes.donated) };
