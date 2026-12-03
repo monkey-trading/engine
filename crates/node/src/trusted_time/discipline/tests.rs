@@ -76,7 +76,8 @@ fn a_sample_beyond_the_drift_bound_moves_nothing_and_one_within_it_slews_without
 #[test]
 fn after_a_gap_longer_than_the_grace_a_sample_within_the_bound_sets_the_clock_and_keeps_its_rate() {
     let (host, clock) = clocks(GUEST_FAST_PPM);
-    for _ in 0..60 {
+    // Half an hour of rounds, over which the whole seconds' rounding averages out of the fit.
+    for _ in 0..180 {
         clock.sampled(&honest_sample(&host, 0));
         host.advance(Duration::from_millis(ROUND_TRUE_MS));
     }
@@ -108,7 +109,7 @@ fn after_a_gap_longer_than_the_grace_a_sample_beyond_the_bound_sets_the_clock_an
 }
 
 #[test]
-fn the_wall_clock_is_set_only_when_it_is_more_than_a_second_off_and_a_failure_is_alerted_once() {
+fn the_wall_clock_is_set_when_more_than_100ms_off_between_samples_too_and_a_failure_is_alerted_once() {
     let (logs, _guard) = Logs::capture();
     let host = Arc::new(TestClock::default());
     let set: Arc<Mutex<Vec<Millis>>> = Arc::default();
@@ -118,15 +119,24 @@ fn the_wall_clock_is_set_only_when_it_is_more_than_a_second_off_and_a_failure_is
         recorded.lock().unwrap().push(ms);
         if failing.load(Ordering::SeqCst) { anyhow::bail!("refused") } else { Ok(()) }
     }));
-    // Within a second of the clock: left alone.
-    host.skew(-500);
+    let sets = || set.lock().unwrap().clone();
+    // Nothing is set before a sample has set the clock.
+    host.skew(-3_000);
+    clock.keep_wall_now();
+    assert!(sets().is_empty(), "the wall clock was set before a sample");
+    // The first sample finds the wall clock three seconds slow and sets it.
     clock.sampled(&honest_sample(&host, 0));
-    assert!(set.lock().unwrap().is_empty(), "a wall clock within a second was set");
-    // Three seconds slow: set to the clock.
+    assert_eq!(sets(), [clock.now_ms()]);
+    // Within 100ms of the clock it is left alone.
+    host.skew(clock_offset(&host, &clock) - 50);
+    clock.keep_wall_now();
+    assert_eq!(sets().len(), 1, "a wall clock within 100ms was set");
+    // Between samples, a wall clock gone three seconds slow is set again.
     host.skew(-3_000);
     host.advance(Duration::from_secs(10));
-    clock.sampled(&honest_sample(&host, 0));
-    assert_eq!(set.lock().unwrap().as_slice(), [clock.now_ms()]);
+    clock.keep_wall_now();
+    assert_eq!(sets().len(), 2);
+    assert_eq!(sets()[1], clock.now_ms());
     // Setting fails: alerted once however often, and resolved once it succeeds.
     fails.store(true, Ordering::SeqCst);
     for _ in 0..3 {
@@ -136,9 +146,9 @@ fn the_wall_clock_is_set_only_when_it_is_more_than_a_second_off_and_a_failure_is
     assert_eq!(logs.warnings("wall_clock_unset"), 1);
     fails.store(false, Ordering::SeqCst);
     host.advance(Duration::from_secs(10));
-    clock.sampled(&honest_sample(&host, 0));
+    clock.keep_wall_now();
     assert_eq!(logs.count("alert_resolved=\"wall_clock_unset\""), 1);
-    assert_eq!(set.lock().unwrap().len(), 5);
+    assert_eq!(sets().len(), 6);
 }
 
 #[test]
@@ -208,6 +218,11 @@ fn honest_sample(host: &TestClock, lie_ms: Millis) -> Sample {
 fn moved_on(sample: &Sample, at: Instant) -> (Millis, Millis) {
     let since = at.duration_since(sample.at).as_millis() as Millis;
     (sample.earliest_ms + since - since * 3 / 1_000 - 1, sample.latest_ms + since)
+}
+
+/// The skew at which `host`'s wall clock reads what `clock` does.
+fn clock_offset(host: &TestClock, clock: &DisciplinedClock) -> Millis {
+    clock.now_ms() - host.true_ms()
 }
 
 /// The clock's course.

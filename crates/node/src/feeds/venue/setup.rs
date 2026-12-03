@@ -82,9 +82,9 @@ impl VenueFeed {
 /// The TLS client config every venue connection shares: ring as the crypto provider, and
 /// Mozilla's roots compiled into the binary, so the host's certificate store is never trusted.
 ///
-/// TODO: certificate validity is judged by the untrusted host clock and revocation is not
-/// checked, so a host holding an expired or revoked venue key could set the clock back and pose
-/// as the venue; a trusted time bound closes the first.
+/// TODO: revocation is not checked, so a host holding a revoked venue key could pose as the venue.
+/// Certificate validity is judged by the guest's wall clock, which trusted time sets once its first
+/// sample comes (`trusted_time::DisciplinedClock`), so before that an expired key could pass too.
 /// Error cases:
 /// - the provider supports none of the safe default protocol versions
 pub fn tls_config() -> anyhow::Result<Arc<ClientConfig>> {

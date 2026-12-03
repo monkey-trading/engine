@@ -47,6 +47,9 @@ pub struct TimeGate {
     /// Stamps refused since sequencing halted.
     refused: u64,
     pace: StampPace,
+    /// Whether a halt for drift or a missing sample has begun since the last admitted stamp, so the
+    /// pace runs on from the next one rather than from before the halt, however the halt ended.
+    restart_pace: bool,
     /// The monotonic time of the last stamp admitted, or of the start before one is.
     stamped_at: Instant,
 }
@@ -99,7 +102,16 @@ impl TimeGate {
     pub fn new(max_drift: Duration, now: Instant) -> Self {
         let pace = StampPace::new(Millis::MIN);
         let (max_drift_ms, stamped_at) = (floor_millis(max_drift), now);
-        Self { max_drift_ms, started: now, sample: None, halted: None, refused: 0, pace, stamped_at }
+        Self {
+            max_drift_ms,
+            started: now,
+            sample: None,
+            halted: None,
+            refused: 0,
+            pace,
+            restart_pace: false,
+            stamped_at,
+        }
     }
 
     /// This gate, for a run whose stamps are at least `start` and keep pace from `last_ts`, the last
@@ -120,7 +132,7 @@ impl TimeGate {
     /// from the stamp it ends with, not from before the halt: monotonic time running fast across a long
     /// halt would otherwise put stamps ahead of the clock.
     pub fn stamp(&self, host_ms: Millis, last_ts: Millis, now: Instant) -> Millis {
-        if self.halted() {
+        if self.halted() || self.restart_pace {
             return host_ms.max(last_ts);
         }
         let admitted = self.sample.map_or(Millis::MAX, |sample| {
@@ -150,9 +162,8 @@ impl TimeGate {
     /// `now`. Raises a Critical alert when sequencing halts, or halts for another reason, and logs
     /// when it resumes.
     pub fn admit(&mut self, host_ms: Millis, ts: Millis, now: Instant) -> bool {
-        let resuming = self.halted();
         let admitted = self.observe(host_ms, ts, now);
-        if admitted && resuming {
+        if admitted && std::mem::take(&mut self.restart_pace) {
             self.pace.restart(ts, now);
         } else if admitted {
             self.pace.stamped(host_ms, ts, now);
@@ -198,6 +209,7 @@ impl TimeGate {
                 self.refused += 1;
             }
         }
+        self.restart_pace |= matches!(halt, Some(Halt::Drift | Halt::NoSample));
         self.halted = halt;
         refusal.is_none()
     }

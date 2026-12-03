@@ -277,6 +277,17 @@ pub async fn run(
     }
 }
 
+/// Brings the guest's wall clock to `clock` every `WALL_EVERY`, between the samples that also do, for the
+/// process's life.
+pub async fn keep_guest_wall(clock: Arc<DisciplinedClock>) -> (&'static str, anyhow::Result<()>) {
+    let mut every = interval(discipline::WALL_EVERY);
+    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        clock.keep_wall_now();
+    }
+}
+
 /// One sample from `cfg`'s servers, for a check before the sequencer's own sampling runs, as a
 /// successor's at its start: up to three rounds, `cfg.interval` apart. `clock` takes it.
 /// Error cases:

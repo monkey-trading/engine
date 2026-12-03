@@ -83,11 +83,16 @@ pub(crate) async fn run_with_cpu(
     // One clock for the process's life, so trusted time disciplines it while a member follows as well as
     // while it holds a turn.
     let disciplined = DisciplinedClock::new(Arc::new(SystemClock), cfg.time.max_drift);
-    // Inside the enclave the guest's wall clock follows it too, for the readers that still read that.
-    let clock: Arc<dyn Clock> = Arc::new(match cfg.tee.provider {
-        TeeProvider::ConfigfsTsm => disciplined.keeping_wall(Box::new(set_guest_wall)),
-        TeeProvider::Mock => disciplined,
-    });
+    let clock: Arc<dyn Clock> = match cfg.tee.provider {
+        // Inside the enclave the guest's wall clock follows it too, at each sample and between them, for
+        // the readers that still read that.
+        TeeProvider::ConfigfsTsm => {
+            let keeping = Arc::new(disciplined.keeping_wall(Box::new(set_guest_wall)));
+            process.spawn(crate::trusted_time::keep_guest_wall(keeping.clone()));
+            keeping
+        }
+        TeeProvider::Mock => Arc::new(disciplined),
+    };
     // A rotation-set member follows between its holdings, and goes back to following once it hands over.
     let member = is_member(&cfg, &start);
     // On the heap, with everything it awaits: tests pin the node's future on a libtest thread's stack.

@@ -31,6 +31,10 @@ const EPISODES_SCHEMA: &str =
 const MAX_EPISODE_KEY: usize = 256;
 /// Bounds one serialized row, including its page and durable retention times.
 const MAX_PAGE_BYTES: usize = 65_536;
+/// How far a page may be dated past the wall clock: inside the enclave the node sets the guest's wall
+/// clock from trusted time (`trusted_time::DisciplinedClock`), which moves it back by up to the drift
+/// bound, under 30 s, when a sample after a gap sets the node's clock back.
+const WALL_STEP_BACK_MS: i64 = 60_000;
 /// One router and at most two delivery loops each have one request in flight.
 const REQUEST_QUEUE: usize = 3;
 
@@ -286,7 +290,7 @@ impl Store {
                     .is_some_and(|age| age <= self.cfg.max_age.as_millis() as i64),
             "invalid alert outbox lifetime"
         );
-        ensure!(pending.created_ms <= now_ms(), "alert outbox clock moved backwards");
+        ensure!(pending.created_ms <= now_ms().saturating_add(WALL_STEP_BACK_MS), "alert outbox clock moved backwards");
         let fields = pending.page.fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
         ensure!(pending.page.key == format!("{}{{{fields}}}", pending.page.alert), "invalid alert outbox episode key");
         pending.id = id;

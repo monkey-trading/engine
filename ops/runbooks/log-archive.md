@@ -193,7 +193,7 @@ bucket, so nothing is lost, and the trading server keeps sequencing. Clients see
    | --- | --- |
    | `the bucket answered 403 Forbidden (SignatureDoesNotMatch)` or `(InvalidAccessKeyId)` | The delivered keys are wrong. Deliver the token's keys again, as step 6 of [Set up the bucket](#set-up-the-bucket) describes, and restart the trading server, since delivered secrets take effect at a restart. |
    | `(AccessDenied)` | The token lacks write access to this bucket. Give it **Object Read & Write** on the bucket. |
-   | `(RequestTimeTooSkewed)` or `(ExpiredRequest)` | The host's clock is far from the bucket's, and the node signs uploads at the host's clock. Fix the host's clock. |
+   | `(RequestTimeTooSkewed)` or `(ExpiredRequest)` | The guest's wall clock, which the node signs uploads at, is far from the bucket's. The node keeps it on trusted time once its first Roughtime sample arrives, so see `wall_clock_unset` and the trusted time alerts in [Alerts](alerts.md); the host's own clock plays no part. |
    | `reading ...: the origin answered ...`, or `... is not in the bucket` | The custom domain does not serve the bucket, or caches a `404`. Check step 3 of [Set up the bucket](#set-up-the-bucket). |
    | `reading the vault's finalized checkpoint` | The checkpoint endpoint, `checkpoints.rpc_url`, does not answer. Follow [Checkpoint endpoint](feed-and-custody-failures.md#checkpoint-endpoint). |
    | A timeout, or a connection error | The bucket or the host's network is down. Check [Cloudflare's status page](https://www.cloudflarestatus.com) and the host's outbound connections. |

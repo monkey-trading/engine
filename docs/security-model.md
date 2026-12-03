@@ -40,8 +40,8 @@ funds with the vault's `depositFor`.
 The enclave signs every API response that a client relies on with its attested key. The signature
 covers the request, the response, and a challenge that the client chose. A client that sends a fresh
 challenge can therefore tell a forged, replayed or substituted response from a genuine one. The
-enclave signs only while its trusted time, which it takes from public Roughtime servers, bounds the
-host's clock. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
+enclave signs only while its clock is within the bound of its trusted time, which it takes from public
+Roughtime servers. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
 chains every frame, so the client can also tell when a frame was dropped, repeated or taken from
 another connection.
 
@@ -61,7 +61,7 @@ Known limits:
   request.
 - These responses are unsigned: a browser's preflight; a refusal by the origin check, the rate
   limiter or the body read; a refusal of a malformed `X-Engine-Challenge`; every response while
-  trusted time does not bound the host's clock; and every response while the operator's enclave is
+  the trading server's clock is not within the bound of trusted time; and every response while the operator's enclave is
   fenced before a possible [promotion](#liveness-and-promotion).
 - While responses are unsigned, a signed stream connection closes, unless it carries
   [log heads](#the-published-log), in which case it sends the heads without frames.
@@ -385,8 +385,10 @@ that a venue has stopped updating can be priced for longer, as the limits below 
 
 Known limits:
 
-- Certificate validity is judged by the host clock, and revocation is not checked. A host holding a
-  venue's private key that has expired or been revoked could therefore pose as that venue.
+- Certificate validity is judged by the guest's wall clock, which the trading server keeps on trusted
+  time inside the enclave, and revocation is not checked. A host holding a venue's private key that
+  has been revoked could therefore pose as that venue, as could one holding an expired key before the
+  first trusted time sample of a start.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
 - A venue sends a book only when the book changes. On a Coinbase, Kraken or Bitstamp connection, a
@@ -1678,7 +1680,8 @@ The guest kernel reads that frequency from the hardware.
 The trading server does not take its time from the guest's wall clock, since the host sets it at boot
 and it runs at whatever rate the kernel's frequency gives. Once its first trusted time sample arrives,
 its clock is monotonic time moved onto true time by the signed Roughtime samples, and inside the
-enclave it sets the wall clock to that clock whenever the two are more than a second apart:
+enclave it sets the wall clock to that clock, at each sample and every 10 seconds between them,
+whenever the two are more than 100 milliseconds apart:
 
 - The first sample sets the clock, as does the first after a gap longer than the 60-second grace, by
   which time sequencing has halted. Otherwise the clock never steps or runs backwards. It runs at a

@@ -95,6 +95,24 @@ fn expired_pages_reopen_with_no_retry_budget_and_are_removed_only_on_permanent_f
 }
 
 #[test]
+fn a_page_dated_within_the_wall_clocks_set_back_is_delivered_and_one_dated_further_fails_closed() {
+    let cfg = config("dated-ahead");
+    let mut store = open(cfg.clone());
+    store.add(page(1, Severity::Critical)).unwrap();
+    let date = |store: &Store, ahead_ms: i64| {
+        let created_ms = now_ms() + ahead_ms;
+        let update = "UPDATE pages SET body=json_set(body,'$.created_ms',?1,'$.expires_ms',?2)";
+        store.conn.execute(update, [created_ms, created_ms + 1_000]).unwrap();
+    };
+    // The node set the wall clock back 30s after the page was written: it still decodes.
+    date(&store, 30_000);
+    assert!(store.next(Severity::Critical).unwrap().is_some());
+    // Past what a set of the node's clock can move it, the clock moved back by something else.
+    date(&store, WALL_STEP_BACK_MS + 1_000);
+    assert!(store.next(Severity::Critical).is_err());
+}
+
+#[test]
 fn corrupt_schema_rows_lifetimes_and_missing_routes_fail_closed_without_deleting_pages() {
     for (name, update) in [
         ("schema", "CREATE TABLE surprise (value TEXT)"),

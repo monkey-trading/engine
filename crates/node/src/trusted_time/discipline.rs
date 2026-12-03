@@ -14,9 +14,11 @@
 //! between sets the clock never runs backwards and never moves more than `MAX_RATE_PPB` plus
 //! `MAX_SLEW_PPB` away from monotonic time's rate.
 //!
-//! Inside the enclave the clock also keeps the guest kernel's wall clock within `WALL_STEP_MS` of itself
-//! (`keeping_wall`), so the readers that still read it, as TLS and the archive's signatures do, stay on
-//! trusted time however long the guest runs.
+//! Inside the enclave the clock also keeps the guest kernel's wall clock near itself (`keeping_wall`), at
+//! each sample and every `WALL_EVERY` between them, so the readers that still read it, as TLS and the
+//! archive's signatures do, stay on trusted time however long the guest runs. Moving the wall clock back
+//! as far as a set of this clock after a gap can is within what the alert outbox tolerates
+//! (`alerts::outbox`).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -43,11 +45,13 @@ const MIDPOINT_LAG_NS: i128 = 500 * NANOS_PER_MILLI;
 /// The span of samples the rate is fitted across: long enough to hold several of the hourly samples a
 /// rotation-set member takes between its turns.
 const RATE_WINDOW: Duration = Duration::from_secs(3 * 3_600);
-/// The most samples kept: under three hours of a node's rounds ten seconds apart.
-const MAX_POINTS: usize = 1_024;
-/// How far the guest kernel's wall clock may be from this clock before it is set to it: well inside the
-/// minutes that certificate, signature and alert dates are judged in.
-const WALL_STEP_MS: Millis = 1_000;
+/// The most samples kept: three hours of a node's rounds ten seconds apart.
+const MAX_POINTS: usize = 1_200;
+/// How far the guest kernel's wall clock may be from this clock before it is set to it.
+const WALL_STEP_MS: Millis = 100;
+/// How often the wall clock is brought to this clock between samples: on a guest running 0.2% fast it
+/// gains 20ms in that time.
+pub const WALL_EVERY: Duration = Duration::from_secs(10);
 /// The least span a rate is estimated from. Over a shorter span, a midpoint's whole second weighs more
 /// than the rate.
 const MIN_RATE_SPAN: Duration = Duration::from_secs(300);
@@ -133,6 +137,7 @@ impl Line {
 }
 
 impl Discipline {
+    /// A discipline with no sample, refusing samples beyond `max_drift` of its clock.
     fn new(max_drift: Duration) -> Self {
         Self { max_drift_ms: floor_millis(max_drift), points: VecDeque::new(), line: None, newest: None }
     }
@@ -227,6 +232,15 @@ impl DisciplinedClock {
     /// `WALL_STEP_MS` from this one, as a node does to its guest's inside the enclave.
     pub fn keeping_wall(self, set: WallSetter) -> Self {
         Self { wall: Some((set, AtomicBool::new(false))), ..self }
+    }
+
+    /// Brings the wall clock to this clock, as `keep_wall`, once a sample has set it; for the gaps between
+    /// samples, every `WALL_EVERY`.
+    pub fn keep_wall_now(&self) {
+        let line = self.discipline.borrow().line;
+        if let Some(line) = line {
+            self.keep_wall(line.ms_at(self.inner.instant()));
+        }
     }
 
     /// Sets the wall clock to `ms` if it is more than `WALL_STEP_MS` from it, warning once while that fails.
