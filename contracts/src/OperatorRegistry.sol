@@ -675,7 +675,9 @@ contract OperatorRegistry {
     /// off — while it is on, elections, promotions and turns move the role — so a pending election is
     /// already cancelled, and every drawn turn must have ended: the installation ends the last turn's
     /// naming. The installed operator takes effect at once; the engine
-    /// mirrors this with its seven-day log notice before its key signs. No candidacy changes: the
+    /// mirrors this with its seven-day log notice before its key signs. The handover source of the election
+    /// that last replaced an operator is deleted, so a node started after rotation is turned on again
+    /// names no operator that no longer holds the keys. No candidacy changes: the
     /// replaced operator keeps its release, approvals and listing, and the installed candidate,
     /// when registered, keeps its own and moves with `setRelease` like any operator in effect. Reverts
     /// `ReleaseTaken` for a release that belongs to another candidate (`releaseOwner`).
@@ -689,6 +691,7 @@ contract OperatorRegistry {
         bytes32 release = _release(launchDigest, configHash);
         _own(candidate, release);
         current = Operator(candidate, adminKey, release, uint64(block.timestamp));
+        delete source;
         emit OperatorInstalled(candidate, adminKey, release);
     }
 

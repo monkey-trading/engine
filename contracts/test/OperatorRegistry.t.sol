@@ -788,6 +788,28 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(registry.handoverSource().handoverEndpoint, "");
     }
 
+    function test_AnInstallationClearsTheHandoverSourceOfTheElectionBeforeIt() public {
+        _candidate(deployerKey, MIN_BOND, 1);
+        _delegate(deployerKey, deployerKey);
+        vm.warp(_elect(bob));
+        assertEq(registry.handoverSource().candidate, deployerKey);
+        _setRotation(false);
+        // Turning rotation off leaves the source of an election that already took effect.
+        assertEq(registry.handoverSource().candidate, deployerKey);
+        _govern(
+            address(registry),
+            abi.encodeCall(OperatorRegistry.installOperator, (carol, _key(carol), _digest(8), CONFIG))
+        );
+        OperatorRegistry.HandoverSource memory source = registry.handoverSource();
+        assertEq(source.candidate, address(0));
+        assertEq(source.release, bytes32(0));
+        assertEq(source.apiHostname, "");
+        assertEq(source.handoverEndpoint, "");
+        // Turning rotation back on names no stale endpoint to take the keys from.
+        _setRotation(true);
+        assertEq(registry.handoverSource().candidate, address(0));
+    }
+
     function testFuzz_TheChallengerIsElectedExactlyWhenItLeads(uint256 incumbentStake, uint256 challengerStake) public {
         incumbentStake = bound(incumbentStake, MIN_BOND, 1e27);
         challengerStake = bound(challengerStake, MIN_BOND, 1e27);
