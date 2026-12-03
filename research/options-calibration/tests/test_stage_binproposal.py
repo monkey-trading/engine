@@ -79,3 +79,39 @@ def test_history_never_breaks_the_bounds_it_set_and_the_hits_count_what_exceeds_
 
 def test_the_largest_multiple_is_the_hourly_ratio_at_the_busiest_hour_and_the_others_at_the_days_mean():
     assert sorted(Q.all_ratios(SHORT)) == pytest.approx(sorted([0.5 * 1.2, 0.7, 0.75]))
+
+
+def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_reaches(tmp_path, monkeypatch):
+    import csv
+    import json
+
+    from opts import binproposal as P
+    from opts import stage_bounds as SB
+
+    for mod in (SP, SB):
+        monkeypatch.setattr(mod, "RESULTS", tmp_path)
+    monkeypatch.setattr(SP, "bounds_for", lambda cur, short: {"level_floor_pts": 20.0, "level_ceiling_pts": 80.0, "step_minute_pts": 1.0, "step_hour_pts": 5.0,
+                                                              "staleness_ms": 60_000, "ratio_max": 0.75})
+    monkeypatch.setattr(SP, "hits", lambda cur, v, short: [{"currency": cur, "bound": "level floor", "value": 20.0, "observations": 1, "hits": 0, "share": 0.0}])
+    kinds = ("hourly", "daily", "weekly")
+    short = {c: SHORT for c in ("BTC", "ETH")}
+    rules = {c: {"kinds": {k: {"window_min": 30, "cutoff_min": 45, "alpha": 0.5, "half_width_sd": 2.5, "base_spread": 0.035, "payout_ceiling_usdc": g}
+                           for k, g in (("daily", 10_000.0), ("weekly", 100_000.0))}} for c in ("BTC", "ETH")}
+    house = {c: {"caps": {k: [0.01, 0.02] for k in ("daily", "weekly")}} for c in ("BTC", "ETH")}
+    steps = {"daily": 100.0, "weekly": 1000.0}  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+    for name, obj in (("short", short), ("binary_rules", rules), ("binary_house", house)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(obj))
+    for name, rows in (("tail_floors", [{"currency": c, "horizon": h, "k": 1.0, "floor_up": 0.3, "floor_down": 0.7} for c in ("BTC", "ETH") for h in kinds]),
+                       ("ladder", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": s}
+                                   for c in ("BTC", "ETH") for k, s in steps.items()])):
+        with (tmp_path / f"{name}.csv").open("w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    out = SP.run(tmp_path)
+    for cur in ("BTC", "ETH"):
+        e = out["underlyings"][cur]["expiries"]
+        assert e["daily"]["payout_ceiling_usdc"] == 10_000.0  # a daily strike's ceiling is its own
+        assert e["weekly"]["payout_ceiling_gross_usdc"] == 100_000.0 and e["weekly"]["daily_strikes_in_reach"] == 3
+        assert e["weekly"]["payout_ceiling_usdc"] == P.payout_ceiling(100_000.0 - 3 * 10_000.0) == 70_000.0  # less each of the three at the daily ceiling
+    assert "max_strike_payout_usdc = \"70000\"" in (tmp_path / "binary_proposal.toml").read_text()
