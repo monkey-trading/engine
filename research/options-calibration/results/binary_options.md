@@ -168,6 +168,9 @@ again when the price leaves that band (`spot_band_low_usd` and `spot_band_high_u
 ETH=<price>`, then `binrules` and `binproposal`, as the README's re-running section gives. The quote, the
 tails and the house's caps do not depend on the price.
 
+A refresh takes effect from the next weekly's listing: the week's dailies keep the step they were listed with,
+whose window and ceilings hold only inside its band, until then.
+
 A push is a trader moving the venues' prices. Its cost is the sweep of the books to the depth that moves the
 index, measured on the public order books of both venues (`results/book_depth.csv`, 8 snapshots of each
 market's two books, 15:34 to 17:20 UTC on 2 December 2026; the thinnest snapshot is used):
