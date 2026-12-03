@@ -589,4 +589,9 @@ pub enum ProtocolVersion {
     /// and a command accrues the notes to at most `MAX_NOTE_EPOCHS_PER_COMMAND` epochs' ends and is deferred
     /// (`Event::CatchUpDeferred`) with more left, before any close.
     V100,
+    /// Multi-leg orders (`execution::multi`): one signed request opens or closes positions in two to ten markets
+    /// as market orders that all fill or none does, each leg priced and counted as an order of its own, house
+    /// capacity checked leg by leg and the account's margin once on what all the legs leave it at. A refused
+    /// order leaves the account and the market books as they were, spending only its nonce.
+    V101,
 }

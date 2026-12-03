@@ -14,7 +14,7 @@ use crate::fixed::Rounding;
 use crate::levels::PositionLevels;
 use crate::portfolio::{Basis, PortfolioGrid};
 use crate::protocol::ProtocolVersion;
-use crate::types::MarketId;
+use crate::types::{AccountId, MarketId};
 
 /// The house totals a risk check reads. The NAV is taken at once, and the gross exposure on first
 /// use, so a run of checks over one state computes each once.
@@ -31,6 +31,16 @@ pub(crate) struct MarginAfter {
     pub(crate) equity: Fixed,
     pub(crate) initial_margin: Fixed,
     pub(crate) maintenance_margin: Fixed,
+}
+
+/// What a booked leg of a multi-leg order leaves for the margin check: its market, the index and FX index
+/// its fill priced at, and whether it grew the account's position there.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LegFill {
+    pub(super) market: MarketId,
+    pub(super) mid: Fixed,
+    pub(super) fx: Option<Fixed>,
+    pub(super) increases: bool,
 }
 
 impl HouseTotals {
@@ -60,10 +70,6 @@ impl Engine {
         house: &HouseTotals,
         floor_bps: i64,
     ) -> Result<(), Reject> {
-        let params = self.params.as_ref().expect("callers check params are set");
-        let market = &self.markets[&exec.market];
-        let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, priced.fx, rounding);
-
         let sim = self.account_after(exec, priced);
         let price_of = fill_prices(exec.market, priced);
         // From `V97` the guaranteed stops the fill leaves hold their premiums back, and keep within the caps.
@@ -80,6 +86,27 @@ impl Engine {
             None => self.check_initial(&sim, floor_bps, price_of)?,
         }
 
+        self.check_house(exec, priced, house)
+    }
+
+    /// What a multi-leg order's leg that adds risk is held to by itself: from `V97` the caps on the guaranteed stops
+    /// it leaves, and the house's exposure caps. Its margin is the order's, checked once after the last leg.
+    /// Error cases:
+    /// - a cap on guaranteed stops (`check_guaranteed_growth`)
+    /// - the fill would push the house's net exposure past the market cap or the total cap
+    pub(super) fn check_leg_caps(&self, exec: &Exec, priced: &Priced, house: &HouseTotals) -> Result<(), Reject> {
+        let after = self.accounts[&exec.account].position(exec.market).qty + priced.delta;
+        self.check_guaranteed_growth(exec.account, exec.market, after, self.guaranteed_stop_after(exec, after))?;
+        self.check_house(exec, priced, house)
+    }
+
+    /// Checks a fill that adds risk against the house's exposure caps, in USD, rounded up.
+    /// Error cases:
+    /// - the fill would push the house's net exposure past the market cap or the total cap
+    pub(super) fn check_house(&self, exec: &Exec, priced: &Priced, house: &HouseTotals) -> Result<(), Reject> {
+        let params = self.params.as_ref().expect("callers check params are set");
+        let market = &self.markets[&exec.market];
+        let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, priced.fx, rounding);
         let nav = house.nav;
         let before = usd(market.client_qty.abs().mul(priced.mid), Rounding::Up);
         let after = usd((market.client_qty + priced.delta).abs().mul(priced.mid), Rounding::Up);
@@ -127,18 +154,67 @@ impl Engine {
         self.check_portfolio_initial(&sim, grid, floor_bps, price_of, equity, required)
     }
 
+    /// From `V101`, checks the margin of a multi-leg order once, on what all its legs left `account` at, in
+    /// `after`, the account as it stands with every leg booked, each leg's market valued at the index its fill
+    /// priced at and every other at its mark: the rules a single fill is held to, applied to the sum of the
+    /// legs. Where any leg grew its position the initial requirement must be met; where none did, and a
+    /// grid applies, only when the legs raised the requirement past what `before` held (`check_close`).
+    /// Error cases:
+    /// - the account's equity would be below its initial requirement
+    /// - from `V60`, below it with the weekend margins that apply now
+    pub(super) fn check_multi_margin(
+        &self,
+        after: &Account,
+        before: &Account,
+        legs: &[LegFill],
+        floor_bps: i64,
+    ) -> Result<(), Reject> {
+        let price_of =
+            |id: MarketId, market: &MarketState, pos: &Position| match legs.iter().find(|leg| leg.market == id) {
+                Some(leg) => (leg.mid, leg.fx),
+                None => (market.mark.unwrap_or(pos.entry), market.fx_mark),
+            };
+        let grows = legs.iter().any(|leg| leg.increases);
+        let Some(grid) = self.initial_portfolio_rules() else {
+            return if grows { self.check_initial(after, floor_bps, price_of) } else { Ok(()) };
+        };
+        if !grows {
+            let kept = Basis::Initial { floor_bps, weekend: true, shut_credited: true };
+            let (_, held) = self.equity_and_portfolio_requirement(before, grid, kept, &[], price_of);
+            let (_, raised) = self.equity_and_portfolio_requirement(after, grid, kept, &[], price_of);
+            // From `V97` the premiums the account's guaranteed stops hold back count in the requirement.
+            if raised + self.guaranteed_reserve(after) <= held + self.guaranteed_reserve(before) {
+                return Ok(());
+            }
+        }
+        let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
+        let (equity, required) = self.equity_and_portfolio_requirement(after, grid, basis, &[], price_of);
+        let required = required + self.guaranteed_reserve(after);
+        self.check_portfolio_initial(after, grid, floor_bps, price_of, equity, required)
+    }
+
     /// What `exec`'s fill at `priced` leaves its account at (`MarginAfter`), with `floor_bps` its tier's
     /// margin floor: a fill that leaves the account flat with a negative balance leaves it at none, which
     /// the house writes off (`Engine::settle_bad_debt`).
     pub(super) fn margin_after(&self, exec: &Exec, priced: &Priced, floor_bps: i64) -> MarginAfter {
         let sim = self.account_after(exec, priced);
-        let price_of = fill_prices(exec.market, priced);
-        let (equity, initial_margin) = self.equity_and_initial_requirement_at(&sim, floor_bps, price_of);
+        self.margin_of(&sim, floor_bps, fill_prices(exec.market, priced))
+    }
+
+    /// `sim`'s equity, initial requirement and close-out level valued at `price_of`'s prices, as `margin_after`
+    /// reads them: a flat account with a negative balance is at none, which the house writes off.
+    fn margin_of(
+        &self,
+        sim: &Account,
+        floor_bps: i64,
+        price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
+    ) -> MarginAfter {
+        let (equity, initial_margin) = self.equity_and_initial_requirement_at(sim, floor_bps, price_of);
         let flat = sim.positions.values().all(|pos| pos.qty.is_zero());
         let equity = if flat { equity.max(Fixed::ZERO) } else { equity };
         let (_, requirement) = match self.portfolio_rules() {
-            Some(grid) => self.equity_and_portfolio_requirement(&sim, grid, Basis::Market, &[], price_of),
-            None => self.equity_and_margin_at(&sim, price_of),
+            Some(grid) => self.equity_and_portfolio_requirement(sim, grid, Basis::Market, &[], price_of),
+            None => self.equity_and_margin_at(sim, price_of),
         };
         let maintenance_margin = match &self.params {
             Some(params) => requirement.mul_bps_rounded(params.closeout_level_bps, self.charge_rounding()),
@@ -150,13 +226,26 @@ impl Engine {
     /// The account `exec`'s fill at `priced` leaves, as margin reads it: its cash, with what the fill
     /// realises less its profit fee, and its positions; the resting orders are not copied.
     fn account_after(&self, exec: &Exec, priced: &Priced) -> Account {
+        let mut sim = self.margin_account(exec.account);
+        self.apply_fill(&mut sim, exec, priced);
+        sim
+    }
+
+    /// `account` as margin reads it before a fill: its cash, its positions and, from `V97`, the guaranteed
+    /// stops that hold their premiums back; the resting orders are not copied.
+    fn margin_account(&self, account: AccountId) -> Account {
+        let acct = &self.accounts[&account];
+        let levels = acct.levels.iter().filter(|(_, levels)| levels.guaranteed).map(|(id, l)| (*id, *l)).collect();
+        Account { balance: acct.balance, positions: acct.positions.clone(), levels, ..Account::default() }
+    }
+
+    /// Applies `exec`'s fill at `priced` to `sim`, an account as margin reads it: its position and its cash,
+    /// with what the fill realises less its profit fee.
+    fn apply_fill(&self, sim: &mut Account, exec: &Exec, priced: &Priced) {
         let market = &self.markets[&exec.market];
-        let acct = &self.accounts[&exec.account];
-        let mut sim = Account { balance: acct.balance, positions: acct.positions.clone(), ..Account::default() };
         let version = self.protocol_version;
         let realised = sim.positions.entry(exec.market).or_default().apply(priced.delta, priced.price, version);
         // From `V97` the account's guaranteed stops, as the fill leaves them, hold their premiums back.
-        sim.levels = acct.levels.iter().filter(|(_, levels)| levels.guaranteed).map(|(id, l)| (*id, *l)).collect();
         sim.levels.remove(&exec.market);
         if let Some(level) = self.guaranteed_stop_after(exec, sim.position(exec.market).qty) {
             sim.levels
@@ -166,6 +255,21 @@ impl Engine {
         // From `V55` the fee is the closing slice's, at its hold.
         let (_, fee_bps) = self.close_fee_terms(exec.account, exec.market);
         sim.balance += realised - profit_fee(realised, fee_bps, version);
+    }
+
+    /// What a multi-leg order's `legs`, filled in order at their priced fills, leave `sim`, the account they
+    /// leave (`account_after_legs`), at (`MarginAfter`), each leg's market at its fill's index and every other at its mark, as `margin_after`
+    /// values one fill's.
+    pub(super) fn margin_after_legs(&self, sim: &Account, legs: &[(Exec, Priced)], floor_bps: i64) -> MarginAfter {
+        self.margin_of(sim, floor_bps, leg_prices(legs))
+    }
+
+    /// The account a multi-leg order's `legs` leave `account`, as margin reads it, filled in order.
+    pub(super) fn account_after_legs(&self, account: AccountId, legs: &[(Exec, Priced)]) -> Account {
+        let mut sim = self.margin_account(account);
+        for (exec, priced) in legs {
+            self.apply_fill(&mut sim, exec, priced);
+        }
         sim
     }
 
@@ -221,6 +325,15 @@ impl Engine {
             return Err(Reject::InsufficientMargin { equity, required: without_weekend });
         }
         Err(Reject::WeekendMargin { equity, required })
+    }
+}
+
+/// The prices a multi-leg order's checks value its account at: each leg's market at the index and FX index
+/// its fill priced at, and every other at its mark and FX mark, or its entry before the market is marked.
+fn leg_prices(legs: &[(Exec, Priced)]) -> impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy {
+    move |id: MarketId, market: &MarketState, pos: &Position| match legs.iter().find(|(exec, _)| exec.market == id) {
+        Some((_, priced)) => (priced.mid, priced.fx),
+        None => (market.mark.unwrap_or(pos.entry), market.fx_mark),
     }
 }
 

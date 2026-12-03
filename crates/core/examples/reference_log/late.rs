@@ -1,0 +1,15 @@
+//! The newest versions' parts of the reference session, in order.
+
+use crate::common::Harness;
+use crate::{v87, v88, v89, v90, v91, v92, v93, v94, v95, v96, v97, v98, v99, v100, v101};
+
+/// Runs the parts of `V87` to `V101` over `h`.
+pub(crate) fn sessions(h: &mut Harness) {
+    for session in [v87::session, v88::session, v89::session, v90::session, v91::session, v92::session, v93::session] {
+        session(h);
+    }
+    for session in [v94::session, v95::session, v96::session, v97::session, v98::session, v99::session, v100::session] {
+        session(h);
+    }
+    v101::session(h);
+}

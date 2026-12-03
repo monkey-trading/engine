@@ -8,10 +8,12 @@ mod access;
 pub(crate) mod account;
 use account::account;
 mod actions;
+mod multi;
 use actions::{
     attest_eligibility, cancel_all, cancel_order, close_all, dev_deposit, place_oco, place_order, register_session_key,
     revoke_session_key, set_position_levels, withdraw,
 };
+use multi::multi_order;
 mod admin;
 mod archive;
 pub use archive::ServedSnapshots;
@@ -313,9 +315,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/accounts/{address}/distributions", get(distributions::distributions))
         .route("/v1/accounts/{address}/exit", get(exit::exit))
         .route("/v1/accounts/{address}/preview", get(preview::preview))
+        .route("/v1/accounts/{address}/preview/multi", get(preview::preview_multi))
         .route("/v1/eligibility", post(attest_eligibility))
         .route("/v1/orders", post(place_order))
         .route("/v1/orders/cancel", post(cancel_order))
+        .route("/v1/orders/multi", post(multi_order))
         .route("/v1/orders/oco", post(place_oco))
         .route("/v1/orders/cancel-all", post(cancel_all))
         .route("/v1/positions/close-all", post(close_all))

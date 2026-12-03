@@ -149,6 +149,18 @@ impl Engine {
         }
     }
 
+    /// Whether the next reads the levels index holds for each account are those state gives now: a check for
+    /// tests, which cannot reach the index. Holds right after a command that moved no time.
+    #[doc(hidden)]
+    pub fn level_schedules_are_current(&self) -> bool {
+        let Some(indexes) = self.hot_indexes.as_ref() else { return true };
+        indexes
+            .levels
+            .accounts
+            .iter()
+            .all(|(account, entry)| (entry.decay_at, entry.volume_at) == self.next_level_checks(*account))
+    }
+
     /// Reads `account`'s inputs again, re-keying its levels if they moved, and schedules its next read.
     fn refresh_level_account(&mut self, account: AccountId) {
         if !self.hot_indexes.as_ref().expect("callers check the index").levels.accounts.contains_key(&account) {

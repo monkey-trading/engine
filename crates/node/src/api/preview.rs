@@ -6,8 +6,9 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use engine_core::command::MAX_MULTI_LEGS;
 use engine_core::types::{AccountId, MarketId, Side};
-use engine_core::{Fixed, OrderPreview};
+use engine_core::{Fixed, MultiPreview, OrderPreview};
 use serde::{Deserialize, Serialize};
 use tracing::Span;
 use tracing::field::display;
@@ -58,4 +59,74 @@ pub(super) async fn preview(
         .await?;
     let (preview, seq) = read.ok_or(ApiError::NotFound)?;
     Ok(Json(PreviewView { seq, account, market, side, qty, reduce_only, preview }))
+}
+
+/// The multi-leg order to preview: `legs` as `market:side:qty` joined by commas, in the order's list order,
+/// each a market order, all reduce-only when `reduce_only`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MultiPreviewParams {
+    legs: String,
+    #[serde(default)]
+    reduce_only: bool,
+}
+
+/// A multi-leg order's preview, with the order it previews and the seq of the state it read.
+#[derive(Serialize)]
+pub(super) struct MultiPreviewView {
+    /// The last command the engine copy it read had applied; `None` before any.
+    seq: Option<u64>,
+    account: AccountId,
+    reduce_only: bool,
+    #[serde(flatten)]
+    preview: MultiPreview,
+}
+
+/// What a multi-leg order of `legs` would do for the account now, were it sequenced next with nothing moved
+/// (`Engine::preview_multi_order`). Access screening and each leg's quoted price are not part of it.
+/// Error cases:
+/// - the address or a parameter is malformed, or a leg is not `market:side:qty`
+/// - the order names more than `MAX_MULTI_LEGS` legs
+/// - the account has never been credited
+/// - the sequencer has stopped
+pub(super) async fn preview_multi(
+    State(s): State<ApiState>,
+    Path(address): Path<String>,
+    Query(params): Query<MultiPreviewParams>,
+) -> ApiResult<MultiPreviewView> {
+    let account: AccountId = address.parse().map_err(|e| ApiError::BadRequest(format!("{e}")))?;
+    Span::current().record("id", display(account));
+    let MultiPreviewParams { legs, reduce_only } = params;
+    let legs = parse_legs(&legs)?;
+    let read = s
+        .read(move |e| e.preview_multi_order(account, &legs, reduce_only).map(|preview| (preview, e.last_seq())))
+        .await?;
+    let (preview, seq) = read.ok_or(ApiError::NotFound)?;
+    Ok(Json(MultiPreviewView { seq, account, reduce_only, preview }))
+}
+
+/// The legs a `legs` parameter names, each `market:side:qty`.
+/// Error cases:
+/// - more than `MAX_MULTI_LEGS` legs, or a leg that is not three parts, a market id, `buy` or `sell`, and a
+///   decimal quantity
+fn parse_legs(legs: &str) -> Result<Vec<(MarketId, Side, Fixed)>, ApiError> {
+    let bad = |leg: &str| ApiError::BadRequest(format!("a leg is market:side:qty, not {leg:?}"));
+    if legs.split(',').count() > MAX_MULTI_LEGS {
+        return Err(ApiError::BadRequest("more legs than a multi-leg order has".into()));
+    }
+    legs.split(',')
+        .map(|leg| {
+            let mut parts = leg.split(':');
+            let (Some(market), Some(side), Some(qty), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Err(bad(leg));
+            };
+            let side = match side {
+                "buy" => Side::Buy,
+                "sell" => Side::Sell,
+                _ => return Err(bad(leg)),
+            };
+            Ok((market.parse().map_err(|_| bad(leg))?, side, qty.parse().map_err(|_| bad(leg))?))
+        })
+        .collect()
 }

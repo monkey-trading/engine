@@ -74,6 +74,23 @@ executed when the price reaches it, both are cancelled.
 Each order of a pair takes a place among your working orders, so a pair needs two free. A pair names no take
 profit or stop loss.
 
+### Pair and basket orders
+
+One order can trade two to ten markets at once, such as gold against silver or BTC against ETH. Every leg
+is executed or none is: if any leg is rejected, whether for its slippage limit, a closed market or the
+house's limit, nothing is executed and your account is left as it was. Each leg is an ordinary market order
+of its own, with its own price, spread, profit fee and volume, and there is no discount for trading a pair.
+A pair or basket can be marked reduce-only, which closes each of its legs at no more than the position you
+hold in that market.
+
+Your margin is checked once, after the last leg, on the positions all the legs leave. A pair that adds risk
+is rejected if your equity would fall below the initial requirement, and a hedge that offsets itself in an
+offset group is held to the requirement with its credit, so it can be opened though neither leg could be
+opened alone. A pair that only reduces positions is checked only when it raises the requirement, as a single
+reducing order is. The house's limits are checked leg by leg, in the order the legs are listed. Positions are
+kept per market, so a leg adds to a position you already hold in that market. A pair is shown as one trade
+because its legs share an order, and it is closed with another pair order.
+
 ### Take profit and stop loss
 
 You can attach a take profit and a stop loss to a position. Either level can be set on the order

@@ -276,6 +276,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::WithdrawalRejected { .. } => "withdrawal_rejected",
         Event::OrderAccepted { .. } => "order_accepted",
         Event::OrderRejected { .. } => "order_rejected",
+        Event::MultiOrderAccepted { .. } => "multi_order_accepted",
+        Event::MultiOrderRejected { .. } => "multi_order_rejected",
         Event::OrderCancelled { .. } => "order_cancelled",
         Event::Fill(_) => "fill",
         Event::CloseOut { .. } => "close_out",

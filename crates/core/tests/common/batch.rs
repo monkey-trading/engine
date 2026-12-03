@@ -3,7 +3,9 @@
 
 use engine_core::Engine;
 use engine_core::auth::RequestAuth;
-use engine_core::command::{AdminCommand, CloseAllRequest, CloseEntry, Command, OrderKind, OrderRequest};
+use engine_core::command::{
+    AdminCommand, CloseAllRequest, CloseEntry, Command, MultiLeg, MultiOrderRequest, OrderKind, OrderRequest,
+};
 use engine_core::eip712;
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
@@ -77,6 +79,43 @@ pub fn close_all_expiring(
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
     let ev = evidence(h, hash, Some(account), None);
     Command::AccessCloseAll { request, evidence: ev }
+}
+
+/// The legs `(market, side, qty, quoted)` name.
+pub fn legs(specs: &[(MarketId, Side, &str, &str)]) -> Vec<MultiLeg> {
+    specs.iter().map(|&(market, side, qty, quoted)| MultiLeg { market, side, qty: f(qty), quoted: f(quoted) }).collect()
+}
+
+/// A signed, screened multi-leg order for `account` of `legs`, signed by `signer` with `nonce` and its request
+/// expiry.
+pub fn multi_order(
+    h: &Harness,
+    signer: &Client,
+    account: AccountId,
+    nonce: u64,
+    legs: Vec<MultiLeg>,
+    reduce_only: bool,
+    max_slippage_bps: Option<i64>,
+) -> Command {
+    multi_order_screened(h, signer, (account, account), nonce, legs, reduce_only, max_slippage_bps)
+}
+
+/// `multi_order` for `account` with evidence naming `screened`, the owner of a sub-account.
+pub fn multi_order_screened(
+    h: &Harness,
+    signer: &Client,
+    (account, screened): (AccountId, AccountId),
+    nonce: u64,
+    legs: Vec<MultiLeg>,
+    reduce_only: bool,
+    max_slippage_bps: Option<i64>,
+) -> Command {
+    let mut request = MultiOrderRequest { account, legs, reduce_only, max_slippage_bps, auth: None };
+    let expires_at = h.ts + 60_000;
+    let hash = eip712::multi_order_hash(&signer.domain, &request, nonce, expires_at);
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
+    let ev = evidence(h, hash, Some(screened), None);
+    Command::AccessMultiOrder { request, evidence: ev }
 }
 
 /// A signed, screened market order for `client` of `qty` in `market`, quoted at `quoted`.

@@ -1,8 +1,8 @@
 //! The published signing vectors (`crates/core/tests/fixtures/eip712.json`) as bodies the API takes.
 
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, NotesRequest, OcoRequest, OrderRequest, PositionLevelsRequest,
-    WithdrawalRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderRequest,
+    PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::sub_accounts::{OpenSubAccountRequest, TransferRequest};
 use serde_json::Value;
@@ -22,6 +22,7 @@ fn the_published_signing_vectors_are_bodies_the_api_accepts() {
             "cancel" => serde_json::from_value::<CancelRequest>(body).map(drop),
             "withdrawal" => serde_json::from_value::<WithdrawalRequest>(body).map(drop),
             "cancel_all" => serde_json::from_value::<CancelAllRequest>(body).map(drop),
+            "multi_order" => serde_json::from_value::<MultiOrderRequest>(body).map(drop),
             "close_all" => serde_json::from_value::<CloseAllRequest>(body).map(drop),
             "position_levels" => serde_json::from_value::<PositionLevelsRequest>(body).map(drop),
             "notes_subscription" | "notes_redemption" => serde_json::from_value::<NotesRequest>(body).map(drop),

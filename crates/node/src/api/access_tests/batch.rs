@@ -4,6 +4,8 @@
 
 use engine_core::command::{CancelAllRequest, CloseAllRequest, CloseEntry};
 
+pub(super) mod multi;
+
 use super::session_keys::{delete, registration, revocation, session_order};
 use super::*;
 

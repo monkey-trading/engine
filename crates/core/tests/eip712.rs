@@ -245,6 +245,8 @@ fn the_engine_reproduces_each_vector_signature_from_its_request_body() {
                 });
                 (notes_redemption_hash(&domain, &req, nonce, expires_at), message)
             }
+            // The multi-leg order's vectors are checked in `eip712_multi.rs`.
+            "multi_order" => continue,
             other => panic!("unknown request kind {other}"),
         };
         assert_eq!(eip712::sign(&key, &hash), vector.signature, "{} with nonce {}", vector.kind, vector.nonce);

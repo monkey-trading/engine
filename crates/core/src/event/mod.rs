@@ -152,6 +152,22 @@ pub enum Event {
         client_id: u64,
         reason: Reject,
     },
+    /// From `V101`, every leg of a multi-leg order filled: `group` is the command's seq, and `legs` pairs each
+    /// leg's list index with the order id of its fill, which the `Fill` events that follow carry. Positions
+    /// net per market, so the group names the order that opened or closed a leg, not a position.
+    MultiOrderAccepted {
+        account: AccountId,
+        group: u64,
+        legs: Vec<(u32, OrderId)>,
+    },
+    /// From `V101`, a multi-leg order was refused and no leg filled: `leg` is the list index of the leg whose
+    /// refusal `reason` is, or `None` when the order as a whole is refused (its signature, access, shape or
+    /// the account's margin).
+    MultiOrderRejected {
+        account: AccountId,
+        leg: Option<u32>,
+        reason: Reject,
+    },
     OrderCancelled {
         account: AccountId,
         order_id: OrderId,

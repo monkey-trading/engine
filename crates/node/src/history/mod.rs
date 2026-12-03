@@ -376,6 +376,8 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::WithdrawalRejected { account, .. }
         | Event::OrderAccepted { account, .. }
         | Event::OrderRejected { account, .. }
+        | Event::MultiOrderAccepted { account, .. }
+        | Event::MultiOrderRejected { account, .. }
         | Event::OrderCancelled { account, .. }
         | Event::CloseOut { account, .. }
         | Event::BadDebt { account, .. }

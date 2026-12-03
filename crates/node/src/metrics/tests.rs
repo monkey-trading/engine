@@ -151,7 +151,7 @@ fn every_rejection_reason_has_the_kind_the_public_log_uses() {
     let reasons: Vec<Reject> = every_event()
         .into_iter()
         .filter_map(|event| match event {
-            Event::OrderRejected { reason, .. } => Some(reason),
+            Event::OrderRejected { reason, .. } | Event::MultiOrderRejected { reason, .. } => Some(reason),
             _ => None,
         })
         .collect();
@@ -230,7 +230,7 @@ fn every_rejection_and_delivery_series_starts_at_zero() {
     }
     assert_eq!(
         text.matches("engine_rejections_total{").count(),
-        7 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
+        8 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
     );
     assert_eq!(text.matches("engine_alert_deliveries_total{").count(), 2 * 3);
     assert!(text.contains("engine_alert_attempts_failed_total{severity=\"warning\"} 0\n"), "{text}");

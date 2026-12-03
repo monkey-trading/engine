@@ -11,11 +11,13 @@ use axum::http::Method;
 use futures_util::future::join_all;
 
 use super::batch::close_all;
+use super::batch::multi::{leg as multi_leg, multi};
 use super::levels::{levels, levels_body};
 use super::levels_scenario::oco_scenario::{breakout, exits, leg, limit, oco_body};
 use super::pre_deposit::{address, next_nonce, screened};
 use super::pre_deposit_budgets::send;
 use super::screening_slots::{fills, hold, production_slots, signed_order, until_in_flight};
+use super::spreads::{order_events, price};
 use super::*;
 
 /// Four wallets that hold no position each send two reduce-only orders, two wallets from each of two
@@ -91,6 +93,8 @@ async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_red
         let (status, events) = node.post("/v1/orders", order(&trader, nonce)).await;
         assert_eq!(status, StatusCode::OK, "the trader buys 0.01 BTC: {events}");
     }
+    price(&node, 2, "3000").await;
+    order_events(&node, &trader, 2, Side::Sell, "1", "3000").await;
     let (status, events) = node.post("/v1/withdrawals", withdrawal_of(&idle, 1, Fixed::from_int(100_000))).await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("withdrawal_queued")), "{events}");
     let idle_account = address(&idle);
@@ -113,7 +117,7 @@ async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_red
         );
     }
 
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (
             "/v1/orders/oco",
             |wallet, nonce| oco_body(wallet, wallet, nonce, NOW + 60_000, exits("0.01", "110000", "90000")),
@@ -126,6 +130,14 @@ async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_red
         ),
         ("/v1/orders", |wallet, nonce| signed_order(wallet, wallet, nonce, 2, true), "fill"),
         ("/v1/withdrawals", withdrawal, "withdrawal_queued"),
+        (
+            "/v1/orders/multi",
+            |wallet, nonce| {
+                let legs = vec![multi_leg(1, Side::Sell, "0.01", 100_000), multi_leg(2, Side::Buy, "0.5", 3_000)];
+                multi(wallet, wallet, nonce, legs, true)
+            },
+            "fill",
+        ),
         ("/v1/positions/close-all", |wallet, nonce| close_all(wallet, wallet, nonce, &[2, 1], 100_000), "fill"),
     ];
     for (path, body, effect) in cases {

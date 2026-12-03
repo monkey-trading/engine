@@ -158,9 +158,8 @@ impl TrailIndex {
     }
 }
 
-#[cfg(test)]
 impl TrailIndex {
-    /// Test-only: every stop with the group, best and key it is indexed at, and the keys without a group.
+    /// Every stop with the group, best and key it is indexed at, and the keys without a group.
     pub(crate) fn snapshot(&self) -> Vec<(MarketId, bool, u64, Fixed, Fixed, i64, AccountId)> {
         let mut stops = Vec::new();
         for ((market, long), side) in &self.sides {

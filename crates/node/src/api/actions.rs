@@ -357,7 +357,7 @@ pub(super) async fn attest_eligibility(
 }
 
 /// Whether `account` holds a position in `market`.
-fn holds_position(engine: &Engine, account: AccountId, market: MarketId) -> bool {
+pub(super) fn holds_position(engine: &Engine, account: AccountId, market: MarketId) -> bool {
     engine.accounts().get(&account).is_some_and(|held| !held.position(market).qty.is_zero())
 }
 

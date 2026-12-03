@@ -9,7 +9,10 @@ use serde::Serialize;
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::Reject;
+use crate::execution::multi::check_shape;
+use crate::execution::risk::LegFill;
 use crate::execution::{Exec, HouseTotals, PriceGuard, Priced};
+use crate::protocol::ProtocolVersion;
 use crate::spread_tier::SpreadTier;
 use crate::types::{AccountId, MarketId, Millis, Side};
 use crate::volume_tier::{AccountBands, VolumeTier};
@@ -49,6 +52,44 @@ pub struct OrderPreview {
     /// Why the order would be refused: by pricing, for margin or for house capacity; `None` when it would
     /// fill.
     pub refused: Option<Reject>,
+}
+
+/// What a multi-leg order of exact legs would do now, were it sequenced next with nothing moved: each leg's
+/// fill priced against the state as it stands, what all the fills leave the account at, and why the order
+/// would be refused. A leg after the first is priced before the legs ahead of it have moved the market's
+/// stress level or the house's exposure, which the order itself sees, so near a house cap or a slippage bound
+/// the preview can pass a leg the order refuses, or refuse one the order fills, as when an earlier leg frees
+/// the capacity a later one needs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MultiPreview {
+    /// The legs that price, in the order's list order, up to the leg that is refused.
+    pub legs: Vec<MultiPreviewLeg>,
+    /// The account's equity after every leg, each leg's market at its fill's index and every other at its
+    /// mark; with a refused leg, at its marks now.
+    pub equity: Fixed,
+    /// The initial requirement after every leg, valued as `equity` is.
+    pub initial_margin: Fixed,
+    /// The close-out level of the requirement its close-out reads after every leg, valued as `equity` is.
+    pub maintenance_margin: Fixed,
+    /// Why the order would be refused, with the list index of the leg whose refusal it is, or `None` when it
+    /// is the order's own (its shape, or the margin on what all the legs leave); `None` when it would fill.
+    pub refused: Option<MultiRefusal>,
+}
+
+/// A leg of a multi-leg order's preview that prices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MultiPreviewLeg {
+    pub market: MarketId,
+    pub side: Side,
+    pub fill: PreviewFill,
+}
+
+/// Why a multi-leg order would be refused.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MultiRefusal {
+    /// The list index of the leg refused; `None` for the order as a whole.
+    pub leg: Option<u32>,
+    pub reason: Reject,
 }
 
 /// The fill an order preview prices.
@@ -103,6 +144,18 @@ impl Engine {
         reduce_only: bool,
     ) -> Option<OrderPreview> {
         self.quoter().preview(account, market, side, qty, reduce_only)
+    }
+}
+
+impl Engine {
+    /// `Quoter::preview_multi` over the engine as it is now, for one multi-leg order.
+    pub fn preview_multi_order(
+        &self,
+        account: AccountId,
+        legs: &[(MarketId, Side, Fixed)],
+        reduce_only: bool,
+    ) -> Option<MultiPreview> {
+        self.quoter().preview_multi(account, legs, reduce_only)
     }
 }
 
@@ -189,6 +242,83 @@ impl Quoter<'_> {
                     refused: Some(reason),
                 }
             }
+        })
+    }
+
+    /// Previews a multi-leg order of `legs`, each a market, a side and a quantity, for `account` as `multi_order`
+    /// would fill it, without changing anything (`MultiPreview`): each leg priced as `preview` prices one and
+    /// checked against the house's caps, then the margin once on what every leg leaves the account at, as the
+    /// order checks it. Access screening and each leg's quoted price are not part of it. `None` for an account
+    /// never credited.
+    pub fn preview_multi(
+        &self,
+        account: AccountId,
+        legs: &[(MarketId, Side, Fixed)],
+        reduce_only: bool,
+    ) -> Option<MultiPreview> {
+        let engine = self.engine;
+        engine.accounts.get(&account)?;
+        let floor_bps = engine.margin_floor_of(self.tier(account));
+        let refused = |leg, reason, priced: Vec<MultiPreviewLeg>| {
+            let standing = engine.margin_standing(account).expect("credited");
+            let (equity, _) = engine.equity_and_margin(&engine.accounts[&account], None);
+            MultiPreview {
+                legs: priced,
+                equity,
+                initial_margin: standing.initial_margin,
+                maintenance_margin: standing.maintenance_margin,
+                refused: Some(MultiRefusal { leg, reason }),
+            }
+        };
+        if engine.protocol_version() < ProtocolVersion::V101 {
+            return Some(refused(None, Reject::BatchUnsupported, Vec::new()));
+        }
+        let markets: Vec<MarketId> = legs.iter().map(|(market, _, _)| *market).collect();
+        if let Err(reason) = check_shape(&markets) {
+            return Some(refused(None, reason, Vec::new()));
+        }
+        let (mut shown, mut priced_legs) = (Vec::new(), Vec::new());
+        for (index, (market, side, qty)) in legs.iter().enumerate() {
+            let leg = u32::try_from(index).expect("a checked order has at most MAX_MULTI_LEGS legs");
+            let (exec, priced) = match self.priced(account, *market, *side, *qty, reduce_only) {
+                Ok(done) => done,
+                Err(reason) => return Some(refused(Some(leg), reason, shown)),
+            };
+            if priced.increases
+                && let Err(reason) = engine.check_leg_caps(&exec, &priced, &self.house)
+            {
+                return Some(refused(Some(leg), reason, shown));
+            }
+            shown.push(MultiPreviewLeg {
+                market: *market,
+                side: *side,
+                fill: PreviewFill {
+                    qty: priced.qty,
+                    price: priced.price,
+                    mid: priced.mid,
+                    spread_bps: priced.spread_bps,
+                    increases: priced.increases,
+                },
+            });
+            priced_legs.push((exec, priced));
+        }
+        let sim = engine.account_after_legs(account, &priced_legs);
+        let after = engine.margin_after_legs(&sim, &priced_legs, floor_bps);
+        let fills: Vec<LegFill> = (priced_legs.iter())
+            .map(|(exec, priced)| LegFill {
+                market: exec.market,
+                mid: priced.mid,
+                fx: priced.fx,
+                increases: priced.increases,
+            })
+            .collect();
+        let margin = engine.check_multi_margin(&sim, &engine.accounts[&account], &fills, floor_bps);
+        Some(MultiPreview {
+            legs: shown,
+            equity: after.equity,
+            initial_margin: after.initial_margin,
+            maintenance_margin: after.maintenance_margin,
+            refused: margin.err().map(|reason| MultiRefusal { leg: None, reason }),
         })
     }
 

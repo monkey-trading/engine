@@ -95,6 +95,15 @@ impl Engine {
         self.hot_indexes.as_ref().map(|indexes| indexes.markout_legs.markets()).unwrap_or_default()
     }
 
+    /// Rebuilds the index of the markouts that can still be matched from the queue, as after a rollback
+    /// of a multi-leg order's legs.
+    pub(crate) fn rebuild_markout_legs(&mut self) {
+        let legs = MarkoutLegs::of_queue(&self.markouts, self.markout_base);
+        if let Some(indexes) = self.hot_indexes.as_mut() {
+            indexes.markout_legs = legs;
+        }
+    }
+
     /// Forgets the markouts of `market`, whose quantities a split zeroed.
     pub(crate) fn forget_markout_legs(&mut self, market: MarketId) {
         if let Some(indexes) = self.hot_indexes.as_mut() {
