@@ -100,3 +100,19 @@ def test_the_stage_writes_its_tables(tables):
     reach = list(csv.DictReader((tables / "binary_reach.csv").open()))
     by = {float(r["reach_of_a_rung"]): float(r["cheapest_push_usd"]) for r in reach if r["currency"] == "BTC" and r["kind"] == "hourly"}
     assert by[0.5] > by[0.25] > by[0.125] > by[0.0625]  # a push that reaches further costs more
+
+
+def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top_when_it_lies_above_the_index(tables):
+    spot = 10_000.0  # the fixture's index: a round step whose band reaches above it, unlike the table above, whose bands end at it
+    sd = {"hourly": 28.0, "daily": 150.0, "weekly": 430.0}
+    steps = {"hourly": 10.0, "daily": 100.0, "weekly": 200.0}
+    write(tables / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k], "sd_bps": sd[k]}
+                                  for c in ("BTC", "ETH") for k in KINDS])
+    for kind in ("daily", "weekly"):  # the hourly band's top is the index itself
+        k = SR.run()["BTC"]["kinds"][kind]
+        assert k["spot_band_high_usd"] > spot  # the step holds above the reference price
+        spacing = steps[kind] / spot * 1e4
+        assert k["spacing_bps"] == pytest.approx(spacing)
+        assert k["ceiling_spacing_bps"] == pytest.approx(spacing * spot / k["spot_band_high_usd"]) and k["ceiling_spacing_bps"] < spacing
+        assert k["shift_bps"] == pytest.approx(P.REACH * k["ceiling_spacing_bps"])  # the quarter-rung push at the tightest rung the band allows
+        assert k["attack_cost_usd"]["cheapest"] == pytest.approx(20.0 * k["shift_bps"])  # the push cost is read at that shift
