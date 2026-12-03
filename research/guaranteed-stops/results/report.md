@@ -447,3 +447,46 @@ Total cap over the total house cap: 0.204
 | 1000.0M | 0.25 | window | adverse | 130.0M | 256.9M | 6.16M | 0.62% |
 | 1000.0M | 0.25 | long history | long | 130.0M | 256.9M | 18.63M | 1.86% |
 | 1000.0M | 0.25 | long history | adverse | 130.0M | 256.9M | 18.65M | 1.87% |
+
+## Earnings gaps in the window against the history
+
+| Share | Releases | Mean absolute gap bps | In window | Window mean bps | Window over history |
+| --- | --- | --- | --- | --- | --- |
+| AAPL | 44 | 363 | 8 | 327 | 0.90 |
+| MSFT | 43 | 393 | 8 | 649 | 1.65 |
+| NVDA | 45 | 568 | 8 | 290 | 0.51 |
+| AMZN | 43 | 609 | 8 | 674 | 1.11 |
+| GOOGL | 44 | 471 | 8 | 582 | 1.23 |
+| META | 43 | 823 | 8 | 780 | 0.95 |
+| TSLA | 89 | 493 | 15 | 409 | 0.83 |
+| AVGO | 34 | 469 | 8 | 883 | 1.88 |
+| BRK.B | 37 | 57 | 8 | 42 | 0.74 |
+| JPM | 44 | 173 | 7 | 86 | 0.50 |
+| V | 43 | 204 | 8 | 229 | 1.12 |
+| MA | 44 | 176 | 8 | 170 | 0.97 |
+| LLY | 49 | 291 | 9 | 566 | 1.95 |
+| JNJ | 47 | 141 | 7 | 202 | 1.43 |
+| XOM | 1 | 208 | 1 | 208 | 1.00 |
+| WMT | 43 | 366 | 8 | 380 | 1.04 |
+| COST | 43 | 165 | 8 | 126 | 0.77 |
+| NFLX | 45 | 755 | 7 | 789 | 1.05 |
+| AMD | 45 | 679 | 8 | 775 | 1.14 |
+| ORCL | 44 | 655 | 8 | 1167 | 1.78 |
+
+## The checked share's largest gaps in the window
+
+| Share | Date | Hourly bars bps | Daily bars bps |
+| --- | --- | --- | --- |
+| MSFT | 2026-07-30 | 1111 | 1145 |
+| MSFT | 2025-05-01 | 941 | 868 |
+| MSFT | 2026-01-29 | -909 | -904 |
+
+## The checked share's row with its largest gaps changed
+
+| Share | Scenario | Gaps changed | Min distance bps | Premium bps | Max distance bps |
+| --- | --- | --- | --- | --- | --- |
+| MSFT | committed | 0 | 750 | 178.9 | 1000 |
+| MSFT | without 2026-07-30 | 1 | 175 | 56.0 | 200 |
+| MSFT | without 2025-05-01 | 1 | 175 | 53.1 | 200 |
+| MSFT | without 2026-01-29 | 1 | 750 | 178.9 | 1000 |
+| MSFT | without the 3 largest | 3 | 125 | 38.0 | 200 |

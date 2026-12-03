@@ -312,6 +312,12 @@ closing spread, and finds the minimum distance again. The multiple is that dista
 a market with none priced takes the grid's widest, 10%, and the class takes the median, rounded up to a
 half. A stop is refused at a level when its widened minimum is above the market's maximum distance.
 
+### Largest gaps
+
+`gstops/events.py` sets each share's earnings gaps in the window against its whole history. It also prices
+one share again with its three largest closure gaps in the window left out one at a time and together, every
+other result as committed, to show which events set its minimum distance (`stage_events`, for MSFT).
+
 ### Caps
 
 `gstops/caps.py` and `stage_caps` take the worst gap on record each way for each market from its closures,
@@ -422,8 +428,22 @@ The gap and trigger statistics rest on these numbers of observations, also in th
 - **Costs left out.** The study counts no financing on the position, no profit fee, and no spread
   income on the opening fill. A stop that triggers pays the closing spread the house forgoes, at the
   first band.
-- **MSFT.** Its minimum distance, 750 bps, is the first at which its random-entry premium falls within
-  a third of the distance: the premium is above 35% of the distance from 125 to 250 bps.
+- **MSFT rests on two gaps.** Its minimum distance, 750 bps, is the first at which its loaded premium
+  falls within a third of the distance: at 150, 200, 300 and 500 bps the premium is 36%, 35%, 40% and
+  39% of it. The study checked the inputs and found them right. The window's three largest closure
+  gaps are earnings releases (`data/derived/earnings_gaps.csv`): +1,111 bps on 2026-07-30, +941 on
+  2025-05-01 and -909 on 2026-01-29, each a log return, and the daily bars show the same three within
+  73 bps (`largest_gaps.csv`). EDGAR gives MSFT 43 releases on the right sessions.
+  The window is noisier than the history. Its 8 releases average 649 bps against 393 bps over all 43,
+  1.65 times; LLY, AVGO and ORCL are higher, at 1.95, 1.88 and 1.78 (`earnings_window.csv`). The loading
+  takes the tail ratio at no less than 1, and MSFT's is 0.88, so those gaps count in full.
+  Leaving either upward gap out of the hourly window gives 175 bps and a premium of 53 to 56 bps, and
+  leaving out all three gives 125 bps and 38 bps. The pooled gap-timed curves, built from the daily
+  history, keep them (`gap_sensitivity.csv`, `run.py events`).
+  The row is therefore a threshold effect of two events, not an input error, and the proposal keeps it.
+  Its cap ratio of 0.52 follows from the distance, since `h` is the worst gap less 750 bps. A book at
+  the cap loses a fifth of what ordinary positions at the exposure cap lose in the worst gap, as in
+  every other market: 0.52 x 463 bps over 1,213 bps, where 1,213 bps is the worst gap as a simple return.
 - **Stress widening is noisy.** It rests on the top 2% and 0.5% of hours and the three after each, a few
   hundred entries a market, and the ratio multiplies a curve the data price at few distances. Eleven
   market-levels have no priced stressed distance.
@@ -438,11 +458,11 @@ this directory, under `nice`:
 ```shell
 python -I run.py fetch    # the shares' daily bars and EDGAR filings (public sources; a few minutes)
 python -I run.py derive   # data/derived/share_days.npz, earnings_gaps.csv and ex_dividends.csv
-python -I run.py all      # gaps, stops, premium, hold, stress, caps, proposal, report (about 40 seconds)
+python -I run.py all      # gaps, stops, premium, hold, stress, caps, events, proposal, report (about 40 seconds)
 python -I -m pytest tests
 ```
 
-The stages are `gaps`, `stops`, `premium`, `hold`, `stress`, `caps`, `proposal` and `report`, each
+The stages are `gaps`, `stops`, `premium`, `hold`, `stress`, `caps`, `events`, `proposal` and `report`, each
 deterministic, each reading the committed data and the earlier stages' results. `gstops/sim.py` holds
 the simulator, `gstops/premium.py` the premium and the distances, `gstops/caps.py` the caps and
 `gstops/rolls.py` the futures rolls.

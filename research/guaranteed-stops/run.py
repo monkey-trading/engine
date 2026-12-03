@@ -9,6 +9,7 @@ Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py hold       the premium and minimum distance with random entries held 1, 2 and 10 days (results/premium_hold.csv)
     python -I run.py stress     the minimum distance's widening at stress levels 1 and 2 (results/stress_widening*.csv)
     python -I run.py caps       the caps per market and in total, and the worst joint weeks (results/caps_*.csv)
+    python -I run.py events     the largest gaps behind a share's row (results/earnings_window.csv, largest_gaps.csv, gap_sensitivity.csv)
     python -I run.py proposal   results/proposal.toml
     python -I run.py report     results/report.md
     python -I run.py all        every stage after `derive`, from the committed data (about 40 seconds)
@@ -20,7 +21,7 @@ import argparse
 import sys
 from pathlib import Path
 
-STAGES = ("gaps", "stops", "premium", "hold", "stress", "caps", "proposal", "report")
+STAGES = ("gaps", "stops", "premium", "hold", "stress", "caps", "events", "proposal", "report")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
