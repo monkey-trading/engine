@@ -5,7 +5,8 @@ index read as `io.hour_series` does). The house's loss is the change of its net 
 worth to it what it was paid less what the bet is worth now, which is its payout once it has settled and its mid price while
 it is open. Series that matter to the window are the 24 hourly ones, the daily one that settles in it and the next, and the
 weekly one open at its start and, if it settles in the window, the next. Each has a ladder of strikes round the index at its
-listing, spaced `alpha` standard deviations of its life, and clients trade it from listing to its cut-off, or to the window's
+listing, spaced `alpha` standard deviations of its life (on the proposal's grids when `Rules.grid` is given: a round step, the
+weekly step a multiple of the daily one and its strikes shifted, in dollars at a reference price), and clients trade it from listing to its cut-off, or to the window's
 end if that comes first:
 
 - trades arrive at random times in the open life, each at a rung drawn with weights falling with its distance, with a
@@ -35,6 +36,16 @@ SETTLE_NOISE_SLOTS = DAY_H + 1
 
 
 @dataclass
+class Grid:
+    """The strike grids of the proposal, in dollars: each expiry's strikes are the multiples of its step, a round number nearest `alpha`
+    of a deviation of its life at the index when it is listed; a weekly step is the whole number of daily steps nearest that, the
+    days of a week keep the daily step the weekly was listed with, and the weekly grid is shifted `weekly_shift` of a daily rung up."""
+    spot_usd: float  # the index at the start of a window, before its lattice phase
+    phase_usd: float  # the width over which the index's place against the lattices is drawn (the coarsest step)
+    weekly_shift: float = 0.5
+
+
+@dataclass
 class Rules:
     """What the proposal fixes, per kind of expiry."""
     alpha: dict = field(default_factory=lambda: {"hourly": 0.5, "daily": 0.5, "weekly": 0.5})  # rung spacing, standard deviations
@@ -48,6 +59,7 @@ class Rules:
     ratio: dict = field(default_factory=dict)  # kind -> the quoted level over the volatility index
     shape: dict = field(default_factory=dict)  # kind -> (skew, curvature)
     profile: tuple = tuple([1.0] * 24)  # the factor of each UTC hour, root mean square 1
+    grid: Grid = None  # the daily and weekly strikes' grids; None lists strikes at exact multiples of `alpha` deviations from the index
 
 
 @dataclass
@@ -79,6 +91,41 @@ class Day:
         fin = np.isfinite(self.dvol)
         return np.array([u for u in range(lookback, self.n - DAY_H)
                          if self.bad[u + DAY_H] - self.bad[u - lookback] == 0 and fin[u - lookback:u + DAY_H + 1].all()], int)
+
+
+def round_steps(x):
+    """`opts.binary.round_step` over an array: the round number nearest each `x` in the log, the first of equals."""
+    x = np.asarray(x, float)
+    e = np.floor(np.log10(x))
+    cands = np.stack([s * 10.0 ** (e + k) for k in (-1, 0, 1) for s in B.STEPS], axis=-1)
+    return np.take_along_axis(cands, np.argmin(np.abs(np.log(cands / x[..., None])), axis=-1)[..., None], axis=-1)[..., 0]
+
+
+def weekly_steps(step, daily_step):
+    """`opts.stage_ladder.weekly_step` over arrays: the whole number of daily steps nearest `step` in the log (a tie takes the larger)."""
+    lo = np.maximum(1.0, np.floor(step / daily_step + 1e-9))
+    a, b = np.abs(np.log(step / (lo * daily_step))), np.abs(np.log(step / ((lo + 1.0) * daily_step)))
+    return daily_step * np.where(b <= a, lo + 1.0, lo)
+
+
+def grid_strikes(day, rules, cum, kind, u, phase, lb, n, sig_list):
+    """The strikes of each series of `kind` listed at `lb` (shape (P, K)), as multiples of the index at listing, on the grid of
+    `rules.grid`: shape (P, K, 2n + 1), rising. The index is the grid's reference price at the window's start, moved by `phase`
+    (0 to 1) of the width the lattices are drawn over, and by its path since."""
+    g = rules.grid
+    price = lambda t: (g.spot_usd + (phase[:, None] - 0.5) * g.phase_usd) * np.exp(day.level[np.minimum(t, day.n)] - day.level[np.minimum(u, day.n)][:, None])
+    s_list = price(lb)
+    # the daily step a week's days keep: the one the weekly was listed with, on the Friday 08:00 before the series' listing
+    listed = lb - (((day.dow[lb] - 4) % 7) * 24 + day.hod[lb] - 8) % 168
+    sd_d = level_at(day, rules, cum, listed.astype(float), listed + 24) / 100.0 * np.sqrt(24.0 / 8760.0)
+    held = round_steps(rules.alpha["daily"] * sd_d * price(listed))
+    if kind == "weekly":
+        step, off = weekly_steps(round_steps(rules.alpha["weekly"] * sig_list * s_list), held), g.weekly_shift * held
+    else:
+        step, off = held, np.zeros_like(held)
+    base = np.floor((s_list - off) / step + 1e-12)
+    j = np.arange(-n, n + 1)
+    return ((base[..., None] + j) * step[..., None] + off[..., None]) / s_list[..., None]
 
 
 def series_table(day, u, kind):
@@ -153,7 +200,7 @@ def settlement(day, rules, kind, lb, eb, u, eps):
     return np.exp(last - r_last * w_h / 2.0 + noise * sd)
 
 
-def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps):
+def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps, phase=None):
     """Unit-scale trades of one kind over every path: per (path, series) the window's change of the house's net worth, the worst
     loss by outcome and by strike, the contracts traded in the window and the spread paid on them; arrays of shape (P, K)."""
     lb, eb, exists = series_table(day, u, kind)
@@ -177,10 +224,15 @@ def run_kind(day, u, kind, rules: Rules, mix: Mix, rng, tilt, eps):
     # the ladder, relative to the index at listing, spaced by the standard deviation of the whole life
     atm_list = level_at(day, rules, cum, lb.astype(float), eb)
     sig_list = atm_list / 100.0 * np.sqrt(life / 8760.0)
-    j = np.arange(-n, n + 1)
-    strike = np.exp(j[None, None, :] * alpha * sig_list[:, :, None])
-    weight = np.exp(-np.abs(j * alpha) / mix.near_weight)
-    rung = rng.choice(r_count, tot, p=weight / weight.sum())
+    if rules.grid is not None and kind != "hourly":  # the proposal's grids: round steps, the weekly one a multiple of the daily and shifted
+        strike = grid_strikes(day, rules, cum, kind, u, np.full(p, 0.5) if phase is None else phase, lb, n, sig_list)
+        weight = np.exp(-np.abs(np.log(strike)) / sig_list[:, :, None] / mix.near_weight)[path_of, ser_of]  # by the distance in deviations
+        rung = (np.cumsum(weight, axis=1) < rng.random(tot)[:, None] * weight.sum(axis=1)[:, None]).sum(axis=1)
+    else:
+        j = np.arange(-n, n + 1)
+        strike = np.exp(j[None, None, :] * alpha * sig_list[:, :, None])
+        weight = np.exp(-np.abs(j * alpha) / mix.near_weight)
+        rung = rng.choice(r_count, tot, p=weight / weight.sum())
     kstrike = strike[path_of, ser_of, rung]
     t_e = lbt + rng.random(tot) * span[path_of, ser_of]
     # entry: the price at the trade's time, with the spread the lag term and the base ask
