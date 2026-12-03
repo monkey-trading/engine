@@ -29,8 +29,8 @@ use engine_core::command::{
     PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, cancel_all_hash, cancel_hash, close_all_hash, eligibility_hash, multi_order_hash,
-    notes_redemption_hash, notes_subscription_hash, oco_hash, order_hash, position_levels_hash, session_key_registration_hash,
+    self, cancel_all_hash, cancel_hash, close_all_hash, eligibility_hash, multi_order_hash, notes_redemption_hash,
+    notes_subscription_hash, oco_hash, order_hash, position_levels_hash, session_key_registration_hash,
     session_key_revocation_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};

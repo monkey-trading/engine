@@ -9,12 +9,12 @@
 use alloy_dyn_abi::TypedData;
 use alloy_primitives::hex;
 use engine_core::command::{
-    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderKind, OrderRequest,
-    PositionLevelsRequest, WithdrawalRequest,
+    AdminCommand, CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest,
+    OrderKind, OrderRequest, PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::eip712::{
-    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, multi_order_hash,
-    notes_redemption_hash, notes_subscription_hash, oco_hash, open_sub_account_hash, order_hash, position_levels_hash,
+    self, Signature, admin_hash, cancel_all_hash, cancel_hash, close_all_hash, multi_order_hash, notes_redemption_hash,
+    notes_subscription_hash, oco_hash, open_sub_account_hash, order_hash, position_levels_hash,
     session_key_registration_hash, session_key_revocation_hash, transfer_hash, withdrawal_hash,
 };
 use engine_core::types::{AccountId, Millis};

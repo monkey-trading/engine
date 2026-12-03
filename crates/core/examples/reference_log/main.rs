@@ -9,6 +9,7 @@ mod session;
 mod stress;
 mod v10;
 mod v100;
+mod v101;
 mod v11;
 mod v12;
 mod v14;
@@ -96,7 +97,6 @@ mod v96;
 mod v97;
 mod v98;
 mod v99;
-mod v101;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

@@ -9,8 +9,8 @@ pub(crate) mod account;
 use account::account;
 mod actions;
 use actions::{
-    attest_eligibility, cancel_all, cancel_order, close_all, dev_deposit, multi_order, place_oco, place_order, register_session_key,
-    revoke_session_key, set_position_levels, withdraw,
+    attest_eligibility, cancel_all, cancel_order, close_all, dev_deposit, multi_order, place_oco, place_order,
+    register_session_key, revoke_session_key, set_position_levels, withdraw,
 };
 mod admin;
 mod archive;

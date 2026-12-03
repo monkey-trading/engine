@@ -125,13 +125,14 @@ impl Engine {
             guard: PriceGuard::Quote { quoted: leg.quoted, max_bps },
             liquidation: false,
             close_checked: false,
+            named_stop: None,
         };
         let nav = self.house_nav();
         self.refresh_stress(leg.market, nav, events);
         let share = self.best_price_share(req.account);
         let priced = self.price(&exec, share)?;
         if priced.increases {
-            self.check_house(&exec, &priced, &HouseTotals::of(self))?;
+            self.check_leg_caps(&exec, &priced, &HouseTotals::of(self))?;
         }
         let fill_at = LegFill { market: leg.market, mid: priced.mid, fx: priced.fx, increases: priced.increases };
         let fill = self.book(&exec, priced);

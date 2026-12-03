@@ -66,8 +66,8 @@ pub(crate) fn session(h: &mut Harness) {
     h.advance(NOTICE_MS);
     applied(h, PROPOSAL, activation);
     assert_eq!(h.engine.protocol_version(), ProtocolVersion::V101);
-    // An activation leaves the rollovers its notice spanned to the next command.
-    h.cmd(Command::Tick);
+    // An activation leaves the rollovers its notice spanned to the next commands, a bounded number at a time.
+    while h.cmd(Command::Tick).iter().any(|event| matches!(event, Event::CatchUpDeferred { .. })) {}
     let (btc, eth) = (mark(h, BTC), mark(h, ETH));
     h.price(BTC, &btc.to_string());
     h.price(ETH, &eth.to_string());

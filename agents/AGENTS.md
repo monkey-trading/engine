@@ -92,7 +92,12 @@ an index: load only the rule whose hint matches the current action.
   effect signs nothing, and from `V88` neither does that key for its own address (`tests/session_keys/operator_key.rs`); from `V44`, `Command::CancelAll` and
   `AccessCloseAll` in `execution/cancel.rs` and `execution/batch.rs`: one signed request cancels every resting order, or closes the named
   markets' whole positions as the single reduce-only market order, on one nonce, from `V45` at most
-  `Fixed::MAX_INPUT` units per entry), USD settlement of markets quoted in other currencies, admin commands signed
+  `Fixed::MAX_INPUT` units per entry); from `V101`, `Command::AccessMultiOrder` in `execution/multi.rs`: one signed
+  request of two to ten market legs in distinct markets on one nonce, each priced and counted as an order of its own,
+  with house capacity checked leg by leg and the account's margin once on what every leg leaves it, that fills
+  every leg or none, a refusal restoring what the legs changed (`execution/undo.rs`) and naming its leg
+  (`MultiOrderRejected`), a fill naming its group (`MultiOrderAccepted`), a preview of it read-only
+  (`Quoter::preview_multi`, `execution/quote.rs`), `tests/multi_orders.rs` and `tests/multi_orders/`), USD settlement of markets quoted in other currencies, admin commands signed
   by the operator key the log records and, from `V35`, bounded (`operator_bounds/`: profit fee and
   close-out level moves within ±50% after a seven-day notice, held markets kept priced by price-rule changes, and a
   seven-day key rotation, and from `V46` signed benchmark rates capped at 300 bps per day from the applied rates next to their
@@ -594,6 +599,9 @@ an index: load only the rule whose hint matches the current action.
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
   maintenance requirement and each position's close-out price read from it, and from `V84` the initial requirement,
+  `/v1/orders/multi` (from `V101`, `api/actions.rs`), screened and admitted as close-all is but for its slot, the reserve's only
+  when it reduces and the account holds every leg's market, `/v1/accounts/{address}/preview/multi` (`api/preview.rs`), a multi-leg
+  order's legs and the margin after them read on the API's engine copy,
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
@@ -1192,6 +1200,10 @@ an index: load only the rule whose hint matches the current action.
   kill/restart scenario; `dev-browser-origin.sh`, the browser-origin allowlist scenario against a dev node;
   `dev-proxy-protocol.sh`, the proxied client address scenario against a dev node;
   `dev-batch-orders.sh`, the cancel-all and close-all scenario against a dev node, ending in a log replay;
+  `dev-multi-leg-orders.sh`, the V101 multi-leg order on a dev node: a BTC-USD/ETH-USD pair that fits the account's margin only
+  as one order fills with one nonce and one group, a slipped leg, a leg past the house's capacity and an order over its combined
+  margin are refused whole leaving the account and the house as they were, the preview reads the same fills, a closed market's leg
+  is refused at its index, one reduce-only order closes the pair, restart and replay;
   `dev-log-heads.sh`, the on-chain log heads scenario on Anvil: the poster releases the head on chain,
   a clean restart accepts, a log cut below the posted head is refused with Critical `log_rollback`
   naming the range, and a second copy on the same key posting an overtaking head freezes sequencing;
@@ -1456,7 +1468,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, guaranteed stops, senior notes, trailing stops, one-cancels-other orders, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, multi-leg orders, guaranteed stops, senior notes, trailing stops, one-cancels-other orders, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -1902,6 +1914,9 @@ Run from the repo root:
 - Guaranteed stops dev scenario: `./scripts/dev-guaranteed-stops.sh` (runs the isolated access-screened BTC and WTI
   guaranteed stops scenario through the signed order and levels routes, the account, market and house reads, on
   deterministic time across a weekend, restart and public replay)
+- Multi-leg orders dev scenario: `./scripts/dev-multi-leg-orders.sh` (runs the isolated access-screened BTC-USD and ETH-USD
+  pair order through the signed order route, the refusals that leave the account as it was, the preview route and a
+  reduce-only close of the pair, on deterministic time, restart and public replay)
 - Position levels dev scenario: `./scripts/dev-position-levels.sh` (runs the isolated access-screened BTC, ETH and
   WTI levels scenario through the signed order and levels routes, the account and market reads, the history and the
   operator's stress floor over TLS, on deterministic time across a weekend, restart and public replay)

@@ -285,7 +285,7 @@ impl Quoter<'_> {
                 Err(reason) => return Some(refused(Some(leg), reason, shown)),
             };
             if priced.increases
-                && let Err(reason) = engine.check_house(&exec, &priced, &self.house)
+                && let Err(reason) = engine.check_leg_caps(&exec, &priced, &self.house)
             {
                 return Some(refused(Some(leg), reason, shown));
             }

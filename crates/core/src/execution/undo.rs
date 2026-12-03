@@ -13,6 +13,7 @@ use crate::deposits::ReversedDeposits;
 use crate::emissions::PeriodResult;
 use crate::engine::{Engine, Markout};
 use crate::event::Event;
+use crate::levels::TrailPeaks;
 use crate::stress::StressState;
 use crate::toxicity::HORIZON_MS;
 use crate::tracked::TrackedMap;
@@ -26,6 +27,8 @@ struct MarketUndo {
     stress: StressState,
     client_qty: Fixed,
     client_cost: Fixed,
+    trail_peaks: TrailPeaks,
+    guaranteed_notional: Fixed,
 }
 
 /// The state a multi-leg order's legs can change, as it stood before the first.
@@ -35,12 +38,16 @@ pub(super) struct MultiUndo {
     markets: Vec<MarketUndo>,
     house_cash: Fixed,
     next_order_id: OrderId,
+    /// The account's standing account, whose emission period result the legs' fills join.
+    standing: AccountId,
     period_result: Option<PeriodResult>,
     volume: Option<AccountVolume>,
     reversed: Option<ReversedDeposits>,
     /// The queue's length, and the account's markouts already in it, whose quantities a fill matches.
     markouts_len: usize,
     markouts: Vec<(usize, Markout)>,
+    /// How many fills the command had booked.
+    fill_times: usize,
     /// Whether the account was already noted for the check after the command's fills.
     noted: bool,
 }
@@ -63,17 +70,22 @@ impl Engine {
                 stress: market.stress.clone(),
                 client_qty: market.client_qty,
                 client_cost: market.client_cost,
+                trail_peaks: market.trail_peaks.clone(),
+                guaranteed_notional: market.guaranteed_notional,
             }
         };
+        let standing = self.standing(account);
         MultiUndo {
             account,
             before: self.accounts[&account].clone(),
             markets: markets.map(market_undo).collect(),
             house_cash: self.house_cash,
             next_order_id: self.next_order_id,
-            period_result: self.period_results.get(&account).copied(),
+            standing,
+            period_result: self.period_results.get(&standing).copied(),
             volume: self.volumes.get(&account).cloned(),
             reversed: self.reversed_deposits.get(&account).cloned(),
+            fill_times: self.fill_times.len(),
             markouts_len: self.markouts.len(),
             markouts: (self.markouts.iter().enumerate())
                 .filter(|(_, markout)| markout.account == account)
@@ -91,7 +103,8 @@ impl Engine {
         *self.accounts.get_mut(&account).expect("the account was credited when the order began") = before;
         self.house_cash = house_cash;
         self.next_order_id = next_order_id;
-        restore(&mut self.period_results, account, undo.period_result);
+        restore(&mut self.period_results, undo.standing, undo.period_result);
+        self.fill_times.truncate(undo.fill_times);
         restore(&mut self.volumes, account, undo.volume);
         restore(&mut self.reversed_deposits, account, undo.reversed);
         if !undo.noted {
@@ -103,6 +116,8 @@ impl Engine {
             market.stress = kept.stress;
             market.client_qty = kept.client_qty;
             market.client_cost = kept.client_cost;
+            market.trail_peaks = kept.trail_peaks;
+            market.guaranteed_notional = kept.guaranteed_notional;
             self.index_position(account, kept.id);
             self.record_levels(account, kept.id);
         }

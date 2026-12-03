@@ -1,8 +1,8 @@
 //! The published signing vectors (`crates/core/tests/fixtures/eip712.json`) as bodies the API takes.
 
 use engine_core::command::{
-    CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderRequest, PositionLevelsRequest,
-    WithdrawalRequest,
+    CancelAllRequest, CancelRequest, CloseAllRequest, MultiOrderRequest, NotesRequest, OcoRequest, OrderRequest,
+    PositionLevelsRequest, WithdrawalRequest,
 };
 use engine_core::sub_accounts::{OpenSubAccountRequest, TransferRequest};
 use serde_json::Value;
