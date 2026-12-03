@@ -196,7 +196,7 @@
 
 ## Premium and minimum distance
 
-| Market | Tail ratio | Close spread bps | Min distance bps | Premium bps | Random entries bps | Gap-timed bps | Earnings-timed bps | Max distance bps | Premium over cost at next distance | Worst, wider |
+| Market | Tail ratio | Close spread bps | Min distance bps | Premium bps | Random entries bps | Gap-timed bps | Earnings-timed bps | Fixed-premium max distance bps | Premium over cost at next distance | Worst, wider |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | BTC-USD | 1.56 | 2.0 | 30 | 8.0 | 8.0 |  |  | 30 | -0.22 | -0.97 |
 | ETH-USD | 1.27 | 3.0 | 50 | 11.4 | 11.4 |  |  | 50 | -0.22 | -0.88 |

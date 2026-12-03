@@ -1,4 +1,4 @@
-symbol,asset_class,min_distance_bps,base_premium_bps,slope_milli,max_distance_bps,premium_at_max_bps,premium_share_of_max,priced_distances_used,previous_max_distance_bps
+symbol,asset_class,min_distance_bps,base_premium_bps,slope_milli,max_distance_bps,premium_at_max_bps,premium_share_of_max,priced_distances_used,fixed_premium_max_distance_bps
 BTC-USD,crypto,30,8.1,2127,1000,214.5,0.2145,13,30
 ETH-USD,crypto,50,11.5,938,1000,100.7,0.1007,12,50
 SOL-USD,crypto,50,11.8,735,1000,81.7,0.0817,12,75

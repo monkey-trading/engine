@@ -11,7 +11,7 @@
 #   premium(d) = premium_bps x 10 + ceil(premium_slope_milli x (d - min_distance_bps) / 1000), with d in bps.
 #   It is the least slope at which every priced distance up to max_distance_bps costs the house no more
 #   than 125% of the premium there (slope.csv), and at least 1.
-#   max_distance_bps: the widest distance at which that sloped premium is within a third of the distance
+# - max_distance_bps: the widest distance at which that sloped premium is within a third of the distance
 #   and within 1,000 bps (10% of notional).
 # - min_distance_multiplier_bps: the minimum distance at stress levels 0, 1 and 2, by asset class.
 # - cap_bps and cap_floor: the market's guaranteed-stop notional cap, as the exposure cap's

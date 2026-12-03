@@ -10,7 +10,7 @@ def loaded_from(costs: list[float]) -> np.ndarray:
     return np.array(costs, dtype=float)
 
 
-def covered(loaded, at, top, base, milli, milli_slope_ok=True) -> bool:
+def covered(loaded, at, top, base, milli) -> bool:
     """Every priced distance in (dmin, top] has premium x 1.25 at or above its cost, with the continuous premium."""
     for i in range(at + 1, top + 1):
         p = base + milli / 1e4 * (GRID[i] - GRID[at])
@@ -84,3 +84,44 @@ def test_fallback_is_the_minimum_distance_with_slope_one():
     loaded = loaded_from([4, 5, 5.2, 900, 900, 900, 900, 900, 900, 900, 900])  # every wider distance costs too much
     f = slope.fit(GRID, loaded, 2, BASE)
     assert f["top"] == 2 and f["slope_milli"] == 1 and f["premium_tenth"] == 50
+
+
+def test_qualification_uses_the_engines_rounded_premium():
+    # slope 5825: the continuous premium at 50 is 16.65, within 50 / 3 = 16.667, but the engine's is 16.7, over it
+    grid, loaded = np.array([30.0, 50]), np.array([5.0, 20.8125])
+    f = slope.fit(grid, loaded, 0, 5.0)
+    assert f["top"] == 0
+    assert slope.fit_slope(grid, loaded, 0, 1, 5.0) == 5825
+    assert slope.premium_tenth(5.0, 5825, 50, 30) == 167
+    # a loaded cost a little lower qualifies: slope 5800, engine premium 16.6
+    f = slope.fit(grid, np.array([5.0, 20.75]), 0, 5.0)
+    assert f["top"] == 1 and f["premium_tenth"] == 166
+
+
+def test_round_up_tenth():
+    assert slope.round_up_tenth(8.00063) == 8.1
+    assert slope.round_up_tenth(8.1) == 8.1
+    assert slope.round_up_tenth(11.4261) == 11.5
+
+
+def test_slope_rows_on_a_two_market_fixture():
+    from gstops import sim, stages
+
+    grid = sim.DISTANCES * 1e4
+    i30, i50, i75 = (int(np.argmin(np.abs(grid - d))) for d in (30, 50, 75))
+    rows = []
+    for sym, costs in (("AAA", {30: 8.00063, 50: 9.0, 75: 10.0}), ("BBB", {30: 8.0, 50: 9.0})):
+        for d in grid:
+            c = costs.get(round(d))
+            rows.append({"symbol": sym, "distance_bps": d, "loaded_bps": "" if c is None else c})
+    premium_rows = [{"symbol": s, "asset_class": "x", "min_distance_bps": 30.0, "premium_bps": p, "max_distance_bps": 30.0}
+                    for s, p in (("AAA", 8.00063), ("BBB", 8.0))]
+    out = {r["symbol"]: r for r in stages.slope_rows(premium_rows, rows)}
+    a, b = out["AAA"], out["BBB"]
+    assert a["base_premium_bps"] == 8.1 and b["base_premium_bps"] == 8.0
+    # AAA: priced to 75; slope from the worst of 50 and 75 against base 8.1
+    need = max((9.0 / 1.25 - 8.1) / 20, (10.0 / 1.25 - 8.1) / 45, 0.0001)
+    assert a["slope_milli"] == max(1, int(np.ceil(need * 1e4 - 1e-9))) and a["max_distance_bps"] == 75.0
+    assert a["priced_distances_used"] == i75 - i30 == 2 and a["fixed_premium_max_distance_bps"] == 30.0
+    # BBB: unpriced after 50
+    assert b["max_distance_bps"] == 50.0 and b["priced_distances_used"] == i50 - i30 == 1

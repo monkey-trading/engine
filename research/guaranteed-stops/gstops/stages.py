@@ -257,6 +257,7 @@ def stage_stress() -> None:
     """The minimum distance that holds the premium within its share of the distance when the market's cost per trigger
     is what it was after the hours the engine's stress levels act in: the loaded curve times the stressed-to-normal ratio."""
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
+    top = {r["symbol"]: r["max_distance_bps"] for r in io.read_rows("slope.csv")}  # the proposed maximum, from `slope`
     curves = {}
     for r in io.read_rows("premium_curves.csv"):
         curves.setdefault(r["symbol"], {})[r["distance_bps"]] = r["loaded_bps"]
@@ -278,7 +279,7 @@ def stage_stress() -> None:
             rows.append({"symbol": t.symbol, "asset_class": t.asset_class, "level": level, "stress_entries": n,
                          "median_cost_ratio": float(np.nanmedian(filled)), "priced": at is not None,
                          "min_distance_bps": widened, "normal_min_distance_bps": base, "multiple": widened / base,
-                         "max_distance_bps": prem[t.symbol]["max_distance_bps"], "refused": widened > prem[t.symbol]["max_distance_bps"]})
+                         "max_distance_bps": top[t.symbol], "refused": widened > top[t.symbol]})
     io.write_rows("stress_widening_markets.csv", rows)
     out = []
     for cls in dict.fromkeys(r["asset_class"] for r in rows):
@@ -426,18 +427,20 @@ def stage_events() -> None:
     io.write_rows("gap_sensitivity.csv", events.gap_sensitivity(CHECKED_SHARE, hourly, largest))
 
 
-def stage_slope() -> None:
-    """Per market, the premium's slope and the maximum distance it allows (results/slope.csv)."""
+def slope_rows(premium_rows: list[dict], curve_rows: list[dict]) -> list[dict]:
+    """The slope and maximum distance of each market in `premium_rows`, from its loaded cost per trigger at each
+    grid distance in `curve_rows`."""
     from gstops import slope
 
     grid = sim.DISTANCES * 1e4
     curves: dict = {}
-    for r in io.read_rows("premium_curves.csv"):
+    for r in curve_rows:
         curves.setdefault(r["symbol"], {})[round(r["distance_bps"], 6)] = r["loaded_bps"]
     rows = []
-    for r in io.read_rows("premium.csv"):
+    for r in premium_rows:
         s = r["symbol"]
-        loaded = np.array([float(curves[s].get(round(d, 6), np.nan)) if curves[s].get(round(d, 6)) not in (None, "") else np.nan for d in grid])
+        cost = [curves[s].get(round(d, 6)) for d in grid]
+        loaded = np.array([np.nan if c in (None, "") else float(c) for c in cost])
         at = int(np.argmin(np.abs(grid - r["min_distance_bps"])))
         base = slope.round_up_tenth(r["premium_bps"])
         f = slope.fit(grid, loaded, at, base)
@@ -445,8 +448,13 @@ def stage_slope() -> None:
         rows.append({"symbol": s, "asset_class": r["asset_class"], "min_distance_bps": r["min_distance_bps"], "base_premium_bps": base,
                      "slope_milli": f["slope_milli"], "max_distance_bps": d_max, "premium_at_max_bps": f["premium_tenth"] / 10,
                      "premium_share_of_max": f["premium_tenth"] / 10 / d_max, "priced_distances_used": f["top"] - at,
-                     "previous_max_distance_bps": r["max_distance_bps"]})
-    io.write_rows("slope.csv", rows)
+                     "fixed_premium_max_distance_bps": r["max_distance_bps"]})
+    return rows
+
+
+def stage_slope() -> None:
+    """Per market, the premium's slope and the maximum distance it allows (results/slope.csv)."""
+    io.write_rows("slope.csv", slope_rows(io.read_rows("premium.csv"), io.read_rows("premium_curves.csv")))
 
 
 def stage_proposal() -> None:  # results/proposal.toml
