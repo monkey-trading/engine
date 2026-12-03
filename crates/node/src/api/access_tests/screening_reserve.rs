@@ -79,7 +79,8 @@ async fn reduce_only_orders_from_wallets_with_no_position_leave_the_reserve_to_c
 /// While every slot outside the reserve is held, each kind of request that claims to reduce risk is
 /// told to retry from a wallet with no position and no withdrawable cash, and takes the reserve from a
 /// trader with both: a stop loss, a reduce-only order, a withdrawal, a close-all naming one market the trader
-/// holds and one it does not, and a pair of reduce-only exits. A breakout pair is told to retry from the trader too.
+/// holds and one it does not, and a pair of reduce-only exits and a reduce-only multi-leg order. A breakout pair and a multi-leg order that is not
+/// reduce-only are told to retry from the trader too.
 #[tokio::test]
 async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_reduce() {
     let mut node = Node::start("screening-reserve-cases", true).await;
@@ -116,6 +117,19 @@ async fn a_request_takes_the_reserve_only_where_its_account_has_something_to_red
             "a pair that can open risk from the trader"
         );
     }
+
+    // A multi-leg order that is not reduce-only takes a slot outside the reserve from the trader too, though it holds a
+    // position in both markets it names.
+    node.forget_decisions();
+    let nonce = next_nonce(&node, address(&trader)).await;
+    let legs = vec![multi_leg(1, Side::Buy, "0.01", 100_000), multi_leg(2, Side::Sell, "0.5", 3_000)];
+    let (status, refusal, _) =
+        send(&node, 4, Method::POST, "/v1/orders/multi", multi(&trader, &trader, nonce, legs, false)).await;
+    assert_eq!(
+        (status, refusal["error"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("screening is at capacity")),
+        "a multi-leg order that can open risk from the trader"
+    );
 
     let cases: [Case; 6] = [
         (
