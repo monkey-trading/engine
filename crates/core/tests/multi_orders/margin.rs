@@ -81,8 +81,11 @@ fn refused_alike(h: &mut Harness, a: &Client, specs: &[(u32, Side, &str, &str)])
     reason.clone()
 }
 
+/// A leg as the tests write it: market, side, quantity and quoted price.
+type Leg = (u32, Side, &'static str, &'static str);
+
 /// A book holding $700k of oil on $60k, whose weekend margin is 7.5%, and a pair of crypto legs to add to it.
-fn oil_book() -> (Harness, Client, [(u32, Side, &'static str, &'static str); 2]) {
+fn oil_book() -> (Harness, Client, [Leg; 2]) {
     let mut h = genesis_with_grid(V101, pairs(100), 750, 0);
     let a = client(&mut h, 1, "60000");
     h.price(OIL, "70");
