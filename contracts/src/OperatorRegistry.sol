@@ -532,8 +532,8 @@ contract OperatorRegistry {
     /// @notice Names the vault, whose checkpoints the liveness clock reads, and the schedule whose turns
     /// name the operator, together; with a schedule named, closes adopt rotation sets instead of
     /// electing. The timelock changes them only while rotation is off and no drawn turn runs, of the
-    /// schedule the registry follows or of the one it names, which may have drawn since the registry
-    /// left it, and, but to name a first schedule for the vault the registry follows, only once the
+    /// schedule the registry follows or of the one it names, which drew while the registry named it
+    /// before, and, but to name a first schedule for the vault the registry follows, only once the
     /// guardian has retired that vault's signer: the vault reads the registry's schedule, and one that
     /// drew none of its turns has it name the release it held before them again. The vault must answer
     /// `checkpointSigner()`, as a later change reads it, and the schedule be built for this registry,
