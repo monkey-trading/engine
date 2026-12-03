@@ -170,7 +170,7 @@ Use this procedure when Ethereum has forked to a version the relay does not list
 the trading server reads the new fork's state. The relay and the receiver are immutable, so a new
 pair replaces them, and the timelock points the operator schedule at the new receiver.
 
-1. Deploy a new receiver and relay as steps 1 to 3 of
+1. Deploy a new receiver and relay as steps 1 to 4 of
    [Deploy the relay and receiver](#deploy-the-relay-and-receiver) describe, with the schedule's
    beacon genesis time and turn length, and with the new fork's version in the list of its layout.
 
