@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {Vm, console} from "forge-std/Test.sol";
 
+import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {ParameterVote} from "../src/ParameterVote.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
@@ -287,6 +288,29 @@ contract ParameterVoteTest is ScheduleTest {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(ParameterVote.UnknownProposal.selector, 2));
         votes.vote(2);
+    }
+
+    /// The old schedule's sets stay stored once the registry names another schedule, so the vote
+    /// contract refuses proposals and votes from then on, with rotation back on.
+    function test_ARegistryThatNamesAnotherScheduleRefusesProposalsAndVotes() public {
+        _rotateThree();
+        _propose(alice, false);
+        _setRotation(false);
+        vm.prank(multisig);
+        vault.retireSigner();
+        OperatorSchedule fresh = _newSchedule();
+        _govern(address(registry), abi.encodeCall(OperatorRegistry.setCustody, (address(vault), fresh)));
+        _setRotation(true);
+
+        vm.prank(alice);
+        vm.expectRevert(ParameterVote.ScheduleReplaced.selector);
+        votes.propose(command, false);
+        vm.prank(bob);
+        vm.expectRevert(ParameterVote.ScheduleReplaced.selector);
+        votes.vote(1);
+        (ParameterVote.Proposal memory proposal,) = votes.proposalOf(1);
+        assertEq(proposal.yesWeight, 40_000e18);
+        assertFalse(proposal.passed);
     }
 
     function test_RotationOffRefusesProposalsAndVotes() public {

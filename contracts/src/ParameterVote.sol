@@ -95,6 +95,7 @@ contract ParameterVote {
     error ZeroAddress();
     error InvalidWindow();
     error RotationOff();
+    error ScheduleReplaced();
     error NoSetInEffect();
     error NotAMember(address account);
     error EmptyCommand();
@@ -117,12 +118,12 @@ contract ParameterVote {
         fastWindow = fastWindow_;
     }
 
-    /// @notice Proposes `command` to the set in effect, on the fast path or the normal one, and casts
-    /// the caller's yes vote, which passes it at once when the caller holds more than two thirds of the
-    /// set's weight.
+    /// @notice Proposes `command` to the set in effect, on the fast path or the normal one, while rotation is
+    /// on and the registry names this contract's schedule, and casts the caller's yes vote, which passes it
+    /// at once when the caller holds more than two thirds of the set's weight.
     /// @return id The new proposal's id.
     function propose(bytes calldata command, bool fast) external returns (uint256 id) {
-        if (!registry.rotationEnabled()) revert RotationOff();
+        _requireCurrent();
         uint32 setId = schedule.currentSetId();
         if (setId == 0) revert NoSetInEffect();
         (uint256 weight, uint256 total) = weightOf(setId, msg.sender);
@@ -136,17 +137,23 @@ contract ParameterVote {
     }
 
     /// @notice Votes yes on proposal `id` with the caller's weight in the set it opened under, before
-    /// its window closes and while rotation is on.
+    /// its window closes, while rotation is on and the registry names this contract's schedule.
     function vote(uint256 id) external {
         if (id == 0 || id > proposalCount) revert UnknownProposal(id);
         Proposal storage proposal = proposed[id];
         if (proposal.passed) revert AlreadyPassed(id);
         if (block.timestamp >= proposal.closesAt) revert VotingClosed(id, proposal.closesAt);
-        if (!registry.rotationEnabled()) revert RotationOff();
+        _requireCurrent();
         (uint256 weight,) = weightOf(proposal.setId, msg.sender);
         if (weight == 0) revert NotAMember(msg.sender);
         if (voted[id][msg.sender]) revert AlreadyVoted(id, msg.sender);
         _vote(id, proposal, weight);
+    }
+
+    /// @dev Reverts unless rotation is on and the registry still names this contract's schedule.
+    function _requireCurrent() private view {
+        if (!registry.rotationEnabled()) revert RotationOff();
+        if (registry.schedule() != schedule) revert ScheduleReplaced();
     }
 
     /// @notice Proposal `id` and its command; zeros and an empty command when there is none.
