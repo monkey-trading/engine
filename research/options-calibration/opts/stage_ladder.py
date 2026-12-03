@@ -114,22 +114,26 @@ def dvol_regimes(cur, days=730):
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
 
 
-def level_quantiles(cur, short, kind, days=730):
-    """The 10th, 50th and 90th percentile of the level a bet of `kind` is quoted at when it is listed, in volatility points: the
-    index times the kind's ratio, and for an hourly bet the factor of the hour it is struck in, as the quote has them."""
+def listing_levels(cur, short, kind, days=730):
+    """The level a bet of `kind` is quoted at when it is listed, in volatility points, hour by hour over the last `days`: the index times
+    the kind's ratio, and for an hourly bet the factor of the hour it is struck in, as the quote has them."""
     _, _, close = io.dvol(cur, 3600)
-    x = (Q.levels_at(cur, short, "hourly", 1.0) if kind == "hourly" else close * short["ratios"][kind])[-24 * days:]
+    return (Q.levels_at(cur, short, "hourly", 1.0) if kind == "hourly" else close * short["ratios"][kind])[-24 * days:]
+
+
+def level_quantiles(cur, short, kind, days=730):
+    """The 10th, 50th and 90th percentile of the level a bet of `kind` is quoted at when it is listed, in volatility points."""
+    x = listing_levels(cur, short, kind, days)
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
 
 
-LEVELS_ABOVE_Q10 = tuple(q / 100 for q in range(10, 101))  # the quantiles of the listing level from the 10th up, which the protections must hold on
+LEVELS_ABOVE_Q10 = tuple(q / 100 for q in range(10, 101))  # the quantiles, in 1% steps, of the listing level from the 10th up
 
 
 def level_deviations(cur, short, kind, days=730):
-    """The deviation of a bet of `kind`'s life (a fraction of the index) at each listing level from the 10th percentile up, in order: the
-    levels `level_quantiles` has three of."""
-    _, _, close = io.dvol(cur, 3600)
-    x = (Q.levels_at(cur, short, "hourly", 1.0) if kind == "hourly" else close * short["ratios"][kind])[-24 * days:]
+    """The deviation of a bet of `kind`'s life (a fraction of the index) at each of `LEVELS_ABOVE_Q10` of the listing level over the last
+    `days`, in order: the levels the protections must hold on, `level_quantiles` having three of them."""
+    x = listing_levels(cur, short, kind, days)
     return [float(np.quantile(x, q)) / 100.0 * math.sqrt(LIFE_H[kind] / 8760.0) for q in LEVELS_ABOVE_Q10]
 
 
