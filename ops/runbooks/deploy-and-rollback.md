@@ -1019,6 +1019,18 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
    production only once the release has run in staging for 24 hours.
 3. **Prove a rollback in staging** before you need one in production, with [Roll back](#roll-back).
+4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault takes its
+   registry once, so a new registry needs a new vault and every contract that names the vault, the
+   registry or the schedule. Keep the Safe, the timelock, the mock USDC, the seed relay and
+   receiver, and the sub-account factory. Deploy the rest from a deployer key that has sent nothing,
+   so that each address is known before its deployment, in this order: the vault, the minter, the
+   registry, the log heads, the operator schedule, the parameter vote, the fault proof, and the
+   registry lens, whose only constructor argument is the registry. Wire them in one timelock batch
+   with the calls in step 5 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts). Name the new addresses in the
+   three configurations, list the new vault, log heads, schedule and registry in the host's
+   `relay.json` and the vault in `screen.json`, and run step 1 again with new data and log disks for
+   every guest.
 
 Every step that changes staging needs its own approval, as the same step in production does. **An
 approval for a step in staging does not cover that step in production.**

@@ -153,7 +153,8 @@ vault = "0x0aE6680a980bf531bBDbF2a7e14d914B04202A0f"
 # At least three providers run by different operators, each serving state back to start_block.
 # Each `{name}` is a key the operator delivers, in the URL's path or query. Staging's are stand-ins until
 # the owner's keyed providers: three keyless public endpoints, each serving eth_getLogs over
-# max_block_range blocks and state at the finalized block.
+# max_block_range blocks. Tenderly's and thirdweb's serve state back past start_block, and Offchain Labs'
+# only its last 40 minutes or so, so a read of an older block needs the other two to agree.
 providers = [
   { name = "offchain-labs", rpc_url = "https://sepolia-rollup.arbitrum.io/rpc" },
   { name = "tenderly", rpc_url = "https://arbitrum-sepolia.gateway.tenderly.co" },
