@@ -131,3 +131,12 @@ def test_near_atm_gaps_across_a_bucket_with_trades_and_no_level_are_counted_apar
     assert unscored == 1  # 4 to 1 passes buckets 3 and 2 with trades and no level
     gaps, unscored = SS.near_atm_gaps(near, [])
     assert unscored == 0 and sorted(g for _, g in gaps) == [30.0, 60.0, 90.0, 1940.0]  # with every bucket usable, or empty, the gap is a gap
+
+
+def test_a_bucket_with_too_few_trades_for_a_level_is_collected_as_unusable_and_its_gap_is_not_scored():
+    # eight trades from 05:20 (the 2-4 hour bucket), three at 06:10 (the 1-2 hour one: too few), eight from 07:10 (under an hour)
+    c = collected([[5.0 + 0.05 * i + 1 / 3 for i in range(8)], [6.0 + 1 / 6, 6.0 + 1 / 5, 6.0 + 1 / 4], [7.0 + 1 / 6 + 0.01 * i for i in range(8)]])
+    assert [b for _, b in c["unusable"]] == [S.bucket_of(1.8)]
+    gaps, unscored = SS.near_atm_gaps(c["near"], c["unusable"])
+    assert unscored == 1  # the last near-the-money trade before the thin bucket to the first after it
+    assert all(g < 600.0 for _, g in gaps)  # no gap across it counted as a gap
