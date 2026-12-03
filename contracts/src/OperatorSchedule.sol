@@ -43,8 +43,9 @@ import {Vault} from "./Vault.sol";
 /// its order, which the key holder hands the keys to, in a new generation and with no signer change.
 /// Once `heartbeatMisses + 1` slots after the later of the boundary's slot and the signer change's are
 /// all marked with no assignment of the turn latched, in a set of two or more members, `promote` may run
-/// even while heads post. The rule and the window in force always leave the first skip's member a take
-/// before that promotion (`_skipsFirst`).
+/// even while heads post, but not while a skip's take window runs. The rule and the window in force always
+/// leave the first skip's member a take before that promotion (`_skipsFirst`), and the promotion waits out
+/// the window of any skip, however late, so that skip's member has its take too.
 /// @notice The key holder is the candidate whose enclave holds the signer epoch's keys, as
 /// `LogHeads.keyHolder` names it from this schedule's turns: the candidate the registry binds the release
 /// that signed the epoch's newest head to (`OperatorRegistry.releaseOwner`), when that head was signed since
@@ -591,9 +592,11 @@ contract OperatorSchedule is SeedSchedule {
     /// An untaken turn, while its current assignment is unlatched in a set of two or more members: the
     /// same with `s` the later of the slots of the turn's boundary and of the signer change, and
     /// `heartbeatMisses + 1` slots in place of `heartbeatMisses`, so the incumbent's heads, which bind its
-    /// own earlier assignment, do not move it. Neither path reads who qualifies for the promotion, so no
-    /// change to a listing, a release or a standby key moves the time earlier; with no member qualifying,
-    /// `promote` is refused and the governance fallback applies. A head can latch only
+    /// own earlier assignment, do not move it, and no earlier than `skipDueAt` while the current assignment
+    /// is a skip, so the skip's member has its take window however late the skip. Neither path reads who
+    /// qualifies for the promotion, so no change to a listing, a release or a standby key moves the time
+    /// earlier; with no member qualifying, `promote` is refused and the governance fallback applies. A head
+    /// can latch only
     /// the current assignment, and a promotion past a latched one restarts both counts at its signer
     /// change, where the missed-head path passes first, so an unlatched current assignment stands for
     /// no assignment of the turn latched. At or before now while a count passes; `type(uint64).max`
@@ -1058,6 +1061,10 @@ contract OperatorSchedule is SeedSchedule {
         since = boundary(turn) / interval;
         if (changed > since) since = changed;
         uint64 untaken = _counted(since, misses + 1, interval);
+        if (named.reason == SKIPPED) {
+            (, uint64 window) = _skipDue();
+            if (window > untaken) untaken = window;
+        }
         if (untaken < due) due = untaken;
     }
 

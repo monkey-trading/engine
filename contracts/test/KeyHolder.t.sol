@@ -120,9 +120,10 @@ contract KeyHolderTest is SkipTest {
 
     /// Four members. Alice's host refuses every take of bob's turn while her enclave beats on, binding
     /// her earlier assignment. The callers skip bob to carol and carol to dave, which uses the order up,
-    /// and the untaken-turn promotion seven slots after the boundary names one of them, not alice's own
-    /// standby key: refusing the handover does not win the turn. When that member stays silent too, the
-    /// next promotion again names one of them before alice, whom the first moved past.
+    /// and the untaken-turn promotion, which waits out dave's take window, nine slots after the boundary,
+    /// names one of them, not alice's own standby key: refusing the handover does not win the turn. When
+    /// that member stays silent too, the next promotion again names one of them before alice, whom the first
+    /// moved past.
     function test_AKeyHolderRefusingEverySuccessorDoesNotTakeTheTurnItWithheld() public {
         _aliceHoldsTheKeys(4);
         address[4] memory keys = [
@@ -137,7 +138,7 @@ contract KeyHolderTest is SkipTest {
             _slotOn(true);
         }
         assertEq(vault.signerEpoch(), epoch + 1, "a promotion happened");
-        assertEq(_slot(), boundarySlot + 7, "at heartbeatMisses + 2 slots after the boundary");
+        assertEq(_slot(), boundarySlot + 9, "at the end of the second skip's take window");
         assertTrue(schedule.heldTurn(turn, bob) && schedule.heldTurn(turn, carol) && schedule.heldTurn(turn, dave));
         address first = schedule.turnOf(turn).candidate;
         address key = first == bob ? keys[1] : first == carol ? keys[2] : keys[3];

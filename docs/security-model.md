@@ -2027,7 +2027,8 @@ order, which the seed fixed. The one case the chain cannot see is a member that 
 named, took the keys off chain and has landed no head: the chain still names the earlier holder, so a
 promotion can name that member ahead of the members it kept out, and the earlier holder is recorded
 as having held the turn's keys. At the launch values, one skip falls due before an untaken turn's
-promotion, because a second would need another two-slot window past the first.
+promotion, which then waits out that skip's two-slot window, at whose end the next skip falls due with
+it.
 
 **Skips.** A turn's member takes the turn with its first head under its assignment, which `LogHeads`
 latches. Once `takeWindow` witnessed slots pass with no latch, counted from the latest of the
@@ -2044,13 +2045,15 @@ deployment sets the switch budget to cover the measured switch, plus the holder'
 successor's reads of the turn's latest assignment after the stop. Each read takes ten round trips
 to the custody providers in turn, or eleven while a provider's tip is past the agreed block.
 The take window and the heartbeat rule in force always leave the first skip's member time to take
-the turn before the promotion for an untaken turn could pass. The member can sign its first head
-before its trading server stops, which happens 15 seconds ahead of any promotion.
+the turn before the promotion for an untaken turn could pass, and that promotion waits out the take
+window of any skip that names the current assignment, however late the skip lands. The member can
+sign its first head before its trading server stops, which happens 15 seconds ahead of any promotion.
 
 **An untaken turn.** Once `heartbeatMisses + 1` witnessed slots pass after the later of the
 boundary's slot and the last signer change, with the turn's assignment unlatched in a set of two or
-more members, anyone may promote the next qualified member. This holds even while the incumbent
-posts heads, which bind the incumbent's own earlier turn and latch nothing. The incumbent, which
+more members, and no skip's take window runs, anyone may promote the next qualified member. This
+holds even while the incumbent posts heads, which bind the incumbent's own earlier turn and latch
+nothing. The incumbent, which
 holds the keys, comes last. Its own standby key, which fences its old key out, is promoted only when
 no other member qualifies.
 

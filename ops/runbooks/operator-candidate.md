@@ -1358,11 +1358,12 @@ reorg removed hands them to the member that the schedule names again.
 
 If no assignment of a turn is latched once `heartbeatMisses + 1` witnessed slots pass after the
 later of the boundary's slot and the last signer change, in a set of two or more members,
-`promote()` passes even while the incumbent posts heads. Those heads bind the incumbent's own
-earlier turn. The promotion names the next qualified member, and names the incumbent, which holds
-the keys, last. It names the incumbent's own standby key only when no other member qualifies. The
-incumbent stops by its own clock before that, because `promotionDueAt()` counts this path too. With
-no member qualifying, the promotion is refused after the incumbent has stopped. Then use the
+`promote()` passes even while the incumbent posts heads, once the take window of a skip that names
+the current assignment has run. Those heads bind the incumbent's own earlier turn. The promotion
+names the next qualified member, and names the incumbent, which holds the keys, last. It names the
+incumbent's own standby key only when no other member qualifies. The incumbent stops by its own clock
+before that, because `promotionDueAt()` counts this path too. With no member qualifying, the
+promotion is refused after the incumbent has stopped. Then use the
 governance fallback: rotation off, then one batch that installs an operator and names its release,
 as [When no standby qualifies](standby.md#when-no-standby-qualifies) describes.
 

@@ -847,6 +847,77 @@ contract UntakenTurnTest is SkipTest {
         _nextSlot(5, 240);
     }
 
+    /// A skip whose take window ends before the untaken-turn count passes leaves the promotion's time where
+    /// that count puts it, `heartbeatMisses + 2` slots from the boundary's.
+    function test_ATimelySkipLeavesTheUntakenTurnCountAsItIs() public {
+        _startInOrder();
+        _beatingThrough(TAKE);
+        schedule.skip();
+        uint64 counted = (_boundarySlot() + MISSES + 2) * INTERVAL;
+        assertLt(schedule.skipDueAt(), counted, "bob's window ends first");
+        assertEq(schedule.promotionDueAt(), counted);
+    }
+
+    /// With no skip sent, the untaken-turn promotion names bob, the next member after alice.
+    function test_AnUntakenTurnsPromotionWithNoSkipNamesTheNextMember() public {
+        _startInOrder();
+        _beatingThrough(MISSES + 1);
+        (, uint16 position) = schedule.promote();
+        assertEq(position, 1);
+        assertEq(schedule.turnOf(turn).candidate, bob);
+    }
+
+    /// A skip sent once the untaken-turn promotion is also due holds the promotion back until the skip's take
+    /// window ends: a promotion in the same block is refused, and bob, whom the skip names, takes the turn in
+    /// his window.
+    function test_ALateSkipsMemberTakesTheTurnBeforeAnyPromotion() public {
+        _startInOrder();
+        _beatingThrough(MISSES + 1);
+        assertLe(schedule.promotionDueAt(), block.timestamp, "the untaken-turn promotion is due");
+        (, uint16 position) = schedule.skip();
+        assertEq(schedule.turnOf(turn).candidate, bob);
+        uint64 dueAt = schedule.promotionDueAt();
+        assertEq(dueAt, schedule.skipDueAt(), "the promotion waits out bob's window");
+        vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.PromotionNotDue.selector, dueAt));
+        schedule.promote();
+        _beatingThrough(TAKE - 1);
+        _beat();
+        (uint64 latchedAt,, address member,,) = logHeads.latches(turn, position);
+        assertGt(latchedAt, 0, "bob's head latches his assignment");
+        assertEq(member, bob);
+    }
+
+    /// While the key holder beats and withholds the keys, each skip, sent only once the promotion is due,
+    /// holds the promotion back until its take window ends, so every member a skip names has its window
+    /// before a promotion. Once no member qualifies for a skip, the promotion passes.
+    function test_EverySkipsMemberHasItsWindowBeforeTheUntakenTurnPromotion() public {
+        _startInOrder();
+        address[3] memory named = [bob, carol, dave];
+        for (uint256 i = 0;; ++i) {
+            // The incumbent beats in the current slot, which is witnessed, and the clock moves on a slot.
+            while (schedule.promotionDueAt() > block.timestamp) {
+                schedule.witness();
+                _post(_incumbentHead());
+                _nextSlot(5, 240);
+            }
+            (bool skipped, bytes memory refusal) = address(schedule).call(abi.encodeCall(OperatorSchedule.skip, ()));
+            if (!skipped) {
+                assertEq(refusal, abi.encodeWithSelector(OperatorSchedule.NoQualifiedPosition.selector, turn));
+                assertEq(i, named.length, "a skip named each member but the drawn one");
+                break;
+            }
+            assertEq(schedule.turnOf(turn).candidate, named[i]);
+            uint64 dueAt = schedule.promotionDueAt();
+            assertEq(dueAt, schedule.skipDueAt(), "the promotion waits out the member's window");
+            vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.PromotionNotDue.selector, dueAt));
+            schedule.promote();
+        }
+        address before = vault.checkpointSigner();
+        schedule.promote();
+        assertEq(schedule.turnOf(turn).reason, 2, "the promotion passes once no skip can");
+        assertTrue(vault.checkpointSigner() != before);
+    }
+
     /// At every window the timelock can set under the rule in force, a turn left untaken while the
     /// incumbent beats comes due for a skip early enough that the skip's member takes it, in the switch
     /// budget, one interval and a head's inclusion, before the untaken-turn promotion is due, as
