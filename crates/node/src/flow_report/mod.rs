@@ -23,7 +23,7 @@ use engine_core::toxicity::HORIZON_MS;
 use engine_core::types::{MarketId, Millis, Side};
 
 use crate::PublishedLog;
-use crate::log::{self, LogEntry, SegmentedLog};
+use crate::log::{self, LogEntry, SegmentedLog, Stop};
 use collect::Collector;
 pub use report::Report;
 
@@ -46,7 +46,8 @@ pub struct FlowReportArgs {
     #[arg(long, value_parser = parse_published)]
     published: Millis,
     /// A leg the piece names, `MARKET:DIRECTION`: the market's symbol or id, and `buy` or `long`, `sell` or
-    /// `short`, the side of the fills. Repeat for each leg.
+    /// `short`, the side of the fills. A symbol names the market listed under it when the piece was published,
+    /// whatever it was called before or is called after. Repeat for each leg.
     #[arg(long = "leg", required = true)]
     legs: Vec<Leg>,
     /// How long before and after publication the baseline and the report's fills run, in hours.
@@ -162,15 +163,19 @@ pub fn run(args: FlowReportArgs) -> anyhow::Result<()> {
 }
 
 /// The report of the log at `path` for `legs` around `window`: every command applied, as a replay applies it, and
-/// each fill in a leg's market and direction collected as it is booked and marked as the engine marks it.
+/// each fill in a leg's market and direction collected as it is booked and marked as the engine marks it. A leg
+/// named by symbol is the market listed under that symbol when the piece was published (`named_by_id`), and the
+/// whole window is read by that market's id.
 /// Error cases:
 /// - the log cannot be read, or a command does not apply
-/// - a leg names a market the log never lists, or two legs name the same market and direction
+/// - a leg names a market the log never lists, or a symbol nothing was listed under when the piece was published,
+///   or two legs name the same market and direction
 pub(crate) fn build(path: &Path, legs: &[Leg], window: Window) -> anyhow::Result<Report> {
-    let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
+    let dir = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?.is_dir();
+    let legs = named_by_id(path, dir, legs, window.published)?;
     let mut engine = Engine::new();
-    let mut collector = Collector::new(legs, window)?;
-    let mut visit = |entry: LogEntry| {
+    let mut collector = Collector::new(&legs, window)?;
+    read_log(path, dir, |entry| {
         if let LogEntry::Command(command) = entry {
             let at = command.sequenced.seq;
             let events =
@@ -180,13 +185,74 @@ pub(crate) fn build(path: &Path, legs: &[Leg], window: Window) -> anyhow::Result
             engine.discard_changed_keys();
         }
         Ok(())
-    };
-    if found.is_dir() {
-        SegmentedLog::open_while_writing(path, &mut visit).map(drop)?;
-    } else {
-        log::read_file(path, &mut visit)?;
-    }
+    })?;
     collector.finish(&engine)
+}
+
+/// `legs` with each symbol replaced by the id of the market listed under it when the piece was published: after the
+/// last command stamped before `published`, which a first pass over the log applies and stops at. A market renamed
+/// since, or before, is found by the symbol the piece used, and its fills before the rename are the leg's too.
+/// A report with a symbol leg applies the commands before publication twice.
+/// Error cases:
+/// - the log cannot be read, or a command does not apply
+/// - the log's commands, or those before the publication, do not hold the publication time
+/// - nothing was listed under a leg's symbol then
+fn named_by_id(path: &Path, dir: bool, legs: &[Leg], published: Millis) -> anyhow::Result<Vec<Leg>> {
+    if legs.iter().all(|leg| matches!(leg.market, MarketRef::Id(_))) {
+        return Ok(legs.to_vec());
+    }
+    let mut engine = Engine::new();
+    let mut span: Option<(Millis, Millis)> = None;
+    let read = read_log(path, dir, |entry| {
+        if let LogEntry::Command(command) = entry {
+            let ts = command.sequenced.ts;
+            span = Some((span.map_or(ts, |(first, _)| first), ts));
+            if ts >= published {
+                return Err(Stop.into());
+            }
+            let at = command.sequenced.seq;
+            engine.apply(&command.sequenced).with_context(|| format!("command at seq {at} does not apply"))?;
+            engine.discard_changed_keys();
+        }
+        Ok(())
+    });
+    if let Err(error) = read
+        && !error.is::<Stop>()
+    {
+        return Err(error);
+    }
+    let (first_ts, last_ts) = span.context("the log holds no command")?;
+    ensure_holds(first_ts, last_ts, published)?;
+    legs.iter()
+        .map(|leg| match &leg.market {
+            MarketRef::Id(_) => Ok(leg.clone()),
+            MarketRef::Symbol(symbol) => {
+                let listed = engine.markets().values().find(|m| &m.spec.symbol == symbol);
+                let id = listed.map(|m| m.spec.id);
+                let id =
+                    id.with_context(|| format!("the log lists no market {symbol} when the piece was published"))?;
+                Ok(Leg { market: MarketRef::Id(id), side: leg.side })
+            }
+        })
+        .collect()
+}
+
+/// Checks that commands from `first_ts` to `last_ts` hold the publication.
+/// Error cases:
+/// - `published` is before `first_ts` or after `last_ts`
+pub(super) fn ensure_holds(first_ts: Millis, last_ts: Millis, published: Millis) -> anyhow::Result<()> {
+    ensure!(
+        (first_ts..=last_ts).contains(&published),
+        "the log's commands run from {first_ts} to {last_ts} ms, which does not hold the publication time {published}"
+    );
+    Ok(())
+}
+
+/// Reads the log at `path`, a directory of segments or a single file, entry by entry.
+/// Error cases:
+/// - the log cannot be read, or `visit` fails
+fn read_log(path: &Path, dir: bool, mut visit: impl FnMut(LogEntry) -> anyhow::Result<()>) -> anyhow::Result<()> {
+    if dir { SegmentedLog::open_while_writing(path, &mut visit).map(drop) } else { log::read_file(path, &mut visit) }
 }
 
 /// Creates `out`, which must not exist yet.
