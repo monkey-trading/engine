@@ -114,8 +114,7 @@ contract FaultProofTest is LivenessTest {
         vm.expectRevert(refused);
         faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, 1));
         // A release move adds a revision in a new generation; a head of the first names index 0, not 1.
-        vm.prank(alice);
-        registry.setRelease(_digest(1), CONFIG);
+        _moveRelease(alice, 200, 0);
         (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, a.position);
         assertEq(revisions.length, 2);
         vm.expectRevert(refused);
@@ -137,8 +136,7 @@ contract FaultProofTest is LivenessTest {
     function test_AProofCostsTheSameHoweverManyRevisionsTheMemberAdds() public {
         // The member moves to its own release again and again, each move a revision of the turn.
         for (uint256 i = 0; i < 300; ++i) {
-            vm.prank(alice);
-            registry.setRelease(_digest(1), CONFIG);
+            _moveRelease(alice, 200, i);
         }
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, a.position);

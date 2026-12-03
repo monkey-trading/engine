@@ -55,6 +55,20 @@ contract ReleaseChangeTest is RegistryTest {
         assertTrue(registry.isEligible(bob), "the upgraded operator stays listed and eligible");
     }
 
+    function test_AMoveToTheReleaseTheCandidateHoldsIsRefused() public {
+        uint64 effectiveAt = _elect(bob, 2);
+        vm.warp(effectiveAt);
+        // The operator in effect holds release 2.
+        vm.expectRevert(OperatorRegistry.ReleaseUnchanged.selector);
+        vm.prank(bob);
+        registry.setRelease(_digest(2), CONFIG);
+        // A candidate that is not the operator holds the release it registered.
+        _candidate(carol, 30_000e18, 3);
+        vm.expectRevert(OperatorRegistry.ReleaseUnchanged.selector);
+        vm.prank(carol);
+        registry.setRelease(_digest(3), CONFIG);
+    }
+
     function test_AMoveIsOneWayUntilTheTimelockApprovesTheReleaseLeftAgain() public {
         uint64 effectiveAt = _elect(bob, 2);
         vm.warp(effectiveAt);

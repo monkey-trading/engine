@@ -301,6 +301,7 @@ contract OperatorRegistry {
     error ReleaseTaken(address candidate);
     error BondBelowMinimum(uint256 bond, uint256 minimum);
     error OperatorCannotLeave();
+    error ReleaseUnchanged();
     error UnauthorizedAdminKey();
     error RotationUnchanged(bool enabled);
     error EpochNotEnded(uint256 endsAt);
@@ -499,7 +500,8 @@ contract OperatorRegistry {
     /// effect, its operator release moves too: while rotation is on the vault names the new release
     /// at once, the running release hands it the keys and the log, and `syncRelease` folds the change
     /// into the vault's generation. An operator the timelock installed moves the same way. A move
-    /// is one-way: the approval of each release it leaves is withdrawn — the candidacy's, and for
+    /// is one-way, and refused (`ReleaseUnchanged`) for the release the caller already holds, which would
+    /// take a new generation for nothing: the approval of each release it leaves is withdrawn — the candidacy's, and for
     /// the operator in effect the one it ran, which a deployment or an installation may have named
     /// apart from its candidacy — so moving back needs the timelock to approve it again, as naming a
     /// release does while rotation is off. A candidate whose registered release was unapproved is
@@ -517,6 +519,7 @@ contract OperatorRegistry {
         if (!releaseApproved[keccak256(abi.encode(msg.sender, release))]) revert ReleaseNotApproved(release);
         _settle();
         bool operator = msg.sender == current.candidate;
+        if (release == (operator ? current.release : registered.release)) revert ReleaseUnchanged();
         if (pending.effectiveAt != 0 && (operator || msg.sender == pending.candidate)) revert ElectionPending();
         _leave(msg.sender, registered.release, release);
         registered.release = release;
