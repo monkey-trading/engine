@@ -253,11 +253,21 @@ def point_curve(track, mask_fn, spread_bps: float) -> tuple[np.ndarray, int]:
     return best, n
 
 
+def proposed_maxima() -> dict:
+    """Each market's proposed maximum distance in bps, from `slope`."""
+    return {r["symbol"]: r["max_distance_bps"] for r in io.read_rows("slope.csv")}
+
+
+def refused(priced: bool, widened: float, top: float) -> bool:
+    """A stop is refused at a stress level when no distance the data price meets the share, or the widened minimum is above the maximum."""
+    return not priced or widened > top
+
+
 def stage_stress() -> None:
     """The minimum distance that holds the premium within its share of the distance when the market's cost per trigger
     is what it was after the hours the engine's stress levels act in: the loaded curve times the stressed-to-normal ratio."""
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
-    top = {r["symbol"]: r["max_distance_bps"] for r in io.read_rows("slope.csv")}  # the proposed maximum, from `slope`
+    top = proposed_maxima()
     curves = {}
     for r in io.read_rows("premium_curves.csv"):
         curves.setdefault(r["symbol"], {})[r["distance_bps"]] = r["loaded_bps"]
@@ -279,7 +289,7 @@ def stage_stress() -> None:
             rows.append({"symbol": t.symbol, "asset_class": t.asset_class, "level": level, "stress_entries": n,
                          "median_cost_ratio": float(np.nanmedian(filled)), "priced": at is not None,
                          "min_distance_bps": widened, "normal_min_distance_bps": base, "multiple": widened / base,
-                         "max_distance_bps": top[t.symbol], "refused": widened > top[t.symbol]})
+                         "max_distance_bps": top[t.symbol], "refused": refused(at is not None, widened, top[t.symbol])})
     io.write_rows("stress_widening_markets.csv", rows)
     out = []
     for cls in dict.fromkeys(r["asset_class"] for r in rows):

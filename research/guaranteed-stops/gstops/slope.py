@@ -1,13 +1,14 @@
 """The sloped premium: premium(d) = base + slope x (d - dmin), and the maximum distance it allows.
 
 The fixed premium at the minimum distance undercharges wider stops, so the proposal lets the premium
-rise with the distance, in the engine's integer form (tenths of a basis point, slope in milli):
+rise with the distance, in the proposed engine form (tenths of a basis point, slope in milli):
 
     premium_tenth(d) = base_tenth + ceil(slope_milli x (d - dmin) / 1000)
 
 For a candidate maximum distance D the slope is the least one at which every priced grid distance in
 (dmin, D] has premium x (1 + TOLERANCE) at or above its loaded cost per trigger. The maximum distance is
-the widest D whose sloped premium is within a third of D and within the engine's ceiling.
+the widest D whose sloped premium is within a third of D and within the engine's 1,000 bps ceiling, and
+no wider than the last distance priced without a gap from the minimum distance.
 """
 
 import math
@@ -31,7 +32,7 @@ def milli_up(slope_bps: float) -> int:
 
 
 def premium_tenth(base_bps: float, slope_milli: int, d: float, d_min: float) -> int:
-    """The engine's premium at distance `d` in tenths of a bp."""
+    """The proposed engine form of the premium at distance `d` in tenths of a bp."""
     return round(base_bps * 10) + math.ceil(slope_milli * (d - d_min) / 1000 - 1e-9)
 
 

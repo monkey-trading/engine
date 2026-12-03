@@ -45,7 +45,7 @@ def test_slope_rounds_up_to_an_integer_and_floors_at_one():
     assert slope.fit_slope(GRID, loaded, 2, 10, BASE) == 1
 
 
-def test_premium_arithmetic_is_the_engines():
+def test_premium_arithmetic_is_the_proposed_engine_form():
     assert slope.premium_tenth(8.1, 2127, 30, 30) == 81
     assert slope.premium_tenth(8.1, 2127, 130, 30) == 81 + 213  # ceil(212.7)
     assert slope.premium_tenth(8.1, 1, 31, 30) == 82            # any rise rounds up to a tenth
@@ -86,8 +86,8 @@ def test_fallback_is_the_minimum_distance_with_slope_one():
     assert f["top"] == 2 and f["slope_milli"] == 1 and f["premium_tenth"] == 50
 
 
-def test_qualification_uses_the_engines_rounded_premium():
-    # slope 5825: the continuous premium at 50 is 16.65, within 50 / 3 = 16.667, but the engine's is 16.7, over it
+def test_qualification_uses_the_rounded_premium():
+    # slope 5825: the continuous premium at 50 is 16.65, within 50 / 3 = 16.667, but the proposed engine form gives 16.7, over it
     grid, loaded = np.array([30.0, 50]), np.array([5.0, 20.8125])
     f = slope.fit(grid, loaded, 0, 5.0)
     assert f["top"] == 0
@@ -104,24 +104,36 @@ def test_round_up_tenth():
     assert slope.round_up_tenth(11.4261) == 11.5
 
 
-def test_slope_rows_on_a_two_market_fixture():
+def test_slope_rows_on_a_three_market_fixture():
     from gstops import sim, stages
 
     grid = sim.DISTANCES * 1e4
-    i30, i50, i75 = (int(np.argmin(np.abs(grid - d))) for d in (30, 50, 75))
+    costs = {"AAA": {30: 8.00063, 50: 9.0, 75: 12.0}, "BBB": {30: 8.0, 50: 9.0}, "CCC": {150: 30.0, 175: 31.0}}
     rows = []
-    for sym, costs in (("AAA", {30: 8.00063, 50: 9.0, 75: 10.0}), ("BBB", {30: 8.0, 50: 9.0})):
-        for d in grid:
-            c = costs.get(round(d))
-            rows.append({"symbol": sym, "distance_bps": d, "loaded_bps": "" if c is None else c})
-    premium_rows = [{"symbol": s, "asset_class": "x", "min_distance_bps": 30.0, "premium_bps": p, "max_distance_bps": 30.0}
-                    for s, p in (("AAA", 8.00063), ("BBB", 8.0))]
+    for sym, c in costs.items():
+        for d in grid:  # the committed CSV holds 175 where the grid holds 175.00000000000003
+            rows.append({"symbol": sym, "distance_bps": int(round(d)), "loaded_bps": c.get(int(round(d)), "")})
+    premium_rows = [{"symbol": s, "asset_class": "x", "min_distance_bps": m, "premium_bps": p, "max_distance_bps": m}
+                    for s, m, p in (("AAA", 30.0, 8.00063), ("BBB", 30.0, 8.0), ("CCC", 150.0, 30.0))]
     out = {r["symbol"]: r for r in stages.slope_rows(premium_rows, rows)}
-    a, b = out["AAA"], out["BBB"]
-    assert a["base_premium_bps"] == 8.1 and b["base_premium_bps"] == 8.0
-    # AAA: priced to 75; slope from the worst of 50 and 75 against base 8.1
-    need = max((9.0 / 1.25 - 8.1) / 20, (10.0 / 1.25 - 8.1) / 45, 0.0001)
-    assert a["slope_milli"] == max(1, int(np.ceil(need * 1e4 - 1e-9))) and a["max_distance_bps"] == 75.0
-    assert a["priced_distances_used"] == i75 - i30 == 2 and a["fixed_premium_max_distance_bps"] == 30.0
-    # BBB: unpriced after 50
-    assert b["max_distance_bps"] == 50.0 and b["priced_distances_used"] == i50 - i30 == 1
+    a, b, c = out["AAA"], out["BBB"], out["CCC"]
+    # AAA: the base rounds up to 8.1; 75 binds, (12 / 1.25 - 8.1) / 45 = 0.0333 -> 334 milli (356 on the unrounded base)
+    assert a["base_premium_bps"] == 8.1 and a["slope_milli"] == 334 and a["max_distance_bps"] == 75.0
+    assert a["premium_at_max_bps"] == 9.7 and a["priced_distances_used"] == 2
+    # BBB: unpriced after 50, costs under the base, so the floor slope
+    assert b["slope_milli"] == 1 and b["max_distance_bps"] == 50.0 and b["priced_distances_used"] == 1
+    # CCC: its 175 bps cell is found whatever the float spelling of the grid distance
+    assert round(c["max_distance_bps"], 6) == 175.0 and c["slope_milli"] == 1 and c["priced_distances_used"] == 1
+    assert c["premium_at_max_bps"] == 30.1 and c["fixed_premium_max_distance_bps"] == 150.0
+
+
+def test_stress_reads_the_proposed_maxima_and_refuses_the_unpriced(tmp_path, monkeypatch):
+    from gstops import io, stages
+
+    (tmp_path / "slope.csv").write_text("symbol,max_distance_bps\nBTC-USD,1000\nWTI,75\n")
+    monkeypatch.setattr(io, "RESULTS", tmp_path)
+    top = stages.proposed_maxima()
+    assert top == {"BTC-USD": 1000, "WTI": 75}
+    assert stages.refused(True, 200.0, top["BTC-USD"]) is False
+    assert stages.refused(True, 200.0, top["WTI"]) is True
+    assert stages.refused(False, 1000.0, top["BTC-USD"]) is True

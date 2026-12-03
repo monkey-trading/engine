@@ -114,7 +114,7 @@ def events_section() -> str:
     return ("## Earnings gaps in the window against the history\n\n"
             + table(["Share", "Releases", "Mean absolute gap bps", "In window", "Window mean bps", "Window over history"], window)
             + "\n\n## The checked share's largest gaps in the window\n\n" + table(["Share", "Date", "Hourly bars bps", "Daily bars bps"], largest)
-            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Share", "Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Max distance bps"], sens))
+            + "\n\n## The checked share's row with its largest gaps changed\n\n" + table(["Share", "Scenario", "Gaps changed", "Min distance bps", "Premium bps", "Fixed-premium max distance bps"], sens))
 
 
 def write() -> None:

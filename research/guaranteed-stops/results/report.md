@@ -522,7 +522,7 @@ Total cap over the total house cap: 0.204
 
 ## The checked share's row with its largest gaps changed
 
-| Share | Scenario | Gaps changed | Min distance bps | Premium bps | Max distance bps |
+| Share | Scenario | Gaps changed | Min distance bps | Premium bps | Fixed-premium max distance bps |
 | --- | --- | --- | --- | --- | --- |
 | MSFT | committed | 0 | 750 | 178.9 | 1000 |
 | MSFT | without 2026-07-30 | 1 | 175 | 56.0 | 200 |
