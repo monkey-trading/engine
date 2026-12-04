@@ -193,9 +193,26 @@ pub(crate) fn old_genesis_log(
         AdminCommand::ActivateProtocol { version },
     ];
     // A node before `V95` started no senior notes in its genesis.
+    // A node before `V103` listed no knock-out markets, which take their underlying's terms as that version reads them.
+    let knock_outs: Vec<_> = genesis
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::Admin(AdminCommand::UpsertMarket(spec)) if spec.knock_out.is_some() => Some(spec.id),
+            _ => None,
+        })
+        .filter(|_| version < ProtocolVersion::V103)
+        .collect();
     let genesis = genesis
         .into_iter()
-        .filter(|cmd| version >= ProtocolVersion::V95 || !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))));
+        .filter(|cmd| version >= ProtocolVersion::V95 || !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))))
+        .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::UpsertMarket(spec)) if knock_outs.contains(&spec.id)))
+        .map(|cmd| match cmd {
+            Command::Admin(AdminCommand::SetCloseSpreadCeilings { mut ceilings }) => {
+                ceilings.retain(|ceiling| !knock_outs.contains(&ceiling.market));
+                Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings })
+            }
+            other => other,
+        });
     let opening = setup.map(Command::Admin).into_iter().chain(genesis).collect();
     for commands in [opening, after].into_iter().filter(|commands: &Vec<Command>| !commands.is_empty()) {
         for cmd in commands {

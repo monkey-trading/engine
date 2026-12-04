@@ -323,7 +323,7 @@ fn the_committed_anvil_config_loads_with_evm_custody_and_no_genesis_capital() {
     let cfg = NodeConfig::load(Path::new(ANVIL)).unwrap();
     assert_eq!(cfg.custody.provider, CustodyProvider::Evm);
     assert_eq!(cfg.custody.evm.unwrap().finality_tag, FinalityTag::Safe);
-    assert_eq!(cfg.genesis.house_capital, Fixed::ZERO);
+    assert_eq!(cfg.genesis.house_capital, engine_core::Fixed::ZERO);
 }
 
 #[test]
@@ -410,6 +410,7 @@ fn the_committed_venue_feeds_price_both_crypto_markets_from_coinbase_and_kraken(
     assert_eq!(venues, [Venue::Coinbase, Venue::Kraken]);
     for conn in connections {
         let markets: Vec<MarketId> = conn.symbols.iter().map(|s| s.market).collect();
+        // The knock-out markets, 41 and 42, take BTC-USD's quotes in the engine and are named by no feed.
         assert_eq!(markets, [1, 2], "{}", conn.venue.name());
     }
 }

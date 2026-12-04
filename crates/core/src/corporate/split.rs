@@ -11,6 +11,7 @@ use crate::engine::Engine;
 use crate::event::{CancelReason, Event};
 use crate::fixed::Rounding;
 use crate::levels::{LevelsRemoved, PositionLevels, Trail};
+use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, OrderId, Side};
 
 /// Why a split fails when a scaled position quantity leaves the input bound.
@@ -148,7 +149,8 @@ impl Engine {
                         !lost && best.is_none_or(|best| !trail.stop(best).is_valid_input())
                     });
                     let keeps = !qty.is_zero() && !lost && !unpriceable;
-                    let kept = keeps.then(|| scale_levels(levels, side, old, new)).flatten();
+                    let guarded = self.protocol_version >= ProtocolVersion::V103;
+                    let kept = keeps.then(|| scale_levels(levels, side, old, new, guarded)).flatten();
                     dropped = kept.is_none().then_some(levels);
                     levels_change = Some(kept);
                 }
@@ -174,7 +176,7 @@ impl Engine {
                 let qty = scale_quantity(order.qty, new, old)?.0;
                 // From `V79` an entry order's levels scale as its position's would.
                 let named = PositionLevels::named(order.take_profit, order.stop_loss, order.trail_bps);
-                let levels = named.map(|levels| scale_levels(levels, order.side, old, new));
+                let levels = named.map(|levels| scale_levels(levels, order.side, old, new, false));
                 match (scaled, levels) {
                     (Some((kind, price)), None | Some(Some(_)))
                         if price.is_positive() && !qty.is_zero() && qty <= Fixed::MAX_INPUT =>
@@ -339,7 +341,7 @@ impl Engine {
 /// A position's levels on `side` (long for a buy) scaled by `new / old` as resting orders' prices are:
 /// its take profit as a limit closing it, its stop loss as a stop, so neither fires sooner; `None` when
 /// either rounds to zero or leaves the input bound.
-fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32) -> Option<PositionLevels> {
+fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32, guarded: bool) -> Option<PositionLevels> {
     // The take profit closes a long as a sell limit, rounded up, and the stop loss as a sell stop,
     // rounded down; a short's the other way.
     let (take, stop) = match side {
@@ -350,13 +352,34 @@ fn scale_levels(levels: PositionLevels, side: Side, old: u32, new: u32) -> Optio
         None => Some(None),
         Some(level) => scale(level, old, new, rounding).ok().filter(|price| price.is_valid_input()).map(Some),
     };
+    // From `V103` a take profit scaled out of range goes alone: a guaranteed stop is a promise its level keeps.
+    let take_profit = match scaled(levels.take_profit, take) {
+        Some(scaled) => scaled,
+        None if guarded && levels.guaranteed => None,
+        None => return None,
+    };
+    // A guaranteed stop's level is held to the nearest price the book keeps when scaling would take it past one.
+    let stop_loss = match (levels.stop_loss, guarded && levels.guaranteed) {
+        (Some(level), true) => Some(clamped(scale(level, old, new, stop), level, old, new)),
+        (level, _) => scaled(level, stop)?,
+    };
     Some(PositionLevels {
-        take_profit: scaled(levels.take_profit, take)?,
-        stop_loss: scaled(levels.stop_loss, stop)?,
+        take_profit,
+        stop_loss,
         trail: levels.trail,
         guaranteed: levels.guaranteed,
         premium_tenth_bps: levels.premium_tenth_bps,
     })
+}
+
+/// `scaled`, a level's scaling by `new / old`, or the nearest valid price when it is unrepresentable or leaves the
+/// input bound: the smallest price when the split shrinks the level, the largest when it grows it.
+fn clamped(scaled: Result<Fixed, String>, level: Fixed, old: u32, new: u32) -> Fixed {
+    match scaled {
+        Ok(price) if price.is_valid_input() => price,
+        _ if new > old || level.is_zero() => Fixed::from_raw(1),
+        _ => Fixed::MAX_INPUT,
+    }
 }
 
 /// `value × numerator / denominator`, rounded once as `rounding` says.
@@ -383,4 +406,32 @@ fn positive_price(value: Fixed, numerator: u32, denominator: u32, rounding: Roun
 fn scale_quantity(qty: Fixed, new: u32, old: u32) -> Result<(Fixed, i128), String> {
     let product = qty.raw().checked_mul(new.into()).ok_or(OVERFLOW)?;
     Ok((Fixed::from_raw(product / i128::from(old)), product % i128::from(old)))
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn a_take_profit_scaled_out_of_range_goes_alone_from_a_guaranteed_stop_and_from_it_only() {
+        let (take_profit, stop_loss) = (Fixed::from_int(600_000_000), Fixed::from_int(400_000_000));
+        let ordinary =
+            PositionLevels { take_profit: Some(take_profit), stop_loss: Some(stop_loss), ..Default::default() };
+        let guaranteed = PositionLevels { guaranteed: true, ..ordinary };
+        // Doubled, the take profit leaves the input bound and the stop loss stays inside it.
+        let kept = scale_levels(guaranteed, Side::Buy, 2, 1, true).expect("the guarantee stays");
+        assert_eq!(
+            (kept.take_profit, kept.stop_loss, kept.guaranteed),
+            (None, Some(Fixed::from_int(800_000_000)), true)
+        );
+        // A stop scaled out of range is held to the nearest price instead, so the guarantee outlives the split.
+        let stop_out =
+            PositionLevels { stop_loss: Some(Fixed::from_int(600_000_000)), take_profit: None, ..guaranteed };
+        assert_eq!(scale_levels(stop_out, Side::Buy, 2, 1, true).unwrap().stop_loss, Some(Fixed::MAX_INPUT));
+        let tiny = PositionLevels { stop_loss: Some(Fixed::from_raw(1)), take_profit: None, ..guaranteed };
+        assert_eq!(scale_levels(tiny, Side::Buy, 1, 2, true).unwrap().stop_loss, Some(Fixed::from_raw(1)));
+        // Before the version, and for an ordinary stop, both levels go.
+        assert_eq!(scale_levels(guaranteed, Side::Buy, 2, 1, false), None);
+        assert_eq!(scale_levels(ordinary, Side::Buy, 2, 1, true), None);
+    }
 }

@@ -28,8 +28,15 @@ impl Engine {
         })?;
         let nav = self.house_nav();
         let after = Self::guaranteed_worst_case(state, state.guaranteed_notional + delta);
-        let market_cap = self.market_cap(&state.spec, nav).mul_bps_rounded(spec.cap_bps, Rounding::Down);
-        if after > market_cap {
+        // From `V103` a market and its knock-out markets, which share its house cap, share its guaranteed-stop cap too.
+        let root = self.exposure_root(market);
+        let family: Fixed = std::iter::once(root)
+            .chain(self.knock_outs_of(root))
+            .filter(|id| *id != market)
+            .map(|id| Self::guaranteed_worst_case(&self.markets[&id], self.markets[&id].guaranteed_notional))
+            .fold(after, |sum, other| sum + other);
+        let market_cap = self.market_cap(&self.markets[&root].spec, nav).mul_bps_rounded(spec.cap_bps, Rounding::Down);
+        if family > market_cap {
             return Err(Reject::GuaranteedStopCap { scope: GuaranteedStopCapScope::Market });
         }
         let total = self.markets.iter().fold(Fixed::ZERO, |total, (id, other)| {

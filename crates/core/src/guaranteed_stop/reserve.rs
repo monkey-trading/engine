@@ -42,7 +42,8 @@ impl Engine {
     /// position as it stands, in USD. It joins the initial requirement (`Engine::equity_and_initial_requirement_at`),
     /// not the close-out level.
     pub(crate) fn guaranteed_reserve(&self, acct: &Account) -> Fixed {
-        self.guaranteed_premiums(acct).values().fold(Fixed::ZERO, |total, premium| total + *premium)
+        let premiums = self.guaranteed_premiums(acct).values().fold(Fixed::ZERO, |total, premium| total + *premium);
+        premiums + self.knock_out_margin(acct)
     }
 
     /// `account`'s guaranteed stop in `market`'s contribution to the market's guaranteed notional: its

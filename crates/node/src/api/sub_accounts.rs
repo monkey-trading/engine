@@ -43,7 +43,7 @@ pub(super) async fn open_sub_account(
     }
     let request_hash = hash(&signature_domain(&s), request.auth.nonce, request.auth.expires_at);
     let evidence = api_screen(&s, peer, standing, request_hash, SlotFor::Kind(SlotKind::Opening)).await?;
-    Ok(Json(s.submit(Command::AccessOpenSubAccount { request, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessOpenSubAccount { request, evidence }).await?))
 }
 
 /// Moves cash between two of the owner's accounts, on the owner's wallet signature and screening; the
@@ -76,7 +76,7 @@ pub(super) async fn transfer(
     // Cash into an account holding positions moves it away from its close-out level.
     let kind = SlotFor::reducing(move |e| e.accounts().get(&to).is_some_and(|held| !held.positions.is_empty()));
     let evidence = api_screen(&s, peer, standing, request_hash, kind).await?;
-    Ok(Json(s.submit(Command::AccessTransferFunds { request, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessTransferFunds { request, evidence }).await?))
 }
 
 /// Refuses while the log records no sub-account factory, so no request lands in the log only to be refused.

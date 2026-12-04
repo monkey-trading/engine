@@ -1,5 +1,6 @@
 //! `GET /v1/accounts/{address}/history`: an account's events from the history index, newest first,
-//! a page at a time. History is public, like the log it is derived from.
+//! a page at a time. History is public, like the log it is derived from. A bear knock-out's fills are shown as the
+//! trader made them (`trader_view`).
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -8,6 +9,7 @@ use serde::Deserialize;
 use tracing::field::display;
 use tracing::{Span, error};
 
+use crate::api::trader_view::{Bears, directional};
 use crate::api::{ApiError, ApiResult, ApiState};
 use crate::history::{KINDS, Page, PageQuery};
 use crate::log::Offset;
@@ -57,5 +59,11 @@ pub async fn history(
         error!(alert = "history_unreadable", "{e:#}");
         ApiError::Internal
     })?;
-    page.map(Json).ok_or(ApiError::CatchingUp)
+    let mut page = page.ok_or(ApiError::CatchingUp)?;
+    // The index holds the engine's events; a bear knock-out's fills are shown as the trader made them.
+    if page.events.iter().any(|row| directional(&row.event)) {
+        let bears = s.read(Bears::of).await?;
+        page.events.iter_mut().for_each(|row| bears.turn(&mut row.event));
+    }
+    Ok(Json(page))
 }

@@ -103,16 +103,17 @@ impl Engine {
             .zip(req.auth.as_ref())
             .map(|(domain, auth)| order_hash(&domain, req, auth.nonce, auth.expires_at))
             .unwrap_or_default();
-        if let Err(reason) = authorised
+        // From `V103` an order in a knock-out market fills in the underlying's direction (`validate_turned`).
+        let checked = authorised
             .and_then(|()| {
                 self.check_access(Some(req.account), None, request_hash, evidence, false, true)
                     .map_err(|reason| Reject::Access { reason })
             })
-            .and_then(|()| self.validate_order(req))
-        {
-            return reject(reason, events);
+            .and_then(|()| self.validate_turned(req));
+        match checked {
+            Err(reason) => reject(reason, events),
+            Ok(turned) => self.place_validated(turned.as_ref().unwrap_or(req), FillCause::Order, events),
         }
-        self.place_validated(req, FillCause::Order, events);
     }
 
     /// Fills or rests an order that has passed authorisation, access screening and validation, its fill

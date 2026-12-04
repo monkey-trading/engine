@@ -608,6 +608,7 @@ specification and its state.
 | `weekend_margin_bps`, `weekend_margin` | The margin rate over the market's weekend gap, and when it next applies, as described below. Both are absent for a market without a weekend margin. The production trading settings give no market a weekend margin. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
 | `guaranteed_stop` | Present only for a market that offers guaranteed stops: `premium_tenth_bps`, the premium in tenths of a basis point of the position's value at the stop's level; `min_distance_bps`, how far beyond the closing price a guaranteed stop must lie at stress level 0; `gap_budget_bps`, the gap the house assumes when it sizes its worst-case loss; and `cap_bps`, the share of the market's house cap that loss may reach. The distance widens by the market's stress level. A market that names them also has `max_distance_bps`, how far beyond the closing price a guaranteed stop may lie, and `stress_multiples`, the multiples of `min_distance_bps` at stress levels 1 and 2 as `level_1_bps` and `level_2_bps` in basis points of it (10000 is once). A market that names `premium_slope_milli` charges a premium that rises with distance: the rate is `premium_tenth_bps` for a stop at the minimum distance, plus that many milli-tenths of a basis point for each whole basis point (rounded up) beyond the minimum distance at the stress level the stop is set at, fixed when the stop is set or moved. The maximum distance widens with the stress level by the same multiple as the minimum. A market that names no multiples widens the distance by the stress table's size-spread multiple. |
+| `knock_out` | Present only for a knock-out market: its `direction`, `bull` or `bear`, and the `underlying` market whose price it follows, as described under [Knock-outs](#knock-outs). |
 | `open` | Whether the market's exchange is open now. |
 | `reduce_only` | Whether the market accepts only trades that reduce a position, by its own setting or because every market is reduce-only. |
 | `mark` | The market's last reference price, or `null` before its first. |
@@ -779,8 +780,8 @@ prices.
 | `initial_margin` | The equity that a trade adding risk, or a withdrawal, must leave. It charges each band at least the account's volume tier's margin floor, and applies weekend margins from two hours before a market's weekend gap. While the protocol parameters name offset groups, it is `portfolio_margin.initial_margin`. |
 | `maintenance_margin` | The equity below which the account is closed out, which is `margin` at the close-out level, or, while the protocol parameters name offset groups, `portfolio_margin.maintenance_margin`. |
 | `withdrawable` | The cash a withdrawal may take now. |
-| `max_leverage` | For every listed market, the most leverage a position opened now could reach. |
-| `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. |
+| `max_leverage` | For every listed market, the most leverage a position opened now could reach. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
+| `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. A knock-out position is always positive, as described under [Knock-outs](#knock-outs). |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
 | `toxicity_bps` | Kept for logs written under earlier rules, and always 0 under the current rules. |
@@ -790,6 +791,7 @@ prices.
 | `weekend_margins` | By market, for each position in a market with a weekend margin: the market's `weekend_margin` fields and `required`, the margin requirement the account must meet over the gap at the current prices. Absent when there is none. The production trading settings give no market a weekend margin, so the production trading server leaves the field out of every account. |
 | `levels` | By market, each position's `take_profit` and `stop_loss`, and for a trailing stop its `trail_bps` and the `trailing_stop` it stands at now. `guaranteed_stop: true` on a stop loss that is guaranteed. A level that is not set is left out, and the field is absent while no position has one. |
 | `guaranteed_stops` | By market, the premium that each guaranteed stop would charge now on its position, in US dollars. The total is held back from `withdrawable` and counts in `initial_margin`. Absent while no position has one. |
+| `knock_outs` | By market, each knock-out position's `level`, the `premium` it would pay if the level were reached and its `margin`, the most the position can lose, the premium and margin in US dollars and the level in the market's quote currency. Both are held back from `withdrawable` and count in `initial_margin`. Absent while no position is a knock-out. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
@@ -834,10 +836,11 @@ while a member the account holds cannot trade, its market shut or without a pric
 
 ### Previewing an order
 
-`GET /v1/accounts/{address}/preview?market={id}&side={buy|sell}&qty={qty}&reduce_only={bool}` answers
+`GET /v1/accounts/{address}/preview?market={id}&side={buy|sell}&qty={qty}&reduce_only={bool}&level={price}` answers
 what a market order of exactly that size would do now, were it processed next with nothing moved, from
-the same pricing and checks an order runs. `reduce_only` is optional and false by default. Screening and
-an order's take profit and stop loss are not part of it. The answer is read off the server's copy of the
+the same pricing and checks an order runs. `reduce_only` is optional and false by default. `level` is optional and
+applies only to a buy in a knock-out market, where it is the level the order would name, as described under
+[Knock-outs](#knock-outs). Screening and an order's take profit and stop loss are not part of it. The answer is read off the server's copy of the
 account, like the account read, and is limited by the client's request rate like every read. It answers
 404 for an account that has never been credited, and 400 for a malformed address or parameter.
 
@@ -854,6 +857,8 @@ account, like the account read, and is limited by the client's request rate like
 | `account`, `market`, `side`, `qty`, `reduce_only` | The order previewed. |
 | `fill` | The fill: its quantity `qty`, which for a reduce-only order is at most the position; its average price `price`, spread included; the reference price `mid`; the spread `spread_bps`; and `increases`, whether it grows the position. `null` when the order cannot be priced, and `refused` says why. |
 | `equity`, `initial_margin`, `maintenance_margin` | The account's equity, initial margin and maintenance margin after the fill, the order's market valued at `mid` and every other at its current price. When `fill` is `null`, the account as it is now. |
+| `level` | The `level` the request named. Absent when it named none. |
+| `knock_out` | For a buy in a knock-out market that names a level: the `level`, the `premium` the position the order leaves would pay if the level were reached, and the `margin` it would hold back, the most it could lose, both in US dollars. Absent otherwise. |
 | `refused` | Why the order would be rejected, as a rejection reason, or `null` when it would be executed. |
 
 While the protocol parameters name offset groups, whether an order is admitted can depend on its size
@@ -1216,6 +1221,57 @@ A request or order marking a guaranteed stop can be refused with these reasons, 
 
 A request signs `SetPositionLevelsGuaranteed`, and an order `OrderWithGuaranteedStop`, when it marks
 a guaranteed stop, as the table of signed requests shows.
+
+### Knock-outs
+
+A knock-out market is a bull or a bear market of another market, its underlying, and follows the underlying's
+price. The market read names it by `knock_out`, with its `direction` and its `underlying`. A trader buys a knock-out
+to hold a position whose loss is fixed in advance: the trader names a level when buying, and the position closes at
+exactly that level if the price reaches it, however fast the price moves. A bull knock-out gains when the underlying
+rises and its level lies below the price. A bear knock-out gains when the underlying falls and its level lies above
+the price.
+
+Every answer shows a knock-out as the trader made it. A buy is a buy and the position is positive, in a bull market
+and in a bear market alike. This holds for the answer to every request that sequences a command, the
+account read, the history, the quote ladder and the preview. The house figures, `/v1/house` and the position
+maps, count a knock-out market's positions in the underlying's direction, as the house holds them, so that a bull and
+a bear of one underlying net. Prices, levels and profit and loss are the same
+whichever way a position is shown. The stream of the public log is the exception. It carries the log as the engine
+recorded it, where the position of a bear knock-out is held as a short in the underlying and the buy of a bear
+knock-out is recorded as a sale, so that a replay of the log reproduces the signed roots.
+
+To open a position, send a market order with `side` `buy` that names the level as `stop_loss` and sets
+`guaranteed_stop` to true. A knock-out market takes market orders only. An order that adds to a position names the
+level the position already holds, and no request moves the level afterwards. The level must lie beyond the
+guaranteed-stop minimum distance, and the most it can lie from the price is the distance at which the position's
+margin equals its value: for a bear knock-out, twice the price. The level must also lie at least the account's
+volume tier margin floor from the price the order opens at, 5% at tier 0 and 2% at tier 1, and the wider distance
+applies; an order inside it is refused naming the tier, and so is its preview. The level is a guaranteed stop, so
+it also lies within the market's maximum distance, and the minimum distance widens by the market's stress multiples
+(`GuaranteedStopTooFar`, `GuaranteedStopTooClose`). The premium rate that rises with distance is recorded with the
+level, in the account read's `levels`, and the preview shows the premium at that rate. An order that adds to a position
+holds the same distance to its level, measured from the price it fills at, and is refused while the held level lies
+nearer; close the position and open it again to add. A `take_profit` may be named with the order, or set
+afterwards with `POST /v1/positions/levels`, which cannot name a stop loss, a trail or a guarantee for a knock-out.
+
+A sell only reduces a position. It closes at most what the position holds, names no level, and is refused when
+there is no position to reduce.
+
+The account pays a premium only when the level is reached, the market's guaranteed-stop rate on the value of the
+position at the level, as a guaranteed stop does, in the `premium` of the `guaranteed_stop_filled` event. While the
+position is open, that premium and its margin, the units multiplied by the distance from the entry price to the
+level, are held back from `withdrawable` and counted in `initial_margin`, and the account read shows them in
+`knock_outs`. Closing the position, or part of it, before the level is reached costs nothing, and the part closed is
+released in proportion.
+
+`GET /v1/accounts/{address}/preview` answers a buy with the `level` it names, and gives the premium and the margin
+the order would take in `knock_out`.
+
+A request that a knock-out market does not allow is refused with this reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `knock_out_unavailable` | The order is not a market order, a buy is reduce-only, names no guaranteed stop loss, names a trail, or names another level than the position holds, a sell has no position to reduce or names a level, a level lies nearer the price than the account's tier margin floor, or the floor is wider than the market's maximum distance, a bear knock-out's level lies above twice the price, or a levels request names a stop loss, a trail or a guarantee. The rejection gives a `reason` text. |
 
 ### Trailing stops
 
@@ -2066,7 +2122,7 @@ has changed. The server reads quotes only after the log has moved, and at most o
 `ask` is what a buy pays and `bid` what a sell receives, each a list of steps by size. An order
 takes the price of the first step whose `qty` is at least its own, and that price is the average
 price for an order of the step's whole size. There is a step at the top of each spread band the
-account would reach, and a last step at the largest order the account can open. A step that the
+account would reach, and a last step at the largest order the account can open. In a knock-out market the quote is the trader's: `ask` is the price of a buy, `bid` the price of a sell that only reduces, and `close` sells a position shown as positive. A step that the
 account cannot open carries `declined`, with the reason `insufficient_margin`, `weekend_margin` or
 `house_capacity`. A step's `declined` is the answer for an order of exactly the step's size. While the
 protocol parameters name offset groups, an order between two steps can be declined when both steps

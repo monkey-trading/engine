@@ -167,7 +167,7 @@ impl Engine {
                 return Some(adjusted);
             }
             // No opening margin check may see another market's pre-split books at this instant.
-            self.advance_markets(None, events);
+            self.advance_markets(&[], events);
             if adjusted {
                 self.check_all_closeouts(events);
             }

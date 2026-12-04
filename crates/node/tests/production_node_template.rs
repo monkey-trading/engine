@@ -79,7 +79,9 @@ fn the_share_markets_are_quoted_by_massive_and_alpacas_consolidated_feed() {
         cfg.genesis.markets.iter().filter(|m| (40..=59).contains(&m.id)).map(|m| (m.id, m.symbol.clone())).collect();
     assert_eq!(shares.len(), 20);
     for conn in [alpaca, stocks] {
-        let quoted: Vec<(u32, String)> = conn.symbols.iter().map(|s| (s.market, s.symbol.clone())).collect();
+        // The shares' knock-out markets are named by no feed: the engine prices them from the shares' quotes.
+        let quoted: Vec<(u32, String)> =
+            conn.symbols.iter().filter(|s| s.market > 39).map(|s| (s.market, s.symbol.clone())).collect();
         assert_eq!(quoted, shares, "{}", conn.url);
     }
 

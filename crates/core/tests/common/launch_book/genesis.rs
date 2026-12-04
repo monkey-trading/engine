@@ -49,6 +49,10 @@ struct Genesis {
     close_spread_ceilings: Vec<CloseSpreadCeiling>,
     #[serde(default)]
     notes: Option<NoteTerms>,
+    /// The node's loader derives the knock-out markets from it; the launch book trades the listed ones.
+    #[serde(default)]
+    #[allow(dead_code)]
+    knock_outs: Option<serde::de::IgnoredAny>,
 }
 
 /// The launch deployment's one-time inputs the node's two initialisations carry

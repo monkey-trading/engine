@@ -206,6 +206,11 @@ pub enum Reject {
     },
     /// A one-cancels-other pair sequenced before `V99` activated.
     OcoUnsupported,
+    /// From `V103`, an order or request a knock-out market does not take: an order that is not a market order, a
+    /// buy that names no guaranteed level, a sell that opens, an add at another level, or a change of the level.
+    KnockOutUnavailable {
+        reason: String,
+    },
 }
 
 /// Which cap a guaranteed stop would have passed.

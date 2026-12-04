@@ -9,7 +9,7 @@ use engine_core::auth::ClientAuth;
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Semaphore, broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::api::{ApiState, MAX_BACKFILLS, router};
@@ -34,7 +34,7 @@ impl Http {
         cfg.api.per_ip.per_second = 1_000_000.try_into().unwrap();
         cfg.api.per_ip.burst = 1_000_000.try_into().unwrap();
         let state = ApiState {
-            tx: mpsc::channel(1).0,
+            tx: crate::test_support::empty_engine_replies(),
             stream: broadcast::channel(1).0,
             attestation: Arc::new(
                 attest_bundle(

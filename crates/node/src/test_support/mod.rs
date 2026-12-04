@@ -302,6 +302,21 @@ pub fn dev_config() -> NodeConfig {
     NodeConfig::load(Path::new(DEV_CONFIG)).expect("dev config loads")
 }
 
+/// A sequencer's channel that answers the API's reads from an engine with no market, for a test API with none:
+/// a route that reads the engine for a knock-out's direction finds none listed.
+pub fn empty_engine_replies() -> mpsc::Sender<Request> {
+    let (tx, mut rx) = mpsc::channel(8);
+    tokio::spawn(async move {
+        let engine = Engine::new();
+        while let Some(request) = rx.recv().await {
+            if let Request::Query(view) = request {
+                view(&engine);
+            }
+        }
+    });
+    tx
+}
+
 /// The dev config's answer signing, by the published mock enclave key, at a time trusted time
 /// bounds: the system's when it was made, on a test clock that stands still.
 pub fn signing() -> Arc<Signing> {

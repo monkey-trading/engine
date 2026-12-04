@@ -108,14 +108,17 @@ impl Engine {
         let market = &self.markets[&exec.market];
         let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, priced.fx, rounding);
         let nav = house.nav;
-        let before = usd(market.client_qty.abs().mul(priced.mid), Rounding::Up);
-        let after = usd((market.client_qty + priced.delta).abs().mul(priced.mid), Rounding::Up);
+        // From `V103` a knock-out market's fill counts in its underlying's exposure and against its cap.
+        let root = self.exposure_root(exec.market);
+        let (rooted, held) = (&self.markets[&root], self.exposure_group_qty(root));
+        let before = usd(held.abs().mul(priced.mid), Rounding::Up);
+        let after = usd((held + priced.delta).abs().mul(priced.mid), Rounding::Up);
         if after > before {
             // `house_gross_exposure` values this market at its marks; swap that term for `after`.
-            let exposure = |mark: Fixed| market.usd_at_mark(market.client_qty.abs().mul(mark), Rounding::Up);
-            let at_mark = market.mark.map_or(Fixed::ZERO, exposure);
+            let exposure = |mark: Fixed| rooted.usd_at_mark(held.abs().mul(mark), Rounding::Up);
+            let at_mark = rooted.mark.map_or(Fixed::ZERO, exposure);
             let total_after = house.gross(self) - at_mark + after;
-            if after > self.market_cap(&market.spec, nav) || total_after > self.total_cap(params, nav) {
+            if after > self.market_cap(&rooted.spec, nav) || total_after > self.total_cap(params, nav) {
                 return Err(Reject::HouseCapacity);
             }
         }
@@ -225,7 +228,7 @@ impl Engine {
 
     /// The account `exec`'s fill at `priced` leaves, as margin reads it: its cash, with what the fill
     /// realises less its profit fee, and its positions; the resting orders are not copied.
-    fn account_after(&self, exec: &Exec, priced: &Priced) -> Account {
+    pub(crate) fn account_after(&self, exec: &Exec, priced: &Priced) -> Account {
         let mut sim = self.margin_account(exec.account);
         self.apply_fill(&mut sim, exec, priced);
         sim

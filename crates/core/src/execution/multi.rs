@@ -65,7 +65,7 @@ impl Engine {
             return reject(None, reason, events);
         }
         let markets: Vec<MarketId> = req.legs.iter().map(|leg| leg.market).collect();
-        if let Err(reason) = check_shape(&markets) {
+        if let Err(reason) = check_shape(&markets).and_then(|()| self.refuse_knock_out_markets(&markets)) {
             return reject(None, reason, events);
         }
         for (index, leg) in req.legs.iter().enumerate() {

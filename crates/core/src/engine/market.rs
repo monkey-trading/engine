@@ -149,9 +149,14 @@ impl Engine {
 }
 
 impl Engine {
-    /// Whether a market takes no new risk: its own flag, every market's, or from `V56` a restriction.
+    /// Whether a market takes no new risk: its own flag, every market's, or from `V56` a restriction; from `V103` a
+    /// knock-out market also takes none while its underlying takes none, since its fills open the underlying's risk.
     pub fn is_reduce_only(&self, market: &MarketState) -> bool {
-        market.reduce_only || self.global_reduce_only || self.governance.reduce_only(market.spec.id)
+        let own = market.reduce_only || self.global_reduce_only || self.governance.reduce_only(market.spec.id);
+        own || self.knock_out_spec(market.spec.id).is_some_and(|knock_out| {
+            let root = &self.markets[&knock_out.underlying];
+            root.reduce_only || self.governance.reduce_only(root.spec.id)
+        })
     }
 
     /// Updates a market's open flag from its schedule, emitting the transition. Before `V17` an

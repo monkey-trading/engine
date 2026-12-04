@@ -12,6 +12,7 @@ pub mod emissions;
 pub mod genesis;
 pub mod guaranteed;
 pub mod house_loss;
+pub mod knock_out;
 pub mod launch_book;
 pub mod levels;
 pub mod notes;
@@ -407,6 +408,7 @@ pub fn market(id: MarketId, symbol: &str, class: AssetClass, schedule: Schedule,
         weekend_margin_bps: 0,
         min_level_distance_bps: None,
         guaranteed_stop: None,
+        knock_out: None,
     }
 }
 

@@ -121,6 +121,7 @@ pub mod guaranteed_stop;
 pub mod holding_fee;
 mod hot_indexes;
 pub mod house_loss;
+pub mod knock_out;
 pub mod levels;
 pub mod listing_bounds;
 pub mod market;

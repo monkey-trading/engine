@@ -30,7 +30,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::close_spread::launch_close_charge_tenth_bps;
 use crate::engine::Engine;
 use crate::futures::FuturesContract;
 use crate::guaranteed_stop::GuaranteedStopSpec;
@@ -45,6 +44,7 @@ use crate::types::{MarketId, Millis};
 
 mod bands;
 mod guaranteed;
+mod launch;
 use crate::listing_bounds::bands::check_margin_at_or_above_launch;
 pub(crate) use crate::listing_bounds::bands::check_spread_within_launch;
 
@@ -135,7 +135,7 @@ impl ListingNotice {
     }
 
     /// Whether the notice names no value left to apply.
-    fn names_nothing(&self) -> bool {
+    pub(crate) fn names_nothing(&self) -> bool {
         self.spread_tiers.is_none()
             && self.margin_tiers.is_none()
             && self.markup_bps.is_none()
@@ -182,25 +182,6 @@ impl Engine {
                 .get_mut(id)
                 .expect("V52's activation records every market listed then, and each first listing after it");
             launch.price_rules = Some(market.spec.price_rules);
-        }
-    }
-
-    /// `spec` as its market's launch bands, with its launch close charge under the parameters in
-    /// force, none before parameters are set, from `V76` its price rules, and from `V79` its minimum level
-    /// distance.
-    pub(crate) fn launch_of(&self, spec: &MarketSpec) -> LaunchBands {
-        LaunchBands {
-            price_rules: (self.protocol_version >= ProtocolVersion::V76).then_some(spec.price_rules),
-            spread_tiers: spec.spread_tiers.clone(),
-            margin_tiers: spec.margin_tiers.clone(),
-            close_charge_tenth_bps: self
-                .params
-                .as_ref()
-                .map_or(0, |params| launch_close_charge_tenth_bps(params, spec)),
-            min_level_distance_bps: spec
-                .min_level_distance_bps
-                .filter(|_| self.protocol_version >= ProtocolVersion::V79),
-            guaranteed_stop: spec.guaranteed_stop.filter(|_| self.protocol_version >= ProtocolVersion::V97),
         }
     }
 
@@ -285,6 +266,7 @@ impl Engine {
         }
         self.check_notice_time("a listing notice", notice.effective_at)?;
         self.operator_bounds.markups.insert(market, notice.clone());
+        self.copy_notice_to_knock_outs(market);
         Ok(())
     }
 

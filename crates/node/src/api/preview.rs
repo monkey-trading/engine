@@ -24,6 +24,9 @@ pub(super) struct PreviewParams {
     qty: Fixed,
     #[serde(default)]
     reduce_only: bool,
+    /// For a buy in a knock-out market, the level it would name as its guaranteed stop.
+    #[serde(default)]
+    level: Option<Fixed>,
 }
 
 /// An order's preview, with the order it previews and the seq of the state it read.
@@ -36,12 +39,16 @@ pub(super) struct PreviewView {
     side: Side,
     qty: Fixed,
     reduce_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<Fixed>,
     #[serde(flatten)]
     preview: OrderPreview,
 }
 
 /// What a market order of `qty` on `side` in `market` would do for the account now, were it sequenced next
-/// with nothing moved. Access screening and an order's levels are not part of it.
+/// with nothing moved. Access screening is not part of it, and nor are an order's levels but for a knock-out's: a
+/// buy in a knock-out market names its `level`, and the answer holds the terms it would open on (`knock_out`). The
+/// side is the trader's in every market (`trader_view`).
 /// Error cases:
 /// - the address or a parameter is malformed
 /// - the account has never been credited
@@ -53,12 +60,14 @@ pub(super) async fn preview(
 ) -> ApiResult<PreviewView> {
     let account: AccountId = address.parse().map_err(|e| ApiError::BadRequest(format!("{e}")))?;
     Span::current().record("id", display(account));
-    let PreviewParams { market, side, qty, reduce_only } = params;
+    let PreviewParams { market, side, qty, reduce_only, level } = params;
     let read = s
-        .read(move |e| e.preview_order(account, market, side, qty, reduce_only).map(|preview| (preview, e.last_seq())))
+        .read(move |e| {
+            e.quoter().preview_at(account, market, side, qty, reduce_only, level).map(|preview| (preview, e.last_seq()))
+        })
         .await?;
     let (preview, seq) = read.ok_or(ApiError::NotFound)?;
-    Ok(Json(PreviewView { seq, account, market, side, qty, reduce_only, preview }))
+    Ok(Json(PreviewView { seq, account, market, side, qty, reduce_only, level, preview }))
 }
 
 /// The multi-leg order to preview: `legs` as `market:side:qty` joined by commas, in the order's list order,

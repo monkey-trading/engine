@@ -219,6 +219,12 @@
 
 [genesis]
 house_capital = "0"
+# Knock-out markets (V103): the loader lists a bull and a bear market of every market above that offers a guaranteed
+# stop, as `<symbol>-BULL` and `<symbol>-BEAR` on the next free ids, bull then bear in listing order. Each takes its
+# underlying's terms (calendar, price rules, quote currency, spread bands, financing,
+# futures contracts and rolls, close-spread ceiling, minimum level distance and guaranteed-stop values) but for one
+# 1 bp margin band and no weekend margin, so nothing below is copied by hand.
+knock_outs = true
 
 [genesis.params]
 profit_fee_bps = 1000

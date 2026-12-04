@@ -321,6 +321,9 @@ impl Engine {
                 if others != baseline {
                     return Err(format!("{fast_path}: this UpsertMarket changes another field"));
                 }
+                if baseline.knock_out.is_some() && proposed.margin_tiers != baseline.margin_tiers {
+                    return Err(format!("{fast_path}: a knock-out market's margin band is fixed"));
+                }
                 if !tiers_at_least(&proposed.margin_tiers, &baseline.margin_tiers)
                     || proposed.house_cap_bps > baseline.house_cap_bps
                     || proposed.house_cap_floor > baseline.house_cap_floor

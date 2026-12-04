@@ -13,6 +13,13 @@ their output call a running trading server a node.
 **An accepted instruction cannot be cancelled or replaced. A mistake in one is repaired by the owner
 deciding the remedy, not by sending another instruction, so take your time over the inputs.**
 
+## Knock-out markets
+
+A share's bull and bear knock-out markets (`<SYMBOL>-BULL` and `<SYMBOL>-BEAR`) are separate markets, so each
+dividend and split is scheduled on the underlying and again on both knock-out markets, with the same ratio,
+amount, previous close and ex-date and an id of its own, in the same sitting. A split scheduled on the underlying
+alone leaves the knock-outs' positions and levels unscaled. The engine does not schedule them for you.
+
 ## The bounds on an instruction
 
 The engine holds each instruction to the parameters' `corporate_bounds`. To read the bounds in

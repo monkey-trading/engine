@@ -151,7 +151,9 @@ fn feed_cause(state: Option<SymbolState>) -> Option<SourceState> {
 /// The state of `venue`'s symbol that prices `market`: its front contract's for a futures market, so
 /// the idle contracts behind it say nothing, and the worst of its symbols for it otherwise.
 fn symbol_state(venues: &[VenueStatus], venue: &str, market: &MarketState) -> Option<SymbolState> {
-    state_of(venues, venue, market.spec.id, market.futures.as_ref().map(|futures| futures.contract.as_str()))
+    // A knock-out market is fed by its underlying's connections, which report under the underlying's id.
+    let id = market.spec.knock_out.map_or(market.spec.id, |knock_out| knock_out.underlying);
+    state_of(venues, venue, id, market.futures.as_ref().map(|futures| futures.contract.as_str()))
 }
 
 /// `symbol_state` for market `id` whose front contract is `front`, if it has one.

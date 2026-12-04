@@ -318,6 +318,7 @@ impl Engine {
         }
         self.check_notice_time("a markup notice", at)?;
         self.operator_bounds.markups.insert(market, ListingNotice::markup(markup_bps, at));
+        self.copy_notice_to_knock_outs(market);
         Ok(())
     }
 

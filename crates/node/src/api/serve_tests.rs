@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tokio::sync::{Semaphore, broadcast, mpsc, watch};
+use tokio::sync::{Semaphore, broadcast, watch};
 
 use super::tests::{mock_attestation, serve_state};
 use super::*;
@@ -36,7 +36,7 @@ async fn serve_history_signing(history: Reader, signing: Arc<crate::api::Signing
     serve_state(ApiState {
         protocol: engine_core::protocol::ProtocolVersion::V23,
         access: None,
-        tx: mpsc::channel(1).0,
+        tx: crate::test_support::empty_engine_replies(),
         stream: broadcast::channel(1).0,
         attestation: mock_attestation(),
         auth: ClientAuth::Unsigned,

@@ -1,6 +1,5 @@
 //! Authenticated API refusals use the actual transport peer and are durable before reply, and a
 //! pending deposit is credited by the signed declaration it waited for.
-
 mod admission;
 mod batch;
 mod bodies;
@@ -10,6 +9,7 @@ mod declarations;
 mod earned_leverage;
 mod flow_report;
 mod holding_fee;
+mod knock_outs;
 mod levels;
 mod levels_scenario;
 mod portfolio_margin;

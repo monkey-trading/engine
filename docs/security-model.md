@@ -244,6 +244,12 @@ of its choosing. The bounds are:
   shortfall on the guaranteed stops it holds at each market's gap budget, in each market and in total, below
   the headroom that stress level 1's utilisation trigger leaves, and it refuses a stop or an added fill that
   would pass a cap. A gap past the budget costs the house more than the cap.
+- A knock-out market is held at listing to its underlying's schedule, price rules, quote currency, financing,
+  contracts, spread bands, minimum level distance and guaranteed-stop values, and its terms never change after
+  listing. Its position is the underlying's, long for a bull and short for a bear, with the trader's level as its
+  guaranteed stop, so the same fill, cap and exit paths apply. Its close-spread ceiling is its own and is adopted beside its underlying's (the operator runbook says so). The most a position can lose and its premium are held back from free
+  margin and leave the account's cash only when the level fires, so the exit pays an open position whole. A price command for an underlying stores its quotes for its knock-out markets in the same command, so an account holding both never sees one repriced while the other is stale and the two indexes cannot part; a price command naming a knock-out market is refused, and no feed names one. An underlying's reduce-only switch, stress floors and caps govern its knock-out markets too: they take its stress level, count in its house exposure and cap, and share its guaranteed-stop cap. An underlying's terms move only together with its knock-out markets', by a notice for the underlying that is recorded for them and a relisting that moves them all or none. A split or dividend on the underlying is scheduled on its
+  knock-out markets too; one scheduled on the underlying alone leaves their positions and levels unscaled.
 - A dividend or split stays within the corporate bounds in the parameters. Those bounds move only
   after seven days' notice, and never beyond their launch values. While votes govern, only a vote
   can schedule a dividend or split. At launch, the bounds are:

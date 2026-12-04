@@ -84,7 +84,7 @@ impl Engine {
     /// How far from its closing price a guaranteed stop in `market` must lie now, in bps of that price: the
     /// spec's distance, or its multiple at the market's stress level where that is larger. The multiple is the
     /// spec's stress multiple from `V102`, where it names one, else the stress table's size-spread multiple.
-    fn guaranteed_min_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> i64 {
+    pub(crate) fn guaranteed_min_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> i64 {
         widened(spec.min_distance_bps, self.guaranteed_stress_multiple_bps(market, spec))
     }
 
@@ -102,7 +102,7 @@ impl Engine {
     /// How far from its closing price a guaranteed stop in `market` may lie now, in bps of that price, from
     /// `V102`, where the spec names a maximum distance: that distance widened by the stress level as the minimum
     /// distance is, so a stop stays offered under stress.
-    fn guaranteed_max_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> Option<i64> {
+    pub(crate) fn guaranteed_max_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> Option<i64> {
         let max = spec.max_distance_bps.filter(|_| self.protocol_version >= ProtocolVersion::V102)?;
         Some(widened(max, self.guaranteed_stress_multiple_bps(market, spec)))
     }
@@ -133,7 +133,7 @@ impl Engine {
     /// Error cases:
     /// - a level short of that distance, or on the other side of `reference`, as `Reject::GuaranteedStopTooClose`
     /// - from `V102`, a level further than the spec's maximum distance, as `Reject::GuaranteedStopTooFar`
-    fn check_guaranteed_distance(
+    pub(crate) fn check_guaranteed_distance(
         &self,
         market: MarketId,
         spec: GuaranteedStopSpec,
@@ -155,7 +155,7 @@ impl Engine {
     /// stop at that distance.
     /// Error cases:
     /// - a level further than that, as `Reject::GuaranteedStopTooFar`
-    fn check_guaranteed_max_distance(
+    pub(crate) fn check_guaranteed_max_distance(
         &self,
         market: MarketId,
         spec: GuaranteedStopSpec,
