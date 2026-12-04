@@ -9,6 +9,7 @@ use crate::Fixed;
 use crate::fixed::Rounding;
 use crate::futures::{FuturesContract, validate_contracts};
 use crate::guaranteed_stop::GuaranteedStopSpec;
+use crate::knock_out::KnockOutSpec;
 use crate::session::Schedule;
 use crate::spread_tier::{SpreadTier, spread_floor_tenth_bps, validate_spread_tiers};
 use crate::toxicity::MARKOUT_FLOOR_BPS;
@@ -85,6 +86,10 @@ pub struct MarketSpec {
     /// encoding while unset, as it is before `V97`: the market offers none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guaranteed_stop: Option<GuaranteedStopSpec>,
+    /// From protocol `V103`, the underlying a knock-out market follows and the way it goes (`knock_out`). Left out of
+    /// the encoding while unset, as it is before `V103`: the market is not a knock-out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knock_out: Option<KnockOutSpec>,
 }
 
 /// The currency a market's prices are quoted in. Any other than USD names the FX market whose index
@@ -226,6 +231,12 @@ impl MarketSpec {
     /// says. With no weekend margin, the margin `margin_for` gives.
     pub fn weekend_margin_for(&self, notional: Fixed, rounding: Rounding) -> Fixed {
         self.floored_margin_for(notional, self.weekend_margin_bps, rounding)
+    }
+
+    /// The floor a volume tier's `floor_bps` sets on this market's margin bands: none on a knock-out market, whose
+    /// position holds its maximum loss and premium instead and whose level the tier holds away from the price.
+    pub fn tier_floor(&self, floor_bps: i64) -> i64 {
+        if self.knock_out.is_some() { 0 } else { floor_bps }
     }
 
     /// Margin required for a position of `notional` (either sign) with each band charging at least

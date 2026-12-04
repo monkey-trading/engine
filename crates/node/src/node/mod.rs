@@ -375,7 +375,7 @@ async fn serve_node(
 
     let operator_hostname = ticker::start_operator_hostname(cfg, &mut tasks, trusted())?;
     // The monitor exports quote times only for the sources this config still feeds.
-    let sources = feeds::configured_sources(&cfg.feeds);
+    let sources = feeds::with_knock_outs(feeds::configured_sources(&cfg.feeds), &cfg.genesis.markets);
     let (time_cfg, time_tx, time_clock) = (cfg.time.clone(), tx.clone(), clock.clone());
     tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, time_clock, time_tx, samples).await) });
     let reading = (&clock, &samples_rx);

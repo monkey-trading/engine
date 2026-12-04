@@ -126,6 +126,7 @@ vault = "0x0000000000000000000000000000000000000000"
 [feeds]
 provider = "mock" # "venues" streams live quotes from [feeds.venues]
 interval = "200ms"
+# A knock-out market (`genesis.knock_outs`) takes its underlying's quotes in the engine: list no symbol or walk for it.
 mock_mids = [
   { market = 1, mid = "100000" },
   { market = 2, mid = "4000" },
@@ -268,6 +269,10 @@ benchmarks = [
   { name = "SONIA", annual_bps = 400 },
   { name = "ESTR", annual_bps = 200 },
 ]
+# Knock-out markets (from V103): the loader lists a bull and a bear market of each underlying named here, as
+# `<symbol>-BULL` and `<symbol>-BEAR` on the next free ids, with the underlying's terms but for one 1 bp margin band
+# and no weekend margin, and its close-spread ceiling. Labelled dev fixture.
+knock_outs = ["BTC-USD"]
 
 [genesis.params]
 profit_fee_bps = 1000

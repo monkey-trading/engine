@@ -12,6 +12,7 @@ mod caps;
 mod divergence;
 mod futures;
 mod guaranteed;
+mod knock_outs;
 mod spreads;
 
 use std::collections::BTreeMap;
@@ -76,7 +77,9 @@ fn a_dev_node_loads_the_production_genesis_and_every_market_validates() {
 #[test]
 fn the_production_genesis_applies_the_launch_decisions() {
     let production = production_genesis("launch-decisions");
-    let dev = NodeConfig::load(Path::new(DEV)).unwrap().genesis;
+    let mut dev = NodeConfig::load(Path::new(DEV)).unwrap().genesis;
+    // Dev's knock-out markets take ids a launch market has.
+    dev.markets.retain(|m| m.knock_out.is_none());
     // A 10% profit fee (#9); the other parameters are dev's, except the total cap floor, which
     // #614's decision D8 sets (`caps` checks it), and the stress triggers, which #133 calibrates from
     // data for production (research/cap-calibration's stress stage; the values in
@@ -404,20 +407,27 @@ fn the_senior_notes_start_closed_with_a_28_day_redemption_notice() {
     assert_eq!(engine_core::notes::check_note_terms(&terms), Ok(()));
 }
 
-/// The production genesis as a dev node loads it, through a config file named for `test` so tests
-/// running at once never read each other's half-written file.
+/// The production genesis's launch catalogue as a dev node loads it, without the knock-out markets the loader
+/// derives from it (`knock_outs` has those), through a config file named for `test` so tests running at once
+/// never read each other's half-written file.
 fn production_genesis(test: &str) -> Genesis {
     dev_node_on_production_genesis(test).genesis
 }
 
-/// `config/dev.toml`'s node sections with the production genesis in place of its own, loaded and
+/// `config/dev.toml`'s node sections with the production genesis's catalogue in place of its own, loaded and
 /// validated by the node's loader.
 fn dev_node_on_production_genesis(test: &str) -> NodeConfig {
+    let production = fs::read_to_string(PRODUCTION_GENESIS).unwrap();
+    assert!(production.contains("\nknock_outs = true\n"));
+    on_dev_node(test, &production.replace("\nknock_outs = true\n", "\nknock_outs = false\n"))
+}
+
+/// `config/dev.toml`'s node sections with `genesis` in place of its own, loaded by the node's loader.
+fn on_dev_node(test: &str, genesis: &str) -> NodeConfig {
     let dev = fs::read_to_string(DEV).unwrap();
     let (node_sections, _) = dev.split_once("\n[genesis]\n").expect("dev.toml ends with its [genesis] section");
-    let production = fs::read_to_string(PRODUCTION_GENESIS).unwrap();
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dev-on-production-genesis-{test}.toml"));
-    fs::write(&path, format!("{node_sections}\n{production}")).unwrap();
+    fs::write(&path, format!("{node_sections}\n{genesis}")).unwrap();
     NodeConfig::load(&path).unwrap()
 }
 

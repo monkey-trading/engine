@@ -30,7 +30,7 @@ const ORDERS: usize = 2_500_000;
 fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
     let before = ProtocolVersion::V101;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V102, "move `before` to the version one back");
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V103, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);

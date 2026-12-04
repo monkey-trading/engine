@@ -176,7 +176,8 @@ impl GenesisProgress {
             .cloned()
             .collect();
         let forms: [&[Command]; 4] = [genesis, &without_install, &without_notes, &without_either];
-        if forms.contains(&ran.as_slice()) {
+        // A genesis that listed no knock-out markets, as one before `V103` did not, leaves them to a passed vote.
+        if forms.iter().any(|form| *form == ran.as_slice() || strip_knock_outs(form) == ran) {
             return Ok(());
         }
         let index = ran.iter().zip(genesis).take_while(|(got, want)| got == want).count();
@@ -392,4 +393,26 @@ fn config_entry(cmd: &Command) -> String {
         Command::HouseCapital { .. } => "genesis.house_capital".into(),
         _ => "protocol activation".into(),
     }
+}
+
+/// `commands` without the knock-out markets they list and the close-spread ceilings of those markets.
+fn strip_knock_outs(commands: &[Command]) -> Vec<Command> {
+    let listed: Vec<_> = commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::Admin(AdminCommand::UpsertMarket(spec)) if spec.knock_out.is_some() => Some(spec.id),
+            _ => None,
+        })
+        .collect();
+    commands
+        .iter()
+        .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::UpsertMarket(spec)) if listed.contains(&spec.id)))
+        .map(|cmd| match cmd {
+            Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings }) => {
+                let kept = ceilings.iter().filter(|ceiling| !listed.contains(&ceiling.market)).cloned().collect();
+                Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: kept })
+            }
+            other => other.clone(),
+        })
+        .collect()
 }

@@ -2,7 +2,8 @@
 //! requirements, withdrawable cash and maximum leverage in each market, positions, orders, toxicity,
 //! each position's close-out and close fee, from `V59` its volume tier, from `V60` the weekend
 //! margin each position needs, from `V79` each position's take profit and stop loss, from `V97` the premium each
-//! guaranteed stop would charge, under a grid in force its portfolio requirement, from `V94` its owner, for a
+//! guaranteed stop would charge, from `V103` its knock-outs' levels, premiums and margin, with a bear knock-out's
+//! position as its holder sees it (`trader_view`), under a grid in force its portfolio requirement, from `V94` its owner, for a
 //! sub-account, or its sub-accounts, and from `V95` its senior notes.
 
 use std::collections::BTreeMap;
@@ -10,6 +11,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use engine_core::account::{Position, RestingOrder};
+use engine_core::knock_out::KnockOutStanding;
 use engine_core::levels::PositionLevels;
 use engine_core::portfolio::PortfolioStanding;
 use engine_core::sub_accounts::SubAccount;
@@ -20,6 +22,7 @@ use tracing::Span;
 use tracing::field::display;
 
 use crate::api::notes::{self, HoldingView};
+use crate::api::trader_view::Bears;
 use crate::api::{ApiError, ApiResult, ApiState};
 
 #[derive(Serialize)]
@@ -61,6 +64,10 @@ pub(crate) struct AccountView {
     /// `initial_margin` and `withdrawable` hold back for them, in all.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     guaranteed_stops: BTreeMap<MarketId, Fixed>,
+    /// From `V103`, each knock-out position's level, the premium held on it and what it can lose, by market, in USD;
+    /// `initial_margin` and `withdrawable` hold that back.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    knock_outs: BTreeMap<MarketId, KnockOutStanding>,
     /// From `V81`, while the parameters name a grid, the portfolio requirement at the market's bands and
     /// at initial bands, the close-out level's share of it, and each offset group's part. The
     /// maintenance requirement and the close-outs read it.
@@ -136,6 +143,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
     let standing = crate::stats::AccountStanding { equity, requirement, per_position: margin };
     let closeouts = crate::stats::account_closeouts(e, acct, standing);
     // The engine refuses any listing or parameters the grid does not fit, so the read always fits.
+    let bears = Bears::of(e);
     let portfolio_margin = rules.and_then(|grid| e.portfolio_standing(id, grid).ok().flatten());
     Some(AccountView {
         balance: acct.balance,
@@ -143,7 +151,11 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         equity,
         margin,
         standing: e.margin_standing(id)?,
-        positions: acct.positions.clone(),
+        positions: acct
+            .positions
+            .iter()
+            .map(|(market, held)| (*market, Position { qty: bears.qty(*market, held.qty), ..*held }))
+            .collect(),
         orders: acct.orders.clone(),
         toxicity_bps: acct.toxicity_bps,
         toxicity: e.toxicity_standing(id),
@@ -153,6 +165,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
         weekend_margins: e.weekend_requirements(id),
         levels: acct.levels.iter().map(|(market, levels)| (*market, LevelsView::of(e, id, *market, levels))).collect(),
         guaranteed_stops: e.guaranteed_premiums(acct),
+        knock_outs: e.knock_out_standing(id),
         portfolio_margin,
         sub_account_of: e.sub_account(id),
         sub_accounts: e

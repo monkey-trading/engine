@@ -11,6 +11,16 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
 
 impl Engine {
+    /// Turns a client's order in a knock-out market into the underlying's direction (`Engine::knock_out_order`)
+    /// and checks the order that will fill, the turned one or the client's own (`Engine::validate_order`).
+    /// Error cases:
+    /// - as `Engine::knock_out_order` and `Engine::validate_order`
+    pub(super) fn validate_turned(&self, req: &OrderRequest) -> Result<Option<OrderRequest>, Reject> {
+        let turned = self.knock_out_order(req)?;
+        self.validate_order(turned.as_ref().unwrap_or(req))?;
+        Ok(turned)
+    }
+
     /// Checks an order can be considered at all.
     /// Error cases:
     /// - protocol params not set yet
@@ -87,6 +97,9 @@ impl Engine {
         let Some(market) = self.markets.get(&market) else {
             return Err(Reject::UnknownMarket);
         };
+        if market.spec.knock_out.is_some() && self.protocol_version < ProtocolVersion::V103 {
+            return invalid("a knock-out market trades from V103");
+        }
         if !qty.is_valid_input() {
             return invalid("qty out of range");
         }

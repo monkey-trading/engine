@@ -1523,6 +1523,10 @@ meet:
   curve;
 - a close-spread ceiling covers its market's launch close charge.
 
+A market's bull and bear knock-out markets keep ceilings of their own, which no adoption for the market moves. When
+a vote adopts a ceiling for a market that has knock-out markets, adopt the same ceiling for each of them in the same
+sitting, so that a close in a knock-out market is never charged more than the same close in its market.
+
 A normal change applies only over the baseline it passed on. A `SetParams` or `UpsertMarket` whose
 parameters or market changed in the meantime is refused rather than undo that change, whether
 another vote or, while votes do not govern, the operator made it. A ceiling adoption is refused

@@ -15,13 +15,8 @@ use anyhow::Context;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::VerifyingKey;
-use engine_core::Fixed;
 use engine_core::auth::{ClientAuth, Operator};
-use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::eip712;
-use engine_core::market::MarketSpec;
-use engine_core::params::ProtocolParams;
-use engine_core::staking::StakingConfig;
 use engine_core::types::AccountId;
 use k256::ecdsa;
 use serde::de::Error;
@@ -48,6 +43,9 @@ mod standby;
 pub use custody::{EvmCustodySection, FaultProofCustodySection, FinalityTag, RpcProviderSection, VoteCustodySection};
 mod feeds;
 pub use feeds::*;
+mod genesis;
+pub use genesis::{Benchmark, Genesis, KnockOutListings};
+mod knock_outs;
 mod marks;
 pub use marks::{BackfillSection, MarksSection};
 mod stats;
@@ -295,42 +293,6 @@ pub struct SnapshotSection {
     pub trusted_signers: Vec<AccountId>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Genesis {
-    /// House capital credited at genesis. Zero credits none; with EVM custody it must be zero,
-    /// since house capital then enters only through vault deposits to the house.
-    pub house_capital: Fixed,
-    pub params: ProtocolParams,
-    #[serde(default)]
-    pub benchmarks: Vec<Benchmark>,
-    pub markets: Vec<MarketSpec>,
-    /// The MONKEY staking config, sequenced before the house capital credit; absent starts the
-    /// log without staking.
-    #[serde(default)]
-    pub staking: Option<StakingConfig>,
-    /// The per-market close-spread ceilings adopted at genesis, sequenced after the markets; the
-    /// engine refuses a registry that misses, duplicates, or misvalues an entry. Development and
-    /// Anvil values are labelled test fixtures; production's come from #147's calibration.
-    #[serde(default)]
-    pub close_spread_ceilings: Vec<CloseSpreadCeiling>,
-    /// The log whose final checkpoint this genesis carries MONKEY entitlements and awards from, right after
-    /// staking is initialised, and whose stakes it mirrors again; absent carries nothing.
-    #[serde(default)]
-    pub carry: Option<CarrySection>,
-    /// The senior notes' terms, sequenced after any carry and before the house capital credit; absent starts the
-    /// log without notes, which a passed vote then starts. Only a vote changes them after genesis.
-    #[serde(default)]
-    pub notes: Option<engine_core::notes::NoteTerms>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Benchmark {
-    pub name: String,
-    pub annual_bps: i64,
-}
-
 impl NodeConfig {
     /// Reads and validates the config file at `path`, and records the SHA-256 of the bytes it read.
     /// Error cases:
@@ -351,6 +313,8 @@ impl NodeConfig {
     /// - `history.retention` is zero, or too long to count in milliseconds
     /// - the custody section does not match its provider (see `validate_custody`)
     /// - `operator.public_key` or `custody.vault` does not parse
+    /// - `genesis.knock_outs` names an underlying that cannot have knock-outs, or a knock-out market differs from its
+    ///   underlying in a term it must share, or in the venue symbols that quote it (see `resolve_knock_outs`)
     /// - genesis lists a market id, a market symbol, or a benchmark name twice
     /// - the engine would reject a genesis command
     /// - `[api.tls.acme]` fails validation (see `AcmeSection::validate`)
@@ -371,6 +335,7 @@ impl NodeConfig {
         let mut cfg: NodeConfig = toml::from_str(&text)
             .map_err(|e| parse_error(&e, &text))
             .with_context(|| format!("parsing {}", path.display()))?;
+        cfg.resolve_knock_outs().with_context(|| format!("validating {}", path.display()))?;
         cfg.validate().with_context(|| format!("validating {}", path.display()))?;
         cfg.api.refuse_insecure_origins(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;
         cfg.refuse_mocks(PRODUCTION_BUILD).with_context(|| format!("validating {}", path.display()))?;

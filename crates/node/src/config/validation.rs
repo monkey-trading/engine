@@ -85,6 +85,8 @@ impl NodeConfig {
             .genesis
             .markets
             .iter()
+            // A knock-out market takes its underlying's quotes in the engine, so no venue quotes it.
+            .filter(|market| market.knock_out.is_none())
             .flat_map(|market| {
                 let (id, symbol, needed) = (market.id, &market.symbol, market.price_rules.min_sources);
                 venues_quoting(connections, market).into_iter().filter(move |(_, by)| by.len() < needed).map(

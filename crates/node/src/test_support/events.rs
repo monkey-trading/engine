@@ -119,6 +119,7 @@ pub fn every_event() -> Vec<Event> {
             | Reject::CarriedFrontier { .. }
             | Reject::LevelTooClose { .. }
             | Reject::LevelsUnsupported
+            | Reject::KnockOutUnavailable { .. }
             | Reject::SubAccountsUnavailable
             | Reject::SubAccountRefused
             | Reject::NotCredited

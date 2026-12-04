@@ -94,7 +94,7 @@ pub(super) async fn place_order(
     } else {
         Command::PlaceOrder(req)
     };
-    Ok(Json(s.submit(cmd).await?))
+    Ok(Json(s.submit_as_trader(cmd).await?))
 }
 
 /// Rests a one-cancels-other pair, from `V99`, on one signature, one nonce and one screening; the request
@@ -124,7 +124,7 @@ pub(super) async fn place_oco(
         SlotFor::Kind(SlotKind::Opening)
     };
     let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
-    Ok(Json(s.submit(Command::AccessPlaceOco { request: req, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessPlaceOco { request: req, evidence }).await?))
 }
 
 /// Cancels a resting order.
@@ -137,7 +137,7 @@ pub(super) async fn cancel_order(State(s): State<ApiState>, Json(b): Json<Cancel
             cancel_hash(domain, b.account, b.order_id, auth.nonce, auth.expires_at)
         })
         .await?;
-    Ok(Json(s.submit(Command::CancelOrder { account: b.account, order_id: b.order_id, auth }).await?))
+    Ok(Json(s.submit_as_trader(Command::CancelOrder { account: b.account, order_id: b.order_id, auth }).await?))
 }
 
 /// Cancels every resting order the account holds, on one signature and one nonce.
@@ -150,7 +150,7 @@ pub(super) async fn cancel_all(State(s): State<ApiState>, Json(b): Json<CancelAl
             cancel_all_hash(domain, b.account, auth.nonce, auth.expires_at)
         })
         .await?;
-    Ok(Json(s.submit(Command::CancelAll { account: b.account, auth }).await?))
+    Ok(Json(s.submit_as_trader(Command::CancelAll { account: b.account, auth }).await?))
 }
 
 /// Closes the account's whole position in each market the request names (from `V45` at most
@@ -187,7 +187,7 @@ pub(super) async fn close_all(
     let kind = SlotFor::reducing(move |engine| markets.iter().any(|&market| holds_position(engine, account, market)));
     let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
     let cmd = Command::AccessCloseAll { request: req, evidence };
-    Ok(Json(s.submit(cmd).await?))
+    Ok(Json(s.submit_as_trader(cmd).await?))
 }
 
 /// Sets, moves or removes the take profit and stop loss of the account's position in one market, on one
@@ -219,7 +219,7 @@ pub(super) async fn set_position_levels(
     let (account, market) = (req.account, req.market);
     let kind = SlotFor::reducing(move |engine| holds_position(engine, account, market));
     let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
-    Ok(Json(s.submit(Command::AccessSetPositionLevels { request: req, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessSetPositionLevels { request: req, evidence }).await?))
 }
 
 /// Registers a session key the account signed for: the key may place and cancel orders for the
@@ -256,7 +256,7 @@ pub(super) async fn register_session_key(
         .await?
         .auth;
     Ok(Json(
-        s.submit(Command::RegisterSessionKey {
+        s.submit_as_trader(Command::RegisterSessionKey {
             account: b.account,
             session_key: b.session_key,
             expires_at: b.expires_at,
@@ -289,7 +289,9 @@ pub(super) async fn revoke_session_key(
         )
         .await?
         .auth;
-    Ok(Json(s.submit(Command::RevokeSessionKey { account: b.account, session_key: b.session_key, auth }).await?))
+    Ok(Json(
+        s.submit_as_trader(Command::RevokeSessionKey { account: b.account, session_key: b.session_key, auth }).await?,
+    ))
 }
 
 /// Requests a withdrawal; an approval is signed and streamed.
@@ -326,7 +328,7 @@ pub(super) async fn withdraw(
     } else {
         Command::Withdraw { account: b.account, amount: b.amount, auth }
     };
-    Ok(Json(s.submit(cmd).await?))
+    Ok(Json(s.submit_as_trader(cmd).await?))
 }
 
 /// Screens an account's signed declaration like an order and sequences it with the evidence; the
@@ -353,7 +355,7 @@ pub(super) async fn attest_eligibility(
     let auth = &request.auth;
     let hash = eligibility_hash(&signature_domain(&s), request.account, request.class, auth.nonce, auth.expires_at);
     let evidence = api_screen(&s, peer, request.account, hash, SlotFor::Kind(SlotKind::Declaration)).await?;
-    Ok(Json(s.submit(Command::AttestEligibility { request, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AttestEligibility { request, evidence }).await?))
 }
 
 /// Whether `account` holds a position in `market`.
@@ -475,5 +477,5 @@ pub(super) async fn dev_deposit(State(s): State<ApiState>, Json(b): Json<AmountB
     } else {
         Command::Deposit { account: b.account, amount: b.amount, chain_ref }
     };
-    Ok(Json(s.submit(cmd).await?))
+    Ok(Json(s.submit_as_trader(cmd).await?))
 }

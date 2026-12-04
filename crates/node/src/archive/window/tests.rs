@@ -183,7 +183,7 @@ async fn segments_before_the_snapshot_a_start_goes_on_from_leave_once_the_bucket
 /// unfilled range starts in, which a log that stops for good leaves, its commands in the bucket only in tails.
 #[tokio::test]
 async fn a_segment_holding_a_seq_of_a_range_the_bucket_lacks_stays_however_old() {
-    let fixture = Fixture::start("window-archive", 150).await;
+    let fixture = Fixture::start("window-archive", 148).await;
     let ranges = fixture.archive_all();
     for minutes in [20, 60, 100] {
         fixture.snapshot_at(minutes);

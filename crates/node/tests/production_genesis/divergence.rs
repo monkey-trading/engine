@@ -65,6 +65,8 @@ fn divergence_levels(params: &ProtocolParams, markets: &[MarketSpec]) -> Vec<(St
     let center = Fixed::ONE;
     markets
         .iter()
+        // A knock-out market takes its underlying's quotes and reaches its levels with it.
+        .filter(|market| market.knock_out.is_none())
         .map(|market| {
             // A market priced from futures takes quotes for its first contract at time zero.
             let contract = market.contracts.first().map(|c| c.contract.clone());

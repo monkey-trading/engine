@@ -128,7 +128,7 @@ impl Engine {
     /// listing others convert at, whenever it has an index, as a price update does. From `V21`,
     /// markets priced from futures roll first where a roll is due. Its cost per command grows with
     /// the listed markets, which only operator commands add.
-    pub(crate) fn advance_markets(&mut self, priced: Option<MarketId>, events: &mut Vec<Event>) {
+    pub(crate) fn advance_markets(&mut self, priced: &[MarketId], events: &mut Vec<Event>) {
         self.refresh_all_sessions(events);
         if self.protocol_version >= ProtocolVersion::V21 {
             self.roll_futures(events);
@@ -141,7 +141,7 @@ impl Engine {
                 if self.markets[&market_id].processed_index != index {
                     // Taken for change only when it moves, so the state root rehashes those alone.
                     self.markets.get_mut(&market_id).expect("listed above").processed_index = index;
-                } else if priced != Some(market_id) {
+                } else if !priced.contains(&market_id) {
                     return None;
                 }
                 index.map(|index| (market_id, index))
@@ -213,8 +213,21 @@ impl Engine {
                 self.update_stress(*id, index.mid, index.divergence_bps, events);
             }
         }
+        // From `V103` every marked market's guaranteed stops settle before any market's resting orders are checked, so
+        // a knock-out's level fires before an order of its underlying, which could not otherwise see the knock-out
+        // closed at its level, is judged against its marked loss.
+        let guarantees_first = self.protocol_version >= ProtocolVersion::V103;
+        if guarantees_first {
+            for (id, _) in &marked {
+                if !self.markets[id].guaranteed_notional.is_zero() {
+                    self.trigger_levels_of(*id, true, events);
+                }
+            }
+        }
         for (id, _) in &marked {
-            if self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero() {
+            let guarded =
+                self.protocol_version >= ProtocolVersion::V97 && !self.markets[id].guaranteed_notional.is_zero();
+            if guarded && !guarantees_first {
                 self.trigger_levels_of(*id, true, events);
             }
             self.trigger_resting(*id, events);

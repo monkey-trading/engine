@@ -601,4 +601,9 @@ pub enum ProtocolVersion {
     /// minimum distance at the stress level it is set at; the rate is recorded with the stop. All three move as the
     /// spec's other values do, by listing notice or vote, from their launch values to twice them.
     V102,
+    /// Knock-outs (`knock_out`): a listing may name a market a knock-out of an underlying, bull or bear, offered
+    /// at the underlying's guaranteed-stop values. A buy opens one at a level the trader names, which is the
+    /// position's guaranteed stop, fixed for its life; the premium is paid, as a guaranteed stop's is, only when
+    /// the level fires, and held back with the most the position can lose while it is open. A sell only reduces.
+    V103,
 }

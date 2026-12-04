@@ -7,11 +7,14 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::Fixed;
+use crate::command::{OrderKind, OrderRequest};
 use crate::engine::Engine;
 use crate::event::Reject;
 use crate::execution::multi::check_shape;
 use crate::execution::risk::LegFill;
 use crate::execution::{Exec, HouseTotals, PriceGuard, Priced};
+use crate::guaranteed_stop::NamedStop;
+use crate::knock_out::KnockOutPreview;
 use crate::protocol::ProtocolVersion;
 use crate::spread_tier::SpreadTier;
 use crate::types::{AccountId, MarketId, Millis, Side};
@@ -52,6 +55,9 @@ pub struct OrderPreview {
     /// Why the order would be refused: by pricing, for margin or for house capacity; `None` when it would
     /// fill.
     pub refused: Option<Reject>,
+    /// From `V103`, a knock-out order's premium, margin and level; absent for any other order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knock_out: Option<KnockOutPreview>,
 }
 
 /// What a multi-leg order of exact legs would do now, were it sequenced next with nothing moved: each leg's
@@ -145,6 +151,18 @@ impl Engine {
     ) -> Option<OrderPreview> {
         self.quoter().preview(account, market, side, qty, reduce_only)
     }
+
+    /// `Quoter::preview_at` over the engine as it is now, for a knock-out order naming `level`.
+    pub fn preview_knock_out(
+        &self,
+        account: AccountId,
+        market: MarketId,
+        side: Side,
+        qty: Fixed,
+        level: Option<Fixed>,
+    ) -> Option<OrderPreview> {
+        self.quoter().preview_at(account, market, side, qty, false, level)
+    }
 }
 
 impl Engine {
@@ -189,13 +207,18 @@ impl Quoter<'_> {
     /// - new risk in a reduce-only market, or below the market's minimum order notional
     /// - a spread at this size that reaches the price itself
     pub fn quote(&self, account: AccountId, market: MarketId, side: Side, qty: Fixed) -> Result<Quote, Reject> {
-        let (exec, priced) = self.priced(account, market, side, qty, false)?;
+        let side = engine_side(self.engine, market, side);
+        let (mut exec, priced) = self.priced(account, market, side, qty, false, None)?;
+        // A knock-out's buy has no level yet: it is checked at the nearest one the rules allow, so a size it could
+        // not afford at any level is declined, and one it can afford at that level is not claimed for another.
+        let level = self.nearest_knock_out_level(account, market, &priced);
+        exec.named_stop = level.as_ref().ok().copied().flatten();
         Ok(Quote {
             price: priced.price,
             mid: priced.mid,
             spread_bps: priced.spread_bps,
             increases: priced.increases,
-            declined: self.declined(&exec, &priced),
+            declined: level.err().or_else(|| self.declined(&exec, &priced)),
         })
     }
 
@@ -211,12 +234,38 @@ impl Quoter<'_> {
         qty: Fixed,
         reduce_only: bool,
     ) -> Option<OrderPreview> {
+        self.preview_at(account, market, side, qty, reduce_only, None)
+    }
+
+    /// `preview`, for a knock-out market's order the trader's own: `side` is the trader's, a sell only reduces, and
+    /// a buy names `level`, its guaranteed stop, which the preview holds to the rules an order does. Any other
+    /// market's order ignores `level`.
+    pub fn preview_at(
+        &self,
+        account: AccountId,
+        market: MarketId,
+        side: Side,
+        qty: Fixed,
+        reduce_only: bool,
+        level: Option<Fixed>,
+    ) -> Option<OrderPreview> {
         let engine = self.engine;
         engine.accounts.get(&account)?;
         let floor_bps = engine.margin_floor_of(self.tier(account));
-        Some(match self.priced(account, market, side, qty, reduce_only) {
+        let order = self.knock_out_form(account, market, side, qty, reduce_only, level);
+        let turned = order.as_ref().ok().and_then(Option::as_ref).cloned();
+        let (side, reduce_only, named) = match &order {
+            Ok(Some(turned)) => {
+                (turned.side, turned.reduce_only, turned.stop_loss.map(|level| NamedStop { level, guaranteed: true }))
+            }
+            _ => (side, reduce_only, None),
+        };
+        Some(match order.and_then(|_| self.priced(account, market, side, qty, reduce_only, named)) {
             Ok((exec, priced)) => {
                 let after = engine.margin_after(&exec, &priced, floor_bps);
+                let refused = self
+                    .declined(&exec, &priced)
+                    .or_else(|| turned.as_ref().and_then(|turned| self.knock_out_levels_refusal(turned, &priced)));
                 OrderPreview {
                     fill: Some(PreviewFill {
                         qty: priced.qty,
@@ -228,7 +277,8 @@ impl Quoter<'_> {
                     equity: after.equity,
                     initial_margin: after.initial_margin,
                     maintenance_margin: after.maintenance_margin,
-                    refused: self.declined(&exec, &priced),
+                    refused,
+                    knock_out: engine.knock_out_preview(&exec, &priced),
                 }
             }
             Err(reason) => {
@@ -240,6 +290,7 @@ impl Quoter<'_> {
                     initial_margin: standing.initial_margin,
                     maintenance_margin: standing.maintenance_margin,
                     refused: Some(reason),
+                    knock_out: None,
                 }
             }
         })
@@ -274,13 +325,13 @@ impl Quoter<'_> {
             return Some(refused(None, Reject::BatchUnsupported, Vec::new()));
         }
         let markets: Vec<MarketId> = legs.iter().map(|(market, _, _)| *market).collect();
-        if let Err(reason) = check_shape(&markets) {
+        if let Err(reason) = check_shape(&markets).and_then(|()| engine.refuse_knock_out_markets(&markets)) {
             return Some(refused(None, reason, Vec::new()));
         }
         let (mut shown, mut priced_legs) = (Vec::new(), Vec::new());
         for (index, (market, side, qty)) in legs.iter().enumerate() {
             let leg = u32::try_from(index).expect("a checked order has at most MAX_MULTI_LEGS legs");
-            let (exec, priced) = match self.priced(account, *market, *side, *qty, reduce_only) {
+            let (exec, priced) = match self.priced(account, *market, *side, *qty, reduce_only, None) {
                 Ok(done) => done,
                 Err(reason) => return Some(refused(Some(leg), reason, shown)),
             };
@@ -322,6 +373,84 @@ impl Quoter<'_> {
         })
     }
 
+    /// The order a trader's `side`, `qty` and `level` make in a knock-out market, in the underlying's direction:
+    /// `None` for any other market.
+    /// Error cases:
+    /// - the form `Engine::knock_out_order` refuses
+    fn knock_out_form(
+        &self,
+        account: AccountId,
+        market: MarketId,
+        side: Side,
+        qty: Fixed,
+        reduce_only: bool,
+        level: Option<Fixed>,
+    ) -> Result<Option<OrderRequest>, Reject> {
+        if self.engine.knock_out_spec(market).is_none() {
+            return Ok(None);
+        }
+        let named = side == Side::Buy;
+        let request = OrderRequest {
+            account,
+            client_id: 0,
+            market,
+            side,
+            qty,
+            kind: OrderKind::Market { quoted: Fixed::ZERO, max_slippage_bps: None },
+            reduce_only,
+            take_profit: None,
+            stop_loss: level.filter(|_| named),
+            trail_bps: None,
+            guaranteed_stop: named && level.is_some(),
+            auth: None,
+        };
+        let turned = self.engine.knock_out_order(&request)?;
+        if let Some(turned) = &turned {
+            self.engine.check_named_levels(turned)?;
+        }
+        Ok(turned)
+    }
+
+    /// Why a knock-out order's level would be refused against its priced fill: the rules an order's level meets.
+    fn knock_out_levels_refusal(&self, turned: &OrderRequest, priced: &Priced) -> Option<Reject> {
+        let share = self.tier(turned.account).map(|tier| tier.best_price_share_bps);
+        self.engine.check_order_levels(turned, priced, share).err()
+    }
+
+    /// The guaranteed stop a knock-out buy of `account`'s is checked at when it names no level: the level held, for
+    /// an add, else the nearest an order may name, with a resting-order slot free for it. `None` for any other order.
+    fn nearest_knock_out_level(
+        &self,
+        account: AccountId,
+        market: MarketId,
+        priced: &Priced,
+    ) -> Result<Option<NamedStop>, Reject> {
+        let engine = self.engine;
+        let (Some(_), true) = (engine.knock_out_spec(market), priced.increases) else { return Ok(None) };
+        let held = engine.accounts[&account].levels.get(&market).filter(|levels| levels.guaranteed);
+        let none = || Reject::KnockOutUnavailable { reason: "no level the rules admit at this price".into() };
+        let spec = engine.markets[&market].spec.guaranteed_stop.ok_or_else(none)?;
+        let qty = engine.accounts[&account].position(market).qty + priced.delta;
+        let left = crate::account::Position { qty, entry: priced.price };
+        let share = self.tier(account).map(|tier| tier.best_price_share_bps);
+        let toxicity = engine.toxicity_add_on_bps(account);
+        let stress = engine.markets[&market].stress.level;
+        let reference =
+            engine.closing_price_at(account, market, left, priced.mid, priced.fx, stress, share, toxicity)?;
+        let long = priced.delta.is_positive();
+        if let Some(level) = held.and_then(|levels| levels.stop_loss) {
+            engine.check_knock_out_add(account, market, long, level, reference, priced.price)?;
+            return Ok(Some(NamedStop { level, guaranteed: true }));
+        }
+        engine.check_order_slot(account)?;
+        let level = engine.nearest_knock_out_level_to(account, market, spec, long, reference, priced.price);
+        engine.check_knock_out_level(account, market, long, level, reference, priced.price)?;
+        match level.is_positive() && level.is_valid_input() {
+            true => Ok(Some(NamedStop { level, guaranteed: true })),
+            false => Err(none()),
+        }
+    }
+
     /// The market order `quote` and `preview` price for `account`, and its price at the account's tier.
     /// Error cases:
     /// - as `quote`
@@ -333,6 +462,7 @@ impl Quoter<'_> {
         side: Side,
         qty: Fixed,
         reduce_only: bool,
+        named_stop: Option<NamedStop>,
     ) -> Result<(Exec, Priced), Reject> {
         let engine = self.engine;
         engine.orderable(account, market, qty, None)?;
@@ -346,7 +476,7 @@ impl Quoter<'_> {
             guard: PriceGuard::None,
             liquidation: false,
             close_checked: true,
-            named_stop: None,
+            named_stop,
         };
         let priced = engine.price(&exec, self.tier(account).map(|tier| tier.best_price_share_bps))?;
         Ok((exec, priced))
@@ -362,4 +492,9 @@ impl Quoter<'_> {
             engine.check_close(exec, priced, floor_bps).err()
         }
     }
+}
+
+/// The side the engine trades `market` on for a trader's `side`: the underlying's direction in a knock-out market.
+fn engine_side(engine: &Engine, market: MarketId, side: Side) -> Side {
+    engine.knock_out_spec(market).map_or(side, |spec| spec.direction.underlying_side(side))
 }

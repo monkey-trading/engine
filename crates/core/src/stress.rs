@@ -81,6 +81,20 @@ struct StressReading {
 }
 
 impl Engine {
+    /// The floor every level of `market_id` is held to besides its own operator floor: every market's, a fast-path
+    /// vote's for it and, from `V103`, for a knock-out market its underlying's, operator's and vote's, as a
+    /// knock-out takes the stress its underlying does.
+    fn floor_held_for(&self, market_id: MarketId) -> usize {
+        let held = self.global_stress_floor.max(self.governance.stress_floor(market_id));
+        match self.knock_out_spec(market_id) {
+            Some(knock_out) => {
+                let root = &self.markets[&knock_out.underlying];
+                held.max(self.governance.stress_floor(knock_out.underlying)).max(root.stress.floor)
+            }
+            None => held,
+        }
+    }
+
     /// Before `V13`: recomputes a market's automatic stress level from the latest index, then its
     /// effective level. A raised automatic level steps down only after the cooldown.
     pub(crate) fn update_stress(
@@ -92,7 +106,7 @@ impl Engine {
     ) {
         let cap = self.market_cap(&self.markets[&market_id].spec, self.house_nav());
         let now = self.now;
-        let global_floor = self.global_stress_floor.max(self.governance.stress_floor(market_id));
+        let global_floor = self.floor_held_for(market_id);
         let params = self.params.as_ref().expect("callers check params are set");
         let market = self.markets.get_mut(&market_id).expect("callers pass a listed market");
 
@@ -107,7 +121,7 @@ impl Engine {
             divergence_bps,
             divergence_share_bps: divergence_share_bps(market, divergence_bps),
             move_bps,
-            utilisation_bps: utilisation_bps(market, mid, market.fx_mark, cap),
+            utilisation_bps: utilisation_bps(market, market.client_qty, mid, market.fx_mark, cap),
             house_loss: None,
         };
         let target = auto_stress_target(&params.stress_levels, &readings);
@@ -155,15 +169,18 @@ impl Engine {
         // A fill converts at the live FX index, so the reading does too.
         let fx = self.live_fx(market_id).ok()?;
         self.params.as_ref()?;
-        let cap = self.market_cap(&market.spec, nav);
+        // From `V103` a knock-out market reads its underlying's combined utilisation of its underlying's cap, and an
+        // underlying the same, so a market and its knock-outs take one stress level.
+        let root = self.exposure_root(market_id);
+        let (qty, cap) = (self.exposure_group_qty(root), self.market_cap(&self.markets[&root].spec, nav));
         let readings = Readings {
             divergence_bps: index.divergence_bps,
             divergence_share_bps: divergence_share_bps(market, index.divergence_bps),
             move_bps: 0,
-            utilisation_bps: utilisation_bps(market, index.mid, fx, cap),
+            utilisation_bps: utilisation_bps(market, qty, index.mid, fx, cap),
             house_loss: (self.protocol_version >= ProtocolVersion::V62).then(|| self.house_loss_at(nav)),
         };
-        let global_floor = self.global_stress_floor.max(self.governance.stress_floor(market_id));
+        let global_floor = self.floor_held_for(market_id);
         Some(StressReading { mid: index.mid, readings, global_floor })
     }
 
@@ -262,11 +279,11 @@ impl Engine {
     pub(crate) fn restress_all(&mut self, events: &mut Vec<Event>) {
         let Some(params) = &self.params else { return };
         let max_level = params.stress_levels.len() - 1;
-        let global_floor = self.global_stress_floor;
-        let governance = &self.governance;
-        for (market_id, market) in self.markets.iter_mut() {
-            let floor = global_floor.max(governance.stress_floor(*market_id));
-            set_stress_level(*market_id, market, floor, max_level, events);
+        // A knock-out market's floor reads its underlying's too, as the stress reading does.
+        let floors: Vec<_> = self.markets.keys().map(|id| (*id, self.floor_held_for(*id))).collect();
+        for (market_id, floor) in floors {
+            let market = self.markets.get_mut(&market_id).expect("listed");
+            set_stress_level(market_id, market, floor, max_level, events);
         }
     }
 }
@@ -298,10 +315,11 @@ fn divergence_share_bps(market: &MarketState, divergence_bps: i64) -> i64 {
     if bound > 0 { divergence_bps * 10_000 / bound } else { 0 }
 }
 
-/// The house's net exposure in the market at `mid`, in USD at `fx` and rounded up, as a share of
-/// `cap`; full when the cap is not positive.
-fn utilisation_bps(market: &MarketState, mid: Fixed, fx: Option<Fixed>, cap: Fixed) -> i64 {
-    let exposure = market.spec.quote_currency.to_usd(market.client_qty.abs().mul(mid), fx, Rounding::Up);
+/// The house's net exposure of `qty` units at `mid`, in USD at `fx` and rounded up, as a share of `cap`, with
+/// `qty` the market's clients' net quantity (before `V103`, and for a market that has no knock-outs, `market`'s
+/// own); full when the cap is not positive.
+fn utilisation_bps(market: &MarketState, qty: Fixed, mid: Fixed, fx: Option<Fixed>, cap: Fixed) -> i64 {
+    let exposure = market.spec.quote_currency.to_usd(qty.abs().mul(mid), fx, Rounding::Up);
     if cap.is_positive() { exposure.bps_of(cap) } else { i64::MAX }
 }
 

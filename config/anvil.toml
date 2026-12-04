@@ -166,6 +166,10 @@ house_capital = "0"
 benchmarks = [
   { name = "SOFR", annual_bps = 400 },
 ]
+# Knock-out markets (from V103): the loader lists a bull and a bear market of each underlying named here, as
+# `<symbol>-BULL` and `<symbol>-BEAR` on the next free ids, with the underlying's terms but for one 1 bp margin band
+# and no weekend margin, and its close-spread ceiling. Labelled test fixture.
+knock_outs = ["BTC-USD"]
 
 [genesis.params]
 profit_fee_bps = 1000

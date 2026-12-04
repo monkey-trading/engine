@@ -65,12 +65,16 @@ impl Engine {
             guaranteed: req.guaranteed_stop,
             premium_tenth_bps: None,
         };
-        if let Err(reason) = authorised.and_then(|()| {
-            self.check_access(Some(account), None, request_hash, Some(evidence), false, true)
-                .map_err(|reason| Reject::Access { reason })
-        }) {
-            return reject(reason, events);
-        }
+        let levels = match authorised
+            .and_then(|()| {
+                self.check_access(Some(account), None, request_hash, Some(evidence), false, true)
+                    .map_err(|reason| Reject::Access { reason })
+            })
+            .and_then(|()| self.knock_out_levels(account, req.market, levels))
+        {
+            Ok(kept) => kept.unwrap_or(levels),
+            Err(reason) => return reject(reason, events),
+        };
         // A level is measured from the closing price a fill would pay now, so at the stress level the
         // market's inputs set now, as before a fill.
         if self.markets.contains_key(&req.market) && self.trigger_mid(req.market).is_some() {
@@ -200,12 +204,14 @@ impl Engine {
             req.guaranteed_stop && !kept.is_some_and(|kept| kept.guaranteed && kept.stop_loss == req.stop_loss);
         // A stop that becomes guaranteed is measured against the ordinary distance too, though its level is unchanged.
         let moved = if new_guarantee { PositionLevels { stop_loss: req.stop_loss, ..moved } } else { moved };
-        if !moved.is_empty() {
+        let reference = || {
             let left = Position { qty, entry: priced.price };
             let level = self.markets[&req.market].stress.level;
             let toxicity = self.toxicity_add_on_bps(req.account);
-            let reference =
-                self.closing_price_at(req.account, req.market, left, priced.mid, priced.fx, level, share, toxicity)?;
+            self.closing_price_at(req.account, req.market, left, priced.mid, priced.fx, level, share, toxicity)
+        };
+        if !moved.is_empty() {
+            let reference = reference()?;
             self.check_level_distances(req.market, moved, qty.is_positive(), reference)?;
             if let Some(trail) = moved.trail {
                 // A held trail frees its place when the fill closes, reverses or replaces it.
@@ -215,6 +221,29 @@ impl Engine {
             }
             if new_guarantee {
                 self.check_order_guaranteed(req, qty.is_positive(), reference)?;
+                if let Some(level) = req.stop_loss {
+                    self.check_knock_out_level(
+                        req.account,
+                        req.market,
+                        qty.is_positive(),
+                        level,
+                        reference,
+                        priced.price,
+                    )?;
+                }
+            }
+        }
+        // An add naming the level the position holds meets the tier's floor from the price it adds at.
+        if added && !new_guarantee && req.guaranteed_stop {
+            if let Some(level) = req.stop_loss.filter(|_| self.knock_out_spec(req.market).is_some()) {
+                self.check_knock_out_add(
+                    req.account,
+                    req.market,
+                    qty.is_positive(),
+                    level,
+                    reference()?,
+                    priced.price,
+                )?;
             }
         }
         if !self.accounts[&req.account].levels.contains_key(&req.market) {

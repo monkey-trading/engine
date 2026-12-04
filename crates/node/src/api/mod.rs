@@ -46,6 +46,7 @@ mod state;
 mod stats;
 mod stream;
 mod sub_accounts;
+pub(crate) mod trader_view;
 mod withdrawal_queue;
 pub(crate) use stream::{Feed, MAX_BACKFILLS};
 

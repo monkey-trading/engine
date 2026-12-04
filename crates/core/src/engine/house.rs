@@ -6,6 +6,7 @@ use crate::fixed::Rounding;
 use crate::market::MarketSpec;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
+use crate::types::MarketId;
 
 impl Engine {
     /// House cash, before clients' unrealised PnL.
@@ -24,14 +25,37 @@ impl Engine {
         self.house_cash - client_upnl
     }
 
-    /// Sum over markets of the house's absolute net notional, in USD, each rounded up.
+    /// Sum over markets of the house's absolute net notional, in USD, each rounded up. From `V103` a market and
+    /// its knock-out markets count as one, their clients' positions netted in the underlying's direction
+    /// (`Engine::exposure_group_qty`).
     pub fn house_gross_exposure(&self) -> Fixed {
         self.markets
-            .values()
-            .filter_map(|market| {
-                market.mark.map(|mark| market.usd_at_mark(market.client_qty.abs().mul(mark), Rounding::Up))
+            .iter()
+            .filter(|(id, _)| self.knock_out_spec(**id).is_none())
+            .filter_map(|(id, market)| {
+                let qty = self.exposure_group_qty(*id);
+                market.mark.map(|mark| market.usd_at_mark(qty.abs().mul(mark), Rounding::Up))
             })
             .sum()
+    }
+
+    /// The market whose house exposure and cap `market`'s fills count in: its underlying for a knock-out market,
+    /// itself for any other.
+    pub(crate) fn exposure_root(&self, market: MarketId) -> MarketId {
+        self.knock_out_spec(market).map_or(market, |knock_out| knock_out.underlying)
+    }
+
+    /// The clients' net quantity in `root` and, from `V103`, its knock-out markets, which hold their positions in the
+    /// underlying's direction, so a bull's long and a bear's short offset.
+    pub(crate) fn exposure_group_qty(&self, root: MarketId) -> Fixed {
+        let Some(own) = self.markets.get(&root) else { return Fixed::ZERO };
+        if self.protocol_version < ProtocolVersion::V103 {
+            return own.client_qty;
+        }
+        self.markets
+            .iter()
+            .filter(|(id, market)| **id != root && market.spec.knock_out.is_some_and(|k| k.underlying == root))
+            .fold(own.client_qty, |qty, (_, market)| qty + market.client_qty)
     }
 
     /// The cap on the house's absolute net notional in `spec`'s market at house NAV `nav`: its share

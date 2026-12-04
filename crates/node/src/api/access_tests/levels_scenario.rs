@@ -26,6 +26,7 @@
 //!     events, and a restarted node recovers it and reports the same levels.
 
 mod guaranteed_stops;
+mod knock_outs;
 pub(super) mod oco_scenario;
 mod trailing_scenario;
 
@@ -283,7 +284,11 @@ async fn dev_scenario_levels_close_a_whole_position_at_its_closing_price_and_fol
 /// A node whose tier table is dev's with the production genesis's resting-order limits, and whose
 /// request buckets, which refill once an hour, hold more than the scenario sends; and its genesis.
 pub(super) async fn levels_node(name: &str) -> (Node, Genesis) {
-    let mut genesis = dev_config().genesis;
+    levels_node_from(name, dev_config().genesis).await
+}
+
+/// `levels_node` over `genesis`, the dev genesis with edits.
+pub(super) async fn levels_node_from(name: &str, mut genesis: Genesis) -> (Node, Genesis) {
     for (tier, orders) in genesis.params.volume_tiers.iter_mut().zip(ACTIVATION_MAX_RESTING_ORDERS) {
         tier.max_resting_orders = orders;
     }

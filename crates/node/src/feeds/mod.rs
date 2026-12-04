@@ -63,6 +63,20 @@ pub fn configured_sources(cfg: &FeedsSection) -> BTreeMap<MarketId, BTreeSet<Str
     })
 }
 
+/// `sources`, with each knock-out market of `markets` fed by the sources of its underlying: no feed names one, since
+/// the engine stores its underlying's quotes for it, so the monitor counts it fed where its underlying is.
+pub fn with_knock_outs(
+    mut sources: BTreeMap<MarketId, BTreeSet<String>>,
+    markets: &[engine_core::market::MarketSpec],
+) -> BTreeMap<MarketId, BTreeSet<String>> {
+    for market in markets {
+        if let Some(fed) = market.knock_out.and_then(|knock_out| sources.get(&knock_out.underlying).cloned()) {
+            sources.insert(market.id, fed);
+        }
+    }
+    sources
+}
+
 /// A scheduled split: its market, its opening, and its `new_units` and `old_units`.
 pub(super) type Split = (MarketId, Millis, u32, u32);
 

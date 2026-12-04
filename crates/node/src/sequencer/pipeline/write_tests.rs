@@ -25,7 +25,8 @@ fn the_sequencers_thread_writes_nothing_to_the_log_while_a_sync_runs() {
     let before = log_bytes(&dir);
     // The first batch's sync is held before it writes anything; the batches behind it cross a
     // segment boundary, so rotation's seal and the new segment's entries wait behind it too.
-    stage_ticks(&mut seq, 1);
+    // The ticks and the genesis before them end the log's last segment where the segments cross below.
+    stage_ticks(&mut seq, 3);
     entered.recv_timeout(SYNC_WAIT).expect("the thread starts the first sync");
     stage_ticks(&mut seq, 2 * SEGMENT_COMMANDS as usize);
     assert_eq!(log_bytes(&dir), before, "the sequencer's thread wrote to the log while a sync ran");

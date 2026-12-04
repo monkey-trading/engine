@@ -53,7 +53,7 @@ pub(super) async fn multi_order(
         SlotFor::Kind(SlotKind::Opening)
     };
     let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
-    Ok(Json(s.submit(Command::AccessMultiOrder { request: req, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessMultiOrder { request: req, evidence }).await?))
 }
 
 /// Whether `markets` can be the legs of a multi-leg order and `account` holds a position in every one: the

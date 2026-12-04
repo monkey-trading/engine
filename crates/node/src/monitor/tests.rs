@@ -284,6 +284,40 @@ fn a_market_no_configured_feed_prices_is_named_once_and_never_pages() {
     assert!(check(markets(&[1, 2, 3, 4, 5], true), 240).is_empty());
 }
 
+/// A knock-out market is fed where its underlying is, whenever the engine lists it, so a market listed after the
+/// config's genesis neither raises `market_unfed` nor loses its `market_no_price` page.
+#[test]
+fn a_knock_out_market_is_fed_through_its_underlying_whenever_it_is_listed() {
+    let after = Duration::from_secs(5);
+    let t0 = Instant::now();
+    let at = |secs| t0 + Duration::from_secs(secs);
+    let stale = || Err(PriceError::Stale { fresh: 0, needed: 2 });
+    let knock_out = |id, underlying| MarketSample { underlying: Some(underlying), ..market_sample(id, true, stale()) };
+    let mut no_price = NoPrice::new(BTreeSet::from([1]));
+    let both = || sample(vec![market_sample(1, true, Ok(())), knock_out(7, 1), knock_out(8, 9)]);
+    let lines = capture(|| no_price.check(&both(), at(0), after, true));
+    // Market 8's underlying is not fed, so it alone is named; market 7 is not.
+    let [unfed] = lines.try_into().unwrap();
+    assert_eq!(unfed.key(), "market_unfed{market=8}");
+    let lines = capture(|| no_price.check(&both(), at(5), after, true));
+    let keys: Vec<_> = lines.iter().map(|line| line.key()).collect();
+    assert_eq!(keys, ["market_no_price{market=7}"], "a knock-out unpriced alone pages");
+    // Its underlying going unpriced too neither resolves its page nor starts another.
+    let both_down = sample(vec![market_sample(1, true, stale()), knock_out(7, 1)]);
+    assert!(capture(|| no_price.check(&both_down, at(10), after, true)).is_empty());
+    // Unpriced with its underlying, it pages once, for the underlying.
+    let together = || sample(vec![market_sample(1, true, stale()), knock_out(7, 1)]);
+    let mut again = NoPrice::new(BTreeSet::from([1]));
+    let keys: Vec<_> = capture(|| {
+        again.check(&together(), at(0), after, true);
+        again.check(&together(), at(5), after, true);
+    })
+    .iter()
+    .map(|line| line.key())
+    .collect();
+    assert_eq!(keys, ["market_no_price{market=1}"]);
+}
+
 #[test]
 fn a_closed_or_briefly_unpriced_market_raises_nothing() {
     let after = Duration::from_secs(5);
@@ -434,6 +468,7 @@ fn market_sample(id: MarketId, open: bool, price: Result<(), PriceError>) -> Mar
         id,
         symbol: format!("M{id}"),
         open,
+        underlying: None,
         price,
         house_net_exposure: Fixed::ZERO,
         quotes: Vec::new(),

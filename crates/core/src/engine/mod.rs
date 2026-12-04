@@ -392,12 +392,10 @@ impl Engine {
         let v12 = self.protocol_version >= ProtocolVersion::V12;
         if v12 {
             let priced = match &sequenced.cmd {
-                Command::Prices { market, quotes } => {
-                    self.store_sampled_quotes(*market, quotes, &mut events).then_some(*market)
-                }
-                _ => None,
+                Command::Prices { market, quotes } => self.store_family_quotes(*market, quotes, &mut events),
+                _ => Vec::new(),
             };
-            self.advance_markets(priced, &mut events);
+            self.advance_markets(&priced, &mut events);
         }
         if corporate {
             if corporate_margin {

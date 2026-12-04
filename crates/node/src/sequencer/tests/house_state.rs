@@ -199,7 +199,9 @@ fn a_pending_listing_notice_is_listed_in_the_market_reads_units_and_across_a_res
     let events = operate(&mut seq, &clock, AdminCommand::AnnounceListing { market: 1, notice: notice.clone() });
     assert_eq!(events, [Event::AdminApplied]);
     let state = read(&mut seq);
-    assert_eq!(state.listing_notices.into_iter().collect::<Vec<_>>(), [(1, notice.clone())]);
+    // The market's knock-outs move with it, so each carries the same notice.
+    assert_eq!(state.listing_notices.get(&1), Some(&notice));
+    assert!(state.listing_notices.values().all(|listed| *listed == notice));
     let listed = serde_json::to_value(read(&mut seq)).unwrap();
     assert_eq!(listed["listing_notices"]["1"]["spread_tiers"][0]["tenth_bps"], 40, "{listed}");
     assert_eq!(listed["listing_notices"]["1"]["min_level_distance_bps"], 45, "{listed}");

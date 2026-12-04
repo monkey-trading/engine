@@ -32,7 +32,12 @@ impl Engine {
         voted: bool,
         events: &mut Vec<Event>,
     ) -> Result<(), String> {
+        // From `V103` an underlying's relisting moves its knock-out markets' terms with it, all or nothing.
+        if let Some(family) = self.knock_out_family(spec) {
+            return self.relist_markets(&family, voted, events);
+        }
         let checked = self.check_listing(spec, voted)?;
+        self.check_knock_out_listing(spec, std::slice::from_ref(spec))?;
         self.check_grid_fit(std::slice::from_ref(spec))?;
         let currency_changed = self.apply_listing(spec, checked);
         self.after_listings(&[(spec.id, currency_changed)], events);
@@ -75,6 +80,9 @@ impl Engine {
             }
         }
         let checked = specs.iter().map(|spec| self.check_listing(spec, voted)).collect::<Result<Vec<_>, _>>()?;
+        for spec in specs {
+            self.check_knock_out_listing(spec, specs)?;
+        }
         self.check_grid_fit(specs)?;
         let applied: Vec<(MarketId, bool)> =
             specs.iter().zip(checked).map(|(spec, checked)| (spec.id, self.apply_listing(spec, checked))).collect();
@@ -138,7 +146,12 @@ impl Engine {
             self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency != spec.quote_currency);
         let futures = match self.markets.get(&spec.id) {
             Some(market) => market.relisted(spec)?,
-            None => FuturesState::listed(spec, self.now),
+            // A new knock-out market starts where its underlying stands in its roll order, adjustment included
+            // (`apply_listing` gives it the underlying's quotes too), so the two indexes agree from the first quote.
+            None => match spec.knock_out.and_then(|knock_out| self.markets.get(&knock_out.underlying)) {
+                Some(underlying) => underlying.futures.clone(),
+                None => FuturesState::listed(spec, self.now),
+            },
         };
         Ok(CheckedListing { change, futures, currency_changed })
     }
@@ -177,7 +190,11 @@ impl Engine {
                 }
             }
             None => {
-                self.markets.insert(spec.id, MarketState { futures, ..MarketState::new(spec.clone()) });
+                // A knock-out market starts from its underlying's quotes and mark, which a roll from the mark needs.
+                let underlying = spec.knock_out.and_then(|knock_out| self.markets.get(&knock_out.underlying));
+                let quotes = underlying.map(|underlying| underlying.quotes.clone()).unwrap_or_default();
+                let mark = underlying.and_then(|underlying| underlying.mark);
+                self.markets.insert(spec.id, MarketState { futures, quotes, mark, ..MarketState::new(spec.clone()) });
             }
         }
         self.end_unpriced_interval(spec.id);
@@ -211,10 +228,10 @@ impl Engine {
             let forced: Vec<MarketId> =
                 applied.iter().filter(|(id, changed)| *changed || reprices(self, *id)).map(|(id, _)| *id).collect();
             if forced.is_empty() {
-                self.advance_markets(None, events);
+                self.advance_markets(&[], events);
             }
             for id in forced {
-                self.advance_markets(Some(id), events);
+                self.advance_markets(&[id], events);
             }
         } else {
             for (id, _) in applied {

@@ -153,7 +153,7 @@ impl Engine {
                 self.clamp_toxicity_history(params);
                 self.restress_all(events);
                 if self.protocol_version >= ProtocolVersion::V12 {
-                    self.advance_markets(None, events);
+                    self.advance_markets(&[], events);
                 }
                 if self.protocol_version >= ProtocolVersion::V6 {
                     self.check_all_closeouts(events);

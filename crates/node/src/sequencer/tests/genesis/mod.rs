@@ -48,7 +48,7 @@ fn a_genesis_entry_of_any_kind_the_engine_would_reject_queues_and_writes_nothing
         ("genesis benchmark SONIA: the engine rejects it", |g| g.benchmarks[1].annual_bps = i64::MIN),
         ("genesis market EUR-USD: the engine rejects it: margin_tiers is empty", |g| g.markets[2].margin_tiers.clear()),
         ("genesis market AAPL: the engine rejects it: house_cap_bps", |g| {
-            g.markets.last_mut().unwrap().house_cap_bps = 0
+            g.markets.iter_mut().find(|market| market.symbol == "AAPL").unwrap().house_cap_bps = 0
         }),
         ("genesis.close_spread_ceilings: the engine rejects it: market 1 is listed without", |g| {
             g.close_spread_ceilings.remove(0);

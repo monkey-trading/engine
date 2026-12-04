@@ -141,7 +141,7 @@ pub(super) async fn subscribe(
     }
     let (request, evidence) =
         screened(&s, peer, req, notes_subscription_hash, SlotFor::Kind(SlotKind::Opening)).await?;
-    Ok(Json(s.submit(Command::AccessSubscribeNotes { request, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessSubscribeNotes { request, evidence }).await?))
 }
 
 /// Queues a redemption of `amount` of the account's claim, on the account key's signature and a screening that
@@ -158,7 +158,7 @@ pub(super) async fn redeem(
     let account = req.account;
     let holds = move |engine: &Engine| engine.notes().is_some_and(|notes| notes.holdings().contains_key(&account));
     let (request, evidence) = screened(&s, peer, req, notes_redemption_hash, SlotFor::reducing(holds)).await?;
-    Ok(Json(s.submit(Command::AccessRedeemNotes { request, evidence }).await?))
+    Ok(Json(s.submit_as_trader(Command::AccessRedeemNotes { request, evidence }).await?))
 }
 
 /// The request authorised and screened as a withdrawal is: a registered session key's signature passes here, and the

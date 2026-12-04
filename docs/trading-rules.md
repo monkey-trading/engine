@@ -213,6 +213,49 @@ class's multiple. A market at a stress level above 2 takes the level 2 multiple.
 | Commodities | 10 | 10 |
 | US shares | 2 | 2.5 |
 
+### Knock-outs
+
+Every market has a bull and a bear knock-out, named for it with `-BULL` and `-BEAR` after its symbol. Each
+is priced by the same index as its market. A bull knock-out gains when the price rises and a bear knock-out
+when it falls. You choose a level when you buy one. If the price at which your position would close reaches the
+level, the whole position closes at exactly the level, with no spread, even if the market has gapped past it,
+so you can never lose more than the margin held for it.
+
+- A buy opens a knock-out, or adds to one. A sell only reduces or closes it. Only a market order trades a
+  knock-out. You see a buy as a buy and your position as positive, in a bear knock-out as in a bull one.
+- The level must lie at least the market's guaranteed-stop minimum distance from the price, which is wider while
+  the market is under stress. For a bull it lies below the price, and for a bear above it, by at most the distance at
+  which the margin equals the position's value.
+- The level must also lie at least your volume tier's margin floor from the price your order opens at: 5% at tier 0
+  and 2% at tier 1, the same floors that cap the leverage of a CFD, read at the tier you hold when you place the
+  order. The wider of the two distances applies, and an order inside it is refused naming your tier. No floor is
+  added to the margin, which stays the most the position can lose.
+- An add names the level the position holds, and is refused while that level lies nearer the price the add fills at
+  than a new level could: the largest of your tier's margin floor, the market's minimum level distance and its
+  guaranteed-stop distance. To add then, close the position and open it again at a level that meets them.
+- The level is a guaranteed stop, so it also lies at most the market's guaranteed-stop maximum distance from the
+  price, which widens under stress as the minimum does, and the minimum distance widens by the multiples the market
+  names for its stress levels. Where a tier's margin floor is wider than the maximum distance, no level meets both
+  and the order is refused: at tier 0, a market whose maximum distance is under 5% takes no knock-out until the
+  account reaches tier 1. An add holds the held level to the maximum distance too.
+- The premium is the market's guaranteed-stop rate on the position's value at the level, and where the market
+  names a premium that rises with distance, that rate is set when you open the position, from the level's distance
+  beyond the minimum, and kept for the position, an add included. You pay it only if the level is reached. While the position is open it is held back from your cash, and a position closed before the
+  level, whether sold or closed at a take profit, costs nothing.
+- The margin held back is the most the position can lose, its units times the distance from its entry price to its level. It
+  is held back from the cash you can withdraw and the margin you can use for new positions. Overnight financing
+  is charged as it is on the underlying market, and your volume tier's discount applies.
+- The level is fixed for the life of the position. To change it, close the position and open another. An add
+  names the level held, and any other is refused. You may set a take profit, and no stop loss, trailing stop or
+  guaranteed stop.
+- A knock-out trades only while its market is open. A level reached while the market is shut fills at the level when
+  the market reopens.
+- What the house could lose if the market gapped by the budget counts against the same caps as guaranteed stops, in
+  each market and across all markets, and an order that would pass one is refused.
+
+The premium rate, the minimum distance and the caps are those of the underlying market's guaranteed stops and move
+only after a notice of at least seven days or a vote. A share split and a dividend are applied to a market's knock-outs together with the market, so positions and levels scale as the market's do: a split scales the level by its ratio, and a dividend never moves it.
+
 ## Spreads
 
 The spread is set in bands of position size, measured as the position's value in US dollars. A trade

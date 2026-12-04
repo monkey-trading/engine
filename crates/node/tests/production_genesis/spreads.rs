@@ -50,7 +50,9 @@ const FIRST_BANDS: [(&str, i64); 34] = [
 #[test]
 fn the_launch_markets_carry_the_calibrated_spread_tiers() {
     let production = production_genesis("spreads");
-    let dev = NodeConfig::load(Path::new(DEV)).unwrap().genesis;
+    let mut dev = NodeConfig::load(Path::new(DEV)).unwrap().genesis;
+    // Dev's knock-out markets take ids a launch market has.
+    dev.markets.retain(|m| m.knock_out.is_none());
     for market in &production.markets {
         let symbol = &market.symbol;
         let (_, first) = FIRST_BANDS.iter().find(|(name, _)| name == symbol).expect("a calibrated market");

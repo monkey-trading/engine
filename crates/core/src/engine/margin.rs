@@ -86,7 +86,10 @@ impl Engine {
                 let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, fx, rounding);
                 let notional = usd(pos.qty.abs().mul_rounded(price, charge), Rounding::Up);
                 let pnl = usd(pos.unrealised(price, self.protocol_version), Rounding::Down);
-                (equity + pnl, margin + market.spec.floored_margin_for(notional, floor_bps, charge))
+                (
+                    equity + pnl,
+                    margin + market.spec.floored_margin_for(notional, market.spec.tier_floor(floor_bps), charge),
+                )
             })
     }
 
@@ -133,7 +136,8 @@ impl Engine {
             .iter()
             .map(|(id, market)| {
                 let weekend = if market.weekend_margin_applies(self.now) { market.spec.weekend_margin_bps } else { 0 };
-                (*id, market.spec.max_leverage(floor_bps.max(weekend)))
+                let reach = self.knock_out_max_leverage(*id, market, floor_bps);
+                (*id, reach.unwrap_or_else(|| market.spec.max_leverage(floor_bps.max(weekend))))
             })
             .collect();
         Some(MarginStanding {

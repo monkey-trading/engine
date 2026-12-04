@@ -1,9 +1,12 @@
 //! One account's executable quotes in one market, read from the engine with `Engine::quote`: the
 //! same pricing and risk checks a fill uses. Each step's `declined` is the verdict on an order of exactly
 //! its size; an order of any other size has its own (`GET /v1/accounts/{address}/preview`).
+//! In a knock-out market the ladder is the trader's (`api::trader_view`): its position positive whichever way the engine
+//! holds it, a buy opening and a sell only reducing, with no reversal quoted.
 
 use engine_core::event::Reject;
 use engine_core::fixed::Rounding;
+use engine_core::knock_out::KnockOutDirection;
 use engine_core::types::{AccountId, MarketId, Side};
 use engine_core::{Engine, Fixed, Quoter};
 use serde::Serialize;
@@ -122,8 +125,12 @@ pub(super) fn market_quote(
         .from_usd(market.spec.min_order_notional, fx, Rounding::Up)
         .div_rounded(mid, Rounding::Up)
         .max(Fixed::from_raw(1));
+    let knock_out = engine.knock_out_direction(market_id);
+    // A knock-out's position is quoted as its holder has it: positive, whichever way the engine holds it.
     let held = engine.accounts().get(&account).map_or(Fixed::ZERO, |acct| acct.position(market_id).qty);
-    let position = Held { qty: held, floor, tops: &tops };
+    let held = if knock_out == Some(KnockOutDirection::Bear) { -held } else { held };
+    let bear = knock_out == Some(KnockOutDirection::Bear);
+    let position = Held { qty: held, floor, tops: &tops, knock_out: knock_out.is_some(), bear };
     quote.ask = steps(quoter, account, market_id, Side::Buy, &position);
     quote.bid = steps(quoter, account, market_id, Side::Sell, &position);
     if !held.is_zero() {
@@ -140,10 +147,14 @@ pub(super) fn market_quote(
     Some(quote)
 }
 
-/// What a ladder is built from: the account's position, the least size searched for, and the
-/// upper bounds of the spread tiers it pays as absolute positions.
+/// What a ladder is built from: the account's position as its holder sees it, the least size searched for, the
+/// upper bounds of the spread tiers it pays as absolute positions, and whether the market is a knock-out, where a
+/// sell only reduces.
 struct Held<'a> {
     qty: Fixed,
+    knock_out: bool,
+    /// Whether the market is a bear knock-out, whose trader's buy is the engine's sale of the underlying.
+    bear: bool,
     floor: Fixed,
     tops: &'a [Fixed],
 }
@@ -172,7 +183,8 @@ struct Held<'a> {
 fn steps(quoter: &Quoter, account: AccountId, market: MarketId, side: Side, held: &Held) -> Vec<Step> {
     let quote = |qty: Fixed| quoter.quote(account, market, side, qty).ok();
     let fits = |qty: Fixed| quote(qty).filter(|quote| quote.declined.is_none()).map(|quote| quote.price);
-    let same_side = held.qty.is_zero() || held.qty.signum() == side.sign();
+    let reduces = held.knock_out && side == Side::Sell;
+    let same_side = !reduces && (held.qty.is_zero() || held.qty.signum() == side.sign());
     let holding = held.qty.abs();
     // Closing what the account holds on the other side, up to the input bound, past which no order is
     // placeable; from `V84` under a grid an order making that close can be declined.
@@ -180,7 +192,7 @@ fn steps(quoter: &Quoter, account: AccountId, market: MarketId, side: Side, held
     // The minimum order notional is the whole order's, so past a position that clears it the smallest
     // reversal is one unit more.
     let smallest = (closing + Fixed::from_raw(1)).max(held.floor);
-    let reversal = if same_side { None } else { quote(smallest) };
+    let reversal = if same_side || reduces { None } else { quote(smallest) };
     let reverses = same_side || reversal.is_some();
     let closes = held.tops.iter().rev().filter(|top| !same_side && **top < holding).map(|top| holding - *top);
     let opens = held.tops.iter().filter(|_| reverses).filter_map(|top| {
@@ -246,7 +258,8 @@ fn steps(quoter: &Quoter, account: AccountId, market: MarketId, side: Side, held
         let step = step.filter(|step| steps.last().is_none_or(|last| step.qty > last.qty));
         steps.extend(step);
     }
-    let worst = |a: Fixed, b: Fixed| if side == Side::Buy { a.max(b) } else { a.min(b) };
+    // A price is adverse in the direction of the engine's side, which a bear's trader side reverses.
+    let worst = |a: Fixed, b: Fixed| if (side == Side::Buy) != held.bear { a.max(b) } else { a.min(b) };
     let mut bound: Option<Fixed> = None;
     for step in &mut steps {
         step.price = bound.map_or(step.price, |bound| worst(step.price, bound));

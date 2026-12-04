@@ -354,9 +354,9 @@ impl Engine {
         let floor_bps = match basis {
             Basis::Market => 0,
             Basis::Initial { floor_bps, weekend: true, .. } if market.weekend_margin_applies(self.now) => {
-                floor_bps.max(market.spec.weekend_margin_bps)
+                market.spec.tier_floor(floor_bps).max(market.spec.weekend_margin_bps)
             }
-            Basis::Initial { floor_bps, .. } => floor_bps,
+            Basis::Initial { floor_bps, .. } => market.spec.tier_floor(floor_bps),
             Basis::Weekend { at } if market.weekend_margin_applies(at) => market.spec.weekend_margin_bps.max(0),
             Basis::Weekend { .. } => 0,
         };

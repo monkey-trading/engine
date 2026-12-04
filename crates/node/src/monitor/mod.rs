@@ -47,6 +47,8 @@ pub struct MarketSample {
     pub id: MarketId,
     pub symbol: String,
     pub open: bool,
+    /// For a knock-out market, its underlying, whose feeds quote it: the engine stores their quotes for it.
+    pub underlying: Option<MarketId>,
     /// Whether the engine could price a trade in the market at its sequenced time.
     pub price: Result<(), Unpriced>,
     /// In USD, as NAV and gross exposure are.
@@ -117,6 +119,7 @@ impl Sample {
                 id: *id,
                 symbol: market.spec.symbol.clone(),
                 open: market.open,
+                underlying: market.spec.knock_out.map(|knock_out| knock_out.underlying),
                 // The checks a fill makes: the market's own index, then its FX index.
                 price: market
                     .index(priced_at)
@@ -159,7 +162,12 @@ impl Sample {
             metrics.market_open.get_or_create(&label).set(market.open.into());
             metrics.market_priced.get_or_create(&label).set(market.price.is_ok().into());
         }
-        for (market, venues) in sources {
+        // A knock-out market the engine lists that the config does not name is fed as its underlying is.
+        let inherited =
+            self.markets.iter().filter(|m| !sources.contains_key(&m.id)).filter_map(|m| {
+                m.underlying.and_then(|underlying| sources.get(&underlying)).map(|venues| (&m.id, venues))
+            });
+        for (market, venues) in sources.iter().chain(inherited) {
             let held = self.markets.iter().find(|m| m.id == *market).map_or(&[][..], |m| &m.quotes);
             for venue in venues {
                 let ts = held.iter().find(|(source, _)| source == venue).map_or(started_ms, |(_, ts)| *ts);
@@ -194,9 +202,12 @@ impl NoPrice {
     /// `market_unfed` Warning of its own the first time a sample holds it, so one unfed market's
     /// episode does not swallow another's.
     pub fn check(&mut self, sample: &Sample, now: Instant, after: Duration, sampled: bool) {
-        for market in
-            sample.markets.iter().filter(|market| !self.fed.contains(&market.id) && self.named.insert(market.id))
-        {
+        // A knock-out market is fed where its underlying is, whenever the engine lists it.
+        let fed = |market: &MarketSample| {
+            self.fed.contains(&market.id) || market.underlying.is_some_and(|underlying| self.fed.contains(&underlying))
+        };
+        let unfed: Vec<&MarketSample> = sample.markets.iter().filter(|market| !fed(market)).collect();
+        for market in unfed.into_iter().filter(|market| self.named.insert(market.id)) {
             warn!(
                 alert = "market_unfed",
                 market = market.id,
@@ -207,8 +218,16 @@ impl NoPrice {
         if !sampled {
             return;
         }
-        for market in sample.markets.iter().filter(|market| self.fed.contains(&market.id)) {
+        // A knock-out market unpriced with its underlying pages with it, as one episode, not a second.
+        let with_underlying = |market: &MarketSample| {
+            market
+                .underlying
+                .is_some_and(|id| sample.markets.iter().any(|other| other.id == id && other.price.is_err()))
+        };
+        for market in sample.markets.iter().filter(|market| fed(market)) {
             match (&market.price, market.open) {
+                // Unpriced with its underlying, a knock-out's episode waits on the underlying's.
+                (Err(_), true) if with_underlying(market) => {}
                 (Err(reason), true) => {
                     let (since, fired) = self.since.entry(market.id).or_insert((now, false));
                     if !*fired && now.duration_since(*since) >= after {

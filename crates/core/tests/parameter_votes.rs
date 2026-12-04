@@ -1,8 +1,6 @@
-//! Parameter changes by stake-weighted operator vote from `V56`, under `V65`'s rules but where a test
-//! names `V56`, through `Engine::apply`: passed proposals mirrored once, a normal change applying no
-//! sooner than seven days after it is logged, a fast-path restriction in force at once and lapsing at
-//! its lifetime, the values in force the stricter of the baseline and every restriction, and the
-//! operator's and the node's own commands for the governed fields refused while votes govern.
+//! Parameter changes by stake-weighted operator vote from `V56`, under `V65`'s rules but where a test names `V56`,
+//! through `Engine::apply`: passed proposals mirrored once, a normal change applying seven days after it is logged,
+//! a fast-path restriction in force at once and lapsing at its lifetime, and the operator's own commands refused.
 
 mod common;
 
@@ -480,6 +478,8 @@ mod baseline;
 mod holding_fee;
 #[path = "parameter_votes/house_loss.rs"]
 mod house_loss;
+#[path = "parameter_votes/knock_outs.rs"]
+mod knock_outs;
 #[path = "parameter_votes/limits.rs"]
 mod limits;
 #[path = "parameter_votes/listing.rs"]

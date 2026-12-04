@@ -14,7 +14,7 @@ fn a_successor_must_read_the_logs_protocol_version() {
     let log = ProtocolVersion::LATEST;
     ensure_reads(log, &version_name(log)).unwrap();
     ensure_reads(ProtocolVersion::V50, &version_name(log)).unwrap();
-    ensure_reads(log, "v99999").unwrap();
+    ensure_reads(log, "v103999").unwrap();
     let err = ensure_reads(log, &version_name(ProtocolVersion::V50)).unwrap_err();
     assert!(format!("{err:#}").contains("newer than v50"), "{err:#}");
     assert!(ensure_reads(log, "latest").is_err(), "a name that is no version passed");
