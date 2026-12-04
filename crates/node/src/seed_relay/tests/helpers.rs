@@ -38,7 +38,10 @@ pub(super) fn named(lines: &mut UnboundedReceiver<Alert>, name: &str) -> Vec<Ale
 /// The dev scenario's beacon node's fork schedule: Fulu, and Gloas from its epoch once the chain has forked, so no
 /// fork the relay refuses.
 pub(super) async fn schedule(State(beacon): State<Beacon>) -> Response {
-    let fork = |version: [u8; 4], epoch: u64| json!({"current_version": FixedBytes::<4>::from(version), "epoch": epoch.to_string()});
+    let fork = |version: [u8; 4], epoch: u64| {
+        let version = FixedBytes::<4>::from(version);
+        json!({"current_version": version, "epoch": epoch.to_string()})
+    };
     let gloas = beacon.gloas_from.map(|from| fork(GLOAS, from / 32));
     let forks: Vec<_> = [Some(fork(FULU, 0)), gloas].into_iter().flatten().collect();
     axum::Json(json!({ "data": forks })).into_response()

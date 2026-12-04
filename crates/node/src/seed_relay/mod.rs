@@ -40,6 +40,7 @@ mod header;
 pub(crate) mod schedule;
 mod settle;
 mod ssz;
+mod standing;
 pub mod state;
 
 use std::collections::BTreeMap;

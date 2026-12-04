@@ -41,7 +41,8 @@ impl Episodes {
 
     /// The page `line` calls for at `now`, if it calls for one. An alert pages unless its key last fired within the
     /// quiet period, but for one that raises the episode's severity to Critical. A resolve pages only when it ends a
-    /// tracked episode, on that episode's severity; one with no open episode (a healthy tick re-asserting health) pages nothing.
+    /// tracked episode, on that episode's severity; one with no open episode (a healthy tick re-asserting health)
+    /// pages nothing.
     pub fn on_line(&mut self, line: AlertLine, now: Instant) -> Option<Page> {
         let key = line.key();
         let Some(severity) = line.severity else {
@@ -57,7 +58,9 @@ impl Episodes {
                 return None;
             }
             if escalated {
-                self.closing = Some(Page::new(line.clone(), key.clone(), Status::Resolved, Severity::Warning));
+                let mut closing = line.clone();
+                closing.summary = format!("escalated to Critical: {}", line.summary);
+                self.closing = Some(Page::new(closing, key.clone(), Status::Resolved, Severity::Warning));
             }
             episode.severity = severity;
             return Some(Page::new(line, key, Status::Firing, severity));

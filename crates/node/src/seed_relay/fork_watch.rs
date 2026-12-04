@@ -9,8 +9,9 @@
 //!
 //! The alert carries no field, so its episode has one key whichever fork, epoch or relay it names (the message
 //! does): a process's first healthy poll, and the first after it raised the alert, log its resolve, which ends an
-//! episode a restart with another relay left open. A schedule or relay read that fails, or a schedule that names no current fork, leaves it as it
-//! was, and `seed_relay_fork_watch_unreadable` warns once that has gone on for `UNREADABLE_AFTER`.
+//! episode a restart with another relay left open. A schedule or relay read that fails, or a schedule that names no
+//! current fork, leaves it as it was, and `seed_relay_fork_watch_unreadable` warns once that has gone on for
+//! `UNREADABLE_AFTER`.
 //!
 //! The schedule is the beacon node's word alone, as the host reaches it: the host can hide a scheduled fork, so no
 //! warning comes, or invent one, so a false one does, but it cannot change a seed, which `SeedRelay` proves on chain.
@@ -21,8 +22,8 @@ use alloy::primitives::{Address, Bytes};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
-use super::balance::Standing;
 use super::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH};
+use super::standing::Standing;
 use super::{ReceiverView, SeedChains, SeedRelayer};
 
 /// How long the watch may stay unreadable before the relayer warns: no fork alert can fire meanwhile.
