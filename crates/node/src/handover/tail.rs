@@ -209,7 +209,7 @@ pub(crate) fn tail_report_data(
     tip: &Tip,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.request.v2");
+    hash.update(b"engine.handover.tail-request.v1");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);

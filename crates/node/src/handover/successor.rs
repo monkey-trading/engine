@@ -23,9 +23,9 @@ use crate::handover::assigned::{Binding, Bound};
 use crate::handover::evidence::{self, CollateralCache, Peer, Quoting};
 use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data, version_name};
 use crate::handover::{
-    CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request,
-    bound_report_data, confirm_digest, confirmed_digest, keys_report_data, member_digest, open_keys, receive,
-    receive_bytes, request_report_data, send,
+    CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, KEM_ID, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request,
+    bound_report_data, confirm_digest, confirmed_digest, ensure_kem, keys_report_data, member_digest, open_keys,
+    receive, receive_bytes, request_report_data, send,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -180,6 +180,7 @@ pub(super) async fn ask(
     let challenge: Challenge = timeout(CHALLENGE_TIMEOUT, receive(&mut stream))
         .await
         .context("the predecessor sent no challenge in time")??;
+    ensure_kem("the predecessor", challenge.kem)?;
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
     let challenge: [u8; 32] = hex::decode(&challenge.nonce)
@@ -201,6 +202,7 @@ pub(super) async fn ask(
     let config_sha256 = hex::encode(cfg.file_sha256);
     let request_message = Request {
         public_key: hex::encode(&public),
+        kem: Some(KEM_ID),
         config_sha256,
         log_tip,
         tail: tip.cloned(),

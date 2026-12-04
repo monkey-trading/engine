@@ -32,6 +32,8 @@ fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
     let request = request_report_data(DOMAIN, &CHALLENGE, &public.to_bytes(), &CONFIG, READS);
     let (encapped, ciphertext) = seal_keys(DOMAIN, &public.to_bytes(), &request, &keys).unwrap();
     assert_eq!(open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap(), keys);
+    // X-Wing's: KEM 0x647a, a 1,216-byte public key and a 1,120-byte encapsulation.
+    assert_eq!((KEM_ID, public.to_bytes().len(), encapped.len()), (0x647a, 1216, 1120));
 
     let (other_secret, _) = Kx::gen_keypair();
     let other_vault = CheckpointDomain { vault: AccountId([0x0b; 20]), ..DOMAIN };
@@ -48,6 +50,7 @@ fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
         assert!(opened.is_err(), "the keys opened under {what}");
     }
     assert!(seal_keys(DOMAIN, &[1, 2, 3], &request, &keys).is_err(), "sealed to a malformed key");
+    assert!(seal_keys(DOMAIN, &[7; 32], &request, &keys).is_err(), "sealed to an X25519 key");
 }
 
 #[test]
@@ -442,7 +445,9 @@ async fn challenging(
         let (mut stream, _) = predecessor.accept().await.unwrap();
         tokio::time::sleep(delay).await;
         let before = fetches.load(std::sync::atomic::Ordering::SeqCst);
-        send(&mut stream, &Challenge { nonce: hex::encode(CHALLENGE), standby: true }).await.unwrap();
+        send(&mut stream, &Challenge { nonce: hex::encode(CHALLENGE), standby: true, kem: Some(KEM_ID) })
+            .await
+            .unwrap();
         let request: Request = receive(&mut stream).await.unwrap();
         (before, fetches.load(std::sync::atomic::Ordering::SeqCst), request)
     });

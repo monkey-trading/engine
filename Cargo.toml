@@ -37,8 +37,10 @@ ed25519-dalek = "3"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink", "std"] }
 governor = { version = "0.10", default-features = false, features = ["std", "dashmap"] }
 hex = "0.4"
-# HPKE (RFC 9180): an upgrade encrypts the enclave's keys to the next release's attested one-time key.
-hpke = { version = "0.15.1", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+# HPKE (RFC 9180) with the X-Wing KEM, X25519 and ML-KEM-768 (`x25519` and `mlkem`): an upgrade encrypts the
+# enclave's keys to the next release's attested one-time key, and `engine admin deliver-secrets` the secrets to the
+# enclave's.
+hpke = { version = "0.15.1", default-features = false, features = ["alloc", "getrandom", "x25519", "mlkem", "chacha"] }
 http-body-util = "0.1"
 humantime-serde = "1"
 hyper = { version = "1", features = ["client", "http1", "server"] }

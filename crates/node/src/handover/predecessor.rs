@@ -23,8 +23,8 @@ use crate::handover::evidence::{self, Quoting, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
-    Confirm, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest, keys_report_data,
-    receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
+    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest, ensure_kem,
+    keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -32,6 +32,7 @@ use crate::tee::sealing::{KeyStore, Release};
 use crate::tee::secrets::SecretStore;
 use crate::tee::{Attestor, EnclaveKey};
 use crate::trusted_time::TrustedClock;
+use hpke::{Deserializable, Kem};
 
 /// Asks the node to stop sequencing; it answers with the final checkpoint, or why there is none.
 pub(crate) type Drain = mpsc::Sender<DrainReply>;
@@ -169,11 +170,19 @@ impl<C: CheckpointChain> Predecessor<C> {
         request: Request,
         head: &mut Option<Head>,
     ) -> anyhow::Result<Served> {
+        if let Err(e) = ensure_kem("the successor", request.kem) {
+            return Ok(refuse(stream, e).await);
+        }
         let parsed = hex::decode(&request.public_key)
             .ok()
+            .filter(|key| <Kx as Kem>::PublicKey::from_bytes(key).is_ok())
             .zip(hex::decode(&request.config_sha256).ok().and_then(|config| <[u8; 32]>::try_from(config).ok()));
         let Some((public_key, config_sha256)) = parsed else {
-            return Ok(refuse(stream, anyhow!("the public key or config hash is not hex of its length")).await);
+            return Ok(refuse(
+                stream,
+                anyhow!("the public key is not an X-Wing key, or the config hash not hex of its length"),
+            )
+            .await);
         };
         if request.secrets_only {
             self.serve_secrets(stream, &request, &challenge, &public_key, config_sha256).await;

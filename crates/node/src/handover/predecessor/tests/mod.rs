@@ -8,6 +8,7 @@ mod copies;
 mod entries;
 use entries::{checkpoint, command, publish};
 mod fold;
+mod kem;
 mod listener;
 mod member;
 mod secrets;
@@ -42,7 +43,7 @@ use tokio::sync::broadcast;
 use crate::checkpoints::{CurrentRelease, Observation, VaultState, View};
 use crate::clock::SystemClock;
 use crate::handover::evidence::Peer;
-use crate::handover::{Challenge, Kx, Published, take};
+use crate::handover::{Challenge, KEM_ID, Kx, Published, take};
 use crate::log::{Checkpoint, CommandEntry, LogEntry};
 use crate::sequencer::StreamMsg;
 use crate::tee::MockAttestor;
@@ -390,6 +391,7 @@ impl Exchange {
         let config_sha256 = hex::encode(self.successor.file_sha256);
         let message = Request {
             public_key: hex::encode(&public),
+            kem: Some(KEM_ID),
             config_sha256,
             log_tip: None,
             tail: None,

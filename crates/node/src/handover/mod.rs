@@ -8,7 +8,7 @@
 //!
 //! The new release (the successor, `take`) connects to the running release's handover listener
 //! (the predecessor, `Predecessor`), which answers with a fresh challenge, and sends a quote over
-//! the challenge, a fresh HPKE (RFC 9180) public key, and its config's hash. The predecessor checks
+//! the challenge, a fresh HPKE (RFC 9180) public key for the X-Wing KEM, and its config's hash. The predecessor checks
 //! the quote against the vendor's chain at trusted time; the release it proves, the measurement and
 //! that config, against the vault's current release at custody finality, once the vault's
 //! generation has folded it, as its checkpoint endpoint reads it and a strict majority of the custody
@@ -55,7 +55,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -154,8 +154,31 @@ pub(crate) fn ensure_named(current: CurrentRelease, release: &Release) -> anyhow
     Ok(current.generation)
 }
 
-/// The HPKE suite: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
-pub(crate) type Kx = X25519HkdfSha256;
+/// The HPKE suite: X-Wing (X25519 and ML-KEM-768), HKDF-SHA256, ChaCha20-Poly1305. What it carries, the keys, the
+/// log's tail and the delivered secrets, stays private unless both X25519 and ML-KEM-768 fall.
+pub(crate) type Kx = XWing;
+
+/// The KEM every handover challenge and request names, and every delivery offer: X-Wing's, `0x647a`.
+pub(crate) const KEM_ID: u16 = <Kx as Kem>::KEM_ID;
+
+/// Refuses a peer whose message names another KEM than `KEM_ID`, or none, as a release from before X-Wing names
+/// none: what `peer` speaks and what this release speaks, by name and format. A release from before X-Wing and one
+/// from after it cannot hand keys or secrets to each other.
+/// Error cases:
+/// - `kem` is not `KEM_ID`
+pub(crate) fn ensure_kem(peer: &str, kem: Option<u16>) -> anyhow::Result<()> {
+    let theirs = match kem {
+        Some(KEM_ID) => return Ok(()),
+        Some(other) => format!("KEM 0x{other:04x}, which this release does not speak"),
+        None => {
+            "DHKEM(X25519), as every release before X-Wing does (handover request v3, secret delivery v1)".to_owned()
+        }
+    };
+    Err(anyhow::anyhow!(
+        "{peer} speaks {theirs}, and this release speaks only X-Wing, KEM 0x{KEM_ID:04x} (handover request v4, secret \
+         delivery v2): a release from before X-Wing and one from after it cannot hand keys or secrets to each other"
+    ))
+}
 
 /// The largest message either side reads; collateral, the largest part, stays under 300 KiB.
 const MAX_MESSAGE_BYTES: u32 = 1 << 20;
@@ -183,7 +206,7 @@ fn request_report_data(
     reads: &str,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.request.v3");
+    hash.update(b"engine.handover.request.v4");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);
@@ -217,7 +240,7 @@ pub(crate) fn bound_report_data(
 /// The report data the predecessor's quote binds: the request it answers, and the keys it sent.
 fn keys_report_data(domain: CheckpointDomain, request: &[u8; 64], encapped_key: &[u8], ciphertext: &[u8]) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.keys.v1");
+    hash.update(b"engine.handover.keys.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(request);
@@ -267,13 +290,13 @@ pub(crate) fn padded(digest: [u8; 32]) -> [u8; 64] {
 
 /// HPKE's `info`: the deployment the keys belong to.
 fn hpke_info(domain: CheckpointDomain) -> Vec<u8> {
-    [b"engine.handover.v1".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
+    [b"engine.handover.v2".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
 }
 
 /// Encrypts `keys` to `public_key` for this deployment and request: the encapsulated key and the
 /// ciphertext.
 /// Error cases:
-/// - the public key is not an X25519 key, or encryption fails
+/// - the public key is not an X-Wing key, or encryption fails
 fn seal_keys(
     domain: CheckpointDomain,
     public_key: &[u8],
@@ -281,7 +304,7 @@ fn seal_keys(
     keys: &KeySet,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     let recipient = <Kx as Kem>::PublicKey::from_bytes(public_key)
-        .map_err(|e| anyhow::anyhow!("the successor's key is not an X25519 key: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the successor's key is not an X-Wing key: {e}"))?;
     let plaintext = serde_json::to_vec(keys).context("encoding the keys")?;
     let (encapped, ciphertext) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kx>(
         &OpModeS::Base,

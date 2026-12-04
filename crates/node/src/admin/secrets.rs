@@ -17,7 +17,7 @@ use crate::admin::CALL_TIMEOUT;
 use crate::clock::now_ms;
 use crate::config::{NamedSecret, NodeConfig, SecretName, SecretUse, TeeProvider};
 use crate::handover::evidence;
-use crate::handover::{Evidence, REPLY_TIMEOUT, receive, send};
+use crate::handover::{Evidence, REPLY_TIMEOUT, ensure_kem, receive, send};
 use crate::log::CheckpointDomain;
 use crate::secrets::Bundle;
 use crate::secrets::delivery::{self, Hello, Offer, Reply, Status, offer_report_data, receipt_report_data};
@@ -218,6 +218,7 @@ async fn connect(cfg: &NodeConfig, args: &PeerArgs) -> anyhow::Result<Attested> 
 /// this manifest's release under `config_sha256`, on this connection, with dates checked at `now`
 /// in Unix seconds.
 /// Error cases:
+/// - the offer names another KEM than X-Wing's, or none, as an enclave from before X-Wing does (`ensure_kem`)
 /// - the offer's key or config hash is malformed, or its config is not `config_sha256`, which the
 ///   manifest must list
 /// - its quote does not bind the offer and `nonce`, or fails `check_quote`
@@ -232,6 +233,7 @@ fn check_offer(
     root: Option<&str>,
     now: i64,
 ) -> anyhow::Result<Vec<u8>> {
+    ensure_kem("the enclave", offer.kem)?;
     ensure!(
         offer.config_sha256 == hex::encode(config_sha256),
         "the enclave runs config {}, not this config's {}",

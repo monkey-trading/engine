@@ -232,7 +232,9 @@ async fn a_successor_signs_its_request_only_for_a_holder_whose_challenge_asks() 
         let address = holder.local_addr().unwrap().to_string();
         let asked = tokio::spawn(async move {
             let (mut stream, _) = holder.accept().await.unwrap();
-            send(&mut stream, &Challenge { nonce: hex::encode([0x5c; 32]), standby: asks }).await.unwrap();
+            send(&mut stream, &Challenge { nonce: hex::encode([0x5c; 32]), standby: asks, kem: Some(KEM_ID) })
+                .await
+                .unwrap();
             receive::<serde_json::Value>(&mut stream).await.unwrap()
         });
         let parts = (None, Some(&requester));

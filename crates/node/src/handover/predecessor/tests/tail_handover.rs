@@ -403,6 +403,7 @@ impl Exchange {
         let evidence = evidence::produce(&quoting, &MockAttestor, &platform, report_data).await.unwrap();
         let request = Request {
             public_key: hex::encode(&public),
+            kem: Some(KEM_ID),
             config_sha256: hex::encode(config),
             log_tip: None,
             tail: tip.cloned(),

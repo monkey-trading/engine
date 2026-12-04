@@ -8,6 +8,7 @@ use engine_verify::fixtures::{
 use engine_verify::{CpuModel, MANIFEST_FORMAT, MinimumTcb};
 use tokio::net::TcpListener;
 
+use crate::handover::KEM_ID;
 use crate::handover::evidence::Quoting;
 use crate::secrets::delivery::{Delivery, Receipt};
 use crate::secrets::tests::{CONFIG, Enclave, RELEASE, bundle, config, domain_of, full, operator_key};
@@ -215,7 +216,13 @@ async fn offer_for(nonce: [u8; 32], status: Status) -> (Offer, CheckpointDomain)
     let public_key = vec![7u8; 32];
     let bound = offer_report_data(domain, &nonce, &public_key, &CONFIG, &status);
     let evidence = mock_evidence(RELEASE, bound).await;
-    let offer = Offer { public_key: hex::encode(&public_key), config_sha256: hex::encode(CONFIG), status, evidence };
+    let offer = Offer {
+        public_key: hex::encode(&public_key),
+        kem: Some(KEM_ID),
+        config_sha256: hex::encode(CONFIG),
+        status,
+        evidence,
+    };
     (offer, domain)
 }
 
@@ -259,6 +266,22 @@ async fn an_offer_the_quote_does_not_bind_is_refused() {
     other_config.config_sha256 = hex::encode([0xc2; 32]);
     let err = check(&other_config, &nonce, domain).unwrap_err();
     assert!(format!("{err:#}").contains("the enclave runs config"), "{err:#}");
+}
+
+/// An enclave from before X-Wing names no KEM in its offer: the tool refuses it, naming both formats, before it
+/// encrypts anything.
+#[tokio::test]
+async fn an_enclave_from_before_x_wing_is_refused_naming_both_formats() {
+    let nonce = [0x5c; 32];
+    let status = Status { sealed_version: None, running_version: None, missing: Vec::new() };
+    let (genuine, domain) = offer_for(nonce, status).await;
+    let release = load_release(&manifest("tool-offer-kem", RELEASE, CONFIG)).unwrap();
+    let before = Offer { kem: None, ..clone_offer(&genuine) };
+    let err = check_offer(&before, domain, &nonce, CONFIG, &release, TeeProvider::Mock, None, 0).unwrap_err();
+    let said = format!("{err:#}");
+    for part in ["the enclave speaks DHKEM(X25519)", "secret delivery v1", "X-Wing, KEM 0x647a", "secret delivery v2"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
 }
 
 fn clone_offer(offer: &Offer) -> Offer {
@@ -341,7 +364,13 @@ async fn forging_enclave(
         let domain = domain_of(&config("forging-enclave"));
         let bound = offer_report_data(domain, &nonce, &public_key, &CONFIG, &status);
         let evidence = mock_evidence(RELEASE, bound).await;
-        let offer = Offer { public_key: hex::encode(public_key), config_sha256: hex::encode(CONFIG), status, evidence };
+        let offer = Offer {
+            public_key: hex::encode(public_key),
+            kem: Some(KEM_ID),
+            config_sha256: hex::encode(CONFIG),
+            status,
+            evidence,
+        };
         send(&mut stream, &offer).await.unwrap();
         let delivery: Delivery = receive(&mut stream).await.unwrap();
         send(&mut stream, &reply(delivery, nonce).await).await.unwrap();

@@ -24,8 +24,8 @@ use tracing::info;
 use crate::config::{NamedSecret, NodeConfig};
 use crate::handover::evidence::{self, CollateralCache, Quoting};
 use crate::handover::{
-    CHALLENGE_TIMEOUT, Challenge, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request, Requester, member_digest, padded,
-    receive, send,
+    CHALLENGE_TIMEOUT, Challenge, KEM_ID, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request, Requester, ensure_kem,
+    member_digest, padded, receive, send,
 };
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
@@ -42,7 +42,7 @@ pub(super) fn request_report_data(
     config_sha256: &[u8; 32],
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.secrets-request.v1");
+    hash.update(b"engine.handover.secrets-request.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);
@@ -59,7 +59,7 @@ pub(super) fn reply_report_data(
     ciphertext: &[u8],
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.secrets.v1");
+    hash.update(b"engine.handover.secrets.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(request);
@@ -69,7 +69,7 @@ pub(super) fn reply_report_data(
 
 /// HPKE's `info` for a moved bundle.
 pub(super) fn hpke_info(domain: CheckpointDomain) -> Vec<u8> {
-    [b"engine.handover.secrets.v1".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
+    [b"engine.handover.secrets.v2".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
 }
 
 /// This release's secrets, from the release whose handover listener is at `address`: the bundle the
@@ -99,6 +99,7 @@ pub(crate) async fn fetch_secrets(
     let challenge: Challenge = timeout(CHALLENGE_TIMEOUT, receive(&mut stream))
         .await
         .context("the predecessor sent no challenge in time")??;
+    ensure_kem("the predecessor", challenge.kem)?;
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
     let challenge: [u8; 32] = hex::decode(&challenge.nonce)
@@ -109,6 +110,7 @@ pub(crate) async fn fetch_secrets(
     let evidence = evidence::produce_with(&quoting, attestor, &platform, request, Some(&collateral)).await?;
     let message = Request {
         public_key: hex::encode(&public),
+        kem: Some(KEM_ID),
         config_sha256: hex::encode(cfg.file_sha256),
         log_tip: None,
         tail: None,

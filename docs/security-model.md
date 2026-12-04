@@ -1570,7 +1570,10 @@ its own platform's versions. A trading server whose own processor its list does 
 the Critical `cpu_model_unlisted`. The operator's tool holds an enclave receiving secrets to the release
 manifest's entries the same way. The keys travel encrypted to the new release's
 attested one-time key, and the new release takes them only if the vault already names their signing
-key. A release that has stopped in order to hand over its keys serves new releases until one
+key. The encryption is HPKE with the X-Wing KEM, which combines X25519 with the post-quantum
+ML-KEM-768, so a recorded handover stays private unless both are broken. A release from before X-Wing
+names no KEM in its handover messages, and a release with it refuses such a release either way, naming
+both formats, so the two cannot hand keys or secrets to each other. A release that has stopped in order to hand over its keys serves new releases until one
 confirms. A trading server that the vault does not name as signer signs nothing and serves only its
 attestation. The handover endpoint is public, so the holder sends each connection its challenge at
 once and serves the requests one at a time. One address holds at most two of its 64 connections. A
@@ -1594,8 +1597,8 @@ The delivered secrets move only once the endpoint and the custody
 providers each read the registry's rotation switch off, both at the finalized block and at the
 latest.
 
-The trading server's credentials reach it only encrypted to a one-time key whose quote proves that
-an enclave of the release holds it. They are its RPC provider keys, its market-data vendor keys and
+The trading server's credentials reach it only encrypted to a one-time X-Wing key whose quote proves
+that an enclave of the release holds it. They are its RPC provider keys, its market-data vendor keys and
 key pairs, its screening source key, the seed relayer's Ethereum provider and beacon
 node URLs, and its alert webhook URLs. The operator's tool checks the quote against the release
 manifest before it encrypts the bundle, and the bundle must carry the signature of the operator key
@@ -1606,6 +1609,10 @@ does not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
+- X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`, which follow IETF drafts
+  (draft-ietf-hpke-pq-03 and draft-connolly-cfrg-xwing-kem-06), and none of which has had a paid or
+  independent audit. Both ends of every handover and delivery are the project's own, so a later draft
+  changes nothing until a release adopts it.
 - The hardware quotes exchanged in a handover, and the delivery of secrets to an enclave, are built
   to the firmware's guest interface, but have not yet run on SEV-SNP hardware. The SEV-SNP sealing
   key and the image's Secure TSC launch have run on one test host, an AMD EPYC 8224P.

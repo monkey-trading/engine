@@ -370,13 +370,7 @@ async fn a_malformed_or_abandoned_connection_ends_alone_and_the_listener_goes_on
     }
     // An encrypted message that is not a bundle says so without repeating it.
     let mut client = enclave.connect().await;
-    let info = [
-        b"engine.secrets.v1".as_slice(),
-        &client.domain.chain_id.to_be_bytes(),
-        &client.domain.vault.0,
-        &client.release.id(),
-    ]
-    .concat();
+    let info = delivery::hpke_info(client.domain, &client.release);
     let (encapped, ciphertext) =
         delivery::seal(&info, &client.public_key, &client.nonce, br#"{"FAKE-junk": 1}"#).unwrap();
     let delivery = Delivery { encapped_key: hex::encode(encapped), ciphertext: hex::encode(ciphertext) };
