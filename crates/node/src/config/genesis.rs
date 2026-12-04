@@ -119,7 +119,10 @@ impl Genesis {
                 })
                 .collect::<anyhow::Result<_>>()?,
         };
-        let mut next = self.markets.iter().map(|market| market.id).max().map_or(Some(1), |id| id.checked_add(1));
+        // Past every id a market or a close-spread ceiling already names, so a derived listing meets no ceiling of its own.
+        let named =
+            self.markets.iter().map(|market| market.id).chain(self.close_spread_ceilings.iter().map(|c| c.market));
+        let mut next = named.max().map_or(Some(1), |id| id.checked_add(1));
         for underlying in underlyings {
             let ceiling = self
                 .close_spread_ceilings
