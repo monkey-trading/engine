@@ -20,8 +20,7 @@ META (one milli is 0.0001 bps of premium per bp of distance), up to a maximum di
 1,000 bps. The caps are 0.20 to 0.26 of each market's exposure cap (0.52 for MSFT) and 0.204 of the
 total, which holds the worst week since 2016 to 1.9% to 3.5% of NAV when a quarter of positions
 carry a stop. Every value here is proposed. The engine's guaranteed stop charges one flat premium
-per market, with no slope or maximum distance until the sloped premium lands, and nothing in the
-engine reads these files.
+per market, with no slope or maximum distance, and nothing in the engine reads these files.
 
 - [Results](#results)
 - [Method](#method)
@@ -41,19 +40,20 @@ names the stage that writes it. `results/report.md` holds every table.
 `results/proposal.toml` holds these values in the genesis's format. A stop is offered between its
 minimum and maximum distance. The base premium is the cost per trigger, at the minimum distance, of
 a book in which a quarter of the stops are timed to the next closure and the rest are opened at
-random, plus the closing spread the fill at the level forgoes, loaded for
-tail error and rounded up to a tenth of a basis point. The minimum distance is the smallest the data
-prices at which the premium is within a third of the distance and which is at least the market's
+random, plus the closing spread the fill at the level forgoes, loaded for tail error and rounded up
+to a tenth of a basis point. The minimum distance is the smallest the data prices at which the
+premium is within a third of the distance and which is at least the market's
 `min_level_distance_bps`. Beyond it the premium rises with the distance `d` in bps, in tenths of a
-basis point, in the form proposed for the engine: `premium(d) = premium_tenth + ceil(slope_milli x
-(d - min distance) / 1000)`, where `premium_tenth` is the base premium in tenths of a basis point.
-The slope is the least at which the premium, with 25% added, covers the cost per trigger at every
-priced distance up to the maximum. The maximum distance is the widest at which the sloped premium is
-within a third of the distance and within 1,000 bps, and no wider than the last distance priced
-without a gap from the minimum distance. `slope.csv` holds both, the priced distances each rests on,
-and the maximum distance a premium held at its base would allow. A cap is a share of house NAV with
-a dollar floor, the form of the exposure caps, each rounded down; the proposed cap equals the
-market's exposure cap times the ratio in `caps_market.csv`.
+basis point, in the form proposed for the engine:
+`premium(d) = premium_tenth + ceil(slope_milli x (d - min distance) / 1000)`, where `premium_tenth`
+is the base premium in tenths of a basis point. The slope is the least at which the premium, with
+25% added, covers the cost per trigger at every priced distance up to the maximum. The maximum
+distance is the widest at which the sloped premium is within a third of the distance and within
+1,000 bps, and no wider than the last distance priced without a gap from the minimum distance.
+`slope.csv` holds both, the priced distances each rests on, and the maximum distance a premium held
+at its base would allow. A cap is a share of house NAV with a dollar floor, the form of the exposure
+caps, each rounded down; the proposed cap equals the market's exposure cap times the ratio in
+`caps_market.csv`.
 
 | Market | Premium | Min distance | Slope, milli | Max distance | Random entries | Gap-timed | Cap, bps of NAV | Cap floor, $M |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -218,13 +218,13 @@ XOM) have a wider priced distance where the premium is above cost, by up to 42% 
 and, at one cell, 208% for V (`premium.csv`: `overcharge_at_next`, `worst_undercharge` and
 `worst_overcharge`, where a positive number means the premium exceeds the cost).
 
-The proposal therefore lets the premium rise with the distance from the premium at the minimum distance
-(`slope.csv`, `run.py slope`). For a candidate maximum distance, the slope is the least at which the
-premium times 1.25 covers the loaded cost per trigger at every priced grid distance between the
-minimum distance and the candidate, never below 0.0001 bps of premium per bp and expressed as
-`premium_slope_milli`, rounded up. The maximum distance is the widest candidate, within the run of priced
-distances, at which the sloped premium is within a third of the distance and 1,000 bps. A market with no such
-candidate keeps its minimum distance as its maximum, at a slope of 1.
+The proposal therefore lets the premium rise with the distance from the premium at the minimum
+distance (`slope.csv`, `run.py slope`). For a candidate maximum distance, the slope is the least at
+which the premium times 1.25 covers the loaded cost per trigger at every priced grid distance
+between the minimum distance and the candidate, never below 0.0001 bps of premium per bp and
+expressed as `premium_slope_milli`, rounded up. The maximum distance is the widest candidate, within
+the run of priced distances, at which the sloped premium is within a third of the distance and 1,000
+bps. A market with no such candidate keeps its minimum distance as its maximum, at a slope of 1.
 
 | Class | Slope, milli | Maximum distance, bps |
 | --- | --- | --- |
@@ -241,11 +241,11 @@ slope covers it.
 
 Twenty-one markets reach 1,000 bps, the grid's widest distance. Eleven end at the last distance
 priced without a gap from their minimum: the four FX markets, US30, BRK.B, MA, JNJ, XOM, COST and
-US500. NFLX and ORCL end at 750 bps, where the one-third share stops them with the premium at 29.9%
-and 29.5% of the distance. The premium at the maximum is 29% to 33% of the distance in US500, BRK.B,
-NFLX, ORCL, AMZN and AVGO. A market's maximum rests on 1 to 13 priced grid distances beyond its
-minimum (median 9). WTI has 4, MSFT 1, META 3, NFLX 1 and ORCL 2. The premium at twice the minimum
-distance is in `report.md`'s sloped premium table.
+US500. NFLX and ORCL end at 750 bps because their sloped premium at 1,000 bps, 375.3 and 357.9 bps,
+would exceed a third of the distance. The premium at the maximum is 29% to 33% of the distance in
+US500, BRK.B, NFLX, ORCL, AMZN and AVGO. A market's maximum rests on 1 to 13 priced grid distances
+beyond its minimum (median 9). WTI has 4, MSFT 1, META 3, NFLX 1 and ORCL 2. The premium at twice
+the minimum distance is in `report.md`'s sloped premium table.
 
 ### Caps
 
@@ -338,26 +338,29 @@ The minimum distance is the first distance in `sim.DISTANCES` at or above the ma
 
 ### Slope and maximum distance
 
-For market `m`, `base` is its premium rounded up to a tenth of a basis point and `loaded(d)` its loaded
-cost per trigger at each grid distance (`premium_curves.csv`, the 25% mixture the premium uses), unpriced
-where the data price none. For a candidate maximum `D` on the grid, reached through contiguous priced
-distances from the minimum distance, the slope is the least `s` with `base + s x (d - dmin) >= loaded(d) / 1.25`
-at every priced grid distance `d` in `(dmin, D]`, at least 0.0001, as `premium_slope_milli = ceil(10,000 x s)`,
-at least 1. The sloped premium is checked in the proposed engine form, `base_tenth + ceil(slope_milli x (d - dmin) /
-1000)`, and `D` qualifies when that is within a third of `D` and 1,000 bps. The maximum distance is the widest
-qualifying `D`, with the slope fitted for it. `gstops/slope.py` holds the fit and `tests/test_slope.py` checks it
-on synthetic curves.
+For market `m`, `base` is its premium rounded up to a tenth of a basis point and `loaded(d)` its
+loaded cost per trigger at each grid distance (`premium_curves.csv`, the 25% mixture the premium
+uses), unpriced where the data price none. For a candidate maximum `D` on the grid, reached through
+contiguous priced distances from the minimum distance, the slope is the least `s` with
+`base + s x (d - dmin) >= loaded(d) / 1.25` at every priced grid distance `d` in `(dmin, D]`, at
+least 0.0001, as `premium_slope_milli = ceil(10,000 x s)`, at least 1. The sloped premium is checked
+in the proposed engine form, `base_tenth + ceil(slope_milli x (d - dmin) / 1000)`, and `D` qualifies
+when that is within a third of `D` and 1,000 bps. The maximum distance is the widest qualifying `D`,
+with the slope fitted for it. `gstops/slope.py` holds the fit and `tests/test_slope.py` checks it on
+synthetic curves.
 
 ### Stress widening
 
 For each market, `stage_stress` finds the entries in the top 2% (level 1) and the top 0.5% (level 2)
-of open steps by the range of the entry step or one of the three before it, which are the hours after a
-fast move. Level 1 of the launch parameters fires in under 2% of open hours. It divides the mean
-shortfall given a trigger in those hours by the normal one at each distance (an unpriced ratio takes the
-median of the priced ones), multiplies the loaded shortfall by that ratio where it exceeds 1, adds the
-closing spread, and finds the minimum distance again. The multiple is that distance over the normal one,
-a market with none priced takes the grid's widest, 10%, and the class takes the median, rounded up to a
-half. A stop is refused at a level when its widened minimum is above the market's maximum distance from `slope.csv`.
+of open steps by the range of the entry step or one of the three before it, which are the hours
+after a fast move. Level 1 of the launch parameters fires in under 2% of open hours. It divides the
+mean shortfall given a trigger in those hours by the normal one at each distance (an unpriced ratio
+takes the median of the priced ones), multiplies the loaded shortfall by that ratio where it exceeds
+1, adds the closing spread, and finds the minimum distance again. The multiple is that distance over
+the normal one, a market with none priced takes the grid's widest, 10%, and the class takes the
+median, rounded up to a half. A stop is refused at a level when its widened minimum is above the
+market's maximum distance from `slope.csv`, or when no distance the data prices meets the share, the
+grid's widest then being only a lower bound.
 
 ### Largest gaps
 
@@ -495,7 +498,7 @@ The gap and trigger statistics rest on these numbers of observations, also in th
   whole range, so a single noisy cell raises every wider stop's premium (AVGO's 3,276 milli, the
   largest, rests on 4 priced distances). The maximum distance follows the one-third rule, the same
   as the minimum's, which is a choice, not a result. Costs beyond the last priced distance are
-  unstated: the pooled gap-timed cost holds its last value there, and a maximum is never set past it.
+  unstated. The pooled gap-timed cost holds its last value there, and a maximum is never set past it.
   MSFT and META's slope of 1 rests on 1 and 3 priced distances.
 - **Stress widening is noisy.** It rests on the top 2% and 0.5% of hours and the three after each, a few
   hundred entries a market, and the ratio multiplies a curve the data price at few distances. Eleven
