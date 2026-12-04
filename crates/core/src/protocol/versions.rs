@@ -606,4 +606,9 @@ pub enum ProtocolVersion {
     /// position's guaranteed stop, fixed for its life; the premium is paid, as a guaranteed stop's is, only when
     /// the level fires, and held back with the most the position can lose while it is open. A sell only reduces.
     V103,
+    /// A margin discount per volume tier (`volume_tier::leverage`): a tier takes a share off every margin band of
+    /// the account's initial requirement, in every market, new risk and withdrawals reading the discounted bands,
+    /// each rounded up to the bp, and close-outs the market's bands. The discounts move only with the table, never
+    /// above launch's or falling with the tier. The account read and the preview state the discounted leverage.
+    V106,
 }

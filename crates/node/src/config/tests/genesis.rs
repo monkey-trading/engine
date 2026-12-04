@@ -135,3 +135,14 @@ fn genesis_markets_need_a_close_spread_ceiling_each_and_one_the_engine_refuses_f
         "{err:#}"
     );
 }
+
+#[test]
+fn the_dev_config_names_margin_discounts_as_fixtures_and_a_test_config_takes_them_off() {
+    let discounts = |cfg: &NodeConfig| -> Vec<i64> {
+        cfg.genesis.params.volume_tiers.iter().map(|tier| tier.margin_discount_bps).collect()
+    };
+    assert_eq!(discounts(&crate::test_support::dev_config_with_fixtures()), [0, 1_000, 2_000, 3_000]);
+    assert_eq!(discounts(&crate::test_support::dev_config()), [0, 0, 0, 0]);
+    // The fixtures are the engine's to accept: the file's genesis loads and validates under the latest version.
+    NodeConfig::load(std::path::Path::new(DEV)).unwrap();
+}

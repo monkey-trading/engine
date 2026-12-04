@@ -777,10 +777,10 @@ prices.
 | `unfinalised_deposits` | Deposits credited before the chain has finalised them, which count as margin but cannot be withdrawn yet. Absent when zero. |
 | `equity` | The balance plus the unrealised profit and loss of every position. |
 | `margin` | The margin requirement at each market's own bands. |
-| `initial_margin` | The equity that a trade adding risk, or a withdrawal, must leave. It charges each band at least the account's volume tier's margin floor, and applies weekend margins from two hours before a market's weekend gap. While the protocol parameters name offset groups, it is `portfolio_margin.initial_margin`. |
+| `initial_margin` | The equity that a trade adding risk, or a withdrawal, must leave. It charges each band at the market's rate less the share the account's volume tier takes off (`volume.margin_discount_bps`, capped by the close-out level), rounded up to the basis point, and at least the tier's margin floor, and applies weekend margins, which the share does not lower, from two hours before a market's weekend gap. While the protocol parameters name offset groups, it is `portfolio_margin.initial_margin`. |
 | `maintenance_margin` | The equity below which the account is closed out, which is `margin` at the close-out level, or, while the protocol parameters name offset groups, `portfolio_margin.maintenance_margin`. |
 | `withdrawable` | The cash a withdrawal may take now. |
-| `max_leverage` | For every listed market, the most leverage a position opened now could reach. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
+| `max_leverage` | For every listed market, the most leverage a position opened now could reach, with the tier's margin discount taken off the market's margin bands. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. A knock-out position is always positive, as described under [Knock-outs](#knock-outs). |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
@@ -819,6 +819,7 @@ counted across all of its accounts.
 | `max_resting_orders` | The most working orders the tier allows, where the tier table names a limit. |
 | `requests_per_second` | The tier's request rate, where the tier table names one. |
 | `fee_discount_bps`, `financing_discount_bps`, `emissions_boost_bps` | The tier's discount on the profit fee and on the financing markup, and its boost to the account's MONKEY weight, where the tier table names them. |
+| `margin_discount_bps` | The share the tier takes off every margin band of the initial requirement now, in basis points, where the tier table names one: the table's, at most what the close-out level in force leaves. Opening, increasing and withdrawing read the discounted bands, and a close-out reads the market's. |
 
 `portfolio_margin` is the account's requirement set by the risk of the whole account rather than
 position by position, which close-outs read. In each offset group, the exposure on
@@ -830,7 +831,7 @@ its margin, so a position alone keeps its own requirement. `portfolio_margin` ho
 gives for each offset group the account holds a member of: its `members`, the loading-weighted
 `net_notional` and `matched_notional`, the matched exposure's `worst_loss`, the `binding_direction`
 in which a move hurts the unmatched exposure, and the credit `offset`. New risk and withdrawals meet
-its `initial_margin`, which charges each band at least the account's volume tier's margin floor, so a
+its `initial_margin`, which charges each band at the rate the account's volume tier sets (the market's less the tier's discount, and at least its floor), so a
 position alone keeps its tier's leverage while a hedged book can pass it. A group takes no credit there
 while a member the account holds cannot trade, its market shut or without a price.
 

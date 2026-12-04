@@ -14,6 +14,7 @@ use crate::session::Schedule;
 use crate::spread_tier::{SpreadTier, spread_floor_tenth_bps, validate_spread_tiers};
 use crate::toxicity::MARKOUT_FLOOR_BPS;
 use crate::types::{AssetClass, MarketId};
+use crate::volume_tier::TierMargin;
 
 /// The most any per-trade rate may be: 100%.
 const MAX_RATE_BPS: i64 = 10_000;
@@ -230,38 +231,42 @@ impl MarketSpec {
     /// each band charges at least the weekend margin rate, each band's charge rounded as `rounding`
     /// says. With no weekend margin, the margin `margin_for` gives.
     pub fn weekend_margin_for(&self, notional: Fixed, rounding: Rounding) -> Fixed {
-        self.floored_margin_for(notional, self.weekend_margin_bps, rounding)
+        self.floored_margin_for(notional, TierMargin::floor(self.weekend_margin_bps), rounding)
     }
 
-    /// The floor a volume tier's `floor_bps` sets on this market's margin bands: none on a knock-out market, whose
-    /// position holds its maximum loss and premium instead and whose level the tier holds away from the price.
-    pub fn tier_floor(&self, floor_bps: i64) -> i64 {
-        if self.knock_out.is_some() { 0 } else { floor_bps }
+    /// The margin a volume tier's `margin` sets on this market's bands: none, floor or discount, on a knock-out
+    /// market, whose position holds its maximum loss and premium instead, but for the weekend rate a band rises to.
+    pub fn tier_margin_for(&self, margin: TierMargin) -> TierMargin {
+        if self.knock_out.is_some() {
+            TierMargin { weekend_bps: margin.weekend_bps, ..TierMargin::NONE }
+        } else {
+            margin
+        }
     }
 
-    /// Margin required for a position of `notional` (either sign) with each band charging at least
-    /// `floor_bps`, each band's charge rounded as `rounding` says. With a floor of zero, the margin
-    /// `margin_for` gives.
-    pub fn floored_margin_for(&self, notional: Fixed, floor_bps: i64, rounding: Rounding) -> Fixed {
-        floored_margin(&self.margin_tiers, notional, floor_bps, rounding)
+    /// Margin required for a position of `notional` (either sign) with each band charging the rate `margin` sets
+    /// (`TierMargin::rate`), each band's charge rounded as `rounding` says. With no floor and no discount, the
+    /// margin `margin_for` gives.
+    pub fn floored_margin_for(&self, notional: Fixed, margin: TierMargin, rounding: Rounding) -> Fixed {
+        floored_margin(&self.margin_tiers, notional, margin, rounding)
     }
 
-    /// The most leverage a position in the market can take or approach with each margin band charged
-    /// at least `floor_bps`, rounded down: a position's notional over its margin, rounded as a
+    /// The most leverage a position in the market can take or approach with each margin band charged as
+    /// `margin` charges it, rounded down: a position's notional over its margin, rounded as a
     /// requirement is, peaks where the average rate up to its notional is lowest, at a band's end or,
     /// past the last band's start, at that band's rate as the notional grows. It reads the band ends
     /// and the last band's limit alone, so for a band end finer than the requirement's resolution
     /// ($0.00001) a position's own rounding can differ from it by up to one step of that resolution.
-    pub fn max_leverage(&self, floor_bps: i64) -> Fixed {
+    pub fn max_leverage(&self, margin: TierMargin) -> Fixed {
         // A validated listing has at least one band, the last unbounded, each at 1 bps or more, and
-        // positive band ends, so no margin here is zero.
-        let last = self.margin_tiers.last().expect("a listing has a margin band").bps.max(floor_bps);
+        // positive band ends, so no margin here is zero; a discount never takes a band below 1 bp.
+        let last = margin.rate(self.margin_tiers.last().expect("a listing has a margin band").bps);
         let limit = Fixed::from_int(10_000).div_rounded(Fixed::from_int(last), Rounding::Down);
         let ends = self
             .margin_tiers
             .iter()
             .filter_map(|tier| tier.up_to)
-            .map(|end| end.div_rounded(self.floored_margin_for(end, floor_bps, Rounding::Up), Rounding::Down));
+            .map(|end| end.div_rounded(self.floored_margin_for(end, margin, Rounding::Up), Rounding::Down));
         ends.fold(limit, Fixed::max)
     }
 
@@ -415,9 +420,9 @@ pub(crate) fn validate_bounds(name: &str, up_tos: &[Option<Fixed>]) -> Result<()
 }
 
 /// Margin required for a position of `notional` (either sign) under margin bands `tiers`, each band
-/// charging at least `floor_bps`, each band's charge rounded as `rounding` says.
-pub(crate) fn floored_margin(tiers: &[Tier], notional: Fixed, floor_bps: i64, rounding: Rounding) -> Fixed {
-    let bands = tiers.iter().map(|tier| (tier.up_to, tier.bps.max(floor_bps)));
+/// charging the rate `margin` sets, each band's charge rounded as `rounding` says.
+pub(crate) fn floored_margin(tiers: &[Tier], notional: Fixed, margin: TierMargin, rounding: Rounding) -> Fixed {
+    let bands = tiers.iter().map(|tier| (tier.up_to, margin.rate(tier.bps)));
     banded(bands, Fixed::ZERO, notional.abs(), |slice, bps| slice.mul_bps_rounded(bps, rounding))
 }
 

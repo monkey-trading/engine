@@ -1,7 +1,5 @@
 use super::*;
 
-use std::path::Path;
-
 use engine_core::command::{AdminCommand, Command, OrderKind, OrderRequest, Sequenced};
 use engine_core::event::Event;
 use engine_core::price::SourceQuote;
@@ -389,7 +387,7 @@ fn dev_engine() -> Engine {
 }
 
 fn dev_config() -> NodeConfig {
-    NodeConfig::load(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/dev.toml"))).unwrap()
+    crate::test_support::dev_config()
 }
 
 /// An engine after `cfg`'s protocol activation and genesis, as a node sequences them, at `T0`.

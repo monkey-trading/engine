@@ -125,3 +125,23 @@ fn a_voted_table_keeps_each_limit_named_and_at_or_below_launch() {
     assert_eq!(apply(&mut h, 5, lower).last(), Some(&Event::AdminApplied));
     assert_eq!(h.engine.params().expect("set").volume_tiers[3].max_resting_orders, 200);
 }
+
+#[test]
+fn a_voted_table_keeps_each_margin_discount_at_or_below_launch_and_zero_at_tier_0() {
+    let mut h = governed_priced_from_the_first_dollar();
+    let activate = AdminCommand::ActivateProtocol { version: ProtocolVersion::V106 };
+    pass(&mut h, 1, false, activate.clone());
+    h.advance(NOTICE_MS);
+    assert_eq!(apply(&mut h, 1, activate).last(), Some(&Event::AdminApplied));
+    // The activation gives a table no discount, so launch's is none and none can be voted in.
+    let raised =
+        with_params(&h, |params| params.volume_tiers[1..].iter_mut().for_each(|tier| tier.margin_discount_bps = 1_000));
+    let first = with_params(&h, |params| params.volume_tiers[0].margin_discount_bps = 100);
+    for (proposal, command) in [(2, raised.clone()), (3, first.clone())] {
+        assert!(matches!(pass(&mut h, proposal, false, command).last(), Some(Event::ProposalScheduled { .. })));
+    }
+    h.advance(NOTICE_MS);
+    rejected(&apply(&mut h, 2, raised), "volume tier 1's margin_discount_bps 1000 is above its launch value 0");
+    rejected(&apply(&mut h, 3, first), "margin_discount_bps must be in 0..=5000, zero at tier 0");
+    assert!(h.engine.params().expect("set").volume_tiers.iter().all(|tier| tier.margin_discount_bps == 0));
+}

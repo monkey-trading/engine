@@ -15,6 +15,7 @@ use crate::levels::PositionLevels;
 use crate::portfolio::{Basis, PortfolioGrid};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
+use crate::volume_tier::TierMargin;
 
 /// The house totals a risk check reads. The NAV is taken at once, and the gross exposure on first
 /// use, so a run of checks over one state computes each once.
@@ -55,9 +56,9 @@ impl HouseTotals {
 
 impl Engine {
     /// Checks a fill that adds risk against the account's initial requirement and the house's exposure
-    /// caps, in USD: realised PnL converts rounded down, and exposure rounded up. `floor_bps` is the
-    /// margin floor of the account's tier (`Engine::margin_floor_of`), which each margin band of the
-    /// initial requirement charges at least. From `V84`, while a grid applies, the initial requirement is
+    /// caps, in USD: realised PnL converts rounded down, and exposure rounded up. `tier_margin` is the
+    /// margin of the account's tier (`Engine::tier_margin_of`), its floor and discount, which set the rate each
+    /// margin band of the initial requirement charges (`TierMargin::rate`). From `V84`, while a grid applies, the initial requirement is
     /// the portfolio requirement at initial bands (`Engine::equity_and_initial_requirement_at`).
     /// Error cases:
     /// - the account's equity after the fill would be below its initial requirement
@@ -68,7 +69,7 @@ impl Engine {
         exec: &Exec,
         priced: &Priced,
         house: &HouseTotals,
-        floor_bps: i64,
+        tier_margin: TierMargin,
     ) -> Result<(), Reject> {
         let sim = self.account_after(exec, priced);
         let price_of = fill_prices(exec.market, priced);
@@ -78,12 +79,12 @@ impl Engine {
         self.check_guaranteed_growth(exec.account, exec.market, held + priced.delta, guaranteed)?;
         match self.initial_portfolio_rules() {
             Some(grid) => {
-                let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
+                let basis = Basis::Initial { tier_margin, weekend: true, shut_credited: false };
                 let (equity, required) = self.equity_and_portfolio_requirement(&sim, grid, basis, &[], price_of);
                 let required = required + self.guaranteed_reserve(&sim);
-                self.check_portfolio_initial(&sim, grid, floor_bps, price_of, equity, required)?;
+                self.check_portfolio_initial(&sim, grid, tier_margin, price_of, equity, required)?;
             }
-            None => self.check_initial(&sim, floor_bps, price_of)?,
+            None => self.check_initial(&sim, tier_margin, price_of)?,
         }
 
         self.check_house(exec, priced, house)
@@ -138,10 +139,10 @@ impl Engine {
     /// - the account's equity after the fill would be below the initial requirement, where the fill raises
     ///   the requirement
     /// - below it with the weekend margins that apply now
-    pub(super) fn check_close(&self, exec: &Exec, priced: &Priced, floor_bps: i64) -> Result<(), Reject> {
+    pub(super) fn check_close(&self, exec: &Exec, priced: &Priced, tier_margin: TierMargin) -> Result<(), Reject> {
         let Some(grid) = self.initial_portfolio_rules() else { return Ok(()) };
         let price_of = fill_prices(exec.market, priced);
-        let kept = Basis::Initial { floor_bps, weekend: true, shut_credited: true };
+        let kept = Basis::Initial { tier_margin, weekend: true, shut_credited: true };
         let acct = &self.accounts[&exec.account];
         let (_, before) = self.equity_and_portfolio_requirement(acct, grid, kept, &[], price_of);
         let sim = self.account_after(exec, priced);
@@ -151,10 +152,10 @@ impl Engine {
         if raised + reserve <= before + self.guaranteed_reserve(acct) {
             return Ok(());
         }
-        let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
+        let basis = Basis::Initial { tier_margin, weekend: true, shut_credited: false };
         let (equity, required) = self.equity_and_portfolio_requirement(&sim, grid, basis, &[], price_of);
         let required = required + reserve;
-        self.check_portfolio_initial(&sim, grid, floor_bps, price_of, equity, required)
+        self.check_portfolio_initial(&sim, grid, tier_margin, price_of, equity, required)
     }
 
     /// From `V101`, checks the margin of a multi-leg order once, on what all its legs left `account` at, in
@@ -170,7 +171,7 @@ impl Engine {
         after: &Account,
         before: &Account,
         legs: &[LegFill],
-        floor_bps: i64,
+        tier_margin: TierMargin,
     ) -> Result<(), Reject> {
         let price_of =
             |id: MarketId, market: &MarketState, pos: &Position| match legs.iter().find(|leg| leg.market == id) {
@@ -179,10 +180,10 @@ impl Engine {
             };
         let grows = legs.iter().any(|leg| leg.increases);
         let Some(grid) = self.initial_portfolio_rules() else {
-            return if grows { self.check_initial(after, floor_bps, price_of) } else { Ok(()) };
+            return if grows { self.check_initial(after, tier_margin, price_of) } else { Ok(()) };
         };
         if !grows {
-            let kept = Basis::Initial { floor_bps, weekend: true, shut_credited: true };
+            let kept = Basis::Initial { tier_margin, weekend: true, shut_credited: true };
             let (_, held) = self.equity_and_portfolio_requirement(before, grid, kept, &[], price_of);
             let (_, raised) = self.equity_and_portfolio_requirement(after, grid, kept, &[], price_of);
             // From `V97` the premiums the account's guaranteed stops hold back count in the requirement.
@@ -190,18 +191,18 @@ impl Engine {
                 return Ok(());
             }
         }
-        let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
+        let basis = Basis::Initial { tier_margin, weekend: true, shut_credited: false };
         let (equity, required) = self.equity_and_portfolio_requirement(after, grid, basis, &[], price_of);
         let required = required + self.guaranteed_reserve(after);
-        self.check_portfolio_initial(after, grid, floor_bps, price_of, equity, required)
+        self.check_portfolio_initial(after, grid, tier_margin, price_of, equity, required)
     }
 
-    /// What `exec`'s fill at `priced` leaves its account at (`MarginAfter`), with `floor_bps` its tier's
-    /// margin floor: a fill that leaves the account flat with a negative balance leaves it at none, which
+    /// What `exec`'s fill at `priced` leaves its account at (`MarginAfter`), with `tier_margin` its tier's
+    /// margin, floor and discount: a fill that leaves the account flat with a negative balance leaves it at none, which
     /// the house writes off (`Engine::settle_bad_debt`).
-    pub(super) fn margin_after(&self, exec: &Exec, priced: &Priced, floor_bps: i64) -> MarginAfter {
+    pub(super) fn margin_after(&self, exec: &Exec, priced: &Priced, tier_margin: TierMargin) -> MarginAfter {
         let sim = self.account_after(exec, priced);
-        self.margin_of(&sim, floor_bps, fill_prices(exec.market, priced))
+        self.margin_of(&sim, tier_margin, fill_prices(exec.market, priced))
     }
 
     /// `sim`'s equity, initial requirement and close-out level valued at `price_of`'s prices, as `margin_after`
@@ -209,10 +210,10 @@ impl Engine {
     fn margin_of(
         &self,
         sim: &Account,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
     ) -> MarginAfter {
-        let (equity, initial_margin) = self.equity_and_initial_requirement_at(sim, floor_bps, price_of);
+        let (equity, initial_margin) = self.equity_and_initial_requirement_at(sim, tier_margin, price_of);
         let flat = sim.positions.values().all(|pos| pos.qty.is_zero());
         let equity = if flat { equity.max(Fixed::ZERO) } else { equity };
         let (_, requirement) = match self.portfolio_rules() {
@@ -273,8 +274,13 @@ impl Engine {
     /// What a multi-leg order's `legs`, filled in order at their priced fills, leave `sim`, the account they
     /// leave (`account_after_legs`), at (`MarginAfter`), each leg's market at its fill's index and every other at its mark, as `margin_after`
     /// values one fill's.
-    pub(super) fn margin_after_legs(&self, sim: &Account, legs: &[(Exec, Priced)], floor_bps: i64) -> MarginAfter {
-        self.margin_of(sim, floor_bps, leg_prices(legs))
+    pub(super) fn margin_after_legs(
+        &self,
+        sim: &Account,
+        legs: &[(Exec, Priced)],
+        tier_margin: TierMargin,
+    ) -> MarginAfter {
+        self.margin_of(sim, tier_margin, leg_prices(legs))
     }
 
     /// The account a multi-leg order's `legs` leave `account`, as margin reads it, filled in order.
@@ -287,17 +293,17 @@ impl Engine {
     }
 
     /// Checks `sim`, an account after a fill valued at `price_of`'s prices, against its initial requirement
-    /// with each band at least `floor_bps`, and from `V60` with the weekend margins that apply now.
+    /// with each band at the rate `tier_margin` sets, and from `V60` with the weekend margins that apply now.
     /// Error cases:
     /// - equity below the initial requirement
     /// - from `V60`, below it with the weekend margins that apply now
     fn check_initial(
         &self,
         sim: &Account,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
     ) -> Result<(), Reject> {
-        let (equity, required) = self.equity_and_requirement_at(sim, floor_bps, price_of);
+        let (equity, required) = self.equity_and_requirement_at(sim, tier_margin, price_of);
         let required = required + self.guaranteed_reserve(sim);
         if equity < required {
             return Err(Reject::InsufficientMargin { equity, required });
@@ -305,7 +311,7 @@ impl Engine {
         // From `V60`, risk added in any market meets the weekend margin of each market whose window
         // covers now.
         if self.protocol_version >= ProtocolVersion::V60 {
-            let required = required + self.weekend_margin_extra(sim, self.now, floor_bps, price_of);
+            let required = required + self.weekend_margin_extra(sim, self.now, tier_margin, price_of);
             if equity < required {
                 return Err(Reject::WeekendMargin { equity, required });
             }
@@ -323,7 +329,7 @@ impl Engine {
         &self,
         sim: &Account,
         grid: &PortfolioGrid,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
         equity: Fixed,
         required: Fixed,
@@ -331,7 +337,7 @@ impl Engine {
         if equity >= required {
             return Ok(());
         }
-        let plain = Basis::Initial { floor_bps, weekend: false, shut_credited: false };
+        let plain = Basis::Initial { tier_margin, weekend: false, shut_credited: false };
         let (_, without_weekend) = self.equity_and_portfolio_requirement(sim, grid, plain, &[], price_of);
         let without_weekend = without_weekend + self.guaranteed_reserve(sim);
         if equity < without_weekend {

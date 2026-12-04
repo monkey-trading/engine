@@ -13,7 +13,7 @@
 //! requirement is closed out on the markets whose gaps start then, largest loser first, at their
 //! marks, as a close-out does, until it meets it. Close-outs on price moves keep the normal margin
 //! throughout. From `V64` the weekend margin raises the initial requirement band by band
-//! (`volume_tier`): a band charges the larger of its tier's floor and the weekend margin. A listed
+//! (`volume_tier`): a band charges the larger of its tier's discounted rate and floor and the weekend margin, which the discount does not lower. A listed
 //! market's weekend margin moves only as a listing notice of at least seven days names it
 //! (`listing_bounds`), or, while rotation is on, as a passed vote does (`governance`), and its
 //! calendar changes only as `schedule` allows.
@@ -39,6 +39,7 @@ use crate::fixed::Rounding;
 use crate::levels::FillCause;
 use crate::portfolio::{Basis, CloseoutContext, at_mark};
 use crate::types::{AccountId, MarketId, Millis, Side};
+use crate::volume_tier::TierMargin;
 
 /// How long before a weekend gap starts its weekend margin applies: two hours.
 pub const WEEKEND_LEAD_MS: Millis = 2 * 60 * 60 * 1000;
@@ -118,7 +119,8 @@ impl Engine {
     /// applies, the requirement is the portfolio requirement its gap's start reads.
     pub fn weekend_requirements(&self, account: AccountId) -> BTreeMap<MarketId, WeekendRequirement> {
         let Some(acct) = self.accounts.get(&account) else { return BTreeMap::new() };
-        let (_, margin) = self.equity_and_margin(acct, None);
+        let gap = self.gap_margin(account, self.now);
+        let (_, margin) = self.equity_and_initial_margin(acct, gap, None);
         acct.positions
             .keys()
             .filter_map(|id| Some((*id, self.markets.get(id)?.weekend_window()?)))
@@ -126,25 +128,26 @@ impl Engine {
                 let at = window.close.max(self.now);
                 let required = match self.portfolio_rules() {
                     Some(grid) => {
-                        self.equity_and_portfolio_requirement(acct, grid, Basis::Weekend { at }, &[], at_mark).1
+                        let basis = Basis::Weekend { at, discount_bps: gap.discount_bps };
+                        self.equity_and_portfolio_requirement(acct, grid, basis, &[], at_mark).1
                     }
-                    None => margin + self.weekend_margin_extra(acct, at, 0, at_mark),
+                    None => margin + self.weekend_margin_extra(acct, at, gap, at_mark),
                 };
                 (id, WeekendRequirement { window, required })
             })
             .collect()
     }
 
-    /// What weekend margins add to `acct`'s requirement at `at` with each margin band charging at least
-    /// `floor_bps`, each position valued at the price and FX index `price_of` gives: for each position
-    /// in a market whose weekend margin applies then, its margin with each band at the larger of the
-    /// floor and the weekend margin, less its margin at the floor, each rounded as a requirement is.
-    /// At a floor of zero, its weekend margin less its normal margin.
+    /// What weekend margins add to `acct`'s requirement at `at` with each margin band charging the rate
+    /// `tier_margin` sets, each position valued at the price and FX index `price_of` gives: for each position
+    /// in a market whose weekend margin applies then, its margin with each band raised to at least the weekend
+    /// margin, less its margin at `tier_margin`, each rounded as a requirement is. With none, its weekend margin
+    /// less its normal margin.
     pub(crate) fn weekend_margin_extra(
         &self,
         acct: &Account,
         at: Millis,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>),
     ) -> Fixed {
         let charge = self.charge_rounding();
@@ -157,12 +160,21 @@ impl Engine {
                 let (price, fx) = price_of(id, market, pos);
                 let notional = pos.qty.abs().mul_rounded(price, charge);
                 let notional = market.spec.quote_currency.to_usd(notional, fx, Rounding::Up);
-                let floor_bps = market.spec.tier_floor(floor_bps);
-                let weekend_bps = floor_bps.max(market.spec.weekend_margin_bps);
-                market.spec.floored_margin_for(notional, weekend_bps, charge)
-                    - market.spec.floored_margin_for(notional, floor_bps, charge)
+                let tier_margin = market.spec.tier_margin_for(tier_margin);
+                let weekend = tier_margin.over(market.spec.weekend_margin_bps);
+                market.spec.floored_margin_for(notional, weekend, charge)
+                    - market.spec.floored_margin_for(notional, tier_margin, charge)
             })
             .sum()
+    }
+
+    /// The margin a weekend gap's start at `at` reads `account`'s positions at: each band at the discount of the tier
+    /// the account trades at then, however late a command catches the gap up, as a rollover reads its tier (`V69`),
+    /// the weekend margin raised over it and undiscounted, and no floor, so it is never above the market's full bands
+    /// that the close-out index keys the gap's start at. A close-out reads it once, before its first step.
+    pub(crate) fn gap_margin(&self, account: AccountId, at: Millis) -> TierMargin {
+        let tier = self.tier_in_force_at(account, at);
+        TierMargin { discount_bps: self.tier_margin_of(tier).discount_bps, ..TierMargin::NONE }
     }
 
     /// The next weekend boundary of any market, from `V60`: a gap's start, until its close-out runs,
@@ -220,11 +232,12 @@ impl Engine {
         at: Millis,
         events: &mut Vec<Event>,
     ) {
+        let discount_bps = self.gap_margin(account, at).discount_bps;
         if self.portfolio_rules().is_some() {
-            return self.close_out_portfolio(account, CloseoutContext::Weekend { at, closing }, events);
+            return self.close_out_portfolio(account, CloseoutContext::Weekend { at, closing, discount_bps }, events);
         }
         let mut announced = false;
-        while let Some((market, qty, equity, margin)) = self.next_weekend_closeout(account, closing, at) {
+        while let Some((market, qty, equity, margin)) = self.next_weekend_closeout(account, closing, at, discount_bps) {
             if !announced {
                 events.push(Event::CloseOut { account, equity, margin });
                 announced = true;
@@ -260,15 +273,18 @@ impl Engine {
     /// `next_portfolio_step` in its weekend context.
     #[cfg_attr(not(feature = "closeout-oracle"), allow(dead_code))]
     pub(crate) fn weekend_closes_out(&self, account: AccountId, closing: &BTreeSet<MarketId>, at: Millis) -> bool {
+        let discount_bps = self.gap_margin(account, at).discount_bps;
         match self.portfolio_rules() {
-            Some(_) => self.next_portfolio_step(account, CloseoutContext::Weekend { at, closing }).is_some(),
-            None => self.next_weekend_closeout(account, closing, at).is_some(),
+            Some(_) => {
+                self.next_portfolio_step(account, CloseoutContext::Weekend { at, closing, discount_bps }).is_some()
+            }
+            None => self.next_weekend_closeout(account, closing, at, discount_bps).is_some(),
         }
     }
 
     /// The position in `closing` to close next, with the account's equity and its margin requirement
     /// with the weekend margins that apply at `at`, both at its marks, or `None` when the equity
-    /// meets the requirement or no position in `closing` can be valued: one in a market never marked,
+    /// meets the requirement, read at the tier discount `discount_bps` (`gap_margin`), or no position in `closing` can be valued: one in a market never marked,
     /// with no FX mark to convert at, or blocked by a failed split. The rule before `V81`, and from it
     /// while no grid applies.
     pub(crate) fn next_weekend_closeout(
@@ -276,10 +292,12 @@ impl Engine {
         account: AccountId,
         closing: &BTreeSet<MarketId>,
         at: Millis,
+        discount_bps: i64,
     ) -> Option<(MarketId, Fixed, Fixed, Fixed)> {
         let acct = self.accounts.get(&account)?;
-        let (equity, margin) = self.equity_and_margin(acct, None);
-        let required = margin + self.weekend_margin_extra(acct, at, 0, at_mark);
+        let gap = TierMargin { discount_bps, ..TierMargin::NONE };
+        let (equity, margin) = self.equity_and_initial_margin(acct, gap, None);
+        let required = margin + self.weekend_margin_extra(acct, at, gap, at_mark);
         if equity >= required {
             return None;
         }
