@@ -363,11 +363,12 @@ async fn route(
         tokio::select! {
             line = lines.recv() => {
                 let Some(line) = line else { return };
-                if let Some(page) = episodes.on_line(line, Instant::now())
-                    && let Err(e) = enqueue(&queues, &mut episodes, page, &metrics).await
-                {
-                    error!("alert router stopped: {e:#}");
-                    return;
+                let page = episodes.on_line(line, Instant::now());
+                for page in episodes.take_closing().into_iter().chain(page) {
+                    if let Err(e) = enqueue(&queues, &mut episodes, page, &metrics).await {
+                        error!("alert router stopped: {e:#}");
+                        return;
+                    }
                 }
             }
             _ = &mut drain, if !draining => {

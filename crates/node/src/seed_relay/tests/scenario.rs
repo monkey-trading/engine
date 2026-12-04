@@ -249,7 +249,7 @@ type Finalized = (BeaconBlockHeader, Arc<Vec<u8>>, Layout);
 #[derive(Clone, Default)]
 pub(crate) struct Beacon {
     finalized: Arc<Mutex<Option<Finalized>>>,
-    gloas_from: Option<u64>,
+    pub(super) gloas_from: Option<u64>,
 }
 
 impl Beacon {
@@ -276,6 +276,7 @@ impl Beacon {
     pub(crate) async fn serve(&self) -> (String, JoinHandle<()>) {
         let app = Router::new()
             .route("/eth/v1/beacon/headers/finalized", get(header))
+            .route("/eth/v1/config/fork_schedule", get(super::helpers::schedule))
             .route("/eth/v1/beacon/states/{slot}/fork", get(fork))
             .route("/eth/v2/debug/beacon/states/{slot}", get(state))
             .with_state(self.clone());

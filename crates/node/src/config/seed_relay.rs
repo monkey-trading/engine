@@ -49,6 +49,24 @@ pub struct SeedRelaySection {
     /// The relayer's balance on Ethereum below which `seed_relayer_unfunded` fires, in ether.
     #[serde(deserialize_with = "ether")]
     pub min_balance: U256,
+    /// How long before a scheduled Ethereum fork the relay does not accept `seed_relay_fork_unsupported` warns:
+    /// long enough to ship the relay through the timelock's delay with room.
+    #[serde(default = "default_fork_warn_lead", with = "humantime_serde")]
+    pub fork_warn_lead: Duration,
+    /// How long before such a fork the alert becomes Critical: the timelock's delay, inside which the relay can no
+    /// longer be repointed in time.
+    #[serde(default = "default_fork_critical_lead", with = "humantime_serde")]
+    pub fork_critical_lead: Duration,
+}
+
+/// Fourteen days.
+fn default_fork_warn_lead() -> Duration {
+    Duration::from_secs(14 * 24 * 60 * 60)
+}
+
+/// Three days, the production timelock's delay.
+fn default_fork_critical_lead() -> Duration {
+    Duration::from_secs(3 * 24 * 60 * 60)
 }
 
 /// Reads a decimal gwei amount as wei.
@@ -126,6 +144,10 @@ impl NodeConfig {
         ensure!(
             !cfg.l2_max_fee_per_gas.is_zero() && !cfg.min_balance.is_zero(),
             "seed_relay.l2_max_fee_per_gas and min_balance must be non-zero"
+        );
+        ensure!(
+            !cfg.fork_critical_lead.is_zero() && cfg.fork_critical_lead <= cfg.fork_warn_lead,
+            "seed_relay.fork_critical_lead must be non-zero and no more than fork_warn_lead"
         );
         Ok(())
     }

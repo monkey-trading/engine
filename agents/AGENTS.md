@@ -593,7 +593,7 @@ an index: load only the rule whose hint matches the current action.
   naming the block; 404 without `custody.evm.staking.registry.lens`), the seed relayer
   (`seed_relay/`, `[seed_relay]`, in either mode, for the process's life, a member's following included: each poll reads the seed receiver on Arbitrum through its own
   custody quorum at one block of the custody credit tag (`latest` in production), raises `seed_missing` while the turn whose draw deadline passed has no seed and
-  `seed_relayer_unfunded`, and relays the two upcoming turns' seeds the receiver lacks, one transaction in flight at a time, raising `seed_relay_failed`;
+  `seed_relayer_unfunded`, and relays the two upcoming turns' seeds the receiver lacks, one transaction in flight at a time, raising `seed_relay_failed`; each poll also reads the beacon node's fork schedule and warns ahead of a fork the relay does not accept, `seed_relay_fork_unsupported` (`seed_relay/fork_watch.rs`, leads `fork_warn_lead` and `fork_critical_lead`, `seed_relay_fork_watch_unreadable` when it cannot read);
   it proves each from the beacon node's finalized Fulu or Gloas state with its own SSZ code, in the layout the relay
   reads the state's fork version in (`seed_relay/state.rs`, Gloas's progressive trees in `seed_relay/ssz.rs`), finds the
   EIP-4788 entry holding the block's root and reads the relay through a strict majority of its Ethereum providers,
