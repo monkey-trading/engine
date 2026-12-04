@@ -166,7 +166,7 @@ fn the_ladder_declines_a_new_knock_out_when_no_resting_order_slot_is_free_for_it
     let limit = engine_core::command::OrderKind::Limit { price: f("90000") };
     // Tier 0 rests 25 orders, and a position's levels take a slot of their own.
     for _ in 0..25 {
-        let events = order_with(&mut h, &a, BTC, Side::Buy, "0.01", limit.clone(), false, levels(None, None));
+        let events = order_with(&mut h, &a, BTC, Side::Buy, "0.01", limit, false, levels(None, None));
         assert!(events.iter().any(|e| matches!(e, Event::OrderAccepted { .. })), "{events:?}");
     }
     let quote = h.engine.quote(a.account, BULL, Side::Buy, f("1")).expect("it prices");

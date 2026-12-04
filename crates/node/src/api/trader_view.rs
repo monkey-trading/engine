@@ -77,7 +77,7 @@ impl ApiState {
     pub(super) async fn submit_as_trader(&self, cmd: engine_core::command::Command) -> Result<Vec<Event>, ApiError> {
         let mut events = self.submit(cmd).await?;
         if events.iter().any(directional) {
-            let bears = self.read(|engine| Bears::of(engine)).await?;
+            let bears = self.read(Bears::of).await?;
             bears.turn_all(&mut events);
         }
         Ok(events)

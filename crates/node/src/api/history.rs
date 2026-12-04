@@ -62,7 +62,7 @@ pub async fn history(
     let mut page = page.ok_or(ApiError::CatchingUp)?;
     // The index holds the engine's events; a bear knock-out's fills are shown as the trader made them.
     if page.events.iter().any(|row| directional(&row.event)) {
-        let bears = s.read(|engine| Bears::of(engine)).await?;
+        let bears = s.read(Bears::of).await?;
         page.events.iter_mut().for_each(|row| bears.turn(&mut row.event));
     }
     Ok(Json(page))
