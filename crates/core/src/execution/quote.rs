@@ -251,7 +251,7 @@ impl Quoter<'_> {
     ) -> Option<OrderPreview> {
         let engine = self.engine;
         engine.accounts.get(&account)?;
-        let floor_bps = engine.margin_floor_of(self.tier(account));
+        let tier_margin = engine.tier_margin_of(self.tier(account));
         let order = self.knock_out_form(account, market, side, qty, reduce_only, level);
         let turned = order.as_ref().ok().and_then(Option::as_ref).cloned();
         let (side, reduce_only, named) = match &order {
@@ -262,7 +262,7 @@ impl Quoter<'_> {
         };
         Some(match order.and_then(|_| self.priced(account, market, side, qty, reduce_only, named)) {
             Ok((exec, priced)) => {
-                let after = engine.margin_after(&exec, &priced, floor_bps);
+                let after = engine.margin_after(&exec, &priced, tier_margin);
                 let refused = self
                     .declined(&exec, &priced)
                     .or_else(|| turned.as_ref().and_then(|turned| self.knock_out_levels_refusal(turned, &priced)));
@@ -309,7 +309,7 @@ impl Quoter<'_> {
     ) -> Option<MultiPreview> {
         let engine = self.engine;
         engine.accounts.get(&account)?;
-        let floor_bps = engine.margin_floor_of(self.tier(account));
+        let tier_margin = engine.tier_margin_of(self.tier(account));
         let refused = |leg, reason, priced: Vec<MultiPreviewLeg>| {
             let standing = engine.margin_standing(account).expect("credited");
             let (equity, _) = engine.equity_and_margin(&engine.accounts[&account], None);
@@ -354,7 +354,7 @@ impl Quoter<'_> {
             priced_legs.push((exec, priced));
         }
         let sim = engine.account_after_legs(account, &priced_legs);
-        let after = engine.margin_after_legs(&sim, &priced_legs, floor_bps);
+        let after = engine.margin_after_legs(&sim, &priced_legs, tier_margin);
         let fills: Vec<LegFill> = (priced_legs.iter())
             .map(|(exec, priced)| LegFill {
                 market: exec.market,
@@ -363,7 +363,7 @@ impl Quoter<'_> {
                 increases: priced.increases,
             })
             .collect();
-        let margin = engine.check_multi_margin(&sim, &engine.accounts[&account], &fills, floor_bps);
+        let margin = engine.check_multi_margin(&sim, &engine.accounts[&account], &fills, tier_margin);
         Some(MultiPreview {
             legs: shown,
             equity: after.equity,
@@ -485,11 +485,11 @@ impl Quoter<'_> {
     /// Why `exec`'s fill at `priced` would be declined once it has priced: the risk check of a fill that
     /// adds risk, and from `V84` the check of one that only reduces (`Engine::check_close`).
     fn declined(&self, exec: &Exec, priced: &Priced) -> Option<Reject> {
-        let (engine, floor_bps) = (self.engine, self.engine.margin_floor_of(self.tier(exec.account)));
+        let (engine, tier_margin) = (self.engine, self.engine.tier_margin_of(self.tier(exec.account)));
         if priced.increases {
-            engine.check_risk(exec, priced, &self.house, floor_bps).err()
+            engine.check_risk(exec, priced, &self.house, tier_margin).err()
         } else {
-            engine.check_close(exec, priced, floor_bps).err()
+            engine.check_close(exec, priced, tier_margin).err()
         }
     }
 }

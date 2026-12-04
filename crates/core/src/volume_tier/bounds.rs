@@ -13,9 +13,11 @@ use crate::protocol::ProtocolVersion;
 use crate::spread_tier::SpreadTier;
 use crate::types::MarketId;
 use crate::volume_tier::benefits::within_launch_benefits;
+use crate::volume_tier::leverage::within_launch_discounts;
 use crate::volume_tier::limits::within_launch_limits;
 use crate::volume_tier::{
-    AccountBands, VolumeTier, launch_volume_tiers, names_benefits, names_limits, validate_volume_tiers,
+    AccountBands, VolumeTier, launch_volume_tiers, names_benefits, names_limits, names_margin_discounts,
+    validate_volume_tiers,
 };
 
 impl Engine {
@@ -115,7 +117,8 @@ impl Engine {
     /// (`check_volume_tier_bound`).
     /// Error cases:
     /// - before `V59`, or before `V66` a table naming a resting-order limit or a request rate, or before
-    ///   `V68` one naming a fee discount, a financing discount or an emissions boost
+    ///   `V68` one naming a fee discount, a financing discount or an emissions boost, or before `V106` one
+    ///   naming a margin discount
     /// - a table `validate_volume_tiers` or `check_volume_tier_bound` refuses
     pub(crate) fn check_volume_tier_notice(&self, tiers: Option<&[VolumeTier]>) -> Result<(), String> {
         let Some(tiers) = tiers else { return Ok(()) };
@@ -128,6 +131,9 @@ impl Engine {
         }
         if self.protocol_version < ProtocolVersion::V68 && names_benefits(tiers) {
             return Err(format!("a tier discount or boost needs protocol {:?}", ProtocolVersion::V68));
+        }
+        if self.protocol_version < ProtocolVersion::V106 && names_margin_discounts(tiers) {
+            return Err(format!("a tier margin discount needs protocol {:?}", ProtocolVersion::V106));
         }
         self.check_volume_tier_bound(tiers)
     }
@@ -172,6 +178,7 @@ impl Engine {
     /// - a threshold or day divisor below its launch value, or a share above it
     /// - from `V66`, a resting-order limit or request rate unnamed or above its launch value
     /// - from `V68`, a fee discount, financing discount or emissions boost above its launch value
+    /// - from `V106`, a margin discount above its launch value
     /// - a listed market whose bands at some tier charge outside that tier's launch spread to twice it
     /// - a raised tier whose launch spread a tier below it charges more than twice, at some notional
     fn check_volume_tier_bound(&self, tiers: &[VolumeTier]) -> Result<(), String> {
@@ -187,6 +194,9 @@ impl Engine {
         }
         if self.protocol_version >= ProtocolVersion::V68 {
             within_launch_benefits(tiers, launch)?;
+        }
+        if self.protocol_version >= ProtocolVersion::V106 {
+            within_launch_discounts(tiers, launch)?;
         }
         self.markets
             .iter()

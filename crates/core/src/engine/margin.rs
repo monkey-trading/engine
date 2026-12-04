@@ -11,13 +11,15 @@ use crate::engine::{Engine, MarketState};
 use crate::fixed::Rounding;
 use crate::portfolio::{Basis, at_mark};
 use crate::types::{AccountId, MarketId};
+use crate::volume_tier::TierMargin;
 
 /// An account's initial and maintenance requirements, withdrawable cash and maximum leverage in each
 /// market, as the account read gives them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MarginStanding {
     /// What a fill that adds risk, and a withdrawal, must leave equity at or above, at marks now:
-    /// from `V64` each margin band charged at least the account's tier's floor, and from `V60` each
+    /// from `V64` each margin band charged at least the account's tier's floor, from `V106` less its tier's
+    /// discount, and from `V60` each
     /// position in a market whose weekend margin applies now at least that, band by band; from `V84`,
     /// while a grid applies, the portfolio requirement on those bands, with no credit for a group while
     /// a member the account holds cannot trade.
@@ -41,19 +43,19 @@ impl Engine {
         acct: &Account,
         mark_override: Option<(MarketId, Fixed, Option<Fixed>)>,
     ) -> (Fixed, Fixed) {
-        self.equity_and_initial_margin(acct, 0, mark_override)
+        self.equity_and_initial_margin(acct, TierMargin::NONE, mark_override)
     }
 
     /// (equity, initial requirement) in USD at current marks, optionally overriding one market's mark
-    /// and FX index: each margin band charges at least `floor_bps`, the margin floor of the account's
-    /// tier (`Engine::margin_floor_bps`). At a floor of zero, the margin requirement.
+    /// and FX index: each margin band charges the rate `tier_margin`, the margin of the account's tier,
+    /// sets (`Engine::tier_margin`). With none, the margin requirement.
     pub(crate) fn equity_and_initial_margin(
         &self,
         acct: &Account,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         mark_override: Option<(MarketId, Fixed, Option<Fixed>)>,
     ) -> (Fixed, Fixed) {
-        self.equity_and_requirement_at(acct, floor_bps, |market_id, market, pos| match mark_override {
+        self.equity_and_requirement_at(acct, tier_margin, |market_id, market, pos| match mark_override {
             Some((id, mid, fx)) if id == market_id => (mid, fx),
             _ => (market.mark.unwrap_or(pos.entry), market.fx_mark),
         })
@@ -67,14 +69,14 @@ impl Engine {
         acct: &Account,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>),
     ) -> (Fixed, Fixed) {
-        self.equity_and_requirement_at(acct, 0, price_of)
+        self.equity_and_requirement_at(acct, TierMargin::NONE, price_of)
     }
 
-    /// `equity_and_margin_at` with each margin band charging at least `floor_bps`.
+    /// `equity_and_margin_at` with each margin band charging the rate `tier_margin` sets.
     pub(crate) fn equity_and_requirement_at(
         &self,
         acct: &Account,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>),
     ) -> (Fixed, Fixed) {
         let charge = self.charge_rounding();
@@ -88,7 +90,7 @@ impl Engine {
                 let pnl = usd(pos.unrealised(price, self.protocol_version), Rounding::Down);
                 (
                     equity + pnl,
-                    margin + market.spec.floored_margin_for(notional, market.spec.tier_floor(floor_bps), charge),
+                    margin + market.spec.floored_margin_for(notional, market.spec.tier_margin_for(tier_margin), charge),
                 )
             })
     }
@@ -96,28 +98,28 @@ impl Engine {
     /// (equity, initial requirement) of `acct`, `account`'s, at marks now
     /// (`Engine::equity_and_initial_requirement_at`).
     pub(crate) fn equity_and_initial_margin_now(&self, account: AccountId, acct: &Account) -> (Fixed, Fixed) {
-        self.equity_and_initial_requirement_at(acct, self.margin_floor_bps(account), at_mark)
+        self.equity_and_initial_requirement_at(acct, self.tier_margin(account), at_mark)
     }
 
     /// (equity, initial requirement) of `acct` with each position valued at the price and FX index
-    /// `price_of` gives: each margin band charged at least `floor_bps`, its tier's floor, and from `V60`
+    /// `price_of` gives: each margin band charged as `tier_margin`, its tier's floor and discount, sets, and from `V60`
     /// each position in a market whose weekend margin applies now at least that too; from `V84`, while a
     /// grid applies, the portfolio requirement on those bands (`Basis::Initial`); from `V97` the premiums of
     /// its guaranteed stops added (`Engine::guaranteed_reserve`).
     pub(crate) fn equity_and_initial_requirement_at(
         &self,
         acct: &Account,
-        floor_bps: i64,
+        tier_margin: TierMargin,
         price_of: impl Fn(MarketId, &MarketState, &Position) -> (Fixed, Option<Fixed>) + Copy,
     ) -> (Fixed, Fixed) {
         let reserve = self.guaranteed_reserve(acct);
         if let Some(grid) = self.initial_portfolio_rules() {
-            let basis = Basis::Initial { floor_bps, weekend: true, shut_credited: false };
+            let basis = Basis::Initial { tier_margin, weekend: true, shut_credited: false };
             let (equity, required) = self.equity_and_portfolio_requirement(acct, grid, basis, &[], price_of);
             return (equity, required + reserve);
         }
-        let (equity, initial) = self.equity_and_requirement_at(acct, floor_bps, price_of);
-        (equity, initial + self.weekend_margin_extra(acct, self.now, floor_bps, price_of) + reserve)
+        let (equity, initial) = self.equity_and_requirement_at(acct, tier_margin, price_of);
+        (equity, initial + self.weekend_margin_extra(acct, self.now, tier_margin, price_of) + reserve)
     }
 
     /// `account`'s initial and maintenance requirements, the cash it may withdraw, and the most
@@ -130,14 +132,14 @@ impl Engine {
             Some(params) => margin.mul_bps_rounded(params.closeout_level_bps, self.charge_rounding()),
             None => margin,
         };
-        let floor_bps = self.margin_floor_bps(account);
+        let tier_margin = self.tier_margin(account);
         let max_leverage = self
             .markets
             .iter()
             .map(|(id, market)| {
                 let weekend = if market.weekend_margin_applies(self.now) { market.spec.weekend_margin_bps } else { 0 };
-                let reach = self.knock_out_max_leverage(*id, market, floor_bps);
-                (*id, reach.unwrap_or_else(|| market.spec.max_leverage(floor_bps.max(weekend))))
+                let reach = self.knock_out_max_leverage(*id, market, tier_margin.floor_bps);
+                (*id, reach.unwrap_or_else(|| market.spec.max_leverage(tier_margin.over(weekend))))
             })
             .collect();
         Some(MarginStanding {

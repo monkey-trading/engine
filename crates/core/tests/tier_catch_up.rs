@@ -176,6 +176,7 @@ fn tiers(tier_two: i64) -> Vec<VolumeTier> {
             fee_discount_bps: ACTIVATION_FEE_DISCOUNTS_BPS[at],
             financing_discount_bps: ACTIVATION_FINANCING_DISCOUNTS_BPS[at],
             emissions_boost_bps: ACTIVATION_EMISSIONS_BOOSTS_BPS[at],
+            margin_discount_bps: 0,
         })
         .collect()
 }

@@ -12,6 +12,7 @@ use crate::market::{QuoteCurrency, Tier, floored_margin};
 use crate::portfolio::{Basis, Valued};
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
+use crate::volume_tier::TierMargin;
 
 /// The largest magnitude a key's sums may reach: a quarter of `Fixed`'s range, so no running sum of
 /// the check's folds, at any point inside a key's ranges, overflows.
@@ -153,7 +154,7 @@ pub(super) fn position_value(
 /// `MarketSpec::floored_margin_for` gives it, or `None` past `LIMIT`, below which it cannot overflow:
 /// each band charges at most its slice and one unit.
 pub(super) fn margin_of(tiers: &[Tier], notional: Fixed, floor_bps: i64, charge: Rounding) -> Option<Fixed> {
-    (notional <= LIMIT).then(|| floored_margin(tiers, notional, floor_bps, charge))
+    (notional <= LIMIT).then(|| floored_margin(tiers, notional, TierMargin::floor(floor_bps), charge))
 }
 
 /// `margin` at the close-out level, rounded as a requirement is.

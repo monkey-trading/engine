@@ -278,6 +278,10 @@ profit_fee_curve = [
 # the larger of the hold curve's and the discounted base), financing_discount_bps the share of a
 # position's financing markup, and emissions_boost_bps the share added to an account's emission weight
 # (#614, D1): 10% and 20% at tiers 2 and 3, and 10%, 25% and 50% at tiers 1 to 3.
+# From protocol V106 a tier's margin_discount_bps is the share it takes off every margin band of its
+# accounts' initial requirement, before the floor, rounded up to the basis point, and none is named here:
+# the launch discounts wait on the study the owner reviews (#1589), and a table names one only once the
+# owner confirms it. Bound by launch's, a discount named later could never rise above it.
 # The table moves only after a seven-day notice, never more generously (D7).
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500, margin_floor_bps = 0, max_resting_orders = 25, requests_per_second = 2 },

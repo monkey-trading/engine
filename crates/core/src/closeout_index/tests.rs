@@ -15,6 +15,7 @@ use crate::fixed::Rounding;
 use crate::market::{MarketSpec, QuoteCurrency, floored_margin};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId};
+use crate::volume_tier::TierMargin;
 
 const BTC: MarketId = 1;
 const WTI: MarketId = 2;
@@ -94,7 +95,8 @@ fn the_corners_bound_the_valuation_at_every_point_inside() {
             prop_assert!(notional <= most);
             for floor in [0, 1_500] {
                 prop_assert!(
-                    floored_margin(&tiers, notional, floor, charge) <= floored_margin(&tiers, most, floor, charge)
+                    floored_margin(&tiers, notional, TierMargin::floor(floor), charge)
+                        <= floored_margin(&tiers, most, TierMargin::floor(floor), charge)
                 );
             }
         }
@@ -130,7 +132,7 @@ fn a_key_shows_its_account_at_or_above_its_level_everywhere_inside_it() {
                             let (_, notional) =
                                 position_value(engine.protocol_version, charge, spec.quote_currency, pos, at, fx)
                                     .unwrap();
-                            spec.floored_margin_for(notional, spec.weekend_margin_bps, charge)
+                            spec.floored_margin_for(notional, TierMargin::floor(spec.weekend_margin_bps), charge)
                         })
                         .sum();
                     prop_assert!(equity >= weekend, "short of every weekend margin at {point:?}");

@@ -150,6 +150,11 @@ fn the_production_genesis_applies_the_launch_decisions() {
         (tier.margin_floor_bps, tier.max_resting_orders, tier.requests_per_second) = (0, 0, 0);
         (tier.fee_discount_bps, tier.financing_discount_bps, tier.emissions_boost_bps) = (0, 0, 0);
     }
+    // Production names no margin discount while dev's are labelled fixtures (#1589), so dev's are taken as they are.
+    for (tier, dev_tier) in volume_tiers.iter_mut().zip(&dev.params.volume_tiers) {
+        tier.margin_discount_bps = dev_tier.margin_discount_bps;
+    }
+    assert!(production.params.volume_tiers.iter().all(|tier| tier.margin_discount_bps == 0));
     assert_eq!(
         ProtocolParams {
             house_total_cap_floor: floor,
