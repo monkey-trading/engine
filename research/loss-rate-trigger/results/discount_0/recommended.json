@@ -1,0 +1,205 @@
+{
+ "total_cap_at_reference_nav": 214748364.8,
+ "flows": {
+  "current": {
+   "a day, zero": {
+    "window_min": 1440,
+    "threshold_bps_of_total_cap": 0.0,
+    "threshold": 0.0,
+    "latency": {
+     "operator": {
+      "crypto": 159822.59091104032,
+      "fx_indices": 63393.003588962834
+     },
+     "fastest": {
+      "crypto": 78584.75676389756,
+      "fx_indices": 22979.79768728574
+     }
+    },
+    "fire_share": 5.868544600938967e-05,
+    "raised_share": 4.8904538341158055e-06,
+    "episodes_a_year": 0.5140845070422535,
+    "episode_mean_hours": 0.08333333333333333,
+    "daily_room_mean": 6813566.752518995,
+    "daily_room_p95": 8716648.93082961,
+    "daily_room_max": 11450039.153708994,
+    "window_room_max": 12364519.31902647,
+    "stress": {
+     "pre_opened": {
+      "house_loss": 13086773.474424906,
+      "spells": 112,
+      "spells_raised": 49,
+      "largest_spell": 815168.2387655289,
+      "by_market": {
+       "BTC-USD": 6086711.12668894,
+       "ETH-USD": 7000062.347735967
+      },
+      "raised_minutes": 157.33333333333334,
+      "run_raised": true
+     },
+     "per_spell": {
+      "house_loss": -582362.7719236912,
+      "spells": 137,
+      "spells_raised": 0,
+      "largest_spell": 655168.2387655289,
+      "by_market": {
+       "BTC-USD": 1973879.341713571,
+       "ETH-USD": -2556242.113637262
+      },
+      "raised_minutes": 0.0,
+      "run_raised": false
+     }
+    }
+   },
+   "60 minutes, 22.5 bps of the total cap": {
+    "window_min": 60,
+    "threshold_bps_of_total_cap": 22.5,
+    "threshold": 483183.8208,
+    "latency": {
+     "operator": {
+      "crypto": 159270.0452024366,
+      "fx_indices": 63328.653340551275
+     },
+     "fastest": {
+      "crypto": 78351.56003501761,
+      "fx_indices": 22956.470890858604
+     }
+    },
+    "fire_share": 0.003697183098591549,
+    "raised_share": 0.0010199856546687532,
+    "episodes_a_year": 62.20422535211267,
+    "episode_mean_hours": 0.14364095500459137,
+    "daily_room_mean": 18414789.082826786,
+    "daily_room_p95": 20313060.630029608,
+    "daily_room_max": 23046450.85290899,
+    "window_room_max": 3035451.3660270507,
+    "stress": {
+     "pre_opened": {
+      "house_loss": 12290400.480968392,
+      "spells": 96,
+      "spells_raised": 70,
+      "largest_spell": 667894.9140315285,
+      "by_market": {
+       "BTC-USD": 5224577.540684737,
+       "ETH-USD": 7065822.940283654
+      },
+      "raised_minutes": 69.83333333333333,
+      "run_raised": true
+     },
+     "per_spell": {
+      "house_loss": -53658.476131895026,
+      "spells": 119,
+      "spells_raised": 0,
+      "largest_spell": 655168.2387655289,
+      "by_market": {
+       "BTC-USD": 2385596.883192902,
+       "ETH-USD": -2439255.359324797
+      },
+      "raised_minutes": 23.833333333333332,
+      "run_raised": false
+     }
+    }
+   }
+  },
+  "target": {
+   "a day, zero": {
+    "window_min": 1440,
+    "threshold_bps_of_total_cap": 0.0,
+    "threshold": 0.0,
+    "latency": {
+     "operator": {
+      "crypto": 158160.62606069667,
+      "fx_indices": 62983.71244738767
+     },
+     "fastest": {
+      "crypto": 77858.35639715582,
+      "fx_indices": 22831.430720962766
+     }
+    },
+    "fire_share": 0.00886150234741784,
+    "raised_share": 0.006461267605633803,
+    "episodes_a_year": 77.11267605633803,
+    "episode_mean_hours": 0.734,
+    "daily_room_mean": 2195203.374549068,
+    "daily_room_p95": 3344776.741054719,
+    "daily_room_max": 5187942.814370394,
+    "window_room_max": 5727553.251095414,
+    "stress": {
+     "pre_opened": {
+      "house_loss": 10559905.561046476,
+      "spells": 100,
+      "spells_raised": 70,
+      "largest_spell": 815168.2387655289,
+      "by_market": {
+       "BTC-USD": 6185144.529815743,
+       "ETH-USD": 4374761.031230733
+      },
+      "raised_minutes": 159.83333333333334,
+      "run_raised": true
+     },
+     "per_spell": {
+      "house_loss": -582362.7719236912,
+      "spells": 137,
+      "spells_raised": 0,
+      "largest_spell": 655168.2387655289,
+      "by_market": {
+       "BTC-USD": 1973879.341713571,
+       "ETH-USD": -2556242.113637262
+      },
+      "raised_minutes": 0.0,
+      "run_raised": false
+     }
+    }
+   },
+   "60 minutes, 22.5 bps of the total cap": {
+    "window_min": 60,
+    "threshold_bps_of_total_cap": 22.5,
+    "threshold": 483183.8208,
+    "latency": {
+     "operator": {
+      "crypto": 158064.43020984385,
+      "fx_indices": 63164.5586569914
+     },
+     "fastest": {
+      "crypto": 77907.55274619724,
+      "fx_indices": 22896.98699805846
+     }
+    },
+    "fire_share": 0.010915492957746478,
+    "raised_share": 0.0036085028690662495,
+    "episodes_a_year": 180.95774647887325,
+    "episode_mean_hours": 0.17468434343434344,
+    "daily_room_mean": 13801712.746791894,
+    "daily_room_p95": 14949546.025421895,
+    "daily_room_max": 16784354.51357039,
+    "window_room_max": 2685874.1051933104,
+    "stress": {
+     "pre_opened": {
+      "house_loss": 9230537.991151843,
+      "spells": 90,
+      "spells_raised": 77,
+      "largest_spell": 667894.9140315285,
+      "by_market": {
+       "BTC-USD": 3269305.393730816,
+       "ETH-USD": 5961232.597421029
+      },
+      "raised_minutes": 83.83333333333333,
+      "run_raised": true
+     },
+     "per_spell": {
+      "house_loss": 1810232.668895237,
+      "spells": 67,
+      "spells_raised": 49,
+      "largest_spell": 530189.7231474392,
+      "by_market": {
+       "BTC-USD": 1236544.9950281468,
+       "ETH-USD": 573687.67386709
+      },
+      "raised_minutes": 70.83333333333333,
+      "run_raised": true
+     }
+    }
+   }
+  }
+ }
+}
