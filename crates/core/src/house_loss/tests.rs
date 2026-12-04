@@ -207,6 +207,7 @@ fn params(stress_levels: Vec<StressLevel>) -> ProtocolParams {
         corporate_bounds: Default::default(),
         portfolio_grid: Default::default(),
         guaranteed_stop_total_cap_bps: 0,
+        options: None,
     }
 }
 

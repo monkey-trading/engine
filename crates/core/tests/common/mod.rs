@@ -379,6 +379,7 @@ pub fn params() -> ProtocolParams {
         corporate_bounds: Default::default(),
         portfolio_grid: Default::default(),
         guaranteed_stop_total_cap_bps: 0,
+        options: None,
     }
 }
 
@@ -409,6 +410,7 @@ pub fn market(id: MarketId, symbol: &str, class: AssetClass, schedule: Schedule,
         min_level_distance_bps: None,
         guaranteed_stop: None,
         knock_out: None,
+        option: None,
     }
 }
 

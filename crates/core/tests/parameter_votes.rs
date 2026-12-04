@@ -218,15 +218,8 @@ fn while_rotation_is_on_the_operators_and_the_nodes_governed_commands_are_refuse
     let fee = with_params(&h, |p| p.profit_fee_bps = 1_200);
     let notice = AdminCommand::AnnounceParams(ParamsNotice {
         profit_fee_bps: Some(1_200),
-        closeout_level_bps: None,
-        stress: None,
-        score_tiers: None,
-        profit_fee_curve: None,
-        volume_tiers: None,
-        rollover: None,
-        corporate_bounds: None,
-        portfolio_grid: None,
         effective_at: h.ts + NOTICE_MS,
+        ..ParamsNotice::default()
     });
     let markup = AdminCommand::AnnounceMarkup { market: BTC, markup_bps: 300, effective_at: h.ts + NOTICE_MS };
     for command in [fee.clone(), margin(&h, BTC, 1_500), notice.clone(), markup.clone()] {
@@ -488,6 +481,8 @@ mod listing;
 mod notice;
 #[path = "parameter_votes/operator_bounds.rs"]
 mod operator_bounds;
+#[path = "parameter_votes/options.rs"]
+mod options;
 #[path = "parameter_votes/portfolio.rs"]
 mod portfolio;
 #[path = "parameter_votes/rotation.rs"]

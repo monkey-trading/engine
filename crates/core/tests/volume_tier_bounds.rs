@@ -485,6 +485,7 @@ fn notice(volume_tiers: Vec<VolumeTier>, effective_at: Millis) -> AdminCommand {
         rollover: None,
         corporate_bounds: None,
         portfolio_grid: None,
+        options: None,
         effective_at,
     })
 }

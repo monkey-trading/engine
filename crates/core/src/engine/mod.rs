@@ -46,6 +46,7 @@ use crate::notes::SeniorNotes;
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
+use crate::options::Surfaces;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::session_keys::AccountSessionKeys;
@@ -183,6 +184,9 @@ pub struct Engine {
     /// From `V78`, the operator's status notice, absent until one is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) notice: Option<Notice>,
+    /// From `V104`, the volatility surface of each option expiry (`options`).
+    #[serde(default, skip_serializing_if = "Surfaces::is_default")]
+    pub(crate) options: Surfaces,
     /// From `V89`, every award a vote approved, by id in the order approved, with what the closes have paid
     /// of it (`awards`).
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]

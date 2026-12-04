@@ -154,6 +154,7 @@ fn stress_notice(params: &ProtocolParams, effective_at: Millis) -> AdminCommand 
         rollover: None,
         corporate_bounds: None,
         portfolio_grid: None,
+        options: None,
         effective_at,
     })
 }
