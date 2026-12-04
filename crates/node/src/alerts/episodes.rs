@@ -21,7 +21,7 @@ struct Episode {
 pub struct Episodes {
     quiet: Duration,
     tracked: BTreeMap<String, Episode>,
-    /// The Warning route's end of an episode that escalated, for the router to queue before the Critical page.
+    /// The old route's end of an episode that changed severity, for the router to queue before the new route's page.
     closing: Option<Page>,
 }
 
@@ -57,10 +57,11 @@ impl Episodes {
             if repeat && !escalated {
                 return None;
             }
-            if escalated {
+            if episode.severity != severity {
+                // The route the episode leaves ends it, saying where it went.
                 let mut closing = line.clone();
-                closing.summary = format!("escalated to Critical: {}", line.summary);
-                self.closing = Some(Page::new(closing, key.clone(), Status::Resolved, Severity::Warning));
+                closing.summary = format!("now {}: {}", severity.as_str(), line.summary);
+                self.closing = Some(Page::new(closing, key.clone(), Status::Resolved, episode.severity));
             }
             episode.severity = severity;
             return Some(Page::new(line, key, Status::Firing, severity));
@@ -75,8 +76,8 @@ impl Episodes {
         Some(Page::new(line, key, Status::Firing, severity))
     }
 
-    /// The page that ends on the Warning route the episode `on_line` just escalated, if it did: the Critical route
-    /// then ends it, so each route sees one start and one end.
+    /// The page that ends, on the route it leaves, the episode `on_line` just moved between routes, if it did: the
+    /// route it moved to then ends it, so each route sees one start and one end.
     pub fn take_closing(&mut self) -> Option<Page> {
         self.closing.take()
     }
