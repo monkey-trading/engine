@@ -55,7 +55,12 @@ pub fn funded_with(spec: GuaranteedStopSpec) -> (Harness, Client) {
 /// `funded` under parameters that name an offset grid of BTC-USD and ETH-USD, as production's do, so the initial
 /// requirement reads the portfolio path; the knock-out markets are in no group.
 pub fn funded_with_grid() -> (Harness, Client) {
-    listed_in(SPEC, true, true)
+    listed_in(SPEC, true, Some([BTC, crate::common::ETH]))
+}
+
+/// `funded_with_grid` with one group of `members`, which a knock-out market may be among.
+pub fn funded_with_group(members: [MarketId; 2]) -> (Harness, Client) {
+    listed_in(SPEC, true, Some(members))
 }
 
 /// The harness with the knock-out markets listed and `V103` not yet activated.
@@ -64,10 +69,10 @@ pub fn before_activation() -> (Harness, Client) {
 }
 
 fn listed(spec: GuaranteedStopSpec, activate: bool) -> (Harness, Client) {
-    listed_in(spec, activate, false)
+    listed_in(spec, activate, None)
 }
 
-fn listed_in(spec: GuaranteedStopSpec, activate: bool, grid: bool) -> (Harness, Client) {
+fn listed_in(spec: GuaranteedStopSpec, activate: bool, grid: Option<[MarketId; 2]>) -> (Harness, Client) {
     let mut h = Harness::v8(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT });
     // A knock-out market takes its underlying's close-spread ceiling.
     let mut registry = ceilings();
@@ -80,9 +85,9 @@ fn listed_in(spec: GuaranteedStopSpec, activate: bool, grid: bool) -> (Harness, 
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 10 * HOUR_MS }));
     let mut parameters = params();
     parameters.guaranteed_stop_total_cap_bps = TOTAL_CAP_BPS;
-    if grid {
+    if let Some([first, second]) = grid {
         use crate::common::portfolio::{group, member};
-        let members = vec![member(BTC, "1", 20), member(crate::common::ETH, "1", 20)];
+        let members = vec![member(first, "1", 20), member(second, "1", 20)];
         parameters.portfolio_grid =
             engine_core::portfolio::PortfolioGrid { groups: vec![group("crypto", 5_000, members)] };
     }
@@ -123,7 +128,7 @@ fn listed_in(spec: GuaranteedStopSpec, activate: bool, grid: bool) -> (Harness, 
         "AAPL-BULL",
         KnockOutDirection::Bull,
     )));
-    let version = if activate { ProtocolVersion::V103 } else { ProtocolVersion::V98 };
+    let version = if activate { ProtocolVersion::LATEST } else { ProtocolVersion::V98 };
     h.admin(AdminCommand::ActivateProtocol { version });
     let client = Client::new(1);
     attest(&mut h, &client);
