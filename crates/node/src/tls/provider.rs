@@ -16,8 +16,10 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(aws_lc_rs::default_provider())
 }
 
-/// For links between trading servers (`standby::tls`) and for the operator's tools reaching one, `engine
-/// admin` and `engine ct-watch`: X25519MLKEM768 alone, so a peer that cannot take it is refused.
+/// X25519MLKEM768 alone, so a peer that cannot take it is refused: for links between trading servers
+/// (`standby::tls`), for the operator's tools reaching one, `engine admin` and `engine ct-watch`, and for the
+/// load generator's client. The API serves a client that lists it on this provider too (`Acceptors::hybrid`),
+/// so the client gets it whatever order it lists its groups in.
 pub(crate) fn hybrid_only() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider { kx_groups: vec![kx_group::X25519MLKEM768], ..aws_lc_rs::default_provider() })
 }
