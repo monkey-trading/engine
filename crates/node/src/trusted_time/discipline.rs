@@ -16,8 +16,8 @@
 //!
 //! Inside the enclave the clock also keeps the guest kernel's wall clock near itself (`keeping_wall`), at
 //! each sample and every `WALL_EVERY` between them, so the readers that still read it, as TLS and the
-//! archive's signatures do, stay on trusted time however long the guest runs. Moving the wall clock back
-//! as far as a set of this clock after a gap can is within what the alert outbox tolerates
+//! archive's signatures do, stay on trusted time however long the guest runs. Moving the wall clock back,
+//! however far, leaves a page the alert outbox wrote before it no more than its lifetime to retry
 //! (`alerts::outbox`).
 
 use std::collections::VecDeque;

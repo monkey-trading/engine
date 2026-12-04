@@ -132,15 +132,15 @@ grace keep their meaning against this clock. Monotonic time is not disciplined, 
 bounds that rest on its rate still rest on the hardware rather than the network.
 
 Inside the enclave the engine also sets the guest's wall clock to its own, at each sample and every
-10 seconds between them, whenever the two are more than 100 milliseconds apart, and raises the Warning
-`wall_clock_unset` while the kernel refuses. Once the first sample has come, the readers that still
-read the wall clock therefore stay within about 100 milliseconds of the engine's clock however long
-the guest runs: TLS certificate checks, the log archive's upload signatures, attestation collateral
-dates, the custody endpoint's block age and alert timestamps. A setting steps the wall clock, back as
-well as forward, and the alert outbox accepts a page dated up to a minute past the wall clock for that
-reason. Setting the wall clock moves neither monotonic time nor the engine's own clock. A check that
-runs before the first sample, such as a successor's check of its predecessor's quote, reads the wall
-clock as the host set it.
+10 seconds between them, whenever the two are more than 100 milliseconds apart, and raises the
+Warning `wall_clock_unset` while the kernel refuses. Once the first sample has come, the readers
+that still read the wall clock therefore stay within about 100 milliseconds of the engine's clock
+however long the guest runs: TLS certificate checks, the log archive's upload signatures,
+attestation collateral dates, the custody endpoint's block age and alert timestamps. A setting steps
+the wall clock, back as well as forward, so the alert outbox retries a page dated past the wall
+clock for no more than its own lifetime instead of refusing it. Setting the wall clock moves neither
+monotonic time nor the engine's own clock. A check that runs before the first sample, such as a
+successor's check of its predecessor's quote, reads the wall clock as the host set it.
 
 ### The clock's rate on the EPYC 8224P host
 
