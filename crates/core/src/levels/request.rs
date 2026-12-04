@@ -234,17 +234,12 @@ impl Engine {
             }
         }
         // An add naming the level the position holds meets the tier's floor from the price it adds at.
-        if added && !new_guarantee && req.guaranteed_stop {
-            if let Some(level) = req.stop_loss.filter(|_| self.knock_out_spec(req.market).is_some()) {
-                self.check_knock_out_add(
-                    req.account,
-                    req.market,
-                    qty.is_positive(),
-                    level,
-                    reference()?,
-                    priced.price,
-                )?;
-            }
+        if added
+            && !new_guarantee
+            && req.guaranteed_stop
+            && let Some(level) = req.stop_loss.filter(|_| self.knock_out_spec(req.market).is_some())
+        {
+            self.check_knock_out_add(req.account, req.market, qty.is_positive(), level, reference()?, priced.price)?;
         }
         if !self.accounts[&req.account].levels.contains_key(&req.market) {
             self.check_order_slot(req.account)?;

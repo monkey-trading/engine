@@ -134,11 +134,20 @@ impl Engine {
         self.params.as_ref()?;
         let distance = self.guaranteed_min_distance_bps(id, spec).max(market.spec.min_level_distance_bps.unwrap_or(0));
         let away = distance.max(floor_bps);
-        // The rate a level that far away is set at, from `V102` rising with its distance.
-        let (reference, level) = (Fixed::from_int(10_000), Fixed::from_int(10_000 - away.min(9_999)));
-        let rate = self.guaranteed_rate_tenth_bps(id, spec, true, level, reference).unwrap_or(spec.premium_tenth_bps);
+        let bear = self.knock_out_spec(id)?.direction == KnockOutDirection::Bear;
+        // No level is offered where the nearest is beyond the maximum distance or a bear's bound of twice the price.
+        if self.guaranteed_max_distance_bps(id, spec).is_some_and(|max| away > max) || (bear && away > 10_000) {
+            return Some(Fixed::ZERO);
+        }
+        // The rate a level that far away is set at, from `V102` rising with its distance, on the notional at the
+        // level, which is smaller than the opening notional for a bull and larger for a bear.
+        let level = Fixed::from_int(if bear { 10_000 + away } else { 10_000 - away.min(9_999) });
+        let reference = Fixed::from_int(10_000);
+        let rate = self.guaranteed_rate_tenth_bps(id, spec, !bear, level, reference).unwrap_or(spec.premium_tenth_bps);
+        let at_level = i128::from(level.raw()) / i128::from(Fixed::from_int(1).raw());
+        let premium = (i128::from(rate) * at_level + 99_999) / 100_000;
         let band = market.spec.margin_tiers.last().map_or(0, |tier| tier.bps);
-        let held = away + (rate + 9) / 10 + band;
+        let held = away + i64::try_from(premium).ok()? + band;
         Some(Fixed::from_int(10_000).div_rounded(Fixed::from_int(held), Rounding::Down))
     }
 

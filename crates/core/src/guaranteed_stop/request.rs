@@ -102,7 +102,7 @@ impl Engine {
     /// How far from its closing price a guaranteed stop in `market` may lie now, in bps of that price, from
     /// `V102`, where the spec names a maximum distance: that distance widened by the stress level as the minimum
     /// distance is, so a stop stays offered under stress.
-    fn guaranteed_max_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> Option<i64> {
+    pub(crate) fn guaranteed_max_distance_bps(&self, market: MarketId, spec: GuaranteedStopSpec) -> Option<i64> {
         let max = spec.max_distance_bps.filter(|_| self.protocol_version >= ProtocolVersion::V102)?;
         Some(widened(max, self.guaranteed_stress_multiple_bps(market, spec)))
     }

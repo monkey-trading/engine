@@ -187,6 +187,12 @@ impl Engine {
         // From `V102` a guaranteed stop lies within the market's maximum distance, widened by stress, which a knock-out's
         // level, a guaranteed stop, keeps too; with a tier floor beyond it no level is allowed.
         if let Some(spec) = self.markets[&market].spec.guaranteed_stop {
+            if self.guaranteed_max_distance_bps(market, spec).is_some_and(|max| floor_bps > max) {
+                let tier = self.volume_tier(account);
+                return Err(unavailable(&format!(
+                    "tier {tier}'s margin floor is wider than the market's maximum distance"
+                )));
+            }
             self.check_guaranteed_max_distance(market, spec, long, level, reference)?;
         }
         if long {

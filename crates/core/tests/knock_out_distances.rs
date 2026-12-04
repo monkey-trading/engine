@@ -5,7 +5,7 @@
 mod common;
 
 use common::guaranteed::SPEC;
-use common::knock_out::{BULL, funded_with};
+use common::knock_out::{BEAR, BULL, funded_with};
 use common::levels::{guaranteed, open_with, refused};
 use common::{BTC, f};
 use engine_core::command::AdminCommand;
@@ -28,7 +28,15 @@ fn a_level_beyond_the_maximum_distance_is_refused_and_a_tier_floor_beyond_it_lea
     // With a maximum below tier 0's 5% floor no level meets both, and the ladder declines.
     let (h, a) = funded_with(GuaranteedStopSpec { max_distance_bps: Some(400), ..SPEC });
     let quote = h.engine.quote(a.account, BULL, Side::Buy, f("1")).expect("it prices");
-    assert!(matches!(quote.declined, Some(Reject::GuaranteedStopTooFar { .. })), "{quote:?}");
+    assert!(matches!(quote.declined, Some(Reject::KnockOutUnavailable { .. })), "{quote:?}");
+    // The account read then offers no leverage in it, in either direction.
+    let read = h.engine.margin_standing(a.account).expect("credited").max_leverage;
+    assert_eq!((read[&BULL], read[&BEAR]), (f("0"), f("0")), "{read:?}");
+    // A maximum a hair under the floor refuses a bear's level the floor and the maximum, measured from the fill and
+    // the closing price, would both admit apart.
+    let (h, a) = funded_with(GuaranteedStopSpec { max_distance_bps: Some(499), ..SPEC });
+    let preview = h.engine.preview_knock_out(a.account, BEAR, Side::Buy, f("1"), Some(f("104990"))).expect("credited");
+    assert!(matches!(preview.refused, Some(Reject::KnockOutUnavailable { .. })), "{preview:?}");
 }
 
 #[test]

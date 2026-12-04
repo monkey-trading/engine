@@ -36,10 +36,10 @@ impl Engine {
         let as_listed = |id: MarketId| {
             batch.iter().find(|other| other.id == id).or_else(|| self.markets.get(&id).map(|market| &market.spec))
         };
-        if let Some(listed) = self.markets.get(&spec.id) {
-            if listed.spec.knock_out != spec.knock_out {
-                return Err("a listed market keeps its knock-out terms".into());
-            }
+        if let Some(listed) = self.markets.get(&spec.id)
+            && listed.spec.knock_out != spec.knock_out
+        {
+            return Err("a listed market keeps its knock-out terms".into());
         }
         let Some(knock_out) = spec.knock_out else {
             let dependents =
@@ -83,13 +83,13 @@ impl Engine {
             .filter_map(|(id, market)| market.spec.knock_out.map(|knock_out| (*id, knock_out.underlying)))
             .collect();
         for (id, underlying) in listed {
-            let Some((futures, quotes, mark)) = (self.markets.get(&underlying))
-                .map(|market| (market.futures.clone(), market.quotes.clone(), market.mark))
+            let Some((futures, quotes, mark, stress)) = (self.markets.get(&underlying))
+                .map(|market| (market.futures.clone(), market.quotes.clone(), market.mark, market.stress.clone()))
             else {
                 continue;
             };
             let market = self.markets.get_mut(&id).expect("listed above");
-            (market.futures, market.quotes, market.mark) = (futures, quotes, mark);
+            (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes, mark, stress);
         }
     }
 

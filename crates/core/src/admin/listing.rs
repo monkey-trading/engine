@@ -194,7 +194,10 @@ impl Engine {
                 let underlying = spec.knock_out.and_then(|knock_out| self.markets.get(&knock_out.underlying));
                 let quotes = underlying.map(|underlying| underlying.quotes.clone()).unwrap_or_default();
                 let mark = underlying.and_then(|underlying| underlying.mark);
-                self.markets.insert(spec.id, MarketState { futures, quotes, mark, ..MarketState::new(spec.clone()) });
+                // And its automatic stress, which the family shares.
+                let stress = underlying.map(|underlying| underlying.stress.clone()).unwrap_or_default();
+                let new = MarketState { futures, quotes, mark, stress, ..MarketState::new(spec.clone()) };
+                self.markets.insert(spec.id, new);
             }
         }
         self.end_unpriced_interval(spec.id);

@@ -45,6 +45,8 @@ fn a_knock_out_listed_after_a_roll_starts_from_its_underlyings_futures_state() {
     let events = h.cmd(quoted);
     assert!(events.iter().any(|e| matches!(e, Event::MarketRolled { .. })), "{events:?}");
     // A bear listed now takes the roll's adjustment.
+    // The quotes have aged out, so only the copied mark can carry a roll from it.
+    h.advance(600_000);
     h.operator_admin(AdminCommand::UpsertMarket(bear));
     assert_eq!(h.engine.markets()[&23].futures, h.engine.markets()[&FUT].futures);
     assert_eq!(h.engine.markets()[&23].mark, h.engine.markets()[&FUT].mark, "a roll from the mark needs it");
