@@ -167,7 +167,7 @@ async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_cha
 
     // 7. ETH's fixture names a premium slope of 0.1 bp for each bp beyond the 100 bp minimum distance. S's stop 5% below
     // the closing price is about 400 bp beyond it, so its rate is the 5 bp base plus about 40 bp, and its premium
-    // about 45 bp of the 3,800 stop's notional; a stop at the minimum distance pays the base rate.
+    // about 45 bp of the 3,800 stop's notional; moved to 3,950, 23 bp beyond the minimum, it falls to about 7 bp.
     price(&node, ETH, "4000").await;
     accepted(order(&node, sloped, ETH, Side::Buy, "1", market("4000"), guaranteed("3800")).await);
     let read_s = read(&node, sloped).await;
@@ -175,9 +175,9 @@ async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_cha
     assert!(premium > fixed("17.0") && premium < fixed("17.2"), "{read_s}");
     let events = accepted(set_levels(&node, sloped, sloped, ETH, guaranteed("3950")).await);
     assert_eq!(of_type(&events, "position_levels_set").len(), 1, "{events}");
-    let base = fixed(read(&node, sloped).await["guaranteed_stops"]["2"].as_str().unwrap());
+    let nearer = fixed(read(&node, sloped).await["guaranteed_stops"]["2"].as_str().unwrap());
     // 3,950 is about 123 bp below the closing price: 23 bp beyond the minimum, a rate of about 7.3 bp.
-    assert!(base > fixed("2.8") && base < fixed("3.0"), "{base}");
+    assert!(nearer > fixed("2.8") && nearer < fixed("3.0"), "{nearer}");
 
     // 8. The public log replays to the same accounts, and a restarted node recovers the same root.
     let ids: Vec<AccountId> = wallets.iter().map(id).collect();
