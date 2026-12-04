@@ -45,7 +45,6 @@ pub mod state;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::mem::take;
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256, Bytes, U256};
@@ -70,6 +69,7 @@ use crate::seed_relay::chains::Chains;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
 use crate::seed_relay::fork_watch::{ScheduledFork, WatchState};
 use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, seed_epoch};
+use crate::seed_relay::standing::Standing;
 use crate::seed_relay::state::{Layout, MixProof, fork_version, prove_mixes};
 
 /// The Arbitrum gas a relay's ticket buys: `receiveSeed` costs at most about 70,000 (the forge gas
@@ -182,8 +182,8 @@ pub(crate) struct SeedRelayer<C> {
     /// Since when a pending transaction this node is not tracking has held its relays back.
     held_since: Option<Instant>,
     proven: Option<Proven>,
-    missing: bool,
-    failing: bool,
+    missing: Standing,
+    failing: Standing,
     balance: BalanceState,
     fork_watch: WatchState,
 }
@@ -218,8 +218,8 @@ impl<C: SeedChains> SeedRelayer<C> {
             mined: BTreeMap::new(),
             held_since: None,
             proven: None,
-            missing: false,
-            failing: false,
+            missing: Standing::default(),
+            failing: Standing::default(),
             balance: BalanceState::default(),
             fork_watch: WatchState::default(),
         }
@@ -242,7 +242,7 @@ impl<C: SeedChains> SeedRelayer<C> {
         let open: Vec<u64> = (1..3).filter(|&i| view.seeds[i].is_zero()).map(|i| view.final_turn + i as u64).collect();
         self.mined.retain(|turn, _| open.contains(turn));
         if open.is_empty() {
-            if take(&mut self.failing) {
+            if self.failing.clear() {
                 info!(
                     alert_resolved = "seed_relay_failed",
                     "turns {} and {} have their seeds",
@@ -262,15 +262,14 @@ impl<C: SeedChains> SeedRelayer<C> {
         let turn = view.final_turn;
         // No turn draws before the receiver's first seed, so nothing is missing until one arrives.
         if view.first != 0 && turn > view.first && view.seeds[0].is_zero() {
-            self.missing = true;
+            self.missing.open();
             error!(
                 alert = "seed_missing",
                 "turn {turn}'s seed was not on Arbitrum by its draw deadline, a turn before its boundary: the turn \
                  draws from the last relayed seed hashed with its number and an Arbitrum block's hash, which the \
                  members' nodes fix from the deadline"
             );
-        } else if self.missing && !view.seeds[0].is_zero() {
-            self.missing = false;
+        } else if !view.seeds[0].is_zero() && self.missing.clear() {
             info!(alert_resolved = "seed_missing", "turn {turn}'s seed was on Arbitrum by its draw deadline");
         }
     }
@@ -439,7 +438,7 @@ impl<C: SeedChains> SeedRelayer<C> {
     /// Counts a failure and raises `seed_relay_failed`.
     fn fail(&mut self, message: String) {
         self.metrics.failures.inc();
-        self.failing = true;
+        self.failing.open();
         warn!(alert = "seed_relay_failed", "{message}");
     }
 }
