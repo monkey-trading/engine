@@ -22,7 +22,7 @@ fn long_btc(spec: GuaranteedStopSpec) -> (Harness, Client) {
 }
 
 /// A guaranteed stop `bps` of `reference` below it, as a distance rounds for a stop.
-fn below(reference: Fixed, bps: i64) -> PositionLevels {
+pub(super) fn below(reference: Fixed, bps: i64) -> PositionLevels {
     let level = reference - reference.mul_bps_rounded(bps, Rounding::Up);
     PositionLevels { take_profit: None, stop_loss: Some(level), trail: None, guaranteed: true, premium_tenth_bps: None }
 }
@@ -49,11 +49,11 @@ fn long_btc_at(spec: GuaranteedStopSpec, level: usize) -> (Harness, Client) {
     (h, a)
 }
 
-fn accepted(events: &[Event]) -> bool {
+pub(super) fn accepted(events: &[Event]) -> bool {
     events.iter().any(|e| matches!(e, Event::OrderAccepted { .. }))
 }
 
-fn not_refused(events: &[Event]) -> bool {
+pub(super) fn not_refused(events: &[Event]) -> bool {
     !events.iter().any(|e| matches!(e, Event::OrderRejected { .. }))
 }
 
@@ -317,7 +317,7 @@ fn a_rate_is_never_more_than_ten_percent_of_notional() {
 /// while one at the base rate can.
 const STEEP: GuaranteedStopSpec = GuaranteedStopSpec { premium_slope_milli: Some(1_000_000), ..SPEC_V102 };
 
-fn is_insufficient_margin(events: &[Event]) -> bool {
+pub(super) fn is_insufficient_margin(events: &[Event]) -> bool {
     matches!(refused(events), Reject::InsufficientMargin { .. })
 }
 

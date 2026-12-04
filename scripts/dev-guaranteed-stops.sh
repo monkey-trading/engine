@@ -12,7 +12,9 @@
 # reopening; a stop 40% below BTC's closing price refused naming BTC's 3,000 bp maximum distance and one 25%
 # below set; at stress level 2, which a 4.5% fast move brings, a stop inside 15 times BTC's 100 bp minimum
 # distance refused naming 1,500 bp and one 16% below set, and a stop set before the level rose, inside that
-# distance now, still filling at its level; and the house state's worst-case shortfall, the public log's
+# distance now, still filling at its level; a guaranteed stop in ETH-USD, whose fixture raises the premium
+# 0.1 bp for each bp beyond the minimum distance, paying about 45 bp at 5% away and about 7 bp near the
+# minimum; and the house state's worst-case shortfall, the public log's
 # replay and a restart reporting the same accounts. The dev genesis's guaranteed-stop values are labelled
 # fixtures.
 set -euo pipefail
