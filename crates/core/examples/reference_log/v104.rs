@@ -6,16 +6,20 @@
 
 use chrono::{TimeZone, Utc};
 use engine_core::Fixed;
-use engine_core::command::{AdminCommand, Command};
+use engine_core::command::{AdminCommand, Command, OrderKind};
 use engine_core::event::Event;
+use engine_core::levels::{PositionLevels, Trail};
 use engine_core::market::MarketSpec;
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::options::{OptionConfig, OptionKind, OptionSpec, SurfaceChange, price, vol_at};
 use engine_core::params::ProtocolParams;
 use engine_core::protocol::ProtocolVersion;
-use engine_core::types::MarketId;
+use engine_core::types::{MarketId, Side};
 
-use crate::common::{BTC, Harness, f};
+use crate::common::close_spread::{attest, fund};
+use crate::common::levels::order_with;
+use crate::common::oco::{accepted, limit, oco, stop};
+use crate::common::{BTC, Client, Harness, f};
 use crate::v76::office_seed;
 use crate::v81::{applied, scheduled};
 
@@ -24,6 +28,8 @@ const PROPOSAL: u64 = 304;
 /// The call's market id.
 const CALL: MarketId = 94;
 const DAY_MS: i64 = 86_400_000;
+/// The seed of the key the session's closing orders trade through.
+const CLIENT_SEED: u8 = 0xa4;
 
 fn bounds() -> OptionConfig {
     OptionConfig {
@@ -123,6 +129,34 @@ pub(crate) fn session(h: &mut Harness) {
     assert!(later < moved, "a day of time value is gone: {later} against {moved}");
     assert_eq!(later, mark_at(h, higher));
     assert!(!h.engine.markets()[&CALL].open);
+
+    // The session ends holding a trail on a long, a resting order naming one and a pair of resting orders, whose
+    // record prices and link the root binds, as every part's does.
+    let client = Client { expires_at: h.ts + 60_000, ..Client::new(CLIENT_SEED) };
+    attest(h, &client);
+    fund(h, &client, "1000000");
+    let now = h.engine.markets()[&BTC].mark.expect("BTC has traded");
+    h.price(BTC, &now.to_string());
+    let trail = PositionLevels {
+        take_profit: None,
+        stop_loss: None,
+        trail: Some(Trail::named(150)),
+        guaranteed: false,
+        premium_tenth_bps: None,
+    };
+    let quoted = OrderKind::Market { quoted: now, max_slippage_bps: None };
+    let events = order_with(h, &client, BTC, Side::Buy, "0.1", quoted, false, trail);
+    assert!(h.engine.trailing_stop(client.account, BTC).is_some(), "{events:?}");
+    let below = OrderKind::Limit { price: now - now.mul_bps(300) };
+    let events = order_with(h, &client, BTC, Side::Buy, "0.1", below, false, trail);
+    assert!(events.iter().any(|event| matches!(event, Event::OrderAccepted { .. })), "{events:?}");
+    assert_eq!(h.engine.markets()[&BTC].trail_peaks.held(), 1);
+    let pair = [
+        stop(7, BTC, Side::Buy, "0.1", &(now + now.mul_bps(100)).to_string()),
+        limit(8, BTC, Side::Buy, "0.1", &(now - now.mul_bps(300)).to_string()),
+    ];
+    assert_eq!(accepted(&oco(h, &client, pair)).len(), 2);
+    crate::v93::freeze(h);
 }
 
 /// Ticks until no senior-notes catch-up is left deferred (`V100`), so the next command applies in full.
