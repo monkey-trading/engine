@@ -130,7 +130,7 @@ fn the_production_genesis_applies_the_launch_decisions() {
         }
     );
     let floors: Vec<i64> = production.params.volume_tiers.iter().map(|tier| tier.margin_floor_bps).collect();
-    assert_eq!(floors, [500, 200, 0, 0]);
+    assert_eq!(floors, [0, 0, 0, 0]);
     // D11's resting-order limits and D1's request rates (#614).
     let orders: Vec<usize> = production.params.volume_tiers.iter().map(|tier| tier.max_resting_orders).collect();
     let rates: Vec<u32> = production.params.volume_tiers.iter().map(|tier| tier.requests_per_second).collect();

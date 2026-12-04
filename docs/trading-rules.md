@@ -337,8 +337,8 @@ divided by that number of days.
 
 | Tier | Volume over 30 days | Days of trading | First spread band | Maximum leverage | Working orders | Requests per second | Profit fee base | Markup reduction | MONKEY weighting |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | None | None | 25% of the tier 2 band | 20 times | 25 | 2 | 10% | None | Standard |
-| 1 | $1M | 2 | 50% of the tier 2 band | 50 times | 50 | 5 | 10% | None | 1.1 times |
+| 0 | None | None | 25% of the tier 2 band | The market's own | 25 | 2 | 10% | None | Standard |
+| 1 | $1M | 2 | 50% of the tier 2 band | The market's own | 50 | 5 | 10% | None | 1.1 times |
 | 2 | $25M | 5 | The tier 2 band | The market's own | 100 | 10 | 9% | 10% | 1.25 times |
 | 3 | $250M | 10 | 250% of the tier 2 band, up to the second band's bound | The market's own | 250 | 20 | 8% | 20% | 1.5 times |
 
@@ -381,9 +381,9 @@ the margin less its floor share. Exposure that offsets nothing keeps its full ma
 portfolio requirement is never above the margin at the market's bands.
 
 Opening or increasing a position, and making a withdrawal, must leave your equity at or above the
-initial margin requirement. The initial requirement is the portfolio requirement with each band raised
-to at least 5% at volume tier 0 and 2% at tier 1. A position on its own is therefore limited to 20
-times leverage at tier 0 and 50 times at tier 1, while a hedged book in an offset group can reach more.
+initial margin requirement. The initial requirement is the portfolio requirement at the market's bands,
+at every volume tier, so a position on its own reaches the market's own leverage, and a hedged book in
+an offset group can reach more.
 A group gives no credit to the initial requirement while one of its markets that you hold cannot be
 traded, because it is closed or has no price.
 
