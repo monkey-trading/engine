@@ -144,7 +144,7 @@ impl Engine {
         let level = Fixed::from_int(if bear { 10_000 + away } else { 10_000 - away.min(9_999) });
         let reference = Fixed::from_int(10_000);
         let rate = self.guaranteed_rate_tenth_bps(id, spec, !bear, level, reference).unwrap_or(spec.premium_tenth_bps);
-        let at_level = i128::from(level.raw()) / i128::from(Fixed::from_int(1).raw());
+        let at_level = level.raw() / Fixed::from_int(1).raw();
         let premium = (i128::from(rate) * at_level + 99_999) / 100_000;
         let band = market.spec.margin_tiers.last().map_or(0, |tier| tier.bps);
         let held = away + i64::try_from(premium).ok()? + band;
