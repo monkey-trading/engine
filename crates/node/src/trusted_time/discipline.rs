@@ -5,14 +5,14 @@
 //! come, `DisciplinedClock` reads none of it: it reads monotonic time, whose rate Secure TSC keeps out
 //! of the host's hands, moved onto true time as the samples place it. Each sample places true time half
 //! a second past its midpoint, since the servers sign the second rounded down. The first sample sets the
-//! clock there, as does the first after more than `NO_SAMPLE_GRACE` without one, across which nothing
-//! passes the gate; that one keeps the rate fitted before the gap if it is within `time.max_drift` of the
-//! clock. Otherwise a sample never steps the clock: one that puts true time beyond `time.max_drift` of it
-//! moves nothing, and the gate halts on it as it does on any clock beyond the bound, and one within it
-//! corrects the clock, which runs at monotonic time's rate corrected by a rate fitted across the samples
-//! of the last `RATE_WINDOW`, and slews off each sample's error over `SLEW_TIME`. Both are bounded, so
-//! between sets the clock never runs backwards and never moves more than `MAX_RATE_PPB` plus
-//! `MAX_SLEW_PPB` away from monotonic time's rate.
+//! clock there. A later one that puts true time beyond `time.max_drift` of the clock moves nothing, and
+//! the gate halts on it as it does on any clock beyond the bound; after more than `NO_SAMPLE_GRACE`
+//! without a sample the bound widens by `GAP_DRIFT_PPB` of the time since the clock last took one, as
+//! far as its projection can have drifted, and a sample within that sets the clock afresh, keeping the
+//! fitted rate. Otherwise a sample within the bound corrects the clock, which runs at monotonic time's
+//! rate corrected by a rate fitted across the samples of the last `RATE_WINDOW`, and slews off each
+//! sample's error over `SLEW_TIME`. Both are bounded, so between sets the clock never runs backwards and
+//! never moves more than `MAX_RATE_PPB` plus `MAX_SLEW_PPB` away from monotonic time's rate.
 //!
 //! Inside the enclave the clock also keeps the guest kernel's wall clock near itself (`keeping_wall`), at
 //! each sample and every `WALL_EVERY` between them, so the readers that still read it, as TLS and the
@@ -63,6 +63,9 @@ const SLEW_TIME: Duration = Duration::from_secs(60);
 /// The fastest slew: 0.25%. With `MAX_RATE_PPB`, the clock stays within 0.75% of monotonic time's
 /// rate, inside the 1% by which the pace of sequenced time gives way (`clock::StampPace`).
 const MAX_SLEW_PPB: i128 = 2_500_000;
+/// How fast the clock's projection can run from true time while no sample comes: monotonic time within
+/// `MAX_RATE_PPB` of true time's rate, a fitted rate of up to as much again, and a slew: 1.25%.
+const GAP_DRIFT_PPB: i128 = 2 * MAX_RATE_PPB + MAX_SLEW_PPB;
 
 /// The clock's course from monotonic time `at`, where it read `ns` nanoseconds since the epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +82,8 @@ struct Line {
 /// What a sample did to the clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
-    /// It set the clock: the first sample, or the first after a gap longer than the grace.
+    /// It set the clock: the first sample, or the first after a gap longer than the grace within the
+    /// bound the gap widens.
     Set,
     /// It corrected the clock's rate and slew.
     Corrected,
@@ -156,23 +160,27 @@ impl Discipline {
             return Taken::Set;
         };
         let at_ms = line.ms_at(sample.at);
-        let within = check_sample(sample, self.max_drift_ms, at_ms, at_ms, sample.at).is_none();
-        // Nothing passes the gate across such a gap, so setting the clock afresh moves no stamp that a
-        // slew would have. Within the bound the samples before it still fit the hardware's rate; beyond
-        // it they no longer fit with this one, and the fit starts again.
-        if gap.is_some_and(|gap| gap > NO_SAMPLE_GRACE) {
-            if !within {
-                self.points.clear();
+        let after_gap = gap.is_some_and(|gap| gap > NO_SAMPLE_GRACE);
+        // Across such a gap the clock has run on its projection alone since it last took a sample.
+        let drift_ms = match self.points.back() {
+            Some((last, _)) if after_gap => {
+                let since = nanos(sample.at.saturating_duration_since(*last));
+                Millis::try_from(since * GAP_DRIFT_PPB / PPB / NANOS_PER_MILLI).unwrap_or(Millis::MAX)
             }
-            self.keep(sample.at, estimate);
-            self.line = Some(Line { rate_ppb: self.rate_ppb(), ..Line::set(sample.at, estimate) });
-            return Taken::Set;
-        }
-        if !within {
+            _ => 0,
+        };
+        let bound_ms = self.max_drift_ms.saturating_add(drift_ms);
+        if check_sample(sample, bound_ms, at_ms, at_ms, sample.at).is_some() {
             return Taken::Refused;
         }
         self.keep(sample.at, estimate);
         let rate_ppb = self.rate_ppb();
+        // Nothing passes the gate across such a gap, so setting the clock afresh moves no stamp that a
+        // slew would have.
+        if after_gap {
+            self.line = Some(Line { rate_ppb, ..Line::set(sample.at, estimate) });
+            return Taken::Set;
+        }
         let error = estimate - line.ns_at(sample.at);
         let slew_ppb = (error * PPB / nanos(SLEW_TIME)).clamp(-MAX_SLEW_PPB, MAX_SLEW_PPB);
         let slew_for = match slew_ppb {
@@ -206,9 +214,9 @@ impl Discipline {
             return 0;
         }
         // In milliseconds from the first sample: x is monotonic time, y how far true time has moved from
-        // it. x is within `RATE_WINDOW`, and each kept sample is within the drift bound of a clock that
-        // keeps within 0.75% of monotonic time but for sets within the bound, so with `MAX_POINTS` the sums
-        // stay far inside `i128`.
+        // it. x is within `RATE_WINDOW`, and each kept sample is within the drift bound, widened by a gap,
+        // of a clock that keeps within 0.75% of monotonic time, so with `MAX_POINTS` the sums stay far
+        // inside `i128`.
         let n = self.points.len() as i128;
         let (sx, sy, sxx, sxy) = self.points.iter().fold((0, 0, 0, 0), |(sx, sy, sxx, sxy), &(at, ns)| {
             let x = nanos(at.saturating_duration_since(first_at)) / NANOS_PER_MILLI;

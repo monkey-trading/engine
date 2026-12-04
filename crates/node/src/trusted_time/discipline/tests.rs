@@ -95,17 +95,43 @@ fn after_a_gap_longer_than_the_grace_a_sample_within_the_bound_sets_the_clock_an
 }
 
 #[test]
-fn after_a_gap_longer_than_the_grace_a_sample_beyond_the_bound_sets_the_clock_and_starts_the_fit_again() {
-    let (host, clock) = clocks(0);
+fn after_an_honest_outage_of_hours_the_first_sample_sets_the_clock_without_a_restart() {
+    // A guest clock running 0.2% fast with no rate fitted yet: six hours on its own put it 43s ahead,
+    // past the 15s drift bound but within what the rate bound explains over the gap.
+    let (host, clock) = clocks(GUEST_FAST_PPM);
     clock.sampled(&honest_sample(&host, 0));
-    host.advance(Duration::from_secs(60));
+    host.advance(Duration::from_secs(6 * 3_600));
+    assert!(clock.now_ms() - host.true_ms() > 40_000, "the projection ran ahead");
     clock.sampled(&honest_sample(&host, 0));
-    host.advance(NO_SAMPLE_GRACE * 3);
-    // Far beyond the drift bound, as a clock left running for hours unfitted might be: set, not refused.
-    clock.sampled(&honest_sample(&host, 60_000));
     let error = clock.now_ms() - host.true_ms();
-    assert!((59_400..=60_600).contains(&error), "{error}");
-    assert_eq!(clock.discipline.borrow().points.len(), 1, "the samples before the gap are dropped");
+    assert!(error.abs() <= 600, "{error}");
+}
+
+#[test]
+fn after_a_gap_a_sample_within_the_drift_bound_plus_the_gaps_drift_sets_the_clock_and_one_beyond_halts() {
+    // Three hours without a sample widen the 15s bound by 1.25% of them, 135s, to 150s.
+    let gap = Duration::from_secs(3 * 3_600);
+    let (host, within) = clocks(0);
+    within.sampled(&honest_sample(&host, 0));
+    host.advance(gap);
+    within.sampled(&honest_sample(&host, 145_000));
+    let error = within.now_ms() - host.true_ms();
+    assert!((144_400..=145_600).contains(&error), "set within the widened bound: {error}");
+
+    let (logs, _guard) = Logs::capture();
+    let (host, beyond) = clocks(0);
+    beyond.sampled(&honest_sample(&host, 0));
+    host.advance(gap);
+    let before = line(&beyond);
+    let sample = honest_sample(&host, 160_000);
+    beyond.sampled(&sample);
+    assert_eq!(line(&beyond), before, "a sample beyond the widened bound moved the clock");
+    // The gate, fed the same sample, halts on the clock with `clock_drift`.
+    let mut gate = crate::trusted_time::TimeGate::new(MAX_DRIFT, host.instant());
+    gate.update(sample);
+    let ms = beyond.now_ms();
+    assert!(!gate.admit(ms, ms, host.instant()));
+    assert_eq!(logs.critical("clock_drift"), 1);
 }
 
 #[test]
