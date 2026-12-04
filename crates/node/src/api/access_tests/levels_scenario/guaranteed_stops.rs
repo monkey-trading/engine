@@ -18,7 +18,10 @@
 //!    minimum distance is 15 times 100 bp: D moving its stop to 10% is refused naming 1,500 bp, and to 16% is
 //!    set. E's stop, inside 15% of the price now, is not checked again and fills at its level when the price
 //!    falls through it.
-//! 7. The house state shows the worst-case shortfall of the stops held; the public log replays to the same
+//! 7. ETH's fixture adds 0.1 bp of premium for each bp of distance beyond the minimum: S's guaranteed stop 5% below
+//!    ETH's closing price records a rate of about 45 bp, nine times the 5 bp base, held back as its premium, and
+//!    a stop nearer, 23 bp beyond the minimum, records about 7 bp.
+//! 8. The house state shows the worst-case shortfall of the stops held; the public log replays to the same
 //!    accounts, and a restarted node reports the same levels.
 
 use engine_core::types::MarketId;
@@ -31,6 +34,7 @@ use super::super::*;
 use super::{accepted, fill_of, fixed, id, levels_node, read, restart};
 
 const BTC: MarketId = 1;
+const ETH: MarketId = 2;
 /// Past BTC's one-minute move window, so the next price is measured from itself and raises no stress.
 const PAST_THE_MOVE_WINDOW_MS: u64 = 70_000;
 
@@ -42,11 +46,11 @@ fn initial_margin(read: &Value) -> Fixed {
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_charge_a_premium() {
     let (mut node, genesis) = levels_node("guaranteed-stops-dev-scenario").await;
-    let wallets: [SigningKey; 6] = std::array::from_fn(|n| key(0xa1 + u8::try_from(n).unwrap()));
+    let wallets: [SigningKey; 7] = std::array::from_fn(|n| key(0xa1 + u8::try_from(n).unwrap()));
     for wallet in &wallets {
         node.onboard(wallet).await;
     }
-    let [a, b, c, w, d, e] = &wallets;
+    let [a, b, c, w, d, e, sloped] = &wallets;
 
     // 1. A and B open 1 BTC with a stop loss at 98,000, A's guaranteed: its premium, 5 bp of 98,000, is held
     // back from A's free margin and counts in its initial requirement.
@@ -161,7 +165,21 @@ async fn dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_cha
     let fill = fill_of(&events, e);
     assert_eq!((fill.price, fill.spread_bps, fill.position), (fixed("90000"), 0, Fixed::ZERO), "{events:?}");
 
-    // 7. The public log replays to the same accounts, and a restarted node recovers the same root.
+    // 7. ETH's fixture names a premium slope of 0.1 bp for each bp beyond the 100 bp minimum distance. S's stop 5% below
+    // the closing price is about 400 bp beyond it, so its rate is the 5 bp base plus about 40 bp, and its premium
+    // about 45 bp of the 3,800 stop's notional; a stop at the minimum distance pays the base rate.
+    price(&node, ETH, "4000").await;
+    accepted(order(&node, sloped, ETH, Side::Buy, "1", market("4000"), guaranteed("3800")).await);
+    let read_s = read(&node, sloped).await;
+    let premium = fixed(read_s["guaranteed_stops"]["2"].as_str().expect("S holds a guaranteed stop in ETH"));
+    assert!(premium > fixed("17.0") && premium < fixed("17.2"), "{read_s}");
+    let events = accepted(set_levels(&node, sloped, sloped, ETH, guaranteed("3950")).await);
+    assert_eq!(of_type(&events, "position_levels_set").len(), 1, "{events}");
+    let base = fixed(read(&node, sloped).await["guaranteed_stops"]["2"].as_str().unwrap());
+    // 3,950 is about 123 bp below the closing price: 23 bp beyond the minimum, a rate of about 7.3 bp.
+    assert!(base > fixed("2.8") && base < fixed("3.0"), "{base}");
+
+    // 8. The public log replays to the same accounts, and a restarted node recovers the same root.
     let ids: Vec<AccountId> = wallets.iter().map(id).collect();
     let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: VAULT };
     let signer = AccountId(EnclaveKey::test_key().address());

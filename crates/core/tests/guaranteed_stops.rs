@@ -12,6 +12,8 @@ mod common;
 mod distances;
 #[path = "guaranteed_stops/grid.rs"]
 mod grid;
+#[path = "guaranteed_stops/held_rate.rs"]
+mod held_rate;
 #[path = "guaranteed_stops/shut.rs"]
 mod shut;
 #[path = "guaranteed_stops/trail.rs"]

@@ -1174,7 +1174,7 @@ an index: load only the rule whose hint matches the current action.
   shortfall the house's, a removed stop paying nothing, a WTI stop over the weekend closure that cannot be set or moved
   nearer while shut and fills at its level at the reopening, from V102 a stop beyond BTC's maximum distance refused and one inside
   it set, at stress level 2 a stop inside 15 times the minimum distance refused and one outside it set, and a stop set before the
-  level rose still working, the house state's worst-case shortfall, restart and replay;
+  level rose still working, an ETH-USD stop whose premium rises with its distance, the house state's worst-case shortfall, restart and replay;
   `dev-volume-benefits.sh`, the V68 tier benefits on a dev node: a tier 2 and a tier 0 wallet each holding a winning
   position 45 minutes and paying 9% and 10% of the gain, one over a rollover with the tier 2 wallet's markup a tenth
   lower, one closed after 2 minutes at the curve's rate for both, and a loss in one MONKEY period weighed 1.25 times
