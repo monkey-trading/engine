@@ -140,6 +140,8 @@ pub(crate) struct StandIn {
     pub plain: Url,
     /// A client that trusts the stand-in's CA alone.
     pub client: reqwest::Client,
+    /// That client as the archive's reads take it.
+    pub archive: crate::standby::archive::ArchiveClient,
     bucket: Arc<Mutex<Bucket>>,
     tasks: [AbortHandle; 2],
 }
@@ -204,7 +206,8 @@ impl StandIn {
             .build()
             .expect("a client of the stand-in");
         let plain_url = Url::parse(&format!("http://{address}/")).expect("the stand-in's plain URL");
-        Self { url, plain: plain_url, client, bucket, tasks: [server.abort_handle(), relay] }
+        let archive = crate::standby::archive::ArchiveClient::of(client.clone());
+        Self { url, plain: plain_url, client, archive, bucket, tasks: [server.abort_handle(), relay] }
     }
 
     /// The `[archive]` section that reaches the stand-in, warning after `lag_alert`.

@@ -14,6 +14,7 @@ use reqwest::Url;
 
 use crate::archive::PublishedLog;
 use crate::daily_snapshots::{Takes, canonical, download, manifest};
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::archive_client;
 
 /// Daily snapshots, as `--snapshots` names them.
@@ -92,7 +93,7 @@ impl Drop for LocalSnapshots {
 /// - the node serves no manifest, or a snapshot cannot be read whole as its listing names it, from the node or from
 ///   the object its redirect names (`download`), or `dir` cannot be written
 pub(crate) async fn download_listed(
-    http: &reqwest::Client,
+    http: &ArchiveClient,
     url: &Url,
     dir: &Path,
     last: Option<u64>,

@@ -789,11 +789,13 @@ Use this procedure before rotation is turned on, and before each turn that you h
 
    **Changes the live system.** Each move names the approval it needs.
 
-   From the release with hybrid TLS, upgrade the operator in effect's trading server before the
-   members', and the members' trading servers before your `engine admin` and `engine ct-watch`. Those
-   tools take only the X25519MLKEM768 key exchange, so they fail against an earlier release; keep the
-   previous release's binaries for a rollback. A member on the new release still follows an operator on
-   the earlier one, and raises `peer_tls_classical` while it does.
+   The release that brings in hybrid TLS is the exception. Trading servers on it take only the
+   X25519MLKEM768 key exchange from each other, so a member on it cannot follow an operator on an earlier
+   release.
+   - Stop every operator's, member's and standby's trading server, then start them all on the new
+     release, as [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.
+   - Move your `engine admin` and `engine ct-watch` to it once they run.
+   - Keep the previous release's binaries for a rollback.
 
 2. Configure your trading server with all of these:
 

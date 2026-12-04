@@ -46,7 +46,7 @@ case_() {
 
 case_ pull_request "" README.md agents/AGENTS.md research/launch-caps/run.py
 case_ pull_request "" docs/trading-rules.md docs/a-new-page.md SECURITY.md
-case_ pull_request "rust $feeds" crates/node/src/feeds/tests/toxicity.rs
+case_ pull_request "rust $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
 case_ pull_request "rust" crates/core/src/volume_tier/tests.rs crates/core/tests/toxicity.rs
 case_ pull_request "rust" crates/node/src/stats/tests/closeout_cost.rs crates/node/src/sequencer/resting_bench.rs
 for foundation in crates/core/src/engine/mod.rs crates/wire/src/lib.rs crates/node/src/sequencer/pipeline.rs \
@@ -163,7 +163,7 @@ case_ pull_request "$every" .github/workflows/ci.yaml
 case_ pull_request "$every" a-path-no-arm-names
 DIFF_FAILS=1 case_ pull_request "$every" README.md
 case_ merge_group "rust contracts" README.md
-case_ merge_group "rust contracts $feeds" crates/node/src/feeds/tests/toxicity.rs
+case_ merge_group "rust contracts $feeds scenario_tests" crates/node/src/feeds/tests/toxicity.rs
 case_ push "$every" README.md
 case_ schedule "$every" README.md
 case_ workflow_dispatch "$every" README.md

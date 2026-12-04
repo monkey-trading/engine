@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, anyhow};
-use reqwest::{Client, Url};
+use reqwest::Url;
 use tracing::{debug, info, warn};
 
 use crate::archive::range_seqs;
 use crate::archive::read::{Bucket, Ranges, Unread};
 use crate::log::SegmentInfo;
 use crate::standby::MAX_ARCHIVE_BYTES;
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::{Fetched, check_listing, fetch_from, fetch_manifest, validate_listing};
 
 /// The most bytes of a segment rebuilt from the bucket, a node's bound on a segment it serves; a mebibyte in tests.
@@ -43,7 +44,7 @@ pub(crate) struct Origins {
 
 /// A backfill's reads of completed segments from one set of origins, holding the bucket's last object.
 pub(crate) struct Segments<'a> {
-    http: &'a Client,
+    http: &'a ArchiveClient,
     nodes: &'a [String],
     /// The bucket's ranges: the reader's own, or those a node's redirect named.
     ranges: Option<Ranges>,
@@ -94,7 +95,7 @@ impl std::fmt::Display for Origins {
 
 impl<'a> Segments<'a> {
     /// Reads of `origins` over `http`.
-    pub(crate) fn new(http: &'a Client, origins: &'a (impl ArchiveOrigins + ?Sized)) -> Self {
+    pub(crate) fn new(http: &'a ArchiveClient, origins: &'a (impl ArchiveOrigins + ?Sized)) -> Self {
         let ranges = origins.bucket().cloned().map(Ranges::new);
         let own = ranges.is_some();
         Self { http, nodes: origins.nodes(), ranges, own, behind: None, reported: BTreeMap::new() }
@@ -209,7 +210,7 @@ impl<'a> Segments<'a> {
         let bucket = ranges.bucket().to_string();
         // A listing names no more bytes than a node serves a segment, which bounds what the rebuild holds.
         let limit = listed.bytes.min(max_rebuilt_bytes());
-        let bytes = ranges.seqs(self.http, (listed.first_seq, listed.last_seq), limit).await?;
+        let bytes = ranges.seqs(self.http.public(), (listed.first_seq, listed.last_seq), limit).await?;
         check_listing(listed, &bytes).map_err(|e| Unread::Refused(anyhow!("rebuilt from {bucket}: {e}")))?;
         debug!(segment = %listed.file, %bucket, "took the segment from the archive's bucket");
         Ok(bytes)

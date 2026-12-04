@@ -29,7 +29,9 @@ impl<F: Finality> Work<F> {
             return Ok(supplied);
         }
         let (http, bucket) = self.store.reader()?;
-        let sources = RestoreSources { http, bucket, nodes: Vec::new() };
+        // No node origins: the bucket alone, whose reads go over `http`.
+        let archive = crate::standby::archive::archive_client(false)?;
+        let sources = RestoreSources { http, archive, bucket, nodes: Vec::new() };
         let mut ranges = sources.ranges();
         for listed in absent.into_iter().rev() {
             let bytes = sources

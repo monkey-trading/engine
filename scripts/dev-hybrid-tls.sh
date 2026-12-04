@@ -2,9 +2,10 @@
 # The hybrid key exchange on loopback TLS. The node's provider agrees on X25519MLKEM768 with a peer that offers it
 # and on X25519 with one that does not, and reqwest's own clients (custody RPC, the checkpoint and log-heads
 # endpoints, the archive bucket) offer it first. The API serves a hybrid client and a classical one, and takes the
-# hybrid group from a client that lists it second. `engine admin` and `engine ct-watch`'s reads of the node take
-# nothing else. A standby's or member's stream and vouch client offer it first and still reach a node on an earlier
-# release, whose classical stream raises `peer_tls_classical`. Venue links offer it first and report what they agree.
+# hybrid group from a client that lists it second. `engine admin`, `engine ct-watch`'s reads of the node and every
+# link between trading servers (a follower's stream, its vouch client and its archive reads from a trading server)
+# take nothing else, while archive reads from a mirror or the bucket offer it first. Venue links offer it first and
+# report what they agree.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(
@@ -17,11 +18,11 @@ tests=(
   tls::tests::key_exchange::the_api_takes_the_hybrid_group_from_a_client_that_lists_it_after_a_classical_one
   admin::tls::tests::the_admin_client_connects_on_the_hybrid_group_and_refuses_a_node_without_it
   ct_watch::attestation::key_exchange_tests::the_watcher_reads_the_node_on_the_hybrid_group_and_refuses_a_node_without_it
-  standby::tls::tests::the_stream_offers_the_hybrid_group_first_with_or_without_certificate_checks
-  standby::tls::tests::the_node_client_prefers_the_hybrid_group_and_reaches_an_earlier_release
+  standby::tls::tests::the_stream_takes_the_hybrid_group_alone_with_or_without_certificate_checks
+  standby::tls::tests::the_stream_agrees_on_the_hybrid_group_and_refuses_an_operator_without_it
+  standby::tls::tests::the_node_client_agrees_on_the_hybrid_group_and_refuses_a_node_without_it
+  standby::tls::tests::archive_reads_take_the_hybrid_group_alone_from_a_trading_server_and_first_from_a_mirror_or_bucket
   standby::tls::tests::the_node_clients_deadline_covers_a_body_that_never_comes
-  standby::tls::tests::a_stream_on_a_classical_exchange_raises_peer_tls_classical_once_until_it_is_hybrid_again
-  standby::tls::tests::a_restarted_follower_resolves_an_episode_an_earlier_process_left_open
   feeds::venue::setup::tests::venue_connections_offer_the_hybrid_group_first_and_classical_ones_after
   feeds::venue::transport::tests::a_link_reports_the_key_exchange_its_handshake_agreed_on
 )

@@ -17,7 +17,7 @@ async fn a_backfill_reads_the_bucket_first_and_the_node_past_it() {
     let node = serve(&dir, None).await;
     let copy = scratch_dir("segments-first-copy");
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![node.url.clone()] };
-    bootstrap_archive(&bucket.client, &origins, &copy).await.unwrap();
+    bootstrap_archive(&bucket.archive, &origins, &copy).await.unwrap();
     assert_eq!(log_entries(&copy), log_entries(&dir));
     for listed in view.segments.iter() {
         let from_bucket = listed.last_seq < 3 * range_seqs();
@@ -38,7 +38,7 @@ async fn a_segment_the_bucket_holds_otherwise_comes_from_the_node() {
     let node = serve(&dir, None).await;
     let copy = scratch_dir("segments-otherwise-copy");
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![node.url.clone()] };
-    bootstrap_archive(&bucket.client, &origins, &copy).await.unwrap();
+    bootstrap_archive(&bucket.archive, &origins, &copy).await.unwrap();
     assert_eq!(log_entries(&copy), log_entries(&dir));
     let in_range = |listed: &SegmentInfo, index: u64| {
         (listed.first_seq / range_seqs()..=listed.last_seq / range_seqs()).contains(&index)
@@ -62,7 +62,7 @@ async fn a_node_that_no_longer_holds_a_segment_redirects_its_reader_to_the_bucke
     }
     let node = serve(&served, Some(bucket_of(&bucket))).await;
     let copy = scratch_dir("segments-redirected-copy");
-    bootstrap_archive(&bucket.client, std::slice::from_ref(&node.url), &copy).await.unwrap();
+    bootstrap_archive(&bucket.archive, std::slice::from_ref(&node.url), &copy).await.unwrap();
     assert_eq!(log_entries(&copy), log_entries(&dir));
     assert_eq!(node.asked(&moved[0].file), 1, "the first moved segment redirects the reader");
     assert!(moved[1..].iter().all(|listed| node.asked(&listed.file) == 0), "the bucket is read first after it");
@@ -81,7 +81,7 @@ async fn a_reader_with_its_own_bucket_follows_no_redirect_to_another() {
     let node = serve(&served, Some(bucket_of(&bucket))).await;
     let own = Bucket::new(&bucket.url, "log/1/0x0000000000000000000000000000000000000001/").unwrap();
     let origins = Origins { bucket: Some(own), nodes: vec![node.url.clone()] };
-    let e = Segments::new(&bucket.client, &origins).segment(&first).await.unwrap_err();
+    let e = Segments::new(&bucket.archive, &origins).segment(&first).await.unwrap_err();
     assert!(format!("{e:#}").contains("leaves the bucket [archive] names"), "{e:#}");
 }
 
@@ -101,7 +101,7 @@ async fn a_segment_no_node_serves_is_asked_of_the_bucket_again_past_a_404() {
     }
     let node = serve(&served, None).await;
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![node.url.clone()] };
-    let mut segments = Segments::new(&bucket.client, &origins);
+    let mut segments = Segments::new(&bucket.archive, &origins);
     let listings = segments.manifest().await.unwrap();
     for listed in listings.iter().filter(|listed| listed.last_seq < 4 * range_seqs()) {
         let bytes = segments.segment(listed).await.unwrap();
@@ -129,7 +129,7 @@ async fn a_segment_no_source_holds_is_missing_and_pages_once() {
     }
     let node = serve(&served, None).await;
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![node.url.clone()] };
-    let mut segments = Segments::new(&bucket.client, &origins);
+    let mut segments = Segments::new(&bucket.archive, &origins);
     for listed in &gone {
         let e = segments.segment(listed).await.unwrap_err();
         assert!(format!("{e:#}").contains("archive_segment_missing"), "{e:#}");
@@ -143,7 +143,7 @@ async fn a_segment_no_source_holds_is_missing_and_pages_once() {
     assert_eq!(paged[0]["object"], object);
     assert_eq!(paged[0]["level"], "WARN");
     let copy = scratch_dir("segments-missing-copy");
-    let e = bootstrap_archive(&bucket.client, &origins, &copy).await.unwrap_err();
+    let e = bootstrap_archive(&bucket.archive, &origins, &copy).await.unwrap_err();
     assert!(format!("{e:#}").contains("archive_segment_missing"), "the backfill stops at the object: {e:#}");
 }
 
@@ -166,7 +166,7 @@ async fn a_missing_object_resolves_once_a_segment_over_it_is_served() {
     }
     let node = serve(&served, None).await;
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![node.url.clone()] };
-    let mut segments = Segments::new(&bucket.client, &origins);
+    let mut segments = Segments::new(&bucket.archive, &origins);
     segments.segment(&gone[0]).await.unwrap_err();
     let object = bucket_of(&bucket).object(2).unwrap().to_string();
     assert_eq!(alerts.try_recv().unwrap()["object"], object);
@@ -197,7 +197,7 @@ async fn only_a_node_serving_other_bytes_fails_the_archives_integrity() {
     bucket.with(|b| b.served.insert(range_key(&test_log(), 0), crate::archive::compress(altered.as_bytes()).unwrap()));
     let first = listed_below(&dir, 2).remove(0);
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: Vec::new() };
-    let e = Segments::new(&bucket.client, &origins).segment(&first).await.unwrap_err();
+    let e = Segments::new(&bucket.archive, &origins).segment(&first).await.unwrap_err();
     assert!(format!("{e:#}").contains("differs from its listing"), "{e:#}");
     assert!(e.downcast_ref::<crate::standby::archive::ArchiveIntegrity>().is_none(), "{e:#}");
 
@@ -205,7 +205,7 @@ async fn only_a_node_serving_other_bytes_fails_the_archives_integrity() {
     copy_log(&dir, &served);
     std::fs::write(served.join(&first.file), altered.as_bytes()).unwrap();
     let node = serve(&served, None).await;
-    let e = Segments::new(&bucket.client, &[node.url]).segment(&first).await.unwrap_err();
+    let e = Segments::new(&bucket.archive, &[node.url]).segment(&first).await.unwrap_err();
     assert!(e.downcast_ref::<crate::standby::archive::ArchiveIntegrity>().is_some(), "{e:#}");
 }
 
@@ -232,7 +232,7 @@ async fn a_rebuild_reads_no_further_than_a_segments_bound() {
         sha256: "ab".repeat(32),
     };
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: Vec::new() };
-    let e = Segments::new(&bucket.client, &origins).segment(&listed).await.unwrap_err();
+    let e = Segments::new(&bucket.archive, &origins).segment(&listed).await.unwrap_err();
     assert!(format!("{e:#}").contains(&format!("in at most {} bytes", max_rebuilt_bytes())), "{e:#}");
     assert!(bucket.with(|b| b.read) < ranges, "the rebuild stopped at the bound");
 }
@@ -253,7 +253,9 @@ async fn a_bucket_that_never_answers_gives_way_to_the_node() {
     let node = serve(&dir, None).await;
     let origins = Origins { bucket: Some(Bucket::new(&public, &test_log()).unwrap()), nodes: vec![node.url.clone()] };
     let (copy, started) = (scratch_dir("segments-silent-copy"), std::time::Instant::now());
-    bootstrap_archive(&reqwest::Client::new(), &origins, &copy).await.unwrap();
+    bootstrap_archive(&crate::standby::archive::ArchiveClient::of(reqwest::Client::new()), &origins, &copy)
+        .await
+        .unwrap();
     assert_eq!(log_entries(&copy), log_entries(&dir));
     assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited {:?} on the bucket", started.elapsed());
 }

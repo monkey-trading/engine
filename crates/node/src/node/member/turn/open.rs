@@ -79,7 +79,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             Some(heads) => heads.posted_head().await.ok().flatten().map(|head| (head.seq, head.link)),
             None => None,
         };
-        let archive = operator.map(|operator| archive_client(operator.danger_accept_invalid_certs)).transpose()?;
+        let archive = operator
+            .map(|operator| {
+                archive_client(operator.danger_accept_invalid_certs)
+                    .map(|archive| archive.with_mirrors(&operator.mirrors))
+            })
+            .transpose()?;
         let origins = operator.map(Followed::origins).unwrap_or_default();
         if let Some(archive) = archive.as_ref().filter(|_| !dir.join(MANIFEST).exists()) {
             let backfilled = operator.map(Followed::archive).unwrap_or_default();

@@ -166,7 +166,12 @@ impl Archived {
     /// Where a segment the host lacks is read from: the stand-in's public origin.
     pub(super) fn restore_sources(&self) -> RestoreSources {
         let bucket = self.bucket_of(&log_prefix(CHAIN_ID, VAULT));
-        RestoreSources { http: self.bucket.client.clone(), bucket, nodes: Vec::new() }
+        RestoreSources {
+            http: self.bucket.client.clone(),
+            archive: self.bucket.archive.clone(),
+            bucket,
+            nodes: Vec::new(),
+        }
     }
 
     /// The bucket's log under `prefix`, as a reader of its public origin names it.

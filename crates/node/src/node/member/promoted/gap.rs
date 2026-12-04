@@ -221,8 +221,10 @@ pub(super) async fn from_members(
 /// - the archive cannot be read, a segment differs from its listing or does not parse, or its entries
 ///   do not extend the copy
 async fn archive(follower: &mut Follower, operator: &crate::standby::Followed) -> anyhow::Result<u64> {
-    let (archive, origins) =
-        (crate::standby::archive::archive_client(operator.danger_accept_invalid_certs)?, operator.archive());
+    let (archive, origins) = (
+        crate::standby::archive::archive_client(operator.danger_accept_invalid_certs)?.with_mirrors(&operator.mirrors),
+        operator.archive(),
+    );
     let mut reader = crate::archive::Segments::new(&archive, &origins);
     let listings = reader.manifest().await?;
     let segments: Vec<(u64, u64)> = listings.iter().map(|listed| (listed.first_seq, listed.last_seq)).collect();

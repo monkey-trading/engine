@@ -24,6 +24,7 @@ use crate::daily_snapshots::{
 };
 use crate::log::Offset;
 use crate::paced::Paced;
+use crate::standby::archive::ArchiveClient;
 
 /// The most bytes a snapshot manifest may hold: one line a day for decades.
 const MAX_MANIFEST_BYTES: u64 = 8 << 20;
@@ -35,7 +36,7 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The snapshots `origins` list at or before the checkpoint at seq `bound` under their canonical names, each with
 /// the origin that lists it, and whether any origin answered: with its manifest, or with none, as an origin that
 /// publishes no snapshots answers. An origin whose manifest cannot be read is passed over.
-pub(crate) async fn offered(client: &reqwest::Client, origins: &[String], bound: u64) -> (Vec<(String, Listed)>, bool) {
+pub(crate) async fn offered(client: &ArchiveClient, origins: &[String], bound: u64) -> (Vec<(String, Listed)>, bool) {
     let (mut offered, mut answered) = (Vec::new(), false);
     for origin in origins {
         match manifest(client, origin).await {
@@ -66,11 +67,11 @@ pub(crate) fn canonical(listing: &Listed) -> bool {
 /// `origin`'s daily snapshot manifest.
 /// Error cases:
 /// - the fetch fails, takes too long or exceeds the bound, or a line is not a listing
-pub(crate) async fn manifest(client: &reqwest::Client, origin: &str) -> anyhow::Result<Vec<Listed>> {
+pub(crate) async fn manifest(client: &ArchiveClient, origin: &str) -> anyhow::Result<Vec<Listed>> {
     let url = format!("{}/v1/archive/snapshots/{MANIFEST}", origin.trim_end_matches('/'));
     let mut bytes = Vec::new();
     let read = async {
-        let mut response = client.get(&url).send().await?.error_for_status()?;
+        let mut response = client.node(origin).get(&url).send().await?.error_for_status()?;
         while let Some(chunk) = response.chunk().await? {
             ensure!(bytes.len() as u64 + chunk.len() as u64 <= MAX_MANIFEST_BYTES, "{url} exceeds the bound");
             bytes.extend_from_slice(&chunk);
@@ -122,7 +123,7 @@ pub(crate) struct Takes<'a> {
 ///   bytes differ from the listing
 /// - `dir` cannot be created, or the file cannot be written, synced or renamed
 pub(crate) async fn download(
-    client: &reqwest::Client,
+    client: &ArchiveClient,
     origin: &str,
     dir: &Path,
     listing: &Listed,
@@ -134,8 +135,8 @@ pub(crate) async fn download(
     let url = format!("{}/v1/archive/snapshots/{}", origin.trim_end_matches('/'), listing.file);
     let staged = dir.join(format!("{}.tmp", listing.file));
     let read = async {
-        let get = |url: &str| client.get(url).timeout(SNAPSHOT_TIMEOUT).send();
-        let mut response = get(&url).await?;
+        let get = |http: &reqwest::Client, url: &str| http.get(url).timeout(SNAPSHOT_TIMEOUT).send();
+        let mut response = get(client.node(origin), &url).await?;
         let mut from = url.clone();
         if response.status() == StatusCode::PERMANENT_REDIRECT {
             let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok());
@@ -144,7 +145,7 @@ pub(crate) async fn download(
             let object = SnapshotBucket::redirected(&target, &listing.file, takes.bucket)?;
             debug!(snapshot = %listing.file, %object, "the node redirects the snapshot to the archive's bucket");
             from = object.to_string();
-            response = get(&from).await?;
+            response = get(client.public(), &from).await?;
         }
         let mut response = response.error_for_status()?;
         ensure!(response.status() == StatusCode::OK, "{from} answered {}", response.status());

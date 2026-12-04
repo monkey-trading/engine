@@ -53,7 +53,7 @@ impl std::error::Error for ArchiveIntegrity {}
 /// Error cases:
 /// - a fetch fails, exceeds the bound, or a file differs from its listing
 pub(crate) async fn bootstrap_archive(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl ArchiveOrigins + ?Sized),
     dir: &std::path::Path,
 ) -> anyhow::Result<()> {
@@ -101,7 +101,7 @@ pub(crate) async fn bootstrap_archive(
 /// Error cases:
 /// - a manifest line is invalid, a fetched file differs from its listing, or `accept` refuses one
 pub(crate) async fn refresh_archive(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl ArchiveOrigins + ?Sized),
     dir: &std::path::Path,
     mut accept: impl FnMut(&std::path::Path) -> anyhow::Result<()>,
@@ -172,7 +172,7 @@ pub(crate) fn validate_listing(listed: &SegmentInfo) -> anyhow::Result<()> {
 /// - a line is longer than `MAX_LISTING_BYTES` or is not a listing
 /// - a listing is not canonical, or the listings are unordered (`ArchiveIntegrity`)
 pub(crate) async fn fetch_manifest(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl ArchiveOrigins + ?Sized),
 ) -> anyhow::Result<Vec<SegmentInfo>> {
     let mut last = None;
@@ -300,9 +300,10 @@ enum Opened {
 /// One archive GET of `file` from `origin`, up to its answer's headers.
 /// Error cases:
 /// - the request fails or times out, or the origin answers an error, or a `308` that names no URL
-async fn open(archive: &reqwest::Client, origin: &str, file: &str) -> anyhow::Result<Opened> {
+async fn open(archive: &ArchiveClient, origin: &str, file: &str) -> anyhow::Result<Opened> {
     let url = format!("{}/v1/archive/{file}", origin.trim_end_matches('/'));
-    let response = timeout(FETCH_TIMEOUT, archive.get(&url).send()).await.context("archive fetch timed out")??;
+    let response =
+        timeout(FETCH_TIMEOUT, archive.node(origin).get(&url).send()).await.context("archive fetch timed out")??;
     if response.status() == reqwest::StatusCode::PERMANENT_REDIRECT {
         let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok());
         let location = location.with_context(|| format!("{url} answered 308 with no Location"))?;
@@ -318,7 +319,7 @@ async fn open(archive: &reqwest::Client, origin: &str, file: &str) -> anyhow::Re
 /// - see `open`
 /// - the body stalls past the deadline, or exceeds the bound
 pub(crate) async fn fetch_from(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origin: &str,
     file: &str,
     bound: u64,
@@ -342,20 +343,68 @@ pub(crate) async fn fetch_from(
     }
 }
 
-/// The TLS client config for archive fetches: public roots, or no verification when the config
-/// says so. The stream's frame signatures are the authenticity boundary either way.
-pub(crate) fn archive_client(danger_accept_invalid_certs: bool) -> anyhow::Result<reqwest::Client> {
+/// The archive's reads: X25519MLKEM768 alone from a trading server's origin, which offers it, so a peer without
+/// ML-KEM in its place is refused (`tls`), and X25519MLKEM768 first from a mirror and from the bucket, which third
+/// parties serve. Public roots, or no certificate check when the config says so; what the archive serves is checked
+/// against its listings and signatures either way.
+#[derive(Clone, Debug)]
+pub(crate) struct ArchiveClient {
+    /// For a trading server's origin.
+    strict: reqwest::Client,
+    /// For a mirror, the bucket, and the bucket object a trading server's redirect names.
+    public: reqwest::Client,
+    /// The mirrors' origins, read with `public`.
+    mirrors: Vec<String>,
+}
+
+impl ArchiveClient {
+    /// This client, reading `mirrors` as the third parties they are.
+    pub(crate) fn with_mirrors(mut self, mirrors: &[String]) -> Self {
+        self.mirrors = mirrors.iter().map(|mirror| mirror.trim_end_matches('/').to_owned()).collect();
+        self
+    }
+
+    /// The client for a read from `origin`: a mirror's is `public`, any other origin is a trading server's.
+    pub(crate) fn node(&self, origin: &str) -> &reqwest::Client {
+        let origin = origin.trim_end_matches('/');
+        if self.mirrors.iter().any(|mirror| mirror == origin) { &self.public } else { &self.strict }
+    }
+
+    /// The client for the bucket, and for the object a trading server's redirect names in it.
+    pub(crate) fn public(&self) -> &reqwest::Client {
+        &self.public
+    }
+
+    /// `client` in both roles, for a test's stand-in, which `client` trusts alone.
+    #[cfg(test)]
+    pub(crate) fn of(client: reqwest::Client) -> Self {
+        Self { strict: client.clone(), public: client, mirrors: Vec::new() }
+    }
+}
+
+/// The archive's reads (`ArchiveClient`), with no mirrors named.
+/// Error cases:
+/// - a TLS config or a client cannot be built
+pub(crate) fn archive_client(danger_accept_invalid_certs: bool) -> anyhow::Result<ArchiveClient> {
     let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()
         .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut builder = reqwest::Client::builder()
+    let mut public = reqwest::Client::builder()
         .timeout(BODY_TIMEOUT)
         .tls_certs_only(roots)
         .redirect(reqwest::redirect::Policy::none());
     if danger_accept_invalid_certs {
         warn!("the archive fetch does not verify TLS certificates");
-        builder = builder.danger_accept_invalid_certs(true);
+        public = public.danger_accept_invalid_certs(true);
     }
-    builder.build().context("building the archive client")
+    let strict = reqwest::Client::builder()
+        .timeout(BODY_TIMEOUT)
+        .tls_backend_preconfigured(std::sync::Arc::unwrap_or_clone(super::tls::tls(danger_accept_invalid_certs)?))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .context("building the archive's client for trading servers")?;
+    let public = public.build().context("building the archive client")?;
+    Ok(ArchiveClient { strict, public, mirrors: Vec::new() })
 }

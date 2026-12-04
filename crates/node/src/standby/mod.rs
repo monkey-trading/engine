@@ -34,6 +34,7 @@ use tokio::time::sleep;
 use tracing::{error, info, warn};
 
 use crate::checkpoints::Takeover;
+use crate::standby::archive::ArchiveClient;
 
 pub(crate) mod archive;
 mod backfill;
@@ -131,7 +132,7 @@ pub async fn run(mut cfg: NodeConfig, mut telemetry: Telemetry, start: crate::Ke
 async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()> {
     let my_key: AccountId = cfg.operator()?.address;
     let chain = crate::handover::vault_reader(cfg)?.context("standby mode needs [checkpoints]")?;
-    let archive = archive::archive_client(standby.danger_accept_invalid_certs)?;
+    let archive = archive::archive_client(standby.danger_accept_invalid_certs)?.with_mirrors(&standby.mirrors);
     // With rotation on, the operator moves with each turn and election: it is read again each stint.
     let mut operator = operator::for_standby(cfg, standby, &chain).await?;
     // A cold start backfills completed segments from the archive; a restart resumes the stream at
@@ -356,7 +357,7 @@ fn open_copy_replayed<R>(
 /// - the archive refresh fails hard, the copy does not replay against `signers`, or it holds no
 ///   checkpoint at the vault's latest
 async fn finalize(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     (domain, signers, workers): (CheckpointDomain, std::collections::BTreeSet<AccountId>, ReplayWorkers),
     origins: &(impl crate::archive::ArchiveOrigins + ?Sized),
     (dir, snapshots): (&std::path::Path, Option<&std::path::Path>),
@@ -452,7 +453,7 @@ fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Resu
 /// - the vault's signers cannot be read (`operator::copy_signers`), or as `catch_up::catch_up`
 async fn catch_up_copy(
     cfg: &NodeConfig,
-    (chain, archive): (&impl crate::checkpoints::CheckpointChain, &reqwest::Client),
+    (chain, archive): (&impl crate::checkpoints::CheckpointChain, &ArchiveClient),
     operator: &Followed,
     (writer, copied): (&mut LogWriter, &mut Chain),
 ) -> anyhow::Result<()> {

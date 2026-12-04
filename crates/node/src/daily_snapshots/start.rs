@@ -29,6 +29,7 @@ use crate::daily_snapshots::{
     FORMAT_BYTES, Listed, Signed, SnapshotBucket, earlier_format, open_signed, read_manifest,
 };
 use crate::log::{self, CheckpointDomain, LogEntry, Offset, SegmentedLog, Stop};
+use crate::standby::archive::ArchiveClient;
 
 /// How many of the newest offsets are tried, each from every source that lists it, before the start replays the
 /// whole log.
@@ -68,7 +69,7 @@ enum Source {
 /// redirect to the archive's bucket only to `bucket`, the one the node's own `[archive]` names, where it names one.
 #[derive(Clone, Copy)]
 pub(crate) struct Fetching<'a> {
-    pub client: &'a reqwest::Client,
+    pub client: &'a ArchiveClient,
     pub origins: &'a [String],
     pub bucket: Option<&'a SnapshotBucket>,
 }
@@ -92,7 +93,7 @@ pub(crate) struct Bounds {
 /// `snapshot_start_refused`; none passing gives none.
 #[cfg(test)]
 pub(crate) async fn snapshot_start(
-    client: &reqwest::Client,
+    client: &ArchiveClient,
     origins: &[String],
     (dir, copy): (&Path, &Path),
     domain: CheckpointDomain,

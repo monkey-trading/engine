@@ -139,8 +139,10 @@ pub(crate) async fn sync_predecessor_log(
     let mut nodes = section.map(|handover| handover.mirrors.clone()).unwrap_or_default();
     nodes.push(format!("https://{}", source.api_hostname));
     let origins = crate::archive::Origins { bucket: crate::archive::Bucket::for_config(cfg)?, nodes };
+    let mirrors = section.map(|handover| handover.mirrors.clone()).unwrap_or_default();
     let client =
-        crate::standby::archive::archive_client(section.is_some_and(|handover| handover.danger_accept_invalid_certs))?;
+        crate::standby::archive::archive_client(section.is_some_and(|handover| handover.danger_accept_invalid_certs))?
+            .with_mirrors(&mirrors);
     let dir = cfg.node.log_dir.as_path();
     // A cut a crash interrupted is finished before the archive extends the copy (see `take_with`).
     crate::standby::finish_cut(dir)?;
