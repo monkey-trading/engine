@@ -64,7 +64,7 @@ def test_max_distance_stops_at_one_third_of_the_distance():
     top = GRID[f["top"]]
     assert f["premium_tenth"] / 10 <= top / 3
     wider = slope.fit_slope(GRID, loaded, 2, f["top"] + 1, BASE)
-    assert slope.premium_tenth(BASE, wider, GRID[f["top"] + 1], GRID[2]) / 10 > GRID[f["top"] + 1] / 3 or f["top"] + 1 > 10
+    assert slope.premium_tenth(BASE, wider, GRID[f["top"] + 1], GRID[2]) / 10 > GRID[f["top"] + 1] / 3
     assert top < 1000
 
 
@@ -127,13 +127,14 @@ def test_slope_rows_on_a_three_market_fixture():
     assert c["premium_at_max_bps"] == 30.1 and c["fixed_premium_max_distance_bps"] == 150.0
 
 
-def test_stress_reads_the_proposed_maxima_and_refuses_the_unpriced(tmp_path, monkeypatch):
-    from gstops import io, stages
+def test_stage_slope_reads_the_premium_files_and_writes_slope_csv(tmp_path, monkeypatch):
+    from gstops import io, sim, stages
 
-    (tmp_path / "slope.csv").write_text("symbol,max_distance_bps\nBTC-USD,1000\nWTI,75\n")
     monkeypatch.setattr(io, "RESULTS", tmp_path)
-    top = stages.proposed_maxima()
-    assert top == {"BTC-USD": 1000, "WTI": 75}
-    assert stages.refused(True, 200.0, top["BTC-USD"]) is False
-    assert stages.refused(True, 200.0, top["WTI"]) is True
-    assert stages.refused(False, 1000.0, top["BTC-USD"]) is True
+    io.write_rows("premium.csv", [{"symbol": "AAA", "asset_class": "x", "min_distance_bps": 30, "premium_bps": 8.00063, "max_distance_bps": 30}])
+    costs = {30: 8.00063, 50: 9.0, 75: 12.0}
+    io.write_rows("premium_curves.csv", [{"symbol": "AAA", "distance_bps": int(round(d)), "loaded_bps": costs.get(int(round(d)), "")} for d in sim.DISTANCES * 1e4])
+    stages.stage_slope()
+    (row,) = io.read_rows("slope.csv")
+    assert row["symbol"] == "AAA" and row["base_premium_bps"] == 8.1 and row["slope_milli"] == 334
+    assert row["max_distance_bps"] == 75 and row["premium_at_max_bps"] == 9.7 and row["fixed_premium_max_distance_bps"] == 30

@@ -1095,8 +1095,8 @@ an index: load only the rule whose hint matches the current action.
   observations behind each tail (the cap study's hourly bars, the portfolio-margin study's daily closes read in place, and
   for the US shares the daily bars from 2016 and each earnings release from EDGAR's 8-K Item 2.02 filings, fetched into
   gitignored `data/raw/` and committed as `data/derived/`), futures rolls from the genesis's rules, a simulator of a stop's
-  trigger and shortfall at each distance, the premium per trigger and its loading, the minimum distance, the premium's slope per bp of distance and the maximum distance
-  it allows (`gstops/slope.py`), the minimum distance's widening
+  trigger and shortfall at each distance, the premium per trigger and its loading, the minimum distance, the premium's
+  slope per bp of distance and the maximum distance it allows (`gstops/slope.py`), the minimum distance's widening
   at stress levels, the caps per market and in total under the stress levels' utilisation, a check of MSFT's row against
   the window's largest gaps (`gstops/events.py`), and the proposal in genesis
   format (`results/proposal.toml`). Its `README.md` gives the method, results, limits and how to re-run.

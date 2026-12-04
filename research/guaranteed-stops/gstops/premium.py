@@ -2,7 +2,8 @@
 minimum-distance value does at other distances.
 
 The design charges a premium only if the stop triggers: a base per market at the minimum distance,
-which `slope.py` raises with the distance. Expected premium income per stop is then `P x (chance of a trigger)`, and expected cost is the chance of a trigger times the
+which `slope.py` raises with the distance. Expected premium income per stop is then
+`P x (chance of a trigger)`, and expected cost is the chance of a trigger times the
 shortfall past the level given a trigger, plus the closing spread the house forgoes because the stop
 fills exactly at its level. The chance of a trigger cancels, so the premium that covers the cost is
 
