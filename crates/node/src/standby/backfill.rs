@@ -19,6 +19,7 @@ use tracing::{error, info, warn};
 
 use crate::daily_snapshots::Signed;
 use crate::log::{CheckpointDomain, LogEntry, MANIFEST, Manifest, ReplayWorkers, SegmentedLog};
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::bootstrap_archive;
 use crate::standby::operator::Followed;
 
@@ -51,7 +52,7 @@ enum Found {
 /// Error cases:
 /// - as `finish_cut`, `undo_refresh`, `fetch` and `cold_start`
 pub(super) async fn prepare(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     operator: &Followed,
     dir: &Path,
     (domain, workers): (CheckpointDomain, ReplayWorkers),
@@ -219,7 +220,7 @@ fn needed(dir: &Path) -> bool {
 /// from the operator that did not finish must not take a refused mirror's copy again.
 /// Error cases:
 /// - the directory cannot be created, or the backfill fails
-async fn fetch(archive: &reqwest::Client, operator: &Followed, dir: &Path) -> anyhow::Result<()> {
+async fn fetch(archive: &ArchiveClient, operator: &Followed, dir: &Path) -> anyhow::Result<()> {
     if dir.join(MANIFEST).exists() {
         return Ok(());
     }
@@ -240,7 +241,7 @@ async fn fetch(archive: &reqwest::Client, operator: &Followed, dir: &Path) -> an
 /// - `trust` cannot read the signers, the copy cannot be read, set aside or marked, or the backfill fails
 /// - the copy the operator itself serves does not replay: it is set aside to `<dir>.refused-operator`
 async fn cold_start(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     operator: &Followed,
     dir: &Path,
     (domain, workers): (CheckpointDomain, ReplayWorkers),
@@ -329,7 +330,7 @@ fn sync(dir: &Path) -> anyhow::Result<()> {
 /// - the backfill fails, the signers or the copy cannot be read, or the copy does not replay: it is set
 ///   aside to `<dir>.refused-operator`
 async fn from_operator(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     operator: &Followed,
     dir: &Path,
     (domain, workers): (CheckpointDomain, ReplayWorkers),
@@ -436,7 +437,7 @@ fn holds_checkpoint(dir: &Path) -> anyhow::Result<bool> {
 /// Error cases:
 /// - the directory cannot be created, or the backfill fails
 async fn backfill(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl crate::archive::ArchiveOrigins + ?Sized),
     dir: &Path,
 ) -> anyhow::Result<()> {

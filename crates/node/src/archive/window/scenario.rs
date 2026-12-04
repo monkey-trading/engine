@@ -135,7 +135,7 @@ async fn dev_scenario_log_window() {
     assert_eq!(answer.status(), 308, "the node redirects a segment it no longer holds to the bucket");
     let copy = run.join("member-copy");
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![url.clone()] };
-    bootstrap_archive(&bucket.client, &origins, &copy).await.unwrap();
+    bootstrap_archive(&bucket.archive, &origins, &copy).await.unwrap();
     let member_snapshots = run.join("member-snapshots");
     take_snapshot(&snapshots, &member_snapshots, &newest);
     let trimmed = trim_before(&copy, newest.seq);
@@ -151,7 +151,7 @@ async fn dev_scenario_log_window() {
         "==> 5. engine replay --log <the node's URL> replays the archive from genesis, each checkpoint the node's"
     );
     let downloaded = run.join("downloaded");
-    download(&bucket.client, &url.parse().unwrap(), &downloaded).await.unwrap();
+    download(&bucket.archive, &url.parse().unwrap(), &downloaded).await.unwrap();
     // The archive serves completed segments: every command of them from genesis, each checkpoint's root checked.
     let replayed = replay_path_in_domain(&downloaded, None).unwrap();
     let completed = Manifest::load(&dir).unwrap().unlisted_from().unwrap();
@@ -186,8 +186,12 @@ impl Node {
             retention: Duration::from_millis(WINDOW_MS as u64),
             marks: None,
         };
-        let restore =
-            RestoreSources { http: self.bucket.client.clone(), bucket: bucket_of(&self.bucket), nodes: vec![] };
+        let restore = RestoreSources {
+            http: self.bucket.client.clone(),
+            archive: self.bucket.archive.clone(),
+            bucket: bucket_of(&self.bucket),
+            nodes: vec![],
+        };
         let window = Window::new(self.dir.clone(), WINDOW_MS, self.snapshots.clone(), history, restore).following(
             sources.subscribe(),
             uploader.archived(),

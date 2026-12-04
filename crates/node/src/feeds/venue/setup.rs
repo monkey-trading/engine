@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use rustls::crypto::ring;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::time::{Instant, sleep};
 use tracing::info;
@@ -79,8 +78,10 @@ impl VenueFeed {
     }
 }
 
-/// The TLS client config every venue connection shares: ring as the crypto provider, and
-/// Mozilla's roots compiled into the binary, so the host's certificate store is never trusted.
+/// The TLS client config every venue connection shares: the node's provider, which offers the
+/// X25519MLKEM768 hybrid key exchange first and a classical one to a venue without it (see
+/// `tls::provider`), and Mozilla's roots compiled into the binary, so the host's certificate store is
+/// never trusted.
 ///
 /// TODO: revocation is not checked, so a host holding a revoked venue key could pose as the venue.
 /// Certificate validity is judged by the guest's wall clock, which trusted time sets once its first
@@ -89,7 +90,7 @@ impl VenueFeed {
 /// - the provider supports none of the safe default protocol versions
 pub fn tls_config() -> anyhow::Result<Arc<ClientConfig>> {
     let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = ClientConfig::builder_with_provider(crate::tls::provider())
         .with_safe_default_protocol_versions()
         .context("TLS protocol versions")?
         .with_root_certificates(roots)
@@ -114,4 +115,17 @@ pub(super) fn next_attempt(backoff: Duration, healthy: bool, lived: Duration, ti
 /// The delay after `current`: double it, capped at `max`.
 pub(super) fn next_backoff(current: Duration, max: Duration) -> Duration {
     current.saturating_mul(2).min(max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn venue_connections_offer_the_hybrid_group_first_and_classical_ones_after() {
+        let config = tls_config().expect("a config");
+        let groups: Vec<_> = config.crypto_provider().kx_groups.iter().map(|group| group.name()).collect();
+        assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
+        assert!(groups.contains(&rustls::NamedGroup::X25519), "a venue without ML-KEM still connects");
+    }
 }

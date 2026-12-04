@@ -308,6 +308,7 @@ async fn an_accept_failure_backs_off_and_alerts_unless_the_client_reset() {
 }
 
 mod acme;
+mod key_exchange;
 mod proxy;
 mod stream;
 
@@ -386,7 +387,7 @@ impl TestNode {
         pin: Option<[u8; 32]>,
         seen: Arc<Mutex<Option<[u8; 32]>>>,
     ) -> io::Result<ClientTls<TcpStream>> {
-        let provider = Arc::new(default_provider());
+        let provider = provider();
         let verifier = Arc::new(PinnedKey { pin, seen, provider: provider.clone() });
         let config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&TLS13])

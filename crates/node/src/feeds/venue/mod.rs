@@ -315,7 +315,8 @@ impl VenueFeed {
             .await
             .context("subscribe timed out")?
             .context("subscribe")?;
-        info!(venue = self.conn.venue.name(), feed = self.conn.url.as_str(), "venue connected");
+        let (venue, feed, key_exchange) = (self.conn.venue.name(), self.conn.url.as_str(), link.key_exchange);
+        info!(venue, feed, ?key_exchange, "venue connected");
         self.report.up = true;
         self.subscribed = false;
         let mut waiting_since = Instant::now();

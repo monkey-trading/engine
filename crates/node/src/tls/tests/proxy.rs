@@ -248,7 +248,7 @@ impl TestNode {
     /// Error cases:
     /// - the connection or handshake fails
     async fn connect_after(&self, prefix: &[u8]) -> io::Result<ClientTls<TcpStream>> {
-        let provider = Arc::new(default_provider());
+        let provider = provider();
         let pin = Some(attested_tls_key(&self.attestation));
         let verifier = Arc::new(PinnedKey { pin, seen: Arc::default(), provider: provider.clone() });
         let config = ClientConfig::builder_with_provider(provider)
@@ -299,7 +299,7 @@ impl TestNode {
     /// Error cases:
     /// - the connection or handshake fails
     async fn validate_after(&self, prefix: &[u8], alpn: &[Vec<u8>]) -> io::Result<()> {
-        let provider = Arc::new(default_provider());
+        let provider = provider();
         let verifier = Arc::new(Unverified(provider.clone()));
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

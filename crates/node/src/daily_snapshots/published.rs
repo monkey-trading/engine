@@ -14,6 +14,7 @@ use reqwest::Url;
 
 use crate::archive::PublishedLog;
 use crate::daily_snapshots::{Takes, canonical, download, manifest};
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::archive_client;
 
 /// Daily snapshots, as `--snapshots` names them.
@@ -65,7 +66,7 @@ impl PublishedSnapshots {
         let local = LocalSnapshots { path: dir, downloaded: true };
         eprintln!("downloading the daily snapshots at {url} into {}", local.path.display());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        runtime.block_on(download_listed(&archive_client(false)?, url, &local.path, last))?;
+        runtime.block_on(download_listed(&archive_client(false)?.any_origin(), url, &local.path, last))?;
         Ok(local)
     }
 }
@@ -92,7 +93,7 @@ impl Drop for LocalSnapshots {
 /// - the node serves no manifest, or a snapshot cannot be read whole as its listing names it, from the node or from
 ///   the object its redirect names (`download`), or `dir` cannot be written
 pub(crate) async fn download_listed(
-    http: &reqwest::Client,
+    http: &ArchiveClient,
     url: &Url,
     dir: &Path,
     last: Option<u64>,

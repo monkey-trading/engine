@@ -77,7 +77,7 @@ async fn a_copy_catches_up_from_the_bucket_first() {
     let (mut writer, mut copied) = open_copy(&standby, SEGMENT_COMMANDS, Chain::new(DOMAIN, enclave())).unwrap();
     let signers = [enclave()].into();
     let take = |after, bytes: &[u8]| take_into((&mut writer, &mut copied), (DOMAIN, &signers), after, bytes);
-    catch_up(&bucket.client, &origins, copied_head(&standby), take).await.expect("the copy catches up");
+    catch_up(&bucket.archive, &origins, copied_head(&standby), take).await.expect("the copy catches up");
     drop(writer);
     assert_eq!(log_entries(&standby), log_entries(&operator)[..completed(&operator)], "the standby's copy");
     assert!(bucket.with(|b| b.read) > 0, "the segments the operator no longer holds came from the bucket");

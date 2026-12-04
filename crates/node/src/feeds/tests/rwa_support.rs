@@ -13,7 +13,6 @@ use engine_core::session::{Period, Schedule};
 use engine_core::types::{MarketId, Millis};
 use k256::ecdsa::SigningKey;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
-use rustls::crypto::ring;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio::io::copy_bidirectional;
@@ -51,7 +50,7 @@ impl TlsFront {
         let root = ca.self_signed(&ca_key).expect("a CA certificate");
         let mut roots = RootCertStore::empty();
         roots.add(root.der().clone()).expect("the CA's root");
-        let client = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        let client = ClientConfig::builder_with_provider(crate::tls::provider())
             .with_safe_default_protocol_versions()
             .expect("TLS protocol versions")
             .with_root_certificates(roots)
@@ -63,10 +62,15 @@ impl TlsFront {
     /// `ws://` URL. Returns the `wss://` URL that reaches it, and the task, which stops the front
     /// when aborted.
     pub async fn relay(&self, plain: &str) -> (String, AbortHandle) {
+        self.relay_on(plain, crate::tls::provider()).await
+    }
+
+    /// As `relay`, with the front's TLS on `provider`, such as one without ML-KEM.
+    pub async fn relay_on(&self, plain: &str, provider: Arc<rustls::crypto::CryptoProvider>) -> (String, AbortHandle) {
         let key = KeyPair::generate().expect("a leaf key");
         let params = CertificateParams::new(vec!["127.0.0.1".to_owned()]).expect("leaf parameters");
         let leaf = params.signed_by(&key, &self.issuer).expect("a leaf certificate");
-        let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("TLS protocol versions")
             .with_no_client_auth()

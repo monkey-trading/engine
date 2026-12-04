@@ -789,6 +789,17 @@ Use this procedure before rotation is turned on, and before each turn that you h
 
    **Changes the live system.** Each move names the approval it needs.
 
+   The release that brings in hybrid TLS goes to the operator in effect first. Trading servers on it
+   take only the X25519MLKEM768 key exchange from each other, so a member on it cannot follow an operator
+   on an earlier release, while a member on an earlier release still follows an operator on it.
+   - The operator in effect upgrades with
+     [Upgrade while you are the operator](#upgrade-while-you-are-the-operator), its trading server running
+     until the new release takes the keys.
+   - Every other member then upgrades, before the next turn boundary while turns run.
+   - Move your `engine admin` and `engine ct-watch` to it after that, and keep the previous release's
+     binaries for a rollback, which runs in the reverse order, as
+     [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.
+
 2. Configure your trading server with all of these:
 
    - `operator.rotation_enabled = true`;

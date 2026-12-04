@@ -10,6 +10,7 @@ use crate::archive::{ArchiveOrigins, Segments};
 use crate::config::NodeConfig;
 use crate::log::LogEntry;
 use crate::standby::Followed;
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::archive_client;
 
 /// Refuses the log `operator` archives when its genesis carried from another source than the config's
@@ -20,7 +21,7 @@ use crate::standby::archive::archive_client;
 /// - the archive cannot be read, or does not parse
 /// - the archived genesis carried from another source than the config names
 pub(crate) async fn check_archived(cfg: &NodeConfig, operator: &Followed) -> anyhow::Result<()> {
-    let archive = archive_client(operator.danger_accept_invalid_certs)?;
+    let archive = archive_client(operator.danger_accept_invalid_certs)?.with_mirrors(&operator.mirrors);
     let source = archived_source(&archive, &operator.archive())
         .await
         .inspect_err(|e| warn!("reading the archived genesis to check [genesis.carry] failed: {e:#}"))?;
@@ -45,7 +46,7 @@ pub(crate) async fn held(cfg: &NodeConfig, operator: Option<&Followed>, checked:
 /// Error cases:
 /// - the manifest or a segment cannot be fetched, differs from its listing, or holds a line that does not parse
 pub(crate) async fn archived_source(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl ArchiveOrigins + ?Sized),
 ) -> anyhow::Result<Option<Option<CarrySource>>> {
     let mut segments = Segments::new(archive, origins);

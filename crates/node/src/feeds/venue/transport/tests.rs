@@ -75,3 +75,27 @@ fn connection(url: String) -> VenueConnection {
         symbols: Vec::new(),
     }
 }
+
+#[tokio::test]
+async fn a_link_reports_the_key_exchange_its_handshake_agreed_on() {
+    let tls = TlsFront::new();
+    let fronts = [
+        (crate::tls::provider(), NamedGroup::X25519MLKEM768),
+        (crate::tls::provider::tests::classical(), NamedGroup::X25519),
+    ];
+    for (front, agreed) in fronts {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let plain = format!("ws://{}", listener.local_addr().expect("an address"));
+        let venue = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("a connection");
+            let mut ws = accept_async(tcp).await.expect("a handshake");
+            let _ = ws.next().await;
+        });
+        let (url, relay) = tls.relay_on(&plain, front).await;
+        let link = connect(&connection(url), None, tls.client.clone()).await.expect("connected");
+        assert_eq!(link.key_exchange, Some(agreed), "a venue that agrees on {agreed:?}");
+        drop(link);
+        venue.await.expect("the venue");
+        relay.abort();
+    }
+}

@@ -381,7 +381,8 @@ impl Follower {
     /// - as `standby::catch_up::catch_up`, or the replica refuses an entry (`ReplicaRefused`)
     async fn catch_up(&mut self, operator: &Followed) -> anyhow::Result<Option<Offset>> {
         tracing::info!(operator = %operator.origin, "the operator serves its stream from after the copy's head: catching up from the archive");
-        let archive = super::archive::archive_client(operator.danger_accept_invalid_certs)?;
+        let archive =
+            super::archive::archive_client(operator.danger_accept_invalid_certs)?.with_mirrors(&operator.mirrors);
         let head = self.head();
         let take = |after, bytes: &[u8]| {
             self.take_entries(after, bytes)?;

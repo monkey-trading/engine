@@ -149,8 +149,8 @@ impl VenueFeed {
         // The engine's quote from the old connection says nothing of what this one sequences.
         self.sent.clear();
         self.token = self.next_token.take();
-        let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
-        info!(venue, feed, "venue switched to a connection on a fresh bearer token");
+        let (venue, feed, key_exchange) = (self.conn.venue.name(), self.conn.url.as_str(), link.key_exchange);
+        info!(venue, feed, ?key_exchange, "venue switched to a connection on a fresh bearer token");
         Some(replacement.books)
     }
 }

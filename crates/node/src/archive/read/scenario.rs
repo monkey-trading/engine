@@ -56,14 +56,14 @@ async fn dev_scenario_archive_read() {
     assert_eq!(answer.status(), 308);
     let location = answer.headers()["location"].to_str().unwrap().to_owned();
     assert_eq!(location, bucket_of(&bucket).object(first.first_seq / range_seqs()).unwrap().as_str());
-    let mut reader = crate::archive::Segments::new(&bucket.client, std::slice::from_ref(&url));
+    let mut reader = crate::archive::Segments::new(&bucket.archive, std::slice::from_ref(&url));
     let rebuilt = reader.segment(first).await.unwrap();
     assert_eq!(rebuilt.len() as u64, first.bytes, "the rebuilt segment is its listing's length and hash");
     println!("    {} segments moved; {} answers 308 to {location}", moved.len(), first.file);
 
     println!("==> 3. engine replay --log <the node's URL> reaches the roots, commands and signers of the local replay");
     let downloaded = scratch_dir("archive-read-scenario-downloaded");
-    download(&bucket.client, &url.parse().unwrap(), &downloaded).await.unwrap();
+    download(&bucket.archive, &url.parse().unwrap(), &downloaded).await.unwrap();
     let (from_url, from_disk) = (summary(replay(&downloaded)), summary(replay(&local)));
     assert_eq!(from_url, from_disk);
     println!("    {} commands, {} checkpoints, root {}", from_url.0, from_url.1, from_url.2);
@@ -74,7 +74,7 @@ async fn dev_scenario_archive_read() {
     let reads = bucket.with(|b| b.read);
     let copy = scratch_dir("archive-read-scenario-member");
     let origins = Origins { bucket: Some(bucket_of(&bucket)), nodes: vec![url.clone()] };
-    bootstrap_archive(&bucket.client, &origins, &copy).await.unwrap();
+    bootstrap_archive(&bucket.archive, &origins, &copy).await.unwrap();
     assert_eq!(log_entries(&copy), log_entries(&local));
     assert_eq!(bucket.with(|b| b.read) - reads, archived + 1, "each range once, and the first it lacks");
     let past = listed.iter().filter(|s| s.last_seq >= archived * range_seqs()).count();
@@ -84,11 +84,11 @@ async fn dev_scenario_archive_read() {
     println!("       engine replay refuses one the node no longer holds, naming it");
     alter(&bucket, &local, kept_from);
     let other = scratch_dir("archive-read-scenario-member-again");
-    bootstrap_archive(&bucket.client, &origins, &other).await.unwrap();
+    bootstrap_archive(&bucket.archive, &origins, &other).await.unwrap();
     assert_eq!(log_entries(&other), log_entries(&local), "the segments the node holds come from it");
     alter(&bucket, &local, 0);
     let refused = scratch_dir("archive-read-scenario-refused");
-    let e = download(&bucket.client, &url.parse().unwrap(), &refused).await.unwrap_err();
+    let e = download(&bucket.archive, &url.parse().unwrap(), &refused).await.unwrap_err();
     assert!(format!("{e:#}").contains(&format!("archive segment {} differs from its listing", first.file)), "{e:#}");
     println!("    refused: {e:#}");
 

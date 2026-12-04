@@ -20,6 +20,7 @@ use crate::archive::{Bucket, Store, range_seqs};
 use crate::config::NodeConfig;
 use crate::log::{MANIFEST, Manifest, SegmentInfo, list_segments};
 use crate::standby::MAX_ARCHIVE_BYTES;
+use crate::standby::archive::{ArchiveClient, archive_client};
 use crate::standby::archive::{Fetched, check_listing, fetch_from, validate_listing};
 
 /// What a segment's file name is followed by while its restored bytes are written, then this process's run (`RUN`)
@@ -35,7 +36,10 @@ static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// Where a segment the host lacks is read: the bucket, then node origins in order.
 #[derive(Clone, Debug)]
 pub(crate) struct Sources {
+    /// For the bucket.
     pub http: Client,
+    /// For the node origins: a mirror's reads offer X25519MLKEM768 first, a trading server's take it alone.
+    pub archive: ArchiveClient,
     pub bucket: Bucket,
     pub nodes: Vec<String>,
 }
@@ -56,7 +60,14 @@ impl Sources {
                 nodes.push(origin);
             }
         }
-        Ok(Some(Self { http: Store::client()?, bucket, nodes }))
+        let mirrors: Vec<String> = handover
+            .map(|handover| handover.mirrors.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(cfg.standby.iter().flat_map(|standby| standby.mirrors.clone()))
+            .collect();
+        let archive = archive_client(false)?.with_mirrors(&mirrors);
+        Ok(Some(Self { http: Store::client()?, archive, bucket, nodes }))
     }
 
     /// A reader of the bucket's ranges for segments taken newest first, as a restore takes them. It holds an object
@@ -115,7 +126,7 @@ impl Sources {
             Err(e) => vec![format!("{e:#}")],
         };
         for origin in &self.nodes {
-            match fetch_from(&self.http, origin, &listed.file, MAX_ARCHIVE_BYTES).await {
+            match fetch_from(&self.archive, origin, &listed.file, MAX_ARCHIVE_BYTES).await {
                 Ok(Fetched::Bytes(bytes)) => match check_listing(listed, &bytes) {
                     Ok(()) => return Ok(bytes),
                     Err(e) => failed.push(format!("{origin}: {e:#}")),

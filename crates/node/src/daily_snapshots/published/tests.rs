@@ -42,13 +42,13 @@ async fn a_nodes_snapshots_download_from_its_disk_and_the_bucket() {
     let url: Url = serve(&dir, Some(moved.clone())).await.parse().unwrap();
 
     let local = scratch_dir("published-snapshots-local");
-    assert_eq!(download_listed(&bucket.client, &url, &local, Some(5)).await.unwrap(), 2);
+    assert_eq!(download_listed(&bucket.archive, &url, &local, Some(5)).await.unwrap(), 2);
     let written = |listing: &Listed| fs::read(local.join(&listing.file)).unwrap();
     assert_eq!(written(&listed[0]), bucket.with(|b| b.objects.values().next().cloned()).unwrap(), "from the bucket");
     assert_eq!(written(&listed[1]), fs::read(dir.join(&listed[1].file)).unwrap(), "from the node's disk");
     assert!(!local.join(&listed[2].file).exists(), "past the log's last checkpoint");
     let none = scratch_dir("published-snapshots-none");
-    assert_eq!(download_listed(&bucket.client, &url, &none, None).await.unwrap(), 0);
+    assert_eq!(download_listed(&bucket.archive, &url, &none, None).await.unwrap(), 0);
 }
 
 /// A bucket object whose bytes are altered is refused, naming the snapshot, and the replay does not start.
@@ -66,7 +66,7 @@ async fn an_altered_bucket_object_is_refused() {
     });
     fs::remove_file(dir.join(&listing.file)).unwrap();
     let url: Url = serve(&dir, Some(moved)).await.parse().unwrap();
-    let error = download_listed(&bucket.client, &url, &scratch_dir("published-snapshots-refused"), Some(u64::MAX))
+    let error = download_listed(&bucket.archive, &url, &scratch_dir("published-snapshots-refused"), Some(u64::MAX))
         .await
         .unwrap_err();
     let error = format!("{error:#}");

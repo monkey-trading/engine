@@ -64,6 +64,24 @@ needs its own approval, and an approval for one step does not cover the next.
   because it neither reads the running release's challenge nor signs its request with a standby key.
   **A rollback to a release from before the check therefore goes through
   [New keys](key-recovery.md#new-keys), never a `predecessor` file.**
+- **The release that brings in hybrid TLS goes to the operator in effect first.** From it, a trading
+  server takes only the X25519MLKEM768 key exchange from another, and `engine admin`, the benchmark worker
+  it runs and `engine ct-watch` take only it from a trading server. A trading server on an earlier release
+  offers none, so one on the new release cannot follow it. One on an earlier release still follows one on
+  the new release, whose API serves a client without ML-KEM. Never stop the operator in effect to upgrade:
+  its keys are sealed per release and pass only from a running predecessor.
+  1. Upgrade the operator in effect by [Upgrade to a new release](#upgrade-to-a-new-release), or, with
+     rotation on, by
+     [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator).
+     Members and standbys on the earlier release keep following it.
+  2. Upgrade every member and standby, with rotation on before the next turn boundary. A member on the
+     earlier release that takes the turn could not be followed by those on the new one.
+  3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous release's
+     binaries.
+
+  A rollback to a release from before hybrid TLS runs the other way: the previous `engine admin`,
+  benchmark worker and `engine ct-watch` first, then every member and standby, then the operator in effect,
+  as [Roll back](#roll-back) describes.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

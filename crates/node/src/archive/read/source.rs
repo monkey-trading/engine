@@ -21,6 +21,7 @@ use reqwest::Url;
 use crate::archive::log_prefix;
 use crate::archive::read::{Bucket, read_through};
 use crate::log::MANIFEST;
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::{archive_client, bootstrap_archive};
 
 /// The file a log read from a bucket is written to, in its download's directory.
@@ -105,7 +106,7 @@ impl PublishedLog {
                 let dir = download_dir(parent);
                 let local = LocalLog { path: dir.clone(), downloaded: Some(dir) };
                 eprintln!("downloading the archive at {url} into {}", local.path.display());
-                interruptible(download(&archive_client(false)?, url, &local.path), interrupt)?;
+                interruptible(download(&archive_client(false)?.any_origin(), url, &local.path), interrupt)?;
                 Ok(local)
             }
             (Self::Bucket(url), Some(through)) => {
@@ -115,7 +116,7 @@ impl PublishedLog {
                 std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
                 let mut file = BufWriter::new(File::create(&local.path).context("creating the log's file")?);
                 let (http, log) = (archive_client(false)?, Bucket::new(url, "")?);
-                interruptible(read_through(&http, &log, through, &mut file), interrupt)?;
+                interruptible(read_through(http.public(), &log, through, &mut file), interrupt)?;
                 file.flush().context("writing the log's file")?;
                 Ok(local)
             }
@@ -178,7 +179,7 @@ impl Drop for LocalLog {
 /// against its listing, and the manifest.
 /// Error cases:
 /// - the archive serves no manifest, or a segment cannot be read as its listing names it, or `dir` cannot be written
-pub(crate) async fn download(http: &reqwest::Client, url: &Url, dir: &Path) -> anyhow::Result<()> {
+pub(crate) async fn download(http: &ArchiveClient, url: &Url, dir: &Path) -> anyhow::Result<()> {
     let origin = [url.as_str().trim_end_matches('/').to_owned()];
     bootstrap_archive(http, &origin, dir).await.with_context(|| format!("downloading {url}"))?;
     ensure!(dir.join(MANIFEST).exists(), "{url} serves no archive manifest");

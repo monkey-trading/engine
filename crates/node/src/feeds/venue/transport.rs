@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
-use rustls::ClientConfig;
+use rustls::{ClientConfig, NamedGroup};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::{Connector, connect_async_tls_with_config};
+use tokio_tungstenite::{Connector, MaybeTlsStream, connect_async_tls_with_config};
 
 use crate::config::VenueConnection;
 
@@ -36,6 +36,9 @@ pub(super) enum Incoming {
 pub(super) struct Link {
     pub stream: Pin<Box<dyn Stream<Item = anyhow::Result<Incoming>> + Send>>,
     sink: Pin<Box<dyn Sink<Message, Error = anyhow::Error> + Send>>,
+    /// The key exchange its TLS handshake agreed on: X25519MLKEM768 with a venue that takes it, a
+    /// classical group with one that does not. `None` only for a test stand-in reached without TLS.
+    pub key_exchange: Option<NamedGroup>,
 }
 
 impl Link {
@@ -80,6 +83,10 @@ pub(super) async fn connect(
     let config =
         WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE_BYTES)).max_frame_size(Some(MAX_MESSAGE_BYTES));
     let (ws, _) = connect_async_tls_with_config(request, Some(config), false, Some(Connector::Rustls(tls))).await?;
+    let key_exchange = match ws.get_ref() {
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().1.negotiated_key_exchange_group().map(|group| group.name()),
+        _ => None,
+    };
     let (sink, stream) = ws.split();
     let stream = stream.map(|message| {
         Ok(match message? {
@@ -92,7 +99,7 @@ pub(super) async fn connect(
             Message::Ping(_) | Message::Frame(_) => Incoming::Other,
         })
     });
-    Ok(Link { stream: Box::pin(stream), sink: Box::pin(sink.sink_map_err(anyhow::Error::from)) })
+    Ok(Link { stream: Box::pin(stream), sink: Box::pin(sink.sink_map_err(anyhow::Error::from)), key_exchange })
 }
 
 /// A close frame for a log line: its code, and only the length of its reason, text the venue wrote,

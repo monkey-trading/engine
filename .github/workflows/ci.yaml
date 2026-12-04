@@ -158,7 +158,7 @@ jobs:
                 crates/node/src/test_support/* | crates/node/src/test_tracing.rs | crates/node/tests/common/* \
                   | crates/node/src/trusted_time/tests/*)
                   areas+=" rust $lib_tests" ;;
-                crates/node/src/feeds/tests/*) areas+=" rust $feeds" ;;
+                crates/node/src/feeds/tests/*) areas+=" rust $feeds scenario_tests" ;;
                 # The archive's readers, which every standby, member and handover backfill reads through, and the
                 # window's restore and history start, which a start reads through.
                 crates/node/src/archive/read/mod.rs | crates/node/src/archive/read/segments.rs \
@@ -208,7 +208,7 @@ jobs:
                 # The node's module families, each starting the scenarios that drive it directly. A
                 # scenario that only reaches a family through another is left to the full runs on
                 # `main` and nightly.
-                crates/node/src/ct_watch/*) areas+=" rust ct_watch" ;;
+                crates/node/src/ct_watch/*) areas+=" rust ct_watch scenario_tests" ;;
                 # Feeds: the venue adapters and the mock feed. The sequencer's quote bound stamps every
                 # command, so it stays with the sequencer.
                 crates/node/src/feeds/* | crates/node/src/node/price_feeds.rs)
@@ -350,7 +350,8 @@ jobs:
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
-                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh | scripts/dev-flow-report.sh)
+                  | scripts/dev-log-window.sh | scripts/dev-senior-notes.sh | scripts/dev-flow-report.sh \
+                  | scripts/dev-hybrid-tls.sh)
                   areas+=" scenario_tests" ;;
                 scripts/dev-toxicity.sh) areas+=" toxicity" ;;
                 scripts/dev-venue-load.sh) areas+=" venue_load" ;;
@@ -951,6 +952,8 @@ jobs:
         run: ./scripts/dev-knock-outs.sh
       - name: Run the spreads dev scenario
         run: ./scripts/dev-spreads.sh
+      - name: Run the hybrid TLS key exchange dev scenario
+        run: ./scripts/dev-hybrid-tls.sh
       - name: Run the daily snapshots dev scenario
         run: ./scripts/dev-daily-snapshots.sh
       - name: Run the member snapshot start dev scenario

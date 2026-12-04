@@ -109,8 +109,12 @@ impl Fixture {
             retention: Duration::from_millis((retention * MINUTE_MS) as u64),
             marks: None,
         };
-        let restore =
-            RestoreSources { http: self.bucket.client.clone(), bucket: bucket_of(&self.bucket), nodes: vec![] };
+        let restore = RestoreSources {
+            http: self.bucket.client.clone(),
+            archive: self.bucket.archive.clone(),
+            bucket: bucket_of(&self.bucket),
+            nodes: vec![],
+        };
         let (sender, archived) = watch::channel(Some(archived));
         let window = Window::new(self.dir.clone(), window * MINUTE_MS, self.snapshots.clone(), history, restore)
             .following(watch::channel(None).1, archived, Arc::new(Metrics::new()));

@@ -13,6 +13,7 @@ use engine_core::types::AccountId;
 
 use crate::archive::{ArchiveOrigins, Origins, Segments};
 use crate::log::{CheckpointDomain, LogEntry, LogWriter, Offset, offset_of};
+use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::{fetch_manifest, validate_listing};
 use crate::standby::chain::{Chain, Step};
 
@@ -47,7 +48,7 @@ pub(crate) fn before_served(error: &anyhow::Error) -> bool {
 /// - `take` refuses a segment's entries (a `Rollback` for one that does not extend the copy)
 /// - no origin lists anything past the copy's head, so the stream would be refused again
 pub(crate) async fn catch_up(
-    archive: &reqwest::Client,
+    archive: &ArchiveClient,
     origins: &(impl ArchiveOrigins + ?Sized),
     mut head: Option<Offset>,
     mut take: impl FnMut(Option<Offset>, &[u8]) -> anyhow::Result<Option<Offset>>,

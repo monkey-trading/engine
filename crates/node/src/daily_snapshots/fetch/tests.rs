@@ -125,17 +125,17 @@ async fn a_snapshot_the_node_redirects_is_read_from_the_bucket() {
     let url = serve_moved(&origin, own.clone()).await;
     for (case, takes) in [("own", Takes { bucket: Some(&own), this_format: true }), ("none", START)] {
         let member = scratch_dir(&format!("fetch-moved-member-{case}"));
-        let path = download(&bucket.client, &url, &member, &listing, takes).await.unwrap();
+        let path = download(&bucket.archive, &url, &member, &listing, takes).await.unwrap();
         assert_eq!(std::fs::read(path).unwrap(), written, "{case}");
     }
     let foreign = SnapshotBucket::new(&bucket.url, "snapshots/elsewhere/").unwrap();
     let takes = Takes { bucket: Some(&foreign), this_format: true };
-    let error = refused(&bucket.client, &url, &listing, takes, "fetch-moved-foreign").await;
+    let error = refused(&bucket.archive, &url, &listing, takes, "fetch-moved-foreign").await;
     assert!(error.contains("leaves the bucket [archive] names"), "{error}");
     // An object that holds other bytes than the listing names is refused, as the node's own would be.
     let mut misdirected = listing.clone();
     (misdirected.bytes, misdirected.sha256) = (elsewhere.bytes, elsewhere.sha256.clone());
-    let error = refused(&bucket.client, &url, &misdirected, START, "fetch-moved-other-bytes").await;
+    let error = refused(&bucket.archive, &url, &misdirected, START, "fetch-moved-other-bytes").await;
     assert!(error.contains("differs from its listing"), "{error}");
 }
 
@@ -145,7 +145,13 @@ async fn a_snapshot_the_node_redirects_is_read_from_the_bucket() {
 const START: Takes<'static> = Takes { bucket: None, this_format: true };
 
 /// The error of a fetch of `listing` from `url` under `takes` into a new directory named `name`, which it leaves empty.
-async fn refused(client: &reqwest::Client, url: &str, listing: &Listed, takes: Takes<'_>, name: &str) -> String {
+async fn refused(
+    client: &crate::standby::archive::ArchiveClient,
+    url: &str,
+    listing: &Listed,
+    takes: Takes<'_>,
+    name: &str,
+) -> String {
     let member = scratch_dir(name);
     let error = download(client, url, &member, listing, takes).await.unwrap_err();
     assert!(std::fs::read_dir(&member).unwrap().next().is_none(), "{name}: nothing stays");

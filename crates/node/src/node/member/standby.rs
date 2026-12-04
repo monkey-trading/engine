@@ -481,7 +481,7 @@ impl Standby {
 /// Error cases:
 /// - the request fails, times out, or is refused
 async fn vouch_from_api(operator: &Followed, request: &VouchRequest) -> anyhow::Result<VouchReply> {
-    let client = crate::standby::archive::archive_client(operator.danger_accept_invalid_certs)?;
+    let client = crate::standby::node_client(operator.danger_accept_invalid_certs, VOUCH_TIMEOUT)?;
     let url = format!("{}/v1/standby/vouch", operator.origin.trim_end_matches('/'));
     let response = tokio::time::timeout(VOUCH_TIMEOUT, client.post(&url).json(request).send())
         .await
