@@ -183,3 +183,22 @@ fn a_member_rotates_with_a_handover_listener_and_no_key_flag() {
     cfg.operator.rotation_enabled = false;
     assert!(!is_member(&cfg, &KeyStart::default()), "a node with rotation off is a member");
 }
+
+/// A member's samples, taken through `Roughtime` as its waits take them, discipline the process's clock,
+/// which its warm venue feeds and its standby read: a clock three seconds slow reads trusted time once the
+/// member has sampled.
+#[tokio::test]
+async fn a_members_samples_discipline_the_process_clock() {
+    let host = Arc::new(crate::clock::test_clock::TestClock::default());
+    host.skew(-3_000);
+    let servers = crate::trusted_time::tests::honest_servers(&host).await;
+    let mut time = dev_config().time;
+    time.servers = servers.iter().map(crate::trusted_time::tests::server_config).collect();
+    let disciplined = crate::trusted_time::DisciplinedClock::new(host.clone(), time.max_drift);
+    let clock: Arc<dyn crate::clock::Clock> = Arc::new(disciplined);
+    assert_eq!(clock.now_ms(), host.now_ms(), "the host's clock before a sample");
+    let roughtime = Roughtime { time, clock: clock.clone() };
+    roughtime.sample().await.expect("a sample from the loopback servers");
+    let error = clock.now_ms() - host.true_ms();
+    assert!(error.abs() <= 1_000, "the member's sample left the clock {error}ms from trusted time");
+}
