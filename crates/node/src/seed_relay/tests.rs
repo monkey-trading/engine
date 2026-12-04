@@ -408,7 +408,7 @@ impl SeedChains for Arc<Fake> {
 
     async fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> anyhow::Result<bool> {
         assert_eq!(relay, self.view.lock().unwrap().relay);
-        Ok(self.forks.iter().any(|fork| fork.0 == version) || self.watch.accepts(version)?)
+        Ok(self.forks.iter().any(|fork| fork.0 == version) || self.watch.ask(version).await?)
     }
 
     async fn fork_layout(&self, version: [u8; 4]) -> anyhow::Result<Option<Layout>> {

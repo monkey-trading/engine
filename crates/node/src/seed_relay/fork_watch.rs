@@ -29,6 +29,14 @@ use super::{ReceiverView, SeedChains, SeedRelayer};
 /// How long the watch may stay unreadable before the relayer warns: no fork alert can fire meanwhile.
 pub(super) const UNREADABLE_AFTER: Duration = Duration::from_secs(600);
 
+/// Most distinct fork versions the watch asks the relay about in one poll: Ethereum has scheduled a handful of forks
+/// ahead, so a schedule naming more is the host's, and it reads as unreadable.
+const MAX_VERSIONS: usize = 8;
+
+/// The longest the watch may take in one poll, so its reads never hold a seed's relay back for long: the relayer's
+/// reads are bounded each, and this bounds them together.
+const WATCH_DEADLINE: Duration = Duration::from_secs(30);
+
 /// A fork the beacon node schedules: its `current_version` and the epoch it activates at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScheduledFork {
@@ -87,13 +95,29 @@ impl<C: SeedChains> SeedRelayer<C> {
 
     /// The earliest watched fork the relay refuses.
     /// Error cases:
-    /// - the schedule or the relay cannot be read
+    /// - the schedule or the relay cannot be read, or the reads take more than `WATCH_DEADLINE` together
+    /// - the schedule names more than `MAX_VERSIONS` distinct versions within the lead
     /// - the schedule names no fork active at the receiver's time, so it cannot be told what is current
     async fn find_unsupported(&self, view: &ReceiverView) -> anyhow::Result<Option<Unsupported>> {
+        tokio::time::timeout(WATCH_DEADLINE, self.read_forks(view))
+            .await
+            .map_err(|_| anyhow::anyhow!("the fork watch's reads took more than {WATCH_DEADLINE:?}"))?
+    }
+
+    /// `find_unsupported`'s reads: the schedule, and the relay once for each distinct version it names, the earliest
+    /// fork of each version being the one that counts.
+    async fn read_forks(&self, view: &ReceiverView) -> anyhow::Result<Option<Unsupported>> {
         let schedule = self.chains.fork_schedule().await?;
-        let Some(watched) = watched(&schedule, view, self.fork_warn_lead) else {
+        let Some(mut watched) = watched(&schedule, view, self.fork_warn_lead) else {
             anyhow::bail!("the fork schedule names no fork active at the receiver's time {}", view.time);
         };
+        let mut versions = std::collections::BTreeSet::new();
+        watched.retain(|(_, fork)| versions.insert(fork.version));
+        anyhow::ensure!(
+            watched.len() <= MAX_VERSIONS,
+            "the fork schedule names {} fork versions within the lead, more than {MAX_VERSIONS}",
+            watched.len()
+        );
         for (time, fork) in watched {
             if !self.chains.relay_accepts(view.relay, fork.version).await? {
                 return Ok(Some(Unsupported { fork, time, relay: view.relay }));

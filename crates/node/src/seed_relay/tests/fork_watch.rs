@@ -10,12 +10,22 @@ pub(super) struct ForkFakes {
     error: Mutex<Option<String>>,
     relay_error: Mutex<Option<String>>,
     accepted: Mutex<Vec<[u8; 4]>>,
+    /// How many times the relay was asked about a version it was not deployed with, and whether it never answers.
+    asked: Mutex<usize>,
+    hang: Mutex<bool>,
 }
 
 impl Default for ForkFakes {
     fn default() -> Self {
         let schedule = Mutex::new(vec![ScheduledFork { version: FULU, epoch: 0 }]);
-        Self { schedule, error: Mutex::new(None), relay_error: Mutex::new(None), accepted: Mutex::new(Vec::new()) }
+        Self {
+            schedule,
+            error: Mutex::new(None),
+            relay_error: Mutex::new(None),
+            accepted: Mutex::new(Vec::new()),
+            asked: Mutex::new(0),
+            hang: Mutex::new(false),
+        }
     }
 }
 
@@ -27,7 +37,11 @@ impl ForkFakes {
         }
     }
 
-    pub(super) fn accepts(&self, version: [u8; 4]) -> anyhow::Result<bool> {
+    pub(super) async fn ask(&self, version: [u8; 4]) -> anyhow::Result<bool> {
+        *self.asked.lock().unwrap() += 1;
+        if *self.hang.lock().unwrap() {
+            std::future::pending::<()>().await;
+        }
         match self.relay_error.lock().unwrap().clone() {
             Some(message) => anyhow::bail!(message),
             None => Ok(self.accepted.lock().unwrap().contains(&version)),
@@ -211,4 +225,51 @@ async fn the_relay_the_receiver_names_is_the_one_asked_and_a_failed_relay_read_c
     relayer.poll().await;
     assert!(named(&mut resolved, "seed_relay_fork_unsupported").is_empty());
     assert!(named(&mut alerts, "seed_relay_fork_unsupported").is_empty());
+}
+
+#[tokio::test]
+async fn a_schedule_repeating_a_version_asks_the_relay_about_it_once() {
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let fake = Fake::new(slot_past(FINAL + 2));
+    fake.accept(NEXT);
+    let mut forks = vec![FULU_AT_GENESIS];
+    forks.extend((1..=1000).map(|day| fork(&fake, NEXT, day * 60)));
+    schedule(&fake, forks);
+    relayer(&fake).poll().await;
+    assert_eq!(*fake.watch.asked.lock().unwrap(), 1);
+    assert!(named(&mut alerts, "seed_relay_fork_unsupported").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_schedule_naming_too_many_versions_is_unreadable_and_asks_the_relay_nothing() {
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let fake = Fake::new(slot_past(FINAL + 2));
+    let mut forks = vec![FULU_AT_GENESIS];
+    forks.extend((1..=20u8).map(|version| fork(&fake, [version, 1, 0, 0], 60 * u64::from(version))));
+    schedule(&fake, forks);
+    let mut relayer = relayer(&fake);
+    relayer.poll().await;
+    tokio::time::advance(UNREADABLE_AFTER).await;
+    relayer.poll().await;
+    assert_eq!(*fake.watch.asked.lock().unwrap(), 0);
+    let warned = named(&mut alerts, "seed_relay_fork_watch_unreadable");
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0]["message"].contains("more than"), "{warned:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_never_answers_holds_a_poll_back_for_the_deadline_and_no_longer() {
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let fake = Fake::new(slot_past(FINAL + 2));
+    schedule(&fake, vec![FULU_AT_GENESIS, fork(&fake, NEXT, 10 * DAY)]);
+    *fake.watch.hang.lock().unwrap() = true;
+    let mut relayer = relayer(&fake);
+    let began = tokio::time::Instant::now();
+    relayer.poll().await;
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    // The poll went on to relay: both open turns were sent.
+    assert_eq!(fake.sent.lock().unwrap().len(), 1);
+    tokio::time::advance(UNREADABLE_AFTER).await;
+    relayer.poll().await;
+    assert_eq!(named(&mut alerts, "seed_relay_fork_watch_unreadable").len(), 1);
 }
