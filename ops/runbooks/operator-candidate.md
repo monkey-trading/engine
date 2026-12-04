@@ -792,10 +792,16 @@ Use this procedure before rotation is turned on, and before each turn that you h
    The release that brings in hybrid TLS goes to the operator in effect first. Trading servers on it
    take only the X25519MLKEM768 key exchange from each other, so a member on it cannot follow an operator
    on an earlier release, while a member on an earlier release still follows an operator on it.
+   - The timelock first approves the new release for every candidacy in the set in one batch, at least
+     its delay before the operator in effect upgrades. Without that, a member cannot move its candidacy
+     before the next turn boundary.
    - The operator in effect upgrades with
      [Upgrade while you are the operator](#upgrade-while-you-are-the-operator), its trading server running
      until the new release takes the keys.
-   - Every other member then upgrades, before the next turn boundary while turns run.
+   - Every other member then upgrades, before the next turn boundary while turns run. The move voids its
+     standby key. Register the new one, as [Register your standby key](#register-your-standby-key)
+     describes, and until that lands, admit the new enclave for its next take, as
+     [Admit your enclave for a take](#admit-your-enclave-for-a-take) describes.
    - Move your `engine admin` and `engine ct-watch` to it after that, and keep the previous release's
      binaries for a rollback, which runs in the reverse order, as
      [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.

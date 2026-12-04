@@ -70,18 +70,31 @@ needs its own approval, and an approval for one step does not cover the next.
   offers none, so one on the new release cannot follow it. One on an earlier release still follows one on
   the new release, whose API serves a client without ML-KEM. Never stop the operator in effect to upgrade:
   its keys are sealed per release and pass only from a running predecessor.
+  0. With rotation on, have the timelock approve the new release for every candidacy in the rotation set
+     in one batch, at least the timelock's delay before step 1. Use one `setReleaseApproval` call for each
+     candidacy, with that candidacy's own digest and configuration hash, as
+     [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+     describes. Step 2 gives each member only until the next turn boundary, which is shorter than the delay.
+
+     **Changes the live system.** The owner must approve the batch.
   1. Upgrade the operator in effect by [Upgrade to a new release](#upgrade-to-a-new-release), or, with
      rotation on, by
      [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator).
      Members and standbys on the earlier release keep following it.
   2. Upgrade every member and standby, with rotation on before the next turn boundary. A member on the
-     earlier release that takes the turn could not be followed by those on the new one.
+     earlier release that takes the turn could not be followed by those on the new one. A member moves its
+     candidacy with `setRelease`, which voids its standby key. Register its new one, as
+     [Register your standby key](operator-candidate.md#register-your-standby-key) describes, and until
+     that lands, admit its new enclave for its next take, as
+     [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
   3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous release's
      binaries.
 
   A rollback to a release from before hybrid TLS runs the other way: the previous `engine admin`,
   benchmark worker and `engine ct-watch` first, then every member and standby, then the operator in effect,
-  as [Roll back](#roll-back) describes.
+  as [Roll back](#roll-back) describes. A move withdraws the approval of the release it leaves, so with
+  rotation on the timelock first approves every candidacy's earlier release again, in one batch, as in
+  step 0.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
