@@ -108,3 +108,40 @@ def test_on_a_flat_path_the_house_collects_every_spread_and_marks_nothing():
     settled = -out.net.sum() / 6e-4
     assert settled == pytest.approx(3000.0 * hours * 3600, rel=0.08)
     assert np.cumsum(out.exposure)[-1] == pytest.approx(0.0, abs=1e-3)
+
+
+def discounted_flow(discount):
+    """BTC-USD's flow with accounts posting `discount` less margin, and close-outs on the market's own bands."""
+    sizes = honest.Sizes(lo=np.array([1e5]), hi=np.array([1e6]), prob=np.array([1.0]))
+    bands = [{**t, "bps": t["bps"] * (1 - discount)} for t in BTC_MARGIN]
+    return honest.MarketFlow("BTC-USD", bands, BTC_SPREAD, (), {"directional": sizes, "hedged": sizes}, closeout_tiers=BTC_MARGIN)
+
+
+def test_a_discounted_account_is_closed_out_nearer_its_balance_than_half_of_it():
+    # a $1M position on bands 30% under the market's posts $7,000; the close-out level is half of the market's $10,000
+    mf = discounted_flow(0.3)
+    balance = honest.margin_for(np.array([1e6]), mf.margin_tiers)
+    assert balance == pytest.approx([7e3])
+    assert honest.closeout_buffer(balance, np.array([1e6]), mf) == pytest.approx([(7e3 - 5e3) / 1e6])
+    assert honest.closeout_buffer(balance, np.array([1e6]), flow()) == pytest.approx([0.5 * 7e3 / 1e6])  # without the market's bands: half of the balance
+    x = np.zeros(BINS_PER_HOUR)
+    adverse = 2e3 / 1e6 - 2e-4
+    x[3] = np.log(1 - adverse * 0.99)
+    x[4:] = np.log(1 - adverse * 1.01)
+    p = paths.from_array(x)
+    out = honest.settle(p, paths.Crossings(p), np.array([0]), np.array([100]), np.array([1e6]), np.array([1.0]), mf, np.array([1e4 / 70.0]),
+                        lambda h: np.full(np.shape(h), 0.1), paths.next_open(p.is_open))
+    assert out[1][0] == 4
+
+
+def test_the_same_move_closes_out_a_discounted_account_and_not_the_undiscounted_one():
+    x = np.zeros(BINS_PER_HOUR)
+    x[5:] = np.log(1 - 0.0045)  # past the discounted account's 0.2% buffer and 0.5% close-out level, short of the full one's 0.48%
+    p = paths.from_array(x)
+
+    def closed(mf, leverage):
+        return honest.settle(p, paths.Crossings(p), np.array([0]), np.array([100]), np.array([1e6]), np.array([1.0]), mf, np.array([leverage]),
+                             lambda h: np.full(np.shape(h), 0.1), paths.next_open(p.is_open))[1][0]
+
+    assert closed(flow(), 100.0) == 100  # the full bands: a 0.48% buffer, the move is 0.45%
+    assert closed(discounted_flow(0.3), 1e4 / 70.0) == 5
