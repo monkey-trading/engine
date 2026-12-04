@@ -101,3 +101,48 @@ def test_a_flat_schedule_caps_each_bins_leverage_and_scales_its_sizes():
     # Past the 10x schedule's $1M bound an order's margin is what bought it there, 100k + 1M * 20%.
     assert new_bounds[3] == pytest.approx(20 * (1e5 + 1e6 * 0.2))
     assert (new_shares == shares).all()
+
+
+def test_a_discount_takes_a_share_off_every_band_and_keeps_the_bounds():
+    assert pricing.discounted_bands(BTC["margin_tiers"], 0.1) == [{"bps": 90, "up_to": "2000000"}, {"bps": 180, "up_to": "10000000"}, {"bps": 450}]
+    assert pricing.discounted_bands([{"bps": 50, "up_to": "5000000"}, {"bps": 300}], 0.3) == [{"bps": 35, "up_to": "5000000"}, {"bps": 210}]
+    assert pricing.discounted_bands([{"bps": 25}], 0.3) == [{"bps": 17.5}]
+
+
+def test_the_discount_design_has_tier_0_at_the_markets_bands_and_a_discount_on_the_higher_tiers():
+    try:
+        pricing.use_design("discount")
+        assert [pricing.TIERS[t].margin_floor_bps for t in range(4)] == [0, 0, 0, 0]
+        assert [pricing.TIERS[t].margin_discount for t in range(4)] == [0.0, 0.1, 0.2, 0.3]
+        pricing.use_design("discount", {2: 0.25})
+        assert pricing.TIERS[2].margin_discount == 0.25 and pricing.TIERS[1].margin_discount == 0.1
+        pricing.use_design("launch")
+        assert [pricing.TIERS[t].margin_floor_bps for t in range(4)] == [500, 200, 0, 0] and not any(pricing.TIERS[t].margin_discount for t in range(4))
+    finally:
+        pricing.use_design("launch")
+
+
+def test_a_discount_raises_each_bins_leverage_towards_the_new_maximum_and_moves_the_sizes_by_what_the_margin_buys():
+    from model.flow import Flow, FlowClass
+
+    source = [{"up_to": "1000000", "bps": 1000}, {"bps": 2000}]
+    bands = pricing.discounted_bands(source, 0.2)  # 8%, then 16%: 12.5x
+    src, key = "1000@1000000,2000", "800@1000000,1600"
+    bounds, shares = np.array([1e3, 1e5, 1e6, 2e6]), np.array([0.2, 0.6, 0.9, 1.0])
+    flow = Flow(classes=[FlowClass(k, 1, b, 1 / 6, 1.0, 1.0, 0.5) for k in ("directional", "hedged") for b in range(3)],
+                leverage={(k, "capped", src): np.array([8.0, 10.0, 10.0]) for k in ("directional", "hedged")},
+                daily_margin=np.array([1.0]), sizes={(k, "capped", src): (bounds, shares) for k in ("directional", "hedged")},
+                long_share_ar1=0.0, long_share_resid_sd=0.0, long_share_slope=0.0)
+    means = {(k, label): mean for k in ("directional", "hedged") for label, mean in (("1-9", 5.0), ("10-50", 28.0), ("51-300", 160.0))}
+    out = pricing.with_discount(flow, source, bands, means, ["1-9", "10-50", "51-300"])
+    lev = out.leverage[("directional", "capped", key)]
+    assert lev[0] == 8.0  # under the old maximum: unchanged
+    assert lev[2] == 12.5  # every position above the new maximum
+    assert lev[1] == pytest.approx(pricing.straddling_leverage(10.0, 10.0, 12.5, 50.0, 28.0))
+    new_bounds, new_shares = out.sizes[("directional", "capped", key)]
+    scale = lev.sum() / np.array([8.0, 10.0, 10.0]).sum()  # the classes' margins are equal: notional per margin across the kind
+    assert new_bounds[:3] == pytest.approx(bounds[:3] * scale) and scale > 1
+    # The margin that bought $2M on the old bands (1M * 10% + 1M * 20%) buys it on the new bands at a quarter more: $1M at 8%, then 16%.
+    assert new_bounds[3] == pytest.approx(1e6 + (1e5 + 1e6 * 0.2 - 1e6 * 0.08) / 0.16)
+    assert (new_shares == shares).all()
+    assert pricing.with_discount(out, source, bands, means, ["1-9", "10-50", "51-300"]) is out  # profiles are not built twice

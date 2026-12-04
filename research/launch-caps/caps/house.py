@@ -81,9 +81,16 @@ def read_rows(path) -> list[dict]:
     return rows
 
 
-def candidate_lanes(sweeps: dict[int, list[dict]], symbols: list[str]) -> list[tuple[str, float, np.ndarray]]:
+def genesis_floors(symbols: list[str]) -> np.ndarray:
+    """The launch genesis's `house_cap_floor` of each market."""
+    by_symbol = {m["symbol"]: float(m["house_cap_floor"]) for m in genesis()["markets"]}
+    return np.array([by_symbol[s] for s in symbols])
+
+
+def candidate_lanes(sweeps: dict[int, list[dict]], symbols: list[str], launch: bool = False) -> list[tuple[str, float, np.ndarray]]:
     """Every floor set the joint run compares, as (family, level, floors): each measure's risk-level
-    floors from each end's per-market sweep (`experiments.level_floors`), and the uniform floors."""
+    floors from each end's per-market sweep (`experiments.level_floors`), and the uniform floors; with
+    `launch`, also the genesis's own floors, as family `genesis`."""
     from model import experiments
 
     out = []
@@ -93,6 +100,8 @@ def candidate_lanes(sweeps: dict[int, list[dict]], symbols: list[str]) -> list[t
                 out.append((f"{key}@tier{tier}", float(level), floors))
     for floor in UNIFORM_FLOORS:
         out.append(("uniform", floor, np.full(len(symbols), floor)))
+    if launch:
+        out.append(("genesis", 0.0, genesis_floors(symbols)))
     return out
 
 
