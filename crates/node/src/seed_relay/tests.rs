@@ -23,6 +23,7 @@ use fork_watch::ForkFakes;
 use helpers::{fee, mix, named, slot_past};
 mod forks;
 mod nonce;
+mod restart;
 pub(crate) mod scenario;
 
 const GENESIS: u64 = 1_606_824_023;
