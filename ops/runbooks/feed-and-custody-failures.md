@@ -701,6 +701,9 @@ calls a day before the seed relays and the operator list:
 The three seed relays add about 51,000, so the account sees about 744,000 calls a day, about 9 a
 second on average. The costs below count the seed relays' calls at the price of an `eth_call`.
 
+The seed relays' fork watch adds one `eth_call` to each provider a poll, about 4,300 a day for three nodes (more while it
+reads a refused fork), under 1% of that, so the figures below stand.
+
 Before the registry names a schedule, no turn names the operator and members run no caller. The
 liveness rule still reads every 15 s, 10 calls a read that stop at the registry, and the log-head
 poster reads the posted head and whether a turn names the operator every 30 s, and every second from

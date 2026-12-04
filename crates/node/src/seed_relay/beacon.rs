@@ -1,9 +1,10 @@
-//! The beacon node's API: the finalized block's header, a block's header by its root, a state's fork and
-//! the state. All come from a node the host reaches, so none is trusted. A header counts only once its
+//! The beacon node's API: the finalized block's header, a block's header by its root, a state's fork, the fork
+//! schedule and the state. All come from a node the host reaches, so none is trusted. A header counts only once its
 //! root matches the EIP-4788 entry the Ethereum quorum reads, the fork only once the state names it, the
 //! state only once it hashes to the header's `state_root`, and `SeedRelay` checks them again on chain.
 //! Each read is bounded in time and size, TLS trusts only the roots compiled into this binary, and errors
-//! never carry the URL, which may hold a key.
+//! never carry the URL, which may hold a key. The fork schedule, unlike the rest, has nothing to check it against:
+//! see `fork_watch`.
 
 use std::time::Duration;
 

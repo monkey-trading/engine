@@ -26,7 +26,7 @@
 //! quorum's, and the base fee and nonces are the signing endpoint's; the header counts only once that
 //! entry holds its root, the state's fork only once the state names it, and the state only once it hashes
 //! to the header's; and `SeedRelay` checks all of it again on chain, so a wrong answer costs a relay that
-//! reverts, never a wrong seed.
+//! reverts, never a wrong seed. The fork schedule is the beacon node's word alone: see `fork_watch`.
 
 mod abi;
 mod balance;
@@ -64,7 +64,7 @@ use crate::seed_relay::abi::ISeedRelay;
 use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::chains::Chains;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
-use crate::seed_relay::fork_watch::{ScheduledFork, Unsupported};
+use crate::seed_relay::fork_watch::{ScheduledFork, WatchState};
 use crate::seed_relay::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH, seed_epoch};
 use crate::seed_relay::state::{Layout, MixProof, fork_version, prove_mixes};
 
@@ -92,6 +92,7 @@ pub(crate) trait SeedChains {
     fn state_fork(&self, slot: u64) -> impl Future<Output = anyhow::Result<[u8; 4]>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
+    /// The beacon node's fork schedule, and whether the relay at `relay` accepts states of a fork version.
     fn fork_schedule(&self) -> impl Future<Output = anyhow::Result<Vec<ScheduledFork>>> + Send;
     fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> impl Future<Output = anyhow::Result<bool>> + Send;
     /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
@@ -182,7 +183,7 @@ pub(crate) struct SeedRelayer<C> {
     /// Since when the relayer's balance has been unreadable, and whether that has been alerted.
     unreadable_since: Option<Instant>,
     unreadable: bool,
-    fork_unsupported: Option<Unsupported>,
+    fork_watch: WatchState,
 }
 
 impl RelayMetrics {
@@ -220,7 +221,7 @@ impl<C: SeedChains> SeedRelayer<C> {
             unfunded: false,
             unreadable_since: None,
             unreadable: false,
-            fork_unsupported: None,
+            fork_watch: WatchState::default(),
         }
     }
 

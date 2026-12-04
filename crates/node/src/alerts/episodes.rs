@@ -38,7 +38,7 @@ impl Episodes {
     }
 
     /// The page `line` calls for at `now`, if it calls for one. An alert pages unless its key last
-    /// fired within the quiet period. A resolve pages only when it ends a tracked episode, on that
+    /// fired within the quiet period, but for one that raises the episode's severity to Critical. A resolve pages only when it ends a tracked episode, on that
     /// episode's severity; one with no open episode (a healthy tick re-asserting health) pages nothing.
     pub fn on_line(&mut self, line: AlertLine, now: Instant) -> Option<Page> {
         let key = line.key();
@@ -48,8 +48,10 @@ impl Episodes {
         };
         if let Some(episode) = self.tracked.get_mut(&key) {
             let repeat = now.duration_since(episode.last_seen) < self.quiet;
+            // A warning that becomes Critical pages at once, as the Critical route is where it is acted on.
+            let escalated = episode.severity == Severity::Warning && severity == Severity::Critical;
             episode.last_seen = now;
-            if repeat {
+            if repeat && !escalated {
                 return None;
             }
             episode.severity = severity;

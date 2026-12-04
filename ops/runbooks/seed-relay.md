@@ -11,6 +11,7 @@ running trading server a node.
 - [Deploy the relay and receiver](#deploy-the-relay-and-receiver)
 - [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
 - [When `seed_relay_fork_unsupported` fires](#when-seed_relay_fork_unsupported-fires)
+- [When `seed_relay_fork_watch_unreadable` fires](#when-seed_relay_fork_watch_unreadable-fires)
 - [When `seed_relay_failed` fires](#when-seed_relay_failed-fires)
 - [When `seed_relayer_unfunded` fires](#when-seed_relayer_unfunded-fires)
 - [When `seed_relayer_balance_unreadable` fires](#when-seed_relayer_balance_unreadable-fires)
@@ -31,7 +32,7 @@ of the trading server's keys.
 | --- | --- |
 | Three Ethereum execution providers | Each run by a different operator, listed in `seed_relay.providers`. The relayer acts only on a read that a strict majority of the providers answer identically. |
 | A signing endpoint and a relayer key | `seed_relay.rpc_url` signs and sends transactions as `seed_relay.relayer`, which must not be the checkpoint relayer. Keep about a week of relays in the relayer's balance. A relay is one Ethereum transaction. Its gas is set by the relay's checks and by Arbitrum's inbox, and the trading server logs each relay's transaction hash, so `cast receipt` shows what it paid. Each relay also pays a ticket deposit of 150,000 times `l2_max_fee_per_gas`, and the unspent part of the deposit is refunded to the relayer on Arbitrum. |
-| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/beacon/headers/finalized`, `/eth/v1/beacon/states/{slot}/fork`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
+| A beacon node | `seed_relay.beacon_api` must serve `/eth/v1/config/fork_schedule`, `/eth/v1/beacon/headers/finalized`, `/eth/v1/beacon/states/{slot}/fork`, and `/eth/v2/debug/beacon/states/{slot}` in SSZ. Hosted providers often refuse the debug route, so run your own beacon node. A mainnet state is about 340 MB, and the relayer downloads one each turn. |
 | Custody providers | The relayer reads the receiver on Arbitrum through `custody.evm.providers`. |
 
 ## Variables and checks
@@ -71,7 +72,15 @@ Use this procedure when you set up a member's relayer, and again before you rely
 
    Both commands print the same time, which is `1606824023` on mainnet.
 
-4. Check that the relay reads the current fork's states:
+4. Check that the beacon node serves the fork schedule the fork watch reads:
+
+   ```shell
+   curl -s $BEACON/eth/v1/config/fork_schedule
+   ```
+
+   It lists each fork's `current_version` and `epoch`, the last being the next fork or the current one.
+
+5. Check that the relay reads the current fork's states:
 
    ```shell
    cast call $SEED_RELAY 'forkLayout(bytes4)(uint8)' <fork version> --rpc-url $L1_RPC
@@ -81,7 +90,7 @@ Use this procedure when you set up a member's relayer, and again before you rely
    Fulu on mainnet and `0x90000076` for Gloas on Sepolia. The command prints `1` for a Fulu state's
    version and `2` for a Gloas state's. It prints `0` for a fork the relay refuses.
 
-5. Check that the beacon node serves the finalized header:
+6. Check that the beacon node serves the finalized header:
 
    ```shell
    curl -sf $BEACON/eth/v1/beacon/headers/finalized | jq .data.header.message.slot
@@ -89,7 +98,7 @@ Use this procedure when you set up a member's relayer, and again before you rely
 
    The command prints a slot number.
 
-6. Read the relayer's metrics from the trading server's metrics listener:
+7. Read the relayer's metrics from the trading server's metrics listener:
 
    ```shell
    curl -s http://<metrics host>:9464/metrics | grep -E '^engine_seed_(latest_turn|relayer_balance_eth) '
@@ -204,21 +213,41 @@ the schedule's fallback.
 Use this procedure when `seed_relay_fork_unsupported` fires. The beacon node's fork schedule names an
 Ethereum fork, within `seed_relay.fork_warn_lead` (14 days by default) or already active, whose version
 the relay does not accept. The alert is Critical within `seed_relay.fork_critical_lead` (3 days). The
-alert's fields give the fork's version, epoch and unix time, and the relay.
+alert's message gives the fork's version, epoch and unix time, and the relay.
 
 1. Confirm that the relay refuses the version, with
-   `cast call $SEED_RELAY 'acceptedFork(bytes4)(bool)' <fork version> --rpc-url $RPC`, which prints
-   `false`.
+   `cast call <the relay in the alert> 'forkLayout(bytes4)(uint8)' <fork version> --rpc-url $L1_RPC`, which
+   prints `0` for a version the relay refuses.
 
 2. Check whether the fork changes the layout of the beacon state. If it does not, the relay still
    cannot prove against a version it does not list, so a new pair is needed all the same.
 
-3. Ship a release of the trading server that reads the fork's state, then follow
-   [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork). The
-   timelock's delay applies, so begin as soon as the fork is scheduled.
+3. Rehearse on staging first, which follows Sepolia's fork before mainnet's: ship a release of the trading
+   server that reads the fork's state, and replace the staging relay and receiver as
+   [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork) describes.
 
-**How to tell it is resolved.** The alert resolves at the first poll after the receiver names a relay
-that accepts every fork in the window.
+4. Do the same on production. The timelock's delay applies, so begin as soon as the fork is scheduled.
+
+**How to tell it is resolved.** The alert resolves at the first poll, after the restart onto the new
+receiver, that finds every fork in the window accepted.
+
+## When `seed_relay_fork_watch_unreadable` fires
+
+Use this procedure when `seed_relay_fork_watch_unreadable` fires. For ten minutes the trading server has
+not read the beacon node's fork schedule, or the relay's list of accepted forks, or the schedule has named
+no fork active now, so `seed_relay_fork_unsupported` cannot warn of a fork. The message names the cause.
+Relaying seeds is unaffected.
+
+1. Check that the beacon node serves the fork schedule, with
+   `curl -s $BEACON/eth/v1/config/fork_schedule`, which lists each fork's `current_version` and
+   `epoch`. A node that answers 404 needs a release of its client that serves the route, or another
+   `seed_relay.beacon_api`.
+
+2. If the cause names the relay, check the providers as
+   [When `seed_relayer_balance_unreadable` fires](#when-seed_relayer_balance_unreadable-fires)
+   does.
+
+**How to tell it is resolved.** The alert resolves at the next poll that reads both.
 
 ## When `seed_relay_failed` fires
 

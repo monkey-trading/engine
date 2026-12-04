@@ -49,6 +49,29 @@ async fn a_revert_reads_as_no_beacon_root_and_any_other_error_as_a_failure() {
 }
 
 #[tokio::test]
+async fn a_relay_accepts_a_fork_when_its_layout_is_not_zero_and_is_asked_at_the_address_given() {
+    let other = Address::repeat_byte(0x99);
+    for (number, accepts) in [(0u8, false), (1, true), (2, true)] {
+        let answer = format!("0x{}", hex::encode(B256::with_last_byte(number)));
+        let providers = [
+            Stub::answering([("eth_call", ok(&answer))]).await,
+            Stub::answering([("eth_call", ok(&answer))]).await,
+            Stub::answering([("eth_call", ok(&answer))]).await,
+        ];
+        let ethereum = client(&providers, &Stub::answering([]).await);
+        assert_eq!(ethereum.relay_accepts(other, [7, 0, 0, 0]).await.unwrap(), accepts, "{number}");
+        let call = providers[0].last("eth_call");
+        assert_eq!(call["to"].as_str().map(str::to_lowercase), Some(format!("{other}").to_lowercase()));
+    }
+    let providers = [
+        Stub::answering([("eth_call", failure(3, "execution reverted"))]).await,
+        Stub::answering([("eth_call", failure(3, "execution reverted"))]).await,
+        Stub::answering([("eth_call", failure(3, "execution reverted"))]).await,
+    ];
+    assert!(client(&providers, &Stub::answering([]).await).relay_accepts(other, [7, 0, 0, 0]).await.is_err());
+}
+
+#[tokio::test]
 async fn the_relays_layout_for_a_fork_reads_as_its_number_and_an_unknown_one_is_refused() {
     for (number, layout) in [(0u8, None), (1, Some(Layout::Electra)), (2, Some(Layout::Gloas))] {
         let answer = format!("0x{}", hex::encode(B256::with_last_byte(number)));

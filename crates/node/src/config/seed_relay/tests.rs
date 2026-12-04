@@ -30,6 +30,25 @@ fn a_valid_section_loads_beside_evm_custody() {
 }
 
 #[test]
+fn the_fork_leads_default_to_fourteen_and_three_days_and_a_critical_lead_beyond_the_warning_one_is_refused() {
+    let base = section("0.1", "0.05");
+    let cfg = anvil_with(&base);
+    let seed_relay = cfg.seed_relay.as_ref().unwrap();
+    assert_eq!(seed_relay.fork_warn_lead, Duration::from_secs(14 * 24 * 60 * 60));
+    assert_eq!(seed_relay.fork_critical_lead, Duration::from_secs(3 * 24 * 60 * 60));
+    cfg.validate_seed_relay().unwrap();
+    for (leads, expected) in [
+        ("fork_critical_lead = '0s'\n", "fork_critical_lead must be non-zero"),
+        ("fork_critical_lead = '15d'\n", "no more than fork_warn_lead"),
+        ("fork_warn_lead = '1d'\n", "no more than fork_warn_lead"),
+    ] {
+        let err = anvil_with(&format!("{leads}{base}")).validate_seed_relay().unwrap_err().to_string();
+        assert!(err.contains(expected), "{leads}: {err}");
+    }
+    anvil_with(&format!("fork_warn_lead = '3d'\nfork_critical_lead = '3d'\n{base}")).validate_seed_relay().unwrap();
+}
+
+#[test]
 fn a_section_that_would_fail_quietly_is_refused() {
     let cases = [
         ("relayer = '0x0000000000000000000000000000000000000000'", "relayer must be non-zero"),

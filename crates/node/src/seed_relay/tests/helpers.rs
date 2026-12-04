@@ -1,5 +1,11 @@
 //! Small helpers the unit tests share.
 
+use alloy::primitives::FixedBytes;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+use super::scenario::Beacon;
 use super::*;
 
 pub(super) fn fee() -> U256 {
@@ -27,4 +33,13 @@ pub(super) fn named(lines: &mut UnboundedReceiver<Alert>, name: &str) -> Vec<Ale
         }
     }
     found
+}
+
+/// The dev scenario's beacon node's fork schedule: Fulu, and Gloas from its epoch once the chain has forked, so no
+/// fork the relay refuses.
+pub(super) async fn schedule(State(beacon): State<Beacon>) -> Response {
+    let fork = |version: [u8; 4], epoch: u64| json!({"current_version": FixedBytes::<4>::from(version), "epoch": epoch.to_string()});
+    let gloas = beacon.gloas_from.map(|from| fork(GLOAS, from / 32));
+    let forks: Vec<_> = [Some(fork(FULU, 0)), gloas].into_iter().flatten().collect();
+    axum::Json(json!({ "data": forks })).into_response()
 }

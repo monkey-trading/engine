@@ -5,15 +5,27 @@
 //! Each poll reads the beacon node's fork schedule and the relay the receiver names. The forks watched are the
 //! current one and every scheduled fork within `fork_warn_lead` of the receiver's time. The earliest of them whose
 //! version that relay does not accept raises `seed_relay_fork_unsupported`, a Warning, or a Critical inside
-//! `fork_critical_lead` of it, up to and past its activation. The alert resolves once none is left.
+//! `fork_critical_lead` of it, up to and past its activation.
+//!
+//! The alert carries no field, so its episode has one key whichever fork, epoch or relay it names (the message
+//! does): every healthy poll logs its resolve, which ends an episode a restart with another relay left open and pages
+//! nothing otherwise. A schedule or relay read that fails, or a schedule that names no current fork, leaves it as it
+//! was, and `seed_relay_fork_watch_unreadable` warns once that has gone on for `UNREADABLE_AFTER`.
+//!
+//! The schedule is the beacon node's word alone, as the host reaches it: the host can hide a scheduled fork, so no
+//! warning comes, or invent one, so a false one does, but it cannot change a seed, which `SeedRelay` proves on chain.
 
 use std::time::Duration;
 
 use alloy::primitives::{Address, Bytes};
+use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 use super::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH};
 use super::{ReceiverView, SeedChains, SeedRelayer};
+
+/// How long the watch may stay unreadable before the relayer warns: no fork alert can fire meanwhile.
+pub(super) const UNREADABLE_AFTER: Duration = Duration::from_secs(600);
 
 /// A fork the beacon node schedules: its `current_version` and the epoch it activates at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,9 +34,15 @@ pub(crate) struct ScheduledFork {
     pub epoch: u64,
 }
 
-/// The fork the alert is open for, with the time it activates at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Unsupported {
+/// Whether the watch has been unable to read, and since when.
+#[derive(Default)]
+pub(super) struct WatchState {
+    unreadable_since: Option<Instant>,
+    unreadable: bool,
+}
+
+/// A watched fork the relay refuses, with the time it activates at.
+struct Unsupported {
     fork: ScheduledFork,
     time: u64,
     relay: Address,
@@ -32,85 +50,96 @@ pub(super) struct Unsupported {
 
 impl<C: SeedChains> SeedRelayer<C> {
     /// Raises `seed_relay_fork_unsupported` for the earliest watched fork whose version the receiver's relay does not
-    /// accept, and resolves it once there is none. A read that fails leaves the alert as it was, and warns.
+    /// accept, and resolves it at a poll that finds none.
     pub(super) async fn watch_forks(&mut self, view: &ReceiverView) {
-        let schedule = match self.chains.fork_schedule().await {
-            Ok(schedule) => schedule,
-            Err(error) => return warn!("reading the beacon node's fork schedule failed: {error:#}"),
-        };
-        let mut unsupported = None;
-        for (time, fork) in watched(&schedule, view, self.fork_warn_lead) {
-            match self.chains.relay_accepts(view.relay, fork.version).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    unsupported = Some(Unsupported { fork, time, relay: view.relay });
-                    break;
-                }
-                Err(error) => {
-                    return warn!(
-                        "reading whether relay {} accepts fork {} failed: {error:#}",
-                        view.relay,
-                        Bytes::from(fork.version)
-                    );
-                }
+        match self.find_unsupported(view).await {
+            Ok(Some(open)) => {
+                self.recovered_fork_watch();
+                self.raise_fork(open, view.time);
             }
-        }
-        match unsupported {
-            Some(open) => {
-                self.raise_fork(open, open.time.saturating_sub(view.time) <= self.fork_critical_lead.as_secs());
-                self.fork_unsupported = Some(open);
+            Ok(None) => {
+                self.recovered_fork_watch();
+                info!(
+                    alert_resolved = "seed_relay_fork_unsupported",
+                    "no fork within the lead is one the relay refuses"
+                );
             }
-            None => {
-                if let Some(Unsupported { fork, time, relay }) = self.fork_unsupported.take() {
-                    info!(
-                        alert_resolved = "seed_relay_fork_unsupported",
-                        fork_version = %Bytes::from(fork.version),
-                        fork_epoch = fork.epoch,
-                        fork_time = time,
-                        relay = %relay,
-                        "no fork within the lead is one the relay refuses"
+            Err(error) => {
+                let since = *self.fork_watch.unreadable_since.get_or_insert_with(Instant::now);
+                warn!("the fork watch could not read: {error:#}");
+                if since.elapsed() >= UNREADABLE_AFTER && !self.fork_watch.unreadable {
+                    self.fork_watch.unreadable = true;
+                    warn!(
+                        alert = "seed_relay_fork_watch_unreadable",
+                        "the seed relay's fork watch has been unreadable for {:?}, so seed_relay_fork_unsupported \
+                         cannot fire: {error:#}",
+                        since.elapsed()
                     );
                 }
             }
         }
     }
 
-    /// Logs the alert for `open`, Critical when `critical`.
-    fn raise_fork(&self, Unsupported { fork, time, relay }: Unsupported, critical: bool) {
-        let (version, epoch) = (Bytes::from(fork.version), fork.epoch);
+    /// The earliest watched fork the relay refuses.
+    /// Error cases:
+    /// - the schedule or the relay cannot be read
+    /// - the schedule names no fork active at the receiver's time, so it cannot be told what is current
+    async fn find_unsupported(&self, view: &ReceiverView) -> anyhow::Result<Option<Unsupported>> {
+        let schedule = self.chains.fork_schedule().await?;
+        let Some(watched) = watched(&schedule, view, self.fork_warn_lead) else {
+            anyhow::bail!("the fork schedule names no fork active at the receiver's time {}", view.time);
+        };
+        for (time, fork) in watched {
+            if !self.chains.relay_accepts(view.relay, fork.version).await? {
+                return Ok(Some(Unsupported { fork, time, relay: view.relay }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Ends an episode of `seed_relay_fork_watch_unreadable`.
+    fn recovered_fork_watch(&mut self) {
+        self.fork_watch.unreadable_since = None;
+        if std::mem::take(&mut self.fork_watch.unreadable) {
+            info!(alert_resolved = "seed_relay_fork_watch_unreadable", "the fork schedule and the relay read again");
+        }
+    }
+
+    /// Logs the alert for `open`, Critical inside the critical lead of its time.
+    fn raise_fork(&self, Unsupported { fork, time, relay }: Unsupported, now: u64) {
+        let version = Bytes::from(fork.version);
         macro_rules! alert {
             ($log:ident) => {
                 $log!(
                     alert = "seed_relay_fork_unsupported",
-                    fork_version = %version,
-                    fork_epoch = epoch,
-                    fork_time = time,
-                    relay = %relay,
-                    "Ethereum fork {version} activates at epoch {epoch}, unix time {time}, and the seed relay {relay} \
-                     does not accept its version: ship a relay and a node release for it, and repoint the receiver \
-                     through the timelock before then, or the turns' seeds fall back to the backup seed"
+                    "Ethereum fork {version} activates at epoch {}, unix time {time}, and the seed relay {relay} does \
+                     not accept its version: ship a relay and a node release for it, and repoint the receiver through \
+                     the timelock before then, or the turns' seeds fall back to the backup seed",
+                    fork.epoch
                 )
             };
         }
-        if critical { alert!(error) } else { alert!(warn) }
+        if time.saturating_sub(now) <= self.fork_critical_lead.as_secs() { alert!(error) } else { alert!(warn) }
     }
 }
 
 /// The scheduled forks to check against the relay, with their activation times, earliest first: the current one,
 /// the latest at or before the receiver's time, and every one activating within `lead` of it after. A fork whose
-/// epoch the clock cannot hold, as a far-future placeholder's, is never watched.
-fn watched(schedule: &[ScheduledFork], view: &ReceiverView, lead: Duration) -> Vec<(u64, ScheduledFork)> {
+/// epoch the clock cannot hold, as a far-future placeholder's, is never watched. `None` when no fork is current.
+fn watched(schedule: &[ScheduledFork], view: &ReceiverView, lead: Duration) -> Option<Vec<(u64, ScheduledFork)>> {
     let epoch_secs = SLOTS_PER_EPOCH * SECONDS_PER_SLOT;
     let mut forks: Vec<(u64, ScheduledFork)> = schedule
         .iter()
         .filter_map(|fork| Some((fork.epoch.checked_mul(epoch_secs)?.checked_add(view.genesis)?, *fork)))
         .collect();
     forks.sort_by_key(|(time, _)| *time);
-    let current = forks.iter().rposition(|(time, _)| *time <= view.time);
-    forks
-        .into_iter()
-        .enumerate()
-        .filter(|&(at, (time, _))| Some(at) == current || (time > view.time && time - view.time <= lead.as_secs()))
-        .map(|(_, fork)| fork)
-        .collect()
+    let current = forks.iter().rposition(|(time, _)| *time <= view.time)?;
+    Some(
+        forks
+            .into_iter()
+            .enumerate()
+            .filter(|&(at, (time, _))| at == current || (time > view.time && time - view.time <= lead.as_secs()))
+            .map(|(_, fork)| fork)
+            .collect(),
+    )
 }

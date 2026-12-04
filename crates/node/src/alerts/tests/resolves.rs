@@ -14,6 +14,20 @@ fn past_the_cap_the_quietest_episode_is_forgotten_and_its_resolve_pages_nothing(
 }
 
 #[test]
+fn a_warning_that_becomes_critical_pages_at_once_and_a_repeat_of_a_critical_does_not() {
+    let mut episodes = Episodes::new(Duration::from_secs(10));
+    let t0 = Instant::now();
+    let mut line = alert("fork", 1);
+    line.severity = Some(Severity::Warning);
+    assert_eq!(episodes.on_line(line.clone(), t0).map(|page| page.severity), Some(Severity::Warning));
+    assert_eq!(episodes.on_line(line, t0 + Duration::from_secs(1)), None);
+    let paged = episodes.on_line(alert("fork", 1), t0 + Duration::from_secs(2));
+    assert_eq!(paged.map(|page| page.severity), Some(Severity::Critical));
+    assert_eq!(episodes.on_line(alert("fork", 1), t0 + Duration::from_secs(3)), None);
+    assert_eq!(episodes.on_line(resolve("fork", 1), t0).map(|page| page.severity), Some(Severity::Critical));
+}
+
+#[test]
 fn a_resolve_with_no_open_episode_pages_nothing_however_often_it_repeats() {
     let mut episodes = Episodes::new(Duration::from_secs(10));
     let t0 = Instant::now();
