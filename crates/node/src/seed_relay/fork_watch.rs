@@ -8,8 +8,8 @@
 //! `fork_critical_lead` of it, up to and past its activation.
 //!
 //! The alert carries no field, so its episode has one key whichever fork, epoch or relay it names (the message
-//! does): every healthy poll logs its resolve, which ends an episode a restart with another relay left open and pages
-//! nothing otherwise. A schedule or relay read that fails, or a schedule that names no current fork, leaves it as it
+//! does): a process's first healthy poll, and the first after it raised the alert, log its resolve, which ends an
+//! episode a restart with another relay left open. A schedule or relay read that fails, or a schedule that names no current fork, leaves it as it
 //! was, and `seed_relay_fork_watch_unreadable` warns once that has gone on for `UNREADABLE_AFTER`.
 //!
 //! The schedule is the beacon node's word alone, as the host reaches it: the host can hide a scheduled fork, so no
@@ -21,6 +21,7 @@ use alloy::primitives::{Address, Bytes};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
+use super::balance::Standing;
 use super::schedule::{SECONDS_PER_SLOT, SLOTS_PER_EPOCH};
 use super::{ReceiverView, SeedChains, SeedRelayer};
 
@@ -34,11 +35,12 @@ pub(crate) struct ScheduledFork {
     pub epoch: u64,
 }
 
-/// Whether the watch has been unable to read, and since when.
+/// Since when the watch has been unable to read, and whether each of its alerts is open.
 #[derive(Default)]
 pub(super) struct WatchState {
     unreadable_since: Option<Instant>,
-    unreadable: bool,
+    unreadable: Standing,
+    unsupported: Standing,
 }
 
 /// A watched fork the relay refuses, with the time it activates at.
@@ -55,20 +57,22 @@ impl<C: SeedChains> SeedRelayer<C> {
         match self.find_unsupported(view).await {
             Ok(Some(open)) => {
                 self.recovered_fork_watch();
+                self.fork_watch.unsupported.open();
                 self.raise_fork(open, view.time);
             }
             Ok(None) => {
                 self.recovered_fork_watch();
-                info!(
-                    alert_resolved = "seed_relay_fork_unsupported",
-                    "no fork within the lead is one the relay refuses"
-                );
+                if self.fork_watch.unsupported.clear() {
+                    info!(
+                        alert_resolved = "seed_relay_fork_unsupported",
+                        "no fork within the lead is one the relay refuses"
+                    );
+                }
             }
             Err(error) => {
                 let since = *self.fork_watch.unreadable_since.get_or_insert_with(Instant::now);
                 warn!("the fork watch could not read: {error:#}");
-                if since.elapsed() >= UNREADABLE_AFTER && !self.fork_watch.unreadable {
-                    self.fork_watch.unreadable = true;
+                if since.elapsed() >= UNREADABLE_AFTER && self.fork_watch.unreadable.open() {
                     warn!(
                         alert = "seed_relay_fork_watch_unreadable",
                         "the seed relay's fork watch has been unreadable for {:?}, so seed_relay_fork_unsupported \
@@ -100,7 +104,7 @@ impl<C: SeedChains> SeedRelayer<C> {
     /// Ends an episode of `seed_relay_fork_watch_unreadable`.
     fn recovered_fork_watch(&mut self) {
         self.fork_watch.unreadable_since = None;
-        if std::mem::take(&mut self.fork_watch.unreadable) {
+        if self.fork_watch.unreadable.clear() {
             info!(alert_resolved = "seed_relay_fork_watch_unreadable", "the fork schedule and the relay read again");
         }
     }

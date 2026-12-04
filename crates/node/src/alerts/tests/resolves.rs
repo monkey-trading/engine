@@ -21,8 +21,16 @@ fn a_warning_that_becomes_critical_pages_at_once_and_a_repeat_of_a_critical_does
     line.severity = Some(Severity::Warning);
     assert_eq!(episodes.on_line(line.clone(), t0).map(|page| page.severity), Some(Severity::Warning));
     assert_eq!(episodes.on_line(line, t0 + Duration::from_secs(1)), None);
+    assert_eq!(episodes.take_closing(), None);
     let paged = episodes.on_line(alert("fork", 1), t0 + Duration::from_secs(2));
     assert_eq!(paged.map(|page| page.severity), Some(Severity::Critical));
+    // The Warning route's episode ends as the Critical route's starts, once.
+    let closing = episodes.take_closing().unwrap();
+    assert_eq!(
+        (closing.status, closing.severity, closing.key.as_str()),
+        (Status::Resolved, Severity::Warning, "fork{market=1}")
+    );
+    assert_eq!(episodes.take_closing(), None);
     assert_eq!(episodes.on_line(alert("fork", 1), t0 + Duration::from_secs(3)), None);
     assert_eq!(episodes.on_line(resolve("fork", 1), t0).map(|page| page.severity), Some(Severity::Critical));
 }

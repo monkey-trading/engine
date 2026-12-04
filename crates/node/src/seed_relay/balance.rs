@@ -8,6 +8,38 @@ use tracing::{info, warn};
 
 use super::{SeedChains, SeedRelayer};
 
+/// Whether an alert is open, as this process knows it. A process starts not knowing: the outbox resumes the episodes
+/// an earlier one left open, so the first time the alert is found clear its resolve is logged, whatever this process
+/// raised.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Standing {
+    #[default]
+    Unknown,
+    Open,
+    Clear,
+}
+
+impl Standing {
+    /// Whether a resolve is due now that the alert is found clear: it was open, or not known to be clear.
+    pub(super) fn clear(&mut self) -> bool {
+        std::mem::replace(self, Self::Clear) != Self::Clear
+    }
+
+    /// Whether the alert is to be raised now that it holds: not already raised by this process.
+    pub(super) fn open(&mut self) -> bool {
+        std::mem::replace(self, Self::Open) != Self::Open
+    }
+}
+
+/// What the balance check remembers between polls.
+#[derive(Default)]
+pub(super) struct BalanceState {
+    /// Since when the relayer's balance has been unreadable.
+    unreadable_since: Option<Instant>,
+    unreadable: Standing,
+    unfunded: Standing,
+}
+
 /// How long the balance may stay unreadable before the relayer warns: `seed_relayer_unfunded` and the
 /// balance gauge cannot move meanwhile, though relays keep spending the key.
 pub(super) const UNREADABLE_AFTER: Duration = Duration::from_secs(600);
@@ -21,9 +53,8 @@ impl<C: SeedChains> SeedRelayer<C> {
         let balance = match self.chains.balance().await {
             Ok(balance) => balance,
             Err(error) => {
-                let since = *self.unreadable_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= UNREADABLE_AFTER && !self.unreadable {
-                    self.unreadable = true;
+                let since = *self.balance.unreadable_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= UNREADABLE_AFTER && self.balance.unreadable.open() {
                     warn!(
                         alert = "seed_relayer_balance_unreadable",
                         relayer = %self.relayer,
@@ -35,21 +66,21 @@ impl<C: SeedChains> SeedRelayer<C> {
                 return;
             }
         };
-        self.unreadable_since = None;
-        if std::mem::take(&mut self.unreadable) {
+        self.balance.unreadable_since = None;
+        if self.balance.unreadable.clear() {
             info!(alert_resolved = "seed_relayer_balance_unreadable", relayer = %self.relayer, "the balance reads again");
         }
         let ether = format_ether(balance);
         self.metrics.balance_eth.set(ether.parse().unwrap_or(f64::NAN));
         if balance < self.min_balance {
-            self.unfunded = true;
+            self.balance.unfunded.open();
             warn!(
                 alert = "seed_relayer_unfunded",
                 relayer = %self.relayer,
                 "the seed relayer holds {ether} ETH, below {}: relays stop when it cannot pay for one",
                 format_ether(self.min_balance)
             );
-        } else if std::mem::take(&mut self.unfunded) {
+        } else if self.balance.unfunded.clear() {
             info!(alert_resolved = "seed_relayer_unfunded", relayer = %self.relayer, "the seed relayer holds {ether} ETH");
         }
     }

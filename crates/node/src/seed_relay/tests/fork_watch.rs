@@ -127,11 +127,30 @@ async fn a_healthy_poll_resolves_an_episode_a_restart_left_open() {
     schedule(&fake, vec![FULU_AT_GENESIS, fork(&fake, NEXT, 10 * DAY)]);
     relayer(&fake).poll().await;
     assert_eq!(named(&mut alerts, "seed_relay_fork_unsupported").len(), 1);
-    // The relay is replaced and the node restarts with no memory of the alert: its first healthy poll resolves it, under
-    // the key it was raised with.
+    // The relay is replaced and the node restarts with no memory of the alert: its first healthy poll resolves it,
+    // under the key it was raised with, and its later ones log nothing more.
     fake.accept(NEXT);
-    relayer(&fake).poll().await;
+    let mut restarted = relayer(&fake);
+    restarted.poll().await;
     assert_eq!(named(&mut resolved, "seed_relay_fork_unsupported").len(), 1);
+    restarted.poll().await;
+    assert!(named(&mut resolved, "seed_relay_fork_unsupported").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_onto_a_readable_watch_resolves_the_unreadable_alert_an_earlier_process_raised() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let fake = Fake::new(slot_past(FINAL + 2));
+    *fake.watch.error.lock().unwrap() = Some("the beacon node answered 404".to_owned());
+    let mut before = relayer(&fake);
+    before.poll().await;
+    tokio::time::advance(UNREADABLE_AFTER).await;
+    before.poll().await;
+    assert_eq!(named(&mut alerts, "seed_relay_fork_watch_unreadable").len(), 1);
+    // Another beacon node is configured, and the node restarts.
+    *fake.watch.error.lock().unwrap() = None;
+    relayer(&fake).poll().await;
+    assert_eq!(named(&mut resolved, "seed_relay_fork_watch_unreadable").len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

@@ -21,25 +21,27 @@ struct Episode {
 pub struct Episodes {
     quiet: Duration,
     tracked: BTreeMap<String, Episode>,
+    /// The Warning route's end of an episode that escalated, for the router to queue before the Critical page.
+    closing: Option<Page>,
 }
 
 impl Episodes {
     #[cfg(test)]
     /// No episodes yet; an alert repeating within `quiet` of its last line does not page.
     pub fn new(quiet: Duration) -> Self {
-        Self { quiet, tracked: BTreeMap::new() }
+        Self { quiet, tracked: BTreeMap::new(), closing: None }
     }
 
     /// The episodes still open at `now` (key and severity) from before a restart, so their
     /// resolves still page.
     pub fn resumed(quiet: Duration, open: impl IntoIterator<Item = (String, Severity)>, now: Instant) -> Self {
         let tracked = open.into_iter().map(|(key, severity)| (key, Episode { severity, last_seen: now })).collect();
-        Self { quiet, tracked }
+        Self { quiet, tracked, closing: None }
     }
 
-    /// The page `line` calls for at `now`, if it calls for one. An alert pages unless its key last
-    /// fired within the quiet period, but for one that raises the episode's severity to Critical. A resolve pages only when it ends a tracked episode, on that
-    /// episode's severity; one with no open episode (a healthy tick re-asserting health) pages nothing.
+    /// The page `line` calls for at `now`, if it calls for one. An alert pages unless its key last fired within the
+    /// quiet period, but for one that raises the episode's severity to Critical. A resolve pages only when it ends a
+    /// tracked episode, on that episode's severity; one with no open episode (a healthy tick re-asserting health) pages nothing.
     pub fn on_line(&mut self, line: AlertLine, now: Instant) -> Option<Page> {
         let key = line.key();
         let Some(severity) = line.severity else {
@@ -54,6 +56,9 @@ impl Episodes {
             if repeat && !escalated {
                 return None;
             }
+            if escalated {
+                self.closing = Some(Page::new(line.clone(), key.clone(), Status::Resolved, Severity::Warning));
+            }
             episode.severity = severity;
             return Some(Page::new(line, key, Status::Firing, severity));
         }
@@ -65,6 +70,12 @@ impl Episodes {
         }
         self.tracked.insert(key.clone(), Episode { severity, last_seen: now });
         Some(Page::new(line, key, Status::Firing, severity))
+    }
+
+    /// The page that ends on the Warning route the episode `on_line` just escalated, if it did: the Critical route
+    /// then ends it, so each route sees one start and one end.
+    pub fn take_closing(&mut self) -> Option<Page> {
+        self.closing.take()
     }
 
     /// Stops tracking `key`, whose page was not queued, so its next alert pages again.

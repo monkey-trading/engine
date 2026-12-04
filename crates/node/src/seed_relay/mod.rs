@@ -10,6 +10,8 @@
 //! - raises `seed_missing` (Critical) while that turn has no seed, once an earlier turn has had one;
 //! - reads the relayer's balance and raises `seed_relayer_unfunded` (Warning) below `min_balance`, and
 //!   `seed_relayer_balance_unreadable` (Warning) once it has stayed unreadable for ten minutes;
+//! - reads the beacon node's fork schedule and raises `seed_relay_fork_unsupported` for a fork the relay does not
+//!   accept, and `seed_relay_fork_watch_unreadable` (Warning) once that read has failed for ten minutes;
 //! - relays the earlier of the two later turns that has no seed: from the beacon node's finalized
 //!   header, or its child when the child carries no execution payload, the EIP-4788 entry that holds its
 //!   root, found through the Ethereum quorum, and its state's proof, in the layout the relay reads the
@@ -61,6 +63,7 @@ use crate::config::{NodeConfig, SeedRelaySection};
 use crate::custody::ContractQuorum;
 use crate::metrics::{FloatGauge, Metrics};
 use crate::seed_relay::abi::ISeedRelay;
+use crate::seed_relay::balance::BalanceState;
 use crate::seed_relay::beacon::BeaconApi;
 use crate::seed_relay::chains::Chains;
 use crate::seed_relay::ethereum::{Ethereum, RelayIdentity};
@@ -92,8 +95,9 @@ pub(crate) trait SeedChains {
     fn state_fork(&self, slot: u64) -> impl Future<Output = anyhow::Result<[u8; 4]>> + Send;
     /// The serialized state after the block at `slot`.
     fn state(&self, slot: u64) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send;
-    /// The beacon node's fork schedule, and whether the relay at `relay` accepts states of a fork version.
+    /// The forks the beacon node schedules.
     fn fork_schedule(&self) -> impl Future<Output = anyhow::Result<Vec<ScheduledFork>>> + Send;
+    /// Whether the relay at `relay` accepts states of fork `version`.
     fn relay_accepts(&self, relay: Address, version: [u8; 4]) -> impl Future<Output = anyhow::Result<bool>> + Send;
     /// The layout the relay reads states of fork `version` in, or `None` for a fork it refuses.
     fn fork_layout(&self, version: [u8; 4]) -> impl Future<Output = anyhow::Result<Option<Layout>>> + Send;
@@ -179,10 +183,7 @@ pub(crate) struct SeedRelayer<C> {
     proven: Option<Proven>,
     missing: bool,
     failing: bool,
-    unfunded: bool,
-    /// Since when the relayer's balance has been unreadable, and whether that has been alerted.
-    unreadable_since: Option<Instant>,
-    unreadable: bool,
+    balance: BalanceState,
     fork_watch: WatchState,
 }
 
@@ -218,9 +219,7 @@ impl<C: SeedChains> SeedRelayer<C> {
             proven: None,
             missing: false,
             failing: false,
-            unfunded: false,
-            unreadable_since: None,
-            unreadable: false,
+            balance: BalanceState::default(),
             fork_watch: WatchState::default(),
         }
     }

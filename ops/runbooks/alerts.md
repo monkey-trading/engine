@@ -37,7 +37,9 @@ page carries these fields:
 - `summary`, the log line's `fields`, and its `context`.
 
 Each page is delivered at least once. A repeat with the same key does not page again until the alert
-has been quiet for `alerts.episode_quiet`. Each page is stored in the alert outbox before it is
+has been quiet for `alerts.episode_quiet`, but for a Warning that becomes Critical: it pages the
+Critical route at once, and ends its episode on the Warning route in the same moment, so each route
+sees one start and one end. Each page is stored in the alert outbox before it is
 first posted, so it survives a restart.
 
 Without a webhook, the alerts of that severity are only logged. A trading server whose enclave or
