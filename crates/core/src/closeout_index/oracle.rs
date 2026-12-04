@@ -172,7 +172,7 @@ impl Engine {
     /// level its step scored it at, `scored`, which the earlier closes of its group may have moved.
     pub(crate) fn oracle_scored_level(&self, market: MarketId, scored: usize, price_move: bool) {
         if self.closeout_index.oracle.verify && price_move && self.protocol_version >= ProtocolVersion::V105 {
-            let paid = self.projected_stress_level(market, self.house_nav());
+            let paid = self.projected_stress_level_after(market, self.house_nav(), &[]);
             assert_eq!(paid, scored, "a close-out's fill pays the stress level its step scored it at");
         }
     }
