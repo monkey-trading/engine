@@ -606,4 +606,8 @@ pub enum ProtocolVersion {
     /// position's guaranteed stop, fixed for its life; the premium is paid, as a guaranteed stop's is, only when
     /// the level fires, and held back with the most the position can lose while it is open. A sell only reduces.
     V103,
+    /// A portfolio close-out scores each later member of a group at the stress level its fill pays once the earlier
+    /// members are closed, which counts a market and its knock-out markets as one exposure: the earlier closes move
+    /// that exposure, so a member's fill could pay a level other than the one its step scored it at.
+    V105,
 }
