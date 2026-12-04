@@ -142,7 +142,7 @@ pub struct OptionSurface {
 /// Error cases:
 /// - a fraction of a millisecond
 pub(crate) fn check_whole_millisecond(expiry: DateTime<Utc>) -> Result<(), String> {
-    if expiry.timestamp_subsec_nanos() % 1_000_000 != 0 {
+    if !expiry.timestamp_subsec_nanos().is_multiple_of(1_000_000) {
         return Err("option expiry must be a whole millisecond".into());
     }
     Ok(())
