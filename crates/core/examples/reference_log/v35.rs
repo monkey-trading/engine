@@ -40,6 +40,7 @@ pub(crate) fn session(h: &mut Harness) {
             rollover: None,
             corporate_bounds: None,
             portfolio_grid: None,
+            options: None,
             effective_at,
             score_tiers: None,
         })

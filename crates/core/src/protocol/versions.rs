@@ -606,4 +606,8 @@ pub enum ProtocolVersion {
     /// position's guaranteed stop, fixed for its life; the premium is paid, as a guaranteed stop's is, only when
     /// the level fires, and held back with the most the position can lose while it is open. A sell only reduces.
     V103,
+    /// Option series (`options`): a market whose mark is derived, the price of a European option on another
+    /// market's index from the operator's volatility surface for its expiry and the sequenced time, under bounds
+    /// the parameters name. A series is listed but never open, so nothing trades it yet.
+    V104,
 }

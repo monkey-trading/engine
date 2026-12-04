@@ -241,6 +241,7 @@ async fn dev_scenario_close_outs_read_the_portfolio_requirement() {
             rollover: None,
             corporate_bounds: None,
             portfolio_grid: Some(grid),
+            options: None,
             effective_at: at,
             score_tiers: None,
         })

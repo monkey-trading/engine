@@ -69,6 +69,7 @@ fn rollover_notice(rollover: Rollover, effective_at: Millis) -> AdminCommand {
         rollover: Some(rollover),
         corporate_bounds: None,
         portfolio_grid: None,
+        options: None,
         effective_at,
     })
 }

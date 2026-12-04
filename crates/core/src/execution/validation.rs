@@ -100,6 +100,10 @@ impl Engine {
         if market.spec.knock_out.is_some() && self.protocol_version < ProtocolVersion::V103 {
             return invalid("a knock-out market trades from V103");
         }
+        // An option series takes no order of any kind yet, a resting one included.
+        if market.spec.option.is_some() {
+            return Err(Reject::MarketClosed);
+        }
         if !qty.is_valid_input() {
             return invalid("qty out of range");
         }

@@ -107,9 +107,14 @@ impl Engine {
             return Err(format!("market id {} is the senior notes' own", spec.id));
         }
         self.check_corporate_listing(spec)?;
-        self.check_listing_ceilings(spec)?;
-        self.check_markout_floor(spec)?;
-        self.check_level_distance_listing(spec)?;
+        self.check_option_listing(spec)?;
+        // An option series prices nothing and closes nothing yet, so the ceiling, markout floor and minimum
+        // level distance that a fill's pricing reads are not asked of it.
+        if spec.option.is_none() {
+            self.check_listing_ceilings(spec)?;
+            self.check_markout_floor(spec)?;
+            self.check_level_distance_listing(spec)?;
+        }
         if let Some(guaranteed) = &spec.guaranteed_stop {
             self.check_guaranteed_headroom(guaranteed)?;
         }

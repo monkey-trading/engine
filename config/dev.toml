@@ -319,6 +319,21 @@ volume_tiers = [
   { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000 },
 ]
 
+# From protocol V104 the bounds an option's volatility surface stays inside (`options`), which change only by a notice or a vote: a
+# series lists only while they exist. These are TEST FIXTURES, not calibrated values. min_vol and max_vol bound
+# the annual volatility an option is priced at, a surface's level moves at most max_level_step over one
+# surface_ttl_ms, its skew and curvature stay inside their maxima, a surface prices for surface_ttl_ms after it is set, and no
+# more than max_series series are ever listed. A dev log started before these were added needs a fresh start, as
+# its genesis parameters differ.
+[genesis.params.options]
+min_vol = "0.2"
+max_vol = "2.5"
+max_skew = "1.5"
+max_curvature = "5"
+max_level_step = "0.1"
+surface_ttl_ms = 600000
+max_series = 400
+
 # From protocol V81 close-outs read the account's portfolio requirement under this grid, and the
 # account read serves its breakdown. These are TEST FIXTURES, not calibrated values: #914 proposes
 # production's. BTC-USD and ETH-USD move with a common factor, ETH-USD 1.25 times as far as BTC-USD,

@@ -394,6 +394,9 @@ pub enum AdminCommand {
     /// From `V70`, records the fault proof contract the node mirrors and the penalty a proven fault
     /// carries. The node alone sequences it, from its config; a log records it once.
     SetFaultProof(FaultProofConfig),
+    /// From `V104`, signed: sets an expiry's option volatility surface within the parameters' bounds and
+    /// reprices its series (`options`).
+    SetOptionSurface(crate::options::SurfaceChange),
     /// From `V78`, signed: shows `text` to clients as the operator's status notice, replacing the one in
     /// force (`notice`).
     SetNotice {

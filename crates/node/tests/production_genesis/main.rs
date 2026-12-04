@@ -159,6 +159,7 @@ fn the_production_genesis_applies_the_launch_decisions() {
             portfolio_grid: dev.params.portfolio_grid.clone(),
             // A labelled fixture in dev; production's is the owner's decision on #1508 (`guaranteed` checks it).
             guaranteed_stop_total_cap_bps: dev.params.guaranteed_stop_total_cap_bps,
+            options: dev.params.options,
             ..production.params.clone()
         },
         dev.params

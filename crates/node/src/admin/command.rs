@@ -47,6 +47,7 @@ impl AdminAction {
                 AdminCommand::SetNotice { text }
             }
             AdminAction::ClearNotice => AdminCommand::ClearNotice,
+            AdminAction::SetOptionSurface(args) => AdminCommand::SetOptionSurface(args.into()),
             AdminAction::SetStressFloor { level, market } => AdminCommand::SetStressFloor { market, level },
             AdminAction::SetReduceOnly { reduce_only, market } => AdminCommand::SetReduceOnly { market, reduce_only },
             AdminAction::AnnounceParams {
@@ -59,6 +60,7 @@ impl AdminAction {
                 rollover_from,
                 corporate_bounds_from,
                 portfolio_grid,
+                options_from,
                 effective_at,
             } => {
                 let stress = stress_from.map(|file| read_params(&file).map(|params| StressSettings::of(&params)));
@@ -68,6 +70,9 @@ impl AdminAction {
                 let rollover = rollover_from.map(|file| read_params(&file).map(|params| params.rollover));
                 let bounds = corporate_bounds_from.map(|file| read_params(&file).map(|params| params.corporate_bounds));
                 let grid = portfolio_grid.map(|file| read_grid(&file));
+                let options = options_from.map(|file| {
+                    read_params(&file)?.options.with_context(|| format!("{} names no [options]", file.display()))
+                });
                 AdminCommand::AnnounceParams(ParamsNotice {
                     profit_fee_bps,
                     closeout_level_bps,
@@ -78,6 +83,7 @@ impl AdminAction {
                     rollover: rollover.transpose()?,
                     corporate_bounds: bounds.transpose()?,
                     portfolio_grid: grid.transpose()?,
+                    options: options.transpose()?,
                     effective_at: effective_at.timestamp_millis(),
                 })
             }

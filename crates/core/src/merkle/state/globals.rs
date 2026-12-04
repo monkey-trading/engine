@@ -21,6 +21,7 @@ use crate::merkle::state::is_zero;
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
+use crate::options::Surfaces;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::staking::Staking;
@@ -97,6 +98,9 @@ pub(super) struct Globals<'a> {
     /// From `V94`; omitted until a factory is recorded, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     sub_account_factory: &'a Option<SubAccountFactory>,
+    /// From `V104`; omitted until a surface is set, so earlier roots stand.
+    #[serde(skip_serializing_if = "Surfaces::is_default")]
+    options: &'a Surfaces,
 }
 
 impl Engine {
@@ -156,6 +160,7 @@ impl Engine {
             governance,
             operator_faults,
             notice,
+            options,
             // Each award has a leaf of its own (`merkle::award_key`).
             awards: _,
             award_cap,
@@ -222,6 +227,7 @@ impl Engine {
             carried_from,
             carry,
             sub_account_factory,
+            options,
         }
     }
 }

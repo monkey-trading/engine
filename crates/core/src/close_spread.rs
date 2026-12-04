@@ -329,7 +329,9 @@ impl Engine {
         self.check_ceilings_cover_v52(version)?;
         let missing: Vec<_> = self
             .markets
-            .keys()
+            .iter()
+            .filter(|(_, market)| market.spec.option.is_none())
+            .map(|(id, _)| id)
             .filter(|id| !self.close_spread_ceilings.as_ref().is_some_and(|ceilings| ceilings.contains_key(*id)))
             .collect();
         if !missing.is_empty() {

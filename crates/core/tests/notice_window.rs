@@ -288,6 +288,7 @@ fn params_notice(effective_at: Millis) -> ParamsNotice {
         rollover: None,
         corporate_bounds: None,
         portfolio_grid: None,
+        options: None,
         effective_at,
     }
 }

@@ -145,15 +145,8 @@ fn each_action_builds_its_admin_command() {
             vec!["announce-params", "--profit-fee-bps", "1200", "--effective-at", "2027-01-01T00:00:00Z"],
             AdminCommand::AnnounceParams(ParamsNotice {
                 profit_fee_bps: Some(1_200),
-                closeout_level_bps: None,
-                stress: None,
-                score_tiers: None,
-                profit_fee_curve: None,
-                volume_tiers: None,
-                rollover: None,
-                corporate_bounds: None,
-                portfolio_grid: None,
                 effective_at: 1_798_761_600_000,
+                ..ParamsNotice::default()
             }),
         ),
         (
