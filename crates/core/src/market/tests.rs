@@ -161,9 +161,25 @@ fn a_weekend_margin_raises_each_band_to_at_least_its_rate() {
 }
 
 #[test]
+fn a_knock_out_market_takes_neither_a_tiers_floor_nor_its_discount_but_keeps_the_weekend_rate() {
+    use crate::knock_out::{KnockOutDirection, KnockOutSpec};
+    let tier = TierMargin { floor_bps: 200, discount_bps: 3_000, weekend_bps: 0 };
+    let oil = commodity(0, weekly());
+    assert_eq!(oil.tier_margin_for(tier), tier);
+    let knock_out =
+        MarketSpec { knock_out: Some(KnockOutSpec { direction: KnockOutDirection::Bull, underlying: 0 }), ..oil };
+    assert_eq!(knock_out.tier_margin_for(tier), TierMargin::NONE);
+    assert_eq!(knock_out.tier_margin_for(tier.over(150)), TierMargin::NONE.over(150));
+    // Its bands charge as listed: a 1% band stays 1%, not 0.7%, and no floor raises it.
+    let rate = |margin: TierMargin| margin.rate(100);
+    assert_eq!((rate(tier), rate(knock_out.tier_margin_for(tier))), (200, 100));
+}
+
+#[test]
 fn a_margin_floor_raises_each_band_to_it_and_a_zero_floor_leaves_the_margin() {
     let oil = commodity(0, weekly());
-    let at = |floor_bps, notional: &str| oil.floored_margin_for(d(notional), floor_bps, Rounding::Up);
+    let at =
+        |floor_bps, notional: &str| oil.floored_margin_for(d(notional), TierMargin::floor(floor_bps), Rounding::Up);
     // 1% to 2m and 5% above: a 5% floor raises the first band only, 2% the first band to 2%.
     assert_eq!((at(500, "1000000"), at(500, "-3000000")), (d("50000"), d("150000")));
     assert_eq!(at(200, "3000000"), d("90000"));
@@ -172,8 +188,8 @@ fn a_margin_floor_raises_each_band_to_it_and_a_zero_floor_leaves_the_margin() {
         assert_eq!(at(0, notional), oil.weekend_margin_for(d(notional), Rounding::Up), "{notional}");
     }
     // Rising bands peak in the first: 100x at 1%, 20x under a 5% floor, and 33.333333333x under 3%.
-    assert_eq!((oil.max_leverage(0), oil.max_leverage(500)), (d("100"), d("20")));
-    assert_eq!(oil.max_leverage(300), d("33.333333333"));
+    assert_eq!((oil.max_leverage(TierMargin::floor(0)), oil.max_leverage(TierMargin::floor(500))), (d("100"), d("20")));
+    assert_eq!(oil.max_leverage(TierMargin::floor(300)), d("33.333333333"));
 }
 
 #[test]
@@ -186,21 +202,24 @@ fn the_maximum_leverage_is_the_lowest_average_rate_a_position_reaches() {
     // A restriction's 10% on the first $1M over 5% above: a position approaches 20x as it grows, and a
     // 15% floor holds every band at 6.666666666x.
     let restricted = bands(serde_json::json!([{ "up_to": "1000000", "bps": 1000 }, { "bps": 500 }]));
-    assert_eq!((restricted.max_leverage(0), restricted.max_leverage(1_500)), (d("20"), d("6.666666666")));
+    assert_eq!(
+        (restricted.max_leverage(TierMargin::floor(0)), restricted.max_leverage(TierMargin::floor(1_500))),
+        (d("20"), d("6.666666666"))
+    );
     // 1% to $1M, 10% to $2M and 2% above: $1M at its band's end is the most, 100x, above the 50x the
     // last band approaches.
     let dipped = bands(serde_json::json!([
         { "up_to": "1000000", "bps": 100 }, { "up_to": "2000000", "bps": 1000 }, { "bps": 200 }
     ]));
-    assert_eq!(dipped.max_leverage(0), d("100"));
+    assert_eq!(dipped.max_leverage(TierMargin::floor(0)), d("100"));
     // 5% to $1M, 1% to $2M and 4% above: at $2M the average is 3%, 33.333333333x, above both bands'.
     let valley = bands(serde_json::json!([
         { "up_to": "1000000", "bps": 500 }, { "up_to": "2000000", "bps": 100 }, { "bps": 400 }
     ]));
-    assert_eq!(valley.max_leverage(0), d("33.333333333"));
+    assert_eq!(valley.max_leverage(TierMargin::floor(0)), d("33.333333333"));
     // A first band of one raw unit charges that unit whole, rounded up, so no position takes its 1%.
     let sliver = bands(serde_json::json!([{ "up_to": "0.000000001", "bps": 100 }, { "bps": 10000 }]));
-    assert_eq!(sliver.max_leverage(0), d("1"));
+    assert_eq!(sliver.max_leverage(TierMargin::floor(0)), d("1"));
 }
 
 #[test]

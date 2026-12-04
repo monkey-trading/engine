@@ -8,6 +8,8 @@ mod bounds;
 #[path = "guaranteed_stops/caps.rs"]
 mod caps;
 mod common;
+#[path = "guaranteed_stops/discount.rs"]
+mod discount;
 #[path = "guaranteed_stops/distances.rs"]
 mod distances;
 #[path = "guaranteed_stops/grid.rs"]

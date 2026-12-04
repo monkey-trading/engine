@@ -128,6 +128,7 @@ fn tier(threshold: i64, day_divisor: i64, best_price_share_bps: i64) -> VolumeTi
         fee_discount_bps: 0,
         financing_discount_bps: 0,
         emissions_boost_bps: 0,
+        margin_discount_bps: 0,
     }
 }
 
@@ -180,4 +181,28 @@ fn the_boost_grows_the_weight_left_after_the_emission_debt() {
         _ => None,
     });
     assert_eq!(weight, Some(usd(50)), "{events:?}");
+}
+
+#[test]
+fn the_discount_in_force_is_the_tables_capped_by_the_close_out_level_in_force() {
+    // A restriction can raise the close-out level over discounts set under a lower one, and a vote can restore a
+    // discount while it holds: the cap is read where the discount applies, so neither leaves an account opening below
+    // its close-out level, and lowering the level restores the table's.
+    let discounted = |bps| VolumeTier { margin_discount_bps: bps, ..tier(25_000_000, 5, 10_000) };
+    let tier_3 = discounted(3_000);
+    let mut engine = Engine::new();
+    engine.protocol_version = ProtocolVersion::V106;
+    engine.params = Some(crate::params::ProtocolParams { closeout_level_bps: 5_000, ..crate::params::tests::params() });
+    let in_force = |engine: &Engine| engine.tier_margin_of(Some(&tier_3)).discount_bps;
+    assert_eq!(in_force(&engine), 3_000);
+    for (level, expected) in [(7_000, 3_000), (7_500, 2_500), (9_000, 1_000), (10_000, 0), (5_000, 3_000)] {
+        engine.params.as_mut().unwrap().closeout_level_bps = level;
+        assert_eq!(in_force(&engine), expected, "level {level}");
+        // The rate is never below the close-out level's share of the band.
+        let margin = engine.tier_margin_of(Some(&tier_3));
+        assert!(margin.rate(10_000) >= level, "level {level}");
+    }
+    // Before the version no discount is read, whatever the table names.
+    engine.protocol_version = ProtocolVersion::V103;
+    assert_eq!(in_force(&engine), 0);
 }

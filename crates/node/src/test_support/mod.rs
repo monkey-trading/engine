@@ -4,6 +4,7 @@
 mod alerts;
 mod copy;
 mod covered;
+mod dev_config;
 pub(crate) mod events;
 mod guaranteed;
 mod ports;
@@ -13,6 +14,7 @@ mod scratch;
 mod staking_rpc;
 pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_everywhere, capture_field};
 pub use copy::copy_dir;
+pub use dev_config::{dev_config, dev_config_with_fixtures};
 pub use events::every_event;
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
@@ -50,7 +52,7 @@ pub use written::Written;
 use crate::api::Signing;
 use crate::clock::test_clock::TestClock;
 use crate::clock::{Clock, SystemClock};
-use crate::config::{HistorySection, NodeConfig};
+use crate::config::HistorySection;
 use crate::history::{History, HistoryCheck, HistoryEvent};
 use crate::log::{self, LogEntry, LogReader, Manifest, Offset, SegmentedLog};
 use crate::metrics::Metrics;
@@ -295,11 +297,6 @@ mod tests;
 pub fn own_operator_key() -> String {
     let key = SigningKey::generate();
     format!("0x{}", hex::encode(key.verifying_key().to_sec1_point(false).as_bytes()))
-}
-
-/// The committed dev config.
-pub fn dev_config() -> NodeConfig {
-    NodeConfig::load(Path::new(DEV_CONFIG)).expect("dev config loads")
 }
 
 /// A sequencer's channel that answers the API's reads from an engine with no market, for a test API with none:

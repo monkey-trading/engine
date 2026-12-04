@@ -6,7 +6,8 @@
 //! - **A price move,** and every other check but a weekend gap's start: the close-out level of the
 //!   requirement at the market's bands, each position valued at the index a close-out fills at, or at
 //!   its last mark while its market cannot trade; positions in markets that can trade now may close.
-//! - **A weekend gap's start:** the requirement in full with the weekend margins (`Basis::Weekend`), at
+//! - **A weekend gap's start:** the requirement in full with the weekend margins (`Basis::Weekend`), each band at the
+//!   account's tier discount, at
 //!   the marks; positions in the closing markets that the weekend close-out can fill at their marks may
 //!   close.
 //!
@@ -56,8 +57,9 @@ use crate::volume_tier::ClosedOut;
 pub(crate) enum CloseoutContext<'a> {
     /// A price move, and every other check but a weekend gap's start, at the close-out level `level_bps`.
     Price { level_bps: i64 },
-    /// A weekend gap's start at `at` over the markets in `closing`.
-    Weekend { at: Millis, closing: &'a BTreeSet<MarketId> },
+    /// A weekend gap's start at `at` over the markets in `closing`, for an account whose tier discount is
+    /// `discount_bps`.
+    Weekend { at: Millis, closing: &'a BTreeSet<MarketId>, discount_bps: i64 },
 }
 
 /// One step of a portfolio close-out: the positions it closes, in market order, with the account's
@@ -108,7 +110,7 @@ impl CloseoutContext<'_> {
     fn basis(&self) -> Basis {
         match *self {
             CloseoutContext::Price { .. } => Basis::Market,
-            CloseoutContext::Weekend { at, .. } => Basis::Weekend { at },
+            CloseoutContext::Weekend { at, discount_bps, .. } => Basis::Weekend { at, discount_bps },
         }
     }
 

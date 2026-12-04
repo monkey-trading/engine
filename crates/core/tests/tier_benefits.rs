@@ -338,6 +338,7 @@ fn tiers(version: ProtocolVersion) -> Vec<VolumeTier> {
                 fee_discount_bps: if named { ACTIVATION_FEE_DISCOUNTS_BPS[at] } else { 0 },
                 financing_discount_bps: if named { ACTIVATION_FINANCING_DISCOUNTS_BPS[at] } else { 0 },
                 emissions_boost_bps: if named { ACTIVATION_EMISSIONS_BOOSTS_BPS[at] } else { 0 },
+                margin_discount_bps: 0,
             }
         })
         .collect()

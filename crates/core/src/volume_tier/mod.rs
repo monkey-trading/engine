@@ -16,6 +16,9 @@
 //!   bound, rounded down, and at most the second bound. No tier changes a spread rate.
 //! - **Earned leverage** (`leverage`), from `V64`. A tier's margin floor raises each margin band of
 //!   the account's initial requirement to at least the floor; close-outs read the market's bands.
+//! - **Margin discount** (`leverage`), from `V106`. A tier takes a share off every margin band of the account's
+//!   initial requirement, so a higher tier opens at more than the market's own leverage, never below a weekend
+//!   margin and never more than the close-out level in force leaves; close-outs read the market's bands.
 //! - **Request and order limits** (`limits`), from `V66`. A tier's resting-order limit caps the orders an
 //!   account rests at once, and its request rate is what the node admits the account's signed requests at.
 //! - **Benefits** (`benefits`), from `V68`. Tiers 2 and 3 take a share off the base profit fee and the
@@ -55,7 +58,8 @@ pub use benefits::{ACTIVATION_EMISSIONS_BOOSTS_BPS, ACTIVATION_FEE_DISCOUNTS_BPS
 mod bounds;
 pub(crate) use bounds::spend_volume_tier_notice;
 mod leverage;
-pub use leverage::ACTIVATION_MARGIN_FLOORS_BPS;
+pub use leverage::{ACTIVATION_MARGIN_FLOORS_BPS, TierMargin};
+pub(crate) use leverage::{check_margin_discounts, names_margin_discounts};
 mod limits;
 pub(crate) use limits::names_limits;
 pub use limits::{
@@ -115,6 +119,10 @@ pub struct VolumeTier {
     /// weighs 1.25 times; zero for none, and left out of the encoding then.
     #[serde(default, skip_serializing_if = "is_default")]
     pub emissions_boost_bps: i64,
+    /// From `V106`, the share the tier takes off every margin band of the account's initial requirement, in
+    /// bps (`leverage`); zero for none, and left out of the encoding then.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub margin_discount_bps: i64,
 }
 
 /// An account's volume as the account read gives it.
@@ -147,6 +155,10 @@ pub struct VolumeStanding {
     /// From `V68`, the share the tier adds to the account's emission weight, in bps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emissions_boost_bps: Option<i64>,
+    /// From `V106`, the share the tier takes off every margin band of the account's initial requirement now, in
+    /// bps: the table's, at most what the close-out level in force leaves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_discount_bps: Option<i64>,
 }
 
 /// How far an account is towards one tier.
@@ -250,6 +262,7 @@ pub fn launch_volume_tiers() -> Vec<VolumeTier> {
             fee_discount_bps: 0,
             financing_discount_bps: 0,
             emissions_boost_bps: 0,
+            margin_discount_bps: 0,
         })
         .collect()
 }
@@ -259,8 +272,8 @@ pub fn launch_volume_tiers() -> Vec<VolumeTier> {
 /// divisors from 1 to `WINDOW_DAYS`, shares from 1 to 100000 bps that never fall with the tier, and
 /// margin floors from 0 to 10000 bps that never rise with it, and resting-order limits and request rates
 /// that are named for every tier or none, in 1..=1000 and 1..=`MAX_REQUESTS_PER_SECOND`,
-/// and never fall with it, and fee discounts, financing discounts and emissions boosts within their maxima
-/// that never fall with the tier either.
+/// and never fall with it, and fee discounts, financing discounts, emissions boosts and margin discounts
+/// within their maxima that never fall with the tier either.
 /// Error cases:
 /// - more than `MAX_VOLUME_TIERS` tiers
 /// - a first tier with a threshold or a day divisor that needs anything
@@ -272,6 +285,7 @@ pub fn launch_volume_tiers() -> Vec<VolumeTier> {
 ///   below that of the tier before it
 /// - a fee discount, financing discount or emissions boost above its maximum, or below that of the tier
 ///   before it
+/// - a margin discount above its maximum, tier 0's above zero, or one below that of the tier before it
 pub fn validate_volume_tiers(tiers: &[VolumeTier]) -> Result<(), String> {
     if tiers.len() > MAX_VOLUME_TIERS {
         return Err(format!("volume_tiers has more than {MAX_VOLUME_TIERS} tiers"));
@@ -298,6 +312,7 @@ pub fn validate_volume_tiers(tiers: &[VolumeTier]) -> Result<(), String> {
         return Err(format!("margin_floor_bps must be in 0..={MAX_MARGIN_FLOOR_BPS} and never rise with the tier"));
     }
     limits::validate_limits(tiers)?;
+    leverage::validate_margin_discounts(tiers)?;
     benefits::validate_benefits(tiers)
 }
 
@@ -429,6 +444,8 @@ impl Engine {
             fee_discount_bps,
             financing_discount_bps,
             emissions_boost_bps,
+            margin_discount_bps: (self.protocol_version >= ProtocolVersion::V106)
+                .then(|| self.tier_margin_of(Some(&tiers[tier])).discount_bps),
         })
     }
 }

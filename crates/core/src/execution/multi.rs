@@ -86,9 +86,10 @@ impl Engine {
                 }
             }
         }
-        let floor_bps = self.margin_floor_of(self.tier_in_force(account));
+        let tier_margin = self.tier_margin_of(self.tier_in_force(account));
         let fills: Vec<LegFill> = filled.iter().map(|(_, fill)| *fill).collect();
-        if let Err(reason) = self.check_multi_margin(&self.accounts[&account], undo.account_before(), &fills, floor_bps)
+        if let Err(reason) =
+            self.check_multi_margin(&self.accounts[&account], undo.account_before(), &fills, tier_margin)
         {
             self.rollback_multi(undo, events, start);
             return reject(None, reason, events);

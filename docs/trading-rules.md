@@ -390,6 +390,10 @@ position opened and closed within a minute adds nothing. The volume from closing
 five seconds after the trade, unless you reopen the position at the same price within those five
 seconds. A close-out counts at once.
 
+A tier can also take a share off every margin band of the initial requirement, so that a higher tier
+opens at more than the market's own leverage, as [Margin and close-out](#margin-and-close-out)
+describes. The launch tiers take none.
+
 If your tier falls, no working order is cancelled and no position is closed. Only new orders beyond
 the lower tier's limits are refused.
 
@@ -424,9 +428,13 @@ the margin less its floor share. Exposure that offsets nothing keeps its full ma
 portfolio requirement is never above the margin at the market's bands.
 
 Opening or increasing a position, and making a withdrawal, must leave your equity at or above the
-initial margin requirement. The initial requirement is the portfolio requirement at the market's bands,
-at every volume tier, so a position on its own reaches the market's own leverage, and a hedged book in
-an offset group can reach more.
+initial margin requirement. The initial requirement is the portfolio requirement at the market's bands
+less the share your volume tier takes off each band, rounded up to the basis point, and never below a market's
+weekend margin while it applies. The share is never more than what leaves the initial requirement at the
+close-out level, so a raised close-out level can lower it. A position on its own reaches the market's own
+leverage at a tier that takes nothing off, and more at one that does, and a hedged book in an offset group
+can reach more. A close-out on a price move always reads the market's bands, without the share; a weekend
+closure's start reads the share your tier took off at that time, as described under Market closures.
 A group gives no credit to the initial requirement while one of its markets that you hold cannot be
 traded, because it is closed or has no price.
 
@@ -472,7 +480,9 @@ limits.
 The engine can apply a weekend margin, which is a higher margin over a market's closures of 40 hours
 or more. No market carries one. A weekend margin can be added to a market only after seven days'
 public notice. A market given one would raise only its own margin over its closures, and each offset
-group would keep its credit.
+group would keep its credit. The margin its closure starts at reads each of your positions at the share
+your volume tier takes off, as the margin required ahead of the closure does, with the weekend margin
+not lowered by it.
 
 ## Sub-accounts
 
@@ -602,7 +612,8 @@ launch:
 - the fee at each holding time can never fall below its launch value;
 - each spread stays between its launch rate and twice that rate;
 - each margin stays at or above its launch rate;
-- each volume tier's benefits stay at or below their launch values.
+- each volume tier's benefits and margin discount stay at or below their launch values, and a margin
+  discount never falls as the tier rises.
 
 Once a market is listed, the operator can close it, shorten its trading hours or bring a closure
 forward only with seven days' public notice.

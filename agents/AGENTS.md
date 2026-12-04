@@ -49,7 +49,13 @@ an index: load only the rule whose hint matches the current action.
   launch, with each tier's spread from its launch spread to twice it, and from `V61` measured from the launch table at an activation, a ceiling adoption's bound first listing held to it when adopted, and a closing lot joining another only when the order of their units does not matter; from `V64` earned leverage in
   `volume_tier/leverage.rs`: a tier's margin floor raises each margin band of the initial requirement
   that new risk and withdrawals meet, band by band with the weekend margin, while close-outs read the
-  market's bands, the floors moved only with the table and never below launch's, `tests/earned_leverage.rs`; from `V66` request and order limits in
+  market's bands, the floors moved only with the table and never below launch's, `tests/earned_leverage.rs`; from `V106`
+  a tier's margin discount takes a share off each of those bands first, rounded up to the bp, the weekend margin a
+  rate it does not lower, the floor the least a discounted band charges, the discount capped where it is read by the
+  close-out level in force, a price close-out still reading the market's bands and a weekend gap's start the
+  discount of the tier then (`weekend/mod.rs`, `Engine::gap_margin`; `volume_tier/leverage.rs`, `TierMargin`), the discounts moved only with the table, never above launch's or
+  falling with the tier, zero at tier 0 and at most 50%, and the account read and the preview stating the discounted
+  leverage (`tests/margin_discount.rs`, `tests/tier_margin_discount_bounds.rs`); from `V66` request and order limits in
   `volume_tier/limits.rs`: a tier's resting-order limit replaces the parameters' cap, a new resting order past it
   refused as `TierOrderLimit` naming the tier while orders already resting stay, and its request rate is what the node
   admits a credited account's signed requests at, the limits moved only with the table and never above launch's,
@@ -1142,6 +1148,10 @@ an index: load only the rule whose hint matches the current action.
   tier falling thirty days on with the short left open, a withdrawal stopped at the initial
   requirement, the close-out at BTC's own bands, the account read's requirements, withdrawable cash
   and leverage, restart and replay;
+  `dev-margin-discount.sh`, the V106 margin discount on a dev node under `dev.toml`'s fixture discounts: a fresh wallet's
+  $198k BTC short at BTC's own 1% band, then 0.9%, 0.8% and 0.7% of the position at tiers 1 to 3 with the account read's
+  requirement and leverage and an order refused at the discounted requirement, BTC rising closing it out at the market's
+  bands and not the discounted ones, restart and replay;
   `dev-flow-report.sh`, the flow report on a dev node's log: BTC and ETH fills before and after a publication with the index
   set at each horizon, the report's markouts against the hand-worked ones from the log's directory and its archive URL,
   and no account in it;
@@ -1481,7 +1491,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, tier limits, volume benefits, portfolio margin, position levels, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -1904,6 +1914,9 @@ Run from the repo root:
 - Earned leverage dev scenario: `./scripts/dev-earned-leverage.sh` (runs the isolated access-screened
   BTC trading and withdrawals through three tiers and thirty days, with the account read, on
   deterministic time, restart and public replay)
+- Margin discount dev scenario: `./scripts/dev-margin-discount.sh` (runs the isolated access-screened BTC
+  trading through four tiers under `config/dev.toml`'s fixture discounts, with the signed order route and the
+  account read, on deterministic time, restart and public replay)
 - Volume benefits dev scenario: `./scripts/dev-volume-benefits.sh` (runs the isolated access-screened BTC
   fee, financing and MONKEY emissions scenario at tiers 2 and 0 with deterministic time, restart and public replay)
 - Senior notes dev scenario: `./scripts/dev-senior-notes.sh` (runs the isolated access-screened subscription,
