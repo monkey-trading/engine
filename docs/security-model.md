@@ -319,10 +319,8 @@ Known limits:
   price. The exposure caps bound the house's net position in each market, but not that loss.
 - A pair of opposite positions in two accounts leaves the house's net position unchanged, so no cap
   limits it. Across a reopening, one account keeps its gain while the house bears the other's loss
-  beyond its equity. Held across every weekend, such pairs lose money on average at volume tier 0's
-  limit of 20 times leverage on every market, and at tier 1's limit of 50 times they pay only on WTI.
-- At a market's own leverage, from volume tier 2, pairs held across every weekend pay on average on
-  WTI, Japan 225, silver and US Tech 100, and the take grows with the margin posted, as
+  beyond its equity. Every tier trades at a market's own leverage, at which pairs held across every
+  weekend pay on average on WTI, Japan 225, silver and US Tech 100, and the take grows with the margin posted, as
   [the launch-caps study](../research/launch-caps/README.md#paired-positions-across-session-gaps)
   measures for each market. A single gap wider than a position's margin and spreads pays a pair at
   any tier.
