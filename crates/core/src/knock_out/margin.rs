@@ -136,7 +136,11 @@ impl Engine {
         let away = distance.max(floor_bps);
         let bear = self.knock_out_spec(id)?.direction == KnockOutDirection::Bear;
         // No level is offered where the nearest is beyond the maximum distance or a bear's bound of twice the price.
-        if self.guaranteed_max_distance_bps(id, spec).is_some_and(|max| away > max) || away >= 10_000 {
+        let over = |max| away > max;
+        if spec.max_distance_bps.is_some_and(|max| floor_bps > max)
+            || self.guaranteed_max_distance_bps(id, spec).is_some_and(over)
+            || away >= 10_000
+        {
             return Some(Fixed::ZERO);
         }
         // The rate a level that far away is set at, from `V102` rising with its distance, on the notional at the

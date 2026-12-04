@@ -235,9 +235,9 @@ so you can never lose more than the margin held for it.
   guaranteed-stop distance. To add then, close the position and open it again at a level that meets them.
 - The level is a guaranteed stop, so it also lies at most the market's guaranteed-stop maximum distance from the
   price, which widens under stress as the minimum does, and the minimum distance widens by the multiples the market
-  names for its stress levels. Where a tier's margin floor is wider than the maximum distance, no level meets both
-  and the order is refused: at tier 0, a market whose maximum distance is under 5% takes no knock-out until the
-  account reaches tier 1. An add holds the held level to the maximum distance too.
+  names for its stress levels. Where a tier's margin floor is wider than the maximum distance the market names, before
+  any widening by stress, no level meets both and the order is refused, whatever the stress level: a tier with a
+  floor of 5% takes no knock-out in a market whose maximum distance is under 5%. An add holds the held level to the maximum distance too.
 - The premium is the market's guaranteed-stop rate on the position's value at the level, and where the market
   names a premium that rises with distance, that rate is set when you open the position, from the level's distance
   beyond the minimum, and kept for the position, an add included. You pay it only if the level is reached. While the position is open it is held back from your cash, and a position closed before the

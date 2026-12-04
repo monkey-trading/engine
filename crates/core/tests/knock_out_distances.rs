@@ -78,3 +78,40 @@ fn a_premium_that_rises_with_distance_is_recorded_with_the_level_and_paid_at_it(
     });
     assert_eq!(paid, Some(standing.premium), "{events:?}");
 }
+
+#[test]
+fn an_add_keeps_the_premium_rate_recorded_with_the_level() {
+    let rising = GuaranteedStopSpec { max_distance_bps: Some(2_500), premium_slope_milli: Some(10_000), ..SPEC };
+    let (mut h, a) = funded_with(rising);
+    assert!(filled(&open_with(&mut h, &a, BULL, Side::Buy, "1", "100100", guaranteed("85000"))));
+    let held = h.engine.accounts()[&a.account].levels[&BULL].premium_tenth_bps.expect("recorded");
+    // The price rises, so a level set now at the same figure would be much further away and pay a higher rate.
+    h.advance(60_001);
+    h.price(BTC, "110000");
+    let preview = h.engine.preview_knock_out(a.account, BULL, Side::Buy, f("1"), Some(f("85000"))).expect("credited");
+    assert!(filled(&open_with(&mut h, &a, BULL, Side::Buy, "1", "110100", guaranteed("85000"))));
+    assert_eq!(h.engine.accounts()[&a.account].levels[&BULL].premium_tenth_bps, Some(held), "the rate stays");
+    // The preview and the account read show the premium at that rate on both units.
+    let standing = h.engine.knock_out_standing(a.account)[&BULL];
+    assert_eq!(preview.knock_out.expect("a knock-out's terms").premium, standing.premium);
+    let one_unit_at_held = {
+        let (mut flat, b) = funded_with(rising);
+        assert!(filled(&open_with(&mut flat, &b, BULL, Side::Buy, "2", "100100", guaranteed("85000"))));
+        flat.engine.knock_out_standing(b.account)[&BULL].premium
+    };
+    assert_eq!(standing.premium, one_unit_at_held, "two units at the held rate, as if opened together");
+}
+
+#[test]
+fn a_tier_floor_wider_than_the_unwidened_maximum_leaves_no_level_at_any_stress() {
+    let multiples = Some(StressMultiples { level_1_bps: 30_000, level_2_bps: 30_000 });
+    let (mut h, a) =
+        funded_with(GuaranteedStopSpec { max_distance_bps: Some(400), stress_multiples: multiples, ..SPEC });
+    let read = |h: &common::Harness| h.engine.margin_standing(a.account).expect("credited").max_leverage[&BULL];
+    assert_eq!(read(&h), f("0"));
+    // At stress level 1 the maximum widens to 12%, past tier 0's 5% floor, but the refusal does not come and go.
+    h.operator_admin(AdminCommand::SetStressFloor { market: Some(BTC), level: 1 });
+    assert_eq!(read(&h), f("0"));
+    let events = open_with(&mut h, &a, BULL, Side::Buy, "1", "100100", guaranteed("92000"));
+    assert!(matches!(refused(&events), Reject::KnockOutUnavailable { .. }), "{events:?}");
+}
