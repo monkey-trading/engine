@@ -1722,6 +1722,23 @@ server answers the CA's TLS-ALPN-01 validation itself. `engine ct-watch`, which 
 enclave, raises the Critical alert `unattested_certificate` for a certificate for the domain whose
 key no verified attestation names.
 
+The X25519MLKEM768 key exchange combines X25519 with the post-quantum ML-KEM-768, so a recorded
+session stays private unless both are broken.
+
+- The trading server's API takes it from any client that lists it, in whatever order the client lists
+  its groups.
+- On every connection the trading server makes, it offers X25519MLKEM768 first, and the other side
+  chooses.
+- `engine admin` and `engine ct-watch`'s reads of the trading server offer nothing else, so they refuse a
+  peer without ML-KEM in the trading server's place.
+- Links between trading servers offer it first and still accept a classical exchange, so a rotation set can
+  mix this release with an earlier one while it upgrades. These links are a standby's or member's follow of
+  the operator's stream, its standby-key vouch request, its archive and daily-snapshot reads, a successor's
+  copy of its predecessor's log and a promoted member's fetch of missing commands.
+- While the operator's stream agrees on a classical exchange, the follower raises the Warning
+  `peer_tls_classical` naming the operator. What these links carry is public log data and signed answers,
+  checked against signatures either way.
+
 Known limits:
 
 - A browser that does not check the attestation also trusts any other certificate a CA issues for
@@ -1742,6 +1759,13 @@ Known limits:
 - It checks the signatures on tree heads, but not consistency or inclusion proofs, so a log that
   shows different views to different clients can hide a certificate from it. It sees only the logs
   it follows.
+- A peer that does not choose ML-KEM gets X25519, P-256 or P-384, which a quantum computer could break
+  to read a recorded session. That covers a browser without ML-KEM, a venue, provider or bucket whose
+  server prefers a classical group, and a trading server on an earlier release. Each venue connection's
+  log line names the key exchange it agreed on.
+- A CA's TLS-ALPN-01 validation of the API's domain gets the group the CA's validator prefers.
+- The trading server's own TLS key and its certificates are ECDSA, as the web PKI issues them, and a
+  third party's are whatever its CA issued. Only the key exchange is post-quantum.
 
 ## Elections and daily turns
 

@@ -16,7 +16,6 @@ use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use ppp::v2::{Builder, Command, Protocol, Version};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::ring::default_provider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use tokio::io::AsyncWriteExt;
@@ -27,7 +26,7 @@ use tokio_rustls::client::TlsStream;
 
 /// The TLS client config every connection uses.
 pub(super) fn tls_config() -> Arc<ClientConfig> {
-    let provider = Arc::new(default_provider());
+    let provider = crate::tls::hybrid_only();
     let config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .expect("TLS protocol versions")

@@ -54,7 +54,7 @@ for foundation in crates/core/src/engine/mod.rs crates/wire/src/lib.rs crates/no
   crates/node/src/trusted_time/mod.rs crates/node/src/log/mod.rs crates/node/src/sequencer/quotes.rs Cargo.lock; do
   case_ pull_request "rust image $node wasm_verifier" "$foundation"
 done
-case_ pull_request "rust ct_watch engine_build" crates/node/src/ct_watch/mod.rs
+case_ pull_request "rust ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
 case_ pull_request "rust scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
   crates/node/src/archive/uploader/tests.rs scripts/dev-log-archive.sh crates/node/src/archive/read/scenario.rs \
   crates/node/src/archive/read/segments/tests.rs scripts/dev-archive-read.sh \
@@ -142,6 +142,7 @@ case_ pull_request "soak" scripts/dev-soak.sh
 case_ pull_request "recovery_scale" scripts/dev-recovery-scale.sh
 case_ pull_request "share_feeds" scripts/dev-share-feeds.sh
 case_ pull_request "scenario_tests" scripts/dev-holding-fee.sh
+case_ pull_request "scenario_tests" scripts/dev-hybrid-tls.sh
 case_ pull_request "ct_watch contracts $anvil production_secrets log_heads engine_build" \
   scripts/dev-ct-log.py contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh

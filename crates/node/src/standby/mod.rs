@@ -50,6 +50,7 @@ pub(crate) use operator::{Followed, resolve};
 mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
+pub(crate) use tls::node_client;
 use tls::tls;
 mod replica;
 pub(crate) use replica::Follower;

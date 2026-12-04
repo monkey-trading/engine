@@ -162,13 +162,13 @@ impl Queues {
     }
 }
 
-/// The webhook HTTP client. TLS runs on rustls with the compiled-in Mozilla roots, so the host's
-/// trust store plays no part; it uses no proxy, follows no redirect, and gives every request a
-/// deadline.
+/// The webhook HTTP client. TLS runs on rustls, on the node's provider (`tls::provider`), with the
+/// compiled-in Mozilla roots, so the host's trust store plays no part; it uses no proxy, follows no
+/// redirect, and gives every request a deadline.
 /// Error cases:
 /// - the TLS or HTTP client cannot be built
 pub fn client() -> anyhow::Result<Client> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::tls::provider();
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

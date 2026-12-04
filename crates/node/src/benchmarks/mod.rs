@@ -5,7 +5,6 @@ mod schedule;
 pub use schedule::BenchmarkSchedule;
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use anyhow::{Context, ensure};
 use chrono::NaiveDate;
@@ -24,7 +23,7 @@ const MAX_PUBLISHER_BYTES: usize = 8 * 1024 * 1024;
 /// - TLS or HTTP client setup fails
 pub(crate) fn client() -> anyhow::Result<Client> {
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let tls = ClientConfig::builder_with_provider(crate::tls::provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();

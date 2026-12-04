@@ -13,7 +13,6 @@ use anyhow::{Context, ensure};
 use engine_core::types::AccountId;
 use reqwest::{Client, Url};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::ring::default_provider;
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
@@ -95,6 +94,26 @@ impl ServerCertVerifier for AnyCertificate {
     }
 }
 
+/// The client the watcher reads the node with: X25519MLKEM768 alone, since the node offers it, so
+/// nothing less is taken (`tls::hybrid_only`), and any certificate, since only the attestation is trusted.
+/// Error cases:
+/// - the TLS config or the client cannot be built
+fn node_client() -> anyhow::Result<Client> {
+    let provider = crate::tls::hybrid_only();
+    let tls = ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
+        .with_no_client_auth();
+    Client::builder()
+        .user_agent(concat!("engine-ct-watch/", env!("CARGO_PKG_VERSION")))
+        .tls_backend_preconfigured(tls)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .context("building the node HTTP client")
+}
+
 impl AttestationSource {
     /// Loads the release manifest and extra root named in `node` (whose URL the config has validated),
     /// and builds the HTTP client.
@@ -106,19 +125,7 @@ impl AttestationSource {
             .map_err(|()| anyhow::anyhow!("node.url cannot have path segments"))?
             .pop_if_empty()
             .extend(["v1", "attestation"]);
-        let provider = Arc::new(default_provider());
-        let tls = ClientConfig::builder_with_provider(provider.clone())
-            .with_safe_default_protocol_versions()?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
-            .with_no_client_auth();
-        let http = Client::builder()
-            .user_agent(concat!("engine-ct-watch/", env!("CARGO_PKG_VERSION")))
-            .tls_backend_preconfigured(tls)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .build()
-            .context("building the node HTTP client")?;
+        let http = node_client()?;
         let release = load_release(&node.release)?;
         let root_pem = node.root.as_deref().map(read_pem).transpose()?;
         Ok(Self {
@@ -204,4 +211,26 @@ pub(super) fn classify(verified: anyhow::Result<[u8; 32]>) -> Poll {
 /// - the file cannot be read
 fn read_pem(path: &Path) -> anyhow::Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+#[cfg(test)]
+mod key_exchange_tests {
+    use rustls::NamedGroup;
+
+    use super::*;
+    use crate::tls::provider;
+    use crate::tls::provider::tests::{Server, classical};
+
+    #[tokio::test]
+    async fn the_watcher_reads_the_node_on_the_hybrid_group_and_refuses_a_node_without_it() {
+        let server = Server::start(provider()).await;
+        let url = format!("https://127.0.0.1:{}/", server.port);
+        assert_eq!(node_client().unwrap().get(&url).send().await.expect("a response").status(), 200);
+        assert_eq!(server.agreed.await.expect("the server's view"), Some(NamedGroup::X25519MLKEM768));
+
+        let server = Server::start(classical()).await;
+        let url = format!("https://127.0.0.1:{}/", server.port);
+        assert!(node_client().unwrap().get(&url).send().await.is_err(), "no hybrid group");
+        assert_eq!(server.agreed.await.expect("the server's view"), None);
+    }
 }

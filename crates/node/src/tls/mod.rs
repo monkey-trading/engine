@@ -2,6 +2,8 @@
 //! alter client traffic, under the connection caps and timeouts in `[api]`. The key is generated
 //! in the enclave and leaves it only sealed or encrypted to an attested successor (`tee::keys`);
 //! without `[tee.sealing]`, a restart makes a new one, and a new attestation.
+//! The key exchange is X25519MLKEM768, X25519 and ML-KEM-768 together, with a client that offers it,
+//! and X25519, P-256 or P-384 with one that does not, as browsers without ML-KEM (`provider`).
 //! What makes the key trustworthy is the attestation, whose bundle carries the SHA-256 of its DER
 //! SubjectPublicKeyInfo in bytes 73..105 (see `tee::AttestationBundle`). A client that has checked
 //! the quote, and that the bundle hashes to its report data, pins that hash, which is the key pin
@@ -27,11 +29,11 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rcgen::{CertificateParams, DnType, KeyPair, PublicKeyData, SanType};
-use rustls::ServerConfig;
-use rustls::crypto::ring::default_provider;
+use rustls::crypto::CryptoProvider;
 use rustls::server::Acceptor;
 use rustls::sign::CertifiedKey;
 use rustls::version::TLS13;
+use rustls::{NamedGroup, ServerConfig};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -45,11 +47,13 @@ use tracing::debug;
 
 pub mod acme;
 mod certificates;
+pub(crate) mod provider;
 mod proxy;
 use crate::config::ApiSection;
 use crate::limits::{ApiLimits, ConnectionCaps, ConnectionSlot, ThrottledAlert};
 pub use crate::tls::certificates::TlsKey;
 use crate::tls::certificates::{Answering, Served, load_key};
+pub(crate) use crate::tls::provider::{hybrid_only, provider};
 use crate::tls::proxy::client_behind;
 
 /// The ALPN protocol of a TLS-ALPN-01 validation (RFC 8737).
@@ -64,11 +68,13 @@ pub struct TlsIdentity {
     pub key: TlsKey,
 }
 
-/// The server configs a connection's ClientHello picks between: the API's, and the one that
-/// answers a TLS-ALPN-01 validation.
+/// The server configs a connection's ClientHello picks between: the API's for a client that offers
+/// X25519MLKEM768, which takes nothing else; the API's for one that does not, which falls back to
+/// X25519, P-256 or P-384; and the one that answers a TLS-ALPN-01 validation.
 #[derive(Clone)]
 pub struct Acceptors {
     api: Arc<ServerConfig>,
+    hybrid: Arc<ServerConfig>,
     validation: Arc<ServerConfig>,
 }
 
@@ -169,7 +175,7 @@ impl TlsIdentity {
     /// Error cases:
     /// - the certificate or a server config cannot be built
     pub fn new(key_pair: KeyPair) -> anyhow::Result<Self> {
-        let provider = Arc::new(default_provider());
+        let provider = provider();
         let mut params =
             CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()]).context("certificate parameters")?;
         params.subject_alt_names.push(SanType::IpAddress(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
@@ -180,12 +186,16 @@ impl TlsIdentity {
 
         let (served, served_rx) = watch::channel(Arc::new(CertifiedKey::new(vec![cert.der().clone()], signer.clone())));
         let (challenge, challenge_rx) = watch::channel(None);
-        let mut api = ServerConfig::builder_with_provider(provider.clone())
-            .with_protocol_versions(&[&TLS13])
-            .context("TLS protocol versions")?
-            .with_no_client_auth()
-            .with_cert_resolver(Arc::new(Served(served_rx)));
-        api.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let api_on = |provider: Arc<CryptoProvider>| -> anyhow::Result<Arc<ServerConfig>> {
+            let mut api = ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&TLS13])
+                .context("TLS protocol versions")?
+                .with_no_client_auth()
+                .with_cert_resolver(Arc::new(Served(served_rx.clone())));
+            api.alpn_protocols = vec![b"http/1.1".to_vec()];
+            Ok(Arc::new(api))
+        };
+        let (api, hybrid) = (api_on(provider.clone())?, api_on(hybrid_only())?);
         let mut validation = ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .context("TLS protocol versions")?
@@ -193,7 +203,7 @@ impl TlsIdentity {
             .with_cert_resolver(Arc::new(Answering(challenge_rx)));
         validation.alpn_protocols = vec![ACME_TLS_ALPN.to_vec()];
         Ok(Self {
-            acceptors: Acceptors { api: Arc::new(api), validation: Arc::new(validation) },
+            acceptors: Acceptors { api, hybrid, validation: Arc::new(validation) },
             public_key_sha256,
             key: TlsKey::new(provider, key_pair, signer, public_key_sha256, served, challenge),
         })
@@ -289,14 +299,19 @@ pub async fn serve(
 
 /// Completes the handshake under the config the ClientHello asks for: a validation, which offers
 /// `acme-tls/1`, gets the challenge certificate for its server name, or no handshake when nothing
-/// is being validated for that name; every other hello gets the API's config.
+/// is being validated for that name; every other hello gets the API's config. rustls takes the first
+/// group in the client's own order that it supports, so a client that lists X25519MLKEM768 anywhere
+/// gets the config that supports nothing else, and a key share for it by retry if it sent none.
 /// Error cases:
 /// - the client sends no ClientHello, or the handshake fails
 async fn accept(tcp: TcpStream, acceptors: &Acceptors) -> io::Result<Accepted> {
     let start = LazyConfigAcceptor::new(Acceptor::default(), tcp).await?;
     let validating = start.client_hello().alpn().is_some_and(|mut offered| offered.any(|p| p == ACME_TLS_ALPN));
     if !validating {
-        return Ok(Accepted::Api(Box::new(start.into_stream(acceptors.api.clone()).await?)));
+        let hybrid =
+            start.client_hello().named_groups().is_some_and(|groups| groups.contains(&NamedGroup::X25519MLKEM768));
+        let api = if hybrid { &acceptors.hybrid } else { &acceptors.api };
+        return Ok(Accepted::Api(Box::new(start.into_stream(api.clone()).await?)));
     }
     let mut stream = start.into_stream(acceptors.validation.clone()).await?;
     // The validator learns everything from the handshake (RFC 8737 §3); a failed close leaves

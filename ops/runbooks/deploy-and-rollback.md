@@ -64,6 +64,14 @@ needs its own approval, and an approval for one step does not cover the next.
   because it neither reads the running release's challenge nor signs its request with a standby key.
   **A rollback to a release from before the check therefore goes through
   [New keys](key-recovery.md#new-keys), never a `predecessor` file.**
+- **From the release with hybrid TLS, the operator's tools refuse a trading server from before it.**
+  `engine admin`, the benchmark worker it runs and `engine ct-watch` take only the X25519MLKEM768 key
+  exchange, which a trading server from before that release does not offer, so they fail its TLS handshake.
+  Links between trading servers still accept a classical exchange, and a follower whose operator offers
+  none raises `peer_tls_classical`.
+  - Upgrade every trading server, the operator in effect first, before any standby, member or tool.
+  - Keep the previous release's `engine admin` and `engine ct-watch` binaries. A rollback to a release from
+    before hybrid TLS needs them, and so does a benchmark worker that runs against it.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

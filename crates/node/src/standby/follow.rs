@@ -112,6 +112,7 @@ pub(super) async fn follow_until(
         }
         Err(e) => return Err(e).with_context(|| format!("connecting to {url}")),
     };
+    copied.key_exchange(&followed.origin, super::tls::agreed_key_exchange(stream.get_ref()));
     let mut verifier = engine_wire::FrameVerifier::new(
         followed.enclave.0,
         engine_wire::Deployment {

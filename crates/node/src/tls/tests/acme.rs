@@ -141,11 +141,11 @@ async fn a_validation_that_stalls_mid_handshake_is_closed_at_the_timeout() {
     let _answer = node.key.answer(DOMAIN, DIGEST).unwrap();
     // A ClientHello offering acme-tls/1 for the domain, then nothing: the server answers and waits
     // for the client's Finished.
-    let mut config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+    let mut config = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Unverified(Arc::new(default_provider()))))
+        .with_custom_certificate_verifier(Arc::new(Unverified(provider())))
         .with_no_client_auth();
     config.alpn_protocols = vec![ACME_TLS_ALPN.to_vec()];
     let mut hello = Vec::new();
@@ -172,7 +172,7 @@ impl TestNode {
     /// Error cases:
     /// - the connection or handshake fails
     async fn handshake(&self, server_name: &str, alpn: &[u8]) -> io::Result<ClientTls<TcpStream>> {
-        let provider = Arc::new(default_provider());
+        let provider = provider();
         let verifier = Arc::new(Unverified(provider.clone()));
         let mut config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -192,7 +192,7 @@ impl TestNode {
     async fn verified(&self, root: &CertificateDer<'static>) -> io::Result<ClientTls<TcpStream>> {
         let mut roots = RootCertStore::empty();
         roots.add(root.clone()).unwrap();
-        let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        let config = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)

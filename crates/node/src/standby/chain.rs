@@ -15,6 +15,8 @@ use std::path::Path;
 use anyhow::Context as _;
 use engine_core::eip712::{self, B256};
 use engine_core::types::AccountId;
+use rustls::NamedGroup;
+use tracing::{info, warn};
 
 use crate::log::command_seal::{checkpoint_link, command_link};
 use crate::log::{Checkpoint, CheckpointDomain, LogEntry, Offset, offset_of};
@@ -36,6 +38,19 @@ pub(crate) struct Chain {
     repeat: Option<usize>,
     /// The operator's head as its last signed heartbeat named it: how far behind the copy is.
     operator_head: Option<Offset>,
+    /// What the operator's streams last agreed on, for the `peer_tls_classical` alert.
+    key_exchange: KeyExchange,
+}
+
+/// What the operator's streams last agreed on, as far as this process has seen.
+#[derive(Default)]
+enum KeyExchange {
+    /// Nothing yet: an episode an earlier process opened may still be open.
+    #[default]
+    Unseen,
+    Hybrid,
+    /// A classical exchange with this operator, whose `peer_tls_classical` episode is open.
+    Classical(String),
 }
 
 /// What an entry the operator streams is to the copy.
@@ -71,7 +86,46 @@ impl Chain {
     /// An empty copy's chain, for the commands the enclave `standby.enclave` names seals in `domain`.
     pub(super) fn new(domain: CheckpointDomain, enclave: AccountId) -> Self {
         let signers = [enclave].into_iter().collect();
-        Self { domain, signers, link: B256::default(), tail: Vec::new(), repeat: None, operator_head: None }
+        Self {
+            domain,
+            signers,
+            link: B256::default(),
+            tail: Vec::new(),
+            repeat: None,
+            operator_head: None,
+            key_exchange: KeyExchange::Unseen,
+        }
+    }
+
+    /// Records the key exchange `peer`'s stream agreed on: raises the Warning `peer_tls_classical` for a
+    /// classical one, once per episode, and resolves the open episode once a stream agrees on
+    /// X25519MLKEM768. The first hybrid stream a process sees resolves `peer`'s episode too, which an
+    /// earlier process may have left open; the alert router drops a resolution with none open. A stream
+    /// without TLS, a development stand-in, records nothing.
+    pub(super) fn key_exchange(&mut self, peer: &str, agreed: Option<NamedGroup>) {
+        let Some(agreed) = agreed else { return };
+        if agreed == NamedGroup::X25519MLKEM768 {
+            let paged = match std::mem::replace(&mut self.key_exchange, KeyExchange::Hybrid) {
+                KeyExchange::Hybrid => return,
+                KeyExchange::Unseen => peer.to_owned(),
+                KeyExchange::Classical(paged) => paged,
+            };
+            info!(alert_resolved = "peer_tls_classical", peer = %paged, "the operator's stream agrees on X25519MLKEM768");
+            return;
+        }
+        if matches!(&self.key_exchange, KeyExchange::Classical(paged) if paged == peer) {
+            return;
+        }
+        if let KeyExchange::Classical(paged) =
+            std::mem::replace(&mut self.key_exchange, KeyExchange::Classical(peer.to_owned()))
+        {
+            info!(alert_resolved = "peer_tls_classical", peer = %paged, "following another operator");
+        }
+        warn!(
+            alert = "peer_tls_classical",
+            peer,
+            "the operator's stream agreed on {agreed:?}, not X25519MLKEM768: it runs a release from before hybrid TLS"
+        );
     }
 
     /// Takes the copy's next entry as read from its own files, which hold only what the stream or

@@ -3,7 +3,6 @@
 //! list. Nothing fetched here is trusted: `engine_verify` checks it against roots pinned in the
 //! binary, so the service, a mirror, or the network can make a verification fail, never pass.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -39,7 +38,7 @@ impl<'a> Collateral<'a> {
     /// Error cases:
     /// - the TLS or HTTP client cannot be built
     pub fn new(base: &'a str, processor: &'a str) -> anyhow::Result<Self> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls::provider();
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let tls = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
