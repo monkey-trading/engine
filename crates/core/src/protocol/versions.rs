@@ -610,4 +610,8 @@ pub enum ProtocolVersion {
     /// market's index from the operator's volatility surface for its expiry and the sequenced time, under bounds
     /// the parameters name. A series is listed but never open, so nothing trades it yet.
     V104,
+    /// A portfolio close-out scores each later member of a group at the stress level its fill pays once the earlier
+    /// members are closed, which counts a market and its knock-out markets as one exposure: the earlier closes move
+    /// that exposure, so a member's fill could pay a level other than the one its step scored it at.
+    V105,
 }

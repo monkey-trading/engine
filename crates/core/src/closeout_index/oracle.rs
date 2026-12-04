@@ -168,6 +168,15 @@ impl Engine {
         }
     }
 
+    /// Under `verify`, from `V105`, checks that a portfolio close-out's fill in `market` on a price move pays the stress
+    /// level its step scored it at, `scored`, which the earlier closes of its group may have moved.
+    pub(crate) fn oracle_scored_level(&self, market: MarketId, scored: usize, price_move: bool) {
+        if self.closeout_index.oracle.verify && price_move && self.protocol_version >= ProtocolVersion::V105 {
+            let paid = self.projected_stress_level(market, self.house_nav());
+            assert_eq!(paid, scored, "a close-out's fill pays the stress level its step scored it at");
+        }
+    }
+
     /// Under `verify`, checks the index after a refresh against a full assessment of every account.
     pub(crate) fn oracle_refreshed(&self) {
         if !self.closeout_index.oracle.verify {

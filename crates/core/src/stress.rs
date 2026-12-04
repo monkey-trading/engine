@@ -137,7 +137,7 @@ impl Engine {
     /// its level, since nothing fills there but a weekend close-out, which from `V67` pays at least the level the
     /// house's loss sets (`close_out_stress_level`). From `V62` the readings include the house's loss at `nav`.
     pub(crate) fn refresh_stress(&mut self, market_id: MarketId, nav: Fixed, events: &mut Vec<Event>) {
-        let Some(reading) = self.stress_reading(market_id, nav) else { return };
+        let Some(reading) = self.stress_reading(market_id, nav, &[]) else { return };
         let params = self.params.as_ref().expect("a reading needs parameters");
         // Only a market with a reading is handed out for change, so the state root rehashes no other.
         let market = self.markets.get_mut(&market_id).expect("listed");
@@ -150,8 +150,21 @@ impl Engine {
     /// level `refresh_stress` would set first, stepped on a copy of the market's stress state, so nothing
     /// is recorded; before it, the level as it stands.
     pub(crate) fn projected_stress_level(&self, market_id: MarketId, nav: Fixed) -> usize {
+        self.projected_stress_level_after(market_id, nav, &[])
+    }
+
+    /// `projected_stress_level` once each position in `closed`, a market and the quantity its holder closes in it, is
+    /// closed: from `V105` a market's exposure counts its knock-out markets' too, so a close in one moves the
+    /// utilisation another reads.
+    pub(crate) fn projected_stress_level_after(
+        &self,
+        market_id: MarketId,
+        nav: Fixed,
+        closed: &[(MarketId, Fixed)],
+    ) -> usize {
         let stress = &self.markets[&market_id].stress;
-        let reading = self.stress_reading(market_id, nav).filter(|_| self.protocol_version >= ProtocolVersion::V13);
+        let reading =
+            self.stress_reading(market_id, nav, closed).filter(|_| self.protocol_version >= ProtocolVersion::V13);
         let (Some(reading), Some(params)) = (reading, self.params.as_ref()) else { return stress.level };
         let mut stress = stress.clone();
         step_stress(&mut stress, reading.readings, reading.mid, params, self.now);
@@ -160,7 +173,7 @@ impl Engine {
 
     /// What `refresh_stress` steps `market_id`'s level on now, at house NAV `nav`; `None` for a market
     /// that keeps its level: one closed, or with no index or no live FX index, or before parameters.
-    fn stress_reading(&self, market_id: MarketId, nav: Fixed) -> Option<StressReading> {
+    fn stress_reading(&self, market_id: MarketId, nav: Fixed, closed: &[(MarketId, Fixed)]) -> Option<StressReading> {
         let market = self.markets.get(&market_id).expect("callers pass a listed market");
         if !market.open {
             return None;
@@ -172,7 +185,12 @@ impl Engine {
         // From `V103` a knock-out market reads its underlying's combined utilisation of its underlying's cap, and an
         // underlying the same, so a market and its knock-outs take one stress level.
         let root = self.exposure_root(market_id);
-        let (qty, cap) = (self.exposure_group_qty(root), self.market_cap(&self.markets[&root].spec, nav));
+        let held = self.exposure_group_qty(root);
+        let closed_qty = closed
+            .iter()
+            .filter(|(id, _)| self.exposure_root(*id) == root)
+            .fold(Fixed::ZERO, |sum, (_, qty)| sum + *qty);
+        let (qty, cap) = (held - closed_qty, self.market_cap(&self.markets[&root].spec, nav));
         let readings = Readings {
             divergence_bps: index.divergence_bps,
             divergence_share_bps: divergence_share_bps(market, index.divergence_bps),
