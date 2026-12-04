@@ -148,14 +148,9 @@ impl Engine {
 
     /// The stress level a fill in `market_id` would pay if it ran now, at house NAV `nav`: from `V13` the
     /// level `refresh_stress` would set first, stepped on a copy of the market's stress state, so nothing
-    /// is recorded; before it, the level as it stands.
-    pub(crate) fn projected_stress_level(&self, market_id: MarketId, nav: Fixed) -> usize {
-        self.projected_stress_level_after(market_id, nav, &[])
-    }
-
-    /// `projected_stress_level` once each position in `closed`, a market and the quantity its holder closes in it, is
-    /// closed: from `V105` a market's exposure counts its knock-out markets' too, so a close in one moves the
-    /// utilisation another reads.
+    /// is recorded; before it, the level as it stands. Once each position in `closed`, a market and the quantity its
+    /// holder closes in it, is closed: from `V105` a market's exposure counts its knock-out markets' too, so a close
+    /// in one moves the utilisation another reads.
     pub(crate) fn projected_stress_level_after(
         &self,
         market_id: MarketId,
