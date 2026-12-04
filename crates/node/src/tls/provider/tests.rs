@@ -7,11 +7,12 @@ use std::io;
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::server::Acceptor;
 use rustls::{ClientConfig, NamedGroup, RootCertStore, ServerConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
-use tokio_rustls::{TlsAcceptor, TlsConnector};
+use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use super::*;
 
@@ -24,25 +25,40 @@ fn names(provider: &CryptoProvider) -> Vec<NamedGroup> {
     provider.kx_groups.iter().map(|group| group.name()).collect()
 }
 
+/// An empty 200 that closes the connection.
+const EMPTY: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+
 /// A loopback HTTPS server on a provider, under a leaf for `127.0.0.1` that its own CA issued. It takes
-/// one connection, sends the group its handshake agreed on (`None` for a failed handshake), then answers
-/// one request with an empty 200, or, if it stalls, with headers promising a body it never sends.
+/// one connection, sends the groups its client's hello offered, in the client's order, and the group its
+/// handshake agreed on (`None` for a failed handshake), then answers one request: with an empty 200, a
+/// response of the test's, or, if it stalls, headers promising a body it never sends.
 pub(crate) struct Server {
     pub(crate) port: u16,
     root: CertificateDer<'static>,
+    pub(crate) offered: oneshot::Receiver<Vec<NamedGroup>>,
     pub(crate) agreed: oneshot::Receiver<Option<NamedGroup>>,
 }
 
 impl Server {
     pub(crate) async fn start(provider: Arc<CryptoProvider>) -> Self {
-        Self::serve(provider, false).await
+        Self::serve(provider, Some(EMPTY.to_owned())).await
     }
 
     pub(crate) async fn stalling(provider: Arc<CryptoProvider>) -> Self {
-        Self::serve(provider, true).await
+        Self::serve(provider, None).await
     }
 
-    async fn serve(provider: Arc<CryptoProvider>, stall: bool) -> Self {
+    /// A server that answers its request with `response`, a whole HTTP/1.1 response.
+    pub(crate) async fn answering(provider: Arc<CryptoProvider>, response: String) -> Self {
+        Self::serve(provider, Some(response)).await
+    }
+
+    /// Its origin, `https://127.0.0.1:<port>`.
+    pub(crate) fn origin(&self) -> String {
+        format!("https://127.0.0.1:{}", self.port)
+    }
+
+    async fn serve(provider: Arc<CryptoProvider>, response: Option<String>) -> Self {
         let ca_key = KeyPair::generate().expect("a CA key");
         let mut ca = CertificateParams::new(Vec::<String>::new()).expect("CA parameters");
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -58,10 +74,15 @@ impl Server {
             .expect("a server config");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
         let port = listener.local_addr().expect("local addr").port();
-        let (agree, agreed) = oneshot::channel();
+        let ((offer, offered), (agree, agreed)) = (oneshot::channel(), oneshot::channel());
         tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.expect("a connection");
-            let Ok(mut tls) = TlsAcceptor::from(Arc::new(config)).accept(tcp).await else {
+            let Ok(start) = LazyConfigAcceptor::new(Acceptor::default(), tcp).await else {
+                let _ = (offer.send(Vec::new()), agree.send(None));
+                return;
+            };
+            let _ = offer.send(start.client_hello().named_groups().map(<[NamedGroup]>::to_vec).unwrap_or_default());
+            let Ok(mut tls) = start.into_stream(Arc::new(config)).await else {
                 let _ = agree.send(None);
                 return;
             };
@@ -73,16 +94,16 @@ impl Server {
                     Ok(n) => request.extend_from_slice(&buf[..n]),
                 }
             }
-            if stall {
+            let Some(response) = response else {
                 let _ = tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n").await;
                 // Holds the connection open past any deadline a test sets, and sends nothing more.
                 tokio::time::sleep(std::time::Duration::from_secs(300)).await;
                 return;
-            }
-            let _ = tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+            };
+            let _ = tls.write_all(response.as_bytes()).await;
             let _ = tls.shutdown().await;
         });
-        Server { port, root, agreed }
+        Server { port, root, offered, agreed }
     }
 
     /// A TLS handshake with this server from a client on `provider` that trusts its CA: the group the
@@ -132,6 +153,7 @@ async fn a_peer_without_ml_kem_connects_to_the_provider_on_x25519() {
 async fn a_hybrid_only_client_refuses_a_peer_without_ml_kem() {
     let server = Server::start(classical()).await;
     assert!(server.handshake(hybrid_only()).await.is_err(), "no common group, so no handshake");
+    assert_eq!(server.offered.await.expect("the client's hello"), [NamedGroup::X25519MLKEM768]);
     assert_eq!(server.agreed.await.expect("the server's view"), None);
 }
 

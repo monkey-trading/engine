@@ -66,7 +66,7 @@ impl PublishedSnapshots {
         let local = LocalSnapshots { path: dir, downloaded: true };
         eprintln!("downloading the daily snapshots at {url} into {}", local.path.display());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        runtime.block_on(download_listed(&archive_client(false)?, url, &local.path, last))?;
+        runtime.block_on(download_listed(&archive_client(false)?.any_origin(), url, &local.path, last))?;
         Ok(local)
     }
 }

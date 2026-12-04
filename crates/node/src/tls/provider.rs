@@ -16,9 +16,8 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(aws_lc_rs::default_provider())
 }
 
-/// For the operator's tools reaching a node, `engine admin` and `engine ct-watch`: X25519MLKEM768 alone,
-/// so a peer that cannot take it is refused. Links between nodes take `provider` instead while a rotation
-/// set may mix releases from before and after hybrid TLS (`standby::tls`).
+/// For links between trading servers (`standby::tls`) and for the operator's tools reaching one, `engine
+/// admin` and `engine ct-watch`: X25519MLKEM768 alone, so a peer that cannot take it is refused.
 pub(crate) fn hybrid_only() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider { kx_groups: vec![kx_group::X25519MLKEM768], ..aws_lc_rs::default_provider() })
 }

@@ -106,7 +106,7 @@ impl PublishedLog {
                 let dir = download_dir(parent);
                 let local = LocalLog { path: dir.clone(), downloaded: Some(dir) };
                 eprintln!("downloading the archive at {url} into {}", local.path.display());
-                interruptible(download(&archive_client(false)?, url, &local.path), interrupt)?;
+                interruptible(download(&archive_client(false)?.any_origin(), url, &local.path), interrupt)?;
                 Ok(local)
             }
             (Self::Bucket(url), Some(through)) => {

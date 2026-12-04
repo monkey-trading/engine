@@ -92,6 +92,9 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
 }
 
 #[cfg(test)]
+mod archive_tests;
+
+#[cfg(test)]
 mod tests {
     use futures_util::StreamExt;
     use rustls::NamedGroup;
@@ -157,27 +160,6 @@ mod tests {
         let url = format!("https://127.0.0.1:{}/", server.port);
         assert!(node_client(true, DEADLINE).unwrap().get(&url).send().await.is_err(), "no hybrid group");
         assert_eq!(server.agreed.await.expect("the server's view"), None);
-    }
-
-    #[tokio::test]
-    async fn archive_reads_take_the_hybrid_group_alone_from_a_trading_server_and_first_from_a_mirror_or_bucket() {
-        let get =
-            |http: &reqwest::Client, server: &Server| http.get(format!("https://127.0.0.1:{}/", server.port)).send();
-        let origin = |server: &Server| format!("https://127.0.0.1:{}", server.port);
-        let archive = crate::standby::archive::archive_client(true).unwrap();
-
-        let server = Server::start(classical()).await;
-        assert!(get(archive.node(&origin(&server)), &server).await.is_err(), "a trading server without ML-KEM");
-        let server = Server::start(provider()).await;
-        assert_eq!(get(archive.node(&origin(&server)), &server).await.expect("a trading server").status(), 200);
-        assert_eq!(server.agreed.await.expect("the server's view"), Some(NamedGroup::X25519MLKEM768));
-
-        let server = Server::start(classical()).await;
-        let mirrored = archive.clone().with_mirrors(&[format!("{}/", origin(&server))]);
-        assert_eq!(get(mirrored.node(&origin(&server)), &server).await.expect("a mirror").status(), 200);
-        assert_eq!(server.agreed.await.expect("the server's view"), Some(NamedGroup::X25519));
-        let server = Server::start(classical()).await;
-        assert_eq!(get(archive.public(), &server).await.expect("the bucket").status(), 200);
     }
 
     #[tokio::test]

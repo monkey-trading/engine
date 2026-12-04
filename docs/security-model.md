@@ -1736,7 +1736,9 @@ session stays private unless both are broken.
     standby-key vouch request, its archive and daily-snapshot reads from a trading server, a successor's copy
     of its predecessor's log and a promoted member's fetch of missing commands.
 - Archive reads from a mirror or from the bucket, which third parties serve, offer X25519MLKEM768 first and
-  accept a classical exchange. What they serve is checked against listings and signatures either way.
+  accept a classical exchange. So do the command line's reads of an archive's or a snapshot directory's URL
+  (`--log`, `--snapshots`), which may name a mirror. What they serve is checked against listings, signatures
+  and the vault's root either way.
 
 Known limits:
 
@@ -1762,8 +1764,10 @@ Known limits:
   to read a recorded session. That covers a browser without ML-KEM, and a venue, provider, mirror or bucket
   whose server prefers a classical group. Each venue connection's log line names the key exchange it agreed
   on.
-- A trading server cannot link with one on a release from before hybrid TLS, so a release that brings it in
-  goes to every operator, member and standby together.
+- A trading server on a release with hybrid TLS refuses to follow one on an earlier release, to vouch with it
+  or to read its archive. One on an earlier release still follows one on a release with it, since the API
+  serves a client without ML-KEM. A release that brings hybrid TLS in therefore goes to the operator in
+  effect first, then to every member and standby.
 - A CA's TLS-ALPN-01 validation of the API's domain gets the group the CA's validator prefers.
 - The trading server's own TLS key and its certificates are ECDSA, as the web PKI issues them, and a
   third party's are whatever its CA issued. Only the key exchange is post-quantum.

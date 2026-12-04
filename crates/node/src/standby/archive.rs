@@ -364,6 +364,12 @@ impl ArchiveClient {
         self
     }
 
+    /// This client, reading every origin as a mirror: a URL given on the command line may name a trading server or
+    /// a mirror, and what it serves is checked against its listings, signatures and the vault's root either way.
+    pub(crate) fn any_origin(self) -> Self {
+        Self { strict: self.public.clone(), ..self }
+    }
+
     /// The client for a read from `origin`: a mirror's is `public`, any other origin is a trading server's.
     pub(crate) fn node(&self, origin: &str) -> &reqwest::Client {
         let origin = origin.trim_end_matches('/');
