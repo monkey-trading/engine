@@ -36,6 +36,44 @@ fn a_warning_that_becomes_critical_pages_at_once_and_a_repeat_of_a_critical_does
 }
 
 #[test]
+fn a_critical_that_drops_to_warning_after_the_quiet_period_ends_on_the_critical_route() {
+    let mut episodes = Episodes::new(Duration::from_secs(10));
+    let t0 = Instant::now();
+    assert_eq!(episodes.on_line(alert("fork", 1), t0).map(|page| page.severity), Some(Severity::Critical));
+    // Within the quiet period a drop is a repeat and the episode stays Critical.
+    let mut line = alert("fork", 1);
+    line.severity = Some(Severity::Warning);
+    assert_eq!(episodes.on_line(line.clone(), t0 + Duration::from_secs(5)), None);
+    assert_eq!(episodes.take_closing(), None);
+    // After it the Warning pages, and the Critical route is told its episode ended.
+    let paged = episodes.on_line(line, t0 + Duration::from_secs(30));
+    assert_eq!(paged.map(|page| (page.status, page.severity)), Some((Status::Firing, Severity::Warning)));
+    let closing = episodes.take_closing().unwrap();
+    assert_eq!(
+        (closing.status, closing.severity, closing.key.as_str()),
+        (Status::Resolved, Severity::Critical, "fork{market=1}")
+    );
+    assert!(closing.summary.starts_with("now warning: "), "{}", closing.summary);
+    // The eventual resolve ends the Warning route's episode, and nothing is left open on the Critical route.
+    assert_eq!(episodes.on_line(resolve("fork", 1), t0).map(|page| page.severity), Some(Severity::Warning));
+    assert_eq!(episodes.take_closing(), None);
+}
+
+#[test]
+fn an_episode_resumed_after_a_restart_closes_the_route_it_leaves_when_its_severity_changes() {
+    let key = "fork{market=1}".to_owned();
+    let t0 = Instant::now();
+    let mut episodes = Episodes::resumed(Duration::from_secs(10), [(key.clone(), Severity::Critical)], t0);
+    let mut line = alert("fork", 1);
+    line.severity = Some(Severity::Warning);
+    assert_eq!(episodes.on_line(line, t0 + Duration::from_secs(30)).map(|page| page.severity), Some(Severity::Warning));
+    assert_eq!(
+        episodes.take_closing().map(|page| (page.status, page.severity)),
+        Some((Status::Resolved, Severity::Critical))
+    );
+}
+
+#[test]
 fn a_resolve_with_no_open_episode_pages_nothing_however_often_it_repeats() {
     let mut episodes = Episodes::new(Duration::from_secs(10));
     let t0 = Instant::now();
