@@ -196,6 +196,8 @@ impl Engine {
                 let mark = underlying.and_then(|underlying| underlying.mark);
                 // And its automatic stress, which the family shares.
                 let stress = underlying.map(|underlying| underlying.stress.clone()).unwrap_or_default();
+                // Its own floor is none yet: a floor of its underlying's reaches it by `floor_held_for`.
+                let stress = crate::stress::StressState { floor: 0, floor_set_at: None, ..stress };
                 let new = MarketState { futures, quotes, mark, stress, ..MarketState::new(spec.clone()) };
                 self.markets.insert(spec.id, new);
             }

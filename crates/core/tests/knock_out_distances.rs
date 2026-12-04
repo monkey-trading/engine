@@ -32,6 +32,10 @@ fn a_level_beyond_the_maximum_distance_is_refused_and_a_tier_floor_beyond_it_lea
     // The account read then offers no leverage in it, in either direction.
     let read = h.engine.margin_standing(a.account).expect("credited").max_leverage;
     assert_eq!((read[&BULL], read[&BEAR]), (f("0"), f("0")), "{read:?}");
+    // A minimum distance of the whole price leaves a bull no level above zero, so it offers no leverage either.
+    let (h, a) = funded_with(GuaranteedStopSpec { min_distance_bps: 10_000, ..SPEC });
+    let read = h.engine.margin_standing(a.account).expect("credited").max_leverage;
+    assert_eq!(read[&BULL], f("0"), "{read:?}");
     // A maximum a hair under the floor refuses a bear's level the floor and the maximum, measured from the fill and
     // the closing price, would both admit apart.
     let (h, a) = funded_with(GuaranteedStopSpec { max_distance_bps: Some(499), ..SPEC });

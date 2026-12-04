@@ -780,7 +780,7 @@ prices.
 | `initial_margin` | The equity that a trade adding risk, or a withdrawal, must leave. It charges each band at least the account's volume tier's margin floor, and applies weekend margins from two hours before a market's weekend gap. While the protocol parameters name offset groups, it is `portfolio_margin.initial_margin`. |
 | `maintenance_margin` | The equity below which the account is closed out, which is `margin` at the close-out level, or, while the protocol parameters name offset groups, `portfolio_margin.maintenance_margin`. |
 | `withdrawable` | The cash a withdrawal may take now. |
-| `max_leverage` | For every listed market, the most leverage a position opened now could reach. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band. |
+| `max_leverage` | For every listed market, the most leverage a position opened now could reach. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. A knock-out position is always positive, as described under [Knock-outs](#knock-outs). |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
@@ -1271,7 +1271,7 @@ A request that a knock-out market does not allow is refused with this reason:
 
 | Reason | Meaning |
 | --- | --- |
-| `knock_out_unavailable` | The order is not a market order, a buy is reduce-only, names no guaranteed stop loss, names a trail, or names another level than the position holds, a sell has no position to reduce or names a level, a level lies nearer the price than the account's tier margin floor, a bear knock-out's level lies above twice the price, or a levels request names a stop loss, a trail or a guarantee. The rejection gives a `reason` text. |
+| `knock_out_unavailable` | The order is not a market order, a buy is reduce-only, names no guaranteed stop loss, names a trail, or names another level than the position holds, a sell has no position to reduce or names a level, a level lies nearer the price than the account's tier margin floor, or the floor is wider than the market's maximum distance, a bear knock-out's level lies above twice the price, or a levels request names a stop loss, a trail or a guarantee. The rejection gives a `reason` text. |
 
 ### Trailing stops
 

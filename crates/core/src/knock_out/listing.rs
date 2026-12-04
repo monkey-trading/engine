@@ -89,7 +89,10 @@ impl Engine {
                 continue;
             };
             let market = self.markets.get_mut(&id).expect("listed above");
+            // Its operator floor stays its own; the underlying's reaches it by `floor_held_for`.
+            let own = (market.stress.floor, market.stress.floor_set_at);
             (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes, mark, stress);
+            (market.stress.floor, market.stress.floor_set_at) = own;
         }
     }
 
