@@ -133,7 +133,7 @@ fn a_listing_that_breaks_the_rules_is_refused_and_lists_nothing() {
     // An option on an option, and a quote in another currency.
     let on_series =
         MarketSpec { option: Some(OptionSpec { underlying: FIRST, ..option(&call(0, "1")) }), ..call(FIRST + 1, "1") };
-    refused(&list(&mut h, on_series), "not itself an option");
+    refused(&list(&mut h, on_series), "neither an option series nor a knock-out market");
     // A series quoted in another currency, naming futures contracts, or on a share or an index.
     let euro = engine_core::market::QuoteCurrency::Eur { fx_market: ETH };
     refused(&list(&mut h, MarketSpec { quote_currency: euro, ..call(FIRST + 1, "110000") }), "quoted in USD");
