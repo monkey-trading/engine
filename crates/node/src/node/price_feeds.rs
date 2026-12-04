@@ -240,16 +240,7 @@ mod tests {
     #[tokio::test]
     async fn the_venue_feeds_a_node_starts_read_its_clock() {
         let (listener, url) = listen().await;
-        let mut feeds = crate::test_support::dev_config().feeds;
-        feeds.provider = FeedProvider::Venues;
-        feeds.venues = Some(
-            toml::from_str(&format!(
-                "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
-                 min_quote_spacing = '10ms'\nping_interval = '1s'\nmax_delay = '3s'\n[[connections]]\n\
-                 venue = 'kraken'\nurl = {url:?}\nsymbols = [{{ market = 1, symbol = 'BTC/USD' }}]"
-            ))
-            .unwrap(),
-        );
+        let feeds = kraken_feeds(&url);
         let clock: Arc<dyn Clock> = Arc::new(TestClock::at(crate::clock::now_ms() + 5_000));
         let sampled = watch::channel(Some(crate::test_support::sample_around(clock.as_ref()))).1;
         let ((tx, mut rx), mut tasks) = (mpsc::channel(64), JoinSet::new());
@@ -318,5 +309,37 @@ mod tests {
         assert!(warm_due(BOUNDARY, BOUNDARY - lead), "at the lead");
         assert!(warm_due(BOUNDARY, BOUNDARY), "at the boundary");
         assert!(warm_due(BOUNDARY, BOUNDARY + 30_000), "past it, while it takes the turn");
+    }
+
+    /// The venue connections a node starts wait for trusted time's first sample, which sets the clock they
+    /// read, before they connect: none opens while the node's samples watch holds none.
+    #[tokio::test]
+    async fn the_venue_feeds_a_node_starts_connect_only_once_trusted_time_has_sampled() {
+        let (listener, url) = listen().await;
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+        let (samples, sampled) = watch::channel(None);
+        let ((tx, _rx), mut tasks) = (mpsc::channel(64), JoinSet::new());
+        let status = FeedStatus::default();
+        start(&mut tasks, None, (kraken_feeds(&url), &Delivered::default()), &tx, &status, (&clock, &sampled)).unwrap();
+        assert!(timeout(Duration::from_millis(500), listener.accept()).await.is_err(), "connected before a sample");
+        samples.send_replace(Some(crate::test_support::sample_around(clock.as_ref())));
+        accept(&listener).await;
+    }
+
+    // ── Helpers ──
+
+    /// A feeds section of one public Kraken connection to `url` for BTC/USD, with test timings.
+    fn kraken_feeds(url: &str) -> FeedsSection {
+        let mut feeds = crate::test_support::dev_config().feeds;
+        feeds.provider = FeedProvider::Venues;
+        feeds.venues = Some(
+            toml::from_str(&format!(
+                "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
+                 min_quote_spacing = '10ms'\nping_interval = '1s'\nmax_delay = '3s'\n[[connections]]\n\
+                 venue = 'kraken'\nurl = {url:?}\nsymbols = [{{ market = 1, symbol = 'BTC/USD' }}]"
+            ))
+            .unwrap(),
+        );
+        feeds
     }
 }

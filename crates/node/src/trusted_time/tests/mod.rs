@@ -215,7 +215,7 @@ fn reply(received: Instant, earliest_ms: Millis, latest_ms: Millis) -> Reply {
 }
 
 /// Three honest servers in both versions, with radii of one and two seconds.
-async fn honest_servers(clock: &Arc<TestClock>) -> [FakeServer; 3] {
+pub(crate) async fn honest_servers(clock: &Arc<TestClock>) -> [FakeServer; 3] {
     [
         FakeServer::start(1, VERSION_1, 1, clock.clone()).await,
         FakeServer::start(2, VERSION_DRAFT, 1, clock.clone()).await,
@@ -230,13 +230,13 @@ async fn closed_port() -> String {
 }
 
 /// The config entry for `server`.
-fn server_config(server: &FakeServer) -> RoughtimeServer {
+pub(crate) fn server_config(server: &FakeServer) -> RoughtimeServer {
     RoughtimeServer { name: server.address.clone(), address: server.address.clone(), public_key: server.key }
 }
 
 /// A Roughtime server on loopback that reports `clock`'s true time, shifted by `lie_ms`. While
 /// `answering` is clear it stays silent, and while `garbled` is set its replies fail to verify.
-struct FakeServer {
+pub(crate) struct FakeServer {
     address: String,
     key: VerifyingKey,
     answering: Arc<AtomicBool>,
