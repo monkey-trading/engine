@@ -1,7 +1,6 @@
 //! Protocol-wide parameters. Changed only by sequenced admin commands, so every change is in the
 //! public log.
 
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +12,6 @@ use crate::market::MarketSpec;
 use crate::portfolio::PortfolioGrid;
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::{HORIZON_MS, ScoreTier, validate_score_tiers};
-use crate::types::Millis;
 use crate::volume_tier::{VolumeTier, names_benefits, names_limits, validate_volume_tiers};
 
 /// The most any per-trade rate may be: 100%.
@@ -95,6 +93,12 @@ pub struct ProtocolParams {
     /// out of the encoding while zero.
     #[serde(default, skip_serializing_if = "crate::market::is_zero_bps")]
     pub guaranteed_stop_total_cap_bps: i64,
+    /// From `V104`, the bounds option volatility surfaces stay inside (`options`): a series is listed only while
+    /// they exist, and they change after launch only by a seven-day notice or a vote, as the other risk
+    /// parameters do. Parameters set before `V104` may name them for its activation to take up.
+    /// Left out of the encoding while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<crate::options::OptionConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +274,8 @@ impl ProtocolParams {
         validate_volume_tiers(&self.volume_tiers)?;
         self.corporate_bounds.validate()?;
         self.check_guaranteed_cap()?;
-        self.portfolio_grid.validate()
+        self.portfolio_grid.validate()?;
+        self.options.as_ref().map_or(Ok(()), crate::options::OptionConfig::validate)
     }
 
     /// Checks a trade that only reduces a position can always fill: the widest stress spread plus
@@ -430,61 +435,6 @@ impl NotionalWeighting {
     }
 }
 
-impl Rollover {
-    /// Checks the time exists.
-    /// Error cases:
-    /// - an hour above 23 or a minute above 59
-    pub fn validate(&self) -> Result<(), String> {
-        if self.hour > 23 || self.minute > 59 {
-            return Err("invalid rollover time".into());
-        }
-        Ok(())
-    }
-
-    /// The first rollover strictly after `ts`. In a DST gap, where the wall time does not exist,
-    /// the rollover happens an hour later in wall-clock terms.
-    pub fn next_after(&self, ts: Millis) -> Millis {
-        // `Engine::apply` refuses stamps past `types::MAX_STAMP_MS`, so the calendar always has a
-        // representable next day here, whatever the time zone or a DST gap does to the wall clock.
-        let mut date = self.local_date(ts);
-        loop {
-            if let Some(at) = self.on(date).filter(|at| *at > ts) {
-                return at;
-            }
-            date = date.succ_opt().expect("date in range");
-        }
-    }
-
-    /// The last rollover strictly before `ts`, as `next_after` places each.
-    pub fn previous_before(&self, ts: Millis) -> Millis {
-        let mut date = self.local_date(ts);
-        loop {
-            if let Some(at) = self.on(date).filter(|at| *at < ts) {
-                return at;
-            }
-            // Engine stamps start in 1970, and the day before it is representable too.
-            date = date.pred_opt().expect("date in range");
-        }
-    }
-
-    /// The local calendar date at `ts`.
-    fn local_date(&self, ts: Millis) -> NaiveDate {
-        DateTime::<Utc>::from_timestamp_millis(ts).expect("engine time in range").with_timezone(&self.tz).date_naive()
-    }
-
-    /// The rollover on local `date`: its wall time there, or an hour later in a DST gap.
-    fn on(&self, date: NaiveDate) -> Option<Millis> {
-        // `validate` rules out an hour or minute that does not exist.
-        let naive = date.and_hms_opt(self.hour, self.minute, 0).expect("validated time");
-        let at = self
-            .tz
-            .from_local_datetime(&naive)
-            .earliest()
-            .or_else(|| self.tz.from_local_datetime(&(naive + Duration::hours(1))).earliest());
-        at.map(|t| t.timestamp_millis())
-    }
-}
-
 /// The resting-order cap of parameters that name none.
 fn default_max_resting_orders() -> usize {
     DEFAULT_MAX_RESTING_ORDERS
@@ -495,5 +445,6 @@ fn is_default_max_resting_orders(cap: &usize) -> bool {
     *cap == DEFAULT_MAX_RESTING_ORDERS
 }
 
+mod rollover;
 #[cfg(test)]
 pub(crate) mod tests;

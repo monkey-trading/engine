@@ -347,6 +347,7 @@ jobs:
                   | scripts/dev-multi-leg-orders.sh \
                   | scripts/dev-trailing-stops.sh \
                   | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh | scripts/dev-knock-outs.sh \
+                  | scripts/dev-option-marks.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
@@ -949,6 +950,8 @@ jobs:
         run: ./scripts/dev-oco-orders.sh
       - name: Run the knock-outs dev scenario
         run: ./scripts/dev-knock-outs.sh
+      - name: Run the option marks dev scenario
+        run: ./scripts/dev-option-marks.sh
       - name: Run the spreads dev scenario
         run: ./scripts/dev-spreads.sh
       - name: Run the daily snapshots dev scenario

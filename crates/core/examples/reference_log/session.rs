@@ -58,7 +58,6 @@ pub(crate) fn session() -> Harness {
     let (a, b, c, d, t, e) = (h.signer(1), h.signer(2), h.signer(3), h.signer(4), h.signer(5), h.signer(6));
     let stranger = h.signer(9);
     h.admin(AdminCommand::SetBenchmarkRate { benchmark: "SOFR".into(), annual_bps: 430 });
-
     // Funding, and deposits refused as a duplicate reference or out of range.
     h.deposit(a, "50000.123456789");
     h.deposit(b, "20000");

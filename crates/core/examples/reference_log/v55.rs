@@ -33,6 +33,7 @@ fn curve_notice(curve: Vec<CurvePoint>, effective_at: i64) -> AdminCommand {
         rollover: None,
         corporate_bounds: None,
         portfolio_grid: None,
+        options: None,
         effective_at,
         score_tiers: None,
     })

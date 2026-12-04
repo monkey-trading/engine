@@ -63,14 +63,14 @@ server against a root without trusting the server.
 | Area | Modules | Responsibility |
 | --- | --- | --- |
 | State and dispatch | `engine/`, `command/`, `event/`, `account`, `market/`, `params/`, `types` | The engine's state, the commands it accepts, the events and refusals it returns, accounts, market listings and protocol parameters |
-| Prices and calendars | `price`, `marks`, `session/`, `futures`, `benchmark`, `corporate/` | The multi-venue reference price, marks, trading hours, futures rolls, dated benchmark rates, and dividends and splits |
+| Prices and calendars | `price`, `marks`, `session/`, `futures`, `benchmark`, `corporate/`, `options/` | The multi-venue reference price, marks, trading hours, futures rolls, dated benchmark rates, dividends and splits, and option series, whose mark the engine derives from an underlying's index, a volatility surface and time |
 | Orders and charges | `execution/`, `spread_tier/`, `close_spread`, `stress`, `holding_fee/`, `volume_tier/`, `levels/`, `guaranteed_stop/`, `knock_out/` | Order placement and execution, spread bands, the closing spread cap, stress levels, the profit fee, volume tiers, take profit and stop loss, guaranteed stops and knock-outs |
 | Risk | `closeout`, `closeout_index/`, `weekend/`, `portfolio/`, `house_loss/`, `hot_indexes/` | Margin and close-out, weekend margin, portfolio margin, which close-outs read from `V81` and new risk and withdrawals from `V84`, the house loss trigger, and the indexes that find the accounts and orders a price affects |
 | Toxicity | `markouts`, `toxicity/` | Markouts after each trade and the toxicity score built from them |
 | Funds and access | `funds`, `financing/`, `deposits/`, `withdrawal`, `access/`, `auth`, `eip712`, `session_keys`, `sub_accounts` | Deposits, overnight financing and the root over each account's charges, withdrawals and their queue, eligibility and screening, signed requests and session keys, and sub-accounts with the transfers between an owner's accounts and the volume tier, toxicity score and emissions they share with it |
 | Operator and governance | `admin/`, `operator_bounds/`, `listing_bounds/`, `notice/`, `governance/`, `election`, `turns/`, `operator_faults`, `protocol/` | Operator instructions and the bounds on them, notices, votes, the elected operator, daily turns, fault penalties and protocol versions |
 | MONKEY and house capital | `emissions`, `staking/`, `awards`, `carry/`, `notes/` | MONKEY emissions, the USDC distributions to stakers, the bug bounty awards each distribution pays first, the genesis that carries them from another log, and senior notes, outside capital lent to the house ahead of the stakers' equity |
-| State tree | `merkle/`, `tracked`, `fixed/` | The state tree in versions that a node can feed in parts, its proofs, change tracking for the root, and fixed-point arithmetic |
+| State tree | `merkle/`, `tracked`, `fixed/` | The state tree in versions that a node can feed in parts, its proofs, change tracking for the root, and fixed-point arithmetic, with `exp`, `ln` and the normal distribution at a wider scale |
 
 Each module's own documentation describes how it works. Protocol tests are in `tests/`, grouped
 by area, with the shared harness in `tests/common/`. `tests/reference/` holds one reference log per

@@ -382,5 +382,10 @@ fn round_div(n: i128, d: i128, rounding: Rounding) -> i128 {
     }
 }
 
+mod maths;
+pub(crate) use maths::{Q as WIDE_ONE, from_q, ln_q, mul_div_nearest, norm_cdf_q, qmul, to_q, variance_root_q};
+
+#[cfg(test)]
+pub(crate) mod maths_tests;
 #[cfg(test)]
 mod tests;

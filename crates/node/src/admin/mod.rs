@@ -12,6 +12,7 @@ mod benchmark_feed;
 mod benchmark_watch;
 mod command;
 mod input;
+mod option_surface;
 use input::signing_operator;
 mod secrets;
 mod staking;
@@ -161,6 +162,9 @@ pub enum AdminAction {
         /// its launch value up to its bound.
         #[arg(long)]
         portfolio_grid: Option<PathBuf>,
+        /// From V104, a TOML parameters file whose option bounds a later `set-params` applies.
+        #[arg(long)]
+        options_from: Option<PathBuf>,
         /// When the new values may apply from, in RFC 3339 (`2027-01-01T00:00:00Z`).
         #[arg(long)]
         effective_at: DateTime<Utc>,
@@ -278,6 +282,8 @@ pub enum AdminAction {
     SetNotice { text: String },
     /// Remove the status notice in force (from V78).
     ClearNotice,
+    /// Set an expiry's option volatility surface (from V104), within the option bounds, and reprice its series.
+    SetOptionSurface(option_surface::SurfaceArgs),
     /// Encrypt a secrets bundle to a node's attested one-time key, after checking its quote against
     /// the release manifest, sign it, and deliver it to `[tee.sealing.secrets]`'s listener. Secrets
     /// come from a file, never the command line.

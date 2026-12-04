@@ -58,6 +58,13 @@ impl Engine {
             });
             return false;
         }
+        if market.spec.option.is_some() {
+            events.push(Event::PricesRejected {
+                market: market_id,
+                reason: "an option series takes no venue quotes".into(),
+            });
+            return false;
+        }
         for quote in quotes {
             if pending_split.is_some_and(|(close, open)| now >= close || quote.ts >= open) {
                 events.push(Event::PricesRejected {
@@ -222,6 +229,11 @@ impl Engine {
                 if !self.markets[id].guaranteed_notional.is_zero() {
                     self.trigger_levels_of(*id, true, events);
                 }
+            }
+        }
+        if self.protocol_version >= ProtocolVersion::V104 {
+            for (id, index) in &marked {
+                self.mark_options(*id, index.mid, None);
             }
         }
         for (id, _) in &marked {
