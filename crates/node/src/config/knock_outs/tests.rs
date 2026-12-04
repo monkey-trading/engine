@@ -63,7 +63,7 @@ fn a_named_underlying_gets_a_bull_and_a_bear_market_on_the_next_free_ids() {
             ..btc.clone()
         };
         assert_eq!(**market, expected);
-        let ceiling = |market| cfg.genesis.close_spread_ceilings.iter().find(|c| c.market == market).unwrap().clone();
+        let ceiling = |market| cfg.genesis.close_spread_ceilings.iter().find(|c| c.market == market).unwrap();
         assert_eq!(ceiling(id).max_close_spread_bps, ceiling(btc.id).max_close_spread_bps);
     }
 }
