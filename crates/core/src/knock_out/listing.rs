@@ -29,7 +29,7 @@ impl Engine {
     /// only together with those of every knock-out market of it, in one relisting of them all.
     /// Error cases:
     /// - a listed market's knock-out terms changed
-    /// - an underlying that is not listed, is itself a knock-out, or is the market
+    /// - an underlying that is not listed, is itself a knock-out market or an option series, or is the market
     /// - a term that differs from the underlying's as the batch leaves it, or no guaranteed-stop spec
     /// - an underlying whose terms would part from those of a knock-out market the batch leaves listed
     pub(crate) fn check_knock_out_listing(&self, spec: &MarketSpec, batch: &[MarketSpec]) -> Result<(), String> {
@@ -58,8 +58,8 @@ impl Engine {
             return Err("a knock-out market is not its own underlying".into());
         }
         let underlying = as_listed(knock_out.underlying).ok_or("a knock-out market's underlying is not listed")?;
-        if underlying.knock_out.is_some() {
-            return Err("a knock-out market's underlying is not itself a knock-out".into());
+        if underlying.knock_out.is_some() || underlying.option.is_some() {
+            return Err("a knock-out market's underlying is neither a knock-out market nor an option series".into());
         }
         if !takes_terms_of(spec, underlying) {
             return Err("a knock-out market takes its underlying's schedule, price rules, quote currency, financing, \

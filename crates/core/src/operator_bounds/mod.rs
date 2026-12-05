@@ -20,11 +20,14 @@
 //! stress parameters keep each launch house loss threshold at its level or above, at most its launch
 //! value (`house_loss`). From `V76` a notice may name a new rollover time (`rollover`) and new corporate
 //! action bounds (`corporate::CorporateBounds`). From `V81` a notice may name a new portfolio grid,
-//! moving only its shocks and floor shares up within their launch bounds (`portfolio`).
+//! moving only its shocks and floor shares up within their launch bounds (`portfolio`). From `V104` a notice may
+//! name new option bounds (`options`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+use crate::options::{OptionConfig, spend_options_notice};
 
 use crate::corporate::{CappedDividend, CorporateBounds};
 use crate::engine::Engine;
@@ -59,7 +62,7 @@ pub struct LaunchRates {
 
 /// The operator's notice of new rates: each named value may take effect in a `SetParams` from
 /// `effective_at` on, once.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParamsNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +90,9 @@ pub struct ParamsNotice {
     /// From `V81`, a new portfolio grid, left out of the encoding when none is named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portfolio_grid: Option<PortfolioGrid>,
+    /// From `V104`, new option bounds, left out of the encoding when none are named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<OptionConfig>,
     /// The sequenced time the new values may apply from.
     pub effective_at: Millis,
 }
@@ -200,6 +206,7 @@ impl ParamsNotice {
             && self.rollover.is_none()
             && self.corporate_bounds.is_none()
             && self.portfolio_grid.is_none()
+            && self.options.is_none()
     }
 }
 
@@ -242,6 +249,7 @@ impl Engine {
     /// - a rollover or corporate bounds `Engine::check_rollover_notice` or
     ///   `Engine::check_corporate_bounds_notice` refuses
     /// - a portfolio grid `Engine::check_grid_notice` refuses
+    /// - option bounds `Engine::check_options_notice` refuses
     /// - an effective time less than seven days after the sequenced time, or past the latest stamp
     pub(crate) fn announce_params(&mut self, notice: &ParamsNotice) -> Result<(), String> {
         self.require_bounds_protocol("a parameter notice")?;
@@ -269,6 +277,7 @@ impl Engine {
         self.check_rollover_notice(notice.rollover.as_ref())?;
         self.check_corporate_bounds_notice(notice.corporate_bounds.as_ref())?;
         self.check_grid_notice(notice.portfolio_grid.as_ref())?;
+        self.check_options_notice(notice.options.as_ref())?;
         if notice.names_nothing() {
             return Err("a parameter notice names no rate".into());
         }
@@ -372,6 +381,7 @@ impl Engine {
     /// - a changed volume tier table that fails `Engine::check_volume_tier_change`
     /// - a changed rollover or corporate bounds that fail `Engine::check_rollover_change` or
     ///   `Engine::check_corporate_bounds_change`
+    /// - from `V104`, option bounds that fail `Engine::check_options_change`
     /// - a changed portfolio grid that fails `Engine::check_grid_change`
     pub(crate) fn check_rate_changes(&self, params: &ProtocolParams, voted: bool) -> Result<(), String> {
         let Some(current) = &self.baseline_params() else { return Ok(()) };
@@ -412,6 +422,7 @@ impl Engine {
         self.check_rollover_change(&params.rollover, &current.rollover, voted)?;
         self.check_corporate_bounds_change(&params.corporate_bounds, &current.corporate_bounds, voted)?;
         self.check_grid_change(&params.portfolio_grid, &current.portfolio_grid, voted)?;
+        self.check_options_change(&params.options, &current.options, voted)?;
         let stress = StressSettings::of(params);
         if self.protocol_version >= ProtocolVersion::V62 && params.stress_levels != current.stress_levels {
             self.check_loss_triggers_kept(&params.stress_levels)?;
@@ -465,6 +476,7 @@ impl Engine {
             notice.corporate_bounds = None;
         }
         spend_grid_notice(notice, &before.portfolio_grid, &params.portfolio_grid);
+        spend_options_notice(notice, &before.options, &params.options);
         if notice.names_nothing() {
             self.operator_bounds.notice = None;
         }

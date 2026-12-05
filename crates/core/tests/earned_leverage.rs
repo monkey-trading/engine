@@ -209,6 +209,7 @@ fn a_genesis_that_names_the_floors_binds_later_tables_to_them() {
             rollover: None,
             corporate_bounds: None,
             portfolio_grid: None,
+            options: None,
             effective_at: due,
         }))
     };

@@ -90,6 +90,10 @@ pub struct MarketSpec {
     /// the encoding while unset, as it is before `V103`: the market is not a knock-out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knock_out: Option<KnockOutSpec>,
+    /// From protocol `V104`, what makes the market an option series (`options`): its mark is derived, and
+    /// it is never open. Left out of the encoding for any other market.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<crate::options::OptionSpec>,
 }
 
 /// The currency a market's prices are quoted in. Any other than USD names the FX market whose index
@@ -164,6 +168,8 @@ impl MarketSpec {
     /// - a weekend margin outside 0..=10000 bps, or other than zero on a market that is always open
     /// - a minimum level distance outside 1..=10000 bps
     /// - a guaranteed-stop spec `GuaranteedStopSpec::validate` refuses
+    /// - an option part `OptionSpec::validate` refuses
+    /// - an option series that is also a knock-out market, or that names a guaranteed-stop spec
     pub fn validate(&self) -> Result<(), String> {
         if self.symbol.is_empty() {
             return Err("symbol is empty".into());
@@ -200,6 +206,14 @@ impl MarketSpec {
         }
         if !(0..=MAX_RATE_BPS).contains(&self.weekend_margin_bps) {
             return Err("weekend_margin_bps must be in 0..=10000".into());
+        }
+        if let Some(option) = &self.option {
+            option.validate()?;
+            if self.knock_out.is_some() || self.guaranteed_stop.is_some() {
+                return Err(
+                    "an option series is neither a knock-out market nor one that offers guaranteed stops".into()
+                );
+            }
         }
         if self.weekend_margin_bps != 0 && self.schedule == Schedule::AlwaysOpen {
             return Err("weekend_margin_bps needs a weekly schedule".into());

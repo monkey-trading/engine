@@ -165,7 +165,8 @@ impl Engine {
     pub(crate) fn refresh_session(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
         let now = self.now;
         let Some(market) = self.markets.get(&market_id) else { return };
-        let open = market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
+        let open =
+            market.spec.option.is_none() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
         if open == market.open {
             return;
         }

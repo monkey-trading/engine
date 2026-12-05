@@ -418,6 +418,7 @@ mod genesis;
 mod house_state;
 mod old_logs;
 pub(crate) mod operator;
+mod options;
 mod replay;
 mod rotation;
 mod toxicity;

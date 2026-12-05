@@ -102,7 +102,8 @@ impl Engine {
     /// Installs an immutable, authenticated instruction before its eligibility cutoff. A `voted` one is a
     /// passed vote's, whose seven days' notice a dividend above its bound needs.
     /// Error cases:
-    /// - inactive rules, invalid/duplicate/late instruction, unsupported market or wrong boundaries
+    /// - inactive rules, invalid/duplicate/late instruction, unsupported market (an option series included) or
+    ///   wrong boundaries
     /// - from `V76`, an instruction outside the corporate bounds (`Engine::check_corporate_action_bounds`)
     pub(crate) fn schedule_corporate_action(
         &mut self,
@@ -124,6 +125,11 @@ impl Engine {
             return Err("duplicate corporate action id".into());
         }
         let market = self.markets.get(&action.market).ok_or("unknown corporate action market")?;
+        if market.spec.option.is_some() {
+            return Err(
+                "an option series takes no corporate action, which would move its mark and not its strike".into()
+            );
+        }
         let supported = match action.adjustment {
             Adjustment::Dividend { .. } => matches!(market.spec.asset_class, AssetClass::Equity | AssetClass::Index),
             Adjustment::Split { .. } => market.spec.asset_class == AssetClass::Equity,

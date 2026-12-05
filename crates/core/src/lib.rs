@@ -133,6 +133,7 @@ pub mod notes;
 pub mod notice;
 pub mod operator_bounds;
 pub mod operator_faults;
+pub mod options;
 pub mod params;
 pub mod portfolio;
 pub mod price;

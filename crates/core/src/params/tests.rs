@@ -1,5 +1,6 @@
 use super::*;
-use chrono::TimeZone;
+use crate::types::Millis;
+use chrono::{TimeZone, Utc};
 
 fn rollover(tz: Tz, hour: u32, minute: u32) -> Rollover {
     Rollover { tz, hour, minute }
@@ -36,6 +37,7 @@ pub(crate) fn params() -> ProtocolParams {
         corporate_bounds: Default::default(),
         portfolio_grid: Default::default(),
         guaranteed_stop_total_cap_bps: 0,
+        options: None,
     }
 }
 

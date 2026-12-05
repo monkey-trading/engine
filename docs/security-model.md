@@ -337,6 +337,12 @@ Known limits:
   that count. Neither grants volume that was not traded.
 - A host trading through its own accounts earns a tier only by holding the volume and paying both
   spreads on it, and the profit fee on any gain.
+- An option series' mark is derived from its underlying's price, the time and the volatility surface the
+  operator sets for its expiry. The operator's signature alone moves the surface, whether or not votes
+  govern, inside the bounds the parameters name, which change only by a notice of seven days or a vote: a level range, a skew and a curvature
+  range, and a speed, the whole step across one surface lifetime, so no run of commands outpaces it. A
+  surface older than its lifetime stops repricing the series. Nothing trades a series yet, so these marks
+  value no position; once one does, the exit pays at them, and the operator's surface is the oracle.
 
 ## Price feeds
 

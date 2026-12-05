@@ -68,6 +68,7 @@ pub fn grid_notice(grid: PortfolioGrid, effective_at: Millis) -> AdminCommand {
         rollover: None,
         corporate_bounds: None,
         portfolio_grid: Some(grid),
+        options: None,
         effective_at,
     })
 }

@@ -151,6 +151,7 @@ fn stress_notice(params: &engine_core::params::ProtocolParams, effective_at: i64
         portfolio_grid: None,
         effective_at,
         score_tiers: None,
+        options: None,
     })
 }
 

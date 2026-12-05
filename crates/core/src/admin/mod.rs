@@ -88,6 +88,8 @@ impl Engine {
     /// - from `V76`, `SetParams` changing the rollover time or the corporate bounds outside their bounds
     ///   (`Engine::check_rollover_change`, `Engine::check_corporate_bounds_change`), and `UpsertMarket`
     ///   loosening a listed market's price rules without a notice or past its launch rules
+    /// - from `V104`, `SetOptionSurface` with any error case of `Engine::set_option_surface`, and `UpsertMarket` or
+    ///   `RelistMarkets` with any error case of `Engine::check_option_listing`
     /// - `SetNotice` and `ClearNotice` with any error case of `Engine::set_notice` and `Engine::clear_notice`
     /// - `ApproveAward`, `SetAwardCap` and `SetNoteTerms`, which only a passed vote applies (`Engine::apply_proposal`)
     /// - from `V95`, `InitNotes` under a vote, or with any error case of `Engine::init_notes`
@@ -377,6 +379,7 @@ impl Engine {
             }
             AdminCommand::SetGovernance(config) => self.set_governance(config)?,
             AdminCommand::SetFaultProof(config) => self.set_fault_proof(config)?,
+            AdminCommand::SetOptionSurface(change) => self.set_option_surface(change)?,
             AdminCommand::SetNotice { text } => self.set_notice(text)?,
             AdminCommand::ClearNotice => self.clear_notice()?,
             AdminCommand::CarryState(part) => self.carry_state(part, voted, events)?,
