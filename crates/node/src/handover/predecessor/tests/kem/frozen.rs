@@ -1,6 +1,8 @@
 //! A holder from before X-Wing, frozen as the release before it sends and reads its messages. Its challenge, its request
-//! schema, which refuses any field it does not know, and its tags and HPKE suite are written out here, never read from
-//! the code under test, so a change to the classical format fails these tests as it would fail the upgrade.
+//! schema, which refuses any field it does not know, and its tags, digests and HPKE suite are written out here, never
+//! read from the code under test, so a change to the classical format fails these tests as it would fail the upgrade.
+//! It checks what that release checks of the successor: the request's quote over its report data, the standby
+//! signature, and the confirmation by the handed-over key.
 
 use engine_core::eip712::{self, B256, Signature};
 use hpke::aead::ChaCha20Poly1305;
@@ -8,7 +10,7 @@ use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
 use hpke::{Deserializable, OpModeS, Serializable};
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
+use sha2::Sha256;
 use sha3::{Digest as _, Keccak256};
 
 use super::super::*;
@@ -130,8 +132,9 @@ fn seal(info: &[u8], public_key: &[u8], aad: &[u8], plaintext: &[u8]) -> (Vec<u8
 }
 
 /// Holds one connection on `listener` as the release before X-Wing: a challenge asking for a standby signature, the
-/// request read in that release's schema, the signature checked to be `standby`'s where one is expected, and `handed`
-/// sealed and quoted under its tags. The request it read.
+/// request read in that release's schema with its quote checked over that release's report data, the signature
+/// checked to be `standby`'s where one is expected, and `handed` sealed and quoted under its tags, the confirmation
+/// checked to be the handed-over key's where the holder waits for one. The request it read.
 pub(super) async fn hold(
     listener: TcpListener,
     domain: CheckpointDomain,
@@ -143,6 +146,8 @@ pub(super) async fn hold(
     send(&mut stream, &serde_json::json!({ "nonce": hex::encode(challenge), "standby": true })).await.unwrap();
     let request: Request = receive(&mut stream).await.expect("a request the release before X-Wing reads");
     let requested = requested(domain, &challenge, &request);
+    let evidence: crate::handover::Evidence = serde_json::from_value(request.evidence.clone()).expect("evidence");
+    evidence::verify(TeeProvider::Mock, &[], &evidence, &requested, None, None).expect("a quote over the request");
     if let Some(standby) = standby {
         let signature: Signature = request.standby_signature.as_deref().expect("a standby signature").parse().unwrap();
         let member = B256::from(digest(b"engine.handover.member.v1", domain, &requested));
@@ -162,7 +167,11 @@ pub(super) async fn hold(
             let (encapped_key, ciphertext) = (hex::encode(encapped), hex::encode(ciphertext));
             send(&mut stream, &Reply::Keys { encapped_key, ciphertext, evidence }).await.unwrap();
             if confirms {
-                let _: Confirm = receive(&mut stream).await.unwrap();
+                let confirm: Confirm = receive(&mut stream).await.unwrap();
+                let confirmed = B256::from(digest(b"engine.handover.confirm.v1", domain, &requested));
+                let signature: Signature = confirm.signature.parse().expect("a signature");
+                let signer = AccountId(keys.enclave_key().unwrap().address());
+                assert_eq!(eip712::recover(&confirmed, &signature), Some(signer), "confirmed by the handed-over key");
                 let acknowledged = digest(b"engine.handover.confirmed.v1", domain, &requested);
                 let signature = keys.enclave_key().unwrap().sign_digest(acknowledged);
                 send(&mut stream, &Reply::Confirmed { signature }).await.unwrap();

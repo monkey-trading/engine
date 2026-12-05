@@ -3,7 +3,8 @@
 //! release from before X-Wing names none and speaks DHKEM(X25519).
 //!
 //! A successor or an `engine admin` from before X-Wing cannot read the challenge or the offer of a release with it,
-//! whose `kem` field its schema refuses, so it stops before it sends anything. A holder with X-Wing refuses a request
+//! whose `kem` field its schema refuses: the successor stops before it sends a request, and the tool before it encrypts
+//! anything. A holder with X-Wing refuses a request
 //! that names no KEM, which only a connection altered after its challenge can carry (`ensure_requested_kem`), and the
 //! tool refuses an enclave from before X-Wing, naming both formats (`ensure_kem`).
 //!
@@ -116,13 +117,13 @@ impl Format {
     }
 
     /// `refusal` from a holder, saying for a classical request that its format came from a challenge naming no KEM,
-    /// which a holder with X-Wing refuses, so a host may have stripped it.
+    /// which only a host's alteration explains if the holder runs X-Wing.
     pub(crate) fn refused(self, refusal: anyhow::Error) -> anyhow::Error {
         match self {
             Self::XWing => refusal,
             Self::Classical => refusal.context(
-                "this successor asked in the format before X-Wing, as the holder's challenge named no KEM: a holder \
-                 with X-Wing refuses that, so the host may have altered its challenge",
+                "this successor asked in the format before X-Wing, as the holder's challenge named no KEM; if that \
+                 holder runs X-Wing, the host altered its challenge",
             ),
         }
     }

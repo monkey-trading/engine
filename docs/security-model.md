@@ -1573,7 +1573,8 @@ attested one-time key, and the new release takes them only if the vault already 
 key. The encryption is HPKE with the X-Wing KEM, which combines X25519 with the post-quantum
 ML-KEM-768, so a recorded handover stays private unless both are broken. Every handover challenge and
 request, and every delivery offer, names the KEM. A successor or an `engine admin` from before X-Wing
-cannot read the challenge or offer of a release with it, so it stops before it sends anything. A holder
+cannot read the challenge or offer of a release with it: the successor stops before it sends a request,
+and the tool before it encrypts anything. A holder
 with X-Wing refuses a request that names no KEM, which only a connection altered after its challenge
 carries, and the operator's tool with X-Wing refuses an enclave from before it, naming both formats. A release that has stopped in order to hand over its keys serves new releases until one
 confirms. A trading server that the vault does not name as signer signs nothing and serves only its
@@ -1616,10 +1617,10 @@ Known limits:
   format, and raises the Warning `handover_classical_kem`. A quantum computer that recorded it could read
   them. The keys are classical keys, which it reads from their public halves anyway. The delivered secrets
   are rotated after that upgrade.
-- X-Wing comes from `hpke` 0.15.1 over RustCrypto's `x-wing` 0.1.1 and `ml-kem` 0.3.3, none of which has
-  had a paid or independent audit. The `x-wing` crate describes itself as implementing
-  draft-connolly-cfrg-xwing-kem-06, while `hpke`'s README names draft 10 of the same draft and its source
-  cites draft-ietf-hpke-pq-03. The KEM's name, `0x647a`, stays the same across those drafts, so a
+- X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`, none of which has had a paid
+  or independent audit. The `x-wing` crate describes itself as implementing
+  draft-connolly-cfrg-xwing-kem-06. `hpke`'s README names draft-ietf-hpke-pq-04 and
+  draft-connolly-cfrg-xwing-kem-10, and its X-Wing source cites draft-ietf-hpke-pq-03. The KEM's name, `0x647a`, stays the same across those drafts, so a
   dependency update that changed X-Wing's bytes would leave the releases on either side of it unable to
   hand over. A vector recorded from this build pins those bytes in a test, and a change to them needs new
   tags and a new KEM named in every message.

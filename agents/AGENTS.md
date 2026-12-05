@@ -499,7 +499,8 @@ an index: load only the rule whose hint matches the current action.
   `handover/`: an upgrade the vault's timelock approved, or an election the registry in effect
   names, takes the keys — and the sealed tail segment, so no seq is missing — over HPKE with X-Wing after each
   release attests the other (`handover/kem.rs`: every challenge, request and delivery offer naming the KEM, which a
-  release from before X-Wing cannot read, so it stops before it sends anything; a holder refusing a request naming no
+  release from before X-Wing cannot read, so its successor stops before a request and its tool before encrypting; a
+  holder refusing a request naming no
   KEM, which only an altered connection carries, and the tool an enclave from before X-Wing, naming both formats; a
   successor taking the keys and secrets from such a holder once, in its DHKEM(X25519) format, under Warning
   `handover_classical_kem`; X-Wing's bytes pinned by a recorded vector, `handover/kem/x_wing_vector.json`), the holder admitting a release, a turn or, for the delivered secrets, a
