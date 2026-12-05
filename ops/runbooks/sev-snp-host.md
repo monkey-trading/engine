@@ -930,10 +930,15 @@ on the host outside it, pinned to the same number of CPUs. Both runs use the sam
 built with the release profile and with the musl C library and allocator of the image's own engine,
 so the difference between the two is the guest's.
 
-The benchmark guest boots an initramfs of its own, which holds the test binaries, busybox, and an
-init that runs a list of benchmarks and powers off. Its launch digest is not the image's, which does
-not matter for a measurement. Run it only while the three guests are stopped, or on a quiet host,
-because the figures are latency measurements.
+The benchmark guest boots an initramfs of its own, which holds the test binaries, busybox, a `ps`
+that reads the benchmarks' resident memory and CPU time from `/proc`, and an init that runs a list
+of benchmarks and powers off. Its launch digest is not the image's, which does not matter for a
+measurement. Run it only while the three guests are stopped, or on a quiet host, because the figures
+are latency measurements.
+
+Keep the benchmark guest's disks, and the host run's scratch files, on the two data volumes,
+`$DATA_VOL` and `$LOG_VOL`, as the three guests' disks are. A file under `$SNP` is on the system's
+mirrored root, whose every write and sync reaches both drives.
 
 1. Write the list of benchmarks, one a line: a name, then the command. The commands are the
    repository's benchmarks, whose budgets the launch bar sets:
@@ -944,8 +949,9 @@ because the figures are latency measurements.
    hot_path      /bench/hot_path_benchmark --ignored --nocapture --test-threads=1
    launch_book   /bench/launch_book_benchmark --ignored --nocapture --test-threads=1 launch_book_latency
    mass_events   /bench/mass_events_benchmark --ignored --nocapture --test-threads=1 mass_
-   # A price's wait behind reads, checkpoints and the log's sync, and the stats scans.
+   # A price's wait behind reads, checkpoints and the data disk's sync, the log disk's sync, and the stats scans.
    price_wait    /bench/engine_node --ignored --nocapture --test-threads=1 sequencer::wait_bench
+   log_disk_sync mkdir -p /log/tmp && TMPDIR=/log/tmp /bench/engine_node --ignored --exact --nocapture sequencer::wait_bench::stamp_and_batch_tail
    stats_scans   /bench/engine_node --ignored --nocapture --test-threads=1 stats::launch_bench
    # The trading server under launch flow and ten times it, and each way it recovers.
    load          /bench/engine_node --ignored --exact --nocapture load_scenario::dev_scenario_load
@@ -953,16 +959,18 @@ because the figures are latency measurements.
    EOF
    ```
 
-2. Build the binaries and the benchmark guest's files from a checkout with no uncommitted changes:
+2. Build the binaries and the benchmark guest's files from a checkout with no uncommitted changes,
+   and make its data disk and its log disk:
 
    ```shell
-   scripts/snp-bench-guest.sh build $SNP/bench $SNP/bench.list
-   mke2fs -q -t ext4 -d $SNP/bench/disk $SNP/bench/disk.img 300G
+   scripts/snp-bench-guest.sh build $DATA_VOL/bench $SNP/bench.list
+   mke2fs -q -t ext4 -d $DATA_VOL/bench/disk $DATA_VOL/bench/disk.img 300G
+   mkdir -p $LOG_VOL/bench && mke2fs -q -t ext4 $LOG_VOL/bench/log.img 100G
    ```
 
-   The first command ends with `built .../bench-initramfs.cpio.gz`. **UNVERIFIED: the static musl
-   build of the test binaries,** which no machine has run yet. If a dependency does not build for
-   musl, record its error.
+   The first command ends with `built .../bench-initramfs.cpio.gz`. On the EPYC 8224P it takes
+   about 30 minutes: 26 for engine-node's library tests, whose link-time optimisation runs on one
+   core, and 3 for engine-core's.
 
 3. Run the list inside an SEV-SNP guest of the production shape, 4 vCPUs, with 32 GiB of memory for
    the load test's clients and stand-ins:
@@ -971,83 +979,148 @@ because the figures are latency measurements.
 
    ```shell
    sudo QEMU=/opt/qemu/bin/qemu-system-x86_64 scripts/snp-launch.sh --memory 32G \
-     --initrd $SNP/bench/bench-initramfs.cpio.gz $SNP/image-dev $SNP/bench/disk.img \
-     | tee $SNP/bench/guest-console.log
-   mkdir -p $SNP/bench/guest && debugfs -R "rdump /results $SNP/bench/guest" $SNP/bench/disk.img
-   cat $SNP/bench/guest/results/guest.txt $SNP/bench/guest/results/status.txt
+     --initrd $DATA_VOL/bench/bench-initramfs.cpio.gz $SNP/image-dev \
+     $DATA_VOL/bench/disk.img $LOG_VOL/bench/log.img | tee $DATA_VOL/bench/guest-console.log
+   mkdir -p $DATA_VOL/bench/guest && debugfs -R "rdump /results $DATA_VOL/bench/guest" $DATA_VOL/bench/disk.img
+   cat $DATA_VOL/bench/guest/results/guest.txt $DATA_VOL/bench/guest/results/status.txt
    ```
 
-   `guest.txt` reads `clocksource: tsc`, the vCPU count and memory, and the `SEV: Status` line with
-   `SecureTSC`. `status.txt` gives each benchmark's exit status and time. Each benchmark's output is
-   in `results/<name>.txt`.
+   `guest.txt` reads `clocksource: tsc`, the vCPU count and memory, the `SEV: Status` line with
+   `SecureTSC`, and the sizes of `/data` and `/log`. `status.txt` gives each benchmark's exit status
+   and time. Each benchmark's output is in `results/<name>.txt`. The list takes about 65 minutes,
+   27 of them the recovery test.
 
 4. Run the same list on the host, pinned to four CPUs that are separate cores. The command below
    pins it to CPUs 0 to 3. Check with `lscpu -e` that those four CPUs show four different `CORE`
-   values, and name four that do if they do not:
+   values, and name four that do if they do not. The `sed` moves the log disk's sync to the log
+   volume, and `ulimit` raises the open-file limit for the load test's 2,000 traders and 256
+   subscribers, as the guest's init does:
 
    ```shell
-   scripts/snp-bench-guest.sh host $SNP/bench 0-3
-   cat $SNP/bench/host-results/status.txt
+   sed -i "s|/log/tmp|$LOG_VOL/bench-tmp|g" $DATA_VOL/bench/disk/bench.list
+   ulimit -n 65536
+   scripts/snp-bench-guest.sh host $DATA_VOL/bench 0-3
+   cat $DATA_VOL/bench/host-results/status.txt
    ```
 
-5. Put the guest's and the host's figures side by side, for each budget the benchmarks print, in the
+5. Run the load test again with more CPUs, in the guest and on the host. The load test's process
+   holds the price stand-ins and the screening source beside the trading server, and its load
+   generator runs as a second process on the same CPUs. At 4 CPUs the two keep every CPU busy, so the
+   latencies at 4 measure the shortage of CPUs as much as the trading server. Build a list holding
+   only the `load` line in its own directory, as in step 2, then launch it in guests of 8 and 16
+   vCPUs, adding `--smp 8` or `--smp 16` after `--initrd`, and run it on the host pinned to `0-7`
+   and `0-15`. A guest of more vCPUs is a benchmark guest only: the production guest's vCPU count is
+   the image's measurement.
+
+6. Put the guest's and the host's figures side by side, for each budget the benchmarks print, in the
    evidence on the engine's performance at launch scale. Include these:
    - the price, rollover, batch-command and mass-event latencies, against their budgets;
-   - a price's wait, at p50 and p99, and the batch sync time, which is the data disk's sync time;
+   - a price's wait, at p50 and p99, and the batch sync time on each disk (`batch_tail_flush_data_sync`
+     in `price_wait` for the data disk and in `log_disk_sync` for the log disk);
    - the stats scans and the worker's lag;
    - the load test's order-to-fill, price-to-stamp and stream-lag percentiles, its busy share, and
-     its CPU and resident memory;
+     its CPU and resident memory, at each CPU count;
    - the recovery test's replay rate, its restart from a cache, and its replica build.
 
-6. Set the guest's shape from the figures. Its memory is at least four times the load test's
-   resident memory. Its vCPU count covers the threads that the load keeps busy. Its data disk covers
-   90 days of the log's measured growth. A vCPU count other than 4 changes the image's measurement,
-   so it is a new image and a new release.
+7. Set the guest's shape from the figures. Its memory is at least four times the load test's
+   resident memory. Its vCPU count covers the threads that the load keeps busy, read from
+   `process_cpu_cores` at the CPU count where the load test's own CPUs stop being short. Its data
+   disk covers 90 days of the soak's measured growth of the stores on it. A vCPU count other than 4
+   changes the image's measurement, so it is a new image and a new release.
 
 The load test drives a trading server that runs in the test's own process, so this procedure runs it
 whole inside the guest, with its clients and price stand-ins beside it. Driving the image's own
 trading server from outside the guest needs the load test to target a trading server at an address,
 which it does not do yet.
 
-The eight-hour soak at ten times launch flow runs the same way, in a guest of its own. It runs the
-launch configuration's storage by default: the log's ranges, tails and daily snapshots go to a stand-in
-bucket held in the soak's memory, and the log's and the snapshots' windows remove segments and snapshots
-from the disk, so the log and the snapshots are the disk it needs and the guest's memory holds the bucket
-(`scripts/dev-soak.sh` gives the figures). Add `SOAK_STORAGE=0` to the line for the paired recovery caches and
-history index instead, which can grow by about 400 GB in a run. Give it a
-list with this one line, and make its data disk 600G:
+The eight-hour soak at ten times launch flow runs the same way, in a guest of its own, with its log on
+the log disk as the image mounts it. It runs the launch configuration's storage by default: the log's
+ranges, tails and daily snapshots go to a stand-in bucket held in the soak's memory, and the log's and
+the snapshots' windows remove segments and snapshots from the disk, so the log and the snapshots are the
+disk it needs and the guest's memory holds the bucket (`scripts/dev-soak.sh` gives the figures). Add
+`SOAK_STORAGE=0` to the line for the paired recovery caches and history index instead, which can grow
+by about 400 GB in a run. Give it a list with this one line, make its data disk and its log disk 600G
+each, and give it the vCPUs at which step 5's load test stops being short of CPUs:
 
 ```text
-soak SOAK_DIR=/data/tmp/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
+soak SOAK_DIR=/data/tmp/soak SOAK_LOG_DIR=/log/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
 ```
+
+Launch the soak's guest about five minutes past an even hour, UTC. The soak's day is two hours, and its
+days begin at even hours, so each restart, every two hours from the soak's start, then goes on from a
+daily snapshot a few minutes old. The load generator's clients give up once the trading server has been
+unreachable for 7 minutes. A restart from an older snapshot takes longer: in the guest at ten times
+launch flow, one that went on from a snapshot taken 1 hour 44 minutes earlier replayed 1.96 million
+instructions in 412 seconds. A trusted-time fault straight after it kept the clients out past their
+limit, which stopped the generator, and every later interval measured nothing.
 
 ### The log's own disk under the soak
 
-A flush of the history index's and the recovery caches' buffered writes on the log's disk can hold the log's
-batch syncs, which is why the image mounts the log on a disk of its own. Measure the difference on this host
-with the soak at ten times launch flow and `SOAK_STORAGE=0`, which runs the history index and the recovery caches whose flushes this measures, once for each leg, on the host as step 4 above runs a list (the guest's
-launch script attaches a second disk only to the image's own init, which the benchmark guest does not use), one
-leg after the other, with `<nvme0>` and `<nvme1>` the mount points of the host's two NVMe drives:
+A flush of the derived stores' buffered writes on the log's disk can hold the log's batch syncs, which
+is why the image mounts the log on a disk of its own. Measure the difference in the guest, with the
+soak at ten times launch flow and the launch configuration's storage, which writes the history index
+and the daily snapshots on the data disk as a production trading server does. The eight-hour soak
+above is the separate leg. Run the shared leg in a second guest of the same shape, with no log disk,
+for at least two hours, so that it holds two intervals with their faults. Its list's line is:
 
-1. **Shared.** The log on the derived stores' drive. The list's line is
-   `soak SOAK_STORAGE=0 SOAK_DIR=<nvme0>/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak`,
-   so the log is in `<nvme0>/soak/log` beside the caches and the history index.
-2. **Separate.** The log on its own drive. The line also names `SOAK_LOG_DIR=<nvme1>/soak`, so the log is in
-   `<nvme1>/soak/log` and the caches and history index stay in `<nvme0>/soak`. The two paths must be on
-   different drives, as `df` shows, or the leg shows nothing.
+```text
+soak_shared SOAK_HOURS=2 SOAK_DIR=/data/tmp/soak /bench/engine_node --ignored --exact --nocapture load_scenario::soak::dev_scenario_soak
+```
 
-Run both with the same `SOAK_HOURS`, `LOAD_ACCOUNTS` (10,000) and `SOAK_MULTIPLE` (10). Keep both reports. The
-soak prints these lines for each interval, and the figures to record come from them:
+Run both with the same `LOAD_ACCOUNTS` (100,000 unless set) and `SOAK_MULTIPLE` (10). Keep both
+reports. The soak prints these lines for each interval, and the figures to record come from them:
 
 - the `LOAD leg=… order_to_fill_us` line, which holds the interval's `p50`, `p99`, `p999` and `max`;
-- each `LOAD leg=… window=…` line, which holds that window's `batch_p99_us`, `batch_p999_us`, `busy_share`,
-  `host_io_wait_ms`, `host_cpu_wait_ms`, `host_disk_io` and `probe_blocked_ms`, and its `breaches` against #904's
-  bars (a window prints no order-to-fill figure unless it breaches one).
+- the `LOAD leg=… sequencer_batch_us` line, which holds the batch time, the log's write and sync among it,
+  since the trading server's last start;
+- each `SOAK interval_… window=…` line, which says whether a fault, a restart or the start excuses that
+  window and holds its `breaches` against the launch bar, with the figure of each one it breaks.
 
-Put the two legs side by side: each interval's `order_to_fill_us`, and each window's `batch_p99_us`,
-`batch_p999_us` and `host_io_wait_ms`, with the number of windows that breached and the worst window of each leg.
-State which leg has the lower order-to-fill tail and the lower batch tail, and by how much. Setting a bar on the
-difference waits for these figures.
+Put the two legs side by side over the intervals both ran: each interval's `order_to_fill_us` and
+`sequencer_batch_us`, and, over the windows nothing excuses, the median and the worst order-to-fill figure each
+window breached at p50, p99 and p999. State which leg has the lower order-to-fill tail and the lower batch tail,
+and by how much.
+
+### The history index at its 30-day size
+
+The history index must keep up with ten times launch flow while it holds 30 days of account events.
+Measure it on the host, outside any guest, on a recorded log. It measures a rate, not a latency, so the
+host's other guests may run beside it.
+
+1. Record twelve hours of ten times launch flow at 100,000 accounts, with the recovery test's flow
+   generator, into the log volume. It takes about 80 minutes:
+
+   ```shell
+   B=$DATA_VOL/bench/initramfs/bench/engine_node
+   REPLAY_BENCH_DIR=$LOG_VOL/rec10x RECOVERY_LAUNCH_SECS=43200 REPLAY_BENCH_MULTIPLE=10 REPLAY_BENCH_RUNS=0 \
+     $B --ignored --exact --nocapture sequencer::recovery_scale::bench::replay_bench
+   ```
+
+2. Feed the recording to both indexes at once, each on its own volume: the index without `[snapshots]`,
+   which a release runs, and the authenticated index of `[snapshots]`. Each reads the log nine times, every
+   pass's instructions moved past the last's, under a retention of four days of sequenced time. Four days
+   of ten times launch flow hold about 52 million account events, as 30 days of launch flow do, so each
+   index reaches its 30-day size while it takes instructions at ten times launch flow's mix:
+
+   ```shell
+   HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_LEGACY_STORE=$DATA_VOL/history-legacy.sqlite \
+     HISTORY_LEGACY_RETENTION_MS=345600000 HISTORY_LEGACY_PASSES=9 \
+     $B --ignored --exact --nocapture history::store::tests::index_size_on_a_recorded_log \
+     > $DATA_VOL/history-legacy.txt 2>&1 &
+   HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_SCALE_STORE=$LOG_VOL/history-auth.sqlite \
+     HISTORY_SCALE_RETENTION_MS=345600000 HISTORY_SCALE_PASSES=9 HISTORY_SCALE_UNTIL=200000000 \
+     HISTORY_SCALE_ROLLOVER_ROWS=440000 \
+     $B --ignored --exact --nocapture history::authenticated::tests::bench::ingest_and_collection_at_scale \
+     > $LOG_VOL/history-auth.txt 2>&1 &
+   wait
+   ```
+
+3. Read the rate at the 30-day size. The index without `[snapshots]` prints a `HISTORY_LEGACY` line every
+   204,800 instructions, with `commands_per_s`, `events_held` and `store_mb`; its 30-day size is reached once
+   `events_held` stops growing. The authenticated index prints a `HISTORY_SCALE` line every 20,480
+   instructions, with `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
+   `events_held`. Ten times launch flow is about 250 instructions a second, so each index keeps up while its
+   rate at that size stays above it.
 
 ## How to tell it is done, and when to escalate
 
