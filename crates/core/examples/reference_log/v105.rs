@@ -46,9 +46,10 @@ pub(crate) fn session(h: &mut Harness) {
         guaranteed: false,
         premium_tenth_bps: None,
     };
+    let held = h.engine.markets()[&BTC].trail_peaks.held();
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", quoted, false, trail);
     assert!(events.iter().any(|event| matches!(event, Event::Fill(_))), "{events:?}");
-    assert_eq!(h.engine.markets()[&BTC].trail_peaks.held(), 1);
+    assert_eq!(h.engine.markets()[&BTC].trail_peaks.held(), held + 1);
     // And a resting order naming one, whose trail the root binds.
     let limit = OrderKind::Limit { price: start - start.mul_bps(300) };
     let events = order_with(h, &client, BTC, Side::Buy, "0.1", limit, false, trail);
