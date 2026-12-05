@@ -164,7 +164,9 @@ start_node() {
   signer="$(jq -r .enclave_address "$work/attestation.json")"
   pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")"
   [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
-  answer=(--signer "$signer" --attestation "$work/attestation.json" --chain-id "$chain_id" --vault "$vault")
+  # Frames carry ECDSA alone; a response verifies under both halves of the attested identity.
+  answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
+  hybrid=("${answer[@]}" --attestation "$work/attestation.json")
 }
 
 stop_node() {
@@ -182,7 +184,7 @@ read_notice() {
   sent="$(challenge)"
   curl -sfk -D "$work/headers" -o "$work/body" -H "X-Engine-Challenge: $sent" "$api/v1/notice" \
     || fail "GET /v1/notice failed"
-  "$engine" verify-response "${answer[@]}" --challenge "$sent" --path /v1/notice \
+  "$engine" verify-response "${hybrid[@]}" --challenge "$sent" --path /v1/notice \
     --headers "$work/headers" --body "$work/body" > /dev/null || fail "the notice answer did not verify"
   cat "$work/body"
 }
