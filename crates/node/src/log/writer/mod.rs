@@ -207,7 +207,7 @@ impl LogWriter {
     }
 
     /// Writes buffered entries to the open segment and syncs it to the disk, unless the segment is
-    /// already synced, then publishes the last of them as flushed. Called after each command batch:
+    /// already synced, runs the seals rotation deferred, then publishes the last of them as flushed. Called after each command batch:
     /// a command must be durable before its effects are acknowledged to clients or read from disk
     /// by the stream, and in a confidential VM the guest page cache is lost whenever the VM stops.
     /// Error cases:
@@ -226,8 +226,10 @@ impl LogWriter {
         // can read past the segment: it runs here, as the inline sync already waits on the disk, so what is published
         // as flushed is readable. Without that, a feed starting before the next job finishes finds the frontier past
         // entries it cannot read, and the messages already sent for them are lost to it.
-        for seal in std::mem::take(&mut self.pending_seals) {
+        for seal in &self.pending_seals {
             seal.run()?;
+        }
+        for seal in std::mem::take(&mut self.pending_seals) {
             self.list_deferred(&seal);
         }
         let last = self.last;
