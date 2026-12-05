@@ -11,7 +11,7 @@ its reopening open, per unit of each leg's USD notional at entry, with gap `J` a
 where `pnl` is the leg's price move in USD (`J` for the long, `-J` for the short, times the change
 in the quote currency's USD value for a market quoted in another currency), `s` one fill's spread
 (its first band: each leg stays within the account's best-price size), `m` the tier's initial
-requirement (D5: the market's first band or the tier's floor, whichever is higher), `f` the profit
+requirement (D5: the market's first band, less the tier's discount (#1589), or the tier's floor, whichever is higher), `f` the profit
 fee past the hold curve (the base less the tier's discount; every closure is longer than the curve's
 15 minutes) and `financing` what the leg pays at the rollovers it crosses. The fee is on realised
 PnL at the spread-adjusted fills. The engine admits a fill only if the account's equity after it,
@@ -99,7 +99,7 @@ def pair_rows(bars: np.ndarray, symbols: list[str], specs: dict, fin_long: dict,
             rolls = int(sum(is_rollover(h) for h in range(last + 1, reopen + 1)))
             kind = next(name for name, lo, hi in KINDS if lo <= hours < hi)
             for tier, t in tiers.items():
-                margin = max(first, t.margin_floor_bps) / 1e4
+                margin = max(first * (1 - t.margin_discount), t.margin_floor_bps) / 1e4
                 fee = base_fee * (1 - t.discount)
                 long_leg, long_bad = leg_results(move * g, spread, spread, margin, fee, rolls * fin_long[symbol])
                 short_leg, short_bad = leg_results(-move * g, spread, spread, margin, fee, rolls * fin_short[symbol])

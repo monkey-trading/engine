@@ -68,6 +68,7 @@ class MarketFlow:
     spread_tiers: list  # [(up_to USD or inf, rate as a fraction), ...]
     classes: tuple
     sizes: dict  # kind -> Sizes
+    closeout_tiers: list | None = None  # the bands close-outs read when accounts post margin on discounted `margin_tiers`
 
 
 def lognormal_hold(mean_h: float, mean_sqrt_h: float) -> tuple[float, float]:
@@ -129,6 +130,14 @@ class Closes:
         return self.net - np.diff(self.unrealised(x), prepend=0.0)
 
 
+def closeout_buffer(balance: np.ndarray, notional: np.ndarray, mf: MarketFlow) -> np.ndarray:
+    """The adverse move, as a share of notional and before the spread, that takes an account's equity down to the
+    close-out level: half the requirement on the market's bands, which a discounted balance sits above by less."""
+    if mf.closeout_tiers is None:
+        return CLOSEOUT_SHARE * balance / notional
+    return (balance - CLOSEOUT_SHARE * margin_for(notional, mf.closeout_tiers)) / notional
+
+
 def settle(path: Path, cross: Crossings, opened: np.ndarray, hold_bins: np.ndarray, notional: np.ndarray, side: np.ndarray,
            mf: MarketFlow, leverage: np.ndarray, fee_fn, opens_next: np.ndarray):
     """Directional positions that close on the path: (open bin, close bin, client quantity in units of the
@@ -139,7 +148,7 @@ def settle(path: Path, cross: Crossings, opened: np.ndarray, hold_bins: np.ndarr
     opened, planned, notional, side, leverage = opened[on_path], planned[on_path], notional[on_path], side[on_path], leverage[on_path]
     spread = staircase(notional, mf.spread_tiers)
     balance = np.maximum(margin_for(notional, mf.margin_tiers), notional / leverage)
-    adverse = np.maximum(CLOSEOUT_SHARE * balance / notional - spread, 1e-6)
+    adverse = np.maximum(closeout_buffer(balance, notional, mf) - spread, 1e-6)
     x0 = path.x[opened]
     long = side > 0
     level = np.where(long, x0 + np.log1p(-np.minimum(adverse, 0.999)), x0 + np.log1p(adverse))
@@ -161,7 +170,7 @@ def settle_pairs(path: Path, cross: Crossings, opened: np.ndarray, hold_bins: np
     opened, planned, notional, leverage = opened[on_path], planned[on_path], notional[on_path], leverage[on_path]
     spread = staircase(notional, mf.spread_tiers)
     balance = np.maximum(margin_for(notional, mf.margin_tiers), notional / leverage)
-    adverse = np.maximum(CLOSEOUT_SHARE * balance / notional - spread, 1e-6)
+    adverse = np.maximum(closeout_buffer(balance, notional, mf) - spread, 1e-6)
     x0 = path.x[opened]
     big = np.iinfo(np.int64).max
     hit_long = cross.first(opened, planned, x0 + np.log1p(-np.minimum(adverse, 0.999)), np.ones(len(opened), dtype=bool))

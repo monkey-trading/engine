@@ -1081,7 +1081,7 @@ an index: load only the rule whose hint matches the current action.
   client's flow; the retained NAV and honest share at that pricing; and paired positions across
   unpriced moves (#549's measure at V52's level spreads, each move from the last repricing, through
   tier-2 accounts, reconciled with #697's and `loss-rate-trigger/`'s) and across session gaps (FX,
-  index and commodity markets, at each tier's leverage). Its `README.md` gives the method, results,
+  index and commodity markets, at each tier's leverage); it also runs the tiers as the owner proposed them on 2026-12-04, tier 0 at each market's own bands and tiers 1 to 3 at 10%, 20% and 30% off them (`--design discount`, `results/discount/`), against the floors, the retained NAV and the level 2 loss trigger. Its `README.md` gives the method, results,
   proposals and how to re-run.
   `portfolio-margin/` (#914, for #913) proposes portfolio margin's offset groups, loadings, factor and
   residual shocks, weekend shocks, tail quantile and horizon and floor share: the cap study's hourly bars

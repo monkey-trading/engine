@@ -8,6 +8,8 @@ Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py recommend                          the proposed trigger and its alternative at their thresholds
     python -I run.py share --paths 1000 [--workers 2]   the honest share on the corrected income model at the 10 s curve
     python -I run.py report                             results/report.md and results/criterion.json
+    (`--discount 0.3` runs honest, stress and recommend with every account posting margin 30% under the market's bands, as
+    #1589's tier 3 would, the pairs' margin and the close-out buffer following; results in `results/discount_30/`)
 
 Each stage reads only committed data and earlier stages' results, and is deterministic.
 """
@@ -19,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-RESULTS = HERE / "results"
+BASE_RESULTS = RESULTS = HERE / "results"
 DATA = HERE / "data"  # gitignored: the per-bin series later stages read
 
 
@@ -505,7 +507,7 @@ def stage_recommend(args):
     from trigger.paths import BIN_S, BINS_PER_HOUR, CLOSED
 
     total_cap = REFERENCE_NAV * inputs.genesis()["params"]["house_total_cap_bps"] / 1e4
-    latency = json.loads((RESULTS / "latency.json").read_text())
+    latency = json.loads((BASE_RESULTS / "latency.json").read_text())
     bars = np.load(inputs.CAP / "data" / "derived" / "hourly_bars.npz")
     symbols = [str(x) for x in bars["symbols"]]
     out = {"total_cap_at_reference_nav": total_cap, "flows": {}}
@@ -672,9 +674,18 @@ def main():
     ap.add_argument("--paths", type=int, default=1000)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--flow", default="current")
+    ap.add_argument("--discount", type=float, default=None, help="the share off every margin band that honest accounts and pairs post margin on")
     args = ap.parse_args()
-    RESULTS.mkdir(exist_ok=True)
-    DATA.mkdir(exist_ok=True)
+    if args.discount is not None:  # 0 runs the market's own bands into `results/discount_0/`, with the same close-out rule
+        from trigger import inputs, pairs
+
+        global RESULTS, DATA
+        tag = f"discount_{round(100 * args.discount)}"
+        RESULTS, DATA = BASE_RESULTS / tag, DATA / tag
+        inputs.DISCOUNT = args.discount
+        pairs.MARGIN = pairs.MARGIN * (1 - args.discount)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    DATA.mkdir(parents=True, exist_ok=True)
     globals()[f"stage_{args.stage}"](args)
 
 
