@@ -2223,6 +2223,7 @@ dependencies = [
  "base64 0.23.1",
  "hex",
  "k256 0.14.0",
+ "libcrux-ml-dsa",
  "ml-dsa",
  "proptest",
  "serde",

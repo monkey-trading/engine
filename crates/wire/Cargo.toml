@@ -20,4 +20,5 @@ sha3.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+libcrux-ml-dsa.workspace = true
 proptest.workspace = true
