@@ -64,6 +64,7 @@ for (const c of cases) {
       text(fixtures, c.collateral),
       Date.now(),
       text(fixtures, root),
+      c.classical === true,
     );
     if (v.mock) throw new Error('verifyAttestation reported a mock');
     if (c.attestation === 'attestation.json') {
@@ -77,7 +78,8 @@ for (const c of cases) {
   // A case where the CLI refuses every release of several has no CLI message to compare.
   const runs = c.releases.map((release) =>
     cli(['verify-attestation', '--attestation', join(fixtures, c.attestation), '--release', join(fixtures, release),
-      '--processor', processor, '--root', join(fixtures, root), '--collateral', join(fixtures, c.collateral)]));
+      '--processor', processor, '--root', join(fixtures, root), '--collateral', join(fixtures, c.collateral),
+      ...(c.classical === true ? ['--classical-only'] : [])]));
   const native = runs.length === 1 ? runs[0] : runs.find((run) => 'ok' in run);
   if (native === undefined) {
     failures.push(`attestation: ${c.name}: every release refuses, so the CLI gives no message to compare`);

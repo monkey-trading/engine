@@ -180,7 +180,6 @@ pub(super) async fn quoted(
 /// - no trusted time sample, or any of those checks fails
 /// - the chain cannot be read
 /// - this enclave holds neither the vault's signer key nor a promotable standby key
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby registration (#1602)")]
 pub(crate) async fn answer<C: StandbyChain>(
     request: &VouchRequest,
     voucher: &Voucher<'_, C>,
@@ -209,12 +208,10 @@ pub(crate) async fn answer<C: StandbyChain>(
         request.candidate
     );
     ensure!(view.approved, "the timelock has not approved release {registered} for candidate {}", request.candidate);
-    let digest = vouch_digest(domain, request.candidate, request.key, release.id(), request.nonce, request.expiry);
     let reply = if let Some(signer) = voucher.signer.filter(|signer| AccountId(signer.address()) == view.signer) {
-        let vouch = signer.sign_digest(digest).parse().expect("sign_digest writes 65 bytes of 0x hex");
-        VouchReply { voucher: view.signer, vouch }
+        VouchReply { voucher: view.signer, vouch: signer_vouch(signer, domain, request, release.id()) }
     } else if let Some(standby) = voucher.standby.filter(|_| view.own_promotable) {
-        VouchReply { voucher: standby.address(), vouch: standby.sign(digest) }
+        VouchReply { voucher: standby.address(), vouch: standby_vouch(standby, domain, request, release.id()) }
     } else {
         bail!("this enclave holds neither the vault's signer key nor a standby key the schedule lists as promotable");
     };
@@ -272,6 +269,24 @@ pub(super) fn report_data(
     hash.update(nonce.to_be_bytes());
     hash.update(expiry.to_be_bytes());
     padded(hash.finalize().into())
+}
+
+/// The vault's signer key's vouch for `request`'s standby key, of `release`, in `domain`.
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby registration (#1602)")]
+fn signer_vouch(signer: &EnclaveKey, domain: &StandbyDomain, request: &VouchRequest, release: [u8; 32]) -> Signature {
+    let digest = vouch_digest(domain, request.candidate, request.key, release, request.nonce, request.expiry);
+    signer.sign_digest(digest).parse().expect("sign_digest writes 65 bytes of 0x hex")
+}
+
+/// A promotable standby key's vouch for `request`'s standby key, of `release`, in `domain`.
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby registration (#1602)")]
+fn standby_vouch(
+    standby: &StandbyKeys,
+    domain: &StandbyDomain,
+    request: &VouchRequest,
+    release: [u8; 32],
+) -> Signature {
+    standby.sign(vouch_digest(domain, request.candidate, request.key, release, request.nonce, request.expiry))
 }
 
 /// The schedule's `vouchDigest(candidate, key, release, nonce, expiry)` in `domain`.

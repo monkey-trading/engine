@@ -64,6 +64,7 @@ use tracing::info;
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, CurrentRelease, Observation, View};
 use crate::config::NodeConfig;
 use crate::log::CheckpointDomain;
+use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::Release;
 
@@ -242,6 +243,18 @@ fn keys_report_data_in(
     hash.update(request);
     hash.update(Sha256::digest([encapped_key, ciphertext].concat()));
     padded(hash.finalize().into())
+}
+
+/// The successor's enclave key's confirmation of its handover request (`confirm_digest`).
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
+fn sign_confirm(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
+    key.sign_digest(confirm_digest(domain, request))
+}
+
+/// The holder's enclave key's acknowledgement of a successor's confirmation (`confirmed_digest`).
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
+fn sign_confirmed(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
+    key.sign_digest(confirmed_digest(domain, request))
 }
 
 /// What the successor signs with the handed-over key to confirm the request it made.

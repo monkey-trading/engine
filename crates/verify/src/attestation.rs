@@ -3,8 +3,10 @@
 //!
 //! A release attests bundle v2, which binds the enclave's hybrid identity: its address and the PQ key
 //! id of its ML-DSA-65 key, whose public key the attestation serves beside it. Bundle v1, which binds
-//! the address alone, is still read, so the answers of a release from before the hybrid identity can
-//! be checked; a verifier holds its enclave to ECDSA alone only on such a bundle.
+//! the address alone, is what the alpha deployment's releases attest. Whether a verifier takes one is
+//! its deployment's to say (`Bundles`), never the served bundle's: every deployment but the alpha's
+//! refuses it, so a server cannot serve an earlier v1 attestation of an address to drop the ML-DSA
+//! half.
 
 use anyhow::{bail, ensure};
 use engine_wire::PqPublicKey;
@@ -19,6 +21,16 @@ const BUNDLE_TAG_V2: &[u8] = b"engine.attestation.v2";
 
 /// What a mock quote starts with, before the report data.
 pub const MOCK_QUOTE_MARKER: &[u8] = b"MOCK-ATTESTATION-NOT-A-TEE:";
+
+/// Which attestation bundles a verifier takes, which the deployment it verifies for fixes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bundles {
+    /// A v2 bundle alone, binding the enclave's ML-DSA key: every deployment but the alpha's.
+    Hybrid,
+    /// A v1 bundle too: the alpha deployment's, whose releases attest the address alone and whose
+    /// answers verify with ECDSA alone. Only a verifier configured for the alpha takes this.
+    AlphaClassical,
+}
 
 /// What an attestation vouches for. Its encoding is the domain tag followed by each field, at fixed
 /// widths and in this order, then for v2 the PQ key id; report data bytes 0..32 are the SHA-256 of

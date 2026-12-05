@@ -153,13 +153,21 @@ fn cases() -> serde_json::Value {
             "verifies": verifies,
         })
     };
+    // A case verified as the alpha deployment's verifier does, which takes a v1 bundle.
+    let classical = |name: &str, attestation: &str, releases: &[&str], collateral: &str, verifies: bool| {
+        let mut case = case(name, attestation, releases, collateral, verifies);
+        case["classical"] = true.into();
+        case
+    };
     let release = &["release.toml"][..];
     serde_json::json!({
         "processor": PROCESSOR,
         "root": "root.pem",
         "cases": [
             case("the test-signed report", "attestation.json", release, "collateral.json", true),
-            case("a v1 bundle of a release before the hybrid identity", "attestation-classical.json", release,
+            case("a v1 bundle, which a hybrid deployment refuses", "attestation-classical.json", release,
+                "collateral.json", false),
+            classical("a v1 bundle, which the alpha deployment takes", "attestation-classical.json", release,
                 "collateral.json", true),
             case("a v2 bundle served without its ML-DSA key", "pq-key-stripped.json", release, "collateral.json",
                 false),

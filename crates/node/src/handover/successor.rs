@@ -23,8 +23,8 @@ use crate::handover::evidence::{self, CollateralCache, Peer, Quoting};
 use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data_in, version_name};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply,
-    Request, bound_report_data, confirm_digest, confirmed_digest, keys_report_data_in, member_digest, open_keys,
-    receive, receive_bytes, request_report_data_in, send,
+    Request, bound_report_data, confirmed_digest, keys_report_data_in, open_keys, receive, receive_bytes,
+    request_report_data_in, send, sign_confirm,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -194,7 +194,7 @@ pub(super) async fn ask(
         Some(binding) => bound_report_data(domain, &request, binding),
         None => request,
     };
-    let standby_signature = requester.map(|requester| requester.key.sign(member_digest(domain, &request)).to_string());
+    let standby_signature = requester.map(|requester| requester.sign_request(domain, &request).to_string());
     let admission = requester.and_then(|requester| requester.admission.clone());
     let evidence = evidence::produce_with(&quoting, attestor, platform, request, Some(&collateral)).await?;
     let config_sha256 = hex::encode(cfg.file_sha256);
@@ -312,7 +312,6 @@ pub(super) async fn take_segments(
 /// but the start fails under `handover_unconfirmed`: the predecessor may still run.
 /// Error cases:
 /// - the exchange fails, or the acknowledgement is missing or not the key's
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
 pub(super) async fn confirm(
     stream: &mut TcpStream,
     domain: CheckpointDomain,
@@ -320,7 +319,7 @@ pub(super) async fn confirm(
     enclave: &EnclaveKey,
     address: &str,
 ) -> anyhow::Result<()> {
-    let confirm = Confirm { signature: enclave.sign_digest(confirm_digest(domain, request)) };
+    let confirm = Confirm { signature: sign_confirm(enclave, domain, request) };
     let confirmed = async {
         send(stream, &confirm).await?;
         match timeout(MESSAGE_TIMEOUT, receive(stream)).await?? {

@@ -43,7 +43,7 @@ use tokio::sync::broadcast;
 use crate::checkpoints::{CurrentRelease, Observation, VaultState, View};
 use crate::clock::SystemClock;
 use crate::handover::evidence::Peer;
-use crate::handover::{Challenge, KEM_ID, Kx, Published, take};
+use crate::handover::{Challenge, KEM_ID, Kx, Published, confirmed_digest, take};
 use crate::log::{Checkpoint, CommandEntry, LogEntry};
 use crate::sequencer::StreamMsg;
 use crate::tee::MockAttestor;

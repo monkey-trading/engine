@@ -14,7 +14,7 @@ use rcgen::SerialNumber;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use super::super::Options;
+use super::super::{Bundles, Options};
 
 /// A key-distribution service stand-in with the vendor endpoints' shapes: the VCEK endpoint
 /// answers for any chip and TCB (so the verifier itself must bind the certificate's signed
@@ -191,5 +191,11 @@ async fn serve(app: Router) -> KdsStub {
 }
 
 pub(super) fn options<'a>(stub: &'a KdsStub, root: &'a str) -> Options<'a> {
-    Options { processor: PROCESSOR, kds_base: &stub.base, root_pem: Some(root), collateral: None }
+    Options {
+        processor: PROCESSOR,
+        kds_base: &stub.base,
+        root_pem: Some(root),
+        collateral: None,
+        bundles: Bundles::Hybrid,
+    }
 }

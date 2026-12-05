@@ -1809,8 +1809,10 @@ pair holds while either half holds.
   describes. The handover of the enclave's keys and the delivery of its secrets use HPKE with X-Wing,
   as [The enclave and its keys](#the-enclave-and-its-keys) describes.
 - **The enclave's identity.** The enclave holds an ML-DSA-65 key (FIPS 204) beside its secp256k1
-  key. It generates the key inside the enclave, seals it with the secp256k1 key, and hands both over
-  together, so the key stays the same across restarts and upgrades. The attestation binds the key's
+  key. It generates the key inside the enclave, seals it beside the secp256k1 key and hands both over
+  together, so the key stays the same across restarts and upgrades, with two exceptions: the first
+  upgrade from a release without one generates it in the successor, and a promotion installs the
+  promoted standby key's own. The attestation binds the key's
   PQ key id, the keccak-256 hash of its 1,952-byte public key, and `/v1/attestation` serves the public
   key. The enclave's journal key, a third random secret sealed and handed over with them, keys the
   chart history's row authentication, which therefore owes nothing to the secp256k1 key.
@@ -1831,9 +1833,13 @@ Known limits:
   checkpoints, withdrawal authorizations, log heads, stream frames, daily snapshots and recovery
   caches, the messages between trading servers, standby keys and their vouches, and admin commands.
   A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
-- A release whose attestation has no `pq_public_key` signs its answers with ECDSA alone. A client
-  verifies them only by asking for the classical-only path by name (`--classical-only`, or
-  `ExpectedSigner.classicalOnly` in the browser verifier).
+- The alpha deployment's releases attest no ML-DSA key and sign their answers with ECDSA alone. A
+  verifier takes such an attestation, and those answers, only when it is configured for the alpha
+  deployment (`--classical-only`, `alphaClassical` and `ExpectedSigner.classicalOnly` in the browser
+  verifier, `node.alpha_classical` in `engine ct-watch`), never because of what a server serves. For
+  every other deployment it refuses a v1 attestation, so a server that serves an earlier v1
+  attestation of the same address cannot drop the ML-DSA half. A client configured for the alpha
+  trusts ECDSA alone for that deployment's answers.
 - RustCrypto's `ml-dsa` has had no independent audit. Its two published advisories, a timing leak on
   the signing side and accepted repeated hint indices, were fixed before the pinned version. Because
   both signatures are required, a flaw that accepted a forged ML-DSA signature would still leave the

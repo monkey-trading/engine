@@ -63,8 +63,8 @@ pub struct AdminArgs {
     /// The node's API, as `https://host:port`.
     #[arg(short, long, default_value = "https://127.0.0.1:8080")]
     node: Uri,
-    /// The node's attested TLS key hash, in hex: the last 32 bytes of the `bundle` its
-    /// `/v1/attestation` serves, once the bundle is checked against the quote's report data. The
+    /// The node's attested TLS key hash, in hex: the `tls_public_key_sha256` its `/v1/attestation`
+    /// serves, bytes 73 to 105 of the `bundle`, once the bundle is checked against the quote. The
     /// connection is refused for any other key. Required by every command but `deliver-secrets` and
     /// `secrets-status`, which check a quote instead and do not use the API, and `sign-admission`.
     #[arg(short, long, value_parser = tls::parse_pin)]

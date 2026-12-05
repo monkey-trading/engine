@@ -24,7 +24,7 @@ use crate::config::{NamedSecret, NodeConfig};
 use crate::handover::evidence::{self, CollateralCache, Quoting};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply, Request, Requester,
-    member_digest, padded, receive, send,
+    padded, receive, send,
 };
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
@@ -141,7 +141,7 @@ pub(crate) async fn fetch_secrets(
         reads: String::new(),
         secrets_only: true,
         binding: None,
-        standby_signature: requester.map(|requester| requester.key.sign(member_digest(domain, &request)).to_string()),
+        standby_signature: requester.map(|requester| requester.sign_request(domain, &request).to_string()),
         admission: requester.and_then(|requester| requester.admission.clone()),
         evidence,
     };

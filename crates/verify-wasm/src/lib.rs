@@ -6,7 +6,7 @@
 //! the bodies and header values exactly as received; a failed check throws its message as a string.
 
 use anyhow::Context as _;
-use engine_verify::{Attestation, AttestationBundle, RelayedCollateral, ReleaseManifest};
+use engine_verify::{Attestation, AttestationBundle, Bundles, RelayedCollateral, ReleaseManifest};
 use engine_wire::{Connection, Deployment, PqPublicKey, Received, SentRequest, Signer};
 use wasm_bindgen::prelude::*;
 
@@ -95,9 +95,9 @@ impl ExpectedSigner {
         Self::with(Signer::hybrid(address(signer, "signer")?, pq), chain_id, vault, challenge)
     }
 
-    /// The legacy signer of a release whose attestation is a v1 bundle, from before the hybrid
-    /// identity: its responses verify with ECDSA alone. Only a page that asks for it by name takes
-    /// this path; nothing a response carries selects it.
+    /// The alpha deployment's signer, whose releases attest v1 bundles: its responses verify with
+    /// ECDSA alone. Only a page configured for the alpha takes this path; nothing an attestation or
+    /// a response carries selects it, and every other deployment's page builds `new ExpectedSigner`.
     /// Error cases:
     /// - as `new`, but for the key
     #[wasm_bindgen(js_name = classicalOnly)]
@@ -143,7 +143,8 @@ impl FrameVerifier {
 /// Verifies the attestation `/v1/attestation` served against the release manifests' TOML texts, with
 /// the collateral `/v1/attestation/collateral` served, checking every date at `nowMs`, and pinning
 /// the chain to the vendor roots plus `extraRootPem` when given (a test or private chain only). A
-/// mock quote never verifies.
+/// v1 bundle, which binds no ML-DSA key, verifies only with `alphaClassical` true, which a page
+/// passes for the alpha deployment alone. A mock quote never verifies.
 /// Error cases:
 /// - `nowMs` is not a finite number, or an input does not parse
 /// - see `engine_verify::verify_attestation`
@@ -154,7 +155,9 @@ pub fn verify_attestation(
     collateral: &str,
     now_ms: f64,
     extra_root_pem: Option<String>,
+    alpha_classical: Option<bool>,
 ) -> Result<VerifiedAttestation, String> {
+    let bundles = if alpha_classical == Some(true) { Bundles::AlphaClassical } else { Bundles::Hybrid };
     let verify = || -> anyhow::Result<VerifiedAttestation> {
         anyhow::ensure!(now_ms.is_finite(), "nowMs is not a finite number");
         let releases = manifests
@@ -172,6 +175,7 @@ pub fn verify_attestation(
             &collateral,
             extra_root_pem.as_deref(),
             now,
+            bundles,
         )?;
         let (pq_public_key, pq_key_id) = pq_fields(verified.pq_public_key.as_ref());
         Ok(VerifiedAttestation {

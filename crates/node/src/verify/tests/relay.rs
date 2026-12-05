@@ -13,7 +13,7 @@ use x509_parser::time::ASN1Time;
 
 use super::super::fetch::Collateral;
 use super::super::refresh::{Relay, is_stale, next_wait};
-use super::super::{Options, load_relayed_collateral, verify_attestation};
+use super::super::{Bundles, Options, load_relayed_collateral, verify_attestation};
 use super::stub::{kds_stub, kds_stub_swappable, kds_stub_switched};
 use crate::config::TeeSection;
 use crate::test_support::capture_alerts;
@@ -218,7 +218,8 @@ async fn a_saved_collateral_file_loads_and_verifies_and_an_oversized_or_malforme
     let dir = crate::test_support::scratch_dir("saved-collateral");
     std::fs::create_dir_all(&dir).unwrap();
     let dead = "http://127.0.0.1:1";
-    let options = Options { processor: PROCESSOR, kds_base: dead, root_pem: None, collateral: None };
+    let options =
+        Options { processor: PROCESSOR, kds_base: dead, root_pem: None, collateral: None, bundles: Bundles::Hybrid };
     let saved = |name: &str, bytes: &[u8]| {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -253,7 +254,13 @@ async fn verify_relayed(
     root: Option<&str>,
     kds_base: &str,
 ) -> anyhow::Result<()> {
-    let options = Options { processor: PROCESSOR, kds_base, root_pem: root, collateral: Some(collateral) };
+    let options = Options {
+        processor: PROCESSOR,
+        kds_base,
+        root_pem: root,
+        collateral: Some(collateral),
+        bundles: Bundles::Hybrid,
+    };
     verify_attestation(attestation, &release(), &options).await.map(drop)
 }
 

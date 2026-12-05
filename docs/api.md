@@ -410,7 +410,8 @@ The ECDSA signature must recover the attestation's `enclave_address`, and the ML
 must verify under the attestation's `pq_public_key`. A client checks ECDSA first, then ML-DSA. It
 requires the ML-DSA signature because the attestation it verified names the key, never because the
 answer carries one, so an answer whose `X-Engine-Signature-PQ` is missing or altered is refused.
-Only an answer from a release whose attestation has no `pq_public_key` verifies with ECDSA alone.
+Only the alpha deployment's answers verify with ECDSA alone, and only for a client configured for
+that deployment: its releases attest no `pq_public_key`.
 Both headers are on the CORS expose list, so a page can read them.
 [`crates/wire`](../crates/wire/README.md) holds these definitions and the checks a client runs, and
 [`crates/verify-wasm`](../crates/verify-wasm/README.md) builds the same checks for browsers.
@@ -445,7 +446,7 @@ The ML-DSA-65 key comes from exactly one of three options:
 | --- | --- |
 | `--attestation <file>` | The `pq_public_key` of the saved attestation, whose bundle must name `--signer` and bind that key. |
 | `--pq-key <file>` | A file holding the key as standard base64, as the attestation's `pq_public_key` serves it. |
-| `--classical-only` | None: the ECDSA signature alone, for an answer from a release whose attestation has no `pq_public_key`. |
+| `--classical-only` | None: the ECDSA signature alone, for the alpha deployment's answers only. |
 
 Against a live server, take the address and the key from an attestation that you have verified with
 `engine verify-attestation`, and the chain id and vault from the deployment you trade on. A signed
@@ -1928,7 +1929,7 @@ None of these answers is signed, and `/v1/health` answers the text `ok`.
 | `enclave_address` | The address of the enclave's signing key, which signs every answer, checkpoint and withdrawal authorisation. |
 | `config_sha256` | The SHA-256 hash of the configuration file the server loaded. |
 | `tls_public_key_sha256` | The SHA-256 hash of the TLS certificate's DER-encoded SubjectPublicKeyInfo. |
-| `pq_public_key` | The enclave's ML-DSA-65 public key, 1,952 bytes as standard base64, whose signature every answer carries. Absent from the attestation of a release from before ML-DSA keys. |
+| `pq_public_key` | The enclave's ML-DSA-65 public key, 1,952 bytes as standard base64, whose signature every answer carries. Absent only from the alpha deployment's attestations. |
 | `bundle` | The bytes the processor's report binds, from which the fields above are read. |
 | `report_data` | The 64 bytes of report data in the processor's report. |
 | `quote` | The processor's signed report. |
@@ -1941,9 +1942,12 @@ compares it with the report data, reads the fields from the bundle, and checks t
 hash of `pq_public_key` is the PQ key id. `engine verify-attestation` runs these checks and prints
 the address and the PQ key id. A simulated enclave's quote never verifies.
 
-A release from before ML-DSA keys attests a 105-byte bundle that starts with `engine.attestation.v1`
-and ends after the TLS key hash, and serves no `pq_public_key`. A verifier still accepts it, and that
-release's answers then verify with the ECDSA signature alone.
+The alpha deployment's releases attest a 105-byte bundle that starts with `engine.attestation.v1`
+and ends after the TLS key hash, and serve no `pq_public_key`. `engine verify-attestation` accepts one
+only with `--classical-only`, which a verifier passes for the alpha deployment alone, and that
+deployment's answers then verify with the ECDSA signature alone. Every other deployment's attestation
+must be v2, so a server cannot drop the ML-DSA half by serving an earlier v1 attestation of the same
+address.
 
 ### Collateral
 

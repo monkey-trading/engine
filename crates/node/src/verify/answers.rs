@@ -47,8 +47,7 @@ pub struct AnswerArgs {
 }
 
 /// The enclave's ML-DSA-65 key, which a response's second signature must verify under: exactly one
-/// of a key file, the attestation that serves it, or the legacy path for a release before the hybrid
-/// identity.
+/// of a key file, the attestation that serves it, or, for the alpha deployment alone, ECDSA alone.
 #[derive(Args)]
 #[group(required = true, multiple = false)]
 pub struct PqKeyArgs {
@@ -60,8 +59,8 @@ pub struct PqKeyArgs {
     /// its v2 bundle binds, for the address `--signer` names.
     #[arg(long)]
     pub attestation: Option<PathBuf>,
-    /// Check the ECDSA signature alone: only for an answer from a release whose attestation is a v1
-    /// bundle, from before the hybrid identity.
+    /// Check the ECDSA signature alone: only for the alpha deployment, whose releases attest a v1
+    /// bundle. Every other deployment's answers carry an ML-DSA signature to check.
     #[arg(long)]
     pub classical_only: bool,
 }
@@ -218,8 +217,8 @@ fn attested_key(file: &Path, address: AccountId) -> anyhow::Result<PqPublicKey> 
         hex::encode(bundle.enclave_address)
     );
     bundle.pq_public_key.context(
-        "the attestation's v1 bundle binds no ML-DSA key: an answer of a release from before the hybrid identity \
-         verifies with --classical-only",
+        "the attestation's v1 bundle binds no ML-DSA key; only the alpha deployment's answers verify without one, \
+         with --classical-only",
     )
 }
 

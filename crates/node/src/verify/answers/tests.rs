@@ -137,7 +137,7 @@ fn the_ml_dsa_key_comes_from_a_key_file_an_attestation_or_the_named_legacy_path(
     std::fs::write(dir.join("swapped.json"), serde_json::to_vec(&swapped).unwrap()).unwrap();
     std::fs::write(dir.join("not-a-key"), "0x00").unwrap();
     for (what, args, address, refusal) in [
-        ("a v1 bundle", args(None, Some("v1.json"), false), address, "verifies with --classical-only"),
+        ("a v1 bundle", args(None, Some("v1.json"), false), address, "only the alpha deployment's answers"),
         ("another enclave", args(None, Some("v2.json"), false), AccountId([0x11; 20]), "not --signer"),
         ("a swapped key", args(None, Some("swapped.json"), false), address, "not the one the bundle binds"),
         ("a malformed key file", args(Some("not-a-key"), None, false), address, "is not an ML-DSA-65 key"),

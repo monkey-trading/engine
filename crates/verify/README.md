@@ -39,20 +39,21 @@ carry the guest features, but the launch measurement covers every vCPU's feature
 matches a release's measurement was launched with that release's features.
 
 The result names the release, the enclave address and its ML-DSA-65 key, the configuration and the
-hash of the TLS key. A v1 bundle, which a release from before ML-DSA keys attests, binds no key, and
-the result names none; that enclave's answers verify with ECDSA alone.
+hash of the TLS key. A v1 bundle, which the alpha deployment's releases attest, binds no key: the
+caller passes `Bundles::AlphaClassical` to take one, for the alpha deployment alone, and
+`Bundles::Hybrid`, which refuses it, for every other.
 It also carries the validity window, the span of time in which every date check passes. When the
 list holds one release, a refusal says which check failed. When it holds several, the refusal gives
 each release's reason. Errors are messages for a person, which the command-line tools print and the
 browser build throws word for word.
 
 ```rust
-use engine_verify::{ReleaseManifest, RelayedCollateral, verify_attestation};
+use engine_verify::{Bundles, ReleaseManifest, RelayedCollateral, verify_attestation};
 
 let attestation = serde_json::from_str(&attestation_json)?; // GET /v1/attestation
 let releases = [ReleaseManifest::from_toml(&current)?, ReleaseManifest::from_toml(&previous)?];
 let collateral = RelayedCollateral::from_json(collateral_json.as_bytes())?; // GET /v1/attestation/collateral
-let verified = verify_attestation(&attestation, &releases, &collateral, None, now_unix_secs)?;
+let verified = verify_attestation(&attestation, &releases, &collateral, None, now_unix_secs, Bundles::Hybrid)?;
 println!("{} runs {} with {}", hex::encode(verified.enclave_address), verified.release_name, verified.config_name);
 ```
 
@@ -71,7 +72,7 @@ The crate also provides:
   with the bounds and checks the server applies before it serves them;
 - `Attestation` and `AttestationBundle`, the attestation's JSON and the bundle its report data
   hashes, which the server builds: v2, `engine.attestation.v2`, with the PQ key id after the TLS key's
-  hash, and v1, which this crate still reads.
+  hash, and v1, which this crate reads under `Bundles::AlphaClassical`.
 
 Signatures use the RustCrypto `p384` and `rsa` crates. The vendor's chains use RSASSA-PSS with
 SHA-384, and the report and the test chain use ECDSA on P-384 with SHA-384. Any other algorithm is

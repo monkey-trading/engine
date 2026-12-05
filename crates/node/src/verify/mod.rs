@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 use engine_verify::SnpReport;
-pub use engine_verify::{RelayedCollateral, ReleaseManifest};
+pub use engine_verify::{Bundles, RelayedCollateral, ReleaseManifest};
 use engine_wire::PqPublicKey;
 
 use crate::tee::Attestation;
@@ -44,6 +44,9 @@ pub struct Options<'a> {
     /// the key-distribution service. It is checked exactly as fetched collateral is: against the
     /// pinned roots, so where it came from adds no trust.
     pub collateral: Option<&'a RelayedCollateral>,
+    /// Whether a v1 bundle is taken: `Hybrid` for every deployment but the alpha's, which the caller,
+    /// never the attestation, says.
+    pub bundles: Bundles,
 }
 
 /// What a verified attestation proves, for pinning a replay's checkpoint signers to it.
@@ -145,6 +148,7 @@ pub async fn verify_attestation(
         collateral,
         options.root_pem,
         now,
+        options.bundles,
     )?;
     ensure!(
         engine_verify::product_line(&verified.product_name) == options.processor,

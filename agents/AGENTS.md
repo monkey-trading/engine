@@ -253,14 +253,16 @@ an index: load only the rule whose hint matches the current action.
   the release that admitted the quote and the validity window of the dates it checked. Signatures
   on RustCrypto (`p384`, `rsa`: RSASSA-PSS/SHA-384 and ECDSA P-384/SHA-384 only). Holds the
   attestation and bundle types the node builds (`attestation.rs`: bundle v2, `engine.attestation.v2`,
-  binds the PQ key id of the ML-DSA-65 key the attestation serves as `pq_public_key`; bundle v1, of a
-  release from before the hybrid identity, is still read, its enclave verified with ECDSA alone), the
+  binds the PQ key id of the ML-DSA-65 key the attestation serves as `pq_public_key`; bundle v1, the
+  alpha deployment's, is taken only under `Bundles::AlphaClassical`, which the caller's deployment sets,
+  never the served bundle), the
   relayed collateral document, the pinned vendor roots, and, behind `test-fixtures`, the stand-in vendor
   chain the node's tests and `examples/verifier_fixtures.rs` use.
 - **crates/verify-wasm/** — `engine-verify-wasm`: `engine-verify` and `engine-wire` built for
   browsers with wasm-bindgen (`verifyAttestation` and the development-only `verifyMockAttestation`,
-  each returning the address, `pqPublicKey` and `pqKeyId`; `ExpectedSigner`, which takes the ML-DSA-65
-  key, or `ExpectedSigner.classicalOnly` for a v1 bundle's release; `verifyResponse`, which takes the
+  each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused unless `alphaClassical`;
+  `ExpectedSigner`, which takes the ML-DSA-65 key, or `ExpectedSigner.classicalOnly` for the alpha
+  deployment; `verifyResponse`, which takes the
   `X-Engine-Signature-PQ` value; `FrameVerifier`); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
@@ -386,8 +388,8 @@ an index: load only the rule whose hint matches the current action.
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
-  verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for a v1 bundle's
-  release, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), the account history index (SQLite, derived from the log, with each command's derived rows after its logged
+  verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for the alpha
+  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), the account history index (SQLite, derived from the log, with each command's derived rows after its logged
   events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest eight commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
   retention (`history/derived/store.rs`, checked against the logged root when read), and the rest re-derived by a
@@ -1929,7 +1931,7 @@ Run from the repo root:
 - Verify a signed response or stream connection: `cargo run -p engine-node -- verify-response
   --signer <attested address> --chain-id <id> --vault <address> --challenge <64 hex> --path <path>
   --headers <curl -D file> --body <file>` with the ML-DSA key from `--attestation <file>` or `--pq-key
-  <file>` (`--classical-only` for a release whose bundle is v1), or `verify-frames ... --frames <one
+  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames ... --frames <one
   frame a line>`; the cost benchmark, with the hybrid signature's sign and verify cost (run on the
   SEV-SNP host only with the owner's approval): `cargo test -p engine-node --lib signing_bench -- --ignored
   --nocapture --test-threads=1`

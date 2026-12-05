@@ -51,6 +51,7 @@ processor = "Milan"
 enclaves = ["0x1111111111111111111111111111111111111111"]
 # kds = "https://kdsintf.amd.com"   # the vendor key-distribution service; this is the default
 # root = "extra-root.pem"           # an extra root to pin the quote's chain, for test chains only
+# alpha_classical = true            # take a v1 attestation, which binds no ML-DSA key: the alpha's only
 
 [[logs]]
 # A label for alerts and state.

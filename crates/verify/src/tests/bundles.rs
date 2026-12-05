@@ -1,5 +1,6 @@
 //! The bundle a quote binds: v2 with the enclave's ML-DSA-65 key id, which the attestation serves
-//! the key for, and v1, of a release before the hybrid identity, with the address alone.
+//! the key for, and v1, the alpha deployment's, with the address alone, which only a verifier
+//! configured for the alpha takes.
 
 use super::*;
 use crate::AttestationBundle;
@@ -20,8 +21,8 @@ fn a_v2_bundle_binds_the_ml_dsa_key_and_verification_names_it() {
 }
 
 #[test]
-fn a_v1_bundle_still_verifies_and_names_no_ml_dsa_key() {
-    let (chain, enclave, _) = fixtures();
+fn a_v1_bundle_verifies_only_for_the_alpha_deployment_and_names_no_ml_dsa_key() {
+    let (chain, enclave, hybrid) = fixtures();
     let classical = AttestationBundle { pq_public_key: None, ..enclave.bundle };
     let encoded = classical.encode();
     assert_eq!((encoded.len(), &encoded[..21]), (105, &b"engine.attestation.v1"[..]));
@@ -32,8 +33,16 @@ fn a_v1_bundle_still_verifies_and_names_no_ml_dsa_key() {
     assert!(json.get("pq_public_key").is_none(), "a v1 attestation serves as before: {json}");
 
     let collateral = collateral_of(&chain, &crl_revoking(&chain, &[]));
-    let verified = verify(&served, &[release()], &collateral, now()).expect("the v1 quote verifies");
+    // The deployment says whether a v1 bundle is taken, never the bundle: every one but the alpha's
+    // refuses it, so a served v1 attestation of an address cannot drop its ML-DSA half.
+    let refusal = verify(&served, &[release()], &collateral, now()).expect_err("a hybrid deployment took v1");
+    assert!(refusal.to_string().contains("only a verifier configured for the alpha"), "{refusal:#}");
+    let verified = verify_as(&served, &[release()], &collateral, now(), Bundles::AlphaClassical)
+        .expect("the alpha deployment takes the v1 quote");
     assert_eq!((verified.enclave_address, verified.pq_public_key), ([0x5e; 20], None));
+    // The alpha's verifier takes a v2 bundle as it is, ML-DSA key included.
+    let verified = verify_as(&hybrid, &[release()], &collateral, now(), Bundles::AlphaClassical).unwrap();
+    assert_eq!(verified.pq_public_key, Some(pq_key(0x5e)));
 }
 
 #[test]
@@ -52,7 +61,8 @@ fn a_served_ml_dsa_key_must_be_the_one_the_bundle_binds() {
     let classical = AttestationBundle { pq_public_key: None, ..enclave.bundle };
     let quote = forged_report(&chain, LAUNCH_DIGEST, classical.report_data(), enclave.chip_id);
     let keyed = Attestation { pq_public_key: Some(pq_key(0x5e).to_base64()), ..super::attestation(&classical, &quote) };
-    assert!(refusal(keyed).ends_with("the attestation serves an ML-DSA key, and its v1 bundle binds none"));
+    let err = verify_as(&keyed, &[release()], &collateral, now(), Bundles::AlphaClassical).unwrap_err();
+    assert!(format!("{err:#}").ends_with("the attestation serves an ML-DSA key, and its v1 bundle binds none"));
 }
 
 #[test]

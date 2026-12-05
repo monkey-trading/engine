@@ -24,8 +24,8 @@ use crate::handover::evidence::{self, Quoting, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
-    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest,
-    ensure_requested_kem, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
+    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, ensure_requested_kem,
+    keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, sign_confirmed, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -378,7 +378,6 @@ impl<C: CheckpointChain> Predecessor<C> {
     /// Error cases:
     /// - the tail cannot be read (see `tail::read_tail`)
     /// - encryption, quoting, or the exchange fails, or the confirmation is missing or not the key's
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
     async fn hand_over(
         &self,
         stream: &mut TcpStream,
@@ -427,7 +426,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         let digest = B256::from(confirm_digest(self.domain, report_data));
         ensure!(eip712::recover(&digest, &signature) == Some(self.signer), "the confirmation is not the signing key's");
         let key = self.store.keys().enclave_key()?;
-        send(stream, &Reply::Confirmed { signature: key.sign_digest(confirmed_digest(self.domain, report_data)) }).await
+        send(stream, &Reply::Confirmed { signature: sign_confirmed(&key, self.domain, report_data) }).await
     }
 }
 

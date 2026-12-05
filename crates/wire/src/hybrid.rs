@@ -7,8 +7,9 @@
 //!
 //! Whether the ML-DSA half is required follows from the identity the verifier holds, never from the
 //! answer: an answer whose ML-DSA signature was stripped is refused, not read as classical. An
-//! identity without an ML-DSA key exists only for answers from a release before the hybrid identity,
-//! and only where a caller asks for it by name (`Signer::classical_only`).
+//! identity without an ML-DSA key exists only for the alpha deployment, whose releases attest the
+//! address alone, and only where a caller configured for it asks for it by name
+//! (`Signer::classical_only`); nothing an attestation or an answer carries selects it.
 //!
 //! The PQ key id, which an attestation bundle binds, is keccak-256 of the 1,952-byte public key. Keys
 //! and ML-DSA signatures travel as standard base64 with padding; ECDSA signatures stay `0x` hex.
@@ -132,8 +133,8 @@ impl Signer {
         Self { address, pq: Some(pq) }
     }
 
-    /// The legacy identity of a release from before the hybrid identity, whose answers carry only
-    /// ECDSA. Only a caller that names this path takes it; nothing an answer carries selects it.
+    /// The alpha deployment's identity, whose answers carry only ECDSA. Only a caller configured for
+    /// the alpha takes it; nothing an attestation or an answer carries selects it.
     pub fn classical_only(address: [u8; 20]) -> Self {
         Self { address, pq: None }
     }
