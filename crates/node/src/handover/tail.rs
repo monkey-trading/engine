@@ -38,7 +38,7 @@ use crate::handover::admission::Requester;
 use crate::handover::assigned::{Assigned, Assignments, Bound};
 use crate::handover::evidence::CollateralCache;
 use crate::handover::successor::{Answered, ask, confirm};
-use crate::handover::{padded, receive_bytes, send_bytes};
+use crate::handover::{Format, padded, receive_bytes, send_bytes};
 use crate::log::{CheckpointDomain, LogEntry, Manifest, Offset, offset_of};
 use crate::standby::{Followed, Follower, ReplicaRefused};
 use crate::tee::Attestor;
@@ -208,8 +208,20 @@ pub(crate) fn tail_report_data(
     reads: &str,
     tip: &Tip,
 ) -> [u8; 64] {
+    tail_report_data_in(Format::XWing, domain, challenge, public_key, (config_sha256, reads), tip)
+}
+
+/// `tail_report_data` in `format`, under its tag.
+pub(crate) fn tail_report_data_in(
+    format: Format,
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    (config_sha256, reads): (&[u8; 32], &str),
+    tip: &Tip,
+) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.request.v2");
+    hash.update(format.tail_tag());
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);

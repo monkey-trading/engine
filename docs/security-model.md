@@ -1558,27 +1558,32 @@ or handed over only once that generation has taken the change into account. A re
 timelock has superseded therefore never signs again from its old sealed file, even if it is named
 again later.
 
-The keys move to a new release only after the vault names it, and only after each release attests
-the other over a challenge fresh to the connection. Neither the keys nor the delivered secrets go to
-an enclave of that release unless its request carries the signature of the standby key that it
-sealed, and that key is the successor's promotable key or an admission by the key that answers for
-the successor names it, as [Elections and daily turns](#elections-and-daily-turns) describes. An
-enclave takes a peer's quote, in a handover,
-a standby key's vouch or a log check, only from a CPU model that its attested configuration's
-`[[tee.cpu_models]]` lists, the release manifest's entries, at that model's own minimum, never at
-its own platform's versions. A trading server whose own processor its list does not admit raises
-the Critical `cpu_model_unlisted`. The operator's tool holds an enclave receiving secrets to the release
-manifest's entries the same way. The keys travel encrypted to the new release's
+The keys move to a new release only after the vault names it, and only after each release attests the
+other over a challenge fresh to the connection. Neither the keys nor the delivered secrets go to an
+enclave of that release unless its request carries the signature of the standby key that it sealed, and
+that key is the successor's promotable key or an admission by the key that answers for the successor
+names it, as [Elections and daily turns](#elections-and-daily-turns) describes. An enclave takes a
+peer's quote, in a handover, a standby key's vouch or a log check, only from a CPU model that its
+attested configuration's `[[tee.cpu_models]]` lists, the release manifest's entries, at that model's
+own minimum, never at its own platform's versions. A trading server whose own processor its list does
+not admit raises the Critical `cpu_model_unlisted`. The operator's tool holds an enclave receiving
+secrets to the release manifest's entries the same way. The keys travel encrypted to the new release's
 attested one-time key, and the new release takes them only if the vault already names their signing
-key. A release that has stopped in order to hand over its keys serves new releases until one
-confirms. A trading server that the vault does not name as signer signs nothing and serves only its
-attestation. The handover endpoint is public, so the holder sends each connection its challenge at
-once and serves the requests one at a time. One address holds at most two of its 64 connections. A
-connection that sends no request within five seconds of its challenge is dropped. With every place
-taken, or both of the new connection's address, the oldest connection there that has not sent its
-request gives its place up to the new one. The new release fetches its quote's vendor collateral
-before it connects, so its request follows the challenge by one quote. The delivery listener holds
-connections the same way, and quotes for at most eight of them at once.
+key. The encryption is HPKE with the X-Wing KEM, which combines X25519 with the post-quantum
+ML-KEM-768, so a recorded handover stays private unless both are broken. Every handover challenge and
+request, and every delivery offer, names the KEM. A successor or an `engine admin` from before X-Wing
+cannot read the challenge or offer of a release with it: the successor stops before it sends a request,
+and the tool before it encrypts anything. A holder with X-Wing refuses a request that names no KEM,
+which only a connection altered after its challenge carries, and the operator's tool with X-Wing
+refuses an enclave from before it, naming both formats. A release that has stopped in order to hand
+over its keys serves new releases until one confirms. A trading server that the vault does not name as
+signer signs nothing and serves only its attestation. The handover endpoint is public, so the holder
+sends each connection its challenge at once and serves the requests one at a time. One address holds at
+most two of its 64 connections. A connection that sends no request within five seconds of its challenge
+is dropped. With every place taken, or both of the new connection's address, the oldest connection
+there that has not sent its request gives its place up to the new one. The new release fetches its
+quote's vendor collateral before it connects, so its request follows the challenge by one quote. The
+delivery listener holds connections the same way, and quotes for at most eight of them at once.
 
 The holder reads what names a successor's release in two ways before it stops. Its checkpoint
 endpoint, a single provider, reads the vault's current release, its generation and its fold at the
@@ -1594,8 +1599,8 @@ The delivered secrets move only once the endpoint and the custody
 providers each read the registry's rotation switch off, both at the finalized block and at the
 latest.
 
-The trading server's credentials reach it only encrypted to a one-time key whose quote proves that
-an enclave of the release holds it. They are its RPC provider keys, its market-data vendor keys and
+The trading server's credentials reach it only encrypted to a one-time X-Wing key whose quote proves
+that an enclave of the release holds it. They are its RPC provider keys, its market-data vendor keys and
 key pairs, its screening source key, the seed relayer's Ethereum provider and beacon
 node URLs, and its alert webhook URLs. The operator's tool checks the quote against the release
 manifest before it encrypts the bundle, and the bundle must carry the signature of the operator key
@@ -1606,6 +1611,18 @@ does not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
+- The upgrade into X-Wing is the one handover a release with it takes under DHKEM(X25519): its successor
+  takes the keys and the delivered secrets from the running release from before X-Wing in that release's
+  format, and raises the Warning `handover_classical_kem`. A quantum computer that recorded it could read
+  them. The keys are classical keys, which it reads from their public halves anyway. The delivered secrets
+  are rotated after that upgrade.
+- X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`, none of which has had a paid
+  or independent audit. The `x-wing` crate describes itself as implementing
+  draft-connolly-cfrg-xwing-kem-06. `hpke`'s README names draft-ietf-hpke-pq-04 and
+  draft-connolly-cfrg-xwing-kem-10, and its X-Wing source cites draft-ietf-hpke-pq-03. The KEM's name,
+  `0x647a`, stays the same across those drafts, so a dependency update that changed X-Wing's bytes would
+  leave the releases on either side of it unable to hand over. A vector recorded from this build pins
+  those bytes in a test, and a change to them needs new tags and a new KEM named in every message.
 - The hardware quotes exchanged in a handover, and the delivery of secrets to an enclave, are built
   to the firmware's guest interface, but have not yet run on SEV-SNP hardware. The SEV-SNP sealing
   key and the image's Secure TSC launch have run on one test host, an AMD EPYC 8224P.

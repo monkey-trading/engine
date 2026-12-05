@@ -3,14 +3,12 @@
 //! with a `Delivery` and a `Reply`.
 
 use anyhow::Context;
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
+use hpke::Kem;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::SecretName;
-use crate::handover::{Evidence, Kx, padded};
+use crate::handover::{Evidence, Kx, kem, padded};
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
 use crate::tee::sealing::Release;
@@ -40,8 +38,11 @@ pub(crate) struct Status {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Offer {
-    /// The X25519 public key the bundle is encrypted to, hex.
+    /// The X-Wing public key the bundle is encrypted to, hex.
     pub public_key: String,
+    /// The KEM the key is for, `KEM_ID`, which the tool requires: an enclave from before X-Wing names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem: Option<u16>,
     /// The SHA-256 of the enclave's config file, hex: with the quote's measurement, its release.
     pub config_sha256: String,
     pub status: Status,
@@ -93,7 +94,7 @@ pub(crate) fn offer_report_data(
     status: &Status,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.secrets.offer.v1");
+    hash.update(b"engine.secrets.offer.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(nonce);
@@ -111,7 +112,7 @@ pub(crate) fn receipt_report_data(
     receipt: &Receipt,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.secrets.receipt.v1");
+    hash.update(b"engine.secrets.receipt.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(nonce);
@@ -122,13 +123,13 @@ pub(crate) fn receipt_report_data(
 
 /// HPKE's `info`: the deployment and the release the bundle is for, so a bundle for another release
 /// does not open here even under this key.
-fn hpke_info(domain: CheckpointDomain, release: &Release) -> Vec<u8> {
-    [b"engine.secrets.v1".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0, &release.id()].concat()
+pub(super) fn hpke_info(domain: CheckpointDomain, release: &Release) -> Vec<u8> {
+    [b"engine.secrets.v2".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0, &release.id()].concat()
 }
 
 /// Encrypts `signed` to `public_key` for `release` on this connection: the delivery message.
 /// Error cases:
-/// - the public key is not an X25519 key, or encryption fails
+/// - the public key is not an X-Wing key, or encryption fails
 pub(crate) fn encrypt(
     domain: CheckpointDomain,
     release: &Release,
@@ -159,16 +160,11 @@ pub(crate) fn decrypt(
     SignedBundle::from_bytes(&plaintext)
 }
 
-/// HPKE base-mode encryption in the handover's suite: the encapsulated key and the ciphertext.
+/// HPKE base-mode encryption in the handover's suite (`handover::kem`): the encapsulated key and the ciphertext.
 /// Error cases:
-/// - the public key is not an X25519 key, or encryption fails
+/// - the public key is not an X-Wing key, or encryption fails
 pub(crate) fn seal(info: &[u8], public_key: &[u8], aad: &[u8], plaintext: &[u8]) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-    let recipient = <Kx as Kem>::PublicKey::from_bytes(public_key)
-        .map_err(|_| anyhow::anyhow!("the offered key is not an X25519 key"))?;
-    let (encapped, ciphertext) =
-        hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kx>(&OpModeS::Base, &recipient, info, plaintext, aad)
-            .map_err(|_| anyhow::anyhow!("encrypting the bundle failed"))?;
-    Ok((encapped.to_bytes().to_vec(), ciphertext))
+    kem::seal_in::<Kx>(info, public_key, aad, plaintext).context("encrypting the bundle to the offered X-Wing key")
 }
 
 /// Opens what `seal` encrypted.
@@ -181,8 +177,5 @@ pub(crate) fn open(
     encapped: &[u8],
     ciphertext: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
-    let encapped = <Kx as Kem>::EncappedKey::from_bytes(encapped)
-        .map_err(|_| anyhow::anyhow!("the encapsulated key is malformed"))?;
-    hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, Kx>(&OpModeR::Base, secret, &encapped, info, ciphertext, aad)
-        .map_err(|_| anyhow::anyhow!("the ciphertext does not open"))
+    kem::open_in::<Kx>(info, secret, aad, encapped, ciphertext)
 }

@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use super::evidence::{self, Quoting};
 use super::messages::{Challenge, Confirm, Reply, Request};
 use super::tail::{TAIL_FRAME_BYTES, TailListing, TailMiss, send_tail, tail_report_data};
-use super::{REPLY_TIMEOUT, confirm_digest, confirmed_digest, keys_report_data, receive, seal_keys, send};
+use super::{KEM_ID, REPLY_TIMEOUT, confirm_digest, confirmed_digest, keys_report_data, receive, seal_keys, send};
 use crate::config::TeeProvider;
 use crate::log::CheckpointDomain;
 use crate::tee::MockAttestor;
@@ -66,7 +66,7 @@ async fn respond(
     answer: Option<Answer>,
 ) -> anyhow::Result<()> {
     let challenge = [0x5c; 32];
-    send(stream, &Challenge { nonce: hex::encode(challenge), standby: true }).await?;
+    send(stream, &Challenge { nonce: hex::encode(challenge), standby: true, kem: Some(KEM_ID) }).await?;
     let request: Request = receive(stream).await?;
     let mut answer = answer;
     while let Some(Answer::Held(held, then)) = answer {

@@ -10,7 +10,6 @@ use anyhow::{Context, bail, ensure};
 use engine_core::eip712::{self, B256, Signature};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
-use hpke::{Kem, Serializable};
 use sha2::Digest as _;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -21,11 +20,11 @@ use crate::config::NodeConfig;
 use crate::handover::admission::Requester;
 use crate::handover::assigned::{Binding, Bound};
 use crate::handover::evidence::{self, CollateralCache, Peer, Quoting};
-use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data, version_name};
+use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data_in, version_name};
 use crate::handover::{
-    CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request,
-    bound_report_data, confirm_digest, confirmed_digest, keys_report_data, member_digest, open_keys, receive,
-    receive_bytes, request_report_data, send,
+    CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply,
+    Request, bound_report_data, confirm_digest, confirmed_digest, keys_report_data_in, member_digest, open_keys,
+    receive, receive_bytes, request_report_data_in, send,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -161,8 +160,6 @@ pub(super) async fn ask(
     collateral: &CollateralCache,
 ) -> anyhow::Result<Answered> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
-    let (secret, public) = Kx::gen_keypair();
-    let public = public.to_bytes().to_vec();
     info!(
         predecessor = address,
         ?log_tip,
@@ -180,6 +177,8 @@ pub(super) async fn ask(
     let challenge: Challenge = timeout(CHALLENGE_TIMEOUT, receive(&mut stream))
         .await
         .context("the predecessor sent no challenge in time")??;
+    let format = Format::of_holder(challenge.kem)?;
+    let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
     let challenge: [u8; 32] = hex::decode(&challenge.nonce)
@@ -188,8 +187,8 @@ pub(super) async fn ask(
         .context("the predecessor's challenge is not 32 bytes of hex")?;
     let reads = version_name(ProtocolVersion::LATEST);
     let request = match tip {
-        Some(tip) => tail_report_data(domain, &challenge, &public, &cfg.file_sha256, &reads, tip),
-        None => request_report_data(domain, &challenge, &public, &cfg.file_sha256, &reads),
+        Some(tip) => tail_report_data_in(format, domain, &challenge, &public, (&cfg.file_sha256, &reads), tip),
+        None => request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256, &reads),
     };
     let request = match binding {
         Some(binding) => bound_report_data(domain, &request, binding),
@@ -201,6 +200,7 @@ pub(super) async fn ask(
     let config_sha256 = hex::encode(cfg.file_sha256);
     let request_message = Request {
         public_key: hex::encode(&public),
+        kem: format.kem(),
         config_sha256,
         log_tip,
         tail: tip.cloned(),
@@ -220,7 +220,7 @@ pub(super) async fn ask(
             hex::decode(ciphertext).context("ciphertext")?,
             evidence,
         ),
-        Reply::Refused { reason } => return Err(refused(cfg, "keys", &reason, requester)),
+        Reply::Refused { reason } => return Err(format.refused(refused(cfg, "keys", &reason, requester))),
         Reply::Missed { reason, miss } => return Err(TailRefused { miss, reason }.into()),
         Reply::Confirmed { .. } => bail!("the predecessor confirmed a handover it never made"),
         Reply::Secrets { .. } => bail!("the predecessor answered a request for the keys with secrets"),
@@ -231,11 +231,12 @@ pub(super) async fn ask(
         cfg.tee.provider,
         &cfg.tee.cpu_models,
         &evidence,
-        &keys_report_data(domain, &request, &encapped_key, &ciphertext),
+        &keys_report_data_in(format, domain, &request, &encapped_key, &ciphertext),
         Some(now),
         None,
     )?;
     let keys = open_keys(domain, &secret, &request, &encapped_key, &ciphertext)?;
+    format.warn_if_classical("keys");
     Ok(Answered { stream, request, keys, peer })
 }
 

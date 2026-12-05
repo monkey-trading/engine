@@ -18,6 +18,10 @@ pub(super) struct Challenge {
     /// that check sends none, and refuses a request with either field, so a successor sends it neither.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) standby: bool,
+    /// The KEM the holder hands over under, `KEM_ID`, which the successor requires (`ensure_kem`). A holder from
+    /// before X-Wing names none, and a successor from before it refuses a challenge that names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) kem: Option<u16>,
 }
 
 /// The successor's request: a one-time public key, the config it runs with and, for the keys, the
@@ -27,8 +31,12 @@ pub(super) struct Challenge {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
-    /// The X25519 public key the keys are encrypted to, hex.
+    /// The X-Wing public key the keys are encrypted to, hex.
     pub(super) public_key: String,
+    /// The KEM the key is for, `KEM_ID`, which the holder requires (`ensure_kem`): a successor from before X-Wing
+    /// names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) kem: Option<u16>,
     /// The SHA-256 of the successor's config file, hex: with the quote's measurement, its release.
     pub(super) config_sha256: String,
     /// The last seq of the log copy the successor restored from the published archive, if any: the

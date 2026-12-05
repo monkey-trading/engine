@@ -26,7 +26,7 @@ use tracing::{Instrument, debug, info, info_span, warn};
 use crate::checkpoints::RegistryOperator;
 use crate::config::{NamedSecret, NodeConfig, TeeProvider, is_published_operator};
 use crate::handover::evidence::{self, Quoting};
-use crate::handover::{Kx, MESSAGE_TIMEOUT, receive, send};
+use crate::handover::{KEM_ID, Kx, MESSAGE_TIMEOUT, receive, send};
 use crate::liveness::link::slots::{PeerSlot, Silent, SilentPlace, peer_key};
 use crate::log::CheckpointDomain;
 use crate::secrets::delivery::{
@@ -348,8 +348,13 @@ impl Deliveries {
         let config_sha256 = self.store.release().config_sha256;
         let report_data = offer_report_data(self.domain, &nonce, &public_key, &config_sha256, &status);
         let evidence = self.quote(report_data).await?;
-        let offer =
-            Offer { public_key: hex::encode(&public_key), config_sha256: hex::encode(config_sha256), status, evidence };
+        let offer = Offer {
+            public_key: hex::encode(&public_key),
+            kem: Some(KEM_ID),
+            config_sha256: hex::encode(config_sha256),
+            status,
+            evidence,
+        };
         send(stream, &offer).await?;
         // A status read ends here, with the peer closing the connection.
         let delivery: Delivery =
