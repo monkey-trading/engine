@@ -15,7 +15,6 @@
 
 use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
-use hpke::{Kem, Serializable};
 use sha2::{Digest as _, Sha256};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -24,12 +23,11 @@ use tracing::info;
 use crate::config::{NamedSecret, NodeConfig};
 use crate::handover::evidence::{self, CollateralCache, Quoting};
 use crate::handover::{
-    CHALLENGE_TIMEOUT, Challenge, KEM_ID, Kx, MESSAGE_TIMEOUT, REPLY_TIMEOUT, Reply, Request, Requester, ensure_kem,
+    CHALLENGE_TIMEOUT, Challenge, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply, Request, Requester,
     member_digest, padded, receive, send,
 };
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
-use crate::secrets::delivery;
 use crate::tee::Attestor;
 use crate::tee::sealing::Sealer;
 
@@ -41,8 +39,19 @@ pub(super) fn request_report_data(
     public_key: &[u8],
     config_sha256: &[u8; 32],
 ) -> [u8; 64] {
+    request_report_data_in(Format::XWing, domain, challenge, public_key, config_sha256)
+}
+
+/// `request_report_data` in `format`, under its tag.
+pub(super) fn request_report_data_in(
+    format: Format,
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    config_sha256: &[u8; 32],
+) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.secrets-request.v2");
+    hash.update(format.secrets_request_tag());
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);
@@ -58,8 +67,19 @@ pub(super) fn reply_report_data(
     encapped_key: &[u8],
     ciphertext: &[u8],
 ) -> [u8; 64] {
+    reply_report_data_in(Format::XWing, domain, request, encapped_key, ciphertext)
+}
+
+/// `reply_report_data` in `format`, under its tag.
+pub(super) fn reply_report_data_in(
+    format: Format,
+    domain: CheckpointDomain,
+    request: &[u8; 64],
+    encapped_key: &[u8],
+    ciphertext: &[u8],
+) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.secrets.v2");
+    hash.update(format.secrets_tag());
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(request);
@@ -69,7 +89,12 @@ pub(super) fn reply_report_data(
 
 /// HPKE's `info` for a moved bundle.
 pub(super) fn hpke_info(domain: CheckpointDomain) -> Vec<u8> {
-    [b"engine.handover.secrets.v2".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
+    hpke_info_in(Format::XWing, domain)
+}
+
+/// `hpke_info` in `format`.
+pub(super) fn hpke_info_in(format: Format, domain: CheckpointDomain) -> Vec<u8> {
+    [format.secrets_tag(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
 }
 
 /// This release's secrets, from the release whose handover listener is at `address`: the bundle the
@@ -87,8 +112,6 @@ pub(crate) async fn fetch_secrets(
 ) -> anyhow::Result<SignedBundle> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
     let platform = sealer.platform()?;
-    let (secret, public) = Kx::gen_keypair();
-    let public = public.to_bytes().to_vec();
     // The collateral comes first: the predecessor gives the request a few seconds from its challenge.
     let (quoting, collateral) = (Quoting::from(&cfg.tee), CollateralCache::new(evidence::PREFETCH_REUSE));
     let collateral = evidence::prefetch(&quoting, attestor, &platform, &collateral).await?;
@@ -99,18 +122,19 @@ pub(crate) async fn fetch_secrets(
     let challenge: Challenge = timeout(CHALLENGE_TIMEOUT, receive(&mut stream))
         .await
         .context("the predecessor sent no challenge in time")??;
-    ensure_kem("the predecessor", challenge.kem)?;
+    let format = Format::of_holder(challenge.kem)?;
+    let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
     let challenge: [u8; 32] = hex::decode(&challenge.nonce)
         .ok()
         .and_then(|nonce| nonce.try_into().ok())
         .context("the predecessor's challenge is not 32 bytes of hex")?;
-    let request = request_report_data(domain, &challenge, &public, &cfg.file_sha256);
+    let request = request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256);
     let evidence = evidence::produce_with(&quoting, attestor, &platform, request, Some(&collateral)).await?;
     let message = Request {
         public_key: hex::encode(&public),
-        kem: Some(KEM_ID),
+        kem: format.kem(),
         config_sha256: hex::encode(cfg.file_sha256),
         log_tip: None,
         tail: None,
@@ -139,14 +163,16 @@ pub(crate) async fn fetch_secrets(
     };
     // At the host's time, before trusted time runs: the operator's signature bounds what this accepts.
     let now = crate::clock::now_ms() / 1000;
-    let bound = reply_report_data(domain, &request, &encapped_key, &ciphertext);
+    let bound = reply_report_data_in(format, domain, &request, &encapped_key, &ciphertext);
     evidence::verify(cfg.tee.provider, &cfg.tee.cpu_models, &evidence, &bound, Some(now), None)?;
-    let plaintext = delivery::open(&hpke_info(domain), &secret, &request, &encapped_key, &ciphertext)
+    let plaintext = secret
+        .open(&hpke_info_in(format, domain), &request, &encapped_key, &ciphertext)
         .context("the moved bundle does not decrypt")?;
     let signed = SignedBundle::from_bytes(&plaintext)?;
     let signer = signed.signer(domain)?;
     ensure!(signer == operator, "the moved bundle is signed by {signer}, not this config's operator {operator}");
     signed.bundle.check_values(named)?;
     info!(version = signed.bundle.version, "took the delivered secrets from the running release");
+    format.warn_if_classical("secrets");
     Ok(signed)
 }

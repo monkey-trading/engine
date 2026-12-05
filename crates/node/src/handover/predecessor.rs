@@ -10,6 +10,7 @@ use anyhow::{Context, anyhow, ensure};
 use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
 use engine_verify::CpuModel;
+use hpke::{Deserializable, Kem};
 use sha2::Digest as _;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -32,7 +33,6 @@ use crate::tee::sealing::{KeyStore, Release};
 use crate::tee::secrets::SecretStore;
 use crate::tee::{Attestor, EnclaveKey};
 use crate::trusted_time::TrustedClock;
-use hpke::{Deserializable, Kem};
 
 /// Asks the node to stop sequencing; it answers with the final checkpoint, or why there is none.
 pub(crate) type Drain = mpsc::Sender<DrainReply>;

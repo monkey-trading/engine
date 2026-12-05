@@ -12,7 +12,6 @@ use engine_verify::fixtures::{
     LAUNCH_DIGEST, POLICY, REPORTED_TCB, collateral_of, cpu_model, crl_revoking, forged_report, pem_wrap, test_chain,
 };
 use engine_verify::{CpuModel, MinimumTcb, Tcb};
-use hpke::Serializable;
 
 use crate::config::TeeProvider;
 use crate::handover::evidence::{Peer, Quoting, same_policy, verify};
@@ -28,14 +27,14 @@ const READS: &str = "v51";
 #[test]
 fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
     let keys = KeySet::generate().unwrap();
-    let (secret, public) = Kx::gen_keypair();
-    let request = request_report_data(DOMAIN, &CHALLENGE, &public.to_bytes(), &CONFIG, READS);
-    let (encapped, ciphertext) = seal_keys(DOMAIN, &public.to_bytes(), &request, &keys).unwrap();
+    let (secret, public) = OneTimeKey::generate(Format::XWing);
+    let request = request_report_data(DOMAIN, &CHALLENGE, &public, &CONFIG, READS);
+    let (encapped, ciphertext) = seal_keys(DOMAIN, &public, &request, &keys).unwrap();
     assert_eq!(open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap(), keys);
     // X-Wing's: KEM 0x647a, a 1,216-byte public key and a 1,120-byte encapsulation.
-    assert_eq!((KEM_ID, public.to_bytes().len(), encapped.len()), (0x647a, 1216, 1120));
+    assert_eq!((KEM_ID, public.len(), encapped.len()), (0x647a, 1216, 1120));
 
-    let (other_secret, _) = Kx::gen_keypair();
+    let (other_secret, _) = OneTimeKey::generate(Format::XWing);
     let other_vault = CheckpointDomain { vault: AccountId([0x0b; 20]), ..DOMAIN };
     let mut other_request = request;
     other_request[0] ^= 1;
@@ -51,6 +50,24 @@ fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
     }
     assert!(seal_keys(DOMAIN, &[1, 2, 3], &request, &keys).is_err(), "sealed to a malformed key");
     assert!(seal_keys(DOMAIN, &[7; 32], &request, &keys).is_err(), "sealed to an X25519 key");
+}
+
+/// A holder from before X-Wing sealed the keys under DHKEM(X25519) and its own `info`: a successor's classical key
+/// opens them, and an X-Wing key of the same request does not.
+#[test]
+fn a_classical_key_opens_what_a_holder_from_before_x_wing_sealed() {
+    let keys = KeySet::generate().unwrap();
+    let (secret, public) = OneTimeKey::generate(Format::Classical);
+    assert_eq!(public.len(), 32);
+    let request = request_report_data_in(Format::Classical, DOMAIN, &CHALLENGE, &public, &CONFIG, READS);
+    let plaintext = serde_json::to_vec(&keys).unwrap();
+    let info = hpke_info(Format::Classical, DOMAIN);
+    let (encapped, ciphertext) = kem::seal_in::<kem::ClassicalKx>(&info, &public, &request, &plaintext).unwrap();
+    assert_eq!(open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap(), keys);
+    let (x_wing, _) = OneTimeKey::generate(Format::XWing);
+    assert!(open_keys(DOMAIN, &x_wing, &request, &encapped, &ciphertext).is_err(), "an X-Wing key opened them");
+    // Each format's report data is its own.
+    assert_ne!(request, request_report_data(DOMAIN, &CHALLENGE, &public, &CONFIG, READS));
 }
 
 #[test]

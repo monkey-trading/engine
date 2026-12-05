@@ -3,14 +3,12 @@
 //! with a `Delivery` and a `Reply`.
 
 use anyhow::Context;
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
+use hpke::Kem;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::SecretName;
-use crate::handover::{Evidence, Kx, padded};
+use crate::handover::{Evidence, Kx, kem, padded};
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
 use crate::tee::sealing::Release;
@@ -162,16 +160,11 @@ pub(crate) fn decrypt(
     SignedBundle::from_bytes(&plaintext)
 }
 
-/// HPKE base-mode encryption in the handover's suite: the encapsulated key and the ciphertext.
+/// HPKE base-mode encryption in the handover's suite (`handover::kem`): the encapsulated key and the ciphertext.
 /// Error cases:
 /// - the public key is not an X-Wing key, or encryption fails
 pub(crate) fn seal(info: &[u8], public_key: &[u8], aad: &[u8], plaintext: &[u8]) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-    let recipient = <Kx as Kem>::PublicKey::from_bytes(public_key)
-        .map_err(|_| anyhow::anyhow!("the offered key is not an X-Wing key"))?;
-    let (encapped, ciphertext) =
-        hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kx>(&OpModeS::Base, &recipient, info, plaintext, aad)
-            .map_err(|_| anyhow::anyhow!("encrypting the bundle failed"))?;
-    Ok((encapped.to_bytes().to_vec(), ciphertext))
+    kem::seal_in::<Kx>(info, public_key, aad, plaintext).context("encrypting the bundle to the offered X-Wing key")
 }
 
 /// Opens what `seal` encrypted.
@@ -184,8 +177,5 @@ pub(crate) fn open(
     encapped: &[u8],
     ciphertext: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
-    let encapped = <Kx as Kem>::EncappedKey::from_bytes(encapped)
-        .map_err(|_| anyhow::anyhow!("the encapsulated key is malformed"))?;
-    hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, Kx>(&OpModeR::Base, secret, &encapped, info, ciphertext, aad)
-        .map_err(|_| anyhow::anyhow!("the ciphertext does not open"))
+    kem::open_in::<Kx>(info, secret, aad, encapped, ciphertext)
 }

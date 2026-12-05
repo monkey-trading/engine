@@ -498,8 +498,9 @@ an index: load only the rule whose hint matches the current action.
   a node the vault does not name serves only its attestation until governance registers it;
   `handover/`: an upgrade the vault's timelock approved, or an election the registry in effect
   names, takes the keys — and the sealed tail segment, so no seq is missing — over HPKE with X-Wing after each
-  release attests the other (every challenge, request and delivery offer naming the KEM, and a release from before
-  X-Wing, which names none, refused either way naming both formats, `handover::ensure_kem`), the holder admitting a release, a turn or, for the delivered secrets, a
+  release attests the other (`handover/kem.rs`: every challenge, request and delivery offer naming the KEM, a holder
+  or enclave refusing a release from before X-Wing, which names none, naming both formats, and a successor taking the
+  keys and secrets from such a holder once, in its DHKEM(X25519) format, under Warning `handover_classical_kem`), the holder admitting a release, a turn or, for the delivered secrets, a
   rotation switch its checkpoint endpoint reads only once a strict majority of the custody providers
   reads the same at the same final block (`handover/quorum.rs`, `custody/release_reads.rs`), and every
   successor, the delivered secrets' included, only from its own enclave: each request carries the

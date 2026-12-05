@@ -53,10 +53,6 @@
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::XWing;
-use hpke::{Deserializable, Kem, OpModeR, OpModeS};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
@@ -80,6 +76,8 @@ pub(crate) mod evidence;
 pub(crate) use evidence::{Evidence, same_policy};
 pub(crate) mod hostname;
 pub(crate) use hostname::check_operator_hostname;
+pub(crate) mod kem;
+pub(crate) use kem::{Format, KEM_ID, Kx, OneTimeKey, ensure_kem};
 mod predecessor;
 #[cfg(test)]
 pub(crate) use predecessor::checks::{tail_over, tail_room};
@@ -154,32 +152,6 @@ pub(crate) fn ensure_named(current: CurrentRelease, release: &Release) -> anyhow
     Ok(current.generation)
 }
 
-/// The HPKE suite: X-Wing (X25519 and ML-KEM-768), HKDF-SHA256, ChaCha20-Poly1305. What it carries, the keys, the
-/// log's tail and the delivered secrets, stays private unless both X25519 and ML-KEM-768 fall.
-pub(crate) type Kx = XWing;
-
-/// The KEM every handover challenge and request names, and every delivery offer: X-Wing's, `0x647a`.
-pub(crate) const KEM_ID: u16 = <Kx as Kem>::KEM_ID;
-
-/// Refuses a peer whose message names another KEM than `KEM_ID`, or none, as a release from before X-Wing names
-/// none: what `peer` speaks and what this release speaks, by name and format. A release from before X-Wing and one
-/// from after it cannot hand keys or secrets to each other.
-/// Error cases:
-/// - `kem` is not `KEM_ID`
-pub(crate) fn ensure_kem(peer: &str, kem: Option<u16>) -> anyhow::Result<()> {
-    let theirs = match kem {
-        Some(KEM_ID) => return Ok(()),
-        Some(other) => format!("KEM 0x{other:04x}, which this release does not speak"),
-        None => {
-            "DHKEM(X25519), as every release before X-Wing does (handover request v3, secret delivery v1)".to_owned()
-        }
-    };
-    Err(anyhow::anyhow!(
-        "{peer} speaks {theirs}, and this release speaks only X-Wing, KEM 0x{KEM_ID:04x} (handover request v4, secret \
-         delivery v2): a release from before X-Wing and one from after it cannot hand keys or secrets to each other"
-    ))
-}
-
 /// The largest message either side reads; collateral, the largest part, stays under 300 KiB.
 const MAX_MESSAGE_BYTES: u32 = 1 << 20;
 /// The largest log segment frame either side reads: the same bound the archive serves a segment
@@ -205,8 +177,20 @@ fn request_report_data(
     config_sha256: &[u8; 32],
     reads: &str,
 ) -> [u8; 64] {
+    request_report_data_in(Format::XWing, domain, challenge, public_key, config_sha256, reads)
+}
+
+/// `request_report_data` in `format`, under its tag.
+fn request_report_data_in(
+    format: Format,
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    config_sha256: &[u8; 32],
+    reads: &str,
+) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.request.v4");
+    hash.update(format.request_tag());
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);
@@ -239,8 +223,19 @@ pub(crate) fn bound_report_data(
 
 /// The report data the predecessor's quote binds: the request it answers, and the keys it sent.
 fn keys_report_data(domain: CheckpointDomain, request: &[u8; 64], encapped_key: &[u8], ciphertext: &[u8]) -> [u8; 64] {
+    keys_report_data_in(Format::XWing, domain, request, encapped_key, ciphertext)
+}
+
+/// `keys_report_data` in `format`, under its tag.
+fn keys_report_data_in(
+    format: Format,
+    domain: CheckpointDomain,
+    request: &[u8; 64],
+    encapped_key: &[u8],
+    ciphertext: &[u8],
+) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.handover.keys.v2");
+    hash.update(format.keys_tag());
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(request);
@@ -288,9 +283,9 @@ pub(crate) fn padded(digest: [u8; 32]) -> [u8; 64] {
     report_data
 }
 
-/// HPKE's `info`: the deployment the keys belong to.
-fn hpke_info(domain: CheckpointDomain) -> Vec<u8> {
-    [b"engine.handover.v2".as_slice(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
+/// HPKE's `info` in `format`: the deployment the keys belong to.
+fn hpke_info(format: Format, domain: CheckpointDomain) -> Vec<u8> {
+    [format.keys_info_tag(), &domain.chain_id.to_be_bytes(), &domain.vault.0].concat()
 }
 
 /// Encrypts `keys` to `public_key` for this deployment and request: the encapsulated key and the
@@ -303,41 +298,24 @@ fn seal_keys(
     request: &[u8; 64],
     keys: &KeySet,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-    let recipient = <Kx as Kem>::PublicKey::from_bytes(public_key)
-        .map_err(|e| anyhow::anyhow!("the successor's key is not an X-Wing key: {e}"))?;
     let plaintext = serde_json::to_vec(keys).context("encoding the keys")?;
-    let (encapped, ciphertext) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kx>(
-        &OpModeS::Base,
-        &recipient,
-        &hpke_info(domain),
-        &plaintext,
-        request,
-    )
-    .map_err(|e| anyhow::anyhow!("encrypting the keys: {e}"))?;
-    Ok((hpke::Serializable::to_bytes(&encapped).to_vec(), ciphertext))
+    kem::seal_in::<Kx>(&hpke_info(Format::XWing, domain), public_key, request, &plaintext)
+        .context("encrypting the keys to the successor's X-Wing key")
 }
 
-/// Decrypts the keys `seal_keys` sent for this deployment and request.
+/// Decrypts the keys sent for this deployment and request to `key`, in its format.
 /// Error cases:
 /// - the encapsulated key is malformed, or the ciphertext does not decrypt to a key set
 fn open_keys(
     domain: CheckpointDomain,
-    secret: &<Kx as Kem>::PrivateKey,
+    key: &OneTimeKey,
     request: &[u8; 64],
     encapped_key: &[u8],
     ciphertext: &[u8],
 ) -> anyhow::Result<KeySet> {
-    let encapped = <Kx as Kem>::EncappedKey::from_bytes(encapped_key)
-        .map_err(|e| anyhow::anyhow!("the encapsulated key is malformed: {e}"))?;
-    let plaintext = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, Kx>(
-        &OpModeR::Base,
-        secret,
-        &encapped,
-        &hpke_info(domain),
-        ciphertext,
-        request,
-    )
-    .map_err(|e| anyhow::anyhow!("the keys do not decrypt: {e}"))?;
+    let plaintext = key
+        .open(&hpke_info(key.format(), domain), request, encapped_key, ciphertext)
+        .context("the keys do not decrypt")?;
     serde_json::from_slice(&plaintext).context("the decrypted keys do not parse")
 }
 

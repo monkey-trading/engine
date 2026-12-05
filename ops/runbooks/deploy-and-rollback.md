@@ -95,6 +95,18 @@ needs its own approval, and an approval for one step does not cover the next.
   as [Roll back](#roll-back) describes. A move withdraws the approval of the release it leaves, so with
   rotation on the timelock first approves every candidacy's earlier release again, in one batch, as in
   step 0.
+- **The release that brings in X-Wing hands over under it from then on.** Its successor takes the keys and
+  the delivered secrets from a running release from before it once, over DHKEM(X25519), and raises the
+  Warning `handover_classical_kem`.
+  - Right after that upgrade, rotate the delivered secrets: the RPC provider keys, the vendor keys and the
+    webhook URLs, as [Secrets](key-recovery.md#secrets) describes. They crossed a classical KEM.
+  - With rotation on, upgrade every member before the next turn boundary, as for hybrid TLS. A running release
+    with X-Wing refuses a successor from before it, so a member on an earlier release cannot take a turn from
+    one on it.
+  - Deliver secrets with the `engine admin` of the enclave's release. A tool with X-Wing refuses an enclave
+    from before it, and a tool from before it cannot read an enclave's offer that names X-Wing.
+  - A rollback to a release from before X-Wing goes through [New keys](key-recovery.md#new-keys), never a
+    `predecessor` file.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

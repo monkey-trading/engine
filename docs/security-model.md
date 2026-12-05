@@ -1572,8 +1572,8 @@ manifest's entries the same way. The keys travel encrypted to the new release's
 attested one-time key, and the new release takes them only if the vault already names their signing
 key. The encryption is HPKE with the X-Wing KEM, which combines X25519 with the post-quantum
 ML-KEM-768, so a recorded handover stays private unless both are broken. A release from before X-Wing
-names no KEM in its handover messages, and a release with it refuses such a release either way, naming
-both formats, so the two cannot hand keys or secrets to each other. A release that has stopped in order to hand over its keys serves new releases until one
+names no KEM in its handover messages. A holder or an enclave with X-Wing refuses such a release,
+naming both formats. A release that has stopped in order to hand over its keys serves new releases until one
 confirms. A trading server that the vault does not name as signer signs nothing and serves only its
 attestation. The handover endpoint is public, so the holder sends each connection its challenge at
 once and serves the requests one at a time. One address holds at most two of its 64 connections. A
@@ -1609,6 +1609,11 @@ does not decrypt on a later connection, and an election moves none of them.
 
 Known limits:
 
+- The upgrade into X-Wing is the one handover a release with it takes under DHKEM(X25519): its successor
+  takes the keys and the delivered secrets from the running release from before X-Wing in that release's
+  format, and raises the Warning `handover_classical_kem`. A quantum computer that recorded it could read
+  them. The keys are classical keys, which it reads from their public halves anyway. The delivered secrets
+  are rotated after that upgrade.
 - X-Wing comes from the `hpke` crate over RustCrypto's `x-wing` and `ml-kem`, which follow IETF drafts
   (draft-ietf-hpke-pq-03 and draft-connolly-cfrg-xwing-kem-06), and none of which has had a paid or
   independent audit. Both ends of every handover and delivery are the project's own, so a later draft
