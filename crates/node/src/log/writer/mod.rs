@@ -222,14 +222,20 @@ impl LogWriter {
                 self.syncs += 1;
             }
         }
+        // A seal rotation deferred lists its segment and links the next one's name, which a reader needs before it
+        // can read past the segment: it runs here, as the inline sync already waits on the disk, so what is published
+        // as flushed is readable. Without that, a feed starting before the next job finishes finds the frontier past
+        // entries it cannot read, and the messages already sent for them are lost to it.
+        for seal in std::mem::take(&mut self.pending_seals) {
+            seal.run()?;
+            self.list_deferred(&seal);
+        }
         let last = self.last;
-        // A seal not yet published means the view still holds the previous segment as the active
-        // one; publishing the new segment's prefix here would contradict it.
         let active = self
             .open
             .as_ref()
             .filter(|(segment, _)| segment.bytes > 0)
-            .filter(|_| self.pending_seals.is_empty() && self.taken_seals == 0)
+            .filter(|_| self.taken_seals == 0)
             .and_then(|(segment, _)| last.map(|last| ActivePrefix { info: segment.info(), last }));
         self.manifest.send_modify(|published| {
             published.flushed = last;
