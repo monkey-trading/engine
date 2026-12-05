@@ -220,7 +220,7 @@ pub(super) async fn ask(
             hex::decode(ciphertext).context("ciphertext")?,
             evidence,
         ),
-        Reply::Refused { reason } => return Err(refused(cfg, "keys", &reason, requester)),
+        Reply::Refused { reason } => return Err(format.refused(refused(cfg, "keys", &reason, requester))),
         Reply::Missed { reason, miss } => return Err(TailRefused { miss, reason }.into()),
         Reply::Confirmed { .. } => bail!("the predecessor confirmed a handover it never made"),
         Reply::Secrets { .. } => bail!("the predecessor answered a request for the keys with secrets"),

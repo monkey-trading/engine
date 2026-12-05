@@ -16,6 +16,16 @@ use crate::handover::assigned::Binding;
 use crate::handover::tail::Tip;
 use crate::secrets::SignedBundle;
 
+/// The challenge the release before X-Wing reads: every field it knows, and no other.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the fields hold the schema the successor parses")]
+pub(super) struct Challenge {
+    pub nonce: String,
+    #[serde(default)]
+    pub standby: bool,
+}
+
 /// The request the release before X-Wing reads: every field it knows, and no other.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +53,7 @@ pub(super) struct Request {
 /// What the holder hands over: the keys, or the secrets alone.
 pub(super) enum Handed {
     /// The keys, and whether the holder waits for the confirmation and acknowledges it, as a take does.
-    Keys(KeySet, bool),
+    Keys(Box<KeySet>, bool),
     Secrets(SignedBundle),
 }
 

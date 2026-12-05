@@ -457,4 +457,5 @@ async fn a_node_still_starting_needs_no_restart_for_a_bundle() {
     assert_eq!(logs.warnings("secrets_restart_required"), 0);
 }
 
+mod kem;
 mod leaks;

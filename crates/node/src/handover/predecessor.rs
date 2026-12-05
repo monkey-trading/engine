@@ -24,8 +24,8 @@ use crate::handover::evidence::{self, Quoting, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
-    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest, ensure_kem,
-    keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
+    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest,
+    ensure_requested_kem, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -170,7 +170,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         request: Request,
         head: &mut Option<Head>,
     ) -> anyhow::Result<Served> {
-        if let Err(e) = ensure_kem("the successor", request.kem) {
+        if let Err(e) = ensure_requested_kem(request.kem) {
             return Ok(refuse(stream, e).await);
         }
         let parsed = hex::decode(&request.public_key)

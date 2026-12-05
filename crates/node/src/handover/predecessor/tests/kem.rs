@@ -1,7 +1,8 @@
-//! The KEM between releases. A holder hands over only under X-Wing, and refuses a successor from before X-Wing, which
-//! names no KEM, naming both formats, while sequencing goes on. A successor takes the keys and the secrets from a holder
-//! from before X-Wing once, over DHKEM(X25519) in that release's format, which `frozen` holds as that release sends and
-//! reads it, and raises `handover_classical_kem`. It refuses a holder naming any other KEM before it sends a request.
+//! The KEM between releases. A successor from before X-Wing cannot read a holder's challenge, which names X-Wing. A
+//! holder refuses a request naming no KEM, or another, before its stop. A successor takes the keys and the secrets from a
+//! holder from before X-Wing once, over DHKEM(X25519) in that release's format, which `frozen` holds as that release
+//! sends and reads it, and raises `handover_classical_kem`. It refuses a holder naming any other KEM before it sends a
+//! request.
 
 mod frozen;
 use frozen::{Handed, hold};
@@ -19,7 +20,7 @@ use crate::secrets::tests::{full, operator_key};
 use crate::standby_key::StandbyKeys;
 use crate::test_support::capture_alerts;
 
-/// Whether `message` names both KEMs and both formats, as a holder's refusal of a release from before X-Wing must.
+/// Whether `message` names both KEMs and both formats, as the tool's refusal of an enclave from before X-Wing must.
 fn names_both_formats(message: &str) -> bool {
     ["DHKEM(X25519)", "handover request v3", "X-Wing", "KEM 0x647a", "handover request v4"]
         .iter()
@@ -28,9 +29,12 @@ fn names_both_formats(message: &str) -> bool {
 
 #[test]
 fn a_peer_naming_x_wing_passes_and_any_other_is_refused_naming_what_each_side_speaks() {
-    crate::handover::ensure_kem("the successor", Some(KEM_ID)).unwrap();
-    let before = crate::handover::ensure_kem("the successor", None).unwrap_err().to_string();
-    assert!(names_both_formats(&before) && before.starts_with("the successor speaks"), "{before}");
+    crate::handover::ensure_kem("the enclave", Some(KEM_ID)).unwrap();
+    let before = crate::handover::ensure_kem("the enclave", None).unwrap_err().to_string();
+    assert!(names_both_formats(&before) && before.starts_with("the enclave speaks"), "{before}");
+    crate::handover::ensure_requested_kem(Some(KEM_ID)).unwrap();
+    let stripped = crate::handover::ensure_requested_kem(None).unwrap_err().to_string();
+    assert!(stripped.contains("names no KEM") && stripped.contains("altered"), "{stripped}");
     let other = crate::handover::ensure_kem("the enclave", Some(0x0020)).unwrap_err().to_string();
     assert!(other.contains("KEM 0x0020") && other.contains("KEM 0x647a"), "{other}");
     assert_eq!(Format::of_holder(Some(KEM_ID)).unwrap(), Format::XWing);
@@ -38,15 +42,27 @@ fn a_peer_naming_x_wing_passes_and_any_other_is_refused_naming_what_each_side_sp
     assert!(Format::of_holder(Some(0x0020)).is_err());
 }
 
+/// A successor from before X-Wing reads the challenge in its own schema, which refuses the `kem` field, so it stops
+/// before it sends anything.
 #[tokio::test]
-async fn a_holder_refuses_a_successor_from_before_x_wing_naming_both_formats_and_sequencing_goes_on() {
+async fn a_successor_from_before_x_wing_cannot_read_a_holders_challenge() {
+    let exchange = Exchange::start("handover-kem-challenge").await;
+    let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
+    let challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    assert_eq!(challenge["kem"], KEM_ID);
+    let unread = serde_json::from_value::<frozen::Challenge>(challenge).unwrap_err().to_string();
+    assert!(unread.contains("unknown field `kem`"), "{unread}");
+}
+
+/// A request naming no KEM, as only a connection altered after the challenge carries, another KEM, or X-Wing over a key
+/// that is not one, is refused before the stop.
+#[tokio::test]
+async fn a_holder_refuses_a_request_naming_no_kem_or_another_before_it_stops() {
     let mut exchange = Exchange::start("handover-kem-holder").await;
     exchange.make_upgrade_current();
     let config = exchange.successor.file_sha256;
-    // As a release from before X-Wing asks: an X25519 key, and no KEM named. Then another KEM, and X-Wing named over
-    // a key that is not one.
     for (kem, x25519, said) in
-        [(None, true, "handover request v3"), (Some(0x0020), false, "KEM 0x0020"), (Some(KEM_ID), true, "X-Wing key")]
+        [(None, true, "altered after it"), (Some(0x0020), false, "KEM 0x0020"), (Some(KEM_ID), true, "X-Wing key")]
     {
         let (mut stream, _, request) = exchange.connect(config).await;
         let public_key = if x25519 { hex::encode([7u8; 32]) } else { request.public_key.clone() };
@@ -54,9 +70,6 @@ async fn a_holder_refuses_a_successor_from_before_x_wing_naming_both_formats_and
         let reply = timeout(Duration::from_secs(5), receive(&mut stream)).await.expect("no answer in time").unwrap();
         let Reply::Refused { reason } = reply else { panic!("{said}: the holder answered with more than a refusal") };
         assert!(reason.contains(said), "{said}: {reason}");
-        if kem.is_none() {
-            assert!(names_both_formats(&reason), "{reason}");
-        }
     }
     assert!(exchange.drains.try_recv().is_err(), "sequencing stopped");
     assert!(!exchange.run.is_finished(), "the holder stopped serving");
@@ -86,7 +99,7 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     handed.predecessor_head = Some(head);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let holder = tokio::spawn(hold(listener, domain_of(&successor), None, Handed::Keys(handed, true)));
+    let holder = tokio::spawn(hold(listener, domain_of(&successor), None, Handed::Keys(Box::new(handed), true)));
     let vault = vault_naming(&successor, AccountId(old.enclave_key().unwrap().address()));
     let sealer = MockSealer { launch_digest: UPGRADE };
     let metrics = crate::metrics::Metrics::new();
@@ -102,29 +115,33 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     assert!(alerts.try_recv().is_err(), "one Warning for the one handover");
 }
 
-/// A member's tail request, bound to its turn's assignment and signed with its standby key, in the format before
-/// X-Wing: the holder of that release reads it, checks the signature, and its keys open.
+/// A tail request, a turn's take bound to its assignment and signed with the member's standby key, and both at once, in
+/// the format before X-Wing: the holder of that release reads each, checks the signature, and its keys open.
 #[tokio::test]
-async fn a_members_tail_request_reaches_a_holder_from_before_x_wing_signed_and_bound() {
+async fn tail_and_turn_requests_reach_a_holder_from_before_x_wing() {
     let (successor, _successor_dir) = successor_config("handover-kem-classical-tail");
-    let keys = KeySet::generate().unwrap();
     let standby = Arc::new(StandbyKeys::for_test(&scratch_dir("handover-kem-classical-standby")));
     let requester = crate::handover::Requester { key: standby.clone(), admission: None };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let handed = Handed::Keys(keys.clone(), false);
-    let holder = tokio::spawn(hold(listener, domain_of(&successor), Some(standby.address()), handed));
     let tip = Tip { seq: 41, link: [0x7e; 32].into() };
     let binding = Binding { epoch: 3, turn: 812, position: 1, generation: 9 };
     let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
     let collateral = CollateralCache::new(Duration::from_secs(60));
-    let parts = (Some(&binding), Some(&requester));
-    let answered = ask(&successor, &address, &MockAttestor, &platform, (None, Some(&tip)), parts, &collateral)
-        .await
-        .expect("the keys of a holder from before X-Wing");
-    let read = holder.await.unwrap();
-    assert_eq!((read.tail, read.binding), (Some(tip), Some(binding)));
-    assert_eq!(answered.keys, keys);
+    for (tail, turn) in [(Some(&tip), None), (None, Some(&binding)), (Some(&tip), Some(&binding))] {
+        let keys = KeySet::generate().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let signer = turn.map(|_| standby.address());
+        let handed = Handed::Keys(Box::new(keys.clone()), false);
+        let holder = tokio::spawn(hold(listener, domain_of(&successor), signer, handed));
+        let parts = (turn, turn.map(|_| &requester));
+        let answered = ask(&successor, &address, &MockAttestor, &platform, (None, tail), parts, &collateral)
+            .await
+            .expect("the keys of a holder from before X-Wing");
+        let read = holder.await.unwrap();
+        assert_eq!((read.tail.as_ref(), read.binding.as_ref()), (tail, turn));
+        assert_eq!(read.standby_signature.is_some(), turn.is_some());
+        assert_eq!(answered.keys, keys);
+    }
 }
 
 #[tokio::test]

@@ -2,11 +2,19 @@
 //! secrets travel under HPKE with X-Wing (KEM `0x647a`), and every challenge, request and delivery offer names it. A
 //! release from before X-Wing names none and speaks DHKEM(X25519).
 //!
-//! A holder, and an enclave taking a delivery, refuse such a release, naming both formats (`ensure_kem`). The upgrade
-//! into X-Wing is the one exception (owner, 2026-12-05): a successor takes the keys and the delivered secrets from a
-//! holder from before X-Wing once, over DHKEM(X25519) in that release's format (`Format::Classical`). It raises the
-//! Warning `handover_classical_kem`, since the delivered secrets crossed a classical KEM and are rotated after the
-//! upgrade. The keys themselves are classical keys, which a quantum computer reads from their public halves anyway.
+//! A successor or an `engine admin` from before X-Wing cannot read the challenge or the offer of a release with it,
+//! whose `kem` field its schema refuses, so it stops before it sends anything. A holder with X-Wing refuses a request
+//! that names no KEM, which only a connection altered after its challenge can carry (`ensure_requested_kem`), and the
+//! tool refuses an enclave from before X-Wing, naming both formats (`ensure_kem`).
+//!
+//! The upgrade into X-Wing is the one exception (owner, 2026-12-05): a successor takes the keys and the delivered
+//! secrets from a holder from before X-Wing once, over DHKEM(X25519) in that release's format (`Format::Classical`). It
+//! raises the Warning `handover_classical_kem`, since the delivered secrets crossed a classical KEM and are rotated after
+//! the upgrade. The keys themselves are classical keys, which a quantum computer reads from their public halves anyway.
+//!
+//! The KEM's name stays the same across X-Wing's drafts, so a change in the bytes it produces or accepts, which the
+//! recorded vector catches (`tests`), needs new tags and a new KEM named in every message, or the releases on either
+//! side of it cannot hand over to each other.
 
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
@@ -37,6 +45,10 @@ pub(crate) enum Format {
 impl Format {
     /// The format of the holder whose challenge names `kem`: X-Wing's for `KEM_ID`, the classical one for none, as a
     /// holder from before X-Wing names none.
+    ///
+    /// The host carries the challenge and can strip the field. That moves nothing: a holder with X-Wing refuses the
+    /// classical request before its stop (`ensure_requested_kem`), and the keys or secrets of a holder from before
+    /// X-Wing open only under the tags its quote binds, so the request asks only the holder that answers it.
     /// Error cases:
     /// - `kem` names another KEM
     pub(crate) fn of_holder(kem: Option<u16>) -> anyhow::Result<Self> {
@@ -103,6 +115,18 @@ impl Format {
         }
     }
 
+    /// `refusal` from a holder, saying for a classical request that its format came from a challenge naming no KEM,
+    /// which a holder with X-Wing refuses, so a host may have stripped it.
+    pub(crate) fn refused(self, refusal: anyhow::Error) -> anyhow::Error {
+        match self {
+            Self::XWing => refusal,
+            Self::Classical => refusal.context(
+                "this successor asked in the format before X-Wing, as the holder's challenge named no KEM: a holder \
+                 with X-Wing refuses that, so the host may have altered its challenge",
+            ),
+        }
+    }
+
     /// Raises the Warning `handover_classical_kem` once `what` came over DHKEM(X25519); nothing for X-Wing.
     pub(super) fn warn_if_classical(self, what: &str) {
         if self == Self::Classical {
@@ -133,9 +157,23 @@ pub(crate) fn ensure_kem(peer: &str, kem: Option<u16>) -> anyhow::Result<()> {
     ))
 }
 
-/// A successor's one-time key, in the format of the holder it asks.
+/// Refuses a successor's request that names another KEM than `KEM_ID`, or none. A release from before X-Wing cannot
+/// read this holder's challenge, which names X-Wing, so a request naming none comes from a connection altered after it.
+/// Error cases:
+/// - `kem` is not `KEM_ID`
+pub(crate) fn ensure_requested_kem(kem: Option<u16>) -> anyhow::Result<()> {
+    match kem {
+        None => Err(anyhow::anyhow!(
+            "the successor's request names no KEM, though this holder's challenge named X-Wing, KEM 0x{KEM_ID:04x}: a \
+             release from before X-Wing cannot read that challenge, so the connection was altered after it"
+        )),
+        kem => ensure_kem("the successor", kem),
+    }
+}
+
+/// A successor's one-time key, in the format of the holder it asks. X-Wing's is boxed: it holds its ML-KEM key inline.
 pub(crate) enum OneTimeKey {
-    XWing(<Kx as Kem>::PrivateKey),
+    XWing(Box<<Kx as Kem>::PrivateKey>),
     Classical(<ClassicalKx as Kem>::PrivateKey),
 }
 
@@ -145,7 +183,7 @@ impl OneTimeKey {
         match format {
             Format::XWing => {
                 let (secret, public) = Kx::gen_keypair();
-                (Self::XWing(secret), public.to_bytes().to_vec())
+                (Self::XWing(Box::new(secret)), public.to_bytes().to_vec())
             }
             Format::Classical => {
                 let (secret, public) = ClassicalKx::gen_keypair();
@@ -206,3 +244,6 @@ pub(crate) fn open_in<K: Kem>(
     hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, K>(&OpModeR::Base, secret, &encapped, info, ciphertext, aad)
         .map_err(|_| anyhow::anyhow!("the ciphertext does not open"))
 }
+
+#[cfg(test)]
+mod tests;

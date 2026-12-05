@@ -155,7 +155,7 @@ pub(crate) async fn fetch_secrets(
             evidence,
         ),
         Reply::Refused { reason } | Reply::Missed { reason, .. } => {
-            return Err(super::successor::refused(cfg, "secrets", &reason, requester));
+            return Err(format.refused(super::successor::refused(cfg, "secrets", &reason, requester)));
         }
         Reply::Keys { .. } | Reply::Confirmed { .. } => {
             bail!("the predecessor answered a request for secrets with keys")

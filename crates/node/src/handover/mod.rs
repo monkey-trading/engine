@@ -77,7 +77,7 @@ pub(crate) use evidence::{Evidence, same_policy};
 pub(crate) mod hostname;
 pub(crate) use hostname::check_operator_hostname;
 pub(crate) mod kem;
-pub(crate) use kem::{Format, KEM_ID, Kx, OneTimeKey, ensure_kem};
+pub(crate) use kem::{Format, KEM_ID, Kx, OneTimeKey, ensure_kem, ensure_requested_kem};
 mod predecessor;
 #[cfg(test)]
 pub(crate) use predecessor::checks::{tail_over, tail_room};
