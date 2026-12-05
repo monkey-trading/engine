@@ -147,7 +147,7 @@ public_key = "0x04c68c0377e4fc6c2ff53a74074a663b233b87f15af2db85d226c999be28196d
 [custody]
 provider = "evm"
 chain_id = 421614 # Arbitrum Sepolia
-vault = "0x0aE6680a980bf531bBDbF2a7e14d914B04202A0f"
+vault = "0xEeA2015BE251946Dd60eD33738d30C333EEC5a9D"
 
 [custody.evm]
 # At least three providers run by different operators, each serving state back to start_block.
@@ -163,13 +163,13 @@ providers = [
 # The vault's usdc(), the project's mock USDC on Arbitrum Sepolia.
 usdc = "0x12f587A287Ee4FC355616b8B26F3089514da417E"
 # The MonkeyMinter on Arbitrum Sepolia, whose vault() is the vault.
-minter = "0x160FD0Ce8856acE5D07a5f77C48120da03Aa0d83"
+minter = "0x43133cAa8898e163c5236eb1B1B16630300267E7"
 # Production credits at latest, less confirmations, and releases principal at finalized.
 finality_tag = "latest"
 withdrawal_finality_tag = "finalized"
 confirmations = 2
 # A block before the vault's deployment, where the deposit and staking scans start.
-start_block = 334574587
+start_block = 335336015
 # Within every provider's limits; a production build allows at most 10000.
 max_block_range = 1000
 # A deposit is credited up to one interval, 15 s, after its block is two blocks deep. The RPC budget in
@@ -185,25 +185,25 @@ finality_stalled_after = "30m"
 cursor_path = "/data/custody-cursor.json"
 
 [custody.evm.staking]
-contract = "0xFaeAA110779f38288613Ea9f6E6BfEA4Fd3C8035"
+contract = "0xfABCEF79db1b3Abb227A09B355C8a13AAc89d4f6"
 cursor_path = "/data/staking-cursor.json"
 
 [custody.evm.staking.registry]
-contract = "0x67Fdd7cf55246d847cEC51A15B561C708cd36246"
+contract = "0xF6A25C712519Bcc6A84a42f3BC8DADfd5429cBbB"
 # The RegistryLens beside the registry, which GET /v1/operators reads through the custody quorum.
 # Absent, that route answers 404; a node's config is part of its release, so a lens added later
 # needs a new release.
-lens = "0xa11E7E34DE159305d1239a9777B7b9F800C26401"
+lens = "0x858ea3ec9a87936E710E32f218c33C1cc4f3f4e5"
 # The OperatorSchedule the registry names, whose rotation sets and daily turns the watcher mirrors
 # from protocol V51. Absent, no turn is mirrored. Like the lens, it is part of the release.
-schedule = "0xf4365A276412dBAb91493262d3fE2Fc0856442FE"
+schedule = "0x0e2547843A29A554D4bc7973C1F39Cf97e559DeE"
 
 # The ParameterVote over the schedule, whose passed proposals the watcher mirrors from protocol V56,
 # and how long a fast-path restriction lasts (at most 7d). The node records both in the log once, so
 # every member's release names the same. Without it, while rotation is on and, from V65, a rotation set with
 # members is in effect, nothing changes the governed parameters. It needs the schedule above.
 [custody.evm.staking.registry.vote]
-contract = "0x473BAee30F6f72FD0CD2c72BDc220e4dD0B699A7"
+contract = "0x1DDEDCe0Ed927fE21b47A0c31Ae61296C973d97C"
 restriction_ttl = "24h"
 
 # The FaultProof over the vault, whose proven faults the watcher mirrors from protocol V70, and the
@@ -212,7 +212,7 @@ restriction_ttl = "24h"
 # values the seat a removal forfeits at one year of the member's share; a haircut from the whole share
 # falling linearly to nothing over two years withholds the same.
 [custody.evm.staking.registry.fault_proof]
-contract = "0xD64f12EE9ab92aad00961e930759C1Fe069936d2"
+contract = "0xA705c7c19b2c7e9b19b1882804B7aa01E57Ab093"
 penalty = { initial_bps = 10000, decay = "730d" }
 
 # The SubAccountFactory whose clones are the sub-accounts' addresses, the keccak-256 of the clone init code it
@@ -248,7 +248,7 @@ min_balance = "0.0005"
 # checkpoint endpoint funds a second relayer dedicated to these posts; it must differ from the
 # checkpoint relayer, whose nonce tracking assumes it alone uses its account.
 # The LogHeads deployment for this vault.
-contract = "0x722B6FeCBB69a950Bf33eb8A89AF33aF6c311ef2"
+contract = "0x8c0867aBB6e4DE84714428A64B328637533404a2"
 # Funded by the checkpoint endpoint.
 relayer = "0x5F89bD7e82c53C21cc03e776256D413297D852e3"
 # The truncation window is the interval plus chain inclusion.
