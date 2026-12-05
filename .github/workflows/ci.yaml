@@ -159,6 +159,11 @@ jobs:
                   | crates/node/src/trusted_time/tests/*)
                   areas+=" rust $lib_tests" ;;
                 crates/node/src/feeds/tests/*) areas+=" rust $feeds scenario_tests" ;;
+                # The hybrid TLS scenario's own test files, which the generic test-only arm below would give `rust`
+                # alone: `dev-hybrid-tls.sh` names their tests, so a renamed one fails on its pull request.
+                crates/node/src/standby/tls/archive_tests.rs | crates/node/src/tls/provider/tests.rs \
+                  | crates/node/src/tls/tests/key_exchange.rs | crates/node/src/feeds/venue/transport/tests.rs)
+                  areas+=" rust scenario_tests" ;;
                 # The archive's readers, which every standby, member and handover backfill reads through, and the
                 # window's restore and history start, which a start reads through.
                 crates/node/src/archive/read/mod.rs | crates/node/src/archive/read/segments.rs \
