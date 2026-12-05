@@ -74,7 +74,10 @@ pub(crate) struct PortfolioStep {
 /// The house NAV a step scores each of its fills at, in market order, which the close-out oracle checks each
 /// fill against; kept only under the oracle.
 #[derive(Debug, Default)]
-pub(crate) struct ScoredNavs(#[cfg(feature = "closeout-oracle")] pub(crate) Vec<Fixed>);
+pub(crate) struct ScoredNavs(
+    #[cfg(feature = "closeout-oracle")] pub(crate) Vec<Fixed>,
+    #[cfg(feature = "closeout-oracle")] pub(crate) Vec<usize>,
+);
 
 /// What closing one position at a stress level, best-price share and profit fee rate does: the change in the
 /// account's equity, the change in the house's NAV, the USD notional it closes and the fill as its volume counts.
@@ -95,6 +98,13 @@ struct Scored {
 }
 
 impl ScoredNavs {
+    /// Notes the stress level the next fill is scored at, under the oracle.
+    #[cfg_attr(not(feature = "closeout-oracle"), allow(unused_variables))]
+    fn note_level(&mut self, level: usize) {
+        #[cfg(feature = "closeout-oracle")]
+        self.1.push(level);
+    }
+
     /// Notes the NAV the next fill is scored at, under the oracle.
     #[cfg_attr(not(feature = "closeout-oracle"), allow(unused_variables))]
     fn note(&mut self, nav: Fixed) {
@@ -137,10 +147,14 @@ impl Engine {
                 announced = true;
             }
             #[cfg(feature = "closeout-oracle")]
-            let mut navs = step.navs.0.into_iter();
+            let (mut navs, mut levels) = (step.navs.0.into_iter(), step.navs.1.into_iter());
             for (market, pos) in step.members {
                 #[cfg(feature = "closeout-oracle")]
-                self.oracle_scored_nav(navs.next().expect("a NAV for each member"));
+                {
+                    self.oracle_scored_nav(navs.next().expect("a NAV for each member"));
+                    let level = levels.next().expect("a level for each member");
+                    self.oracle_scored_level(market, level, matches!(ctx, CloseoutContext::Price { .. }));
+                }
                 let order_id = self.alloc_order_id();
                 let exec = Exec {
                     account,
@@ -195,8 +209,13 @@ impl Engine {
         let terms_now = |id: MarketId| (self.best_price_share(account), self.close_fee_terms(account, id).1);
         // The stress level a fill in a market pays at a house NAV: on a price move the level its own stress
         // refresh sets first, at a weekend gap's start the level a weekend close-out pays.
-        let level_at = |id: MarketId, nav: Fixed| match ctx {
-            CloseoutContext::Price { .. } => self.projected_stress_level(id, nav),
+        // From `V105` after the members of a group closed before it, whose closes move a family's exposure.
+        let family = self.protocol_version >= ProtocolVersion::V105;
+        let level_at = |id: MarketId, nav: Fixed, before: &[MarketId]| match ctx {
+            CloseoutContext::Price { .. } => {
+                let closed: Vec<(MarketId, Fixed)> = before.iter().map(|m| (*m, acct.positions[m].qty)).collect();
+                self.projected_stress_level_after(id, nav, if family { &closed } else { &[] })
+            }
             CloseoutContext::Weekend { .. } => self.close_out_stress_level_at(id, nav),
         };
         // From `V86` the house's NAV after a fill is the one `Engine::house_nav` reads (#1084).
@@ -245,7 +264,7 @@ impl Engine {
         let nav = self.house_nav();
         let closes: BTreeMap<MarketId, (usize, Closing)> = (closable.keys())
             .filter_map(|id| {
-                let level = level_at(*id, nav);
+                let level = level_at(*id, nav, &[]);
                 close(*id, level, terms_now(*id)).map(|closed| (*id, (level, closed)))
             })
             .collect();
@@ -259,7 +278,8 @@ impl Engine {
             for (index, id) in members.iter().enumerate() {
                 navs.note(after_nav);
                 let (level, scored_now) = closes[id];
-                let at = if index == 0 { level } else { level_at(*id, after_nav) };
+                let at = if index == 0 { level } else { level_at(*id, after_nav, &members[..index]) };
+                navs.note_level(at);
                 let terms = match index {
                     0 => terms_now(*id),
                     _ if !tiered => terms_now(*id),

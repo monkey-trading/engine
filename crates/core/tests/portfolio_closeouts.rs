@@ -299,6 +299,8 @@ fn pair_and_shares_at(version: ProtocolVersion) -> (Harness, Client) {
 
 #[path = "portfolio_closeouts/after_fills.rs"]
 mod after_fills;
+#[path = "portfolio_closeouts/family.rs"]
+mod family;
 #[path = "portfolio_closeouts/index.rs"]
 mod index;
 #[path = "portfolio_closeouts/marks.rs"]

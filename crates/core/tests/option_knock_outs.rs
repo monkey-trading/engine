@@ -5,7 +5,7 @@
 mod common;
 
 use chrono::{TimeZone, Utc};
-use common::knock_out::{BEAR, BULL, funded, knock_out_of};
+use common::knock_out::{BEAR, BULL, funded_at, knock_out_of};
 use common::{BTC, Harness, f};
 use engine_core::command::AdminCommand;
 use engine_core::event::Event;
@@ -33,7 +33,7 @@ fn bounds() -> OptionConfig {
 
 /// The knock-out harness with the option bounds named and `V104` activated: BTC-USD with its bull and bear.
 fn launched() -> Harness {
-    let (mut h, _) = funded();
+    let (mut h, _) = funded_at(ProtocolVersion::V103);
     let params = engine_core::params::ProtocolParams { options: Some(bounds()), ..h.engine.params().unwrap().clone() };
     h.operator_admin(AdminCommand::SetParams(params));
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V104 });
