@@ -162,6 +162,11 @@ impl KeySet {
         Self { ml_dsa_seed: None, journal_key: None, ..self }
     }
 
+    /// Whether the set carries the ML-DSA-65 seed or the journal key.
+    pub(crate) fn carries_post_quantum(&self) -> bool {
+        self.ml_dsa_seed.is_some() || self.journal_key.is_some()
+    }
+
     /// Fills in the ML-DSA-65 seed and the journal key from the enclave's RNG where the set lacks
     /// them, as keys a release from before the hybrid identity hands over do, and returns whether it
     /// filled any. Run once on keys as they arrive, before they are used or sealed: sealed keys keep

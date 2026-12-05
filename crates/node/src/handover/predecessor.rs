@@ -25,7 +25,8 @@ use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
     Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, ensure_requested_kem,
-    keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, sign_confirmed, vault_reader,
+    ensure_requested_key_set, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes,
+    sign_confirmed, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -187,6 +188,10 @@ impl<C: CheckpointChain> Predecessor<C> {
         if request.secrets_only {
             self.serve_secrets(stream, &request, &challenge, &public_key, config_sha256).await;
             return Ok(Served::Unconfirmed);
+        }
+        // A successor that cannot read these keys, with their ML-DSA seed, is refused before the stop.
+        if let Err(e) = ensure_requested_key_set(request.key_set) {
+            return Ok(refuse(stream, e).await);
         }
         let reads = &request.reads;
         let report_data = match &request.tail {

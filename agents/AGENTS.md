@@ -511,7 +511,10 @@ an index: load only the rule whose hint matches the current action.
   makes it hybrid and the crate's tests exempt; `tee/ml_dsa_tests.rs` holds AWS-LC, RustCrypto and
   libcrux to one key per seed and one verdict per signature), the enclave key lifecycle (`tee/keys.rs` and `tee/sealing.rs`: the signing
   key, the ML-DSA-65 seed and journal key (`KeySet`, sealed as `engine.sealed-keys.v2`, format 2; keys a
-  release from before them hands over are completed once as they arrive, `KeySet::complete_post_quantum`),
+  release from before them hands over are completed once as they arrive, `KeySet::complete_post_quantum`;
+  `handover/key_set.rs`: a holder's challenge names key-set format 2, a request for the keys that names
+  none or another is refused before the stop, and keys that crossed the classical KEM carrying a seed are
+  refused),
   the TLS key and ACME account sealed per release with AES-256-GCM under the SEV-SNP
   derived key in `tee/snp.rs`, or the mock TEE's public stand-in; `tee/certificates.rs`: the member's
   certificate, sealed per release apart from the keys on `tee/release_file.rs` as the delivered secrets

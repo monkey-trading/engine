@@ -24,7 +24,7 @@ use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data_i
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply,
     Request, bound_report_data, confirmed_digest, keys_report_data_in, open_keys, receive, receive_bytes,
-    request_report_data_in, send, sign_confirm,
+    request_report_data_in, requested_key_set, send, sign_confirm,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -178,6 +178,7 @@ pub(super) async fn ask(
         .await
         .context("the predecessor sent no challenge in time")??;
     let format = Format::of_holder(challenge.kem)?;
+    let key_set = requested_key_set(challenge.key_set)?;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -201,6 +202,7 @@ pub(super) async fn ask(
     let request_message = Request {
         public_key: hex::encode(&public),
         kem: format.kem(),
+        key_set,
         config_sha256,
         log_tip,
         tail: tip.cloned(),

@@ -25,25 +25,6 @@ const CHALLENGE: [u8; 32] = [0x5c; 32];
 const READS: &str = "v51";
 
 #[test]
-fn keys_from_before_the_hybrid_identity_open_with_an_ml_dsa_key_made_once() {
-    let handed = KeySet::generate().unwrap().without_post_quantum();
-    let (secret, public) = Kx::gen_keypair();
-    let request = request_report_data(DOMAIN, &CHALLENGE, &public.to_bytes(), &CONFIG, READS);
-    let (encapped, ciphertext) = seal_keys(DOMAIN, &public.to_bytes(), &request, &handed).unwrap();
-    let opened = open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap();
-    assert!(handed.enclave_key().is_err(), "the handed-over set loads no enclave key on its own");
-    let key = opened.enclave_key().expect("the opened set is completed");
-    // The signing key is the one handed over; only the ML-DSA key and journal key are new.
-    let mut completed_here = handed.clone();
-    completed_here.complete_post_quantum();
-    assert_eq!(key.address(), completed_here.enclave_key().unwrap().address());
-    assert_ne!(key.pq_public_key(), completed_here.enclave_key().unwrap().pq_public_key());
-    // A complete set opens unchanged: the ML-DSA key of a release that has one travels as it is.
-    let (encapped, ciphertext) = seal_keys(DOMAIN, &public.to_bytes(), &request, &opened).unwrap();
-    assert_eq!(open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap(), opened);
-}
-
-#[test]
 fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
     let keys = KeySet::generate().unwrap();
     let (secret, public) = OneTimeKey::generate(Format::XWing);
@@ -75,14 +56,15 @@ fn the_keys_open_only_for_the_requested_key_deployment_and_request() {
 /// opens them, and an X-Wing key of the same request does not.
 #[test]
 fn a_classical_key_opens_what_a_holder_from_before_x_wing_sealed() {
-    let keys = KeySet::generate().unwrap();
+    let keys = KeySet::generate().unwrap().without_post_quantum();
     let (secret, public) = OneTimeKey::generate(Format::Classical);
     assert_eq!(public.len(), 32);
     let request = request_report_data_in(Format::Classical, DOMAIN, &CHALLENGE, &public, &CONFIG, READS);
     let plaintext = serde_json::to_vec(&keys).unwrap();
     let info = hpke_info(Format::Classical, DOMAIN);
     let (encapped, ciphertext) = kem::seal_in::<kem::ClassicalKx>(&info, &public, &request, &plaintext).unwrap();
-    assert_eq!(open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap(), keys);
+    let opened = open_keys(DOMAIN, &secret, &request, &encapped, &ciphertext).unwrap();
+    assert!(opened.carries_post_quantum() && opened.without_post_quantum() == keys, "the seed was not made here");
     let (x_wing, _) = OneTimeKey::generate(Format::XWing);
     assert!(open_keys(DOMAIN, &x_wing, &request, &encapped, &ciphertext).is_err(), "an X-Wing key opened them");
     // Each format's report data is its own.
@@ -481,9 +463,13 @@ async fn challenging(
         let (mut stream, _) = predecessor.accept().await.unwrap();
         tokio::time::sleep(delay).await;
         let before = fetches.load(std::sync::atomic::Ordering::SeqCst);
-        send(&mut stream, &Challenge { nonce: hex::encode(CHALLENGE), standby: true, kem: Some(KEM_ID) })
-            .await
-            .unwrap();
+        let message = Challenge {
+            nonce: hex::encode(CHALLENGE),
+            standby: true,
+            kem: Some(KEM_ID),
+            key_set: Some(KEY_SET_FORMAT),
+        };
+        send(&mut stream, &message).await.unwrap();
         let request: Request = receive(&mut stream).await.unwrap();
         (before, fetches.load(std::sync::atomic::Ordering::SeqCst), request)
     });

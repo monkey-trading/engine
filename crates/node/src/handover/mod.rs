@@ -59,7 +59,6 @@ use sha2::{Digest as _, Sha256};
 use sha3::{Digest as _, Keccak256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
-use tracing::info;
 
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, CurrentRelease, Observation, View};
 use crate::config::NodeConfig;
@@ -80,6 +79,8 @@ pub(crate) mod hostname;
 pub(crate) use hostname::check_operator_hostname;
 pub(crate) mod kem;
 pub(crate) use kem::{Format, KEM_ID, Kx, OneTimeKey, ensure_kem, ensure_requested_kem};
+pub(crate) mod key_set;
+pub(crate) use key_set::{KEY_SET_FORMAT, ensure_requested_key_set, requested_key_set};
 mod predecessor;
 #[cfg(test)]
 pub(crate) use predecessor::checks::{tail_over, tail_room};
@@ -330,13 +331,8 @@ fn open_keys(
     let plaintext = key
         .open(&hpke_info(key.format(), domain), request, encapped_key, ciphertext)
         .context("the keys do not decrypt")?;
-    let mut keys: KeySet = serde_json::from_slice(&plaintext).context("the decrypted keys do not parse")?;
-    // A release from before the hybrid identity hands over no ML-DSA key or journal key: they are
-    // made here, once, before the keys are used or sealed, and sealed and handed over with them.
-    if keys.complete_post_quantum() {
-        info!("the handed-over keys carried no ML-DSA-65 key or journal key: generated them");
-    }
-    Ok(keys)
+    let keys: KeySet = serde_json::from_slice(&plaintext).context("the decrypted keys do not parse")?;
+    key_set::received(keys, key.format())
 }
 
 /// Writes `message` as a 4-byte big-endian length and its JSON, within `MESSAGE_TIMEOUT`, so a

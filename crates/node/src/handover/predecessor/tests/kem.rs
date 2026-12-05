@@ -107,6 +107,9 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     let read = holder.await.unwrap();
     assert!(read.tail.is_none() && read.binding.is_none() && !read.secrets_only, "{read:?}");
     assert_eq!(store.keys().enclave_key().unwrap().address(), old.enclave_key().unwrap().address());
+    // The keys crossed the classical KEM without an ML-DSA seed, which the successor then made itself.
+    let taken = store.keys().enclave_key().unwrap();
+    assert_ne!(taken.pq_public_key(), old.enclave_key().unwrap().pq_public_key(), "the holder's seed travelled");
     assert!(file_for(&successor_dir, &vault_release(&successor), GENERATION).exists(), "the keys were not sealed");
     let alert = alerts.try_recv().expect("the Warning");
     assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("handover_classical_kem", "WARN"));
@@ -140,7 +143,9 @@ async fn tail_and_turn_requests_reach_a_holder_from_before_x_wing() {
         let read = holder.await.unwrap();
         assert_eq!((read.tail.as_ref(), read.binding.as_ref()), (tail, turn));
         assert_eq!(read.standby_signature.is_some(), turn.is_some());
-        assert_eq!(answered.keys, keys);
+        // The seed did not travel: the successor made its own, beside the keys the holder handed over.
+        assert!(answered.keys.carries_post_quantum());
+        assert_eq!(answered.keys.clone().without_post_quantum(), keys.clone().without_post_quantum());
     }
 }
 
@@ -177,7 +182,12 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
         let address = listener.local_addr().unwrap().to_string();
         let holder = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let challenge = Challenge { nonce: hex::encode([0x5c; 32]), standby: true, kem: Some(0x0020) };
+            let challenge = Challenge {
+                nonce: hex::encode([0x5c; 32]),
+                standby: true,
+                kem: Some(0x0020),
+                key_set: Some(crate::handover::KEY_SET_FORMAT),
+            };
             send(&mut stream, &challenge).await.unwrap();
             receive::<Request>(&mut stream).await.is_ok()
         });

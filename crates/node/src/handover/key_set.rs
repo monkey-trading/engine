@@ -1,0 +1,127 @@
+//! The key set's format across a handover. From the hybrid identity on, the keys carry an ML-DSA-65 seed and a
+//! journal key (`KEY_SET_FORMAT`), which a release from before it cannot parse. A holder names the format in its
+//! challenge, which such a successor cannot read, so that successor stops before it sends a request. A holder refuses
+//! a request for the keys that names another format, or none, before its stop. A successor names the format only to a
+//! holder that named it, since a holder from before the hybrid identity refuses a request with the field. It completes
+//! that holder's keys once, as they arrive (`received`).
+//!
+//! The seed travels only under X-Wing. A holder seals the keys to an X-Wing key alone, and the one handover a
+//! successor takes under DHKEM(X25519), from a holder from before X-Wing, carries keys from before the seed. A set
+//! that crossed the classical KEM carrying a seed or a journal key is refused, so no such secret is ever used after
+//! a classical KEM carried it.
+
+use anyhow::{bail, ensure};
+use tracing::info;
+
+use crate::handover::Format;
+use crate::tee::keys::KeySet;
+
+/// The key set's format: 2 carries the ML-DSA-65 seed and the journal key.
+pub(crate) const KEY_SET_FORMAT: u32 = 2;
+
+/// Refuses a successor's request for the keys that names a key-set format other than `KEY_SET_FORMAT`, or none, as
+/// the holder must before its stop.
+/// Error cases:
+/// - `key_set` is not `KEY_SET_FORMAT`
+pub(crate) fn ensure_requested_key_set(key_set: Option<u32>) -> anyhow::Result<()> {
+    match key_set {
+        Some(KEY_SET_FORMAT) => Ok(()),
+        None => bail!(
+            "the successor's request names no key-set format, and this holder's keys are format {KEY_SET_FORMAT}, \
+             with an ML-DSA-65 seed: a release from before the hybrid identity cannot read them, or this \
+             holder's challenge, so the connection was altered after it"
+        ),
+        Some(other) => bail!(
+            "the successor reads key-set format {other}, and this holder's keys are format {KEY_SET_FORMAT}, with an \
+             ML-DSA-65 seed"
+        ),
+    }
+}
+
+/// The key-set format a successor names in its request to a holder whose challenge names `held`: the same, or none to
+/// a holder from before the hybrid identity.
+/// Error cases:
+/// - `held` names a format other than `KEY_SET_FORMAT`
+pub(crate) fn requested_key_set(held: Option<u32>) -> anyhow::Result<Option<u32>> {
+    match held {
+        None | Some(KEY_SET_FORMAT) => Ok(held),
+        Some(other) => {
+            bail!("the predecessor hands over key-set format {other}, and this release reads format {KEY_SET_FORMAT}")
+        }
+    }
+}
+
+/// The keys a successor opened in `format`, ready to use and seal: completed with a fresh ML-DSA-65 seed and journal
+/// key where they carry none, as a holder from before the hybrid identity hands them over.
+/// Error cases:
+/// - they crossed the classical KEM carrying a seed or a journal key, which no holder from before X-Wing holds
+pub(crate) fn received(mut keys: KeySet, format: Format) -> anyhow::Result<KeySet> {
+    ensure!(
+        format == Format::XWing || !keys.carries_post_quantum(),
+        "keys handed over under DHKEM(X25519) carry an ML-DSA-65 seed or a journal key, which no holder from before \
+         X-Wing holds: they are refused, since a classical KEM carried them"
+    );
+    if keys.complete_post_quantum() {
+        info!("the handed-over keys carried no ML-DSA-65 key or journal key: generated them");
+    }
+    Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handover::{OneTimeKey, open_keys, request_report_data, seal_keys};
+    use crate::log::CheckpointDomain;
+    use engine_core::types::AccountId;
+
+    #[test]
+    fn a_holder_takes_a_request_naming_its_format_alone() {
+        ensure_requested_key_set(Some(KEY_SET_FORMAT)).unwrap();
+        let stripped = ensure_requested_key_set(None).unwrap_err().to_string();
+        assert!(stripped.contains("names no key-set format") && stripped.contains("format 2"), "{stripped}");
+        let other = ensure_requested_key_set(Some(1)).unwrap_err().to_string();
+        assert!(other.contains("format 1") && other.contains("format 2"), "{other}");
+    }
+
+    #[test]
+    fn a_successor_names_the_holders_format_or_none_to_a_holder_from_before_it() {
+        assert_eq!(requested_key_set(Some(KEY_SET_FORMAT)).unwrap(), Some(KEY_SET_FORMAT));
+        assert_eq!(requested_key_set(None).unwrap(), None);
+        assert!(requested_key_set(Some(3)).unwrap_err().to_string().contains("format 3"));
+    }
+
+    #[test]
+    fn the_seed_never_arrives_over_the_classical_kem() {
+        let complete = KeySet::generate().unwrap();
+        let earlier = complete.clone().without_post_quantum();
+        // Under X-Wing, a complete set arrives as it is, and one from before the hybrid identity is completed.
+        assert_eq!(received(complete.clone(), Format::XWing).unwrap(), complete);
+        let completed = received(earlier.clone(), Format::XWing).unwrap();
+        assert!(completed.carries_post_quantum() && completed.enclave_key().is_ok());
+        // Under DHKEM(X25519), only a set from before the seed arrives, completed here; one carrying it is refused.
+        let completed = received(earlier.clone(), Format::Classical).unwrap();
+        assert!(completed.carries_post_quantum() && completed.enclave_key().is_ok());
+        let refused = received(complete, Format::Classical).unwrap_err().to_string();
+        assert!(refused.contains("DHKEM(X25519)") && refused.contains("refused"), "{refused}");
+    }
+
+    #[test]
+    fn keys_from_before_the_hybrid_identity_open_with_an_ml_dsa_key_made_once() {
+        let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([0x0a; 20]) };
+        let handed = KeySet::generate().unwrap().without_post_quantum();
+        let (secret, public) = OneTimeKey::generate(Format::XWing);
+        let request = request_report_data(domain, &[0x5c; 32], &public, &[0xc1; 32], "v51");
+        let (encapped, ciphertext) = seal_keys(domain, &public, &request, &handed).unwrap();
+        let opened = open_keys(domain, &secret, &request, &encapped, &ciphertext).unwrap();
+        assert!(handed.enclave_key().is_err(), "the handed-over set loads no enclave key on its own");
+        let key = opened.enclave_key().expect("the opened set is completed");
+        // The signing key is the one handed over; only the ML-DSA key and journal key are new.
+        let mut completed_here = handed.clone();
+        completed_here.complete_post_quantum();
+        assert_eq!(key.address(), completed_here.enclave_key().unwrap().address());
+        assert_ne!(key.pq_public_key(), completed_here.enclave_key().unwrap().pq_public_key());
+        // A complete set opens unchanged: the ML-DSA key of a release that has one travels as it is.
+        let (encapped, ciphertext) = seal_keys(domain, &public, &request, &opened).unwrap();
+        assert_eq!(open_keys(domain, &secret, &request, &encapped, &ciphertext).unwrap(), opened);
+    }
+}

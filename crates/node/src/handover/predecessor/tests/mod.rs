@@ -9,6 +9,7 @@ mod entries;
 use entries::{checkpoint, command, publish};
 mod fold;
 mod kem;
+mod key_set;
 mod listener;
 mod member;
 mod secrets;
@@ -392,6 +393,7 @@ impl Exchange {
         let message = Request {
             public_key: hex::encode(&public),
             kem: Some(KEM_ID),
+            key_set: Some(crate::handover::KEY_SET_FORMAT),
             config_sha256,
             log_tip: None,
             tail: None,

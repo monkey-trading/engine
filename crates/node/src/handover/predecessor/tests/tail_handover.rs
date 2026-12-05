@@ -404,6 +404,7 @@ impl Exchange {
         let request = Request {
             public_key: hex::encode(&public),
             kem: Some(KEM_ID),
+            key_set: Some(crate::handover::KEY_SET_FORMAT),
             config_sha256: hex::encode(config),
             log_tip: None,
             tail: tip.cloned(),

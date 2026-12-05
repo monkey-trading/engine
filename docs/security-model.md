@@ -1812,7 +1812,11 @@ pair holds while either half holds.
   key. It generates the key inside the enclave, seals it beside the secp256k1 key and hands both over
   together, so the key stays the same across restarts and upgrades, with two exceptions: the first
   upgrade from a release without one generates it in the successor, and a promotion installs the
-  promoted standby key's own. The attestation binds the key's
+  promoted standby key's own. The seed travels only under X-Wing: keys that arrive over the one
+  handover a release takes under DHKEM(X25519), from a release from before X-Wing, carry none, and a
+  successor refuses any that do. A holder names its keys' format in its challenge, so a successor
+  that cannot read the seed stops before it asks, and the holder refuses, before it stops, a request
+  that names no format. The attestation binds the key's
   PQ key id, the keccak-256 hash of its 1,952-byte public key, and `/v1/attestation` serves the public
   key. The enclave's journal key, a third random secret sealed and handed over with them, keys the
   chart history's row authentication, which therefore owes nothing to the secp256k1 key.
