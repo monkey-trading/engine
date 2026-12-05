@@ -1,14 +1,22 @@
 //! The KEM between releases. A holder hands over only under X-Wing, and refuses a successor from before X-Wing, which
 //! names no KEM, naming both formats, while sequencing goes on. A successor takes the keys and the secrets from a holder
-//! from before X-Wing once, over DHKEM(X25519) in that release's format, and raises `handover_classical_kem`. It refuses
-//! a holder naming any other KEM before it sends a request.
+//! from before X-Wing once, over DHKEM(X25519) in that release's format, which `frozen` holds as that release sends and
+//! reads it, and raises `handover_classical_kem`. It refuses a holder naming any other KEM before it sends a request.
+
+mod frozen;
+use frozen::{Handed, hold};
 
 use super::*;
 
-use crate::handover::kem::{self, ClassicalKx, Format};
-use crate::handover::{fetch_secrets, hpke_info, keys_report_data_in, request_report_data_in, secrets};
+use crate::handover::Format;
+use crate::handover::assigned::Binding;
+use crate::handover::evidence::CollateralCache;
+use crate::handover::fetch_secrets;
+use crate::handover::successor::ask;
+use crate::handover::tail::Tip;
 use crate::secrets::SignedBundle;
 use crate::secrets::tests::{full, operator_key};
+use crate::standby_key::StandbyKeys;
 use crate::test_support::capture_alerts;
 
 /// Whether `message` names both KEMs and both formats, as a holder's refusal of a release from before X-Wing must.
@@ -54,56 +62,6 @@ async fn a_holder_refuses_a_successor_from_before_x_wing_naming_both_formats_and
     assert!(!exchange.run.is_finished(), "the holder stopped serving");
 }
 
-/// What a holder from before X-Wing hands over: the keys, or the secrets alone.
-enum Handed {
-    Keys(KeySet),
-    Secrets(SignedBundle),
-}
-
-/// A holder from before X-Wing over loopback: a challenge naming no KEM, and an answer to the request in that release's
-/// format, the KEM DHKEM(X25519) and the tags before X-Wing's, acknowledging a confirmation with the handed-over key.
-async fn classical_holder(listener: TcpListener, domain: CheckpointDomain, config: [u8; 32], handed: Handed) {
-    let (mut stream, _) = listener.accept().await.unwrap();
-    let challenge = [0x5c; 32];
-    send(&mut stream, &Challenge { nonce: hex::encode(challenge), standby: true, kem: None }).await.unwrap();
-    let request: Request = receive(&mut stream).await.unwrap();
-    assert_eq!(request.kem, None, "a field the holder does not read, which it refuses");
-    let public_key = hex::decode(&request.public_key).unwrap();
-    assert_eq!(public_key.len(), 32, "an X25519 key");
-    let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
-    let platform = Platform { launch_digest: RELEASE, policy: 0, tcb: 0 };
-    match handed {
-        Handed::Keys(keys) => {
-            let requested =
-                request_report_data_in(Format::Classical, domain, &challenge, &public_key, &config, &request.reads);
-            let plaintext = serde_json::to_vec(&keys).unwrap();
-            let info = hpke_info(Format::Classical, domain);
-            let (encapped_key, ciphertext) =
-                kem::seal_in::<ClassicalKx>(&info, &public_key, &requested, &plaintext).unwrap();
-            let bound = keys_report_data_in(Format::Classical, domain, &requested, &encapped_key, &ciphertext);
-            let evidence = evidence::produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();
-            let (encapped_key, ciphertext) = (hex::encode(encapped_key), hex::encode(ciphertext));
-            send(&mut stream, &Reply::Keys { encapped_key, ciphertext, evidence }).await.unwrap();
-            let _: Confirm = receive(&mut stream).await.unwrap();
-            let signature = keys.enclave_key().unwrap().sign_digest(confirmed_digest(domain, &requested));
-            send(&mut stream, &Reply::Confirmed { signature }).await.unwrap();
-        }
-        Handed::Secrets(signed) => {
-            assert!(request.secrets_only);
-            let requested =
-                secrets::request_report_data_in(Format::Classical, domain, &challenge, &public_key, &config);
-            let info = secrets::hpke_info_in(Format::Classical, domain);
-            let (encapped_key, ciphertext) =
-                kem::seal_in::<ClassicalKx>(&info, &public_key, &requested, &signed.to_bytes().unwrap()).unwrap();
-            let bound =
-                secrets::reply_report_data_in(Format::Classical, domain, &requested, &encapped_key, &ciphertext);
-            let evidence = evidence::produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();
-            let (encapped_key, ciphertext) = (hex::encode(encapped_key), hex::encode(ciphertext));
-            send(&mut stream, &Reply::Secrets { encapped_key, ciphertext, evidence }).await.unwrap();
-        }
-    }
-}
-
 /// The vault naming the successor's release, with `signer` as its signer.
 fn vault_naming(successor: &NodeConfig, signer: AccountId) -> Vault {
     let named = CurrentRelease { id: vault_release(successor).id(), generation: GENERATION };
@@ -128,13 +86,13 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     handed.predecessor_head = Some(head);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let holder =
-        tokio::spawn(classical_holder(listener, domain_of(&successor), successor.file_sha256, Handed::Keys(handed)));
+    let holder = tokio::spawn(hold(listener, domain_of(&successor), None, Handed::Keys(handed, true)));
     let vault = vault_naming(&successor, AccountId(old.enclave_key().unwrap().address()));
     let sealer = MockSealer { launch_digest: UPGRADE };
     let metrics = crate::metrics::Metrics::new();
     let store = take(&successor, &address, (&sealer, &MockAttestor, None), &vault, None, &metrics).await.unwrap();
-    holder.await.unwrap();
+    let read = holder.await.unwrap();
+    assert!(read.tail.is_none() && read.binding.is_none() && !read.secrets_only, "{read:?}");
     assert_eq!(store.keys().enclave_key().unwrap().address(), old.enclave_key().unwrap().address());
     assert!(file_for(&successor_dir, &vault_release(&successor), GENERATION).exists(), "the keys were not sealed");
     let alert = alerts.try_recv().expect("the Warning");
@@ -144,6 +102,31 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     assert!(alerts.try_recv().is_err(), "one Warning for the one handover");
 }
 
+/// A member's tail request, bound to its turn's assignment and signed with its standby key, in the format before
+/// X-Wing: the holder of that release reads it, checks the signature, and its keys open.
+#[tokio::test]
+async fn a_members_tail_request_reaches_a_holder_from_before_x_wing_signed_and_bound() {
+    let (successor, _successor_dir) = successor_config("handover-kem-classical-tail");
+    let keys = KeySet::generate().unwrap();
+    let standby = Arc::new(StandbyKeys::for_test(&scratch_dir("handover-kem-classical-standby")));
+    let requester = crate::handover::Requester { key: standby.clone(), admission: None };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let handed = Handed::Keys(keys.clone(), false);
+    let holder = tokio::spawn(hold(listener, domain_of(&successor), Some(standby.address()), handed));
+    let tip = Tip { seq: 41, link: [0x7e; 32].into() };
+    let binding = Binding { epoch: 3, turn: 812, position: 1, generation: 9 };
+    let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
+    let collateral = CollateralCache::new(Duration::from_secs(60));
+    let parts = (Some(&binding), Some(&requester));
+    let answered = ask(&successor, &address, &MockAttestor, &platform, (None, Some(&tip)), parts, &collateral)
+        .await
+        .expect("the keys of a holder from before X-Wing");
+    let read = holder.await.unwrap();
+    assert_eq!((read.tail, read.binding), (Some(tip), Some(binding)));
+    assert_eq!(answered.keys, keys);
+}
+
 #[tokio::test]
 async fn a_successor_takes_the_secrets_from_a_holder_from_before_x_wing_once_over_x25519_and_warns() {
     let (_guard, mut alerts) = capture_alerts();
@@ -151,13 +134,17 @@ async fn a_successor_takes_the_secrets_from_a_holder_from_before_x_wing_once_ove
     let domain = domain_of(&successor);
     let signed = full(1, "a").sign(domain, &operator_key());
     let operator = signed.signer(domain).unwrap();
+    let standby = Arc::new(StandbyKeys::for_test(&scratch_dir("handover-kem-classical-secrets-standby")));
+    let requester = crate::handover::Requester { key: standby.clone(), admission: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let handed = Handed::Secrets(SignedBundle::from_bytes(&signed.to_bytes().unwrap()).unwrap());
-    let holder = tokio::spawn(classical_holder(listener, domain, successor.file_sha256, handed));
+    let holder = tokio::spawn(hold(listener, domain, Some(standby.address()), handed));
     let sealer = MockSealer { launch_digest: UPGRADE };
-    let taken = fetch_secrets(&successor, &address, (&sealer, &MockAttestor, None), operator, &[]).await.unwrap();
-    holder.await.unwrap();
+    let parts =
+        (&sealer as &dyn crate::tee::sealing::Sealer, &MockAttestor as &dyn crate::tee::Attestor, Some(&requester));
+    let taken = fetch_secrets(&successor, &address, parts, operator, &[]).await.unwrap();
+    assert!(holder.await.unwrap().secrets_only);
     assert_eq!(taken.bundle.version, 1);
     let alert = alerts.try_recv().expect("the Warning");
     assert_eq!((alert["alert"].as_str(), alert["what"].as_str()), ("handover_classical_kem", "secrets"));
