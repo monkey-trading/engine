@@ -363,7 +363,9 @@ account's own, so a key that floods the server cannot stop the account from revo
 ## Signed answers
 
 The enclave signs every answer under `/v1`, including refusals, so that a client can check that the
-answer came from the attested enclave and answers the request it sent. Five routes are not signed:
+answer came from the attested enclave and answers the request it sent. Each answer carries two
+signatures over the same digest, an ECDSA signature and an ML-DSA-65 signature, and a client accepts
+the answer only when both verify. Five routes are not signed:
 `/v1/health`, `/v1/attestation`, `/v1/attestation/collateral`, `/v1/archive/{file}` and
 `/v1/archive/snapshots/{file}`. The
 attestation and the archive carry their own proofs, and the health check carries nothing to rely on.
@@ -383,7 +385,8 @@ that the answer echoes.
 
 | Header | Content |
 | --- | --- |
-| `X-Engine-Signature` | The enclave key's 65-byte signature over the digest below, as `0x` hexadecimal. |
+| `X-Engine-Signature` | The enclave's secp256k1 ECDSA signature over the digest below: 65 bytes, `r`, `s` and `v` with `v` 27 or 28, as `0x` hexadecimal. |
+| `X-Engine-Signature-PQ` | The enclave's ML-DSA-65 signature (FIPS 204, with an empty context) over the ASCII text `engine.hybrid.v1` followed by the digest below: 3,309 bytes as standard base64 with padding, 4,412 characters. |
 | `X-Engine-Time` | The server's time when it answered, in milliseconds since the Unix epoch. |
 | `X-Engine-Seq` | The seq of the last command that the log had stored when the server answered, or 0 before the first. |
 | `X-Engine-Challenge` | The challenge the answer is signed under, as lower-case hexadecimal. |
@@ -403,7 +406,12 @@ widths given:
 9. The SHA-256 hash of the request body, which is empty when the request had none.
 10. The SHA-256 hash of the answer's body as sent, which is empty for a `HEAD` request.
 
-The signing key's address is the attestation's `enclave_address`.
+The ECDSA signature must recover the attestation's `enclave_address`, and the ML-DSA-65 signature
+must verify under the attestation's `pq_public_key`. A client checks ECDSA first, then ML-DSA. It
+requires the ML-DSA signature because the attestation it verified names the key, never because the
+answer carries one, so an answer whose `X-Engine-Signature-PQ` is missing or altered is refused.
+Only an answer from a release whose attestation has no `pq_public_key` verifies with ECDSA alone.
+Both headers are on the CORS expose list, so a page can read them.
 [`crates/wire`](../crates/wire/README.md) holds these definitions and the checks a client runs, and
 [`crates/verify-wasm`](../crates/verify-wasm/README.md) builds the same checks for browsers.
 
@@ -415,27 +423,41 @@ challenge to the local server and verify the answer:
 ```shell
 API=https://127.0.0.1:8080
 CHALLENGE=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+curl -sk -o attestation.json $API/v1/attestation
 curl -sk -D headers -o body -H "X-Engine-Challenge: $CHALLENGE" $API/v1/markets
 cargo run -p engine-node -- verify-response \
-  --signer "$(curl -sk $API/v1/attestation | jq -r .enclave_address)" \
+  --signer "$(jq -r .enclave_address attestation.json)" --attestation attestation.json \
   --chain-id 31337 --vault 0x0000000000000000000000000000000000000000 \
   --challenge $CHALLENGE --path /v1/markets --headers headers --body body
 ```
 
-The last command prints `verified: status 200, signed by 0x… at <time> ms, log head seq <seq>`. If a
+The last command prints
+`verified: status 200, signed by 0x… and ML-DSA key 0x… at <time> ms, log head seq <seq>`. If a
 single byte of the saved body has changed, it prints
-`Error: the signature is not the attested key's over these bytes` instead. For a `POST`, add
-`--method POST` and `--request-body <file>`, where the file holds the exact body that was sent.
-Against a live server, take the `--signer` address from an attestation that you have verified, and
-the chain id and vault from the deployment you trade on.
+`Error: the signature is not the attested key's over these bytes` instead, and if the ML-DSA
+signature is missing, `Error: no ML-DSA signature, which the attested identity requires`. For a
+`POST`, add `--method POST` and `--request-body <file>`, where the file holds the exact body that was
+sent.
+
+The ML-DSA-65 key comes from exactly one of three options:
+
+| Option | Key |
+| --- | --- |
+| `--attestation <file>` | The `pq_public_key` of the saved attestation, whose bundle must name `--signer` and bind that key. |
+| `--pq-key <file>` | A file holding the key as standard base64, as the attestation's `pq_public_key` serves it. |
+| `--classical-only` | None: the ECDSA signature alone, for an answer from a release whose attestation has no `pq_public_key`. |
+
+Against a live server, take the address and the key from an attestation that you have verified with
+`engine verify-attestation`, and the chain id and vault from the deployment you trade on. A signed
+stream connection's frames carry the ECDSA signature alone, so `engine verify-frames` takes no key.
 
 ### When an answer is unsigned
 
 The server signs its time only while that time is trustworthy. It takes its clock from signed
 readings from independent Roughtime servers and checks it against them. While the latest reading is
 more than 60 seconds old, or while its clock is more than `time.max_drift` from it, the server signs
-nothing. Its answers then go out without `X-Engine-Signature`, and its signed stream connections
-close.
+nothing. Its answers then go out without `X-Engine-Signature` or `X-Engine-Signature-PQ`, and its
+signed stream connections close.
 
 Some answers are produced before the signing step and are never signed:
 
@@ -1906,15 +1928,22 @@ None of these answers is signed, and `/v1/health` answers the text `ok`.
 | `enclave_address` | The address of the enclave's signing key, which signs every answer, checkpoint and withdrawal authorisation. |
 | `config_sha256` | The SHA-256 hash of the configuration file the server loaded. |
 | `tls_public_key_sha256` | The SHA-256 hash of the TLS certificate's DER-encoded SubjectPublicKeyInfo. |
-| `bundle` | The bytes the processor's report binds, from which the three fields above are read. |
+| `pq_public_key` | The enclave's ML-DSA-65 public key, 1,952 bytes as standard base64, whose signature every answer carries. Absent from the attestation of a release from before ML-DSA keys. |
+| `bundle` | The bytes the processor's report binds, from which the fields above are read. |
 | `report_data` | The 64 bytes of report data in the processor's report. |
 | `quote` | The processor's signed report. |
 
-The bundle is 105 bytes: the ASCII text `engine.attestation.v1` in 21 bytes, the enclave address in
-20, the configuration hash in 32, and the TLS key hash in 32. Report data bytes 0 to 32 are the
-SHA-256 hash of the bundle, and bytes 32 to 64 are zero. A verifier checks the quote, recomputes the
-bundle's hash, compares it with the report data, and then reads the fields from the bundle.
-`engine verify-attestation` runs these checks. A simulated enclave's quote never verifies.
+The bundle is 137 bytes: the ASCII text `engine.attestation.v2` in 21 bytes, the enclave address in
+20, the configuration hash in 32, the TLS key hash in 32, and the PQ key id in 32, which is the
+keccak-256 hash of the 1,952 bytes of `pq_public_key`. Report data bytes 0 to 32 are the SHA-256 hash
+of the bundle, and bytes 32 to 64 are zero. A verifier checks the quote, recomputes the bundle's hash,
+compares it with the report data, reads the fields from the bundle, and checks that the keccak-256
+hash of `pq_public_key` is the PQ key id. `engine verify-attestation` runs these checks and prints
+the address and the PQ key id. A simulated enclave's quote never verifies.
+
+A release from before ML-DSA keys attests a 105-byte bundle that starts with `engine.attestation.v1`
+and ends after the TLS key hash, and serves no `pq_public_key`. A verifier still accepts it, and that
+release's answers then verify with the ECDSA signature alone.
 
 ### Collateral
 

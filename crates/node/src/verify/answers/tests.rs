@@ -4,8 +4,8 @@
 use super::*;
 use engine_wire::{FRAME_VERSION, Response, SignedFrame};
 
-use crate::tee::EnclaveKey;
-use crate::test_support::{dev_config, signing};
+use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
+use crate::test_support::{dev_config, scratch_dir, signing};
 
 const CHALLENGE: [u8; 32] = [0x8f; 32];
 const ORDER: &[u8] = br#"{"account":"0x0707070707070707070707070707070707070707","nonce":5}"#;
@@ -43,7 +43,15 @@ fn a_saved_response_fails_when_anything_it_was_signed_over_differs() {
         ("challenge", Expected { challenge: [0x90; 32], ..expected() }, order(ORDER), unechoed, BODY, refused),
         (
             "signer",
-            Expected { signer: AccountId([0x11; 20]), ..expected() },
+            Expected { signer: Signer::hybrid([0x11; 20], test_pq_key()), ..expected() },
+            order(ORDER),
+            headers.clone(),
+            BODY,
+            refused,
+        ),
+        (
+            "ML-DSA key",
+            Expected { signer: Signer::hybrid(EnclaveKey::test_key().address(), other_pq_key()), ..expected() },
             order(ORDER),
             headers.clone(),
             BODY,
@@ -66,6 +74,11 @@ fn a_response_without_its_signature_headers_or_with_one_twice_is_refused() {
         let err = verify_saved_response(&expected(), &order(ORDER), &without(name), BODY).unwrap_err();
         assert!(format!("{err:#}").contains("unsigned"), "{name}: {err:#}");
     }
+    let err = verify_saved_response(&expected(), &order(ORDER), &without(PQ_SIGNATURE_HEADER), BODY).unwrap_err();
+    assert_eq!(format!("{err:#}"), "no ML-DSA signature, which the attested identity requires");
+    // Only the named legacy path reads a response without its ML-DSA half.
+    let classical = Expected { signer: Signer::classical_only(EnclaveKey::test_key().address()), ..expected() };
+    assert!(verify_saved_response(&classical, &order(ORDER), &without(PQ_SIGNATURE_HEADER), BODY).is_ok());
     let twice = headers.replacen(TIME_HEADER, &format!("{TIME_HEADER}: 1\r\n{TIME_HEADER}"), 1);
     let err = verify_saved_response(&expected(), &order(ORDER), &twice, BODY).unwrap_err();
     assert!(format!("{err:#}").contains("appears twice"), "{err:#}");
@@ -99,6 +112,43 @@ fn a_saved_connection_verifies_and_a_removed_garbled_or_misattributed_frame_fail
 }
 
 #[test]
+fn the_ml_dsa_key_comes_from_a_key_file_an_attestation_or_the_named_legacy_path() {
+    let dir = scratch_dir("verify-pq-key");
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = EnclaveKey::test_key();
+    let address = AccountId(key.address());
+    let args = |pq_key: Option<&str>, attestation: Option<&str>, classical_only| PqKeyArgs {
+        pq_key: pq_key.map(|name| dir.join(name)),
+        attestation: attestation.map(|name| dir.join(name)),
+        classical_only,
+    };
+    std::fs::write(dir.join("key"), format!("{}\n", key.pq_public_key().to_base64())).unwrap();
+    let hybrid = Signer::hybrid(key.address(), key.pq_public_key().clone());
+    assert_eq!(args(Some("key"), None, false).signer(address).unwrap(), hybrid);
+    let attested = attest_bundle(&MockAttestor, &key.attestation_bundle([1; 32], [2; 32])).unwrap();
+    std::fs::write(dir.join("v2.json"), serde_json::to_vec(&attested).unwrap()).unwrap();
+    assert_eq!(args(None, Some("v2.json"), false).signer(address).unwrap(), hybrid);
+    assert_eq!(args(None, None, true).signer(address).unwrap(), Signer::classical_only(key.address()));
+
+    let classical = AttestationBundle { pq_public_key: None, ..key.attestation_bundle([1; 32], [2; 32]) };
+    let v1 = attest_bundle(&MockAttestor, &classical).unwrap();
+    std::fs::write(dir.join("v1.json"), serde_json::to_vec(&v1).unwrap()).unwrap();
+    let swapped = engine_verify::Attestation { pq_public_key: Some(other_pq_key().to_base64()), ..attested };
+    std::fs::write(dir.join("swapped.json"), serde_json::to_vec(&swapped).unwrap()).unwrap();
+    std::fs::write(dir.join("not-a-key"), "0x00").unwrap();
+    for (what, args, address, refusal) in [
+        ("a v1 bundle", args(None, Some("v1.json"), false), address, "verifies with --classical-only"),
+        ("another enclave", args(None, Some("v2.json"), false), AccountId([0x11; 20]), "not --signer"),
+        ("a swapped key", args(None, Some("swapped.json"), false), address, "not the one the bundle binds"),
+        ("a malformed key file", args(Some("not-a-key"), None, false), address, "is not an ML-DSA-65 key"),
+        ("no key named", args(None, None, false), address, "exactly one"),
+    ] {
+        let err = args.signer(address).unwrap_err();
+        assert!(format!("{err:#}").contains(refusal), "{what}: {err:#}");
+    }
+}
+
+#[test]
 fn a_challenge_argument_is_64_hex_characters() {
     assert_eq!(parse_challenge_arg(&"8f".repeat(32)), Ok(CHALLENGE));
     assert!(parse_challenge_arg(&format!("0x{}", "8f".repeat(32))).is_err());
@@ -110,7 +160,7 @@ fn a_challenge_argument_is_64_hex_characters() {
 fn expected() -> Expected {
     let cfg = dev_config();
     Expected {
-        signer: AccountId(EnclaveKey::test_key().address()),
+        signer: Signer::hybrid(EnclaveKey::test_key().address(), test_pq_key()),
         chain_id: cfg.custody.chain_id,
         vault: cfg.custody.vault.parse().unwrap(),
         challenge: CHALLENGE,
@@ -135,12 +185,24 @@ fn saved_headers(status_line: &str, status: u16, body: &[u8]) -> String {
         request_body: ORDER,
         body,
     };
-    let signature = signing().sign_response(&response);
+    let signature = signing().sign_response(&response).unwrap();
     format!(
-        "{status_line}\r\ncontent-type: application/json\r\n{SIGNATURE_HEADER}: {signature}\r\n{TIME_HEADER}: {time_ms}\r\n\
-         {SEQ_HEADER}: {head_seq}\r\n{CHALLENGE_HEADER}: {}\r\n\r\n",
+        "{status_line}\r\ncontent-type: application/json\r\n{SIGNATURE_HEADER}: {}\r\n{PQ_SIGNATURE_HEADER}: {}\r\n\
+         {TIME_HEADER}: {time_ms}\r\n{SEQ_HEADER}: {head_seq}\r\n{CHALLENGE_HEADER}: {}\r\n\r\n",
+        signature.ecdsa,
+        signature.pq,
         hex::encode(CHALLENGE)
     )
+}
+
+/// The test key's ML-DSA-65 public key, which the dev node's answers are signed under.
+fn test_pq_key() -> PqPublicKey {
+    EnclaveKey::test_key().pq_public_key().clone()
+}
+
+/// An ML-DSA-65 key the dev node does not hold.
+fn other_pq_key() -> PqPublicKey {
+    EnclaveKey::generate().pq_public_key().clone()
 }
 
 /// The dev node's first `count` frames on the connection `GET` of `STREAM` opened with `CHALLENGE`,

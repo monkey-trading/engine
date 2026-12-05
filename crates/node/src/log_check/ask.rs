@@ -201,6 +201,7 @@ impl<C: CheckpointChain> Asker<C> {
     /// Asks `member` to verify `statement`: the release it proves, once admitted (see `admit`).
     /// Error cases:
     /// - the connection or the exchange fails, or the answer is not admitted
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
     async fn ask(&self, member: &HandoverSource, statement: &Statement, excluded: &Sequencers) -> anyhow::Result<B256> {
         let mut nonce = [0u8; 32];
         SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow!("the RNG failed"))?;

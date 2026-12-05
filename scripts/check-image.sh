@@ -101,9 +101,12 @@ case $variant in
     config_hash=$(sha256sum "$work/data/config.toml" | cut -d' ' -f1)
     [[ "$(xxd -r -p <<< "$bundle" | sha256sum | cut -d' ' -f1)$(printf '0%.0s' {1..64})" == "$(field report_data)" ]] ||
       fail "report data is not the bundle's SHA-256 and 32 zero bytes: $attestation"
-    tag=$(printf 'engine.attestation.v1' | xxd -p)
-    [[ $bundle == "$tag$(field enclave_address)$config_hash$(field tls_public_key_sha256)" ]] ||
-      fail "the bundle is not the tag, the address, the config file's SHA-256, and the TLS key hash: $attestation"
+    tag=$(printf 'engine.attestation.v2' | xxd -p)
+    [[ $bundle =~ ^$tag$(field enclave_address)$config_hash$(field tls_public_key_sha256)[0-9a-f]{64}$ ]] ||
+      fail "the bundle is not the tag, the address, the config file's SHA-256, the TLS key hash and a PQ key id: $attestation"
+    # The id is keccak-256 of this key, which the trading server's own tests check.
+    [[ "$(jq -r .pq_public_key <<< "$attestation" | base64 -d | wc -c | tr -d ' ')" == 1952 ]] ||
+      fail "the attestation serves no 1952-byte ML-DSA-65 key: $attestation"
     [[ $(field config_sha256) == "$config_hash" ]] || fail "config_sha256 is not the config file's SHA-256"
     pin=$(xxd -r -p <<< "${bundle:146:64}" | base64)
     curl -fsS --max-time 5 --insecure --pinnedpubkey "sha256//$pin" "$api/v1/health" > /dev/null ||

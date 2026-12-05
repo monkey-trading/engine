@@ -453,7 +453,7 @@ mod tests {
         };
         let mut secret = [0u8; 32];
         secret[30..].copy_from_slice(&[0x12, 0x34]);
-        let key = crate::tee::EnclaveKey::from_secret(&secret).unwrap();
+        let key = crate::tee::EnclaveKey::from_secret(&secret);
         let signature = key.sign_digest(head.digest(31_337, Address::repeat_byte(0x11), 7));
         let expected = concat!(
             "0xb1e55c9eee77638ce7547af58836fd069aacffd71ebc73b46a128b33b4fe0265",

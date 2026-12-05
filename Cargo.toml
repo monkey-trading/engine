@@ -22,6 +22,8 @@ alloy-rpc-client = { version = "2.5", default-features = false, features = ["req
 alloy-transport-http = { version = "2.5", default-features = false, features = ["reqwest", "reqwest-rustls-tls"] }
 alloy-trie = { version = "0.9.8", default-features = false, features = ["std"] }
 anyhow = "1"
+# ML-DSA-65 signing inside the enclave, on AWS-LC; already in the tree as rustls's crypto provider.
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
 axum = { version = "0.8", features = ["ws"] }
 # Without `simd-unsafe`, its only source of `unsafe` code.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
@@ -53,9 +55,16 @@ ipnet = { version = "2.12", features = ["serde"] }
 # The time the S3 stand-in re-signs a request at, in tests only; already in the tree.
 jiff = "0.2"
 jmt = { version = "=0.12.0", default-features = false, features = ["std", "sha2"] }
+# The ML-DSA differential tests' oracle, in tests only: a second implementation, with formally verified
+# arithmetic, that the enclave's signer and the verifier must agree with.
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
 k256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 # Model checking of the root worker's handshakes with the sequencer, in tests only.
 loom = "0.7.2"
+# ML-DSA-65 (FIPS 204) verification: the one check of a hybrid signature's PQ half, in the node, the CLI
+# and the browser. Pure Rust, without an OS random source, and pinned exactly, so every verifier
+# reaches the same verdict; it never signs outside tests.
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
 nix = { version = "0.31.3", default-features = false, features = ["sched"] }
 # The physical cores, for how many ranges a replay from daily snapshots runs at once; in the tree already.
 num_cpus = "1.17"

@@ -15,7 +15,8 @@ finding.
   [MONKEY staking and distributions](#monkey-staking-and-distributions),
   [the move to a new vault](#the-move-to-a-new-vault)
 - **The enclave:** [the enclave and its keys](#the-enclave-and-its-keys),
-  [the enclave's clock](#the-enclaves-clock), [public certificates](#public-certificates)
+  [the enclave's clock](#the-enclaves-clock), [public certificates](#public-certificates),
+  [post-quantum cryptography](#post-quantum-cryptography)
 - **Operator rotation:** [elections and daily turns](#elections-and-daily-turns),
   [the seed relay](#the-seed-relay),
   [the log check before withdrawals](#the-log-check-before-withdrawals),
@@ -37,8 +38,10 @@ the account's EIP-712 signature, or the signature of a session key that the acco
 engine accepts no contract signatures. A contract wallet therefore trades through a key that it
 funds with the vault's `depositFor`.
 
-The enclave signs every API response that a client relies on with its attested key. The signature
-covers the request, the response, and a challenge that the client chose. A client that sends a fresh
+The enclave signs every API response that a client relies on with both of its attested keys, ECDSA
+and ML-DSA-65, and a client accepts the response only when both signatures verify
+([post-quantum cryptography](#post-quantum-cryptography)). The signatures cover the request, the
+response, and a challenge that the client chose. A client that sends a fresh
 challenge can therefore tell a forged, replayed or substituted response from a genuine one. The
 enclave signs only while its clock is within the bound of its trusted time, which it takes from public
 Roughtime servers. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
@@ -1531,8 +1534,8 @@ Known limits:
 ## The enclave and its keys
 
 The trading server runs inside an SEV-SNP enclave built from a reproducible image. Its attestation
-report binds the enclave's signing address, the SHA-256 hash of its configuration file and the hash
-of its TLS key. `engine verify-attestation`, and the browser build of the same code, check a
+report binds the enclave's signing address, the id of its ML-DSA-65 key, the SHA-256 hash of its
+configuration file and the hash of its TLS key. `engine verify-attestation`, and the browser build of the same code, check a
 report's certificate chain, measurement, policy, CPU model, firmware versions and configuration
 against a release manifest.
 
@@ -1794,6 +1797,76 @@ Known limits:
 - A CA's TLS-ALPN-01 validation of the API's domain gets the group the CA's validator prefers.
 - The trading server's own TLS key and its certificates are ECDSA, as the web PKI issues them, and a
   third party's are whatever its CA issued. Only the key exchange is post-quantum.
+
+## Post-quantum cryptography
+
+A quantum computer that could break elliptic-curve cryptography could forge an ECDSA signature from
+its signer's public key, and read a recorded session whose key exchange is classical. Where the
+trading server controls both ends, it pairs each classical scheme with a post-quantum one, and the
+pair holds while either half holds.
+
+- **Key exchange.** TLS uses X25519MLKEM768, as [Public certificates](#public-certificates)
+  describes. The handover of the enclave's keys and the delivery of its secrets use HPKE with X-Wing,
+  as [The enclave and its keys](#the-enclave-and-its-keys) describes.
+- **The enclave's identity.** The enclave holds an ML-DSA-65 key (FIPS 204) beside its secp256k1
+  key. It generates the key inside the enclave, seals it with the secp256k1 key, and hands both over
+  together, so the key stays the same across restarts and upgrades. The attestation binds the key's
+  PQ key id, the keccak-256 hash of its 1,952-byte public key, and `/v1/attestation` serves the public
+  key. The enclave's journal key, a third random secret sealed and handed over with them, keys the
+  chart history's row authentication, which therefore owes nothing to the secp256k1 key.
+- **Signed answers.** Every signed API response carries an ML-DSA-65 signature over the text
+  `engine.hybrid.v1` and the response's digest, beside its ECDSA signature over the digest.
+  `engine verify-response`, the `engine-wire` crate and the browser verifier check ECDSA first, then
+  ML-DSA under the attested key, and accept the response only when both verify. The verifier requires
+  the ML-DSA signature because the identity it verified names the key, never because the response
+  carries one, so a response whose ML-DSA signature is stripped is refused.
+- **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
+  verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
+  and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
+  implementation, libcrux, on keys derived from a seed and on accepted and refused signatures.
+
+Known limits:
+
+- Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
+  checkpoints, withdrawal authorizations, log heads, stream frames, daily snapshots and recovery
+  caches, the messages between trading servers, standby keys and their vouches, and admin commands.
+  A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
+- A release whose attestation has no `pq_public_key` signs its answers with ECDSA alone. A client
+  verifies them only by asking for the classical-only path by name (`--classical-only`, or
+  `ExpectedSigner.classicalOnly` in the browser verifier).
+- RustCrypto's `ml-dsa` has had no independent audit. Its two published advisories, a timing leak on
+  the signing side and accepted repeated hint indices, were fixed before the pinned version. Because
+  both signatures are required, a flaw that accepted a forged ML-DSA signature would still leave the
+  ECDSA check, and a flaw that refused a valid one would refuse genuine answers until a release
+  replaced it. The static build of AWS-LC in the release image is outside its FIPS 140-3 validated
+  module.
+- Attestation stays classical, and it is the root of every key transfer. The chip's VCEK signs the
+  SEV-SNP report with ECDSA P-384, under AMD's RSA-4096 chain. A handover and a secret delivery give
+  keys to whatever enclave a quote vouches for, so whoever could forge a VCEK signature could present
+  a one-time key of its own. Each handover request must also carry the signature of a standby key
+  that the holder accepts, which is ECDSA alone, so a quantum computer that could forge both would
+  receive the enclave's keys, its ML-DSA key included. A secret delivery binds no such key, so the
+  same forgery would reveal the delivered secrets. The release manifest's format version and
+  `engine-verify`'s report parser are where a post-quantum attestation chain would enter, once AMD
+  offers one.
+
+These parts are outside the trading server's control and stay classical until their owners move:
+
+| What | Algorithm | How it moves |
+| --- | --- | --- |
+| Wallet signatures on requests: orders, withdrawals, declarations, notes, reissues, session-key registrations and revocations, sub-account and transfer requests | EIP-712 over secp256k1 | A protocol version adds a post-quantum scheme to a request's authorization once wallets sign with one, reading each account's key from an on-chain record. |
+| Ethereum accounts: relayers, candidates, voters, stakers and deployers | secp256k1 transactions | With Ethereum's transactions. The trading server's code needs no change. |
+| The timelock's multisig and the guardian | secp256k1 owners of a Safe | The timelock replaces the owners once the Safe accepts post-quantum signers. |
+| USDC | None of the trading server's | None. |
+| SEV-SNP attestation | ECDSA P-384 VCEK, RSA-4096 AMD roots | A new verifier path under a new release manifest format, once AMD ships a post-quantum chain. |
+| Roughtime | Ed25519 | The server list is configuration. |
+| Web PKI certificates, the ACME account and Certificate Transparency logs | ECDSA P-256 or RSA | The certificate's key type is configuration. The key exchange is already hybrid. |
+| RANDAO, beacon block roots and the Arbitrum bridge | BLS signatures, SSZ proofs and the bridge's address alias | None. They move with Ethereum and Arbitrum. |
+| The console's WalletConnect transport | X25519 and Ed25519 | None. It moves with WalletConnect. |
+
+The symmetric primitives, at the sizes the trading server uses, are not affected: AES-256-GCM for
+the sealed keys, ChaCha20-Poly1305, HMAC-SHA256, and the keccak-256 and SHA-256 hash trees and
+chains.
 
 ## Elections and daily turns
 

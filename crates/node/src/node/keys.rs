@@ -25,7 +25,7 @@ use crate::tee::certificates::CertificateStore;
 use crate::tee::clock::GuestClock;
 use crate::tee::keys::{Head, KeySet};
 use crate::tee::sealing::{KeyStore, Release, file_for};
-use crate::tee::{Attestation, AttestationBundle, Attestor, EnclaveKey, attest_bundle};
+use crate::tee::{Attestation, Attestor, EnclaveKey, attest_bundle};
 use crate::tls::TlsIdentity;
 use engine_core::turns::TURN_MS;
 use engine_core::types::Millis;
@@ -89,14 +89,11 @@ pub(super) async fn attested(
     if cfg.tee.use_published_mock_key {
         warn!("using the public development signing key: mock attestation only");
     }
-    let bundle = AttestationBundle {
-        enclave_address: enclave.address(),
-        config_sha256: cfg.file_sha256,
-        tls_public_key_sha256: tls.public_key_sha256,
-    };
+    let bundle = enclave.attestation_bundle(cfg.file_sha256, tls.public_key_sha256);
     let attestation = Arc::new(attest_bundle(attestor.as_ref(), &bundle).context("attesting the enclave")?);
     info!(
         enclave = %enclave.address_hex(),
+        pq_key_id = %format!("0x{}", hex::encode(enclave.pq_public_key().key_id())),
         config_sha256 = %attestation.config_sha256,
         tls_public_key_sha256 = %attestation.tls_public_key_sha256,
         provider = %attestation.provider,

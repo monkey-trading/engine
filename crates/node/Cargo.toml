@@ -27,6 +27,8 @@ alloy-rpc-client.workspace = true
 alloy-transport-http.workspace = true
 alloy-trie.workspace = true
 anyhow.workspace = true
+# The enclave's ML-DSA-65 signing key (`tee`).
+aws-lc-rs.workspace = true
 axum.workspace = true
 base64.workspace = true
 borsh.workspace = true
@@ -92,7 +94,9 @@ engine-verify = { workspace = true, features = ["test-fixtures"] }
 chrono.workspace = true
 chrono-tz.workspace = true
 jiff.workspace = true
+libcrux-ml-dsa.workspace = true
 loom.workspace = true
+ml-dsa.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "test-util"] }
 tower.workspace = true

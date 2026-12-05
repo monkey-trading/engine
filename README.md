@@ -316,30 +316,33 @@ under which AMD's key distribution service issues the host's certificates: `Mila
 Genoa, Bergamo or Siena host. The check passes only if AMD's certificate chain signed the
 report, the launch measurement matches the release's image, the processor is a CPU model that the
 release lists, at that model's minimum firmware and microcode versions, and the report binds the
-signing key and a configuration that the release lists. Anyone can [rebuild the image](image/README.md) to confirm
+signing key, the id of the enclave's ML-DSA-65 key and a configuration that the release lists. Anyone can [rebuild the image](image/README.md) to confirm
 its measurement. Against the local server, which simulates its enclave, the command prints
 `the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
 
-**A signed answer.** The local server runs on chain 31337 with the zero vault address. The following
-commands send a request with a fresh challenge and verify the answer:
+**A signed answer.** Each answer carries two signatures, an ECDSA signature and a post-quantum
+ML-DSA-65 signature, and verifies only with both. The local server runs on chain 31337 with the zero
+vault address. The following commands send a request with a fresh challenge and verify the answer
+against the address and the ML-DSA-65 key that the attestation names:
 
 ```shell
 API=https://127.0.0.1:8080
 CHALLENGE=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 curl -sk -D headers -o body -H "X-Engine-Challenge: $CHALLENGE" $API/v1/markets
 cargo run -p engine-node -- verify-response \
-  --signer "$(curl -sk $API/v1/attestation | jq -r .enclave_address)" \
+  --signer "$(jq -r .enclave_address attestation.json)" --attestation attestation.json \
   --chain-id 31337 --vault 0x0000000000000000000000000000000000000000 \
   --challenge $CHALLENGE --path /v1/markets --headers headers --body body
 ```
 
-The final command prints `verified: status 200, signed by 0x… at <time> ms, log head seq <seq>`.
+The final command prints
+`verified: status 200, signed by 0x… and ML-DSA key 0x… at <time> ms, log head seq <seq>`.
 The time is the server's clock when it answered, in milliseconds since the Unix epoch. The last
 number is the sequence number of the latest instruction the server had recorded in its log. If a
 single byte of the body has changed, the command reports
 `the signature is not the attested key's over these bytes` instead.
-Against a live server, take the `--signer` address from an attestation you have verified, not from
-the server.
+Against a live server, take the `--signer` address and the attestation from an attestation you have
+verified, not from the server.
 
 **A signature cannot prevent someone between you and the server from delaying an answer, or from
 sending your request to the server first. Before you treat an order or withdrawal as refused,

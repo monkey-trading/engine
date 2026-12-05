@@ -3,6 +3,10 @@
 //! custody, price feeds, and the operator's metrics and alert routing; `engine admin`, the operator's client;
 //! and `engine ct-watch`, the Certificate Transparency watcher.
 
+// `clippy.toml` confines the classical signing primitives to the hybrid signer in the crate's own
+// code; its tests sign as clients, operators and other enclaves do.
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests sign as clients, operators and peers do"))]
+
 mod access;
 pub mod admin;
 mod alerts;
@@ -76,8 +80,8 @@ mod trusted_time;
 mod verify;
 mod withdrawals;
 pub use verify::{
-    Expected as ExpectedSigner, KDS_BASE_URL, Options as VerifyOptions, ReleaseManifest, SentRequest,
-    VerifiedAttestation, VerifiedResponse, ensure_signers_verified, load_attestation, load_relayed_collateral,
-    parse_challenge_arg, reconcile_signer, verify_attestation, verify_attestation_files, verify_frames_file,
-    verify_response_files,
+    AnswerArgs, Expected as ExpectedSigner, KDS_BASE_URL, Options as VerifyOptions, PqKeyArgs, ReleaseManifest,
+    SentRequest, VerifiedAttestation, VerifiedResponse, ensure_signers_verified, load_attestation,
+    load_relayed_collateral, parse_challenge_arg, reconcile_signer, verify_attestation, verify_attestation_files,
+    verify_frames_file, verify_response_files,
 };

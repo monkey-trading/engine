@@ -180,6 +180,7 @@ pub(super) async fn quoted(
 /// - no trusted time sample, or any of those checks fails
 /// - the chain cannot be read
 /// - this enclave holds neither the vault's signer key nor a promotable standby key
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby registration (#1602)")]
 pub(crate) async fn answer<C: StandbyChain>(
     request: &VouchRequest,
     voucher: &Voucher<'_, C>,

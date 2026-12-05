@@ -60,6 +60,7 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
         enclave_address: key.address(),
         config_sha256: [0xc0; 32],
         tls_public_key_sha256: [0x71; 32],
+        pq_public_key: None,
     };
     let chip_id = [0x9d; 64];
     let chain = test_chain(chip_id, REPORTED_TCB);

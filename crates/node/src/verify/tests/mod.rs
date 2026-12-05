@@ -183,7 +183,7 @@ async fn a_tampered_bundle_hash_fails_verification() {
     // served report data; only the tampered bundle's hash differing from it can refuse this.
     let mut bundle = enclave.bundle.encode();
     bundle[80] ^= 1;
-    let decoded = AttestationBundle::decode(&bundle).unwrap();
+    let decoded = AttestationBundle::decode(&bundle, enclave.bundle.pq_public_key.clone()).unwrap();
     let served_report_data = attestation(&enclave.bundle, &[]).report_data;
     let quote = forged_report(&chain, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
     let tampered = Attestation {
@@ -191,6 +191,7 @@ async fn a_tampered_bundle_hash_fails_verification() {
         enclave_address: format!("0x{}", hex::encode(decoded.enclave_address)),
         config_sha256: format!("0x{}", hex::encode(decoded.config_sha256)),
         tls_public_key_sha256: format!("0x{}", hex::encode(decoded.tls_public_key_sha256)),
+        pq_public_key: decoded.pq_public_key.as_ref().map(engine_wire::PqPublicKey::to_base64),
         report_data: served_report_data,
         quote: format!("0x{}", hex::encode(quote)),
         provider: "sev_guest".into(),
@@ -204,7 +205,7 @@ async fn a_quote_whose_report_data_differs_from_the_served_one_fails_verificatio
     let (chain, enclave, _) = fixtures();
     let stub = kds_stub(&chain).await;
     // The served bundle and its hash are consistent; only the signed quote binds other data.
-    let other_bundle = AttestationBundle { config_sha256: [0xc1; 32], ..enclave.bundle };
+    let other_bundle = AttestationBundle { config_sha256: [0xc1; 32], ..enclave.bundle.clone() };
     let quote = forged_report(&chain, LAUNCH_DIGEST, other_bundle.report_data(), enclave.chip_id);
     let attestation = attestation(&enclave.bundle, &quote);
 
@@ -323,6 +324,7 @@ fn the_signer_reconciliation_feeds_the_attested_address_and_rejects_a_mismatch()
     let verified = VerifiedAttestation {
         release_name: "test-release-v1".into(),
         enclave_address: address,
+        pq_public_key: enclave.bundle.pq_public_key.clone(),
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };
@@ -344,6 +346,7 @@ fn signers_pass_only_when_they_match_the_verified_enclave_address() {
     let verified = VerifiedAttestation {
         release_name: "test-release-v1".into(),
         enclave_address: engine_core::types::AccountId(enclave.bundle.enclave_address),
+        pq_public_key: enclave.bundle.pq_public_key.clone(),
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };

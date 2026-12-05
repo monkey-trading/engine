@@ -1,0 +1,9 @@
+# Each signature the enclave makes is to be hybrid: ECDSA and ML-DSA-65 together, from
+# `tee::EnclaveKey::sign_hybrid`. The classical primitives are refused everywhere else in this crate, so
+# no new ECDSA-only signature lands; each site that still signs with ECDSA alone carries an `#[expect]`
+# naming the feature that makes it hybrid, or why it stays classical. Tests sign as clients, operators
+# and other enclaves do, and are exempt (`lib.rs`).
+disallowed-methods = [
+  { path = "engine_core::eip712::sign", reason = "sign with both halves through tee::EnclaveKey::sign_hybrid" },
+  { path = "engine_node::tee::EnclaveKey::sign_digest", reason = "sign with both halves through tee::EnclaveKey::sign_hybrid" },
+]

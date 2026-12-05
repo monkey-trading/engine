@@ -1,7 +1,9 @@
 //! The cost of signed answers, for comparison with `hot_path_benchmark`'s 200 µs p99 command budget:
-//! one frame signature, a signed account read, and a live fan-out at `api.max_subscribers`. Signing
-//! runs on the API's tasks, never the sequencer's thread. Run it in a quiet CPU window:
-//! `cargo test -p engine-node --lib signing_bench -- --ignored --nocapture`.
+//! one frame signature, a signed account read, and a live fan-out at `api.max_subscribers`; and the
+//! hybrid signature's parts, ECDSA alone, both halves, their check and an attested key's expansion,
+//! which on the SEV-SNP host give the enclave's figures. Signing runs on the API's tasks, never the
+//! sequencer's thread. Run it in a quiet CPU window:
+//! `cargo test -p engine-node --lib signing_bench -- --ignored --nocapture --test-threads=1`.
 
 use super::*;
 use std::hint::black_box;
@@ -88,6 +90,46 @@ async fn signed_answer_cost() {
         let elapsed = fan_out(&node, state.clone(), &api, signed).await;
         println!("SIGNED fan-out signed={signed} subscribers={subscribers} messages={LIVE_MESSAGES} wall_ms={elapsed}");
     }
+}
+
+#[test]
+#[ignore = "benchmark: run in a quiet CPU window"]
+fn hybrid_signature_cost() {
+    let key = EnclaveKey::generate();
+    let signer = engine_wire::Signer::hybrid(key.address(), key.pq_public_key().clone());
+    let digests: Vec<[u8; 32]> = (0..1000u32)
+        .map(|n| {
+            let mut digest = [0x5a; 32];
+            digest[..4].copy_from_slice(&n.to_be_bytes());
+            digest
+        })
+        .collect();
+    let ecdsa = percentiles(digests.iter().map(|digest| timed(|| drop(black_box(key.sign_digest(*digest))))).collect());
+    let hybrid =
+        percentiles(digests.iter().map(|digest| timed(|| drop(black_box(key.sign_hybrid(*digest))))).collect());
+    let signed: Vec<_> = digests.iter().map(|digest| key.sign_hybrid(*digest).unwrap()).collect();
+    let verify = |(digest, signed): (&[u8; 32], &crate::tee::HybridSignature)| {
+        timed(|| assert_eq!(engine_wire::verify_hybrid(&signer, digest, &signed.ecdsa, Some(&signed.pq)), Ok(())))
+    };
+    let verify = percentiles(digests.iter().zip(&signed).map(verify).collect());
+    let bytes = key.pq_public_key().as_bytes();
+    let expand = percentiles(
+        (0..1000).map(|_| timed(|| drop(black_box(engine_wire::PqPublicKey::from_bytes(bytes))))).collect(),
+    );
+    println!(
+        "HYBRID ecdsa_sign_p50_us={} ecdsa_sign_p99_us={} hybrid_sign_p50_us={} hybrid_sign_p99_us={} \
+         hybrid_verify_p50_us={} hybrid_verify_p99_us={} pq_key_expand_p50_us={} pq_key_expand_p99_us={} \
+         pq_header_chars={}",
+        ecdsa.0,
+        ecdsa.1,
+        hybrid.0,
+        hybrid.1,
+        verify.0,
+        verify.1,
+        expand.0,
+        expand.1,
+        signed[0].pq.len()
+    );
 }
 
 // ── Helpers ──

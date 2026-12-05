@@ -318,6 +318,7 @@ impl Node {
             enclave_address: key.address(),
             config_sha256: [0; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            pq_public_key: None,
         };
         let state = ApiState {
             protocol: if latest { ProtocolVersion::LATEST } else { ProtocolVersion::V23 },

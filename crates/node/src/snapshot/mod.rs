@@ -81,6 +81,7 @@ pub(crate) fn prepare(cfg: &SnapshotSection, prune: &mut impl Prune) -> anyhow::
 /// owner stages caches, so this runs outside the lifecycle lock; `prepare` runs first.
 /// Error cases:
 /// - encoding, the size limit, or the staging write or sync fails
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
 pub(crate) fn stage(cfg: &SnapshotSection, snapshot: &Snapshot, key: &EnclaveKey) -> anyhow::Result<Staged> {
     let payload = serde_json::to_string(snapshot).context("encoding snapshot")?;
     let signature = key.sign_digest(digest(snapshot.chain_id, snapshot.vault, payload.as_bytes()));

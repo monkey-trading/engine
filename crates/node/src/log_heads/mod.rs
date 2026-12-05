@@ -180,6 +180,7 @@ impl<R: HeadsChain> Poster<R> {
     /// `log_rollback` naming it, freezes the sequencer, and returns, which stops the node.
     /// Error cases:
     /// - a rollback is detected (the alert names the range)
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid log heads (#1601)")]
     pub(crate) async fn run(
         self,
         mut released: watch::Receiver<Head>,

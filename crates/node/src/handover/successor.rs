@@ -312,6 +312,7 @@ pub(super) async fn take_segments(
 /// but the start fails under `handover_unconfirmed`: the predecessor may still run.
 /// Error cases:
 /// - the exchange fails, or the acknowledgement is missing or not the key's
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
 pub(super) async fn confirm(
     stream: &mut TcpStream,
     domain: CheckpointDomain,

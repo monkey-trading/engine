@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use engine_core::auth::{ClientAuth, Operator};
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
@@ -18,11 +18,12 @@ use engine_node::exit::{ExitSubject, exit_bundle};
 use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
-    ExpectedSigner, KDS_BASE_URL, KeyStart, NodeConfig, PublishedLog, PublishedSnapshots, SentRequest,
+    AnswerArgs, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SentRequest,
     VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
-    load_relayed_collateral, parse_challenge_arg, parse_launch_digest, run_dedicated, verify_attestation_files,
-    verify_frames_file, verify_response_files,
+    load_relayed_collateral, parse_launch_digest, run_dedicated, verify_attestation_files, verify_frames_file,
+    verify_response_files,
 };
+use engine_wire::Signer;
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -193,12 +194,14 @@ enum Cmd {
         collateral: Option<String>,
     },
     /// Verify a response a node served, saved with `curl -D <headers> -o <body>`: its
-    /// `X-Engine-Signature` over the request and its body, the challenge sent, the node's time and
-    /// log head, and the status and body, by the attested enclave address. Exits non-zero on any
-    /// mismatch.
+    /// `X-Engine-Signature` and `X-Engine-Signature-PQ` over the request and its body, the challenge
+    /// sent, the node's time and log head, and the status and body, by the attested enclave address
+    /// and ML-DSA-65 key. Exits non-zero on any mismatch.
     VerifyResponse {
         #[command(flatten)]
         answer: AnswerArgs,
+        #[command(flatten)]
+        pq: PqKeyArgs,
         /// The request's method.
         #[arg(long, default_value = "GET")]
         method: String,
@@ -237,23 +240,6 @@ enum Cmd {
     /// verified attestation of the node names, and alert on it. Run it outside the enclave, on a
     /// host independent of the node's.
     CtWatch(CtWatchArgs),
-}
-
-/// Who must have signed an answer, for which deployment, and under which challenge.
-#[derive(Args)]
-struct AnswerArgs {
-    /// The enclave address the node's verified attestation names.
-    #[arg(long)]
-    signer: AccountId,
-    /// The custody chain id of the deployment the node serves.
-    #[arg(long)]
-    chain_id: u64,
-    /// The custody vault of the deployment the node serves.
-    #[arg(long)]
-    vault: AccountId,
-    /// The 64 hex characters the client sent as its challenge; 64 zeros when it sent none.
-    #[arg(long, value_parser = parse_challenge_arg)]
-    challenge: [u8; 32],
 }
 
 #[derive(Parser)]
@@ -410,25 +396,31 @@ fn main() -> anyhow::Result<()> {
             init_logging("info")?;
             let verified =
                 verify(&attestation, &release, &Some(processor), &kds, root.as_deref(), collateral.as_deref())?;
+            let key = verified.pq_public_key.as_ref().map(|key| hex::encode(key.key_id()));
+            let key = key.map_or_else(|| "no ML-DSA key (bundle v1)".to_owned(), |id| format!("ML-DSA key 0x{id}"));
             println!(
-                "verified: release {}, enclave {}, config {}",
+                "verified: release {}, enclave {} and {key}, config {}",
                 verified.release_name, verified.enclave_address, verified.config_name
             );
             Ok(())
         }
-        Cmd::VerifyResponse { answer, method, path, request_body, headers, body } => {
+        Cmd::VerifyResponse { answer, pq, method, path, request_body, headers, body } => {
             let request_body = request_body.map(std::fs::read).transpose().context("reading --request-body")?;
             let request_body = request_body.as_deref().unwrap_or_default();
             let request = SentRequest { method: &method, path_and_query: &path, body: request_body };
-            let verified = verify_response_files(&answer.expected(), &request, &headers, &body)?;
+            let expected = answer.expected(pq.signer(answer.signer)?);
+            let verified = verify_response_files(&expected, &request, &headers, &body)?;
+            let key = expected.signer.pq_key().map(|key| hex::encode(key.key_id()));
+            let key = key.map_or_else(|| "ECDSA alone".to_owned(), |id| format!("ML-DSA key 0x{id}"));
             println!(
-                "verified: status {}, signed by {} at {} ms, log head seq {}",
+                "verified: status {}, signed by {} and {key} at {} ms, log head seq {}",
                 verified.status, answer.signer, verified.time_ms, verified.head_seq
             );
             Ok(())
         }
         Cmd::VerifyFrames { answer, path, frames } => {
-            let count = verify_frames_file(&answer.expected(), &path, &frames)?;
+            // Frames carry ECDSA alone until hybrid frames (#1596).
+            let count = verify_frames_file(&answer.expected(Signer::classical_only(answer.signer.0)), &path, &frames)?;
             println!("verified: {count} frames, n 0 to {}, signed by {}", count - 1, answer.signer);
             Ok(())
         }
@@ -442,13 +434,6 @@ fn main() -> anyhow::Result<()> {
         Cmd::CtWatch(args) => {
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(ct_watch::run(args))
         }
-    }
-}
-
-impl AnswerArgs {
-    /// The signer, deployment, and challenge to verify against.
-    fn expected(&self) -> ExpectedSigner {
-        ExpectedSigner { signer: self.signer, chain_id: self.chain_id, vault: self.vault, challenge: self.challenge }
     }
 }
 

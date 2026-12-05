@@ -25,9 +25,9 @@ const challenge = randomHex(32);
 const response = await fetch('/v1/markets', { headers: { 'X-Engine-Challenge': challenge } });
 const body = new Uint8Array(await response.arrayBuffer());
 const h = (name) => response.headers.get(name);
-const expected = new ExpectedSigner(attested.enclaveAddress, 31337n, vault, challenge);
-verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status,
-  h('x-engine-signature'), h('x-engine-time'), h('x-engine-seq'), h('x-engine-challenge'), body);
+const expected = new ExpectedSigner(attested.enclaveAddress, attested.pqPublicKey, 31337n, vault, challenge);
+verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status, h('x-engine-signature'),
+  h('x-engine-signature-pq'), h('x-engine-time'), h('x-engine-seq'), h('x-engine-challenge'), body);
 ```
 
 `randomHex` stands for any source of 32 random bytes in hexadecimal, such as
@@ -35,11 +35,12 @@ verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status
 
 | Export | Purpose |
 | --- | --- |
-| `verifyAttestation(attestation, manifests, collateral, nowMs, extraRootPem?)` | Checks the `/v1/attestation` JSON against the pinned `release.toml` texts, each of manifest format 2, which lists the CPU models a release accepts, using the `/v1/attestation/collateral` JSON and the browser's clock. It returns the release, the configuration, the enclave address, the TLS key's hash and the validity window (`validFromMs`, `validUntilMs`). A second clock, such as the server's signed time, must fall inside that window. |
+| `verifyAttestation(attestation, manifests, collateral, nowMs, extraRootPem?)` | Checks the `/v1/attestation` JSON against the pinned `release.toml` texts, each of manifest format 2, which lists the CPU models a release accepts, using the `/v1/attestation/collateral` JSON and the browser's clock. It returns the release, the configuration, the enclave address, its ML-DSA-65 key (`pqPublicKey`, base64) and that key's id (`pqKeyId`), the TLS key's hash and the validity window (`validFromMs`, `validUntilMs`). A second clock, such as the server's signed time, must fall inside that window. The key and its id are absent for a release from before ML-DSA keys. |
 | `verifyMockAttestation(attestation)` | Reads a development server's simulated attestation, which never passes `verifyAttestation`. Its result says `mock: true`. |
-| `ExpectedSigner(signer, chainId, vault, challenge)` | The verified enclave address, the deployment, and the challenge that a request or connection sent |
-| `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the four `X-Engine-*` header values (`null` when absent) and the body as received |
-| `FrameVerifier(expected, pathAndQuery).verifyFrame(text)` | Checks each frame's text in the order received and returns the message. Once one frame fails, every later frame fails too. |
+| `ExpectedSigner(signer, pqPublicKey, chainId, vault, challenge)` | The verified enclave address and ML-DSA-65 key, the deployment, and the challenge that a request or connection sent. A response then verifies only with both its signatures. |
+| `ExpectedSigner.classicalOnly(signer, chainId, vault, challenge)` | The signer of a release whose attestation has no `pqPublicKey`, whose responses verify with the ECDSA signature alone |
+| `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the five `X-Engine-*` header values (`null` when absent) and the body as received. It checks the ECDSA signature first, then the ML-DSA-65 signature. |
+| `FrameVerifier(expected, pathAndQuery).verifyFrame(text)` | Checks each frame's text in the order received, by its ECDSA signature under the expected address, and returns the message. Once one frame fails, every later frame fails too. |
 
 A failed check throws its message as a string, which is the same message the command-line tools
 print.

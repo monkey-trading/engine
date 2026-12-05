@@ -52,6 +52,7 @@ impl StubNode {
             enclave_address: enclave,
             config_sha256: [2; 32],
             tls_public_key_sha256: tls_key_sha256,
+            pq_public_key: None,
         };
         let attestation = attest_bundle(&MockAttestor, &bundle).unwrap();
         *self.answer.lock().unwrap() = (StatusCode::OK, serde_json::to_string(&attestation).unwrap());

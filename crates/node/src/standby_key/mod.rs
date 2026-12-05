@@ -201,6 +201,7 @@ impl StandbyKeys {
     }
 
     /// Signs `digest` as it is, with no message prefix: 65-byte `r || s || v`, `v` in {27, 28}.
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
     pub(crate) fn sign(&self, digest: [u8; 32]) -> Signature {
         self.signing.sign_digest(digest).parse().expect("sign_digest writes 65 bytes of 0x hex")
     }

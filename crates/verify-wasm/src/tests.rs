@@ -24,10 +24,24 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
     assert_eq!(verified.release_name.as_deref(), Some("test-release-v1"));
     assert_eq!(verified.config_name.as_deref(), Some("node.toml"));
     assert_eq!(verified.enclave_address, format!("0x{}", "5e".repeat(20)));
+    assert_eq!(verified.pq_public_key, Some(pq_key(0x5e).to_base64()));
+    assert_eq!(verified.pq_key_id, Some(hex0x(&pq_key(0x5e).key_id())));
     assert_eq!(verified.tls_public_key_sha256, hex0x(&enclave.bundle.tls_public_key_sha256));
     // The fixture list runs 2024-01-01 to 2049-01-01, inside the certificates' window.
     assert_eq!(verified.valid_from_ms, Some(1_704_067_200_000.0));
     assert_eq!(verified.valid_until_ms, Some(2_493_072_000_999.0));
+}
+
+#[test]
+fn a_v1_bundle_verifies_and_names_no_ml_dsa_key() {
+    let (chain, enclave, _) = fixtures();
+    let classical = engine_verify::AttestationBundle { pq_public_key: None, ..enclave.bundle };
+    let quote = forged_report(&chain, LAUNCH_DIGEST, classical.report_data(), enclave.chip_id);
+    let served = serde_json::to_string(&attestation(&classical, &quote)).unwrap();
+    let verified =
+        verify_attestation(&served, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark))).unwrap();
+    assert_eq!((verified.pq_public_key, verified.pq_key_id), (None, None));
+    assert_eq!(verified.enclave_address, format!("0x{}", "5e".repeat(20)));
 }
 
 #[test]
@@ -139,6 +153,7 @@ fn a_mock_attestation_reads_only_through_the_mock_entry_point_and_says_so() {
         (None, None, None, None)
     );
     assert_eq!(read.enclave_address, hex0x(&enclave.bundle.enclave_address));
+    assert_eq!(read.pq_public_key, Some(pq_key(0x5e).to_base64()));
     let real = serde_json::to_string(&attestation).unwrap();
     assert_eq!(
         verify_mock_attestation(&real).err().as_deref(),
@@ -150,7 +165,7 @@ fn a_mock_attestation_reads_only_through_the_mock_entry_point_and_says_so() {
 fn every_response_vector_ends_as_recorded() {
     let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
     for v in &vectors.responses {
-        let expected = ExpectedSigner::new(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+        let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
         let result = verify_response(
             &expected,
             &v.method,
@@ -158,6 +173,7 @@ fn every_response_vector_ends_as_recorded() {
             v.request_body.as_bytes(),
             v.status,
             Some(v.signature.clone()),
+            v.pq_signature.clone(),
             Some(v.time_ms.to_string()),
             Some(v.head_seq.to_string()),
             Some(v.challenge.clone()),
@@ -177,10 +193,35 @@ fn every_response_vector_ends_as_recorded() {
 }
 
 #[test]
+fn only_a_classical_only_signer_reads_a_response_without_its_ml_dsa_signature() {
+    let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
+    let v = vectors.responses.iter().find(|v| v.error.as_deref() == Some("missing_pq_signature")).unwrap();
+    let verify = |expected: &ExpectedSigner| {
+        verify_response(
+            expected,
+            &v.method,
+            &v.path_and_query,
+            v.request_body.as_bytes(),
+            v.status,
+            Some(v.signature.clone()),
+            None,
+            Some(v.time_ms.to_string()),
+            Some(v.head_seq.to_string()),
+            Some(v.challenge.clone()),
+            v.body.as_bytes(),
+        )
+    };
+    let refused = verify(&vectors.expected(v.chain_id, &v.vault, &v.challenge)).err();
+    assert_eq!(refused, Some(message_of("missing_pq_signature", None)));
+    let classical = ExpectedSigner::classical_only(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+    assert!(verify(&classical).is_ok());
+}
+
+#[test]
 fn a_response_without_a_signature_header_or_with_another_challenge_echoed_is_refused() {
     let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
     let v = vectors.responses.iter().find(|v| v.error.is_none()).unwrap();
-    let expected = ExpectedSigner::new(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+    let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
     let verify = |signature: Option<&str>, time: Option<&str>, seq: Option<&str>, challenge: Option<&str>| {
         verify_response(
             &expected,
@@ -189,6 +230,7 @@ fn a_response_without_a_signature_header_or_with_another_challenge_echoed_is_ref
             v.request_body.as_bytes(),
             v.status,
             signature.map(str::to_owned),
+            v.pq_signature.clone(),
             time.map(str::to_owned),
             seq.map(str::to_owned),
             challenge.map(str::to_owned),
@@ -214,7 +256,7 @@ fn a_response_without_a_signature_header_or_with_another_challenge_echoed_is_ref
 fn every_connection_vector_verifies_to_its_recorded_frame_and_a_garbled_frame_ends_it() {
     let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
     for v in &vectors.connections {
-        let expected = ExpectedSigner::new(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+        let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
         let mut verifier = FrameVerifier::new(&expected, &v.path_and_query);
         let results: Vec<Result<String, String>> =
             v.frames.iter().map(|frame| verifier.verify_frame(&frame.to_string())).collect();
@@ -228,7 +270,7 @@ fn every_connection_vector_verifies_to_its_recorded_frame_and_a_garbled_frame_en
     }
 
     let v = vectors.connections.iter().find(|v| v.error.is_none()).unwrap();
-    let expected = ExpectedSigner::new(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+    let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
     let mut verifier = FrameVerifier::new(&expected, &v.path_and_query);
     let err = verifier.verify_frame("not json").unwrap_err();
     assert!(err.starts_with("not a signed frame: "), "{err}");
@@ -240,16 +282,21 @@ fn every_connection_vector_verifies_to_its_recorded_frame_and_a_garbled_frame_en
 fn malformed_signer_inputs_are_refused() {
     let challenge = "8f".repeat(32);
     let vault = format!("0x{}", "5f".repeat(20));
+    let key = pq_key(0x5e).to_base64();
     assert_eq!(
-        ExpectedSigner::new("5e5e", 1, &vault, &challenge).err().as_deref(),
+        ExpectedSigner::new("5e5e", &key, 1, &vault, &challenge).err().as_deref(),
         Some("the signer is not 0x and 40 hex digits")
     );
     assert_eq!(
-        ExpectedSigner::new(&vault, 1, "0x5f", &challenge).err().as_deref(),
+        ExpectedSigner::new(&vault, &key, 1, "0x5f", &challenge).err().as_deref(),
         Some("the vault is not 0x and 40 hex digits")
     );
-    assert!(ExpectedSigner::new(&vault, 1, &vault, &format!("0x{challenge}")).is_err());
-    assert!(ExpectedSigner::new(&vault.to_uppercase().replacen("0X", "0x", 1), 1, &vault, &challenge).is_ok());
+    assert_eq!(
+        ExpectedSigner::new(&vault, &key[4..], 1, &vault, &challenge).err().as_deref(),
+        Some("the ML-DSA public key is not 1952 bytes of standard base64")
+    );
+    assert!(ExpectedSigner::new(&vault, &key, 1, &vault, &format!("0x{challenge}")).is_err());
+    assert!(ExpectedSigner::new(&vault.to_uppercase().replacen("0X", "0x", 1), &key, 1, &vault, &challenge).is_ok());
 }
 
 // ── Helpers ──
@@ -260,6 +307,7 @@ const NOW_MS: f64 = 1_798_761_600_000.0;
 #[derive(Deserialize)]
 struct Vectors {
     signer: String,
+    pq_public_key: String,
     responses: Vec<ResponseVector>,
     connections: Vec<ConnectionVector>,
 }
@@ -278,6 +326,7 @@ struct ResponseVector {
     request_body: String,
     body: String,
     signature: String,
+    pq_signature: Option<String>,
     error: Option<String>,
 }
 
@@ -293,6 +342,13 @@ struct ConnectionVector {
     error: Option<String>,
 }
 
+impl Vectors {
+    /// The vectors' hybrid signer, for a deployment and challenge.
+    fn expected(&self, chain_id: u64, vault: &str, challenge: &str) -> ExpectedSigner {
+        ExpectedSigner::new(&self.signer, &self.pq_public_key, chain_id, vault, challenge).unwrap()
+    }
+}
+
 /// The collateral document a node would serve for `chain`.
 fn collateral(chain: &TestChain) -> String {
     String::from_utf8(collateral_of(chain, &crl_revoking(chain, &[])).to_json()).unwrap()
@@ -304,6 +360,9 @@ fn message_of(kind: &str, failed: Option<(usize, u64)>) -> String {
     match (kind, failed) {
         ("malformed_signature", _) => "the signature is not 0x and 65 bytes of hex ending in v 27 or 28".into(),
         ("wrong_signer", _) => "the signature is not the attested key's over these bytes".into(),
+        ("missing_pq_signature", _) => "no ML-DSA signature, which the attested identity requires".into(),
+        ("malformed_pq_signature", _) => "the ML-DSA signature is not 3309 bytes of standard base64".into(),
+        ("wrong_pq_signer", _) => "the ML-DSA signature is not the attested key's over these bytes".into(),
         ("out_of_sequence", Some((due, got))) => format!("frame {got} arrived where frame {due} was due"),
         ("connection_failed", _) => "an earlier frame on this connection failed".into(),
         (other, _) => panic!("no message for {other}"),

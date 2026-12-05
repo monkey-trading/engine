@@ -3,6 +3,7 @@
 //! on the firmware's wire layout from a chip shaped like the Siena part the launch host carries, the
 //! release manifest, and the collateral a node would relay for them.
 
+use engine_wire::PqPublicKey;
 use p384::ecdsa::signature::Signer as _;
 use p384::pkcs8::DecodePrivateKey as _;
 use rcgen::{
@@ -277,9 +278,16 @@ pub fn enclave() -> Enclave {
             enclave_address: [0x5e; 20],
             config_sha256: [0xc0; 32],
             tls_public_key_sha256: [0x71; 32],
+            pq_public_key: Some(pq_key(0x5e)),
         },
         chip_id: [0x9d; 64],
     }
+}
+
+/// An ML-DSA-65 public key: 1,952 bytes of `byte`, which encode a key as any 1,952 bytes do. Nothing
+/// in an attestation signs with it.
+pub fn pq_key(byte: u8) -> PqPublicKey {
+    PqPublicKey::from_bytes(&[byte; engine_wire::PQ_PUBLIC_KEY_BYTES]).expect("1,952 bytes are a key")
 }
 
 /// A version-3 report, the earliest a release accepts, the test VCEK signs over the fixture's report
@@ -348,6 +356,7 @@ pub fn attestation(bundle: &AttestationBundle, quote: &[u8]) -> Attestation {
         enclave_address: format!("0x{}", hex::encode(bundle.enclave_address)),
         config_sha256: format!("0x{}", hex::encode(bundle.config_sha256)),
         tls_public_key_sha256: format!("0x{}", hex::encode(bundle.tls_public_key_sha256)),
+        pq_public_key: bundle.pq_public_key.as_ref().map(PqPublicKey::to_base64),
         bundle: format!("0x{}", hex::encode(bundle.encode())),
         report_data: format!("0x{}", hex::encode(report_data)),
         quote: format!("0x{}", hex::encode(quote)),

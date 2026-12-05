@@ -57,6 +57,7 @@ pub(crate) struct Requester {
 
 impl Admission {
     /// `key`, of an enclave running `release`, admitted by `signer` for `domain`.
+    #[expect(clippy::disallowed_methods, reason = "an admin key signs with ECDSA until the hybrid admin key (#1599)")]
     pub(crate) fn sign(signer: &SigningKey, domain: CheckpointDomain, key: AccountId, release: [u8; 32]) -> Self {
         let release = B256::from(release);
         Self { key, release, signature: eip712::sign(signer, &digest(domain, key, release)) }

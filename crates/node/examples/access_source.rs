@@ -90,6 +90,7 @@ async fn calls(State(source): State<Arc<Source>>) -> Json<BTreeMap<String, u64>>
 }
 
 /// Signs the fixture's decision; the account table exercises routing and is not geolocation.
+#[expect(clippy::disallowed_methods, reason = "the screening source's key, outside the enclave, signs with ECDSA")]
 async fn screen(State(source): State<Arc<Source>>, Json(query): Json<Query>) -> Response {
     let called = query.account.map_or_else(|| "none".to_owned(), |account| account.to_string());
     *source.calls.lock().expect("calls").entry(called).or_default() += 1;

@@ -141,10 +141,11 @@ start_node() {
 }
 start_node
 
-signer="$(curl -sfk "$api/v1/attestation" | jq -r .enclave_address)"
-pin="$(curl -sfk "$api/v1/attestation" | jq -r '.tls_public_key_sha256 | ltrimstr("0x")')"
+curl -sfk -o "$work/attestation.json" "$api/v1/attestation" || fail "GET /v1/attestation failed"
+signer="$(jq -r .enclave_address "$work/attestation.json")"
+pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")"
 [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
-answer=(--signer "$signer" --chain-id 31337 --vault "$vault")
+answer=(--signer "$signer" --attestation "$work/attestation.json" --chain-id 31337 --vault "$vault")
 
 # GET $1 with a fresh challenge, check `engine verify-response` accepts the answer as received, and
 # print its body.

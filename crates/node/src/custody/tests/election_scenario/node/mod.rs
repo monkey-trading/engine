@@ -335,6 +335,7 @@ impl Node {
             enclave_address: key.address(),
             config_sha256: [0; 32],
             tls_public_key_sha256: [0; 32],
+            pq_public_key: None,
         };
         let (samples, samples_rx) = watch::channel(Some(sample_around(clock.as_ref())));
         let trusted = TrustedClock::new(clock.clone(), samples_rx.clone(), dev_config().time.max_drift);

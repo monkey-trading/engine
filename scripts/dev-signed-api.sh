@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Dev scenario for signed API answers, on a node with config/dev.toml's mocks, a quiet log (no mock
 # quotes, an hourly tick) and one-second stream heartbeats:
-#   1. read the enclave address from /v1/attestation (a mock one here; a real client verifies the
-#      attestation first);
-#   2. GET /v1/markets with a fresh challenge verifies with `engine verify-response`; the same body
-#      with one byte changed fails, and the same response checked under another challenge fails;
+#   1. read the enclave's hybrid identity, its address and ML-DSA-65 key, from /v1/attestation (a
+#      mock one here; a real client verifies the attestation first);
+#   2. GET /v1/markets with a fresh challenge verifies with both signatures through
+#      `engine verify-response`, under the key the attestation names and under the same key from a
+#      file; the same body with one byte changed fails, the same response checked under another
+#      challenge fails, and with its X-Engine-Signature-PQ stripped, altered, or swapped from another
+#      response it fails;
 #   3. a signed stream from the start of the log, 20 frames, verifies with `engine verify-frames`
 #      with n 0..19; the same frames with one removed fail at the gap, and checked as the answer to
 #      a request from another start fail;
 #   4. a live signed stream on the quiet log gets a verifying heartbeat at least every interval.
-# Passes with `PASS: responses and frames verify; tampering, replay and gaps fail`.
+# Passes with `PASS: responses verify with both signatures and frames verify; tampering, replay, gaps and a
+# stripped, altered or swapped ML-DSA signature fail`.
 #
 # Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
 # 18280 and 19564.
@@ -147,17 +151,53 @@ until [[ "$(curl -sk "$api/v1/markets" 2>/dev/null | jq 'if type == "array" then
 done
 wait_until_signed
 
-step "read the enclave address from the attestation"
-signer="$(curl -sfk "$api/v1/attestation" | jq -r .enclave_address)"
+step "read the enclave's address and ML-DSA key from the attestation"
+curl -sfk -o "$work/attestation.json" "$api/v1/attestation" || fail "GET /v1/attestation failed"
+signer="$(jq -r .enclave_address "$work/attestation.json")"
 [[ "$signer" =~ ^0x[0-9a-f]{40}$ ]] || fail "no enclave address in the attestation: $signer"
+jq -r .pq_public_key "$work/attestation.json" > "$work/pq-key"
+[[ "$(tr -d '\n' < "$work/pq-key" | wc -c | tr -d ' ')" == 2604 ]] || fail "no ML-DSA-65 key in the attestation"
+# Frames carry ECDSA alone; a response verifies under both halves of the attested identity.
 answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
+hybrid=("${answer[@]}" --attestation "$work/attestation.json")
 
-step "GET /v1/markets with a fresh challenge verifies"
+step "GET /v1/markets with a fresh challenge verifies with both signatures"
 sent="$(challenge)"
 curl -sfk -D "$work/headers" -o "$work/body" -H "X-Engine-Challenge: $sent" "$api/v1/markets" \
   || fail "GET /v1/markets failed"
-"$engine" verify-response "${answer[@]}" --challenge "$sent" --path /v1/markets \
-  --headers "$work/headers" --body "$work/body" || fail "the response did not verify"
+pq_chars="$(grep -i '^x-engine-signature-pq:' "$work/headers" | cut -d' ' -f2 | tr -d '\r\n' | wc -c | tr -d ' ')"
+[[ "$pq_chars" == 4412 ]] || fail "no 4412-character ML-DSA signature on the answer: $pq_chars"
+"$engine" verify-response "${hybrid[@]}" --challenge "$sent" --path /v1/markets \
+  --headers "$work/headers" --body "$work/body" | grep -q "and ML-DSA key 0x" || fail "the response did not verify"
+"$engine" verify-response "${answer[@]}" --pq-key "$work/pq-key" --challenge "$sent" --path /v1/markets \
+  --headers "$work/headers" --body "$work/body" > /dev/null || fail "the response did not verify under the key file"
+
+step "the response with its ML-DSA signature stripped, altered, or swapped from another answer fails"
+house="$(challenge)"
+curl -sfk -D "$work/house.headers" -o /dev/null -H "X-Engine-Challenge: $house" "$api/v1/house" \
+  || fail "GET /v1/house failed"
+other_pq="$(grep -i '^x-engine-signature-pq:' "$work/house.headers" | cut -d' ' -f2 | tr -d '\r')"
+grep -vi '^x-engine-signature-pq:' "$work/headers" > "$work/headers.stripped"
+python3 -I - "$work/headers" "$work/headers.altered" "$work/headers.swapped" "$other_pq" <<'PY'
+import sys
+
+# newline="" keeps each header line's \r\n, as curl -D saved it.
+headers, altered, swapped, other = open(sys.argv[1], newline="").read(), sys.argv[2], sys.argv[3], sys.argv[4]
+name = "x-engine-signature-pq: "
+start = headers.lower().index(name) + len(name)
+flipped = "B" if headers[start] == "A" else "A"
+open(altered, "w", newline="").write(headers[:start] + flipped + headers[start + 1:])
+end = headers.index("\r", start)
+open(swapped, "w", newline="").write(headers[:start] + other + headers[end:])
+PY
+for case in "stripped:no ML-DSA signature" "altered:ML-DSA signature is not the attested key's" \
+  "swapped:ML-DSA signature is not the attested key's"; do
+  if out="$("$engine" verify-response "${hybrid[@]}" --challenge "$sent" --path /v1/markets \
+    --headers "$work/headers.${case%%:*}" --body "$work/body" 2>&1)"; then
+    fail "a response with its ML-DSA signature ${case%%:*} verified"
+  fi
+  grep -q "${case#*:}" <<< "$out" || fail "unexpected refusal of an ML-DSA signature ${case%%:*}: $out"
+done
 
 step "the body with one byte changed fails"
 python3 -I - "$work/body" "$work/body.changed" <<'PY'
@@ -167,7 +207,7 @@ body = bytearray(open(sys.argv[1], "rb").read())
 body[len(body) // 2] ^= 0x01
 open(sys.argv[2], "wb").write(body)
 PY
-if out="$("$engine" verify-response "${answer[@]}" --challenge "$sent" --path /v1/markets \
+if out="$("$engine" verify-response "${hybrid[@]}" --challenge "$sent" --path /v1/markets \
   --headers "$work/headers" --body "$work/body.changed" 2>&1)"; then
   fail "a changed body verified"
 fi
@@ -176,7 +216,7 @@ grep -q "not the attested key's" <<< "$out" || fail "unexpected refusal of a cha
 step "the same response checked under another challenge fails"
 grep -v -i '^x-engine-challenge:' "$work/headers" > "$work/headers.unechoed"
 for headers in "$work/headers" "$work/headers.unechoed"; do
-  if out="$("$engine" verify-response "${answer[@]}" --challenge "$(challenge)" --path /v1/markets \
+  if out="$("$engine" verify-response "${hybrid[@]}" --challenge "$(challenge)" --path /v1/markets \
     --headers "$headers" --body "$work/body" 2>&1)"; then
     fail "the response verified under another challenge"
   fi
@@ -224,4 +264,4 @@ kill -TERM "$node_pid"
 wait "$node_pid" || fail "node exited with an error"
 node_pid=""
 
-echo "PASS: responses and frames verify; tampering, replay and gaps fail"
+echo "PASS: responses verify with both signatures and frames verify; tampering, replay, gaps and a stripped, altered or swapped ML-DSA signature fail"

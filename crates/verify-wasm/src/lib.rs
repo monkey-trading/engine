@@ -1,12 +1,13 @@
 //! The engine's verifier for browsers, built for WebAssembly with wasm-bindgen. A page verifies the
 //! node's attestation, then every signed response and stream frame it relies on, with the code
 //! `engine verify-attestation`, `engine verify-response`, and `engine verify-frames` run:
-//! `engine_verify` and `engine_wire`. Inputs are the bodies and header values exactly as received;
-//! a failed check throws its message as a string.
+//! `engine_verify` and `engine_wire`. The attestation names the enclave's hybrid identity, its
+//! address and ML-DSA-65 key, and a response verifies only with both signatures under it. Inputs are
+//! the bodies and header values exactly as received; a failed check throws its message as a string.
 
 use anyhow::Context as _;
-use engine_verify::{Attestation, RelayedCollateral, ReleaseManifest};
-use engine_wire::{Connection, Deployment, Received, SentRequest};
+use engine_verify::{Attestation, AttestationBundle, RelayedCollateral, ReleaseManifest};
+use engine_wire::{Connection, Deployment, PqPublicKey, Received, SentRequest, Signer};
 use wasm_bindgen::prelude::*;
 
 /// What an attestation proves: the enclave whose signed answers the page then accepts.
@@ -25,6 +26,14 @@ pub struct VerifiedAttestation {
     /// `0x` and 40 lower-case hex digits: the address that signs the enclave's answers.
     #[wasm_bindgen(readonly, getter_with_clone, js_name = enclaveAddress)]
     pub enclave_address: String,
+    /// The enclave's ML-DSA-65 public key in base64, which `ExpectedSigner` takes; absent for a v1
+    /// bundle, of a release from before the hybrid identity.
+    #[wasm_bindgen(readonly, getter_with_clone, js_name = pqPublicKey)]
+    pub pq_public_key: Option<String>,
+    /// `0x` and 64 hex digits: the PQ key id, keccak-256 of that key, which the bundle binds; absent
+    /// for a v1 bundle.
+    #[wasm_bindgen(readonly, getter_with_clone, js_name = pqKeyId)]
+    pub pq_key_id: Option<String>,
     /// `0x` and 64 hex digits: SHA-256 of the API TLS key's DER SubjectPublicKeyInfo.
     #[wasm_bindgen(readonly, getter_with_clone, js_name = tlsPublicKeySha256)]
     pub tls_public_key_sha256: String,
@@ -41,7 +50,7 @@ pub struct VerifiedAttestation {
 /// Who must have signed an answer, for which deployment, and the challenge the request carried.
 #[wasm_bindgen]
 pub struct ExpectedSigner {
-    signer: [u8; 20],
+    signer: Signer,
     deployment: Deployment,
     challenge: [u8; 32],
 }
@@ -68,14 +77,42 @@ pub struct FrameVerifier {
 
 #[wasm_bindgen]
 impl ExpectedSigner {
-    /// `signer` is the verified attestation's `enclaveAddress`, `chainId` and `vault` the
-    /// deployment's, and `challenge` the 64 hex digits the request or connection sent.
+    /// `signer` and `pqPublicKey` are the verified attestation's `enclaveAddress` and `pqPublicKey`,
+    /// `chainId` and `vault` the deployment's, and `challenge` the 64 hex digits the request or
+    /// connection sent. A response then verifies only with both of its signatures.
     /// Error cases:
-    /// - an address is not `0x` and 40 hex digits, or the challenge is not 64 hex digits
+    /// - an address is not `0x` and 40 hex digits, the key is not base64 of an ML-DSA-65 key, or the
+    ///   challenge is not 64 hex digits
     #[wasm_bindgen(constructor)]
-    pub fn new(signer: &str, chain_id: u64, vault: &str, challenge: &str) -> Result<ExpectedSigner, String> {
+    pub fn new(
+        signer: &str,
+        pq_public_key: &str,
+        chain_id: u64,
+        vault: &str,
+        challenge: &str,
+    ) -> Result<ExpectedSigner, String> {
+        let pq = PqPublicKey::from_base64(pq_public_key).map_err(|err| err.to_string())?;
+        Self::with(Signer::hybrid(address(signer, "signer")?, pq), chain_id, vault, challenge)
+    }
+
+    /// The legacy signer of a release whose attestation is a v1 bundle, from before the hybrid
+    /// identity: its responses verify with ECDSA alone. Only a page that asks for it by name takes
+    /// this path; nothing a response carries selects it.
+    /// Error cases:
+    /// - as `new`, but for the key
+    #[wasm_bindgen(js_name = classicalOnly)]
+    pub fn classical_only(signer: &str, chain_id: u64, vault: &str, challenge: &str) -> Result<ExpectedSigner, String> {
+        Self::with(Signer::classical_only(address(signer, "signer")?), chain_id, vault, challenge)
+    }
+}
+
+impl ExpectedSigner {
+    /// `signer`, for the deployment of `chain_id` and `vault`, under `challenge`.
+    /// Error cases:
+    /// - the vault is not `0x` and 40 hex digits, or the challenge is not 64 hex digits
+    fn with(signer: Signer, chain_id: u64, vault: &str, challenge: &str) -> Result<ExpectedSigner, String> {
         Ok(Self {
-            signer: address(signer, "signer")?,
+            signer,
             deployment: Deployment { chain_id, vault: address(vault, "vault")? },
             challenge: engine_wire::parse_challenge(challenge)
                 .ok_or_else(|| "the challenge is not 64 hex digits, without 0x".to_owned())?,
@@ -86,11 +123,11 @@ impl ExpectedSigner {
 #[wasm_bindgen]
 impl FrameVerifier {
     /// A verifier for the connection that `GET` of `pathAndQuery`, exactly as sent, opened with
-    /// `expected`'s challenge.
+    /// `expected`'s challenge. Frames carry ECDSA alone, under `expected`'s address.
     #[wasm_bindgen(constructor)]
     pub fn new(expected: &ExpectedSigner, path_and_query: &str) -> FrameVerifier {
         let connection = Connection::new(expected.challenge, path_and_query);
-        Self { inner: engine_wire::FrameVerifier::new(expected.signer, expected.deployment, connection) }
+        Self { inner: engine_wire::FrameVerifier::new(expected.signer.address(), expected.deployment, connection) }
     }
 
     /// Checks the connection's next frame, its JSON text as received, and returns its message: the
@@ -136,11 +173,14 @@ pub fn verify_attestation(
             extra_root_pem.as_deref(),
             now,
         )?;
+        let (pq_public_key, pq_key_id) = pq_fields(verified.pq_public_key.as_ref());
         Ok(VerifiedAttestation {
             mock: false,
             release_name: Some(verified.release_name),
             config_name: Some(verified.config_name),
             enclave_address: hex0x(&verified.enclave_address),
+            pq_public_key,
+            pq_key_id,
             tls_public_key_sha256: hex0x(&verified.tls_public_key_sha256),
             valid_from_ms: Some(verified.validity.from as f64 * 1000.0),
             valid_until_ms: Some(verified.validity.until as f64 * 1000.0 + 999.0),
@@ -158,12 +198,15 @@ pub fn verify_attestation(
 #[wasm_bindgen(js_name = verifyMockAttestation)]
 pub fn verify_mock_attestation(attestation: &str) -> Result<VerifiedAttestation, String> {
     let read = || -> anyhow::Result<VerifiedAttestation> {
-        let bundle = engine_verify::verify_mock_attestation(&parse_attestation(attestation)?)?;
+        let bundle: AttestationBundle = engine_verify::verify_mock_attestation(&parse_attestation(attestation)?)?;
+        let (pq_public_key, pq_key_id) = pq_fields(bundle.pq_public_key.as_ref());
         Ok(VerifiedAttestation {
             mock: true,
             release_name: None,
             config_name: None,
             enclave_address: hex0x(&bundle.enclave_address),
+            pq_public_key,
+            pq_key_id,
             tls_public_key_sha256: hex0x(&bundle.tls_public_key_sha256),
             valid_from_ms: None,
             valid_until_ms: None,
@@ -173,9 +216,10 @@ pub fn verify_mock_attestation(attestation: &str) -> Result<VerifiedAttestation,
 }
 
 /// Verifies a response as `expected`'s answer to the request sent: its method, path and query, and
-/// body exactly as sent; the status; the values of `X-Engine-Signature`, `X-Engine-Time`,
-/// `X-Engine-Seq`, and `X-Engine-Challenge` (`null` or `undefined` when absent); and the body as
-/// received. A response without a signature is never relied on.
+/// body exactly as sent; the status; the values of `X-Engine-Signature`, `X-Engine-Signature-PQ`,
+/// `X-Engine-Time`, `X-Engine-Seq`, and `X-Engine-Challenge` (`null` or `undefined` when absent); and
+/// the body as received. A response without a signature is never relied on, nor one without its
+/// ML-DSA signature unless `expected` is classical-only.
 /// Error cases:
 /// - see `engine_wire::verify_received`
 #[wasm_bindgen(js_name = verifyResponse)]
@@ -187,6 +231,7 @@ pub fn verify_response(
     request_body: &[u8],
     status: u16,
     signature: Option<String>,
+    pq_signature: Option<String>,
     time: Option<String>,
     seq: Option<String>,
     challenge: Option<String>,
@@ -196,6 +241,7 @@ pub fn verify_response(
     let received = Received {
         status,
         signature: signature.as_deref(),
+        pq_signature: pq_signature.as_deref(),
         time: time.as_deref(),
         seq: seq.as_deref(),
         challenge: challenge.as_deref(),
@@ -228,6 +274,11 @@ fn address(text: &str, what: &str) -> Result<[u8; 20], String> {
 /// `0x` and the lower-case hex of `bytes`.
 fn hex0x(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
+}
+
+/// An attested ML-DSA-65 key as a page reads it: base64, and its id as `0x` hex.
+fn pq_fields(key: Option<&PqPublicKey>) -> (Option<String>, Option<String>) {
+    (key.map(PqPublicKey::to_base64), key.map(|key| hex0x(&key.key_id())))
 }
 
 #[cfg(test)]

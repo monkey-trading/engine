@@ -152,6 +152,7 @@ impl CatalogHeadAuthority {
     /// Signs only after a durable Store commit; updates stable state only after publication ack.
     /// Error cases:
     /// - root/nonce regression, signing verification, or atomic/fsync publication fails
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
     pub(super) fn publish(&mut self, catalog: CatalogRoot) -> anyhow::Result<VerifiedCatalogHead> {
         let nonce = catalog.root.version.context("catalog head has no committed root")?;
         if let Some(previous) = &self.stable {

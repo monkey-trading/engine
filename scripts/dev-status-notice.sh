@@ -160,10 +160,11 @@ start_node() {
     sleep 0.2
   done
   wait_until_signed
-  signer="$(curl -sfk "$api/v1/attestation" | jq -r .enclave_address)"
-  pin="$(curl -sfk "$api/v1/attestation" | jq -r '.tls_public_key_sha256 | ltrimstr("0x")')"
+  curl -sfk -o "$work/attestation.json" "$api/v1/attestation" || fail "GET /v1/attestation failed"
+  signer="$(jq -r .enclave_address "$work/attestation.json")"
+  pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")"
   [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
-  answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
+  answer=(--signer "$signer" --attestation "$work/attestation.json" --chain-id "$chain_id" --vault "$vault")
 }
 
 stop_node() {

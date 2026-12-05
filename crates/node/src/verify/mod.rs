@@ -12,12 +12,14 @@ use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 use engine_verify::SnpReport;
 pub use engine_verify::{RelayedCollateral, ReleaseManifest};
+use engine_wire::PqPublicKey;
 
 use crate::tee::Attestation;
 
 mod answers;
 pub use answers::{
-    Expected, SentRequest, VerifiedResponse, parse_challenge_arg, verify_frames_file, verify_response_files,
+    AnswerArgs, Expected, PqKeyArgs, SentRequest, VerifiedResponse, parse_challenge_arg, verify_frames_file,
+    verify_response_files,
 };
 mod fetch;
 pub(crate) use self::fetch::Collateral;
@@ -50,6 +52,9 @@ pub struct VerifiedAttestation {
     pub release_name: String,
     /// The enclave address the report data binds, which signs checkpoints and withdrawals.
     pub enclave_address: AccountId,
+    /// The enclave's ML-DSA-65 key, whose id a v2 bundle binds and whose signature every answer then
+    /// carries; `None` for a v1 bundle, of a release before the hybrid identity.
+    pub pq_public_key: Option<PqPublicKey>,
     /// The published configuration the enclave's config file hash matches.
     pub config_name: String,
     /// SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS key, which the report data binds.
@@ -150,6 +155,7 @@ pub async fn verify_attestation(
     Ok(VerifiedAttestation {
         release_name: verified.release_name,
         enclave_address: AccountId(verified.enclave_address),
+        pq_public_key: verified.pq_public_key,
         config_name: verified.config_name,
         tls_public_key_sha256: verified.tls_public_key_sha256,
     })

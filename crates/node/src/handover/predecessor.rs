@@ -378,6 +378,7 @@ impl<C: CheckpointChain> Predecessor<C> {
     /// Error cases:
     /// - the tail cannot be read (see `tail::read_tail`)
     /// - encryption, quoting, or the exchange fails, or the confirmation is missing or not the key's
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
     async fn hand_over(
         &self,
         stream: &mut TcpStream,

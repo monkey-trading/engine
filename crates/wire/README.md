@@ -3,8 +3,9 @@
 The definition of the trading server's signed answers, shared by the server and every client that
 checks them.
 
-The enclave's key signs each API response, and each frame of a signed stream connection.
-`engine-wire` defines the digests those signatures cover, the checks a client runs on them, and a
+The enclave's keys sign each API response, with ECDSA and with ML-DSA-65, and its ECDSA key signs
+each frame of a signed stream connection. `engine-wire` defines the digests those signatures cover,
+the hybrid rule that requires both signatures on a response, the checks a client runs on them, and a
 set of known-answer vectors. The server uses the crate to sign its answers.
 `engine verify-response`, `engine verify-frames` and the
 [browser verifier](../verify-wasm/README.md) use it to check them.
@@ -16,8 +17,11 @@ The crate performs no input or output and needs no async runtime, so it builds f
 | --- | --- |
 | `response_digest` | The keccak-256 digest that a response's signature covers: the domain tag `engine.response.v1`, the chain id, the vault, the client's challenge, the server's time, the sequence number of the log's head, the status, and SHA-256 hashes of the method and path, the request body and the response body |
 | `frame_digest` | The digest that a stream frame's signature covers: the domain tag `engine.frame.v1`, the chain id, the vault, the connection's challenge and opening request, the previous frame's digest, the frame's position `n`, the time, and a SHA-256 hash of the message |
-| `verify_response` | Checks an `X-Engine-Signature` against the attested enclave address |
-| `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It refuses a response that lacks a signature, a time or a sequence number, and one that echoes a challenge other than the one sent. |
+| `Signer` | The identity a response must be signed by: the attested enclave address and its ML-DSA-65 key (`Signer::hybrid`), or, for a release from before ML-DSA keys and only when the caller asks for it, the address alone (`Signer::classical_only`) |
+| `PqPublicKey` | An ML-DSA-65 public key, from its 1,952 bytes or their base64 as the attestation serves it; `key_id` is its keccak-256 hash, which the attestation binds |
+| `verify_hybrid` | Checks a hybrid signature over a digest: the ECDSA signature first, then the ML-DSA-65 signature over `engine.hybrid.v1` and the digest, which a hybrid signer requires |
+| `verify_response` | Checks a response's `X-Engine-Signature` and `X-Engine-Signature-PQ` against the signer |
+| `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It refuses a response that lacks a signature, a time or a sequence number, or the ML-DSA signature a hybrid signer requires, and one that echoes a challenge other than the one sent. |
 | `FrameVerifier` | Checks a connection's frames in order from `n` equal to 0. It refuses a dropped, repeated, reordered or inserted frame, and every frame after the first one that fails. `verify_text` takes a frame's JSON exactly as received. |
 | `SignedFrame` | The stream's envelope, `{"v":1,"n":…,"time":…,"msg":"…","sig":"0x…"}` |
 | `Connection` | The challenge and opening request that every frame on a connection is bound to |
@@ -26,7 +30,7 @@ The crate performs no input or output and needs no async runtime, so it builds f
 A client checks a response and a stream connection as follows:
 
 ```rust
-use engine_wire::{Connection, Deployment, FrameVerifier, Response, verify_response};
+use engine_wire::{Connection, Deployment, FrameVerifier, PqPublicKey, Response, Signer, verify_response};
 
 let deployment = Deployment { chain_id: 31337, vault: [0; 20] };
 let response = Response {
@@ -39,10 +43,12 @@ let response = Response {
     request_body: b"",  // the body this client sent
     body: &body,
 };
-verify_response(&attested_address, &deployment, &response, &signature)?;
+// The address and the key from the verified attestation's `enclave_address` and `pq_public_key`.
+let signer = Signer::hybrid(attested_address, PqPublicKey::from_base64(&attested_pq_key)?);
+verify_response(&signer, &deployment, &response, &signature, Some(&pq_signature))?;
 
 let connection = Connection::new(challenge, "/v1/stream?signed=1&challenge=…"); // as sent
-let mut frames = FrameVerifier::new(attested_address, deployment, connection);
+let mut frames = FrameVerifier::new(attested_address, deployment, connection); // ECDSA alone
 frames.verify(&serde_json::from_str(&text)?)?; // each frame in the order received
 ```
 
@@ -70,8 +76,8 @@ first, checks a bare head by its own signature, and passes only frames to its `F
 
 | Path | Contents |
 | --- | --- |
-| `src/` | The digests, the envelope and the checks, with unit tests of each field a signature covers, malformed signatures and challenges, and frame sequences |
-| `tests/` | The known-answer vectors in `vectors.json`, signed by the published development enclave key, and the test that replays them and derives each signature again |
+| `src/` | The digests, the envelope, the hybrid rule and the checks, with unit tests of each field a signature covers, malformed signatures and challenges, and frame sequences, and a property test that an ML-DSA check accepting every signature still cannot pass an invalid ECDSA signature |
+| `tests/` | The known-answer vectors in `vectors.json`, signed by the published development enclave identity, with deterministic ML-DSA-65 signatures, and the test that replays them and derives each signature again |
 
 ## Testing
 

@@ -354,6 +354,7 @@ fn verify_signature(envelope: &Envelope, domain: CheckpointDomain, signers: &[Ac
 /// Uses a separate signature domain while preserving the complete head's exact payload bytes.
 /// Error cases:
 /// - statement encoding fails
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
 fn certificate(statement: &HeadStatement, key: &EnclaveKey) -> anyhow::Result<Envelope> {
     let payload = serde_json::to_string(statement).context("encoding history head")?;
     let domain = CheckpointDomain { chain_id: statement.chain_id, vault: statement.vault };

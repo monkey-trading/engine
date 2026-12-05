@@ -59,6 +59,7 @@ pub(crate) struct Covered {
 
 impl Signing {
     /// The signature over the snapshot of the checkpoint at `offset` with `root`, whose parts hash to `covered`.
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid daily snapshots (#1604)")]
     pub(crate) fn sign(&self, offset: Offset, root: B256, covered: Covered) -> String {
         self.key.sign_digest(digest(self.domain, offset, root, covered))
     }

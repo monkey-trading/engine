@@ -429,6 +429,7 @@ async fn run_configured(
 }
 
 /// `command` signed by `key` for `operator`'s domain, with `nonce`, to expire at `expires_at`.
+#[expect(clippy::disallowed_methods, reason = "the operator's admin key signs with ECDSA until its hybrid key (#1599)")]
 pub(crate) fn sign(
     key: &SigningKey,
     operator: &Operator,
