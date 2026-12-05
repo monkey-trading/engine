@@ -4,9 +4,9 @@
 //!
 //! A successor or an `engine admin` from before X-Wing cannot read the challenge or the offer of a release with it,
 //! whose `kem` field its schema refuses: the successor stops before it sends a request, and the tool before it encrypts
-//! anything. A holder with X-Wing refuses a request
-//! that names no KEM, which only a connection altered after its challenge can carry (`ensure_requested_kem`), and the
-//! tool refuses an enclave from before X-Wing, naming both formats (`ensure_kem`).
+//! anything. A holder with X-Wing refuses a request that names no KEM, which only a connection altered after its
+//! challenge can carry (`ensure_requested_kem`), and the tool refuses an enclave from before X-Wing, naming both
+//! formats (`ensure_kem`).
 //!
 //! The upgrade into X-Wing is the one exception (owner, 2026-12-05): a successor takes the keys and the delivered
 //! secrets from a holder from before X-Wing once, over DHKEM(X25519) in that release's format (`Format::Classical`). It

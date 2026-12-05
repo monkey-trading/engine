@@ -40,3 +40,15 @@ fn x_wing_opens_its_recorded_vector() {
     tampered[0] ^= 1;
     assert!(open_in::<Kx>(&info, &secret, &aad, &tampered, &ciphertext).is_err(), "an altered encapsulation opened");
 }
+
+/// Only a classical request's refusal says where its format came from: an X-Wing refusal reads as the holder gave it.
+#[test]
+fn only_a_classical_requests_refusal_hints_at_an_altered_challenge() {
+    let refusal = || anyhow::anyhow!("the predecessor keeps its keys: no admission names this enclave's standby key");
+    let x_wing = format!("{:#}", Format::XWing.refused(refusal()));
+    assert_eq!(x_wing, format!("{:#}", refusal()));
+    let classical = format!("{:#}", Format::Classical.refused(refusal()));
+    assert!(classical.starts_with("this successor asked in the format before X-Wing"), "{classical}");
+    assert!(classical.contains("if that holder runs X-Wing, the host altered its challenge"), "{classical}");
+    assert!(classical.ends_with(&format!("{:#}", refusal())), "{classical}");
+}
