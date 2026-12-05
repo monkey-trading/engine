@@ -179,6 +179,33 @@ fn a_deferred_seal_publishes_only_with_its_sync() {
     assert_eq!((active.info.first_seq, active.last.seq), (2, 2));
 }
 
+/// An inline sync with a seal still deferred publishes nothing a reader cannot read: it lists the sealed segment, links
+/// the new one and publishes its prefix with the frontier, so a reader that starts from the beginning gets every entry
+/// the frontier covers. Entries published as flushed while the new segment had no prefix were unreadable until the
+/// next job finished, and a stream feed that started in that window lost the messages sent meanwhile.
+#[test]
+fn an_inline_sync_with_a_seal_deferred_publishes_what_a_reader_can_read() {
+    let dir = scratch_dir("deferred-seal-inline-sync");
+    let (published, view) = watch::channel(Manifest::default());
+    let mut writer = SegmentedLog::open(&dir, |_| Ok(())).unwrap().into_writer(2, published).unwrap();
+    writer.defer_seals();
+    for seq in 0..3 {
+        writer.append(&cmd(seq)).unwrap();
+    }
+    writer.sync().unwrap();
+
+    assert_eq!(view.borrow().flushed, Some(Offset::start_of(2)));
+    let active = view.borrow().active.clone().expect("the new segment's prefix is published with its frontier");
+    assert_eq!((active.info.first_seq, active.last.seq), (2, 2));
+    assert_eq!(view.borrow().completed_len(), 1, "the sealed segment is listed");
+    let mut reader = LogReader::open(&dir, Offset::start_of(0), view.clone()).unwrap();
+    let mut seen = Vec::new();
+    while let Some((offset, _)) = reader.next_entry().unwrap() {
+        seen.push(offset);
+    }
+    assert_eq!(seen, (0..3).map(Offset::start_of).collect::<Vec<_>>(), "a reader gets every entry flushed");
+}
+
 /// Two rotations before any sync carry two seals on one job: each listing lands after the pending
 /// seals' lines, and both staged files link, in rotation order.
 #[test]
@@ -287,27 +314,6 @@ fn a_sync_job_carrying_a_seal_is_not_covered_by_a_later_one() {
     writer.append(&cmd(3)).unwrap();
     let plain = writer.begin_sync(false).unwrap();
     assert!(!sealed.covered_by(&plain), "a seal must run even when a later job syncs the same segment");
-}
-
-/// A direct flush while a seal pends publishes no active prefix: the view still holds the previous
-/// segment as active until the seal's sync lists it and publishes the completion.
-#[test]
-fn a_flush_while_a_seal_pends_publishes_no_active_prefix() {
-    let dir = scratch_dir("deferred-seal-flush");
-    let (published, view) = watch::channel(Manifest::default());
-    let mut writer = SegmentedLog::open(&dir, |_| Ok(())).unwrap().into_writer(2, published).unwrap();
-    writer.defer_seals();
-    for seq in 0..3 {
-        writer.append(&cmd(seq)).unwrap();
-    }
-    writer.flush().unwrap();
-    assert_eq!(view.borrow().flushed, Some(Offset { seq: 2, index: 0 }));
-    assert!(view.borrow().active.is_none(), "the new segment is not active before its seal publishes");
-
-    let job = writer.begin_sync(false).unwrap();
-    job.sync().unwrap();
-    writer.finish_sync(&job);
-    assert_eq!(view.borrow().active.as_ref().unwrap().info.first_seq, 2);
 }
 
 #[test]

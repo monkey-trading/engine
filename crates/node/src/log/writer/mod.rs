@@ -207,7 +207,7 @@ impl LogWriter {
     }
 
     /// Writes buffered entries to the open segment and syncs it to the disk, unless the segment is
-    /// already synced, then publishes the last of them as flushed. Called after each command batch:
+    /// already synced, runs the seals rotation deferred, then publishes the last of them as flushed. Called after each command batch:
     /// a command must be durable before its effects are acknowledged to clients or read from disk
     /// by the stream, and in a confidential VM the guest page cache is lost whenever the VM stops.
     /// Error cases:
@@ -222,14 +222,22 @@ impl LogWriter {
                 self.syncs += 1;
             }
         }
+        // A seal rotation deferred lists its segment and links the next one's name, which a reader needs before it
+        // can read past the segment: it runs here, as the inline sync already waits on the disk, so what is published
+        // as flushed is readable. Without that, a feed starting before the next job finishes finds the frontier past
+        // entries it cannot read, and the messages already sent for them are lost to it.
+        for seal in &self.pending_seals {
+            seal.run()?;
+        }
+        for seal in std::mem::take(&mut self.pending_seals) {
+            self.list_deferred(&seal);
+        }
         let last = self.last;
-        // A seal not yet published means the view still holds the previous segment as the active
-        // one; publishing the new segment's prefix here would contradict it.
         let active = self
             .open
             .as_ref()
             .filter(|(segment, _)| segment.bytes > 0)
-            .filter(|_| self.pending_seals.is_empty() && self.taken_seals == 0)
+            .filter(|_| self.taken_seals == 0)
             .and_then(|(segment, _)| last.map(|last| ActivePrefix { info: segment.info(), last }));
         self.manifest.send_modify(|published| {
             published.flushed = last;
