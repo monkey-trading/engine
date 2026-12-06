@@ -20,5 +20,9 @@ sha3.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
+# The enclave's ML-DSA-65 signer, a third implementation for the on-chain verifier's vectors
+# (`examples/ml_dsa_65_vectors`).
+aws-lc-rs.workspace = true
 libcrux-ml-dsa.workspace = true
 proptest.workspace = true
