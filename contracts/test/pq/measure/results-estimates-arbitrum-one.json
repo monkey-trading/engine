@@ -1,0 +1,31 @@
+{
+ "case": "random key 0: AWS-LC, the engine's message",
+ "calldataBytes": {
+  "verify": 3716,
+  "setKey": 40388,
+  "expandAndDeploy": 2020
+ },
+ "anvil": {
+  "chainId": 31337,
+  "block": 108,
+  "verify": 1621767,
+  "setKey": 8773812,
+  "expandAndDeploy": 19333713
+ },
+ "arbitrum": {
+  "chainId": 42161,
+  "block": 530798694,
+  "verify": 1631420,
+  "setKey": 8780364,
+  "expandAndDeploy": 19428926,
+  "getPricesInWei": [
+   0,
+   0,
+   422680000000,
+   20000000,
+   1134000,
+   21134000
+  ],
+  "gasPrice": 20982000
+ }
+}
