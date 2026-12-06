@@ -63,6 +63,11 @@ struct MarketRest<'a> {
     /// Left out while zero, as it is before `V97`, so earlier roots stand.
     #[serde(skip_serializing_if = "Fixed::is_zero")]
     guaranteed_notional: Fixed,
+    /// Left out while zero, as they are before `V107`, so earlier roots stand.
+    #[serde(skip_serializing_if = "Fixed::is_zero")]
+    binary_yes_paid: Fixed,
+    #[serde(skip_serializing_if = "Fixed::is_zero")]
+    binary_no_paid: Fixed,
 }
 
 impl MarketLeaf {
@@ -87,6 +92,10 @@ impl MarketLeaf {
             weekend,
             trail_peaks,
             guaranteed_notional,
+            binary_yes_paid,
+            binary_no_paid,
+            // The accounts the account leaves hold it, as the resting orders the order leaves do.
+            binary_holders: _,
         } = market;
         let rest = MarketRest {
             spec,
@@ -101,6 +110,8 @@ impl MarketLeaf {
             weekend,
             trail_peaks,
             guaranteed_notional: *guaranteed_notional,
+            binary_yes_paid: *binary_yes_paid,
+            binary_no_paid: *binary_no_paid,
         };
         MarketLeaf {
             mark: *mark,

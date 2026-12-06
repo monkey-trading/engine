@@ -14,7 +14,7 @@ mod scratch;
 mod staking_rpc;
 pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_everywhere, capture_field};
 pub use copy::copy_dir;
-pub use dev_config::{dev_config, dev_config_with_fixtures};
+pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};

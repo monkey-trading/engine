@@ -18,7 +18,7 @@ use engine_core::staking::StakingConfig;
 use engine_core::types::{MarketId, Millis};
 use serde::Deserialize;
 
-use crate::common::launch_book::mix::Origin;
+use crate::common::launch_book::mix::{Mix, Origin};
 use crate::common::{CHAIN_ID, Harness, VAULT, operator};
 
 const PRODUCTION_GENESIS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/production-genesis.toml");
@@ -106,7 +106,29 @@ pub fn production_harness_at(
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
 ) -> Harness {
-    let genesis = load().genesis;
+    production_harness_with(version, origin, at, always_open, weekend_margins, false)
+}
+
+/// The harness `mix` names.
+pub fn production_harness_for(mix: &Mix) -> Harness {
+    let Mix { version, origin, at, always_open, binaries, .. } = mix;
+    production_harness_with(*version, *origin, *at, *always_open, &mix.weekend_margins, *binaries)
+}
+
+/// `production_harness_at` with the genesis's binary options parameters kept when `binaries` is set, and left out
+/// otherwise: the book trades with no volatility level to set, which a node would page for, `binary_vol_stale`.
+pub fn production_harness_with(
+    version: ProtocolVersion,
+    origin: Option<Origin>,
+    at: Millis,
+    always_open: bool,
+    weekend_margins: &[(MarketId, i64)],
+    binaries: bool,
+) -> Harness {
+    let mut genesis = load().genesis;
+    if !binaries {
+        genesis.params.binaries = None;
+    }
     let mut h = Harness::empty();
     h.ts = at;
     h.admin(AdminCommand::SetClientAuth(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT }));

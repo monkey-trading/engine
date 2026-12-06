@@ -47,8 +47,11 @@ pub struct MarketSample {
     pub id: MarketId,
     pub symbol: String,
     pub open: bool,
-    /// For a knock-out market, its underlying, whose feeds quote it: the engine stores their quotes for it.
+    /// For a knock-out or binary options market, its underlying, whose feeds quote it: the engine stores a knock-out's
+    /// quotes from theirs, and prices a binary from the underlying's index.
     pub underlying: Option<MarketId>,
+    /// Whether the market is a binary option: priced from its underlying's index and no quotes of its own.
+    pub binary: bool,
     /// Whether the engine could price a trade in the market at its sequenced time.
     pub price: Result<(), Unpriced>,
     /// In USD, as NAV and gross exposure are.
@@ -119,12 +122,27 @@ impl Sample {
                 id: *id,
                 symbol: market.spec.symbol.clone(),
                 open: market.open,
-                underlying: market.spec.knock_out.map(|knock_out| knock_out.underlying),
-                // The checks a fill makes: the market's own index, then its FX index.
-                price: market
-                    .index(priced_at)
-                    .map_err(Unpriced::Index)
-                    .and_then(|_| engine.live_fx(*id).map(|_| ()).map_err(Unpriced::Fx)),
+                underlying: market
+                    .spec
+                    .knock_out
+                    .map(|knock_out| knock_out.underlying)
+                    .or_else(|| market.spec.binary.as_ref().map(|binary| binary.underlying)),
+                binary: market.spec.binary.is_some(),
+                // The checks a fill makes: the market's own index, then its FX index. A binary has no quotes of
+                // its own: it prices from its underlying's index, and its level's staleness is its own alert's.
+                price: match &market.spec.binary {
+                    Some(binary) => engine
+                        .markets()
+                        .get(&binary.underlying)
+                        .map_or(Err(PriceError::Stale { fresh: 0, needed: 1 }), |underlying| {
+                            underlying.index(priced_at).map(|_| ())
+                        })
+                        .map_err(Unpriced::Index),
+                    None => market
+                        .index(priced_at)
+                        .map_err(Unpriced::Index)
+                        .and_then(|_| engine.live_fx(*id).map(|_| ()).map_err(Unpriced::Fx)),
+                },
                 house_net_exposure: market
                     .mark
                     .map_or(Fixed::ZERO, |mark| market.usd_at_mark(-market.client_qty.mul(mark), Rounding::Up)),
@@ -151,9 +169,30 @@ impl Sample {
     /// the node started: the engine keeps every source it has heard from, so a venue taken out of
     /// the config would otherwise age on every aggregate and hide a live one going stale, and a venue
     /// that never quoted would be missing rather than stale.
-    pub fn record(&self, metrics: &Metrics, sources: &BTreeMap<MarketId, BTreeSet<String>>, started_ms: Millis) {
+    ///
+    /// `recorded` holds the markets an earlier sample set metrics for: the label sets of those this sample no longer
+    /// lists, as a binary options series is once it settles, are removed.
+    pub fn record(
+        &self,
+        metrics: &Metrics,
+        sources: &BTreeMap<MarketId, BTreeSet<String>>,
+        started_ms: Millis,
+        recorded: &mut BTreeSet<MarketId>,
+    ) {
         metrics.house_nav.set(to_f64(self.house_nav));
         metrics.house_gross_exposure.set(to_f64(self.house_gross_exposure));
+        let listed: BTreeSet<MarketId> = self.markets.iter().map(|market| market.id).collect();
+        for gone in recorded.difference(&listed) {
+            let label = MarketLabel { market: *gone };
+            metrics.fills.remove(&label);
+            metrics.house_net_exposure.remove(&label);
+            metrics.market_open.remove(&label);
+            metrics.market_priced.remove(&label);
+            for venue in sources.get(gone).into_iter().flatten() {
+                metrics.quote_timestamp_seconds.remove(&QuoteLabels { market: *gone, venue: venue.clone() });
+            }
+        }
+        *recorded = listed;
         for market in &self.markets {
             let label = MarketLabel { market: market.id };
             // Created at zero before the market's first fill, so a rate counts that fill.
@@ -164,7 +203,7 @@ impl Sample {
         }
         // A knock-out market the engine lists that the config does not name is fed as its underlying is.
         let inherited =
-            self.markets.iter().filter(|m| !sources.contains_key(&m.id)).filter_map(|m| {
+            self.markets.iter().filter(|m| !m.binary && !sources.contains_key(&m.id)).filter_map(|m| {
                 m.underlying.and_then(|underlying| sources.get(&underlying)).map(|venues| (&m.id, venues))
             });
         for (market, venues) in sources.iter().chain(inherited) {
@@ -202,10 +241,19 @@ impl NoPrice {
     /// `market_unfed` Warning of its own the first time a sample holds it, so one unfed market's
     /// episode does not swallow another's.
     pub fn check(&mut self, sample: &Sample, now: Instant, after: Duration, sampled: bool) {
-        // A knock-out market is fed where its underlying is, whenever the engine lists it.
+        // A knock-out or binary options market is fed where its underlying is, whenever the engine lists it.
         let fed = |market: &MarketSample| {
             self.fed.contains(&market.id) || market.underlying.is_some_and(|underlying| self.fed.contains(&underlying))
         };
+        // A market the engine no longer lists, as a binary options series is once it settles, holds no episode.
+        let listed: BTreeSet<MarketId> = sample.markets.iter().map(|market| market.id).collect();
+        self.named.retain(|id| listed.contains(id));
+        let gone: Vec<MarketId> = self.since.keys().filter(|id| !listed.contains(id)).copied().collect();
+        for id in gone {
+            if let Some((_, true)) = self.since.remove(&id) {
+                info!(alert_resolved = "market_no_price", market = id, "market {id} is no longer listed");
+            }
+        }
         let unfed: Vec<&MarketSample> = sample.markets.iter().filter(|market| !fed(market)).collect();
         for market in unfed.into_iter().filter(|market| self.named.insert(market.id)) {
             warn!(
@@ -353,6 +401,7 @@ pub async fn run(
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (mut no_price, mut stall) = (NoPrice::new(sources.keys().copied().collect()), Stall::default());
     let (mut last_contract, mut roll_overdue) = (LastContract::default(), RollOverdue::default());
+    let mut recorded = BTreeSet::new();
     loop {
         every.tick().await;
         metrics.queue_depth.set(queue_depth(&tx));
@@ -372,7 +421,7 @@ pub async fn run(
         };
         let sample = sample?;
         stall.check(true, Instant::now(), no_price_after);
-        sample.record(&metrics, &sources, started_ms);
+        sample.record(&metrics, &sources, started_ms, &mut recorded);
         no_price.check(&sample, Instant::now(), no_price_after, samples.borrow().is_some());
         last_contract.check(&sample);
         roll_overdue.check(&sample);

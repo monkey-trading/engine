@@ -69,6 +69,7 @@ pub fn grid_notice(grid: PortfolioGrid, effective_at: Millis) -> AdminCommand {
         corporate_bounds: None,
         portfolio_grid: Some(grid),
         options: None,
+        binaries: None,
         effective_at,
     })
 }

@@ -20,14 +20,16 @@
 //! stress parameters keep each launch house loss threshold at its level or above, at most its launch
 //! value (`house_loss`). From `V76` a notice may name a new rollover time (`rollover`) and new corporate
 //! action bounds (`corporate::CorporateBounds`). From `V81` a notice may name a new portfolio grid,
-//! moving only its shocks and floor shares up within their launch bounds (`portfolio`). From `V104` a notice may
-//! name new option bounds (`options`).
+//! moving only its shocks and floor shares up within their launch bounds (`portfolio`). From `V104` a notice may name
+//! new option bounds (`options`), and from `V107` new binary parameters (`binary`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::options::{OptionConfig, spend_options_notice};
+use crate::binary::{BinaryParams, spend_series_notices};
+use crate::merkle::state::is_zero;
+use crate::options::OptionConfig;
 
 use crate::corporate::{CappedDividend, CorporateBounds};
 use crate::engine::Engine;
@@ -93,6 +95,9 @@ pub struct ParamsNotice {
     /// From `V104`, new option bounds, left out of the encoding when none are named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<OptionConfig>,
+    /// From `V107`, new binary parameters, left out of the encoding when none are named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binaries: Option<Box<BinaryParams>>,
     /// The sequenced time the new values may apply from.
     pub effective_at: Millis,
 }
@@ -207,11 +212,8 @@ impl ParamsNotice {
             && self.corporate_bounds.is_none()
             && self.portfolio_grid.is_none()
             && self.options.is_none()
+            && self.binaries.is_none()
     }
-}
-
-fn is_zero(count: &u64) -> bool {
-    *count == 0
 }
 
 /// Whether `value` is within ±50% of `launch`.
@@ -249,7 +251,7 @@ impl Engine {
     /// - a rollover or corporate bounds `Engine::check_rollover_notice` or
     ///   `Engine::check_corporate_bounds_notice` refuses
     /// - a portfolio grid `Engine::check_grid_notice` refuses
-    /// - option bounds `Engine::check_options_notice` refuses
+    /// - option bounds or binary parameters `Engine::check_options_notice`, `Engine::check_binaries_notice` refuse
     /// - an effective time less than seven days after the sequenced time, or past the latest stamp
     pub(crate) fn announce_params(&mut self, notice: &ParamsNotice) -> Result<(), String> {
         self.require_bounds_protocol("a parameter notice")?;
@@ -278,6 +280,7 @@ impl Engine {
         self.check_corporate_bounds_notice(notice.corporate_bounds.as_ref())?;
         self.check_grid_notice(notice.portfolio_grid.as_ref())?;
         self.check_options_notice(notice.options.as_ref())?;
+        self.check_binaries_notice(notice.binaries.as_deref())?;
         if notice.names_nothing() {
             return Err("a parameter notice names no rate".into());
         }
@@ -322,6 +325,7 @@ impl Engine {
         if !self.markets.contains_key(&market) {
             return Err(format!("market {market} is not listed"));
         }
+        self.refuse_binary_notice(market)?;
         if !(-MAX_RATE_BPS..=MAX_RATE_BPS).contains(&markup_bps) {
             return Err("financing.markup_bps must be within ±10000".into());
         }
@@ -381,7 +385,8 @@ impl Engine {
     /// - a changed volume tier table that fails `Engine::check_volume_tier_change`
     /// - a changed rollover or corporate bounds that fail `Engine::check_rollover_change` or
     ///   `Engine::check_corporate_bounds_change`
-    /// - from `V104`, option bounds that fail `Engine::check_options_change`
+    /// - from `V104` option bounds, from `V107` binary parameters, that fail `Engine::check_options_change` or
+    ///   `Engine::check_binaries_change`
     /// - a changed portfolio grid that fails `Engine::check_grid_change`
     pub(crate) fn check_rate_changes(&self, params: &ProtocolParams, voted: bool) -> Result<(), String> {
         let Some(current) = &self.baseline_params() else { return Ok(()) };
@@ -423,6 +428,7 @@ impl Engine {
         self.check_corporate_bounds_change(&params.corporate_bounds, &current.corporate_bounds, voted)?;
         self.check_grid_change(&params.portfolio_grid, &current.portfolio_grid, voted)?;
         self.check_options_change(&params.options, &current.options, voted)?;
+        self.check_binaries_change(&params.binaries, &current.binaries, voted)?;
         let stress = StressSettings::of(params);
         if self.protocol_version >= ProtocolVersion::V62 && params.stress_levels != current.stress_levels {
             self.check_loss_triggers_kept(&params.stress_levels)?;
@@ -448,6 +454,7 @@ impl Engine {
         self.record_launch_loss_triggers();
         self.record_launch_corporate_bounds();
         self.record_launch_grid();
+        self.record_launch_binaries();
         let Some(before) = before else { return };
         let tiers = &params.toxicity.score_tiers;
         let spends_tiers = *tiers != before.toxicity.score_tiers;
@@ -476,7 +483,7 @@ impl Engine {
             notice.corporate_bounds = None;
         }
         spend_grid_notice(notice, &before.portfolio_grid, &params.portfolio_grid);
-        spend_options_notice(notice, &before.options, &params.options);
+        spend_series_notices(notice, before, params);
         if notice.names_nothing() {
             self.operator_bounds.notice = None;
         }

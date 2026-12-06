@@ -40,6 +40,8 @@ it. It has limits that you need to know before you set it:
   [Tell users](incident-response.md#tell-users) describes, and remove the notice when you lift it.
 - There are two independent switches, one for each market and one for every market. A market is
   reduce-only while either its own switch or the global switch is on.
+- Reduce-only on an underlying of binary options, such as BTC-USD, also stops new bets on all of its binaries, so the
+  one instruction closes the underlying's ladders to new risk. Sales back, and a close-out's, go on.
 
 1. Choose the scope. To list each market's id and symbol, run:
 

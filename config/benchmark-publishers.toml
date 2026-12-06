@@ -35,3 +35,26 @@ endpoint = "https://www.rba.gov.au/statistics/tables/csv/f1-data.csv"
 [[benchmarks.sources]]
 publisher = "tona"
 endpoint = "https://www.stat-search.boj.or.jp/ssi/mtshtml/csv/fm01_d_1_en.csv"
+
+# The binary options worker's source, a second separate operator service beside the benchmark worker: it reads each
+# listed underlying's 30-day volatility index and signs it as the level binary options are priced from, clamped to
+# what the engine allows a set to take now. Without it no binary options trade, since a level lapses after its
+# staleness. Run `engine admin --config <config> --pin <attested TLS hash> sync-binary-vol --watch` as its own
+# service; only that process receives OPERATOR_KEY_FILE, and its alerts need `url_env` as the benchmark worker's do.
+# A volatility index reading is taken as it stands to the minute: the worker refuses one older than max_age, one
+# further than sanity_margin_bps outside an underlying's bounds and one max_jump_bps from a level that still prices.
+[binary_vol]
+source = "https://www.deribit.com/api/v2/public/get_volatility_index_data" # the owner decided on 2026-12-06 to read Deribit's 30-day volatility index
+interval = "60s"
+timeout = "10s"
+max_age = "10m"
+sanity_margin_bps = 2000
+max_jump_bps = 3000
+
+[[binary_vol.underlyings]]
+market = 1 # BTC-USD
+currency = "BTC"
+
+[[binary_vol.underlyings]]
+market = 2 # ETH-USD
+currency = "ETH"

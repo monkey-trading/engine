@@ -7,6 +7,7 @@ use alloy_primitives::B256;
 use crate::access::{AccessDeposit, HeldDeposit};
 use crate::deposits::RecordedDeposit;
 use crate::engine::Engine;
+use crate::merkle::binaries::exit_position;
 use crate::merkle::credits::{unfinalised_credit, unfinalised_credit_key};
 use crate::merkle::leaf::{
     deposit_key, deposit_transaction_key, emission_ledger_hash, emission_ledger_key, legacy_deposit_key,
@@ -87,7 +88,8 @@ impl Engine {
         updates.extend(holders.into_iter().map(|id| {
             let value = self.accounts.get(&id).map(|acct| {
                 let mut leaf = AccountLeaf::of(acct);
-                let mut markets: Vec<_> = acct.positions.keys().copied().collect();
+                let mut markets: Vec<_> = acct.positions.keys().chain(acct.binaries.keys()).copied().collect();
+                markets.sort_unstable();
                 // From `V95` an account's senior notes are a position at the notes' market, the highest id.
                 if self.note_position(id).is_some() {
                     leaf.open_positions += 1;
@@ -173,8 +175,11 @@ impl Engine {
             let value = levels.map(|levels| (levels_hash(&levels), LeafValue::Levels(levels)));
             LeafUpdate::valued(levels_key(id, market), value)
         }));
+        updates.extend(self.binary_leaves(&changed.positions));
         updates.extend(changed.positions.iter().map(|&(id, market)| {
-            let position = self.accounts.get(&id).and_then(|acct| acct.positions.get(&market)).copied();
+            let position = self.accounts.get(&id).and_then(|acct| {
+                acct.positions.get(&market).copied().or_else(|| acct.binaries.get(&market).map(exit_position))
+            });
             let value = position.map(|position| (position_hash(&position), LeafValue::Position(position)));
             LeafUpdate::valued(position_key(id, market), value)
         }));

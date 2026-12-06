@@ -158,6 +158,9 @@ impl NodeConfig {
         if let Some(benchmarks) = &self.benchmarks {
             benchmarks.validate(self)?;
         }
+        if let Some(binary_vol) = &self.binary_vol {
+            binary_vol.validate(self)?;
+        }
         if let Some(archive) = &self.archive {
             archive.validate(self.tee.provider == TeeProvider::Mock)?;
             archive.validate_window(

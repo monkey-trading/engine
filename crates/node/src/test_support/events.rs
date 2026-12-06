@@ -4,6 +4,7 @@ use alloy::primitives::B256;
 use engine_core::Fixed;
 use engine_core::access::{AccessReject, EligibilityClass};
 use engine_core::awards::{AwardApproved, AwardPaid, Severity};
+use engine_core::binary::{BinaryFilled, BinaryListed, BinaryPayoutRow, BinarySettled, ExpiryKind};
 use engine_core::carry::{CarrySource, StateCarried};
 use engine_core::corporate::{Adjustment, CorporateAction};
 use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositReject, DepositStatus};
@@ -77,6 +78,7 @@ pub fn every_event() -> Vec<Event> {
         Reject::TrailOutOfRange { bps: 5_001, min_bps: 30, max_bps: 5_000 },
         Reject::TooManyTrails { max: 100_000 },
         Reject::OcoUnsupported,
+        Reject::BinaryUnavailable { reason: "the strike is past its cut-off".into() },
     ];
     let reasons: Vec<Reject> = reasons.into_iter().chain(guaranteed::rejects(amount)).collect();
     for reason in &reasons {
@@ -120,6 +122,7 @@ pub fn every_event() -> Vec<Event> {
             | Reject::LevelTooClose { .. }
             | Reject::LevelsUnsupported
             | Reject::KnockOutUnavailable { .. }
+            | Reject::BinaryUnavailable { .. }
             | Reject::SubAccountsUnavailable
             | Reject::SubAccountRefused
             | Reject::NotCredited
@@ -408,6 +411,34 @@ pub fn every_event() -> Vec<Event> {
             amount,
             reason: Reject::TransferTarget,
         }),
+        Event::BinaryListed(BinaryListed {
+            market: 1 << 30,
+            underlying: market,
+            kind: ExpiryKind::Daily,
+            strike: amount,
+            expiry_ms: 9,
+        }),
+        Event::BinaryFilled(BinaryFilled {
+            account,
+            market: 1 << 30,
+            side: Side::Buy,
+            qty: amount,
+            price: Fixed::ONE,
+            cash: -amount,
+            held: amount,
+        }),
+        Event::BinarySettled(BinarySettled {
+            market: 1 << 30,
+            strike: amount,
+            expiry_ms: 9,
+            average: Some(amount),
+            yes: true,
+            void: false,
+            holders: 1,
+            paid: amount,
+            payouts_root: B256::repeat_byte(4),
+        }),
+        BinaryPayoutRow { account, market: 1 << 30, qty: amount, payout: amount }.event(),
     ]);
     covered::every_variant(&events);
     events

@@ -103,7 +103,6 @@ impl Engine {
             .zip(req.auth.as_ref())
             .map(|(domain, auth)| order_hash(&domain, req, auth.nonce, auth.expires_at))
             .unwrap_or_default();
-        // From `V103` an order in a knock-out market fills in the underlying's direction (`validate_turned`).
         let checked = authorised
             .and_then(|()| {
                 self.check_access(Some(req.account), None, request_hash, evidence, false, true)
@@ -112,6 +111,7 @@ impl Engine {
             .and_then(|()| self.validate_turned(req));
         match checked {
             Err(reason) => reject(reason, events),
+            Ok(_) if self.binary_spec(req.market).is_some() => self.fill_binary(req, events),
             Ok(turned) => self.place_validated(turned.as_ref().unwrap_or(req), FillCause::Order, events),
         }
     }

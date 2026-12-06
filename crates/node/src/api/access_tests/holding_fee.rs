@@ -102,6 +102,7 @@ async fn dev_scenario_a_gain_pays_the_fee_its_hold_gives_and_the_fee_moves_only_
             corporate_bounds: None,
             portfolio_grid: None,
             options: None,
+            binaries: None,
             effective_at: due,
             score_tiers: None,
         })
@@ -141,6 +142,7 @@ async fn dev_scenario_a_gain_pays_the_fee_its_hold_gives_and_the_fee_moves_only_
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at: due,
         score_tiers: None,
         volume_tiers: None,

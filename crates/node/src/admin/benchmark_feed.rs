@@ -1,7 +1,9 @@
 //! The separate publisher worker: it alone holds the operator key and uses the signed admin API.
 //! Without `--watch` it fetches and signs one snapshot. It shares the operator nonce with every other
 //! admin client and reads it before each fetch, so a signed admin change made while it fetches
-//! consumes that nonce and the stale attempt cannot apply its observations under the new schedule.
+//! consumes that nonce and the stale attempt cannot apply its observations under the new schedule. The key and the
+//! nonce are shared with the binary options worker and hand-signed changes too, so an attempt whose nonce another
+//! signer took runs again, a few times at most.
 //! A watching worker follows the node's durable rollover schedule (`benchmark_watch`), fetching at
 //! once on a change, and reads `GET /v1/benchmarks` (the next rollover, the retained history, any
 //! undated rate the cap measures from, and the protocol version) so a snapshot covers downtime
@@ -24,7 +26,7 @@ use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
 use crate::admin::input::NonceView;
-use crate::admin::{CALL_TIMEOUT, EXPIRES_IN_MS, NodeApi, benchmark_watch, call, sign, submit};
+use crate::admin::{CALL_TIMEOUT, EXPIRES_IN_MS, NodeApi, benchmark_watch, call, retry_nonce_conflict, sign, submit};
 use crate::benchmarks;
 use crate::config::NodeConfig;
 
@@ -94,32 +96,45 @@ pub(super) async fn run(
                     }
                 }, if watch && preflight.is_some() => {},
             }
+            // Another signer (the volatility worker, or a hand-signed change) may take the nonce between its read and
+            // the submission. The whole attempt then runs again, so the nonce still fences off a fetch made under an
+            // older schedule, and a few conflicts in a row are tolerated.
             let attempt = async {
-                // A signed schedule change consumes this nonce, fencing off an older fetch.
-                let path = format!("/v1/accounts/{}/nonce", operator.address);
-                let NonceView { next_nonce } = call(node, Method::GET, &path, None).await?;
-                let state: BenchmarkState = call(node, Method::GET, "/v1/benchmarks", None).await?;
-                rollover = state.rollover.clone();
-                if rollover.is_none() {
-                    bail!("node genesis is still pending trusted time");
+                let mut conflicts = 0;
+                loop {
+                    let once: anyhow::Result<AdminRequest> = async {
+                        // A signed schedule change consumes this nonce, fencing off an older fetch.
+                        let path = format!("/v1/accounts/{}/nonce", operator.address);
+                        let NonceView { next_nonce } = call(node, Method::GET, &path, None).await?;
+                        let state: BenchmarkState = call(node, Method::GET, "/v1/benchmarks", None).await?;
+                        rollover = state.rollover.clone();
+                        if rollover.is_none() {
+                            bail!("node genesis is still pending trusted time");
+                        }
+                        let now = clock();
+                        checked_horizon(now, budget)?;
+                        let batch = benchmarks::snapshot(settings, &client, &state, state.date_at(now)).await?;
+                        let expires_at = checked_horizon(clock(), EXPIRES_IN_MS)?;
+                        let req = sign(key, operator, AdminCommand::SetBenchmarkRates(batch), next_nonce, expires_at);
+                        let events = submit(node, &req).await?;
+                        if let Some(reason) = events.iter().find_map(|event| match event {
+                            Event::AdminRejected { reason } => Some(reason),
+                            _ => None,
+                        }) {
+                            bail!("benchmark snapshot rejected: {reason}");
+                        }
+                        info!(
+                            alert_resolved = "benchmark_sync_failed",
+                            "signed benchmark snapshot sequenced with nonce {next_nonce}"
+                        );
+                        anyhow::Ok(req)
+                    }
+                    .await;
+                    match once {
+                        Err(err) if retry_nonce_conflict(&err, &mut conflicts, "benchmark snapshot") => {}
+                        done => return done,
+                    }
                 }
-                let now = clock();
-                checked_horizon(now, budget)?;
-                let batch = benchmarks::snapshot(settings, &client, &state, state.date_at(now)).await?;
-                let expires_at = checked_horizon(clock(), EXPIRES_IN_MS)?;
-                let req = sign(key, operator, AdminCommand::SetBenchmarkRates(batch), next_nonce, expires_at);
-                let events = submit(node, &req).await?;
-                if let Some(reason) = events.iter().find_map(|event| match event {
-                    Event::AdminRejected { reason } => Some(reason),
-                    _ => None,
-                }) {
-                    bail!("benchmark snapshot rejected: {reason}");
-                }
-                info!(
-                    alert_resolved = "benchmark_sync_failed",
-                    "signed benchmark snapshot sequenced with nonce {next_nonce}"
-                );
-                anyhow::Ok(req)
             };
             // A POST may already be durable: finish its acknowledgement before the next attempt.
             let attempt = tokio::select! {

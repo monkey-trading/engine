@@ -110,6 +110,7 @@ case_ pull_request "rust $anvil" crates/node/src/custody/tests/election_scenario
 case_ pull_request "rust scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/core/tests/hot_path_benchmark.rs
 case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark.rs
 case_ pull_request "rust scenario_tests" crates/core/tests/launch_book_benchmark/cases.rs
+case_ pull_request "rust scenario_tests" crates/core/tests/binaries_benchmark.rs
 case_ pull_request "rust scenario_tests" crates/node/src/stats/launch_bench.rs
 case_ pull_request "rust scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
   crates/node/src/api/access_tests/flow_report.rs scripts/dev-flow-report.sh

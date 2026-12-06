@@ -389,6 +389,16 @@ fn a_series_takes_no_order() {
 }
 
 #[test]
+fn a_series_has_no_maximum_leverage_in_the_margin_standing() {
+    let mut h = launched();
+    let when = expiry(&h, 30);
+    list(&mut h, series(FIRST, OptionKind::Call, "100000", when));
+    let standing = h.engine.margin_standing(common::Client::new(1).account).expect("a credited account");
+    assert!(!standing.max_leverage.contains_key(&FIRST), "{:?}", standing.max_leverage);
+    assert!(standing.max_leverage.contains_key(&BTC), "an ordinary market keeps its leverage");
+}
+
+#[test]
 fn a_series_takes_no_venue_quotes() {
     let mut h = launched();
     let when = expiry(&h, 30);

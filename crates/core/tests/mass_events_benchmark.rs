@@ -1,7 +1,7 @@
 //! The commands that act on every holder of a market, or on every account, at once, on a launch-scale
 //! book (#907): 100k accounts at `ProtocolVersion::LATEST` on the production genesis's 34 markets
-//! (`common::launch_book`, dealt out by `Mix::proposal`), each case on a book of its own, since a mass
-//! event changes the book it runs on. Each prints its time and what it emitted as
+//! (`common::launch_book`, dealt out by `Mix::proposal`), or for a binary expiry's settlement 100k accounts each
+//! holding one of its strikes, each case on a book of its own, since a mass event changes the book it runs on. Each prints its time and what it emitted as
 //! `MASS <case> us=<microseconds> events=<n> ...`, then its standing against #904's 500 ms bar as
 //! `LAUNCH bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar,
 //! scaled to the runner and run once more when it breaks it (`common::rerun`), except an activation and the
@@ -16,6 +16,8 @@ mod report;
 #[path = "mass_events_benchmark/support.rs"]
 mod support;
 
+#[path = "mass_events_benchmark/binaries.rs"]
+mod binaries;
 #[path = "mass_events_benchmark/closeouts.rs"]
 mod closeouts;
 #[path = "mass_events_benchmark/closes.rs"]

@@ -211,6 +211,15 @@ pub enum Event {
     },
     /// From `V97`, a guaranteed stop fired.
     GuaranteedStopFilled(GuaranteedStopFill),
+    /// From `V107`, the engine listed a binary.
+    BinaryListed(crate::binary::BinaryListed),
+    /// From `V107`, a contract of a binary was bought, sold back or opened short.
+    BinaryFilled(crate::binary::BinaryFilled),
+    /// From `V107`, a binary settled or was voided, with the root over its holders' payouts.
+    BinarySettled(crate::binary::BinarySettled),
+    /// A holder's payout at a binary's settlement as the account history lists it: a row of the settlement's derived
+    /// output (`Engine::take_derived`), which no command logs.
+    BinaryPayout(crate::binary::BinaryPayoutRow),
     CloseOut {
         account: AccountId,
         equity: Fixed,

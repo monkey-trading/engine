@@ -10,10 +10,13 @@ use engine_core::{Engine, Fixed};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 
+use crate::sequencer::Sequencer;
 use crate::throttle::{REALERT_AFTER, Throttle};
 
+pub(crate) mod binary_vol;
 mod loss;
 mod notes;
+pub(super) use binary_vol::{BinaryVolAlert, Levels};
 pub(super) use loss::LossAlert;
 pub(super) use notes::NotesAlert;
 
@@ -42,6 +45,15 @@ struct BenchmarkConditions {
     missing: Option<bool>,
     undated: Option<bool>,
     stale: Option<bool>,
+}
+
+impl Sequencer {
+    /// Takes the house's standing after a command into the alerts that read it: deficit, notes and binary levels.
+    pub(super) fn note_alerts(&mut self) {
+        self.deficit.note(self.engine.house_nav());
+        self.notes_alert.note(self.engine.notes_redemption_held());
+        self.binary_vol_alert.note(&Levels::read(&self.engine));
+    }
 }
 
 impl DeficitAlert {

@@ -61,6 +61,9 @@ impl Engine {
         if underlying.knock_out.is_some() || underlying.option.is_some() {
             return Err("a knock-out market's underlying is neither a knock-out market nor an option series".into());
         }
+        if underlying.binary.is_some() {
+            return Err("a knock-out market's underlying is not a binary".into());
+        }
         if !takes_terms_of(spec, underlying) {
             return Err("a knock-out market takes its underlying's schedule, price rules, quote currency, financing, \
                         contracts, spread bands, minimum level distance and guaranteed-stop terms"

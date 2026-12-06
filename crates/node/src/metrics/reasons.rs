@@ -3,7 +3,7 @@
 use engine_core::event::Reject;
 
 /// Every `kind` a typed rejection reason can have; see `reject_kind`.
-pub(super) const REJECT_KINDS: [&str; 55] = [
+pub(super) const REJECT_KINDS: [&str; 56] = [
     "access",
     "payout_unavailable",
     "unknown_market",
@@ -59,6 +59,7 @@ pub(super) const REJECT_KINDS: [&str; 55] = [
     "guaranteed_stop_too_far",
     "guaranteed_stop_cap",
     "knock_out_unavailable",
+    "binary_unavailable",
 ];
 
 /// A price rejection's reason, read from the engine's text. Tests sequence each rejection through
@@ -137,5 +138,6 @@ pub(super) fn reject_kind(reason: &Reject) -> &'static str {
         Reject::GuaranteedStopTooFar { .. } => "guaranteed_stop_too_far",
         Reject::GuaranteedStopCap { .. } => "guaranteed_stop_cap",
         Reject::KnockOutUnavailable { .. } => "knock_out_unavailable",
+        Reject::BinaryUnavailable { .. } => "binary_unavailable",
     }
 }

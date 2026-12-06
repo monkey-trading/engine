@@ -27,5 +27,6 @@ impl Engine {
         self.start_guaranteed_stops(version);
         self.start_owner_standing(version);
         self.start_knock_outs(version);
+        self.start_binaries(version);
     }
 }

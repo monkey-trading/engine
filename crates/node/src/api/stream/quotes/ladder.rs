@@ -97,6 +97,12 @@ pub(super) fn market_quote(
         bid: Vec::new(),
         close: None,
     };
+    // A binary's prices are `GET /v1/binaries`'s; its order is no CFD fill the ladder could step through.
+    if market.spec.binary.is_some() {
+        quote.unavailable =
+            Some(Reject::BinaryUnavailable { reason: "a binary has no ladder: see /v1/binaries".into() });
+        return Some(quote);
+    }
     let mid = market.index(engine.now()).map(|index| index.mid);
     let priced = match (market.open, mid, engine.live_fx(market_id)) {
         (false, ..) => Err(Reject::MarketClosed),

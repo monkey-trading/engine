@@ -114,7 +114,7 @@ fn a_sub_account_that_never_traded_takes_its_owners_benefits_and_margin_floor() 
     fill(&mut h, &stranger, stranger.account, (BTC, Side::Buy, "0.1"), "100000");
     h.advance_to(h.engine.next_rollover().expect("scheduled"));
     h.cmd(Command::Tick);
-    let rows = h.engine.take_derived();
+    let rows = h.engine.take_derived().financing;
     let charged = |account: AccountId| {
         rows.iter().find(|row| row.account == account && row.market == BTC).map(|row| row.amount).expect("financed")
     };

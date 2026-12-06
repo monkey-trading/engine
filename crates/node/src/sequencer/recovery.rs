@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::log::ReplayWorkers;
+use crate::sequencer::alerts::{BinaryVolAlert, Levels};
 use crate::sequencer::replay::Replay;
 
 mod validation;
@@ -300,6 +301,7 @@ impl Sequencer {
             deficit: DeficitAlert::default(),
             loss: LossAlert::default(),
             notes_alert: NotesAlert::after_start(queued_redemptions),
+            binary_vol_alert: BinaryVolAlert::default(),
             benchmark_alerts: BenchmarkAlerts::default(),
             access_alerts,
             operator: cfg.operator,
@@ -366,6 +368,9 @@ impl Sequencer {
             let _span = info_span!("command", id = sequencer.engine.last_seq()).entered();
             sequencer.deficit.note(sequencer.engine.house_nav());
             sequencer.notes_alert.note(sequencer.engine.notes_redemption_held());
+            let levels = Levels::read(&sequencer.engine);
+            sequencer.binary_vol_alert = BinaryVolAlert::after_start(!levels.none_set());
+            sequencer.binary_vol_alert.note(&levels);
             // A gated node pauses withdrawals until its first reconciliation proves the books.
             sequencer.metrics.withdrawals_paused.set(i64::from(sequencer.gate.is_some()));
         }

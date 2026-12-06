@@ -90,6 +90,10 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::PositionLevelsSet { .. }
             | Event::PositionLevelTriggered { .. }
             | Event::GuaranteedStopFilled(_)
+            | Event::BinaryListed(_)
+            | Event::BinaryFilled(_)
+            | Event::BinarySettled(_)
+            | Event::BinaryPayout(_)
             | Event::PositionLevelsRemoved { .. }
             | Event::SubAccountOpened(_)
             | Event::SubAccountRejected(_)

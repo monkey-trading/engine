@@ -42,7 +42,7 @@ fn every_rollover_derives_the_rows_the_earlier_rule_logs_and_moves_cash_alike() 
             let until = if catch_up { book.h.engine.params().unwrap().rollover.next_after(due) } else { due };
             book.h.advance_to(until);
             let events = book.apply(Command::Tick);
-            (events, book.h.engine.take_derived())
+            (events, book.h.engine.take_derived().financing)
         });
         let rows: Vec<Event> = logged.iter().filter(|e| matches!(e, Event::Financing { .. })).cloned().collect();
         assert!(!rows.is_empty(), "rollover {step} finances positions");

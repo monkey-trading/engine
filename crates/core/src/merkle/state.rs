@@ -283,6 +283,12 @@ impl Engine {
         self.changed.positions.insert((account, market));
     }
 
+    /// Records that `account`'s holding in the binary `market` changed, for the state root. The close-out index reads
+    /// no binary holding, so it is not told.
+    pub(crate) fn record_binary(&mut self, account: AccountId, market: MarketId) {
+        self.changed.positions.insert((account, market));
+    }
+
     /// Records that `account`'s resting order `order_id` was added or removed, for the state root.
     pub(crate) fn record_order(&mut self, account: AccountId, order_id: OrderId) {
         self.changed.orders.insert((account, order_id));

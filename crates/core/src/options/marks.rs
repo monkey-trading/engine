@@ -93,6 +93,9 @@ impl Engine {
         {
             return Err("an option is on a USD market that is neither an option series nor a knock-out market".into());
         }
+        if underlying.spec.binary.is_some() {
+            return Err("an option is not on a binary".into());
+        }
         if matches!(underlying.spec.asset_class, AssetClass::Equity | AssetClass::Index) {
             return Err("an option's underlying takes no dividend or split, which would move its strike".into());
         }

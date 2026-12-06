@@ -1,12 +1,11 @@
 //! V19 deterministic dev scenario through the real publisher worker, signed admin API, TLS, and log:
-//! financing charged at each rollover's dated rate, across a restart that holds for the worker's
-//! snapshot over unpaid rollovers, and a restart with none unpaid that does not wait for it.
+//! financing charged at each rollover's dated rate, across a restart that holds for the worker's snapshot over
+//! unpaid rollovers, and a restart with none unpaid that does not wait for it.
 
 use super::*;
-use std::fs;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+use std::{fs, path::Path};
 
 use axum::http::StatusCode;
 use clap::Parser;
@@ -29,7 +28,7 @@ use crate::log::{LogEntry, Manifest};
 use crate::sequencer::fixture_tests::replay_trusted as replay;
 use crate::sequencer::{Request as SeqRequest, Sequencer, SequencerConfig};
 use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config_on};
 use crate::tls::{TlsIdentity, serve};
 
 const START: Millis = 1_792_504_800_000;
@@ -37,6 +36,7 @@ const FIRST: Millis = 1_792_530_000_000; // 20 Oct 2026 21:00 UTC = 22:00 London
 const RESTART: Millis = FIRST + 2 * 86_400_000 + 1;
 const TRADER: AccountId = AccountId([0xaa; 20]);
 
+mod binary_vol;
 mod operator_bounds;
 mod recovery;
 mod retention;
@@ -346,23 +346,24 @@ impl Node {
         api_clock: Arc<dyn Clock>,
         wrap: impl FnOnce(Router) -> Router,
     ) -> Self {
-        Self::launch(dir, at, api_clock, wrap, engine_core::protocol::ProtocolVersion::V23).await
+        Self::launch(dir, at, api_clock, wrap, engine_core::protocol::ProtocolVersion::V23, &dev_config().genesis).await
     }
 
-    /// A node under `protocol`, the latest it activates, or the legacy rules at `V23`.
+    /// A node under `protocol`, the latest it activates, or the legacy rules at `V23`, on `genesis`.
     async fn launch(
         dir: &Path,
         at: Millis,
         api_clock: Arc<dyn Clock>,
         wrap: impl FnOnce(Router) -> Router,
         protocol: engine_core::protocol::ProtocolVersion,
+        genesis: &crate::config::Genesis,
     ) -> Self {
         let clock = Arc::new(TestClock::at(at));
         let key = Arc::new(EnclaveKey::test_key());
         let (stream, _) = broadcast::channel(1024);
         let (manifest_tx, manifest) = watch::channel(Manifest::default());
         let (withdrawals, _) = mpsc::unbounded_channel();
-        let cfg = SequencerConfig { clock: clock.clone(), ..sequencer_config(dir, manifest_tx) };
+        let cfg = SequencerConfig { clock: clock.clone(), ..sequencer_config_on(dir, manifest_tx, genesis) };
         let operator = cfg.operator;
         let mut seq = Sequencer::recover(cfg, key.clone(), stream.clone(), withdrawals).unwrap();
         seq.wait_for_benchmarks().unwrap();
@@ -372,7 +373,7 @@ impl Node {
             seq.activate_legacy_protocol().unwrap();
         }
         if seq.needs_genesis() {
-            seq.genesis(&dev_config().genesis).unwrap();
+            seq.genesis(genesis).unwrap();
         }
         seq.trust(sample_around(clock.as_ref())).unwrap();
         let (tx, rx) = mpsc::channel(1024);

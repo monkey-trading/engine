@@ -1,0 +1,107 @@
+//! The caps on what the house could lose on a binary, checked when a fill adds to what its clients hold.
+//!
+//! The house keeps the premiums its clients paid in and pays 1 per winning contract, and a client may sell back at any
+//! time, taking its premium and its contracts out. So a cap bounds the loss the book could reach by holders leaving,
+//! not only the loss it has: if yes wins, the yes contracts held less the premiums the yes holders paid, since every no
+//! holder may by then have left; if no wins, the no contracts less the no holders' premiums. On one strike the cap
+//! bounds the larger of the two. Across an expiry's strikes the index settles at one place: every strike at or below it
+//! pays yes, every one above it no, and the cap bounds the worst such place of the sum. A USDC ceiling bounds a strike's
+//! larger side whatever the premiums.
+
+use super::BinarySpec;
+use crate::Fixed;
+use crate::engine::{Engine, MarketState};
+use crate::fixed::Rounding;
+use crate::types::MarketId;
+
+/// One strike's holdings: the yes and no contracts, and the premiums each side's holders have paid in and not had back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StrikeBook {
+    pub(crate) yes: Fixed,
+    pub(crate) no: Fixed,
+    pub(crate) yes_paid: Fixed,
+    pub(crate) no_paid: Fixed,
+}
+
+impl StrikeBook {
+    /// What the house loses if yes wins and every no holder has sold back, and if no wins and every yes holder has.
+    fn yes_loss(&self) -> Fixed {
+        self.yes - self.yes_paid
+    }
+
+    fn no_loss(&self) -> Fixed {
+        self.no - self.no_paid
+    }
+}
+
+impl MarketState {
+    /// The holdings of a binary market: the clients' quantity and cost read in the exit's convention, yes held at
+    /// entry 0 and no at entry 1, so the no contracts are the cost negated.
+    pub(crate) fn strike_book(&self) -> StrikeBook {
+        let no = -self.client_cost;
+        StrikeBook { yes: self.client_qty + no, no, yes_paid: self.binary_yes_paid, no_paid: self.binary_no_paid }
+    }
+}
+
+impl Engine {
+    /// The most the house could lose at the worst place `series`' expiry settles, over the strikes of its underlying's
+    /// binaries of its kind expiring then, with `market`'s book as `replaced` says: each strike's winning side less its holders'
+    /// premiums, summed.
+    fn worst_expiry_loss(&self, series: &BinarySpec, market: MarketId, replaced: StrikeBook) -> Fixed {
+        let mut strikes: Vec<(Fixed, StrikeBook)> = self
+            .markets
+            .values()
+            .filter_map(|m| {
+                let binary = m.spec.binary.as_ref()?;
+                (binary.underlying == series.underlying
+                    && binary.expiry_ms == series.expiry_ms
+                    && binary.kind == series.kind)
+                    .then(|| {
+                        let book = if m.spec.id == market { replaced } else { m.strike_book() };
+                        (binary.strike, book)
+                    })
+            })
+            .collect();
+        strikes.sort_by_key(|(strike, _)| *strike);
+        // Settling below every strike pays every no; each strike passed turns its payout from no to yes.
+        let mut loss: Fixed = strikes.iter().map(|(_, book)| book.no_loss()).sum();
+        let mut worst = loss;
+        for (_, book) in &strikes {
+            loss = loss - book.no_loss() + book.yes_loss();
+            worst = worst.max(loss);
+        }
+        worst
+    }
+
+    /// Checks a fill that takes `market`'s holdings from `before` to `after` against its caps: no measure of what the
+    /// house could lose may pass its cap unless the fill leaves it no higher than it was, so that a sell-back is
+    /// refused only where it raises a loss already over a cap that has since fallen.
+    /// Error cases:
+    /// - a strike whose larger side would pay more than its USDC ceiling, and more than before
+    /// - a strike whose worse side, less its holders' premiums, would exceed its share of house NAV, and be higher than before
+    /// - an expiry whose worst settlement would exceed its share of house NAV, and be higher than before
+    pub(crate) fn check_binary_caps(
+        &self,
+        market: MarketId,
+        before: StrikeBook,
+        after: StrikeBook,
+    ) -> Result<(), String> {
+        let spec = self.binary_spec(market).ok_or("not a binary market")?;
+        let terms = &spec.terms;
+        let nav = self.house_nav().max(Fixed::ZERO);
+        let over = |now: Fixed, then: Fixed, cap: Fixed| now > cap && now > then;
+        if over(after.yes.max(after.no), before.yes.max(before.no), terms.max_strike_payout_usdc) {
+            return Err("the strike's payout ceiling is reached".into());
+        }
+        let strike_cap = nav.mul_tenth_bps_rounded(terms.max_strike_payout_tenth_bps, Rounding::Down);
+        if over(after.yes_loss().max(after.no_loss()), before.yes_loss().max(before.no_loss()), strike_cap) {
+            return Err("the strike's share of the house's capital is reached".into());
+        }
+        let expiry_cap = nav.mul_tenth_bps_rounded(terms.max_expiry_payout_tenth_bps, Rounding::Down);
+        let worst = self.worst_expiry_loss(spec, market, after);
+        if over(worst, self.worst_expiry_loss(spec, market, before), expiry_cap) {
+            return Err("the expiry's share of the house's capital is reached".into());
+        }
+        Ok(())
+    }
+}

@@ -26,6 +26,7 @@ pub fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
 }
 
 /// This process's resident memory in MiB, from `ps`.
+#[allow(dead_code)]
 pub fn rss_mib() -> u64 {
     let out = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])

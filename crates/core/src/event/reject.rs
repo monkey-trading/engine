@@ -211,6 +211,12 @@ pub enum Reject {
     KnockOutUnavailable {
         reason: String,
     },
+    /// From `V107`, an order or request a binary market does not take: one that is not a whole number of contracts,
+    /// one past the cut-off or while the volatility level is stale, one that crosses zero or passes a cap, or the
+    /// quote moved past the client's bound.
+    BinaryUnavailable {
+        reason: String,
+    },
 }
 
 /// Which cap a guaranteed stop would have passed.

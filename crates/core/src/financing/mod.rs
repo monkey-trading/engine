@@ -2,7 +2,7 @@
 //! at them, and each account's balance written once. From `V80` the rollover logs one
 //! `Event::FinancingApplied` in place of an `Event::Financing` per position, with the root over each
 //! account's charges (`commitment`); the per-position rows are the command's derived output
-//! (`Engine::take_derived`), at the same amounts, in the same order.
+//! (`Engine::take_derived`, `DerivedOutput::financing`), at the same amounts, in the same order.
 
 use std::collections::BTreeMap;
 
@@ -28,14 +28,6 @@ struct Terms {
 }
 
 impl Engine {
-    /// The derived output of the last command applied, which the log does not carry: from `V80` a
-    /// rollover's row per position charged, the `Event::Financing` the rollover logged before it, in
-    /// that order, for each `Event::FinancingApplied` in turn. Taking them leaves none; the next
-    /// command's apply drops any left.
-    pub fn take_derived(&mut self) -> Vec<FinancingRow> {
-        std::mem::take(&mut self.derived)
-    }
-
     /// One day of financing, over `span` of a day, on every open position from `V18`: longs pay
     /// benchmark + markup, shorts receive benchmark - markup, the markup less the account's tier's
     /// discount from `V68`, at the rate dated for the rollover. A market with no mark, no rate, or a
@@ -74,7 +66,7 @@ impl Engine {
         }
         let derive = self.protocol_version >= ProtocolVersion::V80;
         if derive {
-            self.derived.reserve(rows.len());
+            self.derived.financing.reserve(rows.len());
         } else {
             events.reserve(rows.len());
         }
@@ -86,7 +78,7 @@ impl Engine {
             for charge in own {
                 self.house_cash += charge.amount;
                 let row = FinancingRow { account, market: charge.market, amount: charge.amount };
-                if derive { self.derived.push(row) } else { events.push(row.event()) }
+                if derive { self.derived.financing.push(row) } else { events.push(row.event()) }
             }
             if derive {
                 net += total;

@@ -280,7 +280,7 @@ jobs:
                   areas+=" rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart" ;;
                 # The latency budget's engine-core benchmarks, and the harness they share.
                 crates/core/tests/hot_path_benchmark* | crates/core/tests/launch_book_benchmark* \
-                  | crates/core/tests/mass_events_benchmark*)
+                  | crates/core/tests/mass_events_benchmark* | crates/core/tests/binaries_benchmark*)
                   areas+=" rust scenario_tests" ;;
                 # The harness, whose launch book the node load scenario also runs on.
                 crates/core/tests/common/*) areas+=" rust scenario_tests node_load soak recovery_scale" ;;
@@ -353,7 +353,7 @@ jobs:
                   | scripts/dev-multi-leg-orders.sh \
                   | scripts/dev-trailing-stops.sh \
                   | scripts/dev-guaranteed-stops.sh | scripts/dev-oco-orders.sh | scripts/dev-knock-outs.sh \
-                  | scripts/dev-option-marks.sh \
+                  | scripts/dev-option-marks.sh | scripts/dev-binary-options.sh \
                   | scripts/dev-daily-snapshots.sh | scripts/dev-member-snapshot-start.sh | scripts/dev-storage-alerts.sh \
                   | scripts/dev-history-retention.sh | scripts/dev-log-archive.sh | scripts/dev-snapshot-start.sh \
                   | scripts/dev-archive-read.sh | scripts/dev-snapshot-archive.sh | scripts/dev-log-tail.sh \
@@ -961,6 +961,8 @@ jobs:
         run: ./scripts/dev-knock-outs.sh
       - name: Run the option marks dev scenario
         run: ./scripts/dev-option-marks.sh
+      - name: Run the binary options dev scenario
+        run: ./scripts/dev-binary-options.sh
       - name: Run the spreads dev scenario
         run: ./scripts/dev-spreads.sh
       - name: Run the hybrid TLS key exchange dev scenario
@@ -1001,6 +1003,8 @@ jobs:
         run: cargo test -p engine-node --lib --locked sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1
       - name: Check a walk of BTC-USD on launch-scale books with accounts near their close-out level
         run: cargo test -p engine-core --test launch_book_benchmark --locked -- --ignored --nocapture --test-threads=1 launch_book_price_walk
+      - name: Check a BTC-USD price with binary ladders listed and held at 100k accounts
+        run: cargo test -p engine-core --test binaries_benchmark --locked -- --ignored --nocapture --test-threads=1
       - name: Check the level path of a price at 100k take-profit and stop-loss levels
         run: cargo test -p engine-core --lib --locked levels::tests::the_level_path -- --ignored --nocapture --test-threads=1
       - name: Check what a price waits behind the daily rollover and the MONKEY period close at 100k accounts

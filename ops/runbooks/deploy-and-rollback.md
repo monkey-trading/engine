@@ -1001,7 +1001,9 @@ template, so that a failed fetch is retried and a late publication arrives befor
 also signs before each rollover, and at once when the trading server's rollover schedule changes. A
 failed or refused submission is retried within 10 seconds. Without `--watch`, the worker signs one
 snapshot and exits. An administrative instruction signed while the worker fetches takes the
-worker's nonce, so that attempt is refused and the next one goes through.
+worker's nonce, so that attempt is refused and the worker fetches and signs again, up to three times, which keeps a
+snapshot fetched under an older schedule out. The binary options worker signs with the same key and takes the same
+nonces.
 
 After a long outage, a snapshot carries every missed day, up to 16,384 observations. **If the
 trading server refuses the snapshot as too large, with status 413, a trading server waiting for a
@@ -1020,6 +1022,15 @@ directory is `/data/alerts-benchmark-worker`. The worker opens the outbox before
 so the path must be creatable, writable by the worker's user, and persistent on the worker's own
 host. **If it is not, the worker exits with an error naming the path and signs nothing, and a
 restarted trading server sequences no ordinary instruction until a snapshot arrives.**
+
+### The binary options worker
+
+From protocol V107 binary options trade only while their underlyings' volatility levels are set, which a second
+worker of the same kind does: `engine admin sync-binary-vol --watch`, with `[binary_vol]` in the configuration, which
+`config/benchmark-publishers.toml` carries. Deploy it as the benchmark worker is deployed: a service of its own with
+`OPERATOR_KEY_FILE`, the trading server's pin, and its own alert outbox in a directory named after the outbox
+directory with `-binary-vol-worker` added. The owner approves the worker once, and not each level it signs.
+[Binary options](binary-options.md) gives what it does, its alerts and what to do when its source fails.
 
 ### The Certificate Transparency watcher
 

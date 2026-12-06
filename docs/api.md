@@ -134,7 +134,7 @@ maximum `limit`.
 | GET | `/v1/health` | Answers `ok` while the server runs |
 | GET | `/v1/status` | Whether the server takes orders, and if not, why not |
 | GET | `/v1/notice` | The operator's status notice |
-| GET | `/v1/markets` | Every market, with its specification, state and pricing |
+| GET | `/v1/markets` | Every market but a binary option's strikes, with its specification, state and pricing |
 | GET | `/v1/markets/{id}/marks` | One market's price history |
 | GET | `/v1/benchmarks` | Benchmark interest rates and the next financing rollover |
 | GET | `/v1/benchmarks/schedule` | The rollover schedule, for the operator's benchmark worker |
@@ -143,6 +143,7 @@ maximum `limit`.
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
+| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command settled, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
 | GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
@@ -176,6 +177,7 @@ maximum `limit`.
 | GET | `/v1/notes` | The senior notes' terms, totals, capacity and redemption queue |
 | POST | `/v1/notes/subscribe` | Moves an account's cash into senior notes |
 | POST | `/v1/notes/redeem` | Queues a redemption of an account's senior notes |
+| GET | `/v1/binaries` | Each underlying's volatility level and the binary options listed on it, with prices and capacity |
 | GET | `/v1/house` | The house's cash, net asset value, exposure and client positions |
 | GET | `/v1/house/positions` | One market's client positions by close-out price and by profit |
 | GET | `/v1/house/state` | The trading settings in force, pending notices and the latest checkpoint |
@@ -786,6 +788,7 @@ use.
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
+| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command settled, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
 | GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
@@ -807,7 +810,7 @@ prices.
 | `initial_margin` | The equity that a trade adding risk, or a withdrawal, must leave. It charges each band at the market's rate less the share the account's volume tier takes off (`volume.margin_discount_bps`, capped by the close-out level), rounded up to the basis point, and at least the tier's margin floor, and applies weekend margins, which the share does not lower, from two hours before a market's weekend gap. While the protocol parameters name offset groups, it is `portfolio_margin.initial_margin`. |
 | `maintenance_margin` | The equity below which the account is closed out, which is `margin` at the close-out level, or, while the protocol parameters name offset groups, `portfolio_margin.maintenance_margin`. |
 | `withdrawable` | The cash a withdrawal may take now. |
-| `max_leverage` | For every listed market, the most leverage a position opened now could reach, with the tier's margin discount taken off the market's margin bands. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
+| `max_leverage` | For every listed market but a binary strike or an option series, which take none, the most leverage a position opened now could reach, with the tier's margin discount taken off the market's margin bands. For a knock-out market it is set by the nearest level the account's tier allows, with the premium and the market's own band, and is zero where no level is allowed. |
 | `positions` | By market, each position's signed quantity `qty`, positive for long and negative for short, and its average entry price `entry`. A knock-out position is always positive, as described under [Knock-outs](#knock-outs). |
 | `orders` | By order id, each working order with its market, side, quantity, `kind`, `reduce_only`, `client_id`, any take profit and stop loss it will attach, and, for a leg of a pair of linked orders, the `link` to the other leg's order id. |
 | `toxicity` | The account's toxicity `score`; `fills`, the decayed count of trades behind the score; the `tier` that applies, or 0 for none; and `add_on_bps`, the spread that the tier adds. For a sub-account, its owner's, which the fills of all the owner's accounts move. |
@@ -820,6 +823,7 @@ prices.
 | `guaranteed_stops` | By market, the premium that each guaranteed stop would charge now on its position, in US dollars. The total is held back from `withdrawable` and counts in `initial_margin`. Absent while no position has one. |
 | `knock_outs` | By market, each knock-out position's `level`, the `premium` it would pay if the level were reached and its `margin`, the most the position can lose, the premium and margin in US dollars and the level in the market's quote currency. Both are held back from `withdrawable` and count in `initial_margin`. Absent while no position is a knock-out. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
+| `binaries` | By strike market, each binary option the account holds: `side` (`yes` or `no`), `contracts`, `paid_per_contract`, `sell_back`, what selling it back pays now (absent while the strike has no quote), and `payout_if_wins`, in US dollars, with the strike's `symbol`, `strike` and `expiry_ms`. A binary is not a position and holds no margin. Absent while the account holds none. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
 
@@ -958,8 +962,8 @@ the retention holds no event before its first command, so its history begins the
 `staking_rejected`, `distribution_allocated`, `operator_share_allocated`,
 `operator_share_withheld`, `award_approved`, `award_paid`, `sub_account_opened`, `sub_account_rejected`,
 `funds_transferred`, `funds_received`, `transfer_rejected`, `notes_subscribed`, `notes_redemption_queued`,
-`notes_redeemed` and `notes_rejected`. `sub_account_opened` and `sub_account_rejected` are in the owner's history
-only, not the sub-account's.
+`notes_redeemed`, `notes_rejected`, `binary_filled` and `binary_payout`. `sub_account_opened` and
+`sub_account_rejected` are in the owner's history only, not the sub-account's.
 
 Each daily rollover logs a single `financing_applied` event that covers every position it charges,
 and a rollover that charges nothing logs none. That event names the time the rollover charged for,
@@ -968,6 +972,12 @@ tree over each account's charges. The history still lists
 each position's charge as a `financing` event. The server derives those events from the rollover
 rather than reading them from the log, and gives each one an index past every event the command
 logged, so its cursor sorts after them.
+
+A binary strike's settlement works the same way. It logs a single `binary_settled` event that names the number of
+holders, the total paid to them and the root of a Merkle tree over their payouts. The history lists each holder's
+payout as a `binary_payout` event, with the `market`, the contracts held in `qty` (positive for yes and negative for
+no) and the `payout` paid into the account's cash. The server derives those events from the settlement, and gives
+each one an index past every event the command logged and past its `financing` events.
 
 The index keeps events for the period that `history.retention` sets, 30 days in production, counted
 back from the newest command, and the log keeps every event: an older event is in the public log and
@@ -996,11 +1006,32 @@ a proof against a root, and
 leaf and node hashes.
 
 The route answers only once the command is durable in the log. The server keeps the charges of the
-newest eight commands that ran a rollover, which is a week of rollovers, and stores older ones for
-the period that `history.retention` sets. It answers 404 for a command that is not yet durable, that
+newest sixteen commands that ran a rollover or a binary settlement, which is a week of each, and stores older
+ones for the period that `history.retention` sets. It answers 404 for a command that is not yet durable, that
 charged nothing, or whose charges it no longer holds, and, after a start from a daily snapshot, for
 a command before those the start checked, since the server proves stored charges only against the
 log it checked. A replay of the public log derives those charges again.
+
+### Binary payouts
+
+`GET /v1/accounts/{address}/binary-payouts/{seq}` returns the account's payout at each binary strike that the
+command at `seq` settled. Each payout comes with a proof, so a client can check it against the public log without
+seeing any other holder's payout. The answer holds `seq` and `settlements`, one entry for each strike:
+
+| Field | Meaning |
+| --- | --- |
+| `event` | Where the strike's `binary_settled` event sits in the log, written `<seq>:<index>`. |
+| `market` | The strike's market. |
+| `root` | The root that `binary_settled` logs over every holder's payout, zero when nobody held the strike. |
+| `proof` | The account's payout and its path to `root`, or `null` when the account held no contract of the strike. |
+
+A proof holds the `account`, the `market`, the contracts held in `qty`, the `payout`, the leaf's `index` among the
+holders in ascending order, their `count`, and the `siblings` from the leaf up. `BinaryPayoutProof::verify` in
+`engine-core` checks a proof against a root, and
+[`crates/core/src/binary/payouts.rs`](../crates/core/src/binary/payouts.rs) defines the leaf and node hashes.
+
+The route keeps and stores payouts as the financing route keeps and stores charges, and answers 404 in the same
+cases, and for a command that settled no strike anybody held.
 
 ### Proof of an account
 
@@ -1319,6 +1350,44 @@ The index it follows is the one the market trades at, so a high or low made whil
 When a level is reached, the engine produces `position_level_triggered`, naming the level and the
 order that closed the position, followed by that order's `fill`. Closing or reversing the whole
 position, or a close-out, removes both levels with `position_levels_removed`.
+
+### Binary options
+
+A binary option is a yes or no bet on where an underlying's index settles at an expiry, as
+[Binary options](trading-rules.md#binary-options) sets out. Each strike is a market of its own, whose id is at least
+`1073741824` and whose symbol names its underlying, expiry date, `D` or `W` and strike. `GET /v1/markets` leaves them
+out, and `GET /v1/binaries` lists them.
+
+A bet is the ordinary signed `POST /v1/orders` market order in a strike's market, in whole contracts. A `buy` takes
+yes up, or reduces no, at the yes ask, and a `sell` takes no, or reduces yes, at the yes bid. `kind.quoted` is the
+yes price the client expects. A fill carries `binary_filled` with the yes `price` it dealt at, the change in the
+account's `cash` and the contracts `held` after it, positive for yes and negative for no. A binary takes market
+orders only and no `take_profit`, `stop_loss`, `trail_bps` or `guaranteed_stop`. It has no preview, no quote ladder and
+no position map: each answers that the market is a binary. An order that the binary rules refuse produces
+`order_rejected` with this reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `binary_unavailable` | The rejection's `reason` says why: the strike is past its cut-off, the volatility level is missing or stale, the underlying has no index, the quote's spread would pass the expiry's largest, the quoted price moved past the order's bound, the order would turn yes into no or no into yes, the order adds while the market or its underlying is reduce-only, the price is more than the account's withdrawable cash, or a cap is reached. |
+
+When an expiry settles, its first command carries `binary_settled` for each strike, with the `average` the index
+settled at, `yes`, `void`, the number of `holders`, the total `paid` and the `payouts_root` over the holders'
+payouts. Each holder's history lists its `binary_payout`, with the contracts and the `payout` paid into its cash,
+and [Binary payouts](#binary-payouts) proves it against the root. The engine lists a ladder with `binary_listed`
+for each strike.
+
+`GET /v1/binaries` returns the binaries as the server's durable state holds them:
+
+| Field | Meaning |
+| --- | --- |
+| `now_ms` | The engine's time the answer is as of. |
+| `price_tick_bps` | The price tick, in basis points of the 1 US dollar a contract pays. |
+| `min_set_interval_ms` | The least time a set of an underlying's volatility level may come after its last. |
+| `underlyings` | Each underlying the protocol parameters name or that has a strike listed, with its `market`, `symbol` and `named`, whether the parameters still name it. A strike stays quotable after a notice drops its underlying, under the model it was listed with. |
+| `underlyings[].volatility` | The operator's level: `level_bps`, in basis points of one (4500 is 45 volatility points), `set_at_ms`, `staleness_ms`, `shortest_staleness_ms`, `prices`, whether it still prices under that model, `prices_until_ms`, and the `floor_bps` and `ceiling_bps` it is bound to. `staleness_ms` and the bounds are those of the model the underlying is quoted under: the parameters' while they name it, and after a notice dropped it the newest model a listed strike was listed with. `shortest_staleness_ms` is the least of that model's and every listed strike's own model, since a strike keeps the model it was listed with: set the level again within it for every strike to keep trading. Absent until one is set. While `prices` is false nothing on the underlying trades, and a strike listed under a shorter staleness stops at `set_at_ms + shortest_staleness_ms` while it is still true. |
+| `underlyings[].vol_range` | The least and most a set of the level may take now, `min_bps` and `max_bps`: the underlying's bounds narrowed by its steps over the last minute and the last hour. Absent while no terms or listed series name a model of the underlying. |
+| `underlyings[].expiries` | Each listed expiry, with its `kind` (`daily` or `weekly`), `expiry_ms`, `cutoff_ms`, from which nothing trades, and the settlement window's `settlement_window_start_ms` and `settlement_window_ms`. |
+| `expiries[].strikes` | Each strike's `market`, `symbol` and `strike`, its `yes` and `no` prices, each with `bid`, `ask` and `mid` in US dollars, whether it is `tradable` now and, when not, its `reason`: `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. The last means the strike or its underlying takes no new risk, by its own flag, every market's or a restriction, so only a sale of what is held trades; its prices are shown. Prices are absent while it has no quote. `capacity` gives the whole contracts a buy of `yes` and of `no` still takes under the caps, and is absent while the strike takes no buy. |
 
 ## Sub-accounts
 

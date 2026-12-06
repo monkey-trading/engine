@@ -347,6 +347,9 @@ impl Metrics {
             Event::Fill(fill) => {
                 self.fills.get_or_create(&MarketLabel { market: fill.market }).inc();
             }
+            Event::BinaryFilled(fill) => {
+                self.fills.get_or_create(&MarketLabel { market: fill.market }).inc();
+            }
             Event::OrderRejected { reason, .. } => {
                 rejection("order_rejected", reject_kind(reason));
             }

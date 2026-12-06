@@ -14,7 +14,7 @@ fn derived_rows_follow_the_logged_events_and_leave_the_prefix_the_log_gives() {
         [A, B, A].iter().zip(1..).map(|(account, market)| financing(*account, market)).collect();
     let logged = command(1, 100, Some(vec![deposit(A, 1), Event::AdminApplied]));
     let (mut index, _) = fixture("derived-rows", 1_000);
-    let taken = Taken { command: logged.clone(), derived: Some(Arc::new(rows.clone())) };
+    let taken = Taken { command: logged.clone(), derived: Some(Arc::new(rows.clone().into())) };
     index.ingest_taken(&[Taken { command: command(0, 50, None), derived: None }, taken]).expect("ingest");
     assert_eq!(index.head().command_prefix, prefix(&[command(0, 50, None), logged]), "the log's prefix");
     let page = index.page(PageQuery { kind: Some("financing".into()), ..query(A) }).expect("proved page");

@@ -25,6 +25,7 @@
 //! 11. The history serves the levels' events by kind; the public log replays to the same state and
 //!     events, and a restarted node recovers it and reports the same levels.
 
+mod binary_options;
 mod guaranteed_stops;
 mod knock_outs;
 pub(super) mod oco_scenario;
@@ -285,6 +286,11 @@ async fn dev_scenario_levels_close_a_whole_position_at_its_closing_price_and_fol
 /// request buckets, which refill once an hour, hold more than the scenario sends; and its genesis.
 pub(super) async fn levels_node(name: &str) -> (Node, Genesis) {
     levels_node_from(name, dev_config().genesis).await
+}
+
+/// `levels_node` on the dev genesis with its fixture binary options, which a test of them needs.
+pub(super) async fn binary_node(name: &str) -> (Node, Genesis) {
+    levels_node_from(name, crate::test_support::dev_config_with_binaries().genesis).await
 }
 
 /// `levels_node` over `genesis`, the dev genesis with edits.

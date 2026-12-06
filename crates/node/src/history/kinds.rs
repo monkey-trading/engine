@@ -2,7 +2,7 @@
 
 /// The `type` of every event that names an account: what the `kind` filter accepts. A kind's
 /// position is its authenticated history storage tag, so new kinds are only ever appended.
-pub const KINDS: [&str; 49] = [
+pub const KINDS: [&str; 51] = [
     "deposited",
     "deposit_rejected",
     "withdrawal_approved",
@@ -52,4 +52,6 @@ pub const KINDS: [&str; 49] = [
     "guaranteed_stop_filled",
     "multi_order_accepted",
     "multi_order_rejected",
+    "binary_filled",
+    "binary_payout",
 ];

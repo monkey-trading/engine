@@ -94,7 +94,7 @@ pub(crate) fn session(h: &mut Harness) {
 /// it, and their root is its root. Returns each rollover's rows and root.
 fn rollovers(h: &mut Harness, events: Vec<Event>) -> Vec<(Vec<FinancingRow>, B256)> {
     assert!(!events.iter().any(|e| matches!(e, Event::Financing { .. })), "no per-position event is logged");
-    let derived = h.engine.take_derived();
+    let derived = h.engine.take_derived().financing;
     let unrated: Vec<MarketId> = events
         .iter()
         .flat_map(|e| match e {

@@ -60,8 +60,8 @@ fn a_rollover_logs_one_aggregate_whose_rows_are_kept_and_derived_again_from_the_
     let [(positions, accounts, root)] = aggregates(&events)[..] else { panic!("one aggregate: {events:?}") };
     assert_eq!((positions, accounts), (4, 2), "two accounts, each long BTC and short ETH");
     let kept = rig.seq.derived.borrow().get(at).cloned().expect("the sequencer keeps the rows");
-    assert_eq!(kept.rows.len(), 4);
-    assert_eq!(ChargesTree::new(&kept.rows).root(), root);
+    assert_eq!(kept.rows.financing.len(), 4);
+    assert_eq!(ChargesTree::new(&kept.rows.financing).root(), root);
     rig.seq.flush().unwrap();
 
     // A history index reading the command back from the log with no rows kept derives them again,
@@ -145,9 +145,9 @@ async fn rows_gone_from_memory_come_from_the_store_while_they_give_the_logged_ro
 
     // Rows the host changed miss the logged root: the read answers none, and the history replays the
     // log, counts it, and stores the logged rows again.
-    let mut changed = rows.to_vec();
+    let mut changed = rows.financing.clone();
     changed[0].amount += engine_core::Fixed::ONE;
-    store().record(at, command.sequenced.ts, &changed).unwrap();
+    store().record(at, command.sequenced.ts, &changed.into()).unwrap();
     state.history = state.history.with_derived(gone(), Some(store()));
     assert!(matches!(read(state.clone()).await, Err(crate::api::ApiError::NotFound)));
     let replays = Counter::default();
@@ -167,7 +167,7 @@ fn three_missed_rollovers_log_one_entry_the_in_flight_bound_holds_at_any_book() 
     rig.move_to(due + 2 * DAY_MS + 100);
     let events = sequenced(&mut rig.seq, Command::Tick);
     let at = rig.seq.engine.last_seq().expect("a command");
-    let rows = rig.seq.derived.borrow().get(at).map(|derived| derived.rows.to_vec()).unwrap_or_default();
+    let rows = rig.seq.derived.borrow().get(at).map(|derived| derived.rows.financing.clone()).unwrap_or_default();
     rig.seq.flush().unwrap();
     let logged = command_at(&log_entries(&rig.dir), at);
     let bytes = line_bytes(&logged);
@@ -210,7 +210,7 @@ async fn the_history_index_lists_a_rollovers_rows_kept_replayed_or_rebuilt() {
     // Account 1's rows, newest first, each past the command's logged events.
     let account = access::account(1);
     let mut expected: Vec<(String, Event)> = (logged..)
-        .zip(rows.iter())
+        .zip(rows.financing.iter())
         .filter(|(_, row)| row.account == account)
         .map(|(index, row)| (format!("{at}:{index}"), row.event()))
         .collect();
@@ -349,7 +349,7 @@ fn the_rows_before_a_snapshot_are_derived_into_the_store() {
     let store = |name: &str| RowsStore::new(&scratch_dir(name), RETENTION.as_millis() as i64);
     let (through, running) = (store("rollover-derive-through-at"), AtomicBool::new(false));
     assert_eq!(through.derive_through(&rig.dir, at, &running).unwrap(), Some(1), "one rollover through it");
-    assert_eq!(through.derived(&rollover).unwrap().expect("its rows are kept").rows.len(), 4);
+    assert_eq!(through.derived(&rollover).unwrap().expect("its rows are kept").rows.financing.len(), 4);
     let before = store("rollover-derive-through-before");
     assert_eq!(before.derive_through(&rig.dir, at - 1, &running).unwrap(), Some(0));
     assert!(before.derived(&rollover).unwrap().is_none(), "the rollover is after the snapshot's command");
