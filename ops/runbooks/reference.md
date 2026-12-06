@@ -356,6 +356,80 @@ from the key itself, so a blob it holds is that key's and no other's.
 A promotion by the operator schedule installs a standby key's address alone, and its epoch checks ECDSA
 alone, until standby keys carry an ML-DSA half.
 
+The alpha vault predates the signer pair. On it, the timelock installs a signer with `setSigner(address)`
+and the address alone, `cast calldata 'setSigner(address)' $SIGNER`, and no blob is deployed.
+
+## Repoint the vault's ML-DSA verifier
+
+Use this procedure when the vault's `PqVerifier` refuses valid signatures, as a flaw in the verifier, the
+key store or the wrapper would cause. Checkpoints and withdrawals of an epoch that holds an ML-DSA key stop
+until the timelock's call executes, and the exit can start once no checkpoint has posted for
+`exitPeriod()`, so schedule the call as soon as the replacement checks out: the timelock's delay is 3 of the
+exit period's 14 days, as [Deadlines that run while the trading server is down](#deadlines-that-run-while-the-trading-server-is-down)
+describes. The vault keeps using `$PQ_VERIFIER` until the call executes, and uses the replacement from that
+block on, so the epoch's key must already be in the replacement's store then.
+
+1. Deploy the replacement from any account, as step 2 of
+   [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes: a new verifier or key
+   store only where the flaw lies, and a new `PqVerifier` over the verifier and the store. Set
+   `NEW_PQ_VERIFIER` to the new `PqVerifier` and `NEW_PQ_KEY_STORE` to its store.
+
+   **Changes the live system.** The owner must approve each deployment.
+
+2. Deploy into `$NEW_PQ_KEY_STORE` the key of the epoch in force, and the key of any `setSigner` that is
+   scheduled but not yet executed, as step 2 of
+   [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) describes with `$NEW_PQ_KEY_STORE` for
+   `$PQ_KEY_STORE`. The epoch's key id is `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`;
+   its key is the `pq_public_key` of the attestation of the trading server that holds the vault's signer.
+   A store that already held the key changes nothing.
+
+   **Changes the live system.** The owner must approve each transaction.
+
+3. Check the replacement, as a reviewer of the timelock proposal does too. Check its code and parts:
+
+   ```shell
+   cast code $NEW_PQ_VERIFIER --rpc-url $RPC
+   cast call $NEW_PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
+   cast call $NEW_PQ_VERIFIER 'keyStore()(address)' --rpc-url $RPC
+   ```
+
+   The code is that of `src/PqVerifier.sol` at the release's commit, built as `forge build` builds it; the
+   verifier is the one step 1 deployed or `$PQ_VERIFIER`'s, and the store is `$NEW_PQ_KEY_STORE`. Then check
+   each key of step 2 as step 3 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) checks it,
+   against `$NEW_PQ_KEY_STORE`. Last, run the replacement on the enclave's own signature from the last
+   checkpoint the vault accepted, `$TX`, the hash of that `postCheckpoint` transaction:
+
+   ```shell
+   cast calldata-decode 'postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)' $(cast tx $TX input --rpc-url $RPC)
+   ```
+
+   The command prints the seq, the root, whether it has a parent, the parent's seq and root, and the two
+   signatures. With them as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false), `$PARENT_SEQ`,
+   `$PARENT_ROOT` and `$PQ_SIGNATURE`:
+
+   ```shell
+   DIGEST=$(cast keccak $(cast concat-hex $(cast from-utf8 engine.checkpoint.v2) $(printf '%016x' $(cast chain-id --rpc-url $RPC)) $VAULT $(printf '%016x' $SEQ) $ROOT $HAS_PARENT $(printf '%016x' $PARENT_SEQ) $PARENT_ROOT))
+   cast call $NEW_PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC) $DIGEST $PQ_SIGNATURE --rpc-url $RPC
+   ```
+
+   The last command prints `0xde12c640`, `PqVerifier`'s magic value. **If it prints `0xffffffff`, or any
+   check above fails, do not schedule the call:** the replacement refuses the enclave's signature, or lacks
+   its key. A replacement that accepts every signature passes this check too, so the code check above is
+   what rules it out.
+
+4. Have the timelock point the vault at the replacement, as
+   [Calling a contract through the timelock](#calling-a-contract-through-the-timelock) describes:
+
+   ```shell
+   TARGET=$VAULT
+   DATA=$(cast calldata 'setPqVerifier(address)' $NEW_PQ_VERIFIER)
+   ```
+
+   **Changes the live system.** The owner must approve this contract call, and the multisig signs it.
+   `setPqVerifier` reverts with `ZeroAddress` for an address with no code. Once it executes,
+   `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints `$NEW_PQ_VERIFIER`, the next post
+   succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to the replacement's.
+
 ## Chain finality
 
 Production custody runs on Arbitrum One, whose chain id is 42161. The trading server uses two block

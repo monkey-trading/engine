@@ -353,7 +353,7 @@ again before the registry records it.**
 
      ```shell
      RUNTIME=$(tr -d '\n' < src/pq/f1600/f1600_170.hex)
-     cast send --create 0x61$(printf '%04x' $(( ${#RUNTIME} / 2 )))8061000b5f395ff3$RUNTIME --rpc-url $RPC --account <account>
+     cast send --rpc-url $RPC --account <account> --create 0x61$(printf '%04x' $(( ${#RUNTIME} / 2 )))8061000b5f395ff3$RUNTIME
      cast keccak $(cast code <helper address> --rpc-url $RPC)
      ```
 
@@ -367,8 +367,15 @@ again before the registry records it.**
      `forge create src/PqVerifier.sol:PqVerifier --constructor-args <verifier address> <key store address>`.
 
    Each `forge create` takes `--rpc-url $RPC --account <account> --broadcast`. The verifier and the key
-   store revert with `BadHelper` when the helper's code is not the pinned one. Set `PQ_VERIFIER` and
-   `PQ_KEY_STORE` to the last two addresses.
+   store revert with `BadHelper` when the helper's code is not the pinned one. Set `PQ_KEY_STORE` to the
+   key store's address and `PQ_VERIFIER` to `PqVerifier`'s, and check them before step 3:
+
+   ```shell
+   cast call $PQ_VERIFIER 'keyStore()(address)' --rpc-url $RPC
+   cast call $PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
+   ```
+
+   The commands print `$PQ_KEY_STORE` and the verifier's address.
 
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair, an
    address and a PQ key id, which are placeholders until [First deployment](#first-deployment) registers

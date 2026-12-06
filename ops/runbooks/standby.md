@@ -280,6 +280,9 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW $PQ_KEY_ID)
    ```
 
+   On the alpha vault, which predates the signer pair, deploy no blob and install the address alone:
+   `DATA=$(cast calldata 'setSigner(address)' $NEW)`.
+
    Any address other than the registered one reverts with
    `NotTheRegisteredEnclave(<given>, <registered>)`. Once the call executes, `checkpointSigner()`
    prints `$NEW`. The trading server resumes at the last checkpoint that the old key signed,
@@ -459,8 +462,8 @@ operator's admin key, and the people who can sign the timelock calls.
    cap.
 
 4. Boot the fallback on its own host, with the published log from a standby's copy or a mirror, and
-   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, as
-   steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
+   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, or
+   `setSigner($NEW)` on the alpha vault, as steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
 
    **Changes the live system.** The owner must approve the deployment and the contract call.
 

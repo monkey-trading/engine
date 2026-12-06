@@ -46,13 +46,16 @@ keys = json.load(open(FIX + "keys.json"))["keys"]
 case = json.load(open(FIX + "cases-random.json"))["cases"][0]
 pk = bytes.fromhex(keys[case["key"]]["pk"][2:])
 
-# The case's key, expanded and deployed afresh on Anvil, for its two pointers.
+# The case's key, deployed into the key store on Anvil if `measure.py` has not already, for its two pointers,
+# which the store answers whether this deploy stored the key or found it stored.
 deploy = bytes.fromhex(sel("deploy(bytes)")) + enc_bytes(pk)
 txh = rpc(ANVIL, "eth_sendTransaction", [{"from": FROM, "to": expander, "data": h(deploy), "gas": hex(30_000_000)}])
 rc = None
 while not rc:
     rc = rpc(ANVIL, "eth_getTransactionReceipt", [txh])
-d = bytes.fromhex([l for l in rc["logs"] if l["address"].lower() == expander.lower()][0]["data"][2:])
+key_id = subprocess.check_output(["cast", "keccak", h(pk)], text=True).strip()
+d = bytes.fromhex(rpc(ANVIL, "eth_call", [{"to": expander, "data": "0x" + sel("halves(bytes32)") + key_id[2:]},
+                                          "latest"])[2:])
 p0, p1 = "0x" + d[12:32].hex(), "0x" + d[44:64].hex()
 halves = [bytes.fromhex(rpc(ANVIL, "eth_getCode", [p, "latest"])[2:])[1:] for p in (p0, p1)]
 
@@ -70,7 +73,10 @@ for name, url in (("anvil", ANVIL), ("arbitrum", ARB)):
     block = rpc(url, "eth_blockNumber", [])
     out = {"chainId": int(rpc(url, "eth_chainId", []), 16), "block": int(block, 16)}
     for tx, (to, data, override) in txs.items():
-        params = [{"from": FROM, "to": to, "data": h(data)}, block, {a: {"code": code[a]} for a in override}]
+        # Empty storage for each overridden account, so the store's estimate is a first deploy's even where
+        # Anvil's store already holds the key.
+        params = [{"from": FROM, "to": to, "data": h(data)}, block,
+                  {a: {"code": code[a], "state": {}} for a in override}]
         out[tx] = int(rpc(url, "eth_estimateGas", params), 16)
     if name == "arbitrum":
         p = bytes.fromhex(rpc(url, "eth_call", [{"to": "0x000000000000000000000000000000000000006C",

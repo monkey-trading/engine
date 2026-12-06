@@ -113,7 +113,8 @@ keeps sequencing instructions.
 
 1. Have the timelock install a signer, as [New keys](key-recovery.md#new-keys) describes. To install
    the same trading server's key again, the timelock calls `setSigner(<address>, <PQ key id>)`, where
-   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds.
+   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds. On the alpha
+   vault, which predates the pair, it calls `setSigner(<address>)`.
 
    **Changes the live system.** The owner must approve this timelock call.
 
@@ -285,6 +286,13 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
    - **Pending work at the relayer that is not the trading server's, or a nonce that another
      transaction has used.** Posting pauses until you act. Follow step 4 of
      [`checkpoint_backlog`](#checkpoint_backlog).
+   - **A revert with `InvalidPqSignature`.** The vault refused the checkpoint's ML-DSA half. A post whose
+     gas limit is too low for the ML-DSA check, about 1.6 million gas of it, reverts with the same error;
+     the trading server's own posts take their estimate and a quarter more. If `checkpointSignerPq()` is not
+     the attested key's id, or `PQ_KEY_STORE`'s `blobs` names no blob for it, install the key as
+     [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes. Otherwise the
+     vault's verifier refuses valid signatures: follow
+     [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier).
 
 **How to tell it is resolved.** The alert resolves when a post succeeds.
 

@@ -13,10 +13,6 @@ import {ExitVerifier, HELD_DEPOSIT_LEAF, PENDING_DEPOSIT_LEAF} from "./ExitVerif
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {PqVerifier} from "./PqVerifier.sol";
 
-// The gas the vault's call to its `PqVerifier` is given: the verifier's own cap, `PqVerifier.VERIFY_GAS`, by
-// 64/63 for the call it makes, and the wrapper's cost (`test/PqVerifier.t.sol`).
-uint256 constant PQ_VERIFY_GAS = 2_100_000;
-
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits
 /// each deposit event once it is final, keyed by transaction hash and log index.
@@ -439,6 +435,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice Points the vault at another ML-DSA-65 verifier, as after a flaw in the one in use.
     function setPqVerifier(PqVerifier pqVerifier_) external onlyGovernance {
+        if (address(pqVerifier_).code.length == 0) revert ZeroAddress();
         emit PqVerifierChanged(address(pqVerifier), address(pqVerifier_));
         pqVerifier = pqVerifier_;
     }
@@ -679,7 +676,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @dev Reverts unless the epoch in force holds no PQ key or `pqSignature` is its key's over `digest`.
     /// A call that fails, returns other than one word, or returns another word, an address with no code
-    /// included, is a refusal.
+    /// included, is a refusal. The call takes all the gas left, so the only cap is the replaceable
+    /// `PqVerifier`'s; a call starved by a relayer's low gas limit is a refusal too.
     function _requirePq(bytes32 digest, bytes calldata pqSignature) private view {
         bytes32 keyId = signerPqAtEpoch[signerEpoch];
         // An epoch a promotion began checks ECDSA alone, until standby keys carry their ML-DSA half (#1602).
@@ -699,7 +697,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
             mstore(add(data, 68), 0x60)
             mstore(add(data, 100), length)
             calldatacopy(add(data, 132), pqSignature.offset, length)
-            let ok := staticcall(PQ_VERIFY_GAS, verifier, data, add(132, padded), 0, 32)
+            let ok := staticcall(gas(), verifier, data, add(132, padded), 0, 32)
             valid := and(and(ok, eq(returndatasize(), 32)), eq(mload(0), magic))
         }
         if (!valid) revert InvalidPqSignature();

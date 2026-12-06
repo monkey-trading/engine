@@ -16,7 +16,7 @@ not upgradeable. None of the contracts has been deployed to a public network yet
 | Contract | Where it runs | Purpose |
 | --- | --- | --- |
 | `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, records the enclave's signed checkpoints, pays withdrawals and USDC distribution claims proven against them, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's id; an epoch begun by a promotion has no ML-DSA key yet and checks ECDSA alone. |
-| `PqVerifier` | Arbitrum | Checks the ML-DSA-65 half of the enclave's signatures, over `engine.hybrid.v1` and the digest, through the pinned verifier under a fixed gas cap, reading the key's blob from `PqKeyStore` by its id. The timelock points the vault at another `PqVerifier` if this one fails. |
+| `PqVerifier` | Arbitrum | Checks the ML-DSA-65 half of the enclave's signatures, over `engine.hybrid.v1` and the digest, through the pinned verifier under a fixed gas cap, the only one on the check, reading the key's blob from `PqKeyStore` by its id. The timelock points the vault at another `PqVerifier` if this one fails. |
 | `PqKeyStore` | Arbitrum | Expands an ML-DSA-65 public key on chain into the blob the verifier reads, and stores it as contract code under the key's id, keccak-256 of the key, for anyone. A blob is only ever its key's expansion. |
 | `ZKNOX_dilithium65` | Arbitrum, vendored | ZKNox's ML-DSA-65 verifier (ZKNoxHQ/ETHDILITHIUM `mldsa-65` at `4c370bb`), with the Keccak-f[1600] helper it binds by code hash. It is unaudited, so the vault requires its ECDSA check as well. |
 | `ExitVerifier` | Arbitrum | The vault's proof checker for the exit. It values accounts at the last root and matches deposit receipts. Anyone can preview what an account's equity and credits register with `previewClaim`, which registers nothing, so a wallet can check its proof before the exit and during it. |
@@ -102,7 +102,7 @@ and the contracts must agree on, and the helper's code in `src/pq/f1600/`.
 | `test/mocks/` | Stand-in tokens, a contract wallet, an inbox and an `ArbSys` for the tests |
 | `test/fixtures/` | The withdrawal and hybrid signature vectors shared with the engine, the ML-DSA-65 vectors the verifier is held to, and recorded mainnet and Sepolia data for the seed relay |
 | `test/pq/` | The verifier's gas probe and the scripts that measured it on Anvil and Arbitrum |
-| `snapshots/` | The gas of an ML-DSA check, and of a hybrid checkpoint and withdrawal, from a cold start |
+| `snapshots/` | The gas of an ML-DSA check, and of a hybrid checkpoint and withdrawal, from a cold start, which CI holds the tests to |
 
 ## Deployment
 

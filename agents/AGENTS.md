@@ -798,8 +798,8 @@ an index: load only the rule whose hint matches the current action.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
   (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
   the digest and check ECDSA first, then the ML-DSA one over `engine.hybrid.v1 ‖ digest` through
-  `src/PqVerifier.sol` with a fixed gas cap, requiring one word holding its magic value, so an address
-  with no code refuses (#1600). `PqVerifier` holds no state: it reads the key's blob from
+  `src/PqVerifier.sol`, given all the gas left so the only cap is `PqVerifier`'s 2,000,000 on the
+  verifier, requiring one word holding its magic value, so an address with no code refuses (#1600). `PqVerifier` holds no state: it reads the key's blob from
   `src/pq/PqKeyStore.sol`, which expands any 1,952-byte key on chain into SSTORE2 code under keccak256
   of the key, for anyone, recording both halves' code hashes, and calls ZKNox's ML-DSA-65 verifier,
   vendored unchanged at `4c370bb` in `src/pq/zknox/` with its Keccak-f[1600] helper (`src/pq/f1600/`,
@@ -809,11 +809,13 @@ an index: load only the rule whose hint matches the current action.
   `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
   the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
   alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
-  `PqVerifier` (`setPqVerifier`). `test/VaultPq.t.sol` holds the composition to accepting, refusing and
+  `PqVerifier` (`setPqVerifier`, to a contract with code), and every other contract that checks ML-DSA
+  reads `vault.pqVerifier()`, so one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
   malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
   and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
   `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode
-  prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas.
+  prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas, which the
+  contracts job holds the tests to (`FORGE_SNAPSHOT_CHECK`).
   The constructor takes the token, the signer pair, its `PqVerifier`, an existing OpenZeppelin timelock
   with a nonzero delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,

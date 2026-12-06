@@ -579,8 +579,11 @@ jobs:
         run: forge fmt --check
       - name: Build
         run: forge build
+      # The gas figures in `snapshots/` must match the tests' measurements, which a run leaves unchanged.
       - name: Test
         run: forge test
+        env:
+          FORGE_SNAPSHOT_CHECK: "true"
 
   dev-vault-deposits:
     needs: changes

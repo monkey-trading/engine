@@ -1266,6 +1266,15 @@ Known limits:
   registry names no enclave's ML-DSA key.
 - The vault trusts the timelock's choice of `PqVerifier`. One that accepts every ML-DSA signature
   leaves the ECDSA check alone in force, as before the vault took the pair.
+- An epoch that a promotion begins holds no ML-DSA key, and its checkpoints and withdrawals carry ECDSA
+  alone, until standby keys carry an ML-DSA half. A quantum computer that recovered a promoted standby key
+  could sign for that epoch.
+- The on-chain ML-DSA-65 verifier is ZKNox's, from a branch of theirs with no audit that its authors no
+  longer develop, vendored unchanged and maintained as this project's own. Its agreement with three Rust
+  implementations on every published and generated vector is its regression suite. Because the vault
+  requires the ECDSA signature too, a flaw that accepted a forged ML-DSA signature would leave the ECDSA
+  check, and one that refused valid signatures would stop checkpoints and withdrawals until the timelock
+  repointed the vault, within the exit period.
 - The trading server learns of a pause or a retirement from finalized evidence. For up to one
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
