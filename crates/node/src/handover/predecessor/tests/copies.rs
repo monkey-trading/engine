@@ -119,10 +119,7 @@ async fn the_archive_restore_finishes_a_marked_cut_before_it_extends_the_copy() 
     // The first checkpoint that ends a listed segment, so the cut trims nothing and the restore extends it.
     let first = Manifest::load(&log).unwrap().segments.iter().find_map(|listed| {
         let text = std::fs::read_to_string(log.join(&listed.file)).unwrap();
-        match serde_json::from_str::<crate::log::LogEntry>(text.lines().last()?).ok()? {
-            crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
-            _ => None,
-        }
+        ends_at_checkpoint(&text)
     });
     let first = first.expect("a listed segment of the copy ends at a checkpoint");
     // The state a crash after the truncation's manifest leaves: that manifest, every file, the marker.
@@ -163,10 +160,7 @@ async fn a_whole_log_handover_finishes_a_marked_cut_before_it_takes_the_log() {
     let log = &exchange.successor_log;
     let ended = Manifest::load(log).unwrap().segments.iter().rev().find_map(|listed| {
         let text = std::fs::read_to_string(log.join(&listed.file)).unwrap();
-        match serde_json::from_str::<crate::log::LogEntry>(text.lines().last()?).ok()? {
-            crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
-            _ => None,
-        }
+        ends_at_checkpoint(&text)
     });
     let ended = ended.expect("a listed segment of the copy ends at a checkpoint");
     let signer = AccountId(crate::tee::EnclaveKey::test_key().address());
@@ -332,4 +326,13 @@ pub(super) async fn archive(dir: &Path) -> String {
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     url
+}
+
+/// The checkpoint a segment's `text` ends at, past the journal MACs its batch ends with, if it ends at one.
+fn ends_at_checkpoint(text: &str) -> Option<crate::log::Checkpoint> {
+    let entries = text.lines().rev().map(|line| serde_json::from_str::<crate::log::LogEntry>(line).ok());
+    match entries.flatten().find(|entry| !matches!(entry, crate::log::LogEntry::Mac(_)))? {
+        crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    }
 }

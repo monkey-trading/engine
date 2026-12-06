@@ -146,6 +146,29 @@ needs its own approval, and an approval for one step does not cover the next.
     ([Running as a standby](standby.md)).
   - Ship a console build that carries this release's browser verifier before the operator in effect
     upgrades, since an earlier verifier refuses version 2 frames.
+- **The release that brings in the PQ-covered log writes `pq`, `mac` and `signer` entries into the log.** A
+  follower on an earlier release refuses each of them as a message that is no log entry, so it stops following, and
+  an earlier release can read neither a log nor a handover's tail that holds them. A release on it follows one on an
+  earlier release as before, taking that operator's tip as final until its signer's first seal, and takes the keys
+  from one by handover.
+  - For a release that crosses this one alone, the order is the reverse of hybrid TLS's. With rotation on, approve
+    the release for every candidacy as step 0 above describes. Then upgrade every member and standby while the
+    operator in effect still runs the earlier release; they keep following it. Upgrade the operator in effect last,
+    by [Upgrade to a new release](#upgrade-to-a-new-release), or with rotation on by
+    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator). With rotation
+    on, every member and standby must run this release before any member on it takes a turn, so finish within one
+    turn: a member on the earlier release cannot follow one on it, nor take the turn from it, and the operator in
+    effect stops commands under Critical `liveness_unconfirmed` while too few members confirm.
+  - A release that crosses both this one and hybrid frames follows the bullet on hybrid frames: relaunch on new keys,
+    or accept the `liveness_unconfirmed` outage until every member has moved. Neither order avoids a stall then, since
+    hybrid frames need the operator first and this release needs the members first.
+  - Staging and the launch log start fresh on one release that carries both, so this order binds only later
+    upgrades. Do not plan a wave that crosses both by handover.
+  - Never start a release with the PQ-covered log directly on a log an earlier release wrote. With no journal MAC of
+    its own in the log, the start refuses under Critical `log_tail_unauthenticated` and changes nothing. A log
+    reaches it only through a handover, whose sealed keys name the final checkpoint the earlier release handed over.
+  - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
+    relaunch, as a protocol version rollback does.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

@@ -1,5 +1,6 @@
 //! Read-only origin validation shared by full replay and snapshot suffix replay.
 
+pub(crate) mod pq;
 mod seals;
 
 use std::collections::BTreeSet;
@@ -12,7 +13,8 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 
 use crate::log::command_seal::{checkpoint_link, command_link};
-use crate::log::{Checkpoint, CheckpointDomain, CommandEntry, ReplayWorkers, SealsAhead};
+use crate::log::{Checkpoint, CheckpointDomain, CommandEntry, PqSeal, ReplayWorkers, SealsAhead, SignerKey};
+use crate::sequencer::origin::pq::{Cover, Coverage, Expected};
 use crate::sequencer::origin::seals::{Runs, Seals};
 
 /// Tracks tentative replay spans until independent authority covers them.
@@ -36,6 +38,8 @@ pub(crate) struct Origin {
     /// How seals are checked: every one in full, in place or ahead of the replay (`check_ahead`), or each
     /// run's first and last in full (`check_run_ends`).
     seals: Seals,
+    /// The commands' cover by their signers' ML-DSA seals (`pq`).
+    cover: Cover,
 }
 
 impl Origin {
@@ -66,7 +70,7 @@ impl Origin {
     /// ahead of them by `workers`, until `stop_checking_ahead` (`SealsAhead`): each is still checked
     /// before its command applies, with the same verdict.
     pub(crate) fn check_ahead(&mut self, path: &Path, from: u64, workers: ReplayWorkers) {
-        self.seals = Seals::Every(SealsAhead::start(path, from, self.link, workers));
+        self.seals = Seals::Every(SealsAhead::start(path, from, self.link, workers, self.cover.expected_keys()));
     }
 
     /// Checks every later seal's form, and in full only the first and last seal of each run of one signer's
@@ -117,6 +121,69 @@ impl Origin {
         self.seals.seals_checked()
     }
 
+    /// Expects `signer`'s ML-DSA key as `expected`, from outside the log: its seals are then required (`pq`).
+    pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) {
+        self.cover.expect(signer, expected);
+    }
+
+    /// Takes a `signer` entry (`Cover::signer`).
+    /// Error cases:
+    /// - its key is not the one the identity expects
+    pub(crate) fn signer_key(&mut self, entry: &SignerKey) -> anyhow::Result<()> {
+        self.cover.signer(entry)
+    }
+
+    /// Takes a `pq` seal, its signature checked under the key the cover expects: ahead of the replay or in place,
+    /// or, at run ends, its signer's last seal only, once the replay ends (`settle_cover`), since that one covers
+    /// every command before it.
+    /// Error cases:
+    /// - the seal does not stand where the replay is, or does not verify (`Cover::seal`)
+    pub(crate) fn pq(&mut self, seal: &PqSeal) -> anyhow::Result<()> {
+        let verified = self.cover.key_for(seal).map(|key| match &mut self.seals {
+            Seals::Every(Some(ahead)) => ahead.verify_pq(seal, &key),
+            Seals::Every(None) => seal.verify(&key),
+            Seals::RunEnds(runs) => {
+                runs.defer_pq(seal, key);
+                Ok(())
+            }
+        });
+        self.cover.seal(seal, self.domain, verified)
+    }
+
+    /// Goes on from the checkpoint at `seq`, a snapshot's, the seals before it unread (`Cover::resume`).
+    pub(crate) fn resume_cover(&mut self, seq: u64) {
+        self.cover.resume(seq);
+    }
+
+    /// Records the cumulative prefix after the command last taken, which a seal over it names.
+    pub(crate) fn prefix(&mut self, prefix: engine_core::eip712::B256) {
+        self.cover.prefix(prefix);
+    }
+
+    /// Settles the cover at a replay's end: at run ends, each signer's last seal is checked in full, and with
+    /// `whole`, a replay of the log to its end, every run a signer that requires its seals ended must be covered.
+    /// Error cases:
+    /// - a last seal does not verify, or a run is not covered (`Cover::finish`)
+    pub(crate) fn settle_cover(&mut self, whole: bool) -> anyhow::Result<()> {
+        if let Seals::RunEnds(runs) = &mut self.seals {
+            runs.verify_deferred_pq()?;
+        }
+        if whole {
+            self.cover.finish()?;
+        }
+        Ok(())
+    }
+
+    /// The commands' cover so far.
+    pub(crate) fn coverage(&self) -> Coverage {
+        self.cover.coverage()
+    }
+
+    /// The commands' cover, for the sequencer that goes on from this replay and for a follower's provisional entries.
+    pub(crate) fn cover(&self) -> &Cover {
+        &self.cover
+    }
+
     /// Checks a present seal before applying a command (`seals`) and retains every uncovered span.
     /// Error cases:
     /// - encoding, domain, events, or the present cryptographic seal is invalid, or at run ends malformed
@@ -125,6 +192,8 @@ impl Origin {
     pub(crate) fn command(&mut self, command: &CommandEntry, version: ProtocolVersion) -> anyhow::Result<()> {
         let link = command_link(self.link, command)?;
         let mut trusted = false;
+        let sealer = command.seal.as_ref().map(|seal| (seal.signer, seal.domain));
+        self.cover.command(command.sequenced.seq, sealer, link, command.sequenced.ts)?;
         if let Some(seal) = &command.seal {
             ensure!(command.events.is_some(), "sealed command lacks logged events");
             ensure!(self.domain.is_none_or(|domain| domain == seal.domain), "command seal deployment mismatch");
@@ -183,6 +252,7 @@ impl Origin {
         authenticated: bool,
     ) -> anyhow::Result<()> {
         self.seals.end_run()?;
+        self.cover.checkpoint()?;
         self.link = checkpoint_link(checkpoint)?;
         if authenticated {
             ensure!(

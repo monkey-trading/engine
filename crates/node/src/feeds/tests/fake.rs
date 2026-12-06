@@ -207,7 +207,9 @@ pub fn fake_sequencer() -> (mpsc::Sender<Request>, mpsc::Receiver<Request>) {
                         | Request::EntitlementClaim { .. }
                         | Request::DistributionClaim { .. },
                     ) => unreachable!("only the API asks for payouts, proofs and claims"),
-                    Some(Request::RootWake) => unreachable!("only the sequencer makes a root wake-up"),
+                    Some(Request::RootWake | Request::JournalWake) => {
+                        unreachable!("only the sequencer makes a root or journal wake-up")
+                    }
                     Some(Request::FinalCheckpoint(_) | Request::PrefixAt { .. }) => {
                         unreachable!("only a handover asks for the final checkpoint or a tip")
                     }

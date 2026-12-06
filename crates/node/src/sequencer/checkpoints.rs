@@ -3,9 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use engine_core::Fixed;
-use engine_core::protocol::ProtocolVersion;
-use engine_core::types::AccountId;
+use engine_core::{Fixed, protocol::ProtocolVersion, types::AccountId};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
@@ -303,6 +301,7 @@ impl Sequencer {
         if self.defers_for_root_work(seq, paced) {
             return Ok(());
         }
+        self.seal_before_confirmation()?;
         if self.checkpoint_waits_for(seq, paced) {
             return Ok(());
         }
@@ -315,7 +314,7 @@ impl Sequencer {
             gate.note_queue_full(seq);
             return Ok(());
         }
-        let root: [u8; 32] = self.checkpoint_root(seq)?.0;
+        let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,

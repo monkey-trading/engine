@@ -166,8 +166,9 @@ async fn serve_node(
     // The marks a member's replica folded while it followed, which the marks task merges first.
     let folded = replica.as_ref().map(|replica| replica.marks.take());
     let replica = replica.zip(ready.as_ref());
+    let handed_head = store.as_deref().and_then(|store| store.keys().predecessor_head);
     let Recovered { mut log, history: history_plan, pending: log_heads_pending, anchor, stats } =
-        recovery::recover(cfg, &key, checkpoint_setup.as_ref(), &marks, replica, &metrics).await?;
+        recovery::recover(cfg, (&key, handed_head), checkpoint_setup.as_ref(), &marks, replica, &metrics).await?;
     let (promoted, started) =
         (ready.as_ref().and_then(|r| r.promoted), ready.as_ref().and_then(|r| r.reassigned.as_ref()));
     log_check::start(cfg, store.as_deref(), &log, (promoted.map(|p| p.checkpoint_seq), started))

@@ -1,5 +1,6 @@
 //! A copy cut back to one of its checkpoints: a takeover's, to the checkpoint it resumes from, and a
-//! replica's, to the last checkpoint before a tail no accepted signer sealed. Each cut runs behind a
+//! replica's, to the last checkpoint before a tail no accepted signer sealed; and a promotion's, to its
+//! predecessor's last `pq` seal (`cut_to_seal`). Each cut runs behind a
 //! `takeover.json` marker, from which everything that reads or extends a copy first finishes a cut a crash
 //! interrupted (`finish`): an open of the copy (`open_copy_replayed`), a whole-log take
 //! (`handover::successor::take_with`), the archive restore before one (`handover::sync_predecessor_log`)
@@ -29,12 +30,36 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     unmark(dir)
 }
 
+/// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal
+/// names with no command between them, behind a marker of its own: a promotion goes on from there, so every run end in
+/// the log stays sealed.
+/// Error cases:
+/// - the marker cannot be written, synced or removed, or the truncation fails
+pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {
+    let staged = dir.join("sealed-cut.json.staging");
+    std::fs::write(&staged, seq.to_string()).context("writing the sealed cut marker")?;
+    std::fs::File::open(&staged)?.sync_all().context("syncing the sealed cut marker")?;
+    std::fs::rename(&staged, dir.join("sealed-cut.json")).context("publishing the sealed cut marker")?;
+    sync(dir)?;
+    crate::log::truncate::truncate_after_command(dir, seq)?;
+    std::fs::remove_file(dir.join("sealed-cut.json")).context("removing the sealed cut marker")?;
+    sync(dir)
+}
+
 /// Finishes a cut the marker in `dir` names, if one is there: whether or not what the crash left opens,
 /// since a cut interrupted after it removed the later segments, before it trimmed its checkpoint's,
 /// leaves a copy that opens holding part of what it cut.
 /// Error cases:
 /// - the marker is there but cannot be read, parsed or removed, or the truncation fails
 pub(crate) fn finish(dir: &Path) -> anyhow::Result<()> {
+    match std::fs::read_to_string(dir.join("sealed-cut.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        read => {
+            let seq = read.context("reading the interrupted sealed cut marker")?;
+            let seq = seq.trim().parse().context("parsing the interrupted sealed cut marker")?;
+            cut_to_seal(dir, seq).context("repairing the interrupted sealed cut")?;
+        }
+    }
     let bytes = match std::fs::read(dir.join("takeover.json")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         read => read.context("reading the interrupted takeover marker")?,
@@ -107,5 +132,50 @@ mod tests {
         let refused = finish(&dir).expect_err("an unreadable marker read as none");
         assert!(format!("{refused:#}").contains("reading the interrupted takeover marker"), "{refused:#}");
         assert!(finish(&crate::test_support::scratch_dir("cut-no-marker")).is_ok(), "no marker refused the open");
+    }
+
+    /// A promotion's cut back to a seal keeps every entry at its seq, the seal among them, drops the first command
+    /// after it and everything later, leaves a log that opens, and finishes from its marker after a crash.
+    #[tokio::test]
+    async fn a_cut_to_a_seal_keeps_the_seals_seq_and_drops_the_rest() {
+        use crate::log::LogEntry;
+        use crate::test_support::log_entries;
+        let dir = crate::test_support::scratch_dir("cut-to-seal");
+        let node = crate::test_support::TestSequencer::start(&dir, 1024);
+        for _ in 0..6 {
+            node.submit(engine_core::command::Command::Tick).await;
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        }
+        node.stop().await;
+        let entries = log_entries(&dir);
+        // A seal no command separates from its command, with commands after it.
+        let mut last = None;
+        let mut clean = Vec::new();
+        for entry in &entries {
+            match entry {
+                LogEntry::Command(command) => last = Some(command.sequenced.seq),
+                LogEntry::Pq(seal) if Some(seal.seq) == last => clean.push(seal.seq),
+                _ => {}
+            }
+        }
+        let to = *clean.iter().rev().nth(1).expect("two clean seals");
+        assert!(to < last.unwrap(), "commands follow the seal");
+        std::fs::write(dir.join("sealed-cut.json"), to.to_string()).unwrap();
+        finish(&dir).unwrap();
+        assert!(!dir.join("sealed-cut.json").exists(), "the marker is removed once the cut is done");
+        let cut = log_entries(&dir);
+        let kept: Vec<_> = entries.iter().take(cut.len()).collect();
+        assert_eq!(cut.iter().collect::<Vec<_>>(), kept, "the cut keeps the log before it as it was");
+        let commands = cut.iter().filter_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        assert_eq!(commands.max(), Some(to), "the cut drops every command after the seal's");
+        assert!(cut.iter().any(|entry| matches!(entry, LogEntry::Pq(seal) if seal.seq == to)), "the seal stays");
+        let next = &entries[cut.len()];
+        assert!(matches!(next, LogEntry::Command(command) if command.sequenced.seq == to + 1), "{next:?}");
+        cut_to_seal(&dir, to).unwrap();
+        assert_eq!(log_entries(&dir), cut, "a second cut changes nothing");
+        crate::log::SegmentedLog::open(&dir, |_| Ok(())).expect("the cut log opens");
     }
 }

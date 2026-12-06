@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
 
-use crate::hybrid::{check_ecdsa, check_pq};
+use crate::hybrid::{check_ecdsa, verify_pq};
 use crate::{Deployment, Error, Signer, request_hash};
 
 /// The frame digest's domain tag.
@@ -212,7 +212,7 @@ impl FrameVerifier {
         check_ecdsa(&self.signer.address(), &digest, &frame.sig)?;
         match (hybrid, &frame.pq) {
             (Some(key), Some(pq)) => {
-                check_pq(key, &digest, pq)?;
+                verify_pq(key, &digest, pq)?;
                 (self.confirmed, self.waiting) = (Some(frame.n), None);
             }
             (Some(_), None) => {
@@ -250,7 +250,7 @@ impl FrameVerifier {
             return Err(Error::MisplacedPoint { got: point.n });
         }
         if let Some(key) = self.signer.pq_key() {
-            check_pq(key, &self.previous, &point.pq).inspect_err(|_| self.next = None)?;
+            verify_pq(key, &self.previous, &point.pq).inspect_err(|_| self.next = None)?;
         }
         (self.confirmed, self.waiting) = (Some(point.n), None);
         self.offsets.1.clone_from(&self.offsets.0);

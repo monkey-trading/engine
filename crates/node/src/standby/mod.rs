@@ -42,7 +42,7 @@ mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{cut_marked, finish as finish_cut};
+pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;

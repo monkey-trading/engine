@@ -273,6 +273,13 @@ impl Sequencer {
         let close_spread_ceilings = cfg.close_spread_ceilings.clone();
         let (last_ts, start) = (engine.now(), past_held_quotes(&engine));
         let queued_redemptions = engine.notes().is_some_and(|notes| notes.next_ticket > 0);
+        let cover = origin.cover();
+        // A recovery that went on from a snapshot past this key's last seal reads it from the log.
+        let previous = match cover.last_seal(&AccountId(key.address())) {
+            Some(previous) => Some(previous),
+            None => crate::log::journal::last_seal(cfg.log_dir, AccountId(key.address()))?,
+        };
+        let journal = journal::Journal::recovered(&key, previous, cover.last_command(), cover.clean())?;
         let mut sequencer = Self {
             legacy_deposits,
             legacy_approvals,
@@ -347,6 +354,7 @@ impl Sequencer {
             checkpoint_waits: None,
             paced_waits: Default::default(),
             handover_waits: None,
+            journal,
         };
         if let Some(first) = verified_from {
             sequencer.log.verified_from(first);

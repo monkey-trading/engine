@@ -356,7 +356,7 @@ fn commands(entries: &[LogEntry]) -> Vec<&Sequenced> {
         .iter()
         .filter_map(|e| match e {
             LogEntry::Command(c) => Some(&c.sequenced),
-            LogEntry::Checkpoint(_) | LogEntry::Withdrawal(_) => None,
+            _ => None,
         })
         .collect()
 }
