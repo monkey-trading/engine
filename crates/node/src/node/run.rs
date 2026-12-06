@@ -95,6 +95,8 @@ pub(crate) async fn run_with_cpu(
     };
     // A rotation-set member follows between its holdings, and goes back to following once it hands over.
     let member = is_member(&cfg, &start);
+    // The standby keys the liveness rule verifies, kept across the process's turns.
+    let kept = Arc::new(crate::liveness::operator::Kept::default());
     // On the heap, with everything it awaits: tests pin the node's future on a libtest thread's stack.
     let turns = Box::pin(async {
         // A member checks the registry's rotation switch before it follows, as any node does before
@@ -130,7 +132,8 @@ pub(crate) async fn run_with_cpu(
             async |replica, handed| {
                 let chain_read = &mut chain_read;
                 let (metrics, clock) = (metrics.clone(), clock.clone());
-                serve_node(&cfg, metrics, clock, &mut routing, cpu, &start, &delivered, chain_read, replica, handed)
+                let start = (&start, &kept);
+                serve_node(&cfg, metrics, clock, &mut routing, cpu, start, &delivered, chain_read, replica, handed)
                     .await
             },
         )

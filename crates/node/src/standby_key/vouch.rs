@@ -24,7 +24,7 @@ use sha2::{Digest as _, Sha256};
 use tracing::info;
 
 use crate::config::TeeProvider;
-use crate::handover::evidence::{self, Evidence, Quoting, same_policy};
+use crate::handover::evidence::{self, CollateralCache, Evidence, Quoting, same_policy};
 use crate::handover::padded;
 use crate::standby_key::StandbyKeys;
 use crate::standby_key::chain::{StandbyChain, StandbyDomain, vouch_view};
@@ -141,29 +141,42 @@ pub(crate) async fn request(
     candidate: AccountId,
     now_ms: Millis,
 ) -> anyhow::Result<VouchRequest> {
-    let mut nonce = [0u8; 8];
-    SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow::anyhow!("the RNG failed"))?;
-    let now = u64::try_from(now_ms / 1000).context("a time before the epoch")?;
-    quoted(quoting, attestor, keys, domain, candidate, u64::from_be_bytes(nonce), now + REQUEST_LIFETIME.as_secs())
-        .await
+    request_with((quoting, attestor, None), keys, domain, candidate, now_ms).await
 }
 
-/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`.
+/// `request`, a hardware quote's collateral taken from `collateral`, when given, while it holds that chip's and
+/// TCB's (`evidence::produce_with`).
 /// Error cases:
-/// - the attestor cannot quote, or a hardware quote's collateral cannot be fetched
-pub(super) async fn quoted(
-    quoting: &Quoting<'_>,
-    attestor: &dyn Attestor,
+/// - see `request`
+pub(crate) async fn request_with(
+    (quoting, attestor, collateral): (&Quoting<'_>, &dyn Attestor, Option<&CollateralCache>),
     keys: &StandbyKeys,
     domain: &StandbyDomain,
     candidate: AccountId,
-    nonce: u64,
-    expiry: u64,
+    now_ms: Millis,
+) -> anyhow::Result<VouchRequest> {
+    let mut nonce = [0u8; 8];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow::anyhow!("the RNG failed"))?;
+    let now = u64::try_from(now_ms / 1000).context("a time before the epoch")?;
+    let bound = (u64::from_be_bytes(nonce), now + REQUEST_LIFETIME.as_secs());
+    quoted((quoting, attestor, collateral), keys, domain, candidate, bound).await
+}
+
+/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`, its collateral through
+/// `collateral` when given.
+/// Error cases:
+/// - the attestor cannot quote, or a hardware quote's collateral cannot be fetched
+pub(super) async fn quoted(
+    (quoting, attestor, collateral): (&Quoting<'_>, &dyn Attestor, Option<&CollateralCache>),
+    keys: &StandbyKeys,
+    domain: &StandbyDomain,
+    candidate: AccountId,
+    (nonce, expiry): (u64, u64),
 ) -> anyhow::Result<VouchRequest> {
     let (release, tls) = (keys.release(), keys.tls_public_key_sha256());
     let key = (keys.address(), keys.pq_public_key().key_id());
     let bound = report_data(domain, candidate, key, &tls, &release, nonce, expiry);
-    let evidence = evidence::produce(quoting, attestor, &keys.platform(), bound).await?;
+    let evidence = evidence::produce_with(quoting, attestor, &keys.platform(), bound, collateral).await?;
     Ok(VouchRequest {
         candidate,
         key: keys.address(),

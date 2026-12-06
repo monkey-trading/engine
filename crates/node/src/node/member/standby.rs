@@ -23,13 +23,14 @@ use tracing::{info, warn};
 use crate::clock::Clock;
 use crate::config::NodeConfig;
 use crate::custody::StandbyReader;
-use crate::handover::evidence::Quoting;
+use crate::handover::evidence::{CollateralCache, Quoting};
 use crate::liveness::caller::{Caller, Endpoint, Reached};
 use crate::liveness::chain::{LivenessDomain, Member as SetMember, candidate_of, members, promotable};
 use crate::liveness::link::{Copy, Server};
 use crate::log_check::answer::Answering;
 use crate::metrics::Metrics;
 use crate::node::KeyStart;
+use crate::node::member::standby::attestation::Attesting;
 use crate::node::member::standby::registration::{REGISTRATION, remove_registration};
 use crate::standby::Followed;
 use crate::standby_key::chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, standby_state};
@@ -61,8 +62,8 @@ pub(crate) struct Standby {
     written: Option<(u64, AccountId)>,
     /// Whether the `standby_unregistered` episode is open.
     unregistered: bool,
-    /// When the attestation the member link serves was quoted, and when its collateral lapses.
-    served: Option<attestation::Served>,
+    /// The standby key's attestation the member link serves, quoted afresh by a task beside it.
+    attesting: Arc<tokio::sync::Mutex<Attesting>>,
     /// The member's trusted time samples, which the member link's vouches check expiries against.
     samples: watch::Sender<Option<Sample>>,
     /// The member's answers to the operator's log checks, which the member link gives on the endpoint.
@@ -140,8 +141,10 @@ pub(crate) async fn named_at_latest(cfg: &NodeConfig, from: u64) -> anyhow::Resu
 
 impl Standby {
     /// Opens or generates this release's standby keys for the candidate whose admin key `cfg` names,
-    /// and starts the member link, with `[liveness]` the liveness caller, and with `[api.tls.acme]` the
-    /// standby certificate beside the following, all reading the time from `clock`.
+    /// serves their attestation, the one kept beside the seal while current, else one quoted at `reached`
+    /// (`Attesting::open`), its collateral through `collateral`, and starts the member link, with the task that
+    /// quotes it afresh, with `[liveness]` the liveness caller, and with `[api.tls.acme]` the standby
+    /// certificate beside the following, all reading the time from `clock`.
     /// With them it returns the promotion that made the key the vault's signer, if its reseal waits.
     /// Error cases:
     /// - the chain cannot be read, the admin key belongs to no candidate, or the keys cannot be opened
@@ -152,7 +155,7 @@ impl Standby {
         answering: Option<Arc<Answering>>,
         metrics: Arc<Metrics>,
         sends: Arc<crate::liveness::fallback::Sends>,
-        clock: Arc<dyn Clock>,
+        (clock, collateral, reached): (Arc<dyn Clock>, Arc<CollateralCache>, Option<Millis>),
     ) -> anyhow::Result<(Self, Option<Promotion>)> {
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?.contract;
         let sealing = cfg.tee.sealing.as_ref().context("a member seals its keys")?;
@@ -178,17 +181,27 @@ impl Standby {
             }
             StandbyStart::Promoted { keys, promotion } => (keys, Some(promotion)),
         };
+        let (keys, copy) = (Arc::new(keys), Copy::default());
+        let attestor = crate::node::keys::attestor_for(cfg.tee.provider, &crate::tee::clock::GuestClock::default())?;
+        let tee = (cfg.tee.provider, cfg.tee.processor.clone(), cfg.tee.kds_base.clone());
+        let quote = attestation::quote((keys.clone(), candidate, domain), tee, Arc::from(attestor), collateral);
+        let checks = (cfg.tee.provider, cfg.tee.cpu_models.clone());
+        let mut attesting = Attesting::new(quote, (&keys, candidate, domain), checks, &sealing.dir, Some(copy.clone()));
+        // Before the member link answers; a promoted start serves none, as it starts as the operator.
+        if let Some(reached) = reached.filter(|_| promotion.is_none()) {
+            attesting.open(reached).await;
+        }
         let mut standby = Self {
-            keys: Arc::new(keys),
+            keys,
             candidate,
             domain,
             chain,
-            copy: Copy::default(),
+            copy,
             tasks: JoinSet::new(),
             dir: sealing.dir.clone(),
             written: None,
             unregistered: false,
-            served: None,
+            attesting: Arc::new(tokio::sync::Mutex::new(attesting)),
             samples: watch::channel(None).0,
             answering,
             certificates: certificate::store(cfg, start).map(|store| (store, metrics)),
@@ -218,6 +231,9 @@ impl Standby {
                 });
             }
         }
+        let (attesting, clock) = (self.attesting.clone(), self.clock.clone());
+        let trusted = TrustedClock::new(clock, samples.clone(), cfg.time.max_drift);
+        self.tasks.spawn(async move { match attestation::refreshing(attesting, trusted).await {} });
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?;
         let vault = self.domain.vault;
         let handover = cfg.tee.sealing.as_ref().and_then(|sealing| sealing.handover.as_ref());
@@ -346,9 +362,9 @@ impl Standby {
 
     /// Asks for a vouch and writes the registration, while the schedule does not list the key as
     /// promotable and no written registration's vouch is still good: from `operator`'s API first,
-    /// then from each member of the turn in effect's set on its handover endpoint. Once it does, quotes the
-    /// key's attestation afresh for the member link when it is due (`attestation`). Quotes with
-    /// `attestor` at `reached`, trusted time's lower bound.
+    /// then from each member of the turn in effect's set on its handover endpoint. Quotes the vouch's request
+    /// with `attestor` at `reached`, trusted time's lower bound, serving it on the member link only while the
+    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`).
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
     pub(crate) async fn register(
@@ -371,8 +387,8 @@ impl Standby {
                     );
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
-                // key's attestation, which the member link answers with.
-                return self.refresh_attestation(quoting, attestor, reached).await;
+                // key's attestation, which the member link answers with from the task beside it.
+                return;
             }
             Ok(_) => {}
             Err(e) => return warn!("reading whether the standby key is registered failed: {e:#}"),
@@ -393,8 +409,11 @@ impl Standby {
             Ok(request) => request,
             Err(e) => return warn!("quoting the standby key for a vouch failed: {e:#}"),
         };
-        // The operator takes this member's statuses on it until the registration lands.
-        self.serve(&request, reached);
+        // The operator takes this member's statuses on it until the registration lands: on the task's
+        // attestation, or on this one while the task serves none.
+        if self.copy.attestation(self.keys.address()).is_err() {
+            self.copy.attested(&request);
+        }
         let Some(registration) = self.vouched(&request, operator).await else {
             return warn!(key = %self.keys.address(), "no operator or member vouched for the standby key: asking again later");
         };
@@ -419,11 +438,13 @@ impl Standby {
     /// - a task still holds the keys
     pub(crate) async fn into_keys(mut self) -> anyhow::Result<StandbyKeys> {
         self.tasks.shutdown().await;
+        // Its quote holds the keys too.
+        drop(self.attesting);
         Arc::try_unwrap(self.keys).map_err(|_| anyhow::anyhow!("the standby keys are still in use"))
     }
 }
 
-mod attestation;
+pub(crate) mod attestation;
 pub(crate) mod certificate;
 mod keep;
 pub(super) use keep::Kept;

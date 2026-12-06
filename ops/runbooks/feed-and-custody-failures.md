@@ -687,9 +687,10 @@ counts leave it out.
 
 The liveness rule's member list also reads, for each attestation of a member's promotable standby key
 whose quote verifies, that candidate's registered release and the release's approval, at the same
-block. It checks an attestation whose quote failed again only once the member serves another, at the
-member's next turn boundary at the latest, and once one verifies it keeps the key's ML-DSA-65 half and
-reads neither again, so the counts leave these reads out.
+block, or, for a member whose link did not answer, at the latest agreed block with its first answered
+status. It checks an attestation whose quote failed again only once the member serves another, quoted
+once a turn, and once one verifies it keeps the key's ML-DSA-65 half and reads neither again, so the
+counts leave these reads out.
 
 The operator's log check reads, for each member it asks, the member's promotable standby key at the
 vault's finalized block once the providers hold that block final: the registry, its schedule and the key.

@@ -150,6 +150,22 @@ needs its own approval, and an approval for one step does not cover the next.
   with both halves.** Its standby keys hold an ML-DSA-65 key. Its handover and secrets requests, the
   confirmation and acknowledgement, the log check's questions and answers and the members' liveness
   statuses carry both signatures, and an admission names the standby key's ML-DSA-65 key.
+  - For a release that crosses this one alone, upgrade the operator in effect first, as for hybrid TLS:
+    approve the release for every candidacy as step 0 above describes, upgrade the operator in effect by
+    [Upgrade to a new release](#upgrade-to-a-new-release), or with rotation on by
+    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator), and
+    then every other member and standby, with rotation on before the next turn boundary. An operator on an earlier release
+    reads no attestation of a member on this one, which names an ML-DSA-65 key, and vouches for none of
+    its new standby keys, so members that move first count for nothing and that operator stops commands
+    under Critical `liveness_unconfirmed`. From the next boundary, an operator on this release refuses an
+    earlier member's handover request and log-check answers, and an earlier member refuses its questions.
+  - A release that crosses both this one and the PQ-covered log, or hybrid frames, cannot keep a rotation
+    set confirming by any order: the PQ-covered log needs the members first, this release the operator
+    first, and hybrid frames stop every member's following both ways. Relaunch it on new keys from
+    [New keys](key-recovery.md#new-keys), or accept the `liveness_unconfirmed` outage until every member
+    has moved.
+  - Staging and the launch log start fresh on a release that carries all of them, so this order binds
+    only later upgrades.
   - Its successor takes the keys and the delivered secrets from a running release from before it once,
     signing on ECDSA alone, and raises the Warning `handover_classical_signatures`. For that upgrade,
     sign `B`'s admission with the running release's `engine admin`, which writes the form `A` reads,
@@ -158,10 +174,7 @@ needs its own approval, and an approval for one step does not cover the next.
     release from before them cannot read its challenge. **A rollback to a release from before hybrid
     member messages therefore goes through [New keys](key-recovery.md#new-keys), never a
     `predecessor` file.**
-  - Every rotation-set member must run this release before rotation turns on. An operator on it
-    refuses an earlier member's log-check answers, which carry no standby key's signature, and an
-    earlier member refuses its questions. With rotation on, upgrade every member before the next turn
-    boundary, as for hybrid TLS.
+  - Every rotation-set member must run this release before rotation turns on.
   - The operator counts a member's liveness statuses on the ECDSA half of its promotable standby key
     until it has verified that key's attestation, under the Warning `standby_key_unattested`, and on
     both halves from then on. An earlier member's attestation names no ML-DSA-65 key, so until it

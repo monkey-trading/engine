@@ -363,6 +363,11 @@ impl Rig {
 
     /// `spawn`, for an operator a promotion read at block `floor` made.
     fn promoted(tip: u64, floor: u64) -> Self {
+        Self::keeping(tip, floor, Arc::default())
+    }
+
+    /// `promoted`, keeping the standby keys of `kept`, as the process's earlier turns left them.
+    fn keeping(tip: u64, floor: u64, kept: Arc<Kept>) -> Self {
         let key = EnclaveKey::test_key();
         let member_key = Arc::new(EnclaveKey::generate());
         let chain = Arc::new(FakeChain::new(ChainState {
@@ -419,7 +424,7 @@ impl Rig {
             read_every: TEST_POLL,
             floor,
             platform,
-            kept: Default::default(),
+            kept,
         };
         let task = tokio::spawn(async move {
             let _sequencer = sequencer;

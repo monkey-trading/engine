@@ -175,7 +175,7 @@ async fn a_quote_proving_another_measurement_than_the_request_names_is_refused()
     let evidence = evidence::produce(&QUOTING, &MockAttestor, &other, bound).await.unwrap();
     let request = VouchRequest {
         evidence,
-        ..quoted(&QUOTING, &MockAttestor, &keys, &DOMAIN, CANDIDATE, 7, NOW + 1800).await.unwrap()
+        ..quoted((&QUOTING, &MockAttestor, None), &keys, &DOMAIN, CANDIDATE, (7, NOW + 1800)).await.unwrap()
     };
     let trusted = trusted();
     let err = answer(&request, &voucher(&trusted, &chain, Some(&signer), None)).await.unwrap_err();
@@ -300,6 +300,6 @@ fn operated() -> (FakeChain, EnclaveKey) {
 /// for them expiring at `expiry`.
 async fn requested(name: &str, expiry: u64) -> (StandbyKeys, VouchRequest) {
     let keys = fresh_in(&scratch_dir(name)).await;
-    let request = quoted(&QUOTING, &MockAttestor, &keys, &DOMAIN, CANDIDATE, 7, expiry).await.unwrap();
+    let request = quoted((&QUOTING, &MockAttestor, None), &keys, &DOMAIN, CANDIDATE, (7, expiry)).await.unwrap();
     (keys, request)
 }

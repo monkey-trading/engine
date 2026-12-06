@@ -759,8 +759,10 @@ an index: load only the rule whose hint matches the current action.
   `engine.sealed-standby.v2` with an ML-DSA-65 seed, its statuses and log-check answers hybrid and its
   `engine.standby.v2` attestation binding the ML-DSA key's id, which the operator's rule takes a promotable
   key's statuses on both halves from once it verifies, on the ECDSA key the chain lists until then under Warning
-  `standby_key_unattested`, `liveness/operator/attested.rs`, and which the member quotes afresh at each turn boundary
-  and a day before its collateral lapses, `node/member/standby/attestation.rs`), has it vouched
+  `standby_key_unattested`, asking a link that did not answer again with its first status, `liveness/operator/attested.rs`,
+  and which a task beside the member link quotes afresh 15 minutes before each turn boundary, never within 5 minutes
+  of one, and a day before its collateral lapses, kept beside the seal as `standby-attestation.json` and served from
+  the link's first answer, `node/member/standby/attestation.rs`), has it vouched
   by the operator's `POST /v1/standby/vouch` or a member and writes the registration for its candidate
   to send (`node/member/standby.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
   TLS key, answering the CA's TLS-ALPN-01 validation on the API's listener while it follows, under an

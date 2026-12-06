@@ -1,7 +1,8 @@
 //! A member with a promotable standby key: its statuses count on the ECDSA key the schedule lists, under the
 //! Warning `standby_key_unattested`, until this enclave verifies the attestation of that key, as while the
 //! member's vendor collateral does not answer; from then on they count only on both halves, whether or not the
-//! attestation still answers.
+//! attestation still answers, across the process's turns. A link not up at the members read is asked again with
+//! its first answered status.
 
 use super::*;
 use crate::config::TeeProvider;
@@ -65,7 +66,7 @@ async fn a_promotable_member_counts_on_ecdsa_until_its_attestation_verifies_and_
     rig.task.abort();
 }
 
-/// The member quotes its attestation afresh at each turn boundary and before its collateral lapses. An operator
+/// The member quotes its attestation afresh once a turn and before its collateral lapses. An operator
 /// that verified the key keeps it for as long as the schedule lists it, checking none of the member's later
 /// attestations, even one that no longer verifies; the next turn's operator verifies the one the member serves
 /// then. Neither counts the member's statuses on ECDSA alone, nor raises `standby_key_unattested`, while the first
@@ -100,6 +101,70 @@ async fn a_refreshed_attestation_keeps_both_halves_across_operators_with_no_warn
     }
 }
 
+/// A member link that does not answer the members read's attestation question, as the outgoing operator's while
+/// it reopens its standby side after a handover, raises no Warning; once it is up, its first answered status asks
+/// it again, and counts only on both halves.
+#[tokio::test(start_paused = true)]
+async fn a_member_link_up_after_the_members_read_counts_its_first_status_on_both_halves() {
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let rig = Rig::spawn(14);
+    let keys = StandbyKeys::for_test(&scratch_dir("operator-reopened"));
+    rig.chain.set(|chain| {
+        chain.members[1].2 = Address::from(keys.address().0);
+        chain.release = B256::from(keys.release().id());
+    });
+    rig.members.0.lock().unwrap().clear();
+    settle().await;
+    assert!(named(&mut alerts, "standby_key_unattested").is_empty(), "a link that was not up raised the Warning");
+    // The link comes up serving its attestation; its first status carries another key's ML-DSA-65 half.
+    let member = AccountId([MEMBER; 20]);
+    let attestation = request(&QUOTING, &MockAttestor, &keys, &DOMAIN.standby, member, TRUE_MS).await.unwrap();
+    rig.members.2.lock().unwrap().insert("member:1".into(), attestation);
+    let signing = Arc::new(keys.signing_for_test());
+    rig.members.0.lock().unwrap().insert("member:1".into(), (member, signing, None));
+    rig.members.3.lock().unwrap().insert("member:1".into());
+    rig.answer(Some(12));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 0, "the first status counted on the ECDSA half alone");
+    rig.members.3.lock().unwrap().clear();
+    rig.answer(Some(14));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 14, "both halves confirmed nothing");
+    assert!(named(&mut alerts, "standby_key_unattested").is_empty(), "the link that came up raised the Warning");
+    rig.task.abort();
+}
+
+/// A key the process's rule verified in an earlier turn keeps both halves in its next, with the member's attestation
+/// withheld: the turn's rule takes no status on the ECDSA half alone, and raises no Warning.
+#[tokio::test(start_paused = true)]
+async fn a_key_verified_in_an_earlier_turn_keeps_both_halves_in_the_next() {
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let keys = StandbyKeys::for_test(&scratch_dir("operator-earlier-turn"));
+    let quoted = request(&QUOTING, &MockAttestor, &keys, &DOMAIN.standby, AccountId([MEMBER; 20]), TRUE_MS);
+    let attestation = quoted.await.unwrap();
+    let kept = Arc::new(Kept::default());
+    let earlier = verified_keeping(&keys, attestation, 10, kept.clone()).await;
+    assert_eq!(earlier.gate.confirmed(), 10, "the earlier turn confirmed nothing");
+    earlier.task.abort();
+    let rig = Rig::keeping(14, 0, kept);
+    rig.chain.set(|chain| {
+        chain.members[1].2 = Address::from(keys.address().0);
+        chain.release = B256::from(keys.release().id());
+    });
+    let signing = Arc::new(keys.signing_for_test());
+    rig.members.0.lock().unwrap().insert("member:1".into(), (AccountId([MEMBER; 20]), signing, None));
+    rig.members.3.lock().unwrap().insert("member:1".into());
+    rig.answer(Some(12));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 0, "the next turn took another key's ML-DSA-65 half");
+    rig.members.3.lock().unwrap().clear();
+    rig.answer(Some(14));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 14, "both halves confirmed nothing");
+    assert!(named(&mut alerts, "standby_key_unattested").is_empty(), "a kept key raised the Warning");
+    rig.task.abort();
+}
+
 /// An attestation whose quote does not verify keeps one Warning episode while the member serves it, and the fresh
 /// quote the member serves next ends it.
 #[tokio::test(start_paused = true)]
@@ -131,7 +196,17 @@ async fn an_attestation_that_failed_keeps_one_episode_until_the_member_serves_a_
 /// A rule over a chain listing `keys` as the other member's promotable standby key, whose link serves
 /// `attestation`: the rule has read the members, and the member answered a copy durable through `answered`.
 async fn verified(keys: &StandbyKeys, attestation: crate::standby_key::vouch::VouchRequest, answered: u64) -> Rig {
-    let rig = Rig::spawn(14);
+    verified_keeping(keys, attestation, answered, Arc::default()).await
+}
+
+/// `verified`, the rule keeping the standby keys of `kept`.
+async fn verified_keeping(
+    keys: &StandbyKeys,
+    attestation: crate::standby_key::vouch::VouchRequest,
+    answered: u64,
+    kept: Arc<Kept>,
+) -> Rig {
+    let rig = Rig::keeping(14, 0, kept);
     rig.chain.set(|chain| {
         chain.members[1].2 = Address::from(keys.address().0);
         chain.release = B256::from(keys.release().id());

@@ -18,12 +18,13 @@ use crate::clock::Clock;
 use crate::config::{NodeConfig, TimeSection};
 use crate::handover::Requester;
 use crate::handover::assigned::Assigned;
-use crate::handover::evidence::{CollateralCache, PREFETCH_REUSE};
+use crate::handover::evidence::CollateralCache;
 use crate::history::HistoryPlan;
 use crate::log_check::answer::{Answering, CheckedHeads};
 use crate::log_heads::{Head, PostedHeads};
 use crate::metrics::Metrics;
 use crate::node::keys::{KeyStart, attestor_for, sealer};
+use crate::node::member::standby::attestation::COLLATERAL_REUSE;
 use crate::node::price_feeds::Warm;
 use crate::node::ready::Start;
 use crate::node::secrets::Delivered;
@@ -220,9 +221,9 @@ pub(crate) struct Member<'a, C = CheckpointRpc, H = PostedHeads, T = Roughtime> 
     time: T,
     sealer: Box<dyn Sealer>,
     attestor: Box<dyn Attestor>,
-    /// The collateral of its quotes, fetched before each take of its turn connects and reused across
-    /// its attempts.
-    collateral: CollateralCache,
+    /// The collateral of its quotes, fetched by its standby attestation's refresh ahead of each boundary, or
+    /// before each take of its turn connects, and reused across its attempts.
+    collateral: Arc<CollateralCache>,
     release: Release,
     sample: Option<Sample>,
     /// The operator's start flags, which open the sealed certificate as a start does.
@@ -285,7 +286,7 @@ impl<'a> Member<'a> {
             time,
             sealer,
             attestor,
-            collateral: CollateralCache::new(PREFETCH_REUSE),
+            collateral: Arc::new(CollateralCache::new(COLLATERAL_REUSE)),
             release,
             sample: None,
             start: start.clone(),
@@ -335,7 +336,7 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
             time,
             sealer,
             attestor,
-            collateral: CollateralCache::new(PREFETCH_REUSE),
+            collateral: Arc::new(CollateralCache::new(COLLATERAL_REUSE)),
             release,
             sample: None,
             start,

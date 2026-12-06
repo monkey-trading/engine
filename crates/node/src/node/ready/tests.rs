@@ -147,6 +147,7 @@ async fn run_member(
     let (archive, handed) = tokio::sync::watch::channel(None);
     let delivered = Delivered { archive: Some(archive), ..Default::default() };
     let keys = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
+    let kept = Arc::default();
     let mut chain_read = false;
     let mut running = Box::pin(crate::node::serve_node(
         &cfg,
@@ -154,7 +155,7 @@ async fn run_member(
         Arc::new(crate::clock::SystemClock),
         &mut routing,
         None,
-        &keys,
+        (&keys, &kept),
         &delivered,
         &mut chain_read,
         Some(Box::new(start)),
@@ -297,11 +298,11 @@ async fn a_start_that_is_not_a_members_checks_its_genesis_staking_config_against
         store: None,
         archive: None,
     };
-    let keys = crate::node::KeyStart::default();
+    let (keys, kept) = (crate::node::KeyStart::default(), Arc::default());
     let mut chain_read = false;
     let (clock, read) = (Arc::new(crate::clock::SystemClock), &mut chain_read);
     let serving =
-        crate::node::serve_node(&cfg, metrics, clock, &mut routing, None, &keys, &delivered, read, None, None);
+        crate::node::serve_node(&cfg, metrics, clock, &mut routing, None, (&keys, &kept), &delivered, read, None, None);
     let outcome = tokio::time::timeout(Duration::from_secs(60), serving).await.expect("the start refused, not served");
     let Err(err) = outcome else { panic!("a start whose staking contract cannot be read served") };
     assert!(format!("{err:#}").contains("the config's genesis: cannot read the staking contract"), "{err:#}");

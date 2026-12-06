@@ -68,7 +68,8 @@ const CHANNEL_CAPACITY: usize = 65_536;
 
 /// Runs every task but alert routing, which it supervises, from a member's `replica` when given, until
 /// a shutdown signal or a successor's confirmed handover ends it, which it reports with what the
-/// handover gave away. A member that `handed` keys over before opens none of them again.
+/// handover gave away. A member that `handed` keys over before opens none of them again. Its liveness rule keeps
+/// the standby keys it verifies in `kept`, the process's, across its turns.
 /// Error cases:
 /// - `operator.rotation_enabled = true` while the vault's registry has rotation off, or without
 ///   `[checkpoints]` EVM custody to read it
@@ -95,7 +96,7 @@ async fn serve_node(
     clock: Arc<dyn Clock>,
     routing: &mut Routing,
     cpu: Option<usize>,
-    start: &KeyStart,
+    (start, kept): (&KeyStart, &Arc<crate::liveness::operator::Kept>),
     delivered: &secrets::Delivered,
     chain_read: &mut bool,
     member_start: Option<Box<Start>>,
@@ -315,7 +316,7 @@ async fn serve_node(
         tasks.spawn(setup.spawn(tx.clone(), trusted()));
     }
     log_check::spawn(cfg, &mut tasks, (log_check_due, turn_store.as_ref()), &key, &tx, trusted())?;
-    let started = liveness::Started { promoted, from_seq, key: &key, store: store.as_deref(), keys: start };
+    let started = liveness::Started { promoted, from_seq, key: &key, store: store.as_deref(), keys: start, kept };
     let serving = liveness::start(cfg, (liveness, released.clone()), started, &tx, trusted(), &mut tasks)?;
     let replacement = serving.replacement();
 
