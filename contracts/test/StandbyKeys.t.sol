@@ -6,6 +6,7 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {RegistryTest} from "./helpers/RegistryTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 /// Standby keys: registration vouched by the vault's signer or another member's promotable key,
 /// what voids a key, the keys that never register, the registry refusing them as enclaves, and a close
@@ -191,7 +192,7 @@ contract StandbyKeysTest is LivenessTest {
 
         // The timelock installs the promoted member's registered enclave; the consumed key is no
         // longer the signer and vouches for nothing.
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (registry.operatorEnclave())));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (registry.operatorEnclave(), TEST_PQ_KEY)));
         key = _freshStandbyKey();
         bytes memory vouch = _vouchFor(privateKeyOf[consumed], alice, key);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidVouch.selector, consumed));
@@ -238,7 +239,7 @@ contract StandbyKeysTest is LivenessTest {
         uint256 nextSecret = uint256(keccak256("next signer"));
         address next = vm.addr(nextSecret);
         privateKeyOf[next] = nextSecret;
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (next)));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (next, TEST_PQ_KEY)));
         bytes memory late = _vouchFor(_signer(), bob, enclave);
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.InvalidStandbyKey.selector, enclave));
         _register(bob, enclave, 7, _expiry(), late);
@@ -254,7 +255,7 @@ contract StandbyKeysTest is LivenessTest {
         registry.setEnclave(key);
         _register(alice, key, 7, _expiry(), _vouchFor(_signer(), alice, key));
         assertEq(schedule.promotable(alice), key);
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (key)));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (key, TEST_PQ_KEY)));
         assertTrue(vault.wasSigner(key));
         assertEq(schedule.promotable(alice), address(0));
     }

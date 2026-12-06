@@ -7,6 +7,7 @@ import {LogHeads} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 /// A schedule whose take window is two slots: bounds of 60 to 120 s slots and at most 30 s of
 /// tolerance, under a 10 s switch budget, so a window of two 60 s slots exceeds the budget, one
@@ -766,7 +767,7 @@ contract UntakenTurnTest is SkipTest {
         // The timelock installs the operator's registered enclave: the member gets a whole window from it.
         address installed = registry.operatorEnclave();
         vm.prank(address(governance));
-        vault.setSigner(installed);
+        vault.setSigner(installed, TEST_PQ_KEY);
         assertEq(vault.checkpointSigner(), installed);
         assertEq(schedule.skipDueAt(), (block.timestamp / INTERVAL + TAKE + 1) * INTERVAL, "a window from the change");
     }

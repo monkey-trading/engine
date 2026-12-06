@@ -5,42 +5,66 @@ import {SSTORE2} from "sstore2/SSTORE2.sol";
 import {nttFw} from "./zknox/ZKNOX_NTT_dilithium.sol";
 import {f1600Fast170, shake256Any} from "./zknox/ZKNOX_shake_fast.sol";
 
-/// @title MlDsa65KeyExpander
-/// @notice Measures the validating path for an ML-DSA-65 key blob: it expands a 1,952-byte FIPS 204
-///         public key on chain into the two halves `ZKNOX_dilithium65` reads in place, and deploys them,
-///         so a blob exists only as the canonical expansion of the key it was made from. Each half is
-///         abi.encode(abi.encode(uint256[][][] A rows), bytes tr, abi.encode(uint256[][] t1)), A_hat =
-///         ExpandA(rho) and t1_hat = NTT(t1 * 2^13) in FIPS 204's NTT order, eight 32-bit coefficients a
-///         word (coefficient 8m + f in bits 32f of word m), tr = SHAKE256(pk, 64); half 0 holds rows 0..2
-///         and t1[0..2], half 1 rows 3..5 and t1[3..5].
-/// @dev Evidence for the verifier's adoption, not a reviewed production path. SHAKE128 and SHAKE256 run on
-///      the same Keccak-f[1600] helper the verifier binds by code hash.
-contract MlDsa65KeyExpander {
+/// @title PqKeyStore
+/// @notice Binds each ML-DSA-65 public key to the expanded key blob the pinned verifier reads, by expanding
+///         the key on chain: a blob exists here only as the canonical expansion of the key whose id names it,
+///         since a blob that is not could define another verification relation. `PqVerifier` reads a key's
+///         blob from here by its PQ key id, keccak256 of the 1,952-byte FIPS 204 public key.
+/// @notice A blob is two halves, each deployed as contract code (SSTORE2): abi.encode(abi.encode(uint256[][][]
+///         A rows), bytes tr, abi.encode(uint256[][] t1)), A_hat = ExpandA(rho) and t1_hat = NTT(t1 * 2^13) in
+///         FIPS 204's NTT order, eight 32-bit coefficients a word (coefficient 8m + f in bits 32f of word m),
+///         tr = SHAKE256(pk, 64); half 0 holds rows 0..2 and t1[0..2], half 1 rows 3..5 and t1[3..5].
+/// @dev Anyone may deploy a key, so a key can be stored ahead of the timelock batch that installs it. SHAKE128
+///      and SHAKE256 run on the Keccak-f[1600] helper the verifier binds by code hash.
+contract PqKeyStore {
     uint256 internal constant Q = 8380417;
     uint256 internal constant PK_BYTES = 1952;
     /// @dev keccak256 of the helper's runtime, as `ZKNOX_dilithium65` binds it.
     bytes32 internal constant F1600_CODEHASH = 0x4afb4435879cdf8e50474c7aab2bc3a679caed432550ad6dba64f509309a817b;
 
+    /// @notice A key's blob: the two halves' addresses and their code hashes, which a reviewer holds to the
+    ///         expansion it rebuilds from the attested key.
+    struct Blob {
+        address half0;
+        address half1;
+        bytes32 codeHash0;
+        bytes32 codeHash1;
+    }
+
     address public immutable f1600Helper;
+
+    /// @notice Each stored key's blob, by PQ key id; zero for a key never deployed.
+    mapping(bytes32 keyId => Blob blob) public blobs;
 
     error BadHelper();
     error BadPublicKeyLength();
 
-    event KeyExpanded(bytes32 indexed keyId, address half0, address half1);
+    /// @notice Key `keyId`'s blob was expanded and stored.
+    event KeyDeployed(bytes32 indexed keyId, address half0, address half1, bytes32 codeHash0, bytes32 codeHash1);
 
     constructor(address helper) {
         if (helper.codehash != F1600_CODEHASH) revert BadHelper();
         f1600Helper = helper;
     }
 
-    /// @notice Expands `pk` and deploys both halves.
-    /// @return half0 the pointer of rows 0..2 and t1[0..2]
-    /// @return half1 the pointer of rows 3..5 and t1[3..5]
-    function deploy(bytes calldata pk) external returns (address half0, address half1) {
+    /// @notice Expands `pk` and stores its blob under its PQ key id. A key already stored keeps its blob, and
+    ///         the call returns its id and writes nothing.
+    /// @return keyId keccak256 of `pk`
+    function deploy(bytes calldata pk) external returns (bytes32 keyId) {
+        if (pk.length != PK_BYTES) revert BadPublicKeyLength();
+        keyId = keccak256(pk);
+        if (blobs[keyId].half0 != address(0)) return keyId;
         (bytes memory h0, bytes memory h1) = expand(pk);
-        half0 = SSTORE2.write(h0);
-        half1 = SSTORE2.write(h1);
-        emit KeyExpanded(keccak256(pk), half0, half1);
+        address half0 = SSTORE2.write(h0);
+        address half1 = SSTORE2.write(h1);
+        blobs[keyId] = Blob(half0, half1, half0.codehash, half1.codehash);
+        emit KeyDeployed(keyId, half0, half1, half0.codehash, half1.codehash);
+    }
+
+    /// @notice The two halves of key `keyId`'s blob, both zero for a key never deployed.
+    function halves(bytes32 keyId) external view returns (address half0, address half1) {
+        Blob storage blob = blobs[keyId];
+        return (blob.half0, blob.half1);
     }
 
     /// @notice The two halves of `pk`'s expanded key, without deploying them.

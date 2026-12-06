@@ -93,7 +93,7 @@ def intrinsic(data):
 
 
 res = {"anvil": {}, "arbitrumSepolia": {}}
-runtime = bytes.fromhex(open(f"{CONTRACTS}/test/pq/f1600/f1600_170.hex").read().strip())
+runtime = bytes.fromhex(open(f"{CONTRACTS}/src/pq/f1600/f1600_170.hex").read().strip())
 helper_init = bytes.fromhex("61") + len(runtime).to_bytes(2, "big") + bytes.fromhex("8061000b5f395ff3") + runtime
 rc = send(helper_init)
 helper = rc["contractAddress"]
@@ -101,7 +101,7 @@ res["anvil"]["deployHelper"] = int(rc["gasUsed"], 16)
 rc = send(artifact("ZKNOX_dilithium65.sol/ZKNOX_dilithium65.json") + enc(["address"], [helper]))
 verifier = rc["contractAddress"]
 res["anvil"]["deployVerifier"] = int(rc["gasUsed"], 16)
-rc = send(artifact("MlDsa65KeyExpander.sol/MlDsa65KeyExpander.json") + enc(["address"], [helper]))
+rc = send(artifact("PqKeyStore.sol/PqKeyStore.json") + enc(["address"], [helper]))
 expander = rc["contractAddress"]
 res["anvil"]["deployExpander"] = int(rc["gasUsed"], 16)
 rc = send(artifact("MlDsa65GasProbe.sol/MlDsa65GasProbe.json"))

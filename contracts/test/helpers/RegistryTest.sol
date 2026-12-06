@@ -10,6 +10,7 @@ import {OperatorRegistry} from "../../src/OperatorRegistry.sol";
 import {Staking} from "../../src/Staking.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 
 /// @notice A vault, MONKEY and its minter, and an operator registry with the staking contract it deploys,
 /// under test parameters that are not proposed production values (#360 decides those).
@@ -42,7 +43,17 @@ abstract contract RegistryTest is GovernanceTest {
 
     function _deployRegistry() internal {
         governance = _deployGovernance();
-        vault = new Vault(new MockUSDC(), makeAddr("enclave"), governance, multisig, 7 days, 3 days, 1 days);
+        vault = new Vault(
+            new MockUSDC(),
+            makeAddr("enclave"),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
         minter = new MonkeyMinter(governance, 1e24);
         monkey = minter.monkey();
         registry = new OperatorRegistry(

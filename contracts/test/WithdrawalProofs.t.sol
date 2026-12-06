@@ -11,10 +11,10 @@ contract WithdrawalProofsTest is WithdrawalTest {
         Vault.Withdrawal memory withdrawal = _approval(0, 1);
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.UnknownCheckpoint.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         _post(vault, 9, _root(withdrawal, new bytes32[](0)), KEY);
         vm.expectRevert(Vault.UnknownCheckpoint.selector);
-        vault.withdraw(withdrawal, 9, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 9, new bytes32[](0), signature, "");
         assertFalse(vault.usedNonces(trader, 0));
         assertEq(usdc.balanceOf(trader), 0);
     }
@@ -27,7 +27,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
             _post(vault, seq, bytes32(uint256(seq)), KEY);
         }
         assertEq(vault.checkpointRoots(10), rightfulRoot);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
         assertEq(usdc.balanceOf(trader), 10e6);
     }
 
@@ -51,13 +51,13 @@ contract WithdrawalProofsTest is WithdrawalTest {
         bytes memory staleParent = abi.encodePacked(r, s, v);
         _post(vault, 10, bytes32(uint256(10)), KEY);
         vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(11, forkRoot, true, 5, bytes32(uint256(5)), staleParent);
+        vault.postCheckpoint(11, forkRoot, true, 5, bytes32(uint256(5)), staleParent, "");
         assertFalse(vault.hasCheckpointAt(11));
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.UnknownCheckpoint.selector);
-        vault.withdraw(withdrawal, 11, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 11, new bytes32[](0), signature, "");
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         assertFalse(vault.usedNonces(trader, 0));
     }
 
@@ -69,7 +69,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
         withdrawal.approvedSeq = 0;
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.UnknownCheckpoint.selector);
-        vault.withdraw(withdrawal, 1, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 1, new bytes32[](0), signature, "");
     }
 
     function test_ProofCannotChangeAccountAmountNonceOrApprovalSeq() public {
@@ -83,7 +83,7 @@ contract WithdrawalProofsTest is WithdrawalTest {
             else changed.approvedSeq--;
             bytes memory signature = _sign(vault, changed, KEY);
             vm.expectRevert(Vault.InvalidApprovalProof.selector);
-            vault.withdraw(changed, 10, new bytes32[](0), signature);
+            vault.withdraw(changed, 10, new bytes32[](0), signature, "");
             assertFalse(vault.usedNonces(changed.account, changed.nonce));
         }
     }
@@ -112,12 +112,12 @@ contract WithdrawalProofsTest is WithdrawalTest {
             _postApproval(changed);
             uint64 checkpointSeq = vault.latestSeq();
             vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-            vault.withdraw(changed, checkpointSeq, new bytes32[](0), signature);
+            vault.withdraw(changed, checkpointSeq, new bytes32[](0), signature, "");
         }
         original.signerEpoch++;
         uint64 latestSeq = vault.latestSeq();
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
-        vault.withdraw(original, latestSeq, new bytes32[](0), signature);
+        vault.withdraw(original, latestSeq, new bytes32[](0), signature, "");
         assertEq(usdc.balanceOf(trader), 0);
     }
 
@@ -130,8 +130,8 @@ contract WithdrawalProofsTest is WithdrawalTest {
         _post(vault, 10, _root(withdrawal, siblings), KEY);
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](257), signature);
-        vault.withdraw(withdrawal, 10, siblings, signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](257), signature, "");
+        vault.withdraw(withdrawal, 10, siblings, signature, "");
         assertEq(usdc.balanceOf(trader), 1);
     }
 
@@ -147,23 +147,23 @@ contract WithdrawalProofsTest is WithdrawalTest {
         uint256 index = uint256(seed) % depth;
         siblings[index] ^= bytes32(uint256(1));
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        vault.withdraw(withdrawal, 10, siblings, signature);
+        vault.withdraw(withdrawal, 10, siblings, signature, "");
         siblings[index] ^= bytes32(uint256(1));
         bytes32[] memory truncated = new bytes32[](depth - 1);
         for (uint256 i; i < truncated.length; ++i) {
             truncated[i] = siblings[i];
         }
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        vault.withdraw(withdrawal, 10, truncated, signature);
+        vault.withdraw(withdrawal, 10, truncated, signature, "");
         bytes32 first = siblings[0];
         siblings[0] = siblings[1];
         siblings[1] = first;
         vm.expectRevert(Vault.InvalidApprovalProof.selector);
-        vault.withdraw(withdrawal, 10, siblings, signature);
+        vault.withdraw(withdrawal, 10, siblings, signature, "");
         siblings[1] = siblings[0];
         siblings[0] = first;
         assertFalse(vault.usedNonces(trader, 7));
-        vault.withdraw(withdrawal, 10, siblings, signature);
+        vault.withdraw(withdrawal, 10, siblings, signature, "");
         assertEq(usdc.balanceOf(trader), 10e6);
     }
 
@@ -173,9 +173,9 @@ contract WithdrawalProofsTest is WithdrawalTest {
         _postApproval(withdrawal);
         bytes memory signature = _sign(vault, withdrawal, KEY);
         uint256 before = usdc.balanceOf(address(vault));
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         vm.expectRevert(Vault.WithdrawalAlreadyPaid.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         assertEq(usdc.balanceOf(trader), amount);
         assertEq(usdc.balanceOf(address(vault)), before - amount);
     }
@@ -185,8 +185,8 @@ contract WithdrawalProofsTest is WithdrawalTest {
         _postApproval(withdrawal);
         (address recovered,,) = ECDSA.tryRecover(vault.withdrawalDigest(withdrawal), signature);
         vm.assume(recovered != vault.checkpointSigner());
-        (bool ok,) =
-            address(vault).call(abi.encodeCall(Vault.withdraw, (withdrawal, uint64(10), new bytes32[](0), signature)));
+        (bool ok,) = address(vault)
+            .call(abi.encodeCall(Vault.withdraw, (withdrawal, uint64(10), new bytes32[](0), signature, "")));
         assertFalse(ok);
         assertFalse(vault.usedNonces(trader, 7));
         assertEq(usdc.balanceOf(trader), 0);
