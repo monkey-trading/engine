@@ -8,6 +8,7 @@ import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// Minting moved from the alpha's vault to a launch vault whose log carries each account's
 /// entitlement: one record spans both, so nothing mints twice, and the alpha's exit, which pays its
@@ -29,7 +30,17 @@ contract MonkeyMinterMoveTest is ExitTest {
         monkey = minter.monkey();
         // Before any checkpoint, so the timelock's delay moves no exit timing.
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
-        launch = new Vault(new MockUSDC(), vm.addr(LAUNCH_KEY), governance, multisig, PERIOD, WINDOW, STALE);
+        launch = new Vault(
+            new MockUSDC(),
+            vm.addr(LAUNCH_KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            PERIOD,
+            WINDOW,
+            STALE
+        );
     }
 
     function test_TheLaunchVaultMintsOnlyWhatTheCarriedEntitlementAdds() public {
@@ -144,6 +155,6 @@ contract MonkeyMinterMoveTest is ExitTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(LAUNCH_KEY, digest);
-        launch.postCheckpoint(at, root, false, 0, bytes32(0), abi.encodePacked(r, s, v));
+        launch.postCheckpoint(at, root, false, 0, bytes32(0), abi.encodePacked(r, s, v), "");
     }
 }

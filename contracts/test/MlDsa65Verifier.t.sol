@@ -74,7 +74,7 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
             assertEq(vm.parseJsonUint(json, string.concat(under, ".awsLc")), 0);
             assertEq(vm.parseJsonUint(json, string.concat(under, ".libcrux")), 0);
         }
-        (bytes memory h0, bytes memory h1) = expander.expand(keys[attacker].pk);
+        (bytes memory h0, bytes memory h1) = keyStore.expand(keys[attacker].pk);
         writeTr(h0, tr);
         writeTr(h1, tr);
         bytes memory forged = store(h0, h1);
@@ -91,8 +91,8 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
     /// @notice Malformed expansions of one key, each with a valid signature by it: which the verifier
     ///         still accepts, refuses or reverts on, against the canonical blob's acceptance.
     function test_malformedExpansions() public {
-        Case memory c = cases("cases-random.json")[0];
-        (bytes memory h0, bytes memory h1) = expander.expand(keys[c.key].pk);
+        MlDsaCase memory c = cases("cases-random.json")[0];
+        (bytes memory h0, bytes memory h1) = keyStore.expand(keys[c.key].pk);
         assertEq(readWord(h0, A00_WORD0 - 32), 32, "A[0][0] is where the layout puts it");
         assertEq(readWord(h0, T1_0_WORD0 - 32), 32, "t1[0] is where the layout puts it");
         assertEq(readWord(h0, TR_AT - 32), 64, "tr is where the layout puts it");
@@ -126,8 +126,8 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
     /// @notice The least gas the verifier needs, forwarded as a `staticcall`'s cap from a cold start, for
     ///         a typical signature and for each costliest input: the floor of `PqVerifier`'s cap.
     function test_leastGasAVerificationNeeds() public {
-        Case[] memory typical = cases("cases-random.json");
-        Case[] memory costly = cases("cases-adversarial.json");
+        MlDsaCase[] memory typical = cases("cases-random.json");
+        MlDsaCase[] memory costly = cases("cases-adversarial.json");
         logLeast(typical[0]);
         logLeast(typical[1]);
         for (uint256 i = 0; i < costly.length; i++) {
@@ -140,13 +140,13 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
     function test_blobGas() public {
         bytes memory pk = keys[cases("cases-random.json")[0].key].pk;
         uint256 g = gasleft();
-        (bytes memory h0, bytes memory h1) = expander.expand(pk);
+        (bytes memory h0, bytes memory h1) = keyStore.expand(pk);
         console.log("expand (no deployment):", g - gasleft());
         g = gasleft();
         store(h0, h1);
         console.log("setKey (deploy both halves):", g - gasleft());
         g = gasleft();
-        expander.deploy(pk);
+        keyStore.deploy(pk);
         console.log("expand and deploy:", g - gasleft());
     }
 
@@ -154,13 +154,13 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
 
     /// @notice Holds each case of `name` to the Rust implementations' verdict; returns how many it held.
     function check(string memory name) internal returns (uint256) {
-        Case[] memory all = cases(name);
+        MlDsaCase[] memory all = cases(name);
         uint256 disagree;
         uint256 rustDisagree;
         uint256 least = type(uint256).max;
         uint256 most;
         for (uint256 i = 0; i < all.length; i++) {
-            Case memory c = all[i];
+            MlDsaCase memory c = all[i];
             bytes memory pk = handle(c.key);
             uint256 g = gasleft();
             (bool valid, bool reverted) = verdict(pk, c.msg, c.sig, c.ctx);
@@ -185,7 +185,7 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
     }
 
     /// @notice Logs the least gas `c` verifies within, found by halving with every account cold.
-    function logLeast(Case memory c) internal {
+    function logLeast(MlDsaCase memory c) internal {
         bytes memory pk = handle(c.key);
         (address p0, address p1) = pointers(pk);
         bytes memory data = abi.encodeCall(IZknoxMlDsa65.verify, (pk, c.msg, c.sig, c.ctx));
@@ -212,7 +212,10 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
     }
 
     /// @notice The handle of mutation `i` of the blob `h0`, `h1` (see `test_malformedExpansions`).
-    function mutatedHandle(uint256 i, bytes memory h0, bytes memory h1, Case memory c) internal returns (bytes memory) {
+    function mutatedHandle(uint256 i, bytes memory h0, bytes memory h1, MlDsaCase memory c)
+        internal
+        returns (bytes memory)
+    {
         bytes memory a = bytes.concat(h0);
         bytes memory b = bytes.concat(h1);
         if (i == 1) setField(a, A00_WORD0, 0, getField(a, A00_WORD0, 0) + Q);
@@ -227,7 +230,7 @@ contract MlDsa65VerifierTest is MlDsa65Harness {
             (address p0, address p1) = pointers(store(a, b));
             return abi.encodePacked(p1, p0);
         }
-        if (i == 7) (, b) = expander.expand(keys[c.key + 1].pk);
+        if (i == 7) (, b) = keyStore.expand(keys[c.key + 1].pk);
         if (i == 8) {
             a = bytes.concat(a, hex"00");
             b = bytes.concat(b, hex"00");

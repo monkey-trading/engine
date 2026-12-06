@@ -9,6 +9,7 @@ import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// @dev Two vaults, each posting roots whose entitlements grow, signers rotated and retired, and the
 /// minter moved between them whenever the timelock asks; a launch vault's growth starts from what
@@ -139,7 +140,7 @@ contract MonkeyMinterHandler is GovernanceTest {
         if (keySeed % 3 != 0) return;
         uint256 index = _index(onOther);
         uint256 next = bound(keySeed, FIRST_KEY + 20 * index, FIRST_KEY + 20 * index + 4);
-        _govern(address(vaults[index]), abi.encodeCall(Vault.setSigner, (vm.addr(next))));
+        _govern(address(vaults[index]), abi.encodeCall(Vault.setSigner, (vm.addr(next), TEST_PQ_KEY)));
         signerKeys[index] = next;
     }
 
@@ -197,7 +198,7 @@ contract MonkeyMinterHandler is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 
     /// @dev The vault the minter follows for `other` false, the other one for true.
@@ -225,10 +226,27 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
     function setUp() public {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
-        Vault alpha =
-            new Vault(new MockUSDC(), vm.addr(0x1234), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault alpha = new Vault(
+            new MockUSDC(),
+            vm.addr(0x1234),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         Vault launch = new Vault(
-            new MockUSDC(), vm.addr(0x1234 + 10), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER
+            new MockUSDC(),
+            vm.addr(0x1234 + 10),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
         );
         // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
         // wait for their periods to end.

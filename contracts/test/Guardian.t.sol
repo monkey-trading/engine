@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The guardian, the deployment's multisig acting without the timelock's delay, may pause
 /// withdrawals for a week and retire the signer, and nothing else.
@@ -14,7 +15,9 @@ contract GuardianTest is WithdrawalTest {
     function test_ConstructorRecordsTheGuardianAndRefusesAZeroOne() public {
         assertEq(vault.guardian(), multisig);
         vm.expectRevert(Vault.ZeroAddress.selector);
-        new Vault(usdc, vm.addr(KEY), governance, address(0), 7 days, 3 days, 1 days);
+        new Vault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, address(0), 7 days, 3 days, 1 days
+        );
     }
 
     function test_PauseRefusesClaimsAtOnceAndLeavesDepositsCheckpointsAndEmissions() public {
@@ -37,7 +40,7 @@ contract GuardianTest is WithdrawalTest {
 
         // Same block, no timelock delay.
         vm.expectRevert(Vault.WithdrawalsPaused.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         assertFalse(vault.usedNonces(trader, 0));
         assertEq(usdc.balanceOf(trader), 0);
 
@@ -70,11 +73,11 @@ contract GuardianTest is WithdrawalTest {
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         bytes memory signature = _sign(vault, withdrawal, KEY);
         vm.expectRevert(Vault.WithdrawalsPaused.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
 
         vm.warp(start + 7 days);
         assertFalse(vault.withdrawalsPaused());
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         assertEq(usdc.balanceOf(trader), 10e6);
     }
 
@@ -108,7 +111,7 @@ contract GuardianTest is WithdrawalTest {
         assertEq(vault.withdrawalsPausedUntil(), 0);
         Vault.Withdrawal memory withdrawal = _approval(0, 10e6);
         _postApproval(withdrawal);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
         assertEq(usdc.balanceOf(trader), 10e6);
     }
 
@@ -151,7 +154,7 @@ contract GuardianTest is WithdrawalTest {
         assertFalse(vault.withdrawalsPaused());
 
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), signature);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), signature, "");
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
         this.post(11, bytes32(uint256(11)), KEY);
         vm.prank(multisig);
@@ -163,23 +166,23 @@ contract GuardianTest is WithdrawalTest {
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
         assertFalse(vault.usedNonces(trader, 0));
 
         address next = vm.addr(KEY + 1);
-        bytes memory install = abi.encodeCall(Vault.setSigner, (next));
+        bytes memory install = abi.encodeCall(Vault.setSigner, (next, TEST_PQ_KEY));
         vm.prank(multisig);
         governance.schedule(address(vault), 0, install, bytes32(0), bytes32(0), GOVERNANCE_DELAY);
         vm.warp(block.timestamp + GOVERNANCE_DELAY);
         vm.expectEmit(address(vault));
-        emit Vault.SignerChanged(address(0), next, 2);
+        emit Vault.SignerChanged(address(0), next, TEST_PQ_KEY, 2);
         governance.execute(address(vault), 0, install, bytes32(0), bytes32(0));
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1), "");
         withdrawal.signerEpoch = 2;
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY + 1), "");
         assertEq(usdc.balanceOf(trader), 10e6);
         _post(vault, 11, bytes32(uint256(11)), KEY + 1);
         assertEq(vault.checkpointEpochAt(11), 2);
@@ -198,7 +201,7 @@ contract GuardianTest is WithdrawalTest {
         withdrawal.issuedAt = uint64(block.timestamp);
         withdrawal.expiresAt = uint64(block.timestamp + 1 days);
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY));
+        vault.withdraw(withdrawal, 10, new bytes32[](0), _sign(vault, withdrawal, KEY), "");
     }
 
     function test_GuardianCannotUnpauseOrInstallASigner() public {
@@ -210,7 +213,7 @@ contract GuardianTest is WithdrawalTest {
         vm.expectRevert(Vault.UnauthorizedGovernance.selector);
         vault.setPauses(true, true);
         vm.expectRevert(Vault.UnauthorizedGovernance.selector);
-        vault.setSigner(vm.addr(KEY));
+        vault.setSigner(vm.addr(KEY), TEST_PQ_KEY);
         vm.stopPrank();
         assertTrue(vault.withdrawalsPaused());
         assertFalse(vault.depositsPaused());

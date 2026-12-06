@@ -12,15 +12,21 @@ interface IZknoxMlDsa65 {
         returns (bool);
 }
 
-/// @notice The on-chain key expansion, as the harness calls it.
-interface IMlDsa65KeyExpander {
-    function deploy(bytes calldata pk) external returns (address half0, address half1);
+/// @notice The key store's on-chain expansion, as the harness calls it.
+interface IPqKeyStoreHarness {
+    function deploy(bytes calldata pk) external returns (bytes32 keyId);
+    function halves(bytes32 keyId) external view returns (address half0, address half1);
+    function blobs(bytes32 keyId)
+        external
+        view
+        returns (address half0, address half1, bytes32 codeHash0, bytes32 codeHash1);
     function expand(bytes calldata pk) external view returns (bytes memory half0, bytes memory half1);
 }
 
 /// @title MlDsa65Harness
-/// @notice Deploys the Keccak-f[1600] helper, the pinned verifier and the key expansion, and reads the
-///         vectors `cargo run -p engine-wire --example ml_dsa_65_vectors` writes.
+/// @notice Deploys the Keccak-f[1600] helper, the pinned verifier and the key store, and reads the vectors
+///         `cargo run -p engine-wire --example ml_dsa_65_vectors` writes. The verifier and the store compile
+///         under their own settings (`foundry.toml`'s `pq` profile), so the harness reaches them by artifact.
 abstract contract MlDsa65Harness is Test {
     struct Key {
         bytes pk;
@@ -29,7 +35,7 @@ abstract contract MlDsa65Harness is Test {
         bytes32 codeHash1;
     }
 
-    struct Case {
+    struct MlDsaCase {
         string name;
         uint256 key;
         bytes msg;
@@ -44,7 +50,7 @@ abstract contract MlDsa65Harness is Test {
 
     string internal constant KEY_TYPE = "Key(bytes pk,bool expandable,bytes32 codeHash0,bytes32 codeHash1)";
     string internal constant CASE_TYPE =
-        "Case(string name,uint256 key,bytes msg,bytes ctx,bytes sig,uint256 rustCrypto,uint256 awsLc,uint256 libcrux,bool agree,bool expected)";
+        "MlDsaCase(string name,uint256 key,bytes msg,bytes ctx,bytes sig,uint256 rustCrypto,uint256 awsLc,uint256 libcrux,bool agree,bool expected)";
     /// @dev The size of one expanded key half, and where its fields sit: the layout is fixed.
     uint256 internal constant HALF_BYTES = 20160;
     /// @dev Byte offset in a half of A[row 0][column 0]'s first word, and of t1[0]'s.
@@ -55,14 +61,14 @@ abstract contract MlDsa65Harness is Test {
 
     address internal helper;
     IZknoxMlDsa65 internal verifier;
-    IMlDsa65KeyExpander internal expander;
+    IPqKeyStoreHarness internal keyStore;
     Key[] internal keys;
     /// @dev Each expanded key's 40-byte handle (its two pointers), by key index.
     mapping(uint256 => bytes) internal handles;
 
     function setUp() public virtual {
         bytes memory runtime = vm.parseBytes(
-            string.concat("0x", vm.readFile(string.concat(vm.projectRoot(), "/test/pq/f1600/f1600_170.hex")))
+            string.concat("0x", vm.readFile(string.concat(vm.projectRoot(), "/src/pq/f1600/f1600_170.hex")))
         );
         // PUSH2 len, DUP1, PUSH2 11, PUSH0, CODECOPY, PUSH0, RETURN: deploys the helper's runtime as it is.
         bytes memory init = abi.encodePacked(hex"61", uint16(runtime.length), hex"8061000b5f395ff3", runtime);
@@ -73,7 +79,7 @@ abstract contract MlDsa65Harness is Test {
         require(deployed != address(0), "the helper deploys");
         helper = deployed;
         verifier = IZknoxMlDsa65(vm.deployCode("ZKNOX_dilithium65.sol:ZKNOX_dilithium65", abi.encode(helper)));
-        expander = IMlDsa65KeyExpander(vm.deployCode("MlDsa65KeyExpander.sol:MlDsa65KeyExpander", abi.encode(helper)));
+        keyStore = IPqKeyStoreHarness(vm.deployCode("PqKeyStore.sol:PqKeyStore", abi.encode(helper)));
         Key[] memory read = abi.decode(vm.parseJsonTypeArray(fixture("keys.json"), ".keys", KEY_TYPE), (Key[]));
         for (uint256 i = 0; i < read.length; i++) {
             keys.push(read[i]);
@@ -86,8 +92,8 @@ abstract contract MlDsa65Harness is Test {
     }
 
     /// @notice The cases of the fixture `name`.
-    function cases(string memory name) internal view returns (Case[] memory) {
-        return abi.decode(vm.parseJsonTypeArray(fixture(name), ".cases", CASE_TYPE), (Case[]));
+    function cases(string memory name) internal view returns (MlDsaCase[] memory) {
+        return abi.decode(vm.parseJsonTypeArray(fixture(name), ".cases", CASE_TYPE), (MlDsaCase[]));
     }
 
     /// @notice Key `index`'s handle, expanding it on chain the first time and holding both halves' code
@@ -97,10 +103,14 @@ abstract contract MlDsa65Harness is Test {
         Key memory key = keys[index];
         if (!key.expandable) {
             vm.expectRevert();
-            expander.deploy(key.pk);
+            keyStore.deploy(key.pk);
             return "";
         }
-        (address half0, address half1) = expander.deploy(key.pk);
+        bytes32 keyId = keyStore.deploy(key.pk);
+        assertEq(keyId, keccak256(key.pk), "the key id is keccak256 of the key");
+        (address half0, address half1, bytes32 codeHash0, bytes32 codeHash1) = keyStore.blobs(keyId);
+        assertEq(codeHash0, key.codeHash0, "the store records half 0's code hash");
+        assertEq(codeHash1, key.codeHash1, "the store records half 1's code hash");
         assertEq(half0.codehash, key.codeHash0, "half 0 is the canonical expansion");
         assertEq(half1.codehash, key.codeHash1, "half 1 is the canonical expansion");
         handles[index] = abi.encodePacked(half0, half1);

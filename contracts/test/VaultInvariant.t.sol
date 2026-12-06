@@ -6,6 +6,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// @notice Random deposits from a few actors through every entry point, tracking what the events
 /// report and checking each trader deposit names the account it was made for.
@@ -59,7 +60,17 @@ contract VaultInvariantTest is GovernanceTest {
     function setUp() public {
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(usdc, address(0x1234), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            usdc,
+            address(0x1234),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
 
         handler = new VaultHandler(usdc, vault);
         targetContract(address(handler));

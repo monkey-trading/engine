@@ -5,6 +5,7 @@ import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 contract WithdrawalHandler is WithdrawalTest {
     struct Claim {
@@ -91,7 +92,7 @@ contract WithdrawalHandler is WithdrawalTest {
             && withdrawal.expiresAt > block.timestamp && withdrawal.amount <= before;
         bytes memory signature = _sign(vault, withdrawal, item.key);
         (bool ok,) = address(vault)
-            .call(abi.encodeCall(Vault.withdraw, (withdrawal, item.checkpointSeq, new bytes32[](0), signature)));
+            .call(abi.encodeCall(Vault.withdraw, (withdrawal, item.checkpointSeq, new bytes32[](0), signature, "")));
         assertEq(ok, expected);
         if (ok) {
             item.paid = true;
@@ -117,7 +118,7 @@ contract WithdrawalHandler is WithdrawalTest {
         ++currentKey;
         ++rotations;
         retired = false;
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(currentKey))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(currentKey), TEST_PQ_KEY)));
     }
 
     function guardianPause() external {

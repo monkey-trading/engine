@@ -6,6 +6,7 @@ import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 
 /// @notice A vault with short exit timings and a state tree the test fills leaf by leaf, encoded as
 /// `crates/core/src/merkle/` lays the leaves out, then posts as a checkpoint.
@@ -30,7 +31,9 @@ abstract contract ExitTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(usdc, vm.addr(KEY), governance, multisig, PERIOD, WINDOW, STALE);
+        vault = new Vault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, STALE
+        );
     }
 
     /// @dev Deposits `amount` base units from `payer` for `account`.
@@ -162,7 +165,7 @@ abstract contract ExitTest is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 
     /// @dev The siblings proving the leaf at `key` in the tree as it stands.

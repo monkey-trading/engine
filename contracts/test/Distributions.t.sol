@@ -7,6 +7,7 @@ import {TimelockController} from "@openzeppelin-contracts/governance/TimelockCon
 
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// USDC distribution claims against posted checkpoint roots, as the engine's staking dev scenario
 /// also exercises end to end.
@@ -23,7 +24,17 @@ contract DistributionsTest is Test {
         proposers[0] = vm.addr(KEY);
         address[] memory executors = new address[](1);
         TimelockController governance = new TimelockController(2 days, proposers, executors, address(0));
-        vault = new Vault(usdc, vm.addr(KEY), governance, proposers[0], 365 days, 30 days, 365 days);
+        vault = new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            proposers[0],
+            365 days,
+            30 days,
+            365 days
+        );
     }
 
     function test_AProofPaysUsdcOnceToTheAccountWhoeverRelays() public {
@@ -242,6 +253,6 @@ contract DistributionsTest is Test {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 }

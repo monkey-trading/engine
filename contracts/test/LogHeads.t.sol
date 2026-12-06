@@ -4,6 +4,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vault} from "../src/Vault.sol";
 import {LogHeads} from "../src/LogHeads.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// `engine.log-head.v1` anchors: the signature vector, the newest head per epoch, the parent fence, fuzzed
 /// stale and replayed seqs, a forged signer and modified fields, another vault or chain, rotation into a
@@ -15,8 +16,17 @@ contract LogHeadsTest is GovernanceTest {
 
     function setUp() public {
         governance = _deployGovernance();
-        vault =
-            new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         heads = new LogHeads(vault);
     }
 
@@ -162,8 +172,17 @@ contract LogHeadsTest is GovernanceTest {
 
     function testRefusesAnotherVaultOrChain() public {
         bytes memory signature = sign(2, bytes32(uint256(7)), 0, bytes32(0), KEY);
-        Vault other =
-            new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault other = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         LogHeads otherHeads = new LogHeads(other);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
         otherHeads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature);
@@ -175,7 +194,7 @@ contract LogHeadsTest is GovernanceTest {
     function testRotationMovesPostsToANewEpoch() public {
         heads.post(5, bytes32(uint256(5)), 0, bytes32(0), sign(5, bytes32(uint256(5)), 0, bytes32(0), KEY));
         uint64 firstEpoch = vault.signerEpoch();
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 7))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 7), TEST_PQ_KEY)));
         // A stale-seq post under the new signer lands in the new epoch: epochs isolate histories,
         // and the new epoch's first post needs no parent.
         bytes memory rotated = sign(3, bytes32(uint256(3)), 0, bytes32(0), KEY + 7);
