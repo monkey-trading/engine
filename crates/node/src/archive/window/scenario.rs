@@ -97,12 +97,14 @@ async fn dev_scenario_log_window() {
     );
     println!("       uploads its ranges, from which the node puts the segment back");
     node.stop_tasks();
-    let (confirmed, trimmed) = (node.metrics.archive.confirmed_ranges.get() as u64, node.first_local());
+    // An upload in flight when the uploader is aborted can still land its object, so what the bucket holds is read
+    // from the bucket once its requests have ended, not from the uploader's confirmed count, which lags it.
+    let (held, trimmed) = (node.held_ranges().await, node.first_local());
     node.write(3).await;
     let view = node.view();
     let member = node.run.join("member");
     copy_log(&node.dir, &member);
-    let lost = view.segments.iter().find(|listed| listed.first_seq >= confirmed * range_seqs()).cloned().unwrap();
+    let lost = view.segments.iter().find(|listed| listed.first_seq >= held * range_seqs()).cloned().unwrap();
     assert!(view.segments.last().is_some_and(|newest| newest.first_seq > lost.first_seq), "not the newest");
     let bytes = std::fs::read(node.dir.join(&lost.file)).unwrap();
     std::fs::remove_file(node.dir.join(&lost.file)).unwrap();
@@ -208,6 +210,12 @@ impl Node {
     /// Stops the uploader and the window.
     fn stop_tasks(&mut self) {
         self.tasks.drain(..).for_each(|task| task.abort());
+    }
+
+    /// The ranges of the log the bucket holds once the requests of the stopped uploader have ended.
+    async fn held_ranges(&self) -> u64 {
+        self.bucket.quiesce().await;
+        self.bucket.with(|b| b.objects.keys().filter(|key| !key.contains("/tail/")).count() as u64)
     }
 
     /// Writes `hours` of flow, a tick every `STEP`.
