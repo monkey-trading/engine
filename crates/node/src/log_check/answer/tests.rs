@@ -1,6 +1,7 @@
-//! A member attests a statement only when the question is signed by the checkpoint's signer and its
-//! replica verified that checkpoint, with that link and root, in that turn assignment, at that turn's
-//! boundary, and its quote binds exactly what it was asked; an idle connection holds up no other.
+//! A member attests a statement only when the question is signed, on both halves, by the checkpoint's signer
+//! under the ML-DSA-65 key its followers hold for it, and its replica verified that checkpoint, with that link
+//! and root, in that turn assignment, at that turn's boundary, and its quote binds exactly what it was asked
+//! and its standby key, which signs the answer; an idle connection holds up no other.
 
 use super::*;
 
@@ -10,6 +11,7 @@ use engine_core::eip712::B256;
 
 use crate::handover::evidence::verify;
 use crate::log_check::Statement;
+use crate::standby::operator_key::held_for_test;
 use crate::tee::{EnclaveKey, MockAttestor};
 use crate::test_support::dev_config;
 
@@ -25,7 +27,7 @@ async fn a_replica_from_a_snapshot_attests_only_a_range_it_applied_whole() {
         let checked = CheckedHeads::default();
         checked.record(Checked { head: head(40), taken: Some((TURN, 1)), signer: operator(), from });
         let asked = Statement { from: range, ..statement(head(40)) };
-        match answering(checked).answer(&ask(&nonce, asked)).await {
+        match answering(checked).answer(&ask(&nonce, asked), &standby()).await {
             Answer::Verified { .. } => assert!(attested, "a replica from seq {from} attested a range from seq {range}"),
             Answer::Refused { reason } => {
                 assert!(!attested, "a replica from seq {from} refused a range from seq {range}: {reason}");
@@ -39,17 +41,24 @@ async fn a_replica_from_a_snapshot_attests_only_a_range_it_applied_whole() {
 async fn a_member_attests_only_the_checkpoint_its_replica_verified_in_that_turn() {
     let checked = CheckedHeads::default();
     checked.record(Checked { head: head(40), taken: Some((TURN, 1)), signer: operator(), from: 0 });
-    let answering = answering(checked);
+    let (answering, keys) = (answering(checked), standby());
     let nonce = [0x5c; 32];
     let asked = statement(head(40));
-    let Answer::Verified { config_sha256, evidence } = answering.answer(&ask(&nonce, asked)).await else {
+    let Answer::Verified { config_sha256, evidence, standby } = answering.answer(&ask(&nonce, asked), &keys).await
+    else {
         panic!("the member refused a checkpoint its replica verified");
     };
     let config: [u8; 32] = hex::decode(config_sha256).unwrap().try_into().unwrap();
     assert_eq!(config, dev_config().file_sha256);
-    let bound = report_data(answering.domain, &nonce, &asked, &config);
+    let key = (keys.address(), keys.pq_public_key().key_id());
+    let bound = report_data(answering.domain, &nonce, &asked, &config, key);
     assert_eq!(verify(TeeProvider::Mock, &[], &evidence, &bound, None, None).unwrap().launch_digest, DIGEST);
-    let other = report_data(answering.domain, &nonce, &statement(head(41)), &config);
+    // Beside the quote, the standby key it binds signs the answer on both halves.
+    let standby = standby.expect("the answer carries the standby key's signature");
+    assert_eq!((standby.key, standby.pq_key().unwrap()), (keys.address(), keys.pq_public_key().clone()));
+    let digest = crate::log_check::answer_digest(&bound);
+    engine_wire::verify_hybrid(&keys.identity(), &digest, &standby.signature, Some(&standby.pq_signature)).unwrap();
+    let other = report_data(answering.domain, &nonce, &statement(head(41)), &config, key);
     assert!(
         verify(TeeProvider::Mock, &[], &evidence, &other, None, None).is_err(),
         "the quote binds another statement"
@@ -65,27 +74,36 @@ async fn a_member_attests_only_the_checkpoint_its_replica_verified_in_that_turn(
         ("another boundary", Statement { boundary: boundary(TURN) + 1, ..asked }, "boundary"),
     ];
     for (what, statement, says) in refused {
-        match answering.answer(&ask(&nonce, statement)).await {
+        match answering.answer(&ask(&nonce, statement), &keys).await {
             Answer::Refused { reason } => assert!(reason.contains(says), "{what}: {reason}"),
             Answer::Verified { .. } => panic!("{what} was attested"),
         }
     }
     let malformed = Ask { nonce: "00".into(), ..ask(&nonce, asked) };
-    assert!(matches!(answering.answer(&malformed).await, Answer::Refused { .. }), "a short challenge was attested");
+    let refused = answering.answer(&malformed, &keys).await;
+    assert!(matches!(refused, Answer::Refused { .. }), "a short challenge was attested");
 
-    // Only the enclave that signed the checkpoint makes the member quote.
+    // Only the enclave that signed the checkpoint makes the member quote, on both halves under the ML-DSA-65
+    // key the member's followers checked for it.
     let other = EnclaveKey::generate();
+    let by_other = signed_by(&other, &nonce, &asked);
     let unsigned = [
-        ("no signature", Ask { signature: "0x00".into(), ..ask(&nonce, asked) }, "65 bytes"),
-        ("another key", Ask { signature: signed_by(&other, &nonce, &asked), ..ask(&nonce, asked) }, "not signed by"),
+        ("no signature", Ask { signature: "0x00".into(), ..ask(&nonce, asked) }, "not signed by"),
+        ("another key", Ask { signature: by_other.ecdsa.clone(), ..ask(&nonce, asked) }, "not signed by"),
         (
             "another question",
             Ask { signature: ask(&[0x11; 32], asked).signature, ..ask(&nonce, asked) },
             "not signed by",
         ),
+        ("no ML-DSA-65 half", Ask { pq_signature: None, ..ask(&nonce, asked) }, "not signed by"),
+        (
+            "another key's ML-DSA-65 half",
+            Ask { pq_signature: Some(by_other.pq), ..ask(&nonce, asked) },
+            "not signed by",
+        ),
     ];
     for (what, question, says) in unsigned {
-        match answering.answer(&question).await {
+        match answering.answer(&question, &keys).await {
             Answer::Refused { reason } => assert!(reason.contains(says), "{what}: {reason}"),
             Answer::Verified { .. } => panic!("{what} was attested"),
         }
@@ -127,9 +145,10 @@ async fn a_member_answers_over_its_endpoint_while_it_runs_past_an_idle_connectio
         assert!(closed.is_ok_and(|read| read.is_err()), "the idle connection stayed open past its deadline");
         answer
     };
+    let keys = standby();
     let answer = tokio::select! {
         answer = asking => answer,
-        never = answering.run() => match never {},
+        never = answering.run(&keys) => match never {},
     };
     assert!(matches!(answer, Answer::Verified { .. }), "{answer:?}");
     // Dropped with the member's wait, the endpoint is free for the handover listener.
@@ -148,9 +167,10 @@ async fn one_address_holds_at_most_two_connections_so_it_cannot_fill_the_endpoin
         let read = timeout(QUESTION_TIMEOUT / 2, receive::<Answer>(&mut first)).await;
         assert!(read.is_ok_and(|read| read.is_err()), "the address's oldest silent connection kept its place");
     };
+    let keys = standby();
     tokio::select! {
         () = probing => {}
-        never = answering.run() => match never {},
+        never = answering.run(&keys) => match never {},
     }
 }
 
@@ -174,7 +194,9 @@ async fn a_replayed_question_is_answered_with_the_evidence_already_produced() {
     let answering = answering_with(checked, Box::new(Counting(quotes.clone())));
     let (nonce, question) = ([0x21; 32], statement(head(40)));
     let questions: Vec<Ask> = (0..8).map(|_| ask(&nonce, question)).collect();
-    let replays = futures_util::future::join_all(questions.iter().map(|question| answering.answer(question))).await;
+    let keys = standby();
+    let replays =
+        futures_util::future::join_all(questions.iter().map(|question| answering.answer(question, &keys))).await;
     assert!(replays.iter().all(|answer| matches!(answer, Answer::Verified { .. })), "{replays:?}");
     assert_eq!(quotes.load(Ordering::SeqCst), 1, "a replay made the member quote again");
     // The same challenge under a statement the signer also signed is not the question it answered.
@@ -182,11 +204,13 @@ async fn a_replayed_question_is_answered_with_the_evidence_already_produced() {
     checked.record(Checked { head: head(40), taken: Some((TURN, 1)), signer: operator(), from: 0 });
     checked.record(Checked { head: head(41), taken: Some((TURN, 2)), signer: operator(), from: 0 });
     let answering = answering_with(checked, Box::new(Counting(quotes.clone())));
-    assert!(matches!(answering.answer(&ask(&nonce, question)).await, Answer::Verified { .. }));
+    assert!(matches!(answering.answer(&ask(&nonce, question), &keys).await, Answer::Verified { .. }));
     let other = Statement { head: head(41), position: 2, ..question };
-    assert!(
-        matches!(answering.answer(&ask(&nonce, other)).await, Answer::Refused { reason } if reason.contains("another question"))
-    );
+    let refused = answering.answer(&ask(&nonce, other), &keys).await;
+    assert!(matches!(refused, Answer::Refused { reason } if reason.contains("another question")));
+    // Nor is it the question another standby key answered: the quote binds the key.
+    let refused = answering.answer(&ask(&nonce, question), &standby()).await;
+    assert!(matches!(refused, Answer::Refused { reason } if reason.contains("another question or standby key")));
 }
 
 /// However many distinct questions the signer signs, a member quotes at most `QUOTES_PER_MINUTE` times.
@@ -196,9 +220,9 @@ async fn a_member_quotes_at_most_a_set_number_of_times_a_minute() {
     checked.record(Checked { head: head(40), taken: Some((TURN, 1)), signer: operator(), from: 0 });
     let quotes = Arc::new(AtomicUsize::new(0));
     let answering = answering_with(checked, Box::new(Counting(quotes.clone())));
-    let mut refused = 0;
+    let (mut refused, keys) = (0, standby());
     for n in 0..=QUOTES_PER_MINUTE as u8 {
-        if matches!(answering.answer(&ask(&[n; 32], statement(head(40)))).await, Answer::Refused { .. }) {
+        if matches!(answering.answer(&ask(&[n; 32], statement(head(40))), &keys).await, Answer::Refused { .. }) {
             refused += 1;
         }
     }
@@ -224,9 +248,10 @@ async fn a_full_table_drops_the_oldest_silent_connection_for_the_operators_quest
         assert!(dropped.is_ok_and(|read| read.is_err()), "the oldest silent connection was kept");
         answer
     };
+    let keys = standby();
     let answer = tokio::select! {
         answer = asking => answer,
-        never = answering.run() => match never {},
+        never = answering.run(&keys) => match never {},
     };
     assert!(matches!(answer, Answer::Verified { .. }), "{answer:?}");
 }
@@ -254,7 +279,13 @@ fn answering_with(checked: CheckedHeads, attestor: Box<dyn Attestor>) -> Answeri
     let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     cfg.tee.sealing = Some(toml::from_str(&format!("dir = '/nonexistent'\n[handover]\nlisten = '{listen}'")).unwrap());
     let platform = Platform { launch_digest: DIGEST, policy: 0, tcb: 0 };
-    Answering::new(&cfg, attestor, platform, checked).unwrap().expect("[tee.sealing.handover] is set")
+    let held = held_for_test(operator(), EnclaveKey::test_key().pq_public_key().clone());
+    Answering::new(&cfg, attestor, platform, (checked, held)).unwrap().expect("[tee.sealing.handover] is set")
+}
+
+/// A member's standby keys, fresh, which sign its answers.
+pub(crate) fn standby() -> StandbyKeys {
+    StandbyKeys::for_test(&crate::test_support::scratch_dir("log-check-answer-standby"))
 }
 
 /// The statement of `head` at `TURN`'s boundary, position 1.
@@ -262,14 +293,15 @@ pub(crate) fn statement(head: VerifiedHead) -> Statement {
     Statement { signer_epoch: 1, boundary: boundary(TURN), turn: TURN, position: 1, set: 1, head, from: 0 }
 }
 
-/// The operator's question of `statement` under `nonce`, signed by the operator enclave's key.
+/// The operator's question of `statement` under `nonce`, signed by the operator enclave's key on both halves.
 pub(crate) fn ask(nonce: &[u8; 32], statement: Statement) -> Ask {
-    Ask { nonce: hex::encode(nonce), statement, signature: signed_by(&EnclaveKey::test_key(), nonce, &statement) }
+    let signed = signed_by(&EnclaveKey::test_key(), nonce, &statement);
+    Ask { nonce: hex::encode(nonce), statement, signature: signed.ecdsa, pq_signature: Some(signed.pq) }
 }
 
-/// `key`'s signature over the question of `statement` under `nonce`.
-fn signed_by(key: &EnclaveKey, nonce: &[u8; 32], statement: &Statement) -> String {
-    key.sign_digest(ask_digest(domain(), nonce, statement).0)
+/// `key`'s hybrid signature over the question of `statement` under `nonce`.
+fn signed_by(key: &EnclaveKey, nonce: &[u8; 32], statement: &Statement) -> crate::tee::HybridSignature {
+    key.sign_hybrid(ask_digest(domain(), nonce, statement).0).unwrap()
 }
 
 /// The deployment `dev_config` names, which the member answers in.

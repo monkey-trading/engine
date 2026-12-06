@@ -2,7 +2,9 @@
 //! asked under its challenge, from the release the member registered, under a policy no weaker than
 //! its own, and from a member and release that sequenced none of the range; it asks the qualifying
 //! members of the turn's order first to last, signing each question, gives the sequencer the first it
-//! admits, and pages `log_check_pending` once while a check stays due, which each verified check ends.
+//! admits, signed by the member's promotable standby key where the custody quorum reads the schedule listing
+//! one, and pages
+//! `log_check_pending` once while a check stays due, which each verified check ends.
 
 use super::*;
 
@@ -10,12 +12,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use engine_core::Fixed;
-use engine_core::types::AccountId;
+use engine_core::types::{AccountId, Millis};
+use futures_util::future::BoxFuture;
 
 use crate::checkpoints::{Assigned, LifecycleEvidence, Observation, VaultState};
+use crate::handover::quorum::{Held, ReleaseQuorum};
 use crate::log::Checkpoint;
 use crate::log_check::answer::{Answering, Checked, CheckedHeads};
 use crate::log_check::{Sequencers, VerifiedHead};
+use crate::standby::operator_key::held_for_test;
 use crate::tee::MockAttestor;
 use crate::test_support::{Alert, capture_alerts_and_resolutions, dev_config, wait_for};
 
@@ -35,7 +40,9 @@ async fn a_verification_counts_only_from_the_registered_release_outside_the_rang
     let excluded = sequencers(&[0xb]);
 
     let verified = answer(0xc, CONFIG, &nonce, &asked).await;
-    assert_eq!(admit(&checks, (&nonce, &asked), &c, &excluded, verified).unwrap(), release_of(0xc));
+    let Answer::Verified { standby: Some(signed), .. } = &verified else { panic!("an answer with no standby key") };
+    let key = signed.key;
+    assert_eq!(admit(&checks, (&nonce, &asked), &c, &excluded, verified).unwrap(), (release_of(0xc), key));
 
     let refusals = [
         ("a refusal", Answer::Refused { reason: "not yet".into() }, &c, "refused"),
@@ -193,6 +200,32 @@ struct Order {
     reassigned: BTreeSet<AccountId>,
 }
 
+/// The members' promotable standby keys, as the custody quorum reads them.
+struct Listing(std::collections::BTreeMap<AccountId, AccountId>);
+
+/// What the schedule lists as B's promotable standby key.
+#[derive(Clone, Copy)]
+enum Listed {
+    None,
+    /// The key B's answers are signed with.
+    Own,
+    /// Another key.
+    Other,
+}
+
+/// A following member's answers, and the standby keys it signs them with.
+struct Following {
+    answering: Answering,
+    keys: crate::standby_key::StandbyKeys,
+}
+
+impl Following {
+    /// Answers on its endpoint for as long as it runs.
+    async fn run(&self) -> std::convert::Infallible {
+        self.answering.run(&self.keys).await
+    }
+}
+
 impl CheckpointChain for Order {
     async fn state(&self, _view: View) -> anyhow::Result<VaultState> {
         let zero = Fixed::ZERO;
@@ -241,17 +274,47 @@ impl CheckpointChain for Order {
     }
 }
 
+impl ReleaseQuorum for Listing {
+    fn held<'a>(&'a self, _at: &'a Observation, _now_ms: Option<Millis>) -> BoxFuture<'a, anyhow::Result<Held>> {
+        Box::pin(async { bail!("the log check reads no release") })
+    }
+
+    fn rotation<'a>(&'a self, _at: &'a Observation) -> BoxFuture<'a, anyhow::Result<(bool, bool)>> {
+        Box::pin(async { bail!("the log check reads no rotation switch") })
+    }
+
+    fn promotable<'a>(
+        &'a self,
+        _at: &'a Observation,
+        candidate: AccountId,
+    ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
+        let listed = self.0.get(&candidate).copied();
+        Box::pin(async move { Ok(listed) })
+    }
+}
+
 /// The release whose verification A's asker gives the sequencer, the order being A, B, whose replica
 /// verified `b_head`, if any, and C, whose replica verified the checkpoint due, the schedule having
 /// promoted or skipped to the members of `reassigned` in a turn the range spans.
 async fn first_admitted(b_head: Option<VerifiedHead>, reassigned: &[u8]) -> B256 {
+    first_admitted_listing(b_head, reassigned, Listed::None).await
+}
+
+/// `first_admitted`, the schedule listing `listed` as B's promotable standby key.
+async fn first_admitted_listing(b_head: Option<VerifiedHead>, reassigned: &[u8], listed: Listed) -> B256 {
     let (b, b_endpoint) = following(0xb, b_head);
     let (c, c_endpoint) = following(0xc, Some(head()));
     let order = vec![member(0xa, "127.0.0.1:1"), member(0xb, &b_endpoint), member(0xc, &c_endpoint)];
     let (sequencer, mut requests) = mpsc::channel(4);
     let (due_tx, due_rx) = watch::channel(Some(due(AccountId([0xa; 20]), sequencers(&[0xa]))));
     let reassigned = reassigned.iter().map(|byte| AccountId([*byte; 20])).collect();
-    let asker = slow_asker(order, Duration::ZERO, reassigned, &sequencer, due_rx);
+    let b_key = match listed {
+        Listed::None => None,
+        Listed::Own => Some(b.keys.address()),
+        Listed::Other => Some(AccountId([0xee; 20])),
+    };
+    let listing = Listing(b_key.map(|key| (AccountId([0xb; 20]), key)).into_iter().collect());
+    let asker = asker_over((Order { order, delay: Duration::ZERO, reassigned }, listing), &sequencer, due_rx);
     let taken = async {
         let Some(Request::LogChecked { head: checked, candidate, release, reply }) = requests.recv().await else {
             panic!("the asker gave the sequencer nothing");
@@ -300,10 +363,20 @@ fn slow_asker(
     sequencer: &mpsc::Sender<Request>,
     due: watch::Receiver<Option<Due>>,
 ) -> Asker<Order> {
+    asker_over((Order { order, delay, reassigned }, Listing(Default::default())), sequencer, due)
+}
+
+/// A's asker over `chain` and the custody quorum's `listing`, signing with `key()`, giving what it admits to
+/// `sequencer`.
+fn asker_over(
+    (chain, listing): (Order, Listing),
+    sequencer: &mpsc::Sender<Request>,
+    due: watch::Receiver<Option<Due>>,
+) -> Asker<Order> {
     let own = Platform { launch_digest: [0; 48], policy: 0, tcb: 0 };
     let trusted = crate::test_support::trusted(Arc::new(crate::clock::test_clock::TestClock::default()));
     let platform = (domain(), TeeProvider::Mock, Vec::new(), own);
-    Asker::new(Order { order, delay, reassigned }, sequencer, due, platform, key(), trusted)
+    Asker::new((chain, Arc::new(listing)), sequencer, due, platform, key(), trusted)
 }
 
 /// The operator enclave's key, which signs its checkpoints and its questions.
@@ -336,7 +409,7 @@ async fn next_named(lines: &mut mpsc::UnboundedReceiver<Alert>, name: &str) -> A
 
 /// A following member running `byte`'s release whose replica verified `head`, if any, in `TURN` at
 /// position 0, as `key()` signed it, and its endpoint.
-fn following(byte: u8, head: Option<VerifiedHead>) -> (Answering, String) {
+fn following(byte: u8, head: Option<VerifiedHead>) -> (Following, String) {
     let checked = CheckedHeads::default();
     if let Some(head) = head {
         checked.record(Checked { head, taken: Some((TURN, 0)), signer: AccountId(key().address()), from: 0 });
@@ -346,7 +419,7 @@ fn following(byte: u8, head: Option<VerifiedHead>) -> (Answering, String) {
 
 /// A following member running `byte`'s release whose replica's verified checkpoints are `checked`, and
 /// its endpoint.
-fn following_from(byte: u8, checked: CheckedHeads) -> (Answering, String) {
+fn following_from(byte: u8, checked: CheckedHeads) -> (Following, String) {
     let mut cfg = dev_config();
     let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     cfg.tee.sealing = Some(toml::from_str(&format!("dir = '/nonexistent'\n[handover]\nlisten = '{listen}'")).unwrap());
@@ -354,8 +427,10 @@ fn following_from(byte: u8, checked: CheckedHeads) -> (Answering, String) {
     cfg.custody.chain_id = domain().chain_id;
     cfg.custody.vault = domain().vault.to_string();
     let platform = Platform { launch_digest: [byte; 48], policy: 0, tcb: 0 };
-    let answering = Answering::new(&cfg, Box::new(MockAttestor), platform, checked).unwrap().unwrap();
-    (answering, listen.to_string())
+    let held = held_for_test(AccountId(key().address()), key().pq_public_key().clone());
+    let answering = Answering::new(&cfg, Box::new(MockAttestor), platform, (checked, held)).unwrap().unwrap();
+    let keys = crate::log_check::answer::tests::standby();
+    (Following { answering, keys }, listen.to_string())
 }
 
 /// `byte`'s member, registering `byte`'s release and `endpoint`.
@@ -373,13 +448,14 @@ fn release_of(byte: u8) -> B256 {
     B256::from(Release { launch_digest: [byte; 48], config_sha256: CONFIG }.id())
 }
 
-/// `byte`'s member's answer to `nonce` and `statement`, running `config`.
+/// `byte`'s member's answer to `nonce` and `statement`, running `config`, signed by a fresh standby key.
 async fn answer(byte: u8, config: [u8; 32], nonce: &[u8; 32], statement: &Statement) -> Answer {
     let quoting = evidence::Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
     let platform = Platform { launch_digest: [byte; 48], policy: 0, tcb: 0 };
-    let bound = report_data(domain(), nonce, statement, &config);
+    let keys = crate::log_check::answer::tests::standby();
+    let bound = report_data(domain(), nonce, statement, &config, (keys.address(), keys.pq_public_key().key_id()));
     let evidence = evidence::produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();
-    Answer::Verified { config_sha256: hex::encode(config), evidence }
+    crate::log_check::answer::verified(&keys, &bound, &config, evidence).unwrap()
 }
 
 /// The check due on `TURN`, asked by `candidate`, with `excluded` sequencing its range.
@@ -411,3 +487,5 @@ fn head() -> VerifiedHead {
 fn domain() -> CheckpointDomain {
     CheckpointDomain { chain_id: 31_337, vault: AccountId([0x77; 20]) }
 }
+
+mod standby;

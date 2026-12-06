@@ -143,7 +143,13 @@ impl Rig {
             poll: crate::liveness::operator::POLL,
             read_every: crate::config::default_liveness_read_interval(),
             floor: 0,
-            platform: None,
+            // A mock enclave's, which checks the members' standby attestations and so their statuses' ML-DSA-65
+            // halves.
+            platform: Some((
+                crate::config::TeeProvider::Mock,
+                Vec::new(),
+                crate::tee::sealing::Platform { launch_digest: [0; 48], policy: 0, tcb: 0 },
+            )),
             kept: Default::default(),
         };
         tasks.push(tokio::spawn(async move {
@@ -151,6 +157,23 @@ impl Rig {
             let _ = rule.run().await;
         }));
         for member in members.iter().enumerate().filter(|(i, _)| *i != operator).map(|(_, member)| member) {
+            // The attestation of its standby key and that key's ML-DSA-65 key, which its link answers with, as a
+            // member's standby side quotes it.
+            let quoting = crate::handover::evidence::Quoting {
+                provider: crate::config::TeeProvider::Mock,
+                processor: None,
+                kds_base: "https://kds.test",
+            };
+            let (candidate, now) = (AccountId(member.candidate.0.0), crate::clock::now_ms());
+            let attestation = crate::standby_key::vouch::request(
+                &quoting,
+                &crate::tee::MockAttestor,
+                &member.standby,
+                &domain.standby,
+                candidate,
+                now,
+            );
+            member.copy.attested(&attestation.await.unwrap());
             let server = Server {
                 listen: member.endpoint.parse().unwrap(),
                 deployment: (cfg.custody.chain_id, domain.standby.vault),

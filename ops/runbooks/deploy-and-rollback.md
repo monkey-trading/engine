@@ -146,6 +146,27 @@ needs its own approval, and an approval for one step does not cover the next.
     ([Running as a standby](standby.md)).
   - Ship a console build that carries this release's browser verifier before the operator in effect
     upgrades, since an earlier verifier refuses version 2 frames.
+- **The release that brings in hybrid member messages signs every message between trading servers
+  with both halves.** Its standby keys hold an ML-DSA-65 key. Its handover and secrets requests, the
+  confirmation and acknowledgement, the log check's questions and answers and the members' liveness
+  statuses carry both signatures, and an admission names the standby key's ML-DSA-65 key.
+  - Its successor takes the keys and the delivered secrets from a running release from before it once,
+    signing on ECDSA alone, and raises the Warning `handover_classical_signatures`. For that upgrade,
+    sign `B`'s admission with the running release's `engine admin`, which writes the form `A` reads,
+    and run the new `engine admin` for every admission after it.
+  - A running release with hybrid member messages refuses every request signed on ECDSA alone, and a
+    release from before them cannot read its challenge. **A rollback to a release from before hybrid
+    member messages therefore goes through [New keys](key-recovery.md#new-keys), never a
+    `predecessor` file.**
+  - Every rotation-set member must run this release before rotation turns on. An operator on it
+    refuses an earlier member's log-check answers, which carry no standby key's signature, and an
+    earlier member refuses its questions. With rotation on, upgrade every member before the next turn
+    boundary, as for hybrid TLS.
+  - The operator counts a member's liveness statuses on the ECDSA half of its promotable standby key
+    until it has verified that key's attestation, under the Warning `standby_key_unattested`, and on
+    both halves from then on. An earlier member's attestation names no ML-DSA-65 key, so until it
+    upgrades its statuses count on its promotable key's ECDSA half alone, under that Warning, and not
+    at all while it has no promotable key.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -844,17 +865,21 @@ file below.
    [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
 
    1. Read `B`'s standby key and release from its console. As it starts, `B` logs
-      `this enclave signs its handover requests with its standby key`, with the fields `key` and
-      `release`. While no admission names the key, `B` holds with `secret_missing`, and its
-      console says that `A` keeps its secrets because no admission names the key.
+      `this enclave signs its handover requests with its standby key`, with the fields `key`,
+      `pq_key_id` and `release`. While no admission names the key, `B` holds with `secret_missing`,
+      and its console says that `A` keeps its secrets because no admission names the key.
 
    2. Sign the admission on your workstation with the operator key. The command signs offline and
       calls nothing, and prints the address that signed, which must be the operator key's.
 
       ```shell
       engine admin --config <B's config.toml> --key-file <operator key file> sign-admission \
-        --release <release> --key <standby key> --out handover-admission.json
+        --release <release> --key <standby key> --pq-key-id <pq_key_id> --out handover-admission.json
       ```
+
+      Use `A`'s `engine admin` when `A` is from before hybrid member messages and `B` brings them in.
+      `A` reads only the admission that the earlier tool writes, without `--pq-key-id`, as
+      [Know before you start](#know-before-you-start) describes.
 
    3. Copy `handover-admission.json` into `B`'s `[tee.sealing]` directory.
 

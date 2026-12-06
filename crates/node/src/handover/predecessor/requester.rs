@@ -1,7 +1,8 @@
 //! The holder's check that a successor is the enclave its operator answers for. Every check of the
 //! successor's release reads public values, which an enclave running that release on another host
-//! satisfies as well, so every request must carry a signature over its report data by the successor's
-//! standby key (`member_digest`), which only its own enclave holds, and the holder takes that key only
+//! satisfies as well, so every request must carry a hybrid signature over its report data by the successor's
+//! standby key (`member_digest`), which only its own enclave holds, under the ML-DSA-65 key the request's
+//! quote binds with it (`signatures::standby_report_data`), and the holder takes that key only
 //! when the schedule lists it as the turn's member's promotable standby key, or, while the schedule lists
 //! none, when an admission names it, signed by the key that answers for the successor
 //! (`handover::admission`): the turn's admin key, the admin key of the operator the registry names while
@@ -9,8 +10,8 @@
 //! a successor by its release alone.
 
 use anyhow::{Context, ensure};
-use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
+use engine_wire::{Signer, verify_hybrid};
 use tracing::info;
 
 use crate::checkpoints::CheckpointChain;
@@ -73,16 +74,16 @@ impl<C: CheckpointChain> Predecessor<C> {
     }
 }
 
-/// Refuses `request` unless the standby key that signed its `report_data` (`member_digest`) is the
-/// promotable standby key `answers` names, or, with none, an admission signed by `answers.admin_key`
-/// names that key for `release`: the key is sealed in the successor's own enclave, so an enclave running
-/// `release` on another host signs with another key, which neither the schedule nor the operator answers
-/// for. A listed key alone answers while it is listed, so an earlier admission of another stops counting
-/// once the candidate registers one.
+/// Refuses `request` unless the standby key that signed its `report_data` (`member_digest`), on both halves under
+/// the ML-DSA-65 key the report data binds with it, is the promotable standby key `answers` names, or, with
+/// none, an admission signed by `answers.admin_key` names that key and its ML-DSA-65 key's id for `release`: the
+/// key is sealed in the successor's own enclave, so an enclave running `release` on another host signs with
+/// another key, which neither the schedule nor the operator answers for. A listed key alone answers while it is
+/// listed, so an earlier admission of another stops counting once the candidate registers one.
 /// Error cases:
-/// - the request carries no standby signature, or one that does not parse or recover
-/// - the schedule lists another promotable key, or lists none and no admission names the key for
-///   `release`, or the admission's signer is not `answers.admin_key`
+/// - the request carries no hybrid standby signature, or one whose halves are not the key's it names
+/// - the schedule lists another promotable key, or lists none and no admission names the key, its ML-DSA-65 key
+///   and `release`, or the admission's signer is not `answers.admin_key`
 pub(super) fn ensure_requester(
     domain: CheckpointDomain,
     answers: Answers,
@@ -90,13 +91,14 @@ pub(super) fn ensure_requester(
     release: &Release,
 ) -> anyhow::Result<()> {
     let Answers { who, admin_key, standby } = answers;
-    let signature = request
-        .standby_signature
-        .as_deref()
-        .with_context(|| format!("the request carries no signature by a standby key, which {who} must answer for"))?;
-    let signature: Signature = signature.parse().context("the request's standby signature is not a signature")?;
-    let key = eip712::recover(&B256::from(member_digest(domain, report_data)), &signature)
-        .context("the request's standby signature does not recover")?;
+    let signed = request.standby.as_ref().with_context(|| {
+        format!("the request carries no hybrid signature by a standby key, which {who} must answer for")
+    })?;
+    let (key, pq) = (signed.key, signed.pq_key()?);
+    let pq_key_id = pq.key_id();
+    let digest = member_digest(domain, report_data);
+    verify_hybrid(&Signer::hybrid(key.0, pq), &digest, &signed.signature, Some(&signed.pq_signature))
+        .map_err(|e| anyhow::anyhow!("the request's standby signature is not standby key {key}'s: {e}"))?;
     if let Some(promotable) = standby {
         ensure!(
             key == promotable,
@@ -113,10 +115,13 @@ pub(super) fn ensure_requester(
         )
     })?;
     ensure!(
-        admission.names(key, release.id()),
-        "the admission names standby key {} for release {}, not the request's {key} for 0x{}",
+        admission.names((key, pq_key_id), release.id()),
+        "the admission names standby key {} with ML-DSA-65 key {:?} for release {}, not the request's {key} with \
+         0x{} for 0x{}",
         admission.key,
+        admission.pq_key_id,
         admission.release,
+        hex::encode(pq_key_id),
         hex::encode(release.id())
     );
     let signer = admission.signer(domain);

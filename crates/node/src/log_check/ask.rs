@@ -4,8 +4,10 @@
 //! signing each question with its enclave key, skipping its own candidate, each member that sequenced the
 //! covered range under any release, each release that did, each member the schedule promoted or skipped
 //! to in a turn the range spans, and each member with no handover endpoint, and gives the first it admits
-//! to the sequencer. A round that no member answers is tried again for the same checkpoint; a check that
-//! stays due pages `log_check_pending`, and each check the sequencer takes ends the wait.
+//! to the sequencer. Each question is hybrid, and each answer carries, beside its quote, the member's standby
+//! key's hybrid signature, which must be the member's promotable standby key where the schedule lists one, as
+//! the custody quorum reads it at the round's finalized block, and is otherwise the key the quote binds. A round that no member answers is tried again for the same
+//! checkpoint; a check that stays due pages `log_check_pending`, and each check the sequencer takes ends the wait.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,18 +17,20 @@ use engine_core::eip712::B256;
 use engine_core::turns::TURN_MS;
 use engine_core::types::AccountId;
 use engine_verify::CpuModel;
+use engine_wire::{Signer, verify_hybrid};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout};
 use tracing::{Instrument, info, info_span, warn};
 
-use crate::checkpoints::{CheckpointChain, HandoverSource, View};
+use crate::checkpoints::{CheckpointChain, HandoverSource, Observation, View};
 use crate::config::TeeProvider;
 use crate::handover::evidence;
+use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::{MESSAGE_TIMEOUT, receive, same_policy, send};
 use crate::log::CheckpointDomain;
-use crate::log_check::{Answer, Ask, Due, Sequencers, Statement, ask_digest, report_data};
+use crate::log_check::{Answer, Ask, Due, Sequencers, Statement, answer_digest, ask_digest, report_data};
 use crate::sequencer::Request;
 use crate::tee::EnclaveKey;
 use crate::tee::sealing::{Platform, Release};
@@ -50,6 +54,8 @@ const PENDING_ALERT_AFTER: Duration = if cfg!(test) {
 /// The operator node's asking for the checks its sequencer publishes as due.
 pub(crate) struct Asker<C> {
     vault: C,
+    /// The custody quorum, which reads each member's promotable standby key at the vault's finalized block.
+    quorum: Arc<dyn ReleaseQuorum>,
     sequencer: mpsc::WeakSender<Request>,
     due: watch::Receiver<Option<Due>>,
     domain: CheckpointDomain,
@@ -66,16 +72,17 @@ pub(crate) struct Asker<C> {
 impl<C: CheckpointChain> Asker<C> {
     /// Asks for each check `due` publishes, through `vault`'s finalized schedule, signing each question
     /// with `key`, and gives what it admits to `sequencer`, verifying quotes as `provider` does at
-    /// `trusted` time.
+    /// `trusted` time and each answer's standby key against what `quorum` reads at the same block.
     pub(crate) fn new(
-        vault: C,
+        (vault, quorum): (C, Arc<dyn ReleaseQuorum>),
         sequencer: &mpsc::Sender<Request>,
         due: watch::Receiver<Option<Due>>,
         (domain, provider, cpu_models, platform): (CheckpointDomain, TeeProvider, Vec<CpuModel>, Platform),
         key: Arc<EnclaveKey>,
         trusted: TrustedClock,
     ) -> Self {
-        Self { vault, sequencer: sequencer.downgrade(), due, domain, provider, cpu_models, platform, key, trusted }
+        let sequencer = sequencer.downgrade();
+        Self { vault, quorum, sequencer, due, domain, provider, cpu_models, platform, key, trusted }
     }
 
     /// Asks for each check due until the sequencer stops.
@@ -179,7 +186,13 @@ impl<C: CheckpointChain> Asker<C> {
                 continue;
             }
             let asked = timeout(ASK_TIMEOUT, self.ask(member, &statement, &due.excluded)).await;
-            match asked.unwrap_or_else(|_| Err(anyhow!("no answer in {ASK_TIMEOUT:?}"))) {
+            let verified = match asked.unwrap_or_else(|_| Err(anyhow!("no answer in {ASK_TIMEOUT:?}"))) {
+                Ok((release, standby)) => {
+                    self.ensure_promotable(&at, member.candidate, standby).await.map(|()| release)
+                }
+                Err(e) => Err(e),
+            };
+            match verified {
                 Ok(release) => {
                     info!(verifier = %member.candidate, release = %release, "a member verified the log");
                     return self.give(due, member.candidate, release).await;
@@ -198,18 +211,30 @@ impl<C: CheckpointChain> Asker<C> {
         )
     }
 
-    /// Asks `member` to verify `statement`: the release it proves, once admitted (see `admit`).
+    /// Asks `member` to verify `statement`: the release it proves and the standby key that signed the answer,
+    /// once admitted (see `admit`).
     /// Error cases:
-    /// - the connection or the exchange fails, or the answer is not admitted
-    async fn ask(&self, member: &HandoverSource, statement: &Statement, excluded: &Sequencers) -> anyhow::Result<B256> {
+    /// - the question cannot be signed, the connection or the exchange fails, or the answer is not admitted
+    async fn ask(
+        &self,
+        member: &HandoverSource,
+        statement: &Statement,
+        excluded: &Sequencers,
+    ) -> anyhow::Result<(B256, AccountId)> {
         let mut nonce = [0u8; 32];
         SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow!("the RNG failed"))?;
-        let signature = sign_ask(&self.key, self.domain, &nonce, statement);
+        let signed = self.key.sign_hybrid(ask_digest(self.domain, &nonce, statement).0)?;
         let mut stream = timeout(MESSAGE_TIMEOUT, TcpStream::connect(&member.handover_endpoint))
             .await
             .context("connecting timed out")?
             .context("connecting")?;
-        send(&mut stream, &Ask { nonce: hex::encode(nonce), statement: *statement, signature }).await?;
+        let ask = Ask {
+            nonce: hex::encode(nonce),
+            statement: *statement,
+            signature: signed.ecdsa,
+            pq_signature: Some(signed.pq),
+        };
+        send(&mut stream, &ask).await?;
         let answer: Answer = receive(&mut stream).await?;
         let now = self.trusted.since_sample_ms().map(|ms| ms / 1000);
         let checks = Checks {
@@ -220,6 +245,29 @@ impl<C: CheckpointChain> Asker<C> {
             now_seconds: now,
         };
         admit(&checks, (&nonce, statement), member, excluded, answer)
+    }
+
+    /// Refuses `standby`, the key a member's answer is signed by, unless it is `candidate`'s promotable standby
+    /// key wherever the schedule lists one, as the custody quorum reads it at `at`, the vault's finalized block
+    /// the round read the turn's order at; with none listed, the key the answer's quote binds stands.
+    /// Error cases:
+    /// - the quorum cannot read the key at that block, or the schedule lists another one
+    async fn ensure_promotable(
+        &self,
+        at: &Observation,
+        candidate: AccountId,
+        standby: AccountId,
+    ) -> anyhow::Result<()> {
+        let read = self.quorum.promotable(at, candidate).await;
+        let listed = read.context("reading the member's promotable standby key through the custody quorum")?;
+        if let Some(listed) = listed {
+            anyhow::ensure!(
+                standby == listed,
+                "the answer is signed by standby key {standby}, not candidate {candidate}'s promotable standby key \
+                 {listed}"
+            );
+        }
+        Ok(())
     }
 
     /// Gives the verification by `candidate`'s member on `release` to the sequencer: whether it took it.
@@ -262,31 +310,40 @@ pub(crate) fn qualifying<'a>(order: &'a [HandoverSource], due: &'a Due) -> impl 
     })
 }
 
-/// The release `member`'s `answer` to `nonce` and `statement` proves, when it counts as the check:
-/// its quote binds them and the config hash it names, from a CPU model `checks` lists at that
-/// model's minimum TCB and under this enclave's guest policy, and the measurement with that config
-/// is the release `member`'s candidacy
-/// registered, neither of which sequenced any of the covered range (`excluded`).
+/// The release `member`'s `answer` to `nonce` and `statement` proves, and the standby key that signed it, when
+/// it counts as the check: its quote binds them, the config hash it names and the standby key with its
+/// ML-DSA-65 key's id, from a CPU model `checks` lists at that model's minimum TCB and under this enclave's
+/// guest policy; that key signed the answer on both halves; and the measurement with that config is the release
+/// `member`'s candidacy registered, neither of which sequenced any of the covered range (`excluded`).
 /// Error cases:
-/// - the member refused, or any of those checks fails
+/// - the member refused, or answered with no hybrid standby signature, as a member from before them does
+/// - any of those checks fails
 pub(crate) fn admit(
     checks: &Checks<'_>,
     (nonce, statement): (&[u8; 32], &Statement),
     member: &HandoverSource,
     excluded: &Sequencers,
     answer: Answer,
-) -> anyhow::Result<B256> {
-    let (config_sha256, evidence) = match answer {
-        Answer::Verified { config_sha256, evidence } => (config_sha256, evidence),
+) -> anyhow::Result<(B256, AccountId)> {
+    let (config_sha256, evidence, standby) = match answer {
+        Answer::Verified { config_sha256, evidence, standby } => (config_sha256, evidence, standby),
         Answer::Refused { reason } => bail!("the member refused: {reason}"),
     };
+    let standby = standby.context(
+        "the answer carries no hybrid signature by the member's standby key, as a member from before hybrid member \
+         messages answers",
+    )?;
     let config_sha256: [u8; 32] = hex::decode(&config_sha256)
         .ok()
         .and_then(|config| config.try_into().ok())
         .context("the config hash is not 32 bytes of hex")?;
-    let bound = report_data(checks.domain, nonce, statement, &config_sha256);
+    let pq = standby.pq_key()?;
+    let bound = report_data(checks.domain, nonce, statement, &config_sha256, (standby.key, pq.key_id()));
     let peer = evidence::verify(checks.provider, checks.cpu_models, &evidence, &bound, checks.now_seconds, None)?;
     same_policy(checks.own, &peer)?;
+    let key = standby.key;
+    verify_hybrid(&Signer::hybrid(key.0, pq), &answer_digest(&bound), &standby.signature, Some(&standby.pq_signature))
+        .map_err(|e| anyhow!("the answer is not signed by the standby key {key} its quote binds: {e}"))?;
     let release = B256::from(Release { launch_digest: peer.launch_digest, config_sha256 }.id());
     anyhow::ensure!(
         release == B256::from(member.release),
@@ -299,13 +356,7 @@ pub(crate) fn admit(
         "candidate {} or its release {release} sequenced part of the range it would verify",
         member.candidate
     );
-    Ok(release)
-}
-
-/// The asker's enclave key's signature over a log-check question: `statement` under `nonce`.
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
-fn sign_ask(key: &EnclaveKey, domain: CheckpointDomain, nonce: &[u8; 32], statement: &Statement) -> String {
-    key.sign_digest(ask_digest(domain, nonce, statement).0)
+    Ok((release, key))
 }
 
 #[cfg(test)]

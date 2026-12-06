@@ -1,11 +1,13 @@
 //! Vouching for a standby key. The member's enclave quotes over report data binding the standby key,
-//! its TLS key's hash, the candidate, its release, the deployment and the purpose `engine.standby.v1`,
-//! with a nonce and an expiry (`request`). An attested enclave that holds the vault's signer key, or
-//! a standby key the schedule lists as promotable, verifies that quote as a handover's predecessor
+//! its ML-DSA-65 key's id, its TLS key's hash, the candidate, its release, the deployment and the
+//! purpose `engine.standby.v2`, with a nonce and an expiry (`request`). An attested enclave that holds
+//! the vault's signer key, or a standby key the schedule lists as promotable, verifies that quote as a
+//! handover's predecessor
 //! verifies a successor's, checks the candidate's registration through the custody quorum, and signs
 //! the schedule's `vouchDigest` (`answer`), which the candidate registers with the key
-//! (`StandbyRegistration`). The member-to-member transport carries both messages. Until the key is
-//! registered, the operator's enclave checks the same quote (`admit`) to take the member's statuses.
+//! (`StandbyRegistration`). The member-to-member transport carries both messages. The operator's enclave
+//! checks the same quote (`admit`) to take the member's statuses: on the attested key until the key is
+//! registered, and on both halves of a registered key once it holds the ML-DSA key the quote binds.
 
 use std::time::Duration;
 
@@ -15,6 +17,7 @@ use anyhow::{Context, bail, ensure};
 use engine_core::eip712::{self, Signature};
 use engine_core::types::{AccountId, Millis};
 use engine_verify::CpuModel;
+use engine_wire::{PqPublicKey, Signer};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -29,8 +32,8 @@ use crate::tee::sealing::{Platform, Release};
 use crate::tee::{Attestor, EnclaveKey};
 use crate::trusted_time::TrustedClock;
 
-/// The purpose the standby key's attestation binds.
-const PURPOSE: &[u8] = b"engine.standby.v1";
+/// The purpose the standby key's attestation binds: from v2, with the ML-DSA-65 key's id.
+const PURPOSE: &[u8] = b"engine.standby.v2";
 /// The domain the schedule's `vouchDigest` hashes first, as `OperatorSchedule.VOUCH_DOMAIN` declares
 /// it before hashing.
 const VOUCH_DOMAIN: &[u8] = b"engine.standby-vouch.v1";
@@ -49,6 +52,8 @@ pub(crate) struct VouchRequest {
     pub candidate: AccountId,
     /// The standby key's address.
     pub key: AccountId,
+    /// The standby key's ML-DSA-65 public key, standard base64, whose id the quote binds.
+    pub pq_public_key: String,
     /// The SHA-256 of the TLS key's DER SubjectPublicKeyInfo.
     pub tls_public_key_sha256: B256,
     /// The release's launch measurement, which the quote proves.
@@ -156,11 +161,13 @@ pub(super) async fn quoted(
     expiry: u64,
 ) -> anyhow::Result<VouchRequest> {
     let (release, tls) = (keys.release(), keys.tls_public_key_sha256());
-    let bound = report_data(domain, candidate, keys.address(), &tls, &release, nonce, expiry);
+    let key = (keys.address(), keys.pq_public_key().key_id());
+    let bound = report_data(domain, candidate, key, &tls, &release, nonce, expiry);
     let evidence = evidence::produce(quoting, attestor, &keys.platform(), bound).await?;
     Ok(VouchRequest {
         candidate,
         key: keys.address(),
+        pq_public_key: keys.pq_public_key().to_base64(),
         tls_public_key_sha256: B256::from(tls),
         launch_digest: FixedBytes(release.launch_digest),
         config_sha256: B256::from(release.config_sha256),
@@ -197,7 +204,8 @@ pub(crate) async fn answer<C: StandbyChain>(
         MAX_VOUCH_LIFETIME.as_secs()
     );
     let domain = &voucher.domain;
-    let release = admit(request, domain, (voucher.provider, voucher.cpu_models, &voucher.platform), latest / 1000)?;
+    let (release, _) =
+        admit(request, domain, (voucher.provider, voucher.cpu_models, &voucher.platform), latest / 1000)?;
     let own = voucher.standby.map(StandbyKeys::address);
     let view = vouch_view(voucher.chain, domain, request.candidate, own).await?;
     let registered = view.release.with_context(|| format!("candidate {} is not registered", request.candidate))?;
@@ -219,11 +227,12 @@ pub(crate) async fn answer<C: StandbyChain>(
     Ok(reply)
 }
 
-/// The release `request`'s quote proves, once the quote binds the request's report data in `domain` at
-/// `at_secs` (Unix seconds) from one of `cpu_models` at that model's minimum TCB, proves the
-/// request's measurement, and runs under `platform`'s policy, as a handover's predecessor checks a
-/// successor's.
+/// The release `request`'s quote proves, and the standby key's hybrid identity it binds, once the quote
+/// binds the request's report data in `domain` at `at_secs` (Unix seconds) from one of `cpu_models` at
+/// that model's minimum TCB, proves the request's measurement, and runs under `platform`'s policy, as a
+/// handover's predecessor checks a successor's.
 /// Error cases:
+/// - the ML-DSA-65 key is not 1,952 bytes of base64
 /// - the quote does not verify, comes from an unlisted model or below its model's minimum, proves
 ///   another measurement, or runs under another policy
 pub(crate) fn admit(
@@ -231,10 +240,13 @@ pub(crate) fn admit(
     domain: &StandbyDomain,
     (provider, cpu_models, platform): (TeeProvider, &[CpuModel], &Platform),
     at_secs: i64,
-) -> anyhow::Result<Release> {
+) -> anyhow::Result<(Release, Signer)> {
     let release = Release { launch_digest: request.launch_digest.0, config_sha256: request.config_sha256.0 };
     let tls = request.tls_public_key_sha256.0;
-    let bound = report_data(domain, request.candidate, request.key, &tls, &release, request.nonce, request.expiry);
+    let pq = PqPublicKey::from_base64(&request.pq_public_key)
+        .map_err(|e| anyhow::anyhow!("the standby key's ML-DSA-65 key: {e}"))?;
+    let key = (request.key, pq.key_id());
+    let bound = report_data(domain, request.candidate, key, &tls, &release, request.nonce, request.expiry);
     let peer = evidence::verify(provider, cpu_models, &request.evidence, &bound, Some(at_secs), None)?;
     ensure!(
         peer.launch_digest == release.launch_digest,
@@ -242,15 +254,16 @@ pub(crate) fn admit(
         hex::encode(peer.launch_digest)
     );
     same_policy(platform, &peer)?;
-    Ok(release)
+    Ok((release, Signer::hybrid(request.key.0, pq)))
 }
 
-/// The report data a standby key's quote binds: the purpose, the deployment, the candidate, the key,
-/// its TLS key's hash, the release, the nonce and the expiry, every field fixed-length.
+/// The report data a standby key's quote binds: the purpose, the deployment, the candidate, the key and
+/// its ML-DSA-65 key's id, its TLS key's hash, the release, the nonce and the expiry, every field
+/// fixed-length.
 pub(super) fn report_data(
     domain: &StandbyDomain,
     candidate: AccountId,
-    key: AccountId,
+    (key, pq_key_id): (AccountId, [u8; 32]),
     tls_public_key_sha256: &[u8; 32],
     release: &Release,
     nonce: u64,
@@ -263,6 +276,7 @@ pub(super) fn report_data(
     hash.update(domain.registry);
     hash.update(candidate.0);
     hash.update(key.0);
+    hash.update(pq_key_id);
     hash.update(tls_public_key_sha256);
     hash.update(release.launch_digest);
     hash.update(release.config_sha256);

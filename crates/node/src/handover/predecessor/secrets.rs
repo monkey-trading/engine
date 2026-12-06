@@ -9,6 +9,7 @@ use crate::handover::evidence::{self, Quoting};
 use crate::handover::predecessor::{Predecessor, refuse};
 use crate::handover::quorum::page_disagreement;
 use crate::handover::secrets::{hpke_info, reply_report_data, request_report_data};
+use crate::handover::signatures::requested_report_data;
 use crate::handover::{Reply, Request, send};
 use crate::secrets::delivery;
 
@@ -30,8 +31,9 @@ impl<C: CheckpointChain> Predecessor<C> {
 
     /// Sends the secrets to a release the vault names through an approved upgrade.
     /// Error cases:
-    /// - the requester fails `admit`: its quote, its CPU model and TCB, its policy, or the vault's
-    ///   current release
+    /// - the request's standby ML-DSA-65 key is malformed
+    /// - the requester fails `admit`: its quote, its CPU model and TCB, its policy, the vault's current
+    ///   release, or its standby key's hybrid signature
     /// - the registry has rotation on, so this release change is an election's or a promotion's, by the
     ///   checkpoint endpoint or the custody quorum, at finality or at the latest block, or a read fails
     /// - this release holds no secrets, or encrypting, quoting, or sending fails
@@ -44,6 +46,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         config_sha256: [u8; 32],
     ) -> anyhow::Result<()> {
         let requested = request_report_data(self.domain, challenge, public_key, &config_sha256);
+        let requested = requested_report_data(self.domain, &requested, request)?;
         let release = self.admit(request, &requested, config_sha256).await?;
         // At finality, the state that named this release, and at the latest block, so a switch thrown
         // inside the finality window moves nothing either way; by the checkpoint endpoint, a single

@@ -662,18 +662,26 @@ another host holds another key, so it takes nothing.
 
 1. Read your enclave's standby key and release from its console. At each take, the trading server
    logs `this enclave signs its handover requests with its standby key`, with the fields `key`,
-   `release` and `admitted`. A take that the holder refuses for want of an admission names the key,
-   the release and the file to write as well.
+   `pq_key_id`, `release` and `admitted`. `pq_key_id` is the id of the standby key's ML-DSA-65 key. A
+   take that the holder refuses for want of an admission names the key, the release and the file to
+   write as well.
 
 2. Sign the admission on your workstation, with your admin key, for the chain and vault that your
    trading server's configuration names. The command signs offline and calls nothing.
 
    ```shell
    engine admin --config config.toml --key-file <admin key file> sign-admission \
-     --release <release> --key <standby key> --out handover-admission.json
+     --release <release> --key <standby key> --pq-key-id <pq_key_id> --out handover-admission.json
    ```
 
-   The command prints the address that signed. Confirm that it is your admin key's.
+   The command prints the address that signed and the ML-DSA-65 key it names. Confirm that the
+   address is your admin key's.
+
+   The admission names both halves of the standby key, so a holder takes it only with that ML-DSA-65
+   key. The one exception is the upgrade into the release that brings in hybrid member messages, whose
+   holder still runs the earlier release and reads only an admission without `pq_key_id`. For that take
+   alone, sign the admission with the earlier release's `engine admin`, which writes that form, as
+   [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.
 
 3. Copy `handover-admission.json` into the trading server's `[tee.sealing]` directory.
 

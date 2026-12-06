@@ -389,7 +389,7 @@ pub(crate) async fn take_tail(
         }
         None => asked.await,
     };
-    let Answered { mut stream, request, mut keys, peer } = answered?;
+    let Answered { mut stream, request, mut keys, peer, signatures } = answered?;
     let head = keys.predecessor_head.clone().context("the keys carry no final checkpoint")?;
     let tails = std::mem::take(&mut keys.handover_tails);
     let listing = keys.handover_tail.take();
@@ -418,7 +418,7 @@ pub(crate) async fn take_tail(
         head_seq = head.seq,
         "sealed the keys the predecessor handed over"
     );
-    confirm(&mut stream, domain, &request, &enclave, address).await?;
+    confirm(&mut stream, domain, (&request, signatures), &enclave, address).await?;
     Ok(Taken { store, after: tip.seq, entries, bytes: listing.bytes })
 }
 

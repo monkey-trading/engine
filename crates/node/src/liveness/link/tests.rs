@@ -193,28 +193,6 @@ fn a_copy_confirms_nothing_under_an_epoch_whose_head_conflicts_with_its_links_no
     assert!(format!("{refused:#}").contains("another link at seq 7"), "{refused:#}");
 }
 
-#[test]
-fn a_status_counts_only_from_the_members_standby_key_over_the_askers_nonce() {
-    let key = crate::tee::EnclaveKey::generate();
-    let status = Status { epoch: 3, durable: Some(head(10)), sealer: AccountId([6; 20]), seen: Some(head(11)) };
-    let deployment = (42161, Address::repeat_byte(0x7a));
-    let nonce = [9; 32];
-    let signed = |member: AccountId, nonce: &[u8; 32]| {
-        let digest = status.digest(deployment.0, deployment.1, member, nonce);
-        Reply::Status { member, status, signature: key.sign_digest(digest).parse().unwrap() }
-    };
-    let address = AccountId(key.address());
-    assert_eq!(verified_status(signed(MEMBER, &nonce), deployment, MEMBER, address, &nonce).unwrap(), status);
-    let replayed = verified_status(signed(MEMBER, &[8; 32]), deployment, MEMBER, address, &nonce).unwrap_err();
-    assert!(format!("{replayed:#}").contains("does not recover"), "{replayed:#}");
-    let other = verified_status(signed(account(1), &nonce), deployment, MEMBER, address, &nonce).unwrap_err();
-    assert!(format!("{other:#}").contains("answered as"), "{other:#}");
-    let wrong_key = verified_status(signed(MEMBER, &nonce), deployment, MEMBER, account(2), &nonce).unwrap_err();
-    assert!(format!("{wrong_key:#}").contains("does not recover"));
-    let refused = Reply::Refused { reason: "not durable".into() };
-    assert!(verified_status(refused, deployment, MEMBER, address, &nonce).is_err());
-}
-
 #[tokio::test]
 async fn a_member_answers_its_status_and_entries_on_its_endpoint() {
     let dir = scratch_dir("member-link");
@@ -250,7 +228,7 @@ async fn a_member_answers_its_status_and_entries_on_its_endpoint() {
         }
     };
     let deployment = (DOMAIN.standby.chain_id, DOMAIN.standby.vault);
-    let status = verified_status(reply, deployment, MEMBER, keys.address(), &nonce.0).unwrap();
+    let status = verified_status(reply, deployment, MEMBER, &keys.identity(), &nonce.0).unwrap();
     assert_eq!((status.epoch, status.durable), (1, Some(head(3))));
     let Reply::Entries { entries } =
         Tcp.ask(&endpoint, &Request::Entries { after: Some(Offset::start_of(1)) }).await.unwrap()
@@ -385,6 +363,7 @@ async fn the_member_link_answers_a_log_check_on_its_endpoint_without_a_permit() 
     for answers in [true, false] {
         let mut server = test_server(&format!("member-link-log-check-{answers}"));
         server.answering = answers.then(|| Arc::new(answering(verified.clone())));
+        let key = server.standby.address();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = listener.local_addr().unwrap();
         let none_free = Semaphore::new(0);
@@ -403,7 +382,9 @@ async fn the_member_link_answers_a_log_check_on_its_endpoint_without_a_permit() 
         match answers {
             true => {
                 served.unwrap();
-                assert!(matches!(answer.unwrap(), Answer::Verified { .. }), "the log check was not verified");
+                let answer = answer.unwrap();
+                let signed = matches!(&answer, Answer::Verified { standby: Some(signed), .. } if signed.key == key);
+                assert!(signed, "the log check was not verified with the link's standby key: {answer:?}");
             }
             false => {
                 assert!(served.is_err(), "an endpoint with no answers took the log check");
@@ -465,6 +446,7 @@ fn vouch_request(keys: &StandbyKeys) -> VouchRequest {
     VouchRequest {
         candidate: MEMBER,
         key: keys.address(),
+        pq_public_key: keys.pq_public_key().to_base64(),
         tls_public_key_sha256: B256::from(keys.tls_public_key_sha256()),
         launch_digest: alloy::primitives::FixedBytes(keys.release().launch_digest),
         config_sha256: B256::from(keys.release().config_sha256),
@@ -497,3 +479,5 @@ pub(super) fn test_server(name: &str) -> Server<Arc<FakeChain>> {
         answering: None,
     }
 }
+
+mod status;

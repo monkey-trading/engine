@@ -93,6 +93,7 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
                 standby: true,
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
+                signatures: Some(crate::handover::SIGNATURES),
             },
         )
         .await
@@ -100,6 +101,7 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
         let request: Request = receive(&mut stream).await.unwrap();
         let public_key = hex::decode(&request.public_key).unwrap();
         let report_data = request_report_data(domain, &challenge, &public_key, &config, &request.reads);
+        let report_data = requested_report_data(domain, &report_data, &request).unwrap();
         let platform = Platform { launch_digest: RELEASE, policy: 0, tcb: 0 };
         let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
         // The real segment, whose listing travels inside the keys, attested; the host swaps the
@@ -161,6 +163,7 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
                 standby: true,
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
+                signatures: Some(crate::handover::SIGNATURES),
             },
         )
         .await
@@ -168,6 +171,7 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
         let request: Request = receive(&mut stream).await.unwrap();
         let public_key = hex::decode(&request.public_key).unwrap();
         let report_data = request_report_data(domain, &challenge, &public_key, &config, &request.reads);
+        let report_data = requested_report_data(domain, &report_data, &request).unwrap();
         let (encapped_key, ciphertext) = seal_keys(domain, &public_key, &report_data, &handed).unwrap();
         let bound = keys_report_data(domain, &report_data, &encapped_key, &ciphertext);
         let platform = Platform { launch_digest: RELEASE, policy: 0, tcb: 0 };
@@ -177,8 +181,8 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
             Reply::Keys { encapped_key: hex::encode(encapped_key), ciphertext: hex::encode(ciphertext), evidence };
         send(&mut stream, &keys).await.unwrap();
         let _: Confirm = receive(&mut stream).await.unwrap();
-        let forged = EnclaveKey::generate().sign_digest(confirmed_digest(domain, &report_data));
-        send(&mut stream, &Reply::Confirmed { signature: forged }).await.unwrap();
+        let forged = EnclaveKey::generate().sign_hybrid(confirmed_digest(domain, &report_data)).unwrap();
+        send(&mut stream, &Reply::Confirmed { signature: forged.ecdsa, pq_signature: Some(forged.pq) }).await.unwrap();
     });
     let named = CurrentRelease { id: Release { launch_digest: UPGRADE, config_sha256: config }.id(), generation: 2 };
     let vault = Vault {

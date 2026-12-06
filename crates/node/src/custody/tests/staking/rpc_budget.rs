@@ -12,9 +12,11 @@ use std::sync::{Arc, Mutex};
 use alloy::primitives::{Address, B256, Bytes, U256};
 
 use super::*;
-use crate::custody::QuorumBlock;
+use crate::checkpoints::{LifecycleEvidence, Observation, VaultState, View};
 use crate::custody::evm::{PostedHead, VaultRecord};
 use crate::custody::stall::Polled;
+use crate::custody::{QuorumBlock, ReleaseReader};
+use crate::handover::quorum::ReleaseQuorum;
 use crate::liveness::chain::{LivenessDomain, members, pending_fallback, promotable, view};
 use crate::liveness::fake::{ChainState, DOMAIN, LOG_HEADS, VAULT as LIVENESS_VAULT, answer};
 use crate::standby_key::chain::{StandbyChain, StandbyDomain};
@@ -262,7 +264,7 @@ async fn reads() -> BTreeMap<&'static str, ByMethod> {
     let take = || calls.take().into_iter().map(|(method, count)| (method, count as f64)).collect::<ByMethod>();
     let (providers, chain) = liveness_quorum(&calls);
     let reader = crate::custody::StandbyReader::over(providers.clone(), LOG_HEADS, DOMAIN.standby.chain_id);
-    let quorum = Quorum::new(providers).unwrap();
+    let quorum = Quorum::new(providers.clone()).unwrap();
     let mut out = BTreeMap::new();
     // The operator's rule: the domain under the agreed block, then the view.
     {
@@ -302,6 +304,13 @@ async fn reads() -> BTreeMap<&'static str, ByMethod> {
     // The operator's standby renewal: whether the schedule still lists its standby key as promotable.
     promotable(&reader.latest().await.unwrap(), &DOMAIN.standby, candidate).await.unwrap();
     out.insert("standby renewal", take());
+    // The operator's log check: a member's promotable standby key at the vault's finalized block, once the
+    // providers hold that block final.
+    let release = ReleaseReader::over(Quorum::new(providers).unwrap(), DOMAIN.standby.chain_id, LIVENESS_VAULT);
+    let finalized = finalized_at(chain.lock().unwrap().number);
+    take();
+    release.promotable(&finalized, candidate).await.unwrap();
+    out.insert("log check read", take());
     // The poster's turn read follows its posted read, at the block that read agreed.
     let (_, at) = quorum.posted_head(LOG_HEADS).await.unwrap();
     view(&QuorumBlock::at(&quorum, at).await.unwrap(), &DOMAIN).await.unwrap();
@@ -330,6 +339,33 @@ async fn reads() -> BTreeMap<&'static str, ByMethod> {
     StandbyDomain::at_if_scheduled(&block, DOMAIN.standby.chain_id, LIVENESS_VAULT).await.unwrap();
     out.insert("log-head turn read, no schedule", take());
     out
+}
+
+/// A finalized observation of the vault pinned at block `number` of the liveness rule's fake chain.
+fn finalized_at(number: u64) -> Observation {
+    let zero = engine_core::Fixed::ZERO;
+    let signer = AccountId([0; 20]);
+    let state = VaultState {
+        height: number,
+        signer,
+        checkpoint: None,
+        balance: zero,
+        deposits: 0,
+        deposited: zero,
+        distributions_paid: zero,
+    };
+    let lifecycle = LifecycleEvidence {
+        height: number,
+        block_hash: B256::from(U256::from(number)),
+        signer,
+        signer_epoch: 1,
+        withdrawals_paused: false,
+        total_withdrawn: zero,
+        checkpoint_seq: None,
+        checkpoint_root: None,
+        approvals: Vec::new(),
+    };
+    Observation { view: View::Finalized, state, lifecycle: Some(lifecycle) }
 }
 
 /// Adds `calls` to `into`, each `times` over.
@@ -363,7 +399,9 @@ async fn rpc_budget() {
     // into the fewest equal periods of at most a sixth of it, and a sixth of 140 s in whole nanoseconds is
     // just under 70 s / 3, so four), with a turn read before each post and at least every 30 s, twice every
     // 70 s, its relayer's balance at 5 minutes, and its standby renewal every minute; each member's caller
-    // at 35 s and follow stint every 16 s (a 15 s stint and its 1 s pause); and every node's fixer at 30 s.
+    // at 35 s and follow stint every 16 s (a 15 s stint and its 1 s pause); every node's fixer at 30 s; and the
+    // operator's log check at most once a checkpoint, which waits for the last one's finality, about 15 minutes
+    // on Arbitrum One, asking one member.
     let in_turn: Readers = vec![
         ("operator's deposit watcher", &watcher, DAY / 15.0),
         ("operator's liveness rule", &reads["rule read"], DAY / 35.0),
@@ -372,6 +410,7 @@ async fn rpc_budget() {
         ("operator's log-head turn reads", &reads["log-head turn read"], DAY / 35.0),
         ("operator's relayer balance", &reads["relayer balance read"], DAY / 300.0),
         ("operator's standby renewal", &reads["standby renewal"], DAY / 60.0),
+        ("operator's log checks", &reads["log check read"], DAY / 900.0),
         ("liveness callers, two members", &reads["caller read"], 2.0 * DAY / 35.0),
         ("follow stints, two members", &reads["member stint"], 2.0 * DAY / 16.0),
         ("fallback fixers, three nodes", &reads["fallback read"], 3.0 * DAY / 30.0),

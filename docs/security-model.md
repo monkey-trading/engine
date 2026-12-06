@@ -1858,6 +1858,29 @@ pair holds while either half holds.
   when that fails, so a turn waits on no vendor collateral. A new epoch, as a promotion or a
   `setSigner` that installs the same address again makes, or another key is checked in full before
   anything is followed.
+- **Messages between trading servers.** Each is signed on both halves, and the receiver takes the
+  ML-DSA key from what its own enclave verified, never from the message alone.
+  - A standby key holds an ML-DSA-65 key beside its secp256k1 key, sealed per release as
+    `engine.sealed-standby.v2`. Its attestation binds the key's id.
+  - A successor's standby key signs its handover and secrets requests. The request's report data,
+    which its quote binds, names the standby key and its ML-DSA key's id. The holder takes that id
+    from the verified quote for a promotable standby key, or from the admission, whose digest names
+    it, for an admitted one.
+  - The handed-over key signs the successor's confirmation and the holder's acknowledgement.
+  - The operator's enclave key signs each log-check question. A member verifies it under the ML-DSA
+    key its followers checked for the checkpoint's signer. The member's answer carries, beside its
+    quote, which binds its standby key, that key's signature. The operator holds that key to the
+    member's promotable standby key wherever the schedule lists one, as a strict majority of the
+    custody providers reads it at the vault's finalized block.
+  - A member's standby key signs its liveness statuses. The operator requires the ML-DSA half once
+    its enclave has verified the attestation of that key, and from then on. Until then, as while the
+    member's vendor collateral does not answer, it counts the status on the ECDSA key the schedule
+    lists, under Warning `standby_key_unattested`, so the operator's liveness never waits on a
+    member's collateral.
+  - A holder names the hybrid signatures in its challenge, which an earlier successor cannot read,
+    and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
+    upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on
+    ECDSA alone, under Warning `handover_classical_signatures`.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -1866,8 +1889,8 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
-  checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, the
-  messages between trading servers, standby keys and their vouches, and admin commands.
+  checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, standby
+  keys' vouches and registrations, and admin commands, admissions included.
   A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
 - A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
   as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
@@ -1896,8 +1919,13 @@ Known limits:
   SEV-SNP report with ECDSA P-384, under AMD's RSA-4096 chain. A handover and a secret delivery give
   keys to whatever enclave a quote vouches for, so whoever could forge a VCEK signature could present
   a one-time key of its own. Each handover request must also carry the signature of a standby key
-  that the holder accepts, which is ECDSA alone, so a quantum computer that could forge both would
-  receive the enclave's keys, its ML-DSA key included. A secret delivery binds no such key, so the
+  that the holder accepts. Until the schedule registers a standby key's ML-DSA half, the holder takes
+  that half from the request's quote, or from an admission that the admin key signs with ECDSA alone.
+  A quantum computer that could forge the VCEK signature and the standby key's, or the admin key's,
+  ECDSA signature would therefore receive the enclave's keys, its ML-DSA key included.
+- A member's statuses count on its promotable standby key's ECDSA half alone until the operator has
+  verified that key's attestation, as the Warning `standby_key_unattested` shows. A log-check answer
+  from a member with no promotable standby key rests on its quote alone, as before. A secret delivery binds no such key, so the
   same forgery would reveal the delivered secrets. The release manifest's format version and
   `engine-verify`'s report parser are where a post-quantum attestation chain would enter, once AMD
   offers one.
@@ -1959,8 +1987,9 @@ key. The holder takes the key as the member's only in two cases:
 
 - the schedule lists it as the candidate's promotable key at the custody quorum's latest agreed
   block, which only the candidate's account registers;
-- the schedule lists no promotable key for the candidate, and an admission names the key for the
-  member's release, signed by the turn's admin key (`engine admin sign-admission`). The candidate
+- the schedule lists no promotable key for the candidate, and an admission names the key, with its
+  ML-DSA-65 key's id, for the member's release, signed by the turn's admin key (`engine admin
+  sign-admission`). The candidate
   signs one before its first registration lands, after its own release move voids the key, as in an
   upgrade in office, and after a promotion consumes the key. A registered key ends every earlier
   admission's use.
@@ -2013,9 +2042,10 @@ Known limits:
   does not send, so the successor sends none and is refused. The handover then waits until the
   host relays the messages unaltered, or the key that answers for the successor signs an admission
   of the new key, or, for a turn's member, the candidate registers it.
-- An admission names a key and a release, and stays good for both: nothing revokes it but a change
-  of the key that signed it or, for a turn's member, a registered standby key. A host that kept a
-  copy of an admitted enclave's sealed standby key and its admission can therefore take the keys
+- An admission names a key, its ML-DSA-65 key's id and a release, and stays good for them: nothing
+  revokes it but a change of the key that signed it or, for a turn's member, a registered standby
+  key. A host that kept a copy of an admitted enclave's sealed standby key and its admission can
+  therefore take the keys
   into that enclave again if the vault names the same release again, before the enclave that the
   operator meant to admit. The enclave runs the same code, so it signs only honest states, but its
   host can then stall. Changing the configuration makes a new release, which no earlier admission

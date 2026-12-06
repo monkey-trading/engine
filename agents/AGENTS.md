@@ -563,7 +563,13 @@ an index: load only the rule whose hint matches the current action.
   operator the registry names, read through the quorum, or while it is off by the operator key the
   holder's log holds (`handover/admission.rs`, `handover/predecessor/requester.rs`; `engine admin
   sign-admission` writes the admission into the successor's sealing directory, `handover-admission.json`,
-  and nothing admits a successor by its release alone); the elected successor resolves the incumbent's handover endpoint from
+  and nothing admits a successor by its release alone); from #1598 every message between releases and members
+  is hybrid (`handover/signatures.rs`): the request's report data binds the standby key and its ML-DSA-65 key's
+  id, which the holder takes from the verified quote or from the admission, whose v2 digest names it, the
+  confirmation and acknowledgement are signed on both halves by the handed-over key, a holder names
+  `SIGNATURES` in its challenge and refuses a request signed on ECDSA alone before its stop, and a successor
+  takes the keys and secrets once from an earlier holder on ECDSA alone under Warning
+  `handover_classical_signatures`; the elected successor resolves the incumbent's handover endpoint from
   the registry's recorded source and fetches the published log first), the trusted time check against
   Roughtime servers with sequenced time held to monotonic time's pace (`clock.rs`), and the node's one clock
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
@@ -720,7 +726,11 @@ an index: load only the rule whose hint matches the current action.
   this node holds the turn, the boundary of a turn nobody has taken or this node does not hold, or, after
   the last drawn turn with rotation off and that turn not held here, that it waits for the installation,
   under Warning `log_check_awaiting_installation`; each check the sequencer takes ends the asker's
-  `log_check_pending` episode.
+  `log_check_pending` episode. From #1598 the question is hybrid, which a member verifies under the ML-DSA-65
+  key its followers hold for the checkpoint's signer (`standby::operator_key::held_key`), and the answer carries,
+  beside its quote, which binds the member's standby key, that key's hybrid signature, held to the member's
+  promotable standby key where the schedule lists one, as the custody quorum reads it at the round's finalized
+  block (`ReleaseQuorum::promotable`, `quorum=log_check`).
   With `[log_heads]` (#541), `log_heads/` posts the enclave's newest released `(seq, prefix)` — the
   cumulative command-prefix digest, which checkpoints do not reset, and every post names the
   previously accepted head it extends — the
@@ -745,7 +755,11 @@ an index: load only the rule whose hint matches the current action.
   naming its enclave and the vault's signer epoch; every member between its turns answers on its
   handover endpoint, with `[liveness]` witnesses, promotes and relays signed heads from the stream
   (`liveness/caller.rs`) and, for the process's life, fixes the fallback of a turn with no relayed seed
-  from the same account (`liveness/fallback.rs`), keeps a standby key sealed for its release (`standby_key/`), has it vouched
+  from the same account (`liveness/fallback.rs`), keeps a standby key sealed for its release (`standby_key/`, from #1598
+  `engine.sealed-standby.v2` with an ML-DSA-65 seed, its statuses and log-check answers hybrid and its
+  `engine.standby.v2` attestation binding the ML-DSA key's id, which the operator's rule takes a promotable
+  key's statuses on both halves from once it verifies, on the ECDSA key the chain lists until then under Warning
+  `standby_key_unattested`, `liveness/operator/attested.rs`), has it vouched
   by the operator's `POST /v1/standby/vouch` or a member and writes the registration for its candidate
   to send (`node/member/standby.rs`), with `[api.tls.acme]` keeps a public certificate for the standby
   TLS key, answering the CA's TLS-ALPN-01 validation on the API's listener while it follows, under an
@@ -2067,8 +2081,9 @@ Run from the repo root:
   (`secrets-status` reads what it attests it holds; `--allow-mock` for a dev node). Against anything
   but a local dev node, [no-deploy](rules/no-deploy.md) applies
 - Admit a successor enclave's standby key for a handover: `cargo run -p engine-node -- admin --config <config>
-  --key-file <key> sign-admission --release <release id> --key <standby key> --out handover-admission.json`, signed
-  offline by the key that answers for it, into the successor's sealing directory. Placing it for anything but a local
+  --key-file <key> sign-admission --release <release id> --key <standby key> --pq-key-id <its ML-DSA-65 key's id>
+  --out handover-admission.json`, signed offline by the key that answers for it, into the successor's sealing
+  directory. Placing it for anything but a local
   dev node falls under [no-deploy](rules/no-deploy.md)
 - Production secrets dev scenario: `./scripts/dev-production-secrets.sh` (the vault scenario's
   requirements; obviously fake values, private temporary data, and its own free ports)

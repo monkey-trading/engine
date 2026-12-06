@@ -32,9 +32,11 @@ use crate::clock::Clock;
 use crate::config::TeeProvider;
 use crate::handover::evidence::{Quoting, produce};
 use crate::log::CheckpointDomain;
+use crate::log_check::answer::verified;
 use crate::log_check::ask::{Checks, admit};
-use crate::log_check::{Answer, Statement, report_data};
+use crate::log_check::{Statement, report_data};
 use crate::sequencer::{Request, SignedWithdrawal};
+use crate::standby_key::StandbyKeys;
 use crate::tee::MockAttestor;
 use crate::tee::sealing::Platform;
 use crate::test_support::wait_for;
@@ -326,9 +328,11 @@ async fn refuse_own(node: &Node, b: &Member) {
     let release = b.release();
     let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
     let platform = Platform { launch_digest: release.launch_digest, policy: 0, tcb: 0 };
-    let bound = report_data(domain, &nonce, &statement, &release.config_sha256);
+    let standby = StandbyKeys::for_test(&crate::test_support::scratch_dir("election-refuse-own-standby"));
+    let key = (standby.address(), standby.pq_public_key().key_id());
+    let bound = report_data(domain, &nonce, &statement, &release.config_sha256, key);
     let evidence = produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();
-    let answer = Answer::Verified { config_sha256: hex::encode(release.config_sha256), evidence };
+    let answer = verified(&standby, &bound, &release.config_sha256, evidence).unwrap();
     let source = HandoverSource {
         candidate: AccountId(b.candidate.into()),
         release: release.id(),

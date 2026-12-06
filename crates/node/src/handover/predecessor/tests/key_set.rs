@@ -65,6 +65,7 @@ async fn a_holder_refuses_a_format_named_outside_the_requests_quote_before_it_st
     let config = exchange.successor.file_sha256;
     let unnamed = (Format::XWing, None);
     let quoted = request_report_data_in(unnamed, exchange.domain(), &challenge, &public, &config, &reads).unwrap();
+    let signed = exchange.signed(quoted);
     let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
     let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
     let request = Request {
@@ -77,9 +78,11 @@ async fn a_holder_refuses_a_format_named_outside_the_requests_quote_before_it_st
         reads,
         secrets_only: false,
         binding: None,
-        standby_signature: exchange.standby_signature(&quoted),
-        admission: exchange.requester().admission,
-        evidence: evidence::produce(&quoting, &MockAttestor, &platform, quoted).await.unwrap(),
+        signatures: Some(crate::handover::SIGNATURES),
+        standby: signed.standby,
+        standby_signature: None,
+        admission: signed.admission,
+        evidence: evidence::produce(&quoting, &MockAttestor, &platform, signed.request).await.unwrap(),
     };
     send(&mut stream, &request).await.unwrap();
     let reply = timeout(Duration::from_secs(5), receive(&mut stream)).await.expect("no answer in time").unwrap();

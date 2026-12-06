@@ -10,9 +10,10 @@ use engine_core::eip712;
 use k256::ecdsa::SigningKey;
 
 use super::assignment::logged;
-use crate::handover::Requester;
 use crate::handover::admission::Admission;
 use crate::handover::quorum::Named;
+use crate::handover::signatures::{Signed, signed};
+use crate::handover::{Requester, Signatures, StandbySignature};
 use crate::secrets::tests::operator_key;
 use crate::standby_key::StandbyKeys;
 
@@ -43,7 +44,7 @@ impl Exchange {
 
     /// `signer`'s admission of the successor's standby key for the successor's release.
     pub(super) fn admission(&self, signer: &SigningKey) -> Admission {
-        Admission::sign(signer, self.domain(), self.requesting.keys.address(), self.upgrade().id())
+        Admission::sign(signer, self.domain(), standby_of(&self.requesting.keys), self.upgrade().id())
     }
 
     /// Has the successor send `signer`'s admission of its standby key, or none.
@@ -58,10 +59,72 @@ impl Exchange {
         *self.requesting.admission.lock().unwrap() = admission;
     }
 
-    /// The successor's standby key's signature over a request's `report_data`.
-    pub(super) fn standby_signature(&self, report_data: &[u8; 64]) -> Option<String> {
-        Some(self.requesting.keys.sign(crate::handover::member_digest(self.domain(), report_data)).to_string())
+    /// Connects as a successor running `UPGRADE`, takes the connection's challenge, and builds a
+    /// request that names the successor's config but whose quote binds `quoted`, signed by its standby key:
+    /// the stream, the report data bound to the standby key, and the request.
+    pub(super) async fn connect(&self, quoted: [u8; 32]) -> (TcpStream, [u8; 64], Request) {
+        self.connect_with(quoted, |report_data| self.signed(report_data)).await
     }
+
+    /// `connect`, the request's report data and what signs it as `sign` makes them of the report data the
+    /// standby key is not bound to yet.
+    pub(super) async fn connect_with(
+        &self,
+        quoted: [u8; 32],
+        sign: impl FnOnce([u8; 64]) -> crate::handover::signatures::Signed,
+    ) -> (TcpStream, [u8; 64], Request) {
+        let mut stream = TcpStream::connect(&self.address).await.unwrap();
+        let challenge: Challenge = receive(&mut stream).await.unwrap();
+        let challenge: [u8; 32] = hex::decode(challenge.nonce).unwrap().try_into().unwrap();
+        let (_, public) = <Kx as hpke::Kem>::gen_keypair();
+        let public = hpke::Serializable::to_bytes(&public).to_vec();
+        let reads = crate::handover::tail::version_name(engine_core::protocol::ProtocolVersion::LATEST);
+        let report_data = request_report_data(self.domain(), &challenge, &public, &quoted, &reads);
+        let signed = sign(report_data);
+        let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
+        let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
+        let evidence = evidence::produce(&quoting, &MockAttestor, &platform, signed.request).await.unwrap();
+        let config_sha256 = hex::encode(self.successor.file_sha256);
+        let message = Request {
+            public_key: hex::encode(&public),
+            kem: Some(KEM_ID),
+            key_set: Some(crate::handover::KEY_SET_FORMAT),
+            config_sha256,
+            log_tip: None,
+            tail: None,
+            reads,
+            secrets_only: false,
+            binding: None,
+            signatures: Some(crate::handover::SIGNATURES),
+            standby: signed.standby,
+            standby_signature: signed.standby_signature,
+            admission: signed.admission,
+            evidence,
+        };
+        (stream, signed.request, message)
+    }
+
+    /// A request's `report_data` bound to the successor's standby key, which signs it on both halves, with the
+    /// admission the successor sends: what a request to a holder with hybrid signatures carries.
+    pub(super) fn signed(&self, report_data: [u8; 64]) -> Signed {
+        signed(self.domain(), report_data, Some(&self.requester()), Signatures::Hybrid).unwrap()
+    }
+}
+
+/// `keys`' hybrid signature over `digest`, as a request carries it.
+pub(super) fn standby_signed(keys: &StandbyKeys, digest: [u8; 32]) -> StandbySignature {
+    let signed = keys.sign_hybrid(digest).unwrap();
+    StandbySignature {
+        key: keys.address(),
+        pq_public_key: keys.pq_public_key().to_base64(),
+        signature: signed.ecdsa,
+        pq_signature: signed.pq,
+    }
+}
+
+/// `keys`' address and its ML-DSA-65 key's id, as an admission names them.
+pub(super) fn standby_of(keys: &StandbyKeys) -> (AccountId, [u8; 32]) {
+    (keys.address(), keys.pq_public_key().key_id())
 }
 
 /// Writes `signer`'s admission of the standby key that a successor running `UPGRADE` under `cfg` seals
@@ -69,7 +132,7 @@ impl Exchange {
 pub(super) fn admit_in(cfg: &NodeConfig, signer: &SigningKey) {
     let dir = &cfg.tee.sealing.as_ref().unwrap().dir;
     let sealer = Box::new(MockSealer { launch_digest: UPGRADE });
-    let key = StandbyKeys::open_or_seal(dir, sealer, cfg.file_sha256).unwrap().address();
+    let key = standby_of(&StandbyKeys::open_or_seal(dir, sealer, cfg.file_sha256).unwrap());
     let release = Release { launch_digest: UPGRADE, config_sha256: cfg.file_sha256 }.id();
     let admission = Admission::sign(signer, domain_of(cfg), key, release);
     let file = dir.join(crate::handover::admission::ADMISSION_FILE);
@@ -88,14 +151,20 @@ async fn a_successor_on_the_vaults_release_takes_the_keys_only_with_the_log_oper
     let mut exchange = Exchange::start("handover-release-admission").await;
     exchange.make_upgrade_current();
     let (domain, upgrade) = (exchange.domain(), exchange.upgrade().id());
-    let own = exchange.requesting.keys.address();
-    let another_enclave = StandbyKeys::for_test(&scratch_dir("handover-release-admission-other")).address();
+    let own = standby_of(&exchange.requesting.keys);
+    let another_enclave = standby_of(&StandbyKeys::for_test(&scratch_dir("handover-release-admission-other")));
+    let another_pq = (own.0, another_enclave.1);
     let cases = [
         ("no admission", None, "no admission names it"),
         ("another key's admission", Some(exchange.admission(&key(0x77).0)), "is signed by"),
         (
             "the operator's admission of another enclave's key",
             Some(Admission::sign(&operator_key(), domain, another_enclave, upgrade)),
+            "the admission names standby key",
+        ),
+        (
+            "the operator's admission of the key with another ML-DSA-65 key",
+            Some(Admission::sign(&operator_key(), domain, another_pq, upgrade)),
             "the admission names standby key",
         ),
         (
@@ -113,11 +182,13 @@ async fn a_successor_on_the_vaults_release_takes_the_keys_only_with_the_log_oper
 
     // The operator's admission sent with a request its standby key did not sign.
     exchange.admit_by(Some(operator_key()));
-    let (mut stream, _, request) = exchange.connect(exchange.successor.file_sha256).await;
-    send(&mut stream, &Request { standby_signature: None, ..request }).await.unwrap();
+    let admission = exchange.requester().admission;
+    let unsigned = |request| Signed { request, standby: None, standby_signature: None, admission };
+    let (mut stream, _, request) = exchange.connect_with(exchange.successor.file_sha256, unsigned).await;
+    send(&mut stream, &request).await.unwrap();
     let reply = timeout(Duration::from_secs(5), receive(&mut stream)).await.expect("no answer in time").unwrap();
     let Reply::Refused { reason } = reply else { panic!("keys for a request no standby key signed") };
-    assert!(reason.contains("carries no signature by a standby key"), "{reason}");
+    assert!(reason.contains("carries no hybrid signature by a standby key"), "{reason}");
     exchange.assert_kept("no standby signature");
 
     let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
@@ -219,15 +290,27 @@ async fn a_stopped_holder_admits_by_the_operator_key_its_log_held_at_the_stop() 
     assert_eq!(answer.await.unwrap(), 1, "sequencing stopped once");
 }
 
-/// A holder from before the standby check names none in its challenge and refuses a request with a
-/// field it does not read: the successor sends it neither the standby signature nor the admission, and
-/// sends both to a holder whose challenge asks for them.
+/// A holder from before the standby check names none in its challenge and refuses a request with a field it does
+/// not read: the successor sends it no standby signature and no admission. One from before hybrid signatures names
+/// none, and reads the standby key's ECDSA half and an admission from before the ML-DSA-65 id alone: the
+/// successor sends it the ECDSA half, and no admission naming the id. One with them gets the hybrid signature and
+/// the admission naming the id, and no ECDSA half alone.
 #[tokio::test]
-async fn a_successor_signs_its_request_only_for_a_holder_whose_challenge_asks() {
+async fn a_successor_signs_its_request_only_as_the_holders_challenge_asks() {
     let exchange = Exchange::start("handover-older-holder").await;
     let (requester, platform) = (exchange.requester(), Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 });
     let collateral = crate::handover::evidence::CollateralCache::new(Duration::from_secs(60));
-    for asks in [false, true] {
+    let cases = [
+        ("a holder from before the standby check", false, None, &[][..]),
+        ("a holder from before hybrid signatures", true, None, &["standby_signature"][..]),
+        (
+            "a holder with hybrid signatures",
+            true,
+            Some(crate::handover::SIGNATURES),
+            &["signatures", "standby", "admission"][..],
+        ),
+    ];
+    for (what, asks, signatures, sent) in cases {
         let holder = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = holder.local_addr().unwrap().to_string();
         let asked = tokio::spawn(async move {
@@ -239,6 +322,7 @@ async fn a_successor_signs_its_request_only_for_a_holder_whose_challenge_asks() 
                     standby: asks,
                     kem: Some(KEM_ID),
                     key_set: Some(crate::handover::KEY_SET_FORMAT),
+                    signatures,
                 },
             )
             .await
@@ -255,10 +339,10 @@ async fn a_successor_signs_its_request_only_for_a_holder_whose_challenge_asks() 
             parts,
             &collateral,
         );
-        assert!(asking.await.is_err(), "keys from a holder that sent none");
+        assert!(asking.await.is_err(), "{what}: keys from a holder that sent none");
         let request = asked.await.unwrap();
-        for field in ["standby_signature", "admission"] {
-            assert_eq!(request.get(field).is_some(), asks, "{field}, to a holder whose challenge asks: {asks}");
+        for field in ["signatures", "standby", "standby_signature", "admission"] {
+            assert_eq!(request.get(field).is_some(), sent.contains(&field), "{what}: {field}");
         }
     }
 }

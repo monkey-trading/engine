@@ -36,12 +36,13 @@ const OWN: AccountId = AccountId([0x0e; 20]);
 type Answering = (AccountId, Arc<EnclaveKey>, Option<Status>);
 
 /// Members that answer their status as a test sets it, by endpoint, after the delay a test sets, and
-/// their standby key's attestation.
+/// their standby key's attestation, and the endpoints whose statuses carry another key's ML-DSA-65 half.
 #[derive(Clone, Default)]
 struct Members(
     Arc<Mutex<BTreeMap<String, Answering>>>,
     Arc<Mutex<BTreeMap<String, Duration>>>,
     Arc<Mutex<BTreeMap<String, crate::standby_key::vouch::VouchRequest>>>,
+    Arc<Mutex<std::collections::BTreeSet<String>>>,
 );
 
 impl Asking for Members {
@@ -58,7 +59,12 @@ impl Asking for Members {
         let Request::Status { epoch, nonce } = request else { anyhow::bail!("only statuses") };
         let status = Status { epoch: *epoch, ..status.context("the copy is not durable")? };
         let digest = status.digest(DOMAIN.standby.chain_id, DOMAIN.standby.vault, member, &nonce.0);
-        Ok(Reply::Status { member, status, signature: key.sign_digest(digest).parse()? })
+        let signed = key.sign_hybrid(digest)?;
+        let pq_signature = match self.3.lock().unwrap().contains(endpoint) {
+            true => EnclaveKey::generate().sign_hybrid(digest)?.pq,
+            false => signed.pq,
+        };
+        Ok(Reply::Status { member, status, signature: signed.ecdsa.parse()?, pq_signature: Some(pq_signature) })
     }
 }
 
@@ -460,4 +466,5 @@ mod attested;
 mod copies;
 mod exemptions;
 mod members;
+mod promotable;
 mod rounds;

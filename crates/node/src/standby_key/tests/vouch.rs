@@ -42,7 +42,8 @@ fn the_vouch_digest_matches_the_schedule_byte_for_byte() {
 
 #[test]
 fn the_report_data_binds_every_field() {
-    let (candidate, key, tls, nonce, expiry) = (AccountId([0x44; 20]), AccountId([0x55; 20]), [0x66; 32], 7, 99);
+    let (candidate, tls, nonce, expiry) = (AccountId([0x44; 20]), [0x66; 32], 7, 99);
+    let key = (AccountId([0x55; 20]), [0x57; 32]);
     let base = report_data(&DOMAIN, candidate, key, &tls, &release(), nonce, expiry);
     assert_eq!(base[32..], [0u8; 32]);
     let other = |byte: u8| AccountId([byte; 20]);
@@ -57,7 +58,8 @@ fn the_report_data_binds_every_field() {
             report_data(&StandbyDomain { registry: VAULT, ..DOMAIN }, candidate, key, &tls, &release(), 7, 99),
         ),
         ("candidate", report_data(&DOMAIN, other(0x45), key, &tls, &release(), nonce, expiry)),
-        ("key", report_data(&DOMAIN, candidate, other(0x56), &tls, &release(), nonce, expiry)),
+        ("key", report_data(&DOMAIN, candidate, (other(0x56), key.1), &tls, &release(), nonce, expiry)),
+        ("ML-DSA-65 key", report_data(&DOMAIN, candidate, (key.0, [0x58; 32]), &tls, &release(), nonce, expiry)),
         ("TLS key", report_data(&DOMAIN, candidate, key, &[0x67; 32], &release(), nonce, expiry)),
         (
             "measurement",
@@ -85,8 +87,10 @@ async fn a_request_quotes_its_own_report_data_with_a_fresh_nonce_and_a_bounded_e
     assert!(first.expiry < NOW + MAX_VOUCH_LIFETIME.as_secs());
     assert_eq!((first.candidate, first.key), (CANDIDATE, keys.address()));
     assert_eq!(first.tls_public_key_sha256.0, keys.tls_public_key_sha256());
+    assert_eq!(first.pq_public_key, keys.pq_public_key().to_base64(), "the request names the ML-DSA-65 key");
     let tls = keys.tls_public_key_sha256();
-    let bound = report_data(&DOMAIN, CANDIDATE, keys.address(), &tls, &release(), first.nonce, first.expiry);
+    let key = (keys.address(), keys.pq_public_key().key_id());
+    let bound = report_data(&DOMAIN, CANDIDATE, key, &tls, &release(), first.nonce, first.expiry);
     let peer = evidence::verify(TeeProvider::Mock, &[], &first.evidence, &bound, None, None).unwrap();
     assert_eq!(peer.launch_digest, LAUNCH);
 }
@@ -142,6 +146,9 @@ async fn a_substituted_key_or_a_quote_over_other_report_data_is_refused() {
     let trusted = trusted();
     let changes = [
         ("key", (|r: &mut VouchRequest| r.key = AccountId([0x99; 20])) as fn(&mut VouchRequest)),
+        ("ML-DSA-65 key", |r| {
+            r.pq_public_key = crate::tee::EnclaveKey::generate().pq_public_key().to_base64();
+        }),
         ("candidate", |r| r.candidate = AccountId([0x98; 20])),
         ("TLS key", |r| r.tls_public_key_sha256 = B256::repeat_byte(0x67)),
         ("config", |r| r.config_sha256 = B256::repeat_byte(0xc2)),
@@ -162,7 +169,8 @@ async fn a_quote_proving_another_measurement_than_the_request_names_is_refused()
     let keys = fresh_in(&scratch_dir("vouch-measurement")).await;
     // The quote binds report data naming `LAUNCH`, from a platform that measures another release.
     let tls = keys.tls_public_key_sha256();
-    let bound = report_data(&DOMAIN, CANDIDATE, keys.address(), &tls, &release(), 7, NOW + 1800);
+    let key = (keys.address(), keys.pq_public_key().key_id());
+    let bound = report_data(&DOMAIN, CANDIDATE, key, &tls, &release(), 7, NOW + 1800);
     let other = Platform { launch_digest: [0x12; 48], policy: 0, tcb: 0 };
     let evidence = evidence::produce(&QUOTING, &MockAttestor, &other, bound).await.unwrap();
     let request = VouchRequest {

@@ -1,6 +1,14 @@
+//! The standby keys the operator takes a member's statuses on, and their ML-DSA-65 halves, from the
+//! member's `engine.standby.v2` attestation, which this enclave verifies as a vouch checks it.
+//!
 //! A member with no promotable standby key, as after a promotion consumed its registration or a release
-//! move voided it: until its candidate registers the new key, the member's statuses count when they
-//! recover to the key whose `engine.standby.v1` attestation this enclave verified, as a vouch checks it.
+//! move voided it: until its candidate registers the new key, the member's statuses count when they are
+//! signed, on both halves, by the key whose attestation this enclave verified.
+//!
+//! A member with a promotable standby key: its statuses count on both halves once the attestation of that
+//! key verifies, and from then on only on both. Until it does, as while the member's vendor collateral does
+//! not answer, they count on the ECDSA key the schedule lists, under the Warning `standby_key_unattested`
+//! naming the member, so the operator's liveness never waits on a member's collateral.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -8,8 +16,9 @@ use std::sync::{Mutex, PoisonError};
 use alloy::primitives::B256;
 use anyhow::{Context, anyhow, bail, ensure};
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 use futures_util::future::join_all;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::liveness::chain::{Member, standby_holder};
 use crate::liveness::link::{Asking, Reply, Request, describe};
@@ -48,15 +57,23 @@ impl Registration {
     }
 }
 
-/// The attested keys this enclave verified, by candidate, with the release each quote proved, and the
-/// candidates whose latest re-check failed: a failed re-check keeps the key until a check refutes it.
+/// The attested keys this enclave verified, by candidate, with the release each quote proved and the
+/// ML-DSA-65 key it bound, and the candidates whose latest re-check failed: a failed re-check keeps the key
+/// until a check refutes it. Beside them, the ML-DSA-65 key of each promotable standby key whose
+/// attestation verified, kept for good: the schedule registers a key once, so these grow only with its
+/// registrations.
 #[derive(Default)]
 pub(crate) struct Kept(Mutex<Held>);
 
 #[derive(Default)]
 struct Held {
-    keys: BTreeMap<AccountId, (AccountId, B256)>,
+    keys: BTreeMap<AccountId, (AccountId, B256, PqPublicKey)>,
     failing: BTreeSet<AccountId>,
+    /// By promotable standby key.
+    promotable: BTreeMap<AccountId, PqPublicKey>,
+    /// The members and promotable keys whose statuses count on ECDSA alone, each an open
+    /// `standby_key_unattested` episode.
+    unattested: BTreeSet<(AccountId, AccountId)>,
 }
 
 impl Kept {
@@ -71,10 +88,12 @@ impl Kept {
 }
 
 impl<C: StandbyChain, A: Asking> Operator<C, A> {
-    /// `listed` at `block`, each other member with no promotable standby key given the key its member
-    /// link attests, once this enclave verifies it (`attested_key`); one it cannot verify keeps the key
-    /// an earlier read verified, until a check refutes it (`refuted`), and otherwise none, and its
-    /// statuses count for nothing. A re-check that fails logs at `warn` once until one passes again.
+    /// `listed` at `block`, each other member given the ML-DSA-65 half of its standby key once this enclave
+    /// verified the attestation its member link answers with: of its promotable key (`promotable_pq`), or,
+    /// for one with no promotable key, of the key the link attests (`attested_key`), which becomes its
+    /// standby key. One with no promotable key that this enclave cannot verify keeps the key an earlier read
+    /// verified, until a check refutes it (`refuted`), and otherwise none, and its statuses count for
+    /// nothing. A re-check that fails logs at `warn` once until one passes again.
     pub(super) async fn attested(
         &self,
         block: &impl AgreedBlock,
@@ -82,38 +101,43 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         listed: Vec<Member>,
     ) -> Vec<Member> {
         let attest = |mut member: Member| async move {
-            if member.standby.is_none() && !member.endpoint.is_empty() && member.admin_key != self.admin {
-                match self.attested_key(block, domain, &member).await {
-                    Ok((key, release)) => {
-                        debug!(member = %member.candidate, %key, "taking the member's statuses on its attested key");
-                        self.kept.with(|held| {
-                            held.keys.insert(member.candidate, (key, release));
-                            held.failing.remove(&member.candidate);
-                        });
-                        member.standby = Some(key);
-                    }
-                    Err(e) => {
-                        let held = self.kept.with(|held| held.keys.get(&member.candidate).copied());
-                        match held {
-                            None => {
-                                debug!(member = %member.candidate, "no attested standby key to take statuses on: {e:#}")
+            if member.endpoint.is_empty() || member.admin_key == self.admin {
+                return member;
+            }
+            if let Some(key) = member.standby {
+                member.standby_pq = self.promotable_pq(block, domain, &member, key).await;
+                return member;
+            }
+            match self.attested_key(block, domain, &member, None).await {
+                Ok((key, release, pq)) => {
+                    debug!(member = %member.candidate, %key, "taking the member's statuses on its attested key");
+                    self.kept.with(|held| {
+                        held.keys.insert(member.candidate, (key, release, pq.clone()));
+                        held.failing.remove(&member.candidate);
+                    });
+                    (member.standby, member.standby_pq) = (Some(key), Some(pq));
+                }
+                Err(e) => {
+                    let held = self.kept.with(|held| held.keys.get(&member.candidate).cloned());
+                    match held {
+                        None => {
+                            debug!(member = %member.candidate, "no attested standby key to take statuses on: {e:#}")
+                        }
+                        Some((key, release, pq))
+                            if !e.downcast_ref::<Registration>().is_some_and(|r| r.moved(release))
+                                && !self.refuted(block, domain, &member, (key, release)).await =>
+                        {
+                            if self.kept.first_failure(member.candidate) {
+                                warn!(member = %member.candidate, %key, "re-checking the member's attested standby key failed, so the key stays until a check refutes it: {e:#}");
                             }
-                            Some((key, release))
-                                if !e.downcast_ref::<Registration>().is_some_and(|r| r.moved(release))
-                                    && !self.refuted(block, domain, &member, (key, release)).await =>
-                            {
-                                if self.kept.first_failure(member.candidate) {
-                                    warn!(member = %member.candidate, %key, "re-checking the member's attested standby key failed, so the key stays until a check refutes it: {e:#}");
-                                }
-                                member.standby = Some(key);
-                            }
-                            Some(_) => {
-                                debug!(member = %member.candidate, "the attested standby key is refuted: {e:#}");
-                                self.kept.with(|held| {
-                                    held.keys.remove(&member.candidate);
-                                    held.failing.remove(&member.candidate);
-                                });
-                            }
+                            (member.standby, member.standby_pq) = (Some(key), Some(pq));
+                        }
+                        Some(_) => {
+                            debug!(member = %member.candidate, "the attested standby key is refuted: {e:#}");
+                            self.kept.with(|held| {
+                                held.keys.remove(&member.candidate);
+                                held.failing.remove(&member.candidate);
+                            });
                         }
                     }
                 }
@@ -121,6 +145,43 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
             member
         };
         join_all(listed.into_iter().map(attest)).await
+    }
+
+    /// The ML-DSA-65 half of `member`'s promotable standby `key`: the one kept once its attestation
+    /// verified, or the one its attestation binds once this enclave verifies it now (`attested_key`).
+    /// `None` while it does not verify: the member's statuses then count on the ECDSA key the schedule
+    /// lists, under the Warning `standby_key_unattested`, raised once and resolved once it verifies.
+    async fn promotable_pq(
+        &self,
+        block: &impl AgreedBlock,
+        domain: &StandbyDomain,
+        member: &Member,
+        key: AccountId,
+    ) -> Option<PqPublicKey> {
+        if let Some(pq) = self.kept.with(|held| held.promotable.get(&key).cloned()) {
+            return Some(pq);
+        }
+        let candidate = member.candidate;
+        match self.attested_key(block, domain, member, Some(key)).await {
+            Ok((_, _, pq)) => {
+                let resolved = self.kept.with(|held| {
+                    held.promotable.insert(key, pq.clone());
+                    held.unattested.remove(&(candidate, key))
+                });
+                if resolved {
+                    info!(alert_resolved = "standby_key_unattested", member = %candidate, %key, "the member's standby key's attestation verified: its statuses count on both halves");
+                } else {
+                    debug!(member = %candidate, %key, "the member's standby key's attestation verified");
+                }
+                Some(pq)
+            }
+            Err(e) => {
+                if self.kept.with(|held| held.unattested.insert((candidate, key))) {
+                    warn!(alert = "standby_key_unattested", member = %candidate, %key, "the member's promotable standby key's attestation has not verified, so its statuses count on the ECDSA key the schedule lists until it does: {e:#}");
+                }
+                None
+            }
+        }
     }
 
     /// Whether `block` refutes the attested `key` of `member`, which proved `release`: the schedule has
@@ -142,11 +203,13 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         moved || standby_holder(block, domain.schedule, key).await.is_ok_and(|holder| holder.is_some())
     }
 
-    /// The standby key `member`'s link attests, once its `engine.standby.v1` quote verifies at trusted
-    /// time as a vouch's does (`vouch::admit`), names the member, and proves the release its candidacy
-    /// registered, approved for it; and the schedule never took the key, so a key a promotion consumed
-    /// or a release move voided never counts again. Every failure after the registered release is read
-    /// carries what the check read of the registration (`Registration`).
+    /// The standby key `member`'s link attests, with the release its quote proves and the ML-DSA-65 key it
+    /// binds, once its `engine.standby.v2` quote verifies at trusted time as a vouch's does
+    /// (`vouch::admit`), names the member, and proves the release its candidacy registered, approved for
+    /// it; and, for a member with no `promotable` key, the schedule never took the key, so a key a
+    /// promotion consumed or a release move voided never counts again, or, with one, the attested key is
+    /// that key. Every failure after the registered release is read carries what the check read of the
+    /// registration (`Registration`).
     /// Error cases:
     /// - this enclave has no sealed platform or trusted time sample to verify against
     /// - the member does not answer within `STATUS_TIMEOUT`, answers no attestation, or a check fails
@@ -156,14 +219,20 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         block: &impl AgreedBlock,
         domain: &StandbyDomain,
         member: &Member,
-    ) -> anyhow::Result<(AccountId, B256)> {
+        promotable: Option<AccountId>,
+    ) -> anyhow::Result<(AccountId, B256, PqPublicKey)> {
         let (provider, cpu_models, platform) = self.platform.as_ref().context("this enclave has no sealed platform")?;
         let at = self.trusted.since_sample_ms().context("no trusted time sample to verify the quote at")?;
         let asked = tokio::time::timeout(STATUS_TIMEOUT, self.asking.ask(&member.endpoint, &Request::Attestation));
         let reply = asked.await.map_err(|_| anyhow::anyhow!("no answer within {STATUS_TIMEOUT:?}"))??;
         let Reply::Attestation { request } = reply else { bail!("no attestation: {}", describe(&reply)) };
         ensure!(request.candidate == member.candidate, "the attestation is candidate {}'s", request.candidate);
-        let quoted = B256::from(admit(&request, domain, (*provider, cpu_models, platform), at / 1000)?.id());
+        if let Some(promotable) = promotable {
+            ensure!(request.key == promotable, "the attestation is of standby key {}, not {promotable}", request.key);
+        }
+        let (release, identity) = admit(&request, domain, (*provider, cpu_models, platform), at / 1000)?;
+        let quoted = B256::from(release.id());
+        let pq = identity.pq_key().cloned().context("an attestation binds the ML-DSA-65 key")?;
         let registered = registered_release(block, domain, member.candidate).await?;
         let read = |approved| Registration { registered, approved };
         if registered != Some(quoted) {
@@ -173,10 +242,12 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         if !approved {
             return Err(anyhow!("the quote's release {quoted} is not approved").context(read(Some(false))));
         }
-        let holder = standby_holder(block, domain.schedule, request.key).await.context(read(Some(true)))?;
-        if holder.is_some() {
-            return Err(anyhow!("the schedule has taken standby key {}", request.key).context(read(Some(true))));
+        if promotable.is_none() {
+            let holder = standby_holder(block, domain.schedule, request.key).await.context(read(Some(true)))?;
+            if holder.is_some() {
+                return Err(anyhow!("the schedule has taken standby key {}", request.key).context(read(Some(true))));
+            }
         }
-        Ok((request.key, quoted))
+        Ok((request.key, quoted, pq))
     }
 }

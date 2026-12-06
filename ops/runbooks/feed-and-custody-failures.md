@@ -655,6 +655,7 @@ and the operator list are read from the code.
 | Log-head turn read (before each post and at least every 30 s, twice every 70 s, in a turn) | 14 | 34,560 |
 | Checkpoint relayer's balance read (5 minutes) | 6 | 1,728 |
 | Operator's standby renewal (60 s, with `operator.rotation_enabled`) | 8 | 11,520 |
+| Operator's log check (at most 15 minutes, one member asked) | LOGCHECK_CALLS | LOGCHECK_DAY |
 | Fallback fixer (30 s, `liveness.fallback_interval`, every node) | 14 | 40,320 |
 | Liveness caller (35 s, a quarter of the heartbeat interval, member between turns) | 16 | 39,497 |
 | Follow stint (16 s, member between turns) | 30 | 162,000 |
@@ -683,6 +684,17 @@ pins its copy to, and the vault's signer epoch, under which it holds the operato
 key. A member's liveness caller also reads once for each head its stream brings while the chain's
 newest head is old enough to relay. That happens only while the operator's own posts fail, so the
 counts leave it out.
+
+The liveness rule's member list also reads, for each member whose promotable standby key's attestation
+it has not verified yet, that candidate's registered release and the release's approval, with each
+list, at the same block. Once the attestation verifies, it keeps the key's ML-DSA-65 half and reads
+neither again, so the counts leave these reads out.
+
+The operator's log check reads, for each member it asks, the member's promotable standby key at the
+vault's finalized block once the providers hold that block final: the registry, its schedule and the key.
+It takes a check at most once a checkpoint, and a checkpoint waits for the last one's finality, about 15
+minutes on Arbitrum One, so the table counts one read every 15 minutes, of the one member that usually
+answers.
 
 The fallback fixer reads every 30 s because anyone may fix a turn's fallback block, a draw included,
 and the schedule's governance may replace the seed receiver at any time: the block's hash must then be

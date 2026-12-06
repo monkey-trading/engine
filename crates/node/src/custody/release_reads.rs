@@ -3,13 +3,14 @@
 //! a strict majority of the custody providers agrees on, the endpoint's own finalized block once the
 //! providers hold it final, or their agreed head. It has its own identity admission and quorum state,
 //! one read at a time, and its alerts are Warnings under `quorum=handover_release`: a lost read refuses
-//! the handover, which the successor retries.
+//! the handover, which the successor retries. The log check's asker reads a member's promotable standby
+//! key the same way, under `quorum=log_check` (`connect_named`).
 
 use std::time::Duration;
 
 use alloy::primitives::Address;
 use anyhow::{Context, bail, ensure};
-use engine_core::types::Millis;
+use engine_core::types::{AccountId, Millis};
 use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -20,7 +21,7 @@ use crate::custody::evm::{BlockRef, VaultReader};
 use crate::custody::quorum::Quorum;
 use crate::custody::rpc::VaultRpc;
 use crate::custody::standby_keys::QuorumBlock;
-use crate::handover::quorum::{Held, ReleaseQuorum, held_at, page_disagreement, rotation_at};
+use crate::handover::quorum::{Held, ReleaseQuorum, held_at, page_disagreement, promotable_at, rotation_at};
 
 /// How long a read waits for the providers' finality to reach a block the checkpoint endpoint already
 /// holds final: each reads the same tag, so they differ by the moments their nodes take it in.
@@ -43,16 +44,28 @@ impl ReleaseReader<VaultRpc> {
     /// - EVM custody without its `[custody.evm]` section, fewer than three providers, or
     ///   `custody.vault` or a client does not parse
     pub(crate) fn connect(cfg: &CustodySection) -> anyhow::Result<Self> {
+        Self::connect_named(cfg, "handover_release")
+    }
+
+    /// `connect`, its quorum alerts under `quorum=<name>`.
+    /// Error cases:
+    /// - see `connect`
+    pub(crate) fn connect_named(cfg: &CustodySection, name: &'static str) -> anyhow::Result<Self> {
         let evm = cfg.evm.as_ref().context("a holder's handover reads need [custody.evm]")?;
         let vault = cfg.vault.parse().context("custody.vault")?;
-        Ok(Self::over(Quorum::connect(evm, vault)?, cfg.chain_id, vault))
+        Ok(Self::over(Quorum::connect(evm, vault)?, cfg.chain_id, vault).named(name))
     }
 }
 
 impl<R: VaultReader + Send + Sync> ReleaseReader<R> {
     /// A reader over `quorum`, for `vault` on `chain_id`.
-    fn over(quorum: Quorum<R>, chain_id: u64, vault: Address) -> Self {
+    pub(crate) fn over(quorum: Quorum<R>, chain_id: u64, vault: Address) -> Self {
         Self { quorum: quorum.named("handover_release", false), chain_id, vault, session: Mutex::new(()) }
+    }
+
+    /// This reader, its quorum alerts under `quorum=<name>`.
+    fn named(self, name: &'static str) -> Self {
+        Self { quorum: self.quorum.named(name, false), ..self }
     }
 
     /// `at`, once a strict majority names its hash at its height and, within `FINAL_WAIT`, holds a block
@@ -131,6 +144,17 @@ impl<R: VaultReader + Send + Sync> ReleaseQuorum for ReleaseReader<R> {
             let at_finality = rotation_at(&self.final_block(pinned(at)?).await?, self.vault).await?;
             let at_head = rotation_at(&self.head().await?, self.vault).await?;
             Ok((at_finality, at_head))
+        })
+    }
+
+    fn promotable<'a>(
+        &'a self,
+        at: &'a Observation,
+        candidate: AccountId,
+    ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
+        Box::pin(async move {
+            let _session = self.session.lock().await;
+            promotable_at(&self.final_block(pinned(at)?).await?, self.vault, candidate).await
         })
     }
 }

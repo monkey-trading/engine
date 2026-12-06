@@ -20,7 +20,7 @@
 //! ciphertext. The successor checks that quote, its CPU model included, opens the keys, accepts them
 //! only if the vault already names their signing key, seals them for its own release, writes the
 //! segment, requires the log to end at the handed-over checkpoint, and confirms by signing with the
-//! handed-over key; the predecessor, which stopped sequencing, then exits or, as a rotation-set
+//! handed-over key, on both halves (`signatures`); the predecessor, which stopped sequencing, then exits or, as a rotation-set
 //! member, follows its successor, so the two never sign at once. A successor that follows the log
 //! asks for the entries past its tip alone (`tail`). The successor serves
 //! only once its log reaches the predecessor's final checkpoint (`node::keys::check_predecessor_head`)
@@ -63,9 +63,9 @@ use tokio::time::timeout;
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, CurrentRelease, Observation, View};
 use crate::config::NodeConfig;
 use crate::log::CheckpointDomain;
-use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::Release;
+use crate::tee::{EnclaveKey, HybridSignature};
 
 pub(crate) mod admission;
 pub(crate) use admission::Requester;
@@ -91,7 +91,10 @@ pub(crate) mod quorum;
 pub(crate) mod secrets;
 pub(crate) use secrets::fetch_secrets;
 mod messages;
+pub(crate) use messages::StandbySignature;
 use messages::{Challenge, Confirm, Reply, Request};
+pub(crate) mod signatures;
+pub(crate) use signatures::{SIGNATURES, Signatures, ensure_requested_signatures};
 #[cfg(test)]
 pub(crate) mod stand_in;
 mod successor;
@@ -262,16 +265,24 @@ fn keys_report_data_in(
     padded(hash.finalize().into())
 }
 
-/// The successor's enclave key's confirmation of its handover request (`confirm_digest`).
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
-fn sign_confirm(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
+/// The successor's enclave key's hybrid confirmation of its handover request (`confirm_digest`).
+/// Error cases:
+/// - AWS-LC fails to sign
+fn sign_confirm(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> anyhow::Result<HybridSignature> {
+    key.sign_hybrid(confirm_digest(domain, request))
+}
+
+/// The successor's confirmation on ECDSA alone, to a holder from before hybrid signatures (`signatures`).
+#[expect(clippy::disallowed_methods, reason = "the one upgrade from a holder from before hybrid member messages")]
+fn sign_confirm_classical(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
     key.sign_digest(confirm_digest(domain, request))
 }
 
-/// The holder's enclave key's acknowledgement of a successor's confirmation (`confirmed_digest`).
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
-fn sign_confirmed(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
-    key.sign_digest(confirmed_digest(domain, request))
+/// The holder's enclave key's hybrid acknowledgement of a successor's confirmation (`confirmed_digest`).
+/// Error cases:
+/// - AWS-LC fails to sign
+fn sign_confirmed(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> anyhow::Result<HybridSignature> {
+    key.sign_hybrid(confirmed_digest(domain, request))
 }
 
 /// What the successor signs with the handed-over key to confirm the request it made.
@@ -294,10 +305,11 @@ fn confirmed_digest(domain: CheckpointDomain, request: &[u8; 64]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// What a turn's member signs with its registered standby key to bind a request to its own enclave:
-/// the request's report data, which binds the connection's challenge, the one-time public key, the
-/// config and the assignment taken. An enclave that runs the member's release on another host holds
-/// another standby key, which the member's candidate never registered.
+/// What a successor's standby key signs, hybrid, to bind a request to its own enclave: the request's report
+/// data, which binds the connection's challenge, the one-time public key, the config, the assignment taken
+/// and the standby key with its ML-DSA-65 key's id (`signatures::standby_report_data`). An enclave that runs
+/// the member's release on another host holds another standby key, which the member's candidate never
+/// registered and no admission names.
 fn member_digest(domain: CheckpointDomain, request: &[u8; 64]) -> [u8; 32] {
     let mut hash = Keccak256::new();
     hash.update(b"engine.handover.member.v1");

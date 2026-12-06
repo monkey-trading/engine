@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::ensure;
-use engine_core::eip712::{self, B256, Signature};
-use engine_core::types::AccountId;
+use engine_wire::{Signer, verify_hybrid};
 use sha2::{Digest as _, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -17,10 +16,9 @@ use tokio::time::timeout;
 
 use super::evidence::{self, Quoting};
 use super::messages::{Challenge, Confirm, Reply, Request};
+use super::signatures::requested_report_data;
 use super::tail::{TAIL_FRAME_BYTES, TailListing, TailMiss, send_tail, tail_report_data};
-use super::{
-    KEM_ID, KEY_SET_FORMAT, REPLY_TIMEOUT, confirm_digest, confirmed_digest, keys_report_data, receive, seal_keys, send,
-};
+use super::{REPLY_TIMEOUT, confirm_digest, confirmed_digest, keys_report_data, receive, seal_keys, send};
 use crate::config::TeeProvider;
 use crate::log::CheckpointDomain;
 use crate::tee::MockAttestor;
@@ -68,9 +66,7 @@ async fn respond(
     answer: Option<Answer>,
 ) -> anyhow::Result<()> {
     let challenge = [0x5c; 32];
-    let message =
-        Challenge { nonce: hex::encode(challenge), standby: true, kem: Some(KEM_ID), key_set: Some(KEY_SET_FORMAT) };
-    send(stream, &message).await?;
+    send(stream, &Challenge::of_this_release(challenge)).await?;
     let request: Request = receive(stream).await?;
     let mut answer = answer;
     while let Some(Answer::Held(held, then)) = answer {
@@ -93,6 +89,7 @@ async fn respond(
         .try_into()
         .map_err(|_| anyhow::anyhow!("the config hash is not 32 bytes"))?;
     let report_data = tail_report_data(domain, &challenge, &public_key, &config, &request.reads, &tip);
+    let report_data = requested_report_data(domain, &report_data, &request)?;
     let mut handed = keys.clone();
     handed.handover_tail = Some(TailListing {
         after: tip.seq,
@@ -112,9 +109,15 @@ async fn respond(
     send_tail(stream, &tail).await?;
     // The successor confirms once it has taken the tail and sealed the keys.
     let confirm: Confirm = timeout(REPLY_TIMEOUT, receive(stream)).await??;
-    let signature: Signature = confirm.signature.parse()?;
     let enclave = keys.enclave_key()?;
-    let signer = eip712::recover(&B256::from(confirm_digest(domain, &report_data)), &signature);
-    ensure!(signer == Some(AccountId(enclave.address())), "the confirmation is not the handed-over key's");
-    send(stream, &Reply::Confirmed { signature: enclave.sign_digest(confirmed_digest(domain, &report_data)) }).await
+    let identity = Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
+    let confirmed = verify_hybrid(
+        &identity,
+        &confirm_digest(domain, &report_data),
+        &confirm.signature,
+        confirm.pq_signature.as_deref(),
+    );
+    ensure!(confirmed.is_ok(), "the confirmation is not the handed-over key's: {confirmed:?}");
+    let acknowledged = enclave.sign_hybrid(confirmed_digest(domain, &report_data))?;
+    send(stream, &Reply::Confirmed { signature: acknowledged.ecdsa, pq_signature: Some(acknowledged.pq) }).await
 }
