@@ -122,7 +122,8 @@ async fn an_open_serves_the_kept_attestation_while_current_and_quotes_one_otherw
     assert!(rig.served(&damaged).is_some_and(|nonce| nonce != fresh), "a damaged kept one was served");
     assert_eq!(rig.quotes(), 3);
 
-    // A kept one whose expiry was moved a turn on, so it would look quoted after this open, is quoted afresh.
+    // A kept one whose expiry was moved a turn on no longer verifies, its quote binding the expiry, and is quoted
+    // afresh.
     let file = rig.dir.join(ATTESTATION_FILE);
     let mut moved: VouchRequest = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     moved.expiry += TURN_SECS;
@@ -131,6 +132,20 @@ async fn an_open_serves_the_kept_attestation_while_current_and_quotes_one_otherw
     rig.attesting(&later).open(ms(boundary() + TURN_SECS - LEAD)).await;
     assert!(rig.served(&later).is_some_and(|nonce| nonce != moved.nonce), "a kept one with a moved expiry was served");
     assert_eq!(rig.quotes(), 4);
+}
+
+/// A kept attestation quoted later than the open, by the expiry its quote binds, as under a clock that has since
+/// gone back, is not served: the open quotes afresh.
+#[tokio::test]
+async fn a_kept_attestation_quoted_after_the_open_is_quoted_afresh() {
+    let rig = Rig::new("attestation-future");
+    let quoted = boundary() - TURN_SECS / 2;
+    rig.attesting(&rig.copy).open(ms(quoted)).await;
+    let kept = rig.served(&rig.copy).expect("served from the open");
+    let earlier = Copy::default();
+    rig.attesting(&earlier).open(ms(quoted - 60)).await;
+    assert_eq!(rig.quotes(), 2, "a kept one quoted after the open was served");
+    assert!(rig.served(&earlier).is_some_and(|nonce| nonce != kept), "the kept one was served");
 }
 
 /// The task quotes afresh only when due, keeps serving the last through a refused quote or one that does not

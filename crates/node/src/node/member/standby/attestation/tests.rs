@@ -43,12 +43,12 @@ fn a_member_quotes_afresh_before_each_boundary_outside_its_quiet_window_and_a_da
         assert!(!refresh_due(served, tried, boundary + QUIET + RETRY_AFTER - 1), "within the retry wait");
         assert!(refresh_due(served, tried, boundary + QUIET + RETRY_AFTER), "past the retry wait");
     }
-    // A fresh quote whose collateral lapses within a day, and one that does not parse.
+    // A fresh quote whose collateral lapses within a day, and one whose list has lapsed.
     let now = boundary + LEAD;
     let margin = i64::try_from(now + DAY).unwrap();
     assert!(!due(served(quoted, Some(margin + 1)), now), "a second before the margin");
     assert!(due(served(quoted, Some(margin)), now), "at the margin");
-    assert!(due(served(quoted, Some(i64::MIN)), now), "a list that does not parse");
+    assert!(due(served(quoted, Some(0)), now), "a lapsed list");
 }
 
 /// No quote time or try a request or the clock can hold makes the rule overflow: a quote time with no boundary

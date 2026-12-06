@@ -148,9 +148,11 @@ async fn scenario() {
         let delegate = delegateCall { candidate: member.candidate, amount: monkey(stake) };
         chain.send(member.candidate, chain.staking, delegate.abi_encode()).await;
     }
-    // A close adopts only members with a promotable standby key: the vault's signer vouches for each.
-    let standbys: Vec<_> = members.iter().map(|member| (member.candidate, B256::from(member.release().id()))).collect();
-    chain.register_standbys(&standbys, &keys.enclave_key().unwrap()).await;
+    // A close adopts only members with a promotable standby key: each its own, which signs its log-check answers.
+    let signer = keys.enclave_key().unwrap();
+    for member in &members {
+        chain.register_standby(member.candidate, B256::from(member.release().id()), member.standby(), &signer).await;
+    }
     chain.finalize().await;
     assert_eq!(chain.view(chain.vault, currentReleaseCall {}).await.0, members[0].release().id());
 

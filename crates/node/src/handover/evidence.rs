@@ -79,6 +79,8 @@ impl Evidence {
 pub(crate) struct CollateralCache {
     reuse: Duration,
     held: tokio::sync::Mutex<Option<Held>>,
+    /// Whether it is one exchange's copy (`pinned`), which reuses what it holds whatever its list's lapse.
+    pinned: bool,
 }
 
 struct Held {
@@ -91,11 +93,11 @@ struct Held {
 impl CollateralCache {
     /// A cache that reuses a fetch for `reuse`.
     pub(crate) fn new(reuse: Duration) -> Self {
-        Self { reuse, held: tokio::sync::Mutex::new(None) }
+        Self { reuse, held: tokio::sync::Mutex::new(None), pinned: false }
     }
 
     /// The collateral for `chip` at `tcb`: the one fetched within the reuse time while its revocation list is
-    /// current (`current`), else `fetch`'s.
+    /// current (`current`), or for a pinned copy whatever its list's lapse, else `fetch`'s.
     /// Error cases:
     /// - `fetch` fails
     pub(super) async fn json<F: Future<Output = anyhow::Result<String>>>(
@@ -106,7 +108,10 @@ impl CollateralCache {
     ) -> anyhow::Result<String> {
         let mut held = self.held.lock().await;
         let reusable = |kept: &&Held| {
-            kept.chip == chip && kept.tcb == tcb && kept.at.elapsed() < self.reuse && current(&kept.json)
+            kept.chip == chip
+                && kept.tcb == tcb
+                && kept.at.elapsed() < self.reuse
+                && (self.pinned || current(&kept.json))
         };
         if let Some(kept) = held.as_ref().filter(reusable) {
             return Ok(kept.json.clone());
@@ -133,11 +138,20 @@ impl CollateralCache {
     }
 
     /// A cache holding what this one holds, for as long as it lives: one exchange's quotes then read the
-    /// collateral fetched before it began, however old that grows meanwhile.
-    async fn pinned(&self) -> Self {
+    /// collateral fetched before it began, however old that grows meanwhile and whenever its list lapses, so no
+    /// fetch follows the exchange's challenge.
+    pub(super) async fn pinned(&self) -> Self {
         let held = self.held.lock().await;
         let kept = held.as_ref().map(|kept| Held { json: kept.json.clone(), ..*kept });
-        Self { reuse: Duration::MAX, held: tokio::sync::Mutex::new(kept) }
+        Self { reuse: Duration::MAX, held: tokio::sync::Mutex::new(kept), pinned: true }
+    }
+
+    /// Ages what it holds by `by`, as if fetched that much earlier.
+    #[cfg(test)]
+    pub(super) async fn age(&self, by: Duration) {
+        if let Some(kept) = self.held.lock().await.as_mut() {
+            kept.at = kept.at.checked_sub(by).expect("a monotonic clock past `by`");
+        }
     }
 }
 

@@ -4,8 +4,8 @@
 //! its own quotes it afresh (`refreshing`), off the member's following, which never awaits a quote or a
 //! collateral fetch: once a turn, `LEAD` before each boundary, and from a day before the collateral's revocation
 //! list lapses, past which a verifier refuses the quote. No refresh starts within `QUIET` of a boundary, and a
-//! failed one, as one whose list does not parse, waits `RETRY_AFTER` while the last stays served; so does one
-//! whose fresh list still lapses within a day. A refresh fetches its collateral afresh into the member's collateral
+//! failed one, as one that does not verify, waits `RETRY_AFTER` while the last stays served; so does one whose
+//! fresh list still lapses within a day. A refresh fetches its collateral afresh into the member's collateral
 //! cache, which its take at the boundary reuses (`COLLATERAL_REUSE`). The serving operator's renewal keeps the file
 //! current the same way, so its standby side serves a current attestation as it reopens after a handover.
 
@@ -96,9 +96,9 @@ impl Attesting {
     pub(crate) async fn open(&mut self, now_ms: Millis) {
         let now = seconds(now_ms);
         match self.kept(now) {
-            Ok(request) => {
+            Ok((request, lapses)) => {
                 info!(key = %request.key, quoted = request.quoted_at(), "serving the attestation kept beside the seal");
-                return self.publish(&request);
+                return self.publish(&request, lapses);
             }
             Err(e) => info!("quoting the standby key's attestation, as none kept is current: {e:#}"),
         }
@@ -122,26 +122,26 @@ impl Attesting {
 
     /// Serves `quoted` once it is a quote that verifies at `now` (`checked`); otherwise keeps serving the last.
     fn serve_checked(&mut self, quoted: anyhow::Result<VouchRequest>, now: u64) {
-        match quoted.and_then(|request| self.checked(&request, now).map(|()| request)) {
-            Ok(request) => self.serve(request),
+        match quoted.and_then(|request| self.checked(&request, now).map(|lapses| (request, lapses))) {
+            Ok((request, lapses)) => self.serve(request, lapses),
             Err(e) => {
                 warn!("quoting the standby key's attestation failed, so the member serves the one it holds: {e:#}")
             }
         }
     }
 
-    /// Whether `request` verifies at `now` as a verifier holds it, and names this key, its ML-DSA-65 key, release
-    /// and candidate.
+    /// When `request`'s collateral lapses (`Served::lapses`), once it verifies at `now` as a verifier holds it,
+    /// whose check parses that list, and names this key, its ML-DSA-65 key, release and candidate.
     /// Error cases:
     /// - it does not verify, or names another key, release or candidate
-    fn checked(&self, request: &VouchRequest, now: u64) -> anyhow::Result<()> {
+    fn checked(&self, request: &VouchRequest, now: u64) -> anyhow::Result<Option<i64>> {
         let (domain, (provider, cpu_models, platform)) = &self.checks;
         let at = i64::try_from(now).context("a time past the clock")?;
         let (release, _) = admit(request, domain, (*provider, cpu_models, platform), at)?;
         let (key, pq, own, candidate) = &self.names;
         let names = (request.key, &request.pq_public_key, release, request.candidate);
         ensure!(names == (*key, pq, *own, *candidate), "the attestation is of another key, release or candidate");
-        Ok(())
+        request.evidence.lapses_at()
     }
 
     /// The attestation kept beside the sealed keys, once it verifies at `now` as a verifier holds it, names this
@@ -150,19 +150,19 @@ impl Attesting {
     /// Error cases:
     /// - none is kept, it does not parse or verify, names another key, was quoted later than `now`, or is due a
     ///   refresh
-    fn kept(&self, now: u64) -> anyhow::Result<VouchRequest> {
+    fn kept(&self, now: u64) -> anyhow::Result<(VouchRequest, Option<i64>)> {
         let bytes = std::fs::read(&self.file).with_context(|| format!("reading {}", self.file.display()))?;
         let request: VouchRequest = serde_json::from_slice(&bytes).context("parsing the kept attestation")?;
-        self.checked(&request, now).context("the kept attestation")?;
-        let (quoted, lapses) = (request.quoted_at(), request.evidence.lapses_at()?);
+        let lapses = self.checked(&request, now).context("the kept attestation")?;
+        let quoted = request.quoted_at();
         ensure!(quoted <= now, "the kept attestation was quoted at {quoted}, after {now}");
         ensure!(!stale(Served { quoted, lapses }, now), "the kept attestation is due a refresh");
-        Ok(request)
+        Ok((request, lapses))
     }
 
-    /// Serves `request` and keeps it beside the sealed keys.
-    fn serve(&mut self, request: VouchRequest) {
-        self.publish(&request);
+    /// Serves `request`, whose collateral lapses at `lapses`, and keeps it beside the sealed keys.
+    fn serve(&mut self, request: VouchRequest, lapses: Option<i64>) {
+        self.publish(&request, lapses);
         let written = serde_json::to_vec(&request).context("encoding the attestation");
         if let Err(e) = written.and_then(|bytes| crate::tee::sealing::write_replacing(&self.file, &bytes)) {
             warn!("keeping the standby key's attestation beside its seal failed: {e:#}");
@@ -171,13 +171,8 @@ impl Attesting {
 }
 
 impl Attesting {
-    /// Serves `request` on the member link. A collateral whose revocation list does not parse is served as lapsed,
-    /// so the next try is due after `RETRY_AFTER`.
-    fn publish(&mut self, request: &VouchRequest) {
-        let lapses = request.evidence.lapses_at().unwrap_or_else(|e| {
-            warn!("reading when the quote's collateral lapses failed, so it is quoted again: {e:#}");
-            Some(i64::MIN)
-        });
+    /// Serves `request`, whose collateral lapses at `lapses`, on the member link.
+    fn publish(&mut self, request: &VouchRequest, lapses: Option<i64>) {
         self.served = Some(Served { quoted: request.quoted_at(), lapses });
         if let Some(copy) = &self.copy {
             copy.attested(request);
