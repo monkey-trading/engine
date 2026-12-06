@@ -775,7 +775,7 @@ contract OperatorRegistry {
     /// starts, and once the registry has named an operator of its own after the turn in effect ended, a
     /// member of the last drawn turn holds one. Otherwise, a member that held any assignment of the turn in
     /// effect or of the last drawn turn; the candidate the release whose enclave holds the keys belongs to
-    /// (`LogHeads.freshRelease`, `releaseOwner`), none while the newest head was signed before
+    /// (`LogHeads.freshRelease`, `releaseOwner`), none while the newest verified head was signed before
     /// `registryTurn` began; and, walking back from the turn in effect, the members of the turn drawn
     /// before each turn that
     /// may hold the keys: once a head latched that earlier turn's latest assignment, or it is a promotion,

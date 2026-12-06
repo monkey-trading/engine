@@ -6,6 +6,7 @@ import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {SkipTest} from "./Skip.t.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 /// The operator the registry names before the first turn's boundary holds the keys under no assignment of
 /// the schedule. The timelock installs alice, a registered candidate, as that operator, rotation turns on, a
@@ -505,7 +506,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
             abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
         );
         vm.prank(address(governance));
-        vault.setSigner(makeAddr("installed enclave"));
+        vault.setSigner(makeAddr("installed enclave"), TEST_PQ_KEY);
         _setRotation(true);
         address[] memory order = new address[](2);
         (order[0], order[1]) = (bob, alice);
@@ -634,7 +635,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         vm.warp(schedule.boundary(turn) + 10);
         // The chain resumes: one block on from the one the head binds, and no slot witnessed since.
         ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
-        logHeads.postV2(keptBack, signature);
+        logHeads.postV2(keptBack, signature, UNCHECKED_PQ);
         (,,,, uint64 postedAt) = logHeads.heads(vault.signerEpoch());
         assertEq(postedAt, block.timestamp, "relayed after the turn's boundary");
         assertEq(_holderNow(), alice, "a head signed before the turn began names no holder");
@@ -655,7 +656,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         vault.retireSigner();
         address installed = registry.operatorEnclave();
         vm.prank(address(governance));
-        vault.setSigner(installed);
+        vault.setSigner(installed, TEST_PQ_KEY);
         assertEq(vault.signerEpoch(), epoch + 1);
         assertEq(logHeads.headRelease(epoch + 1), bytes32(0));
     }

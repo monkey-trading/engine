@@ -473,3 +473,4 @@ mod rollback;
 
 mod recovery_binding;
 mod submission;
+mod vector;

@@ -7,6 +7,7 @@ import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {Vault} from "../src/Vault.sol";
 import {ExitTest} from "./helpers/ExitTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The exit against the last posted root: when it may start, what it stops, and how claims,
 /// refunds and the house remainder are paid. Roots are trees `test/helpers/TreeBuilder.sol` builds.
@@ -20,14 +21,18 @@ contract ExitTestCases is ExitTest {
     function testRefusesAnExitScheduleThatCouldTripBeforeGovernanceOrNeverRefuseDeposits() public {
         uint64 delay = uint64(GOVERNANCE_DELAY);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), governance, multisig, delay, WINDOW, STALE);
+        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, delay, WINDOW, STALE);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), governance, multisig, PERIOD, 0, STALE);
+        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, 0, STALE);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), governance, multisig, PERIOD, WINDOW, 0);
+        new Vault(usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, 0);
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(usdc, vm.addr(KEY), governance, multisig, PERIOD, WINDOW, PERIOD + 1);
-        new Vault(usdc, vm.addr(KEY), governance, multisig, delay + 1, WINDOW, delay + 1);
+        new Vault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, PERIOD, WINDOW, PERIOD + 1
+        );
+        new Vault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, acceptingPqVerifier(), governance, multisig, delay + 1, WINDOW, delay + 1
+        );
     }
 
     function testTheExitStartsOnlyOnceNoCheckpointHasBeenPostedForTheExitPeriod() public {
@@ -71,10 +76,10 @@ contract ExitTestCases is ExitTest {
 
         bytes32 latest = vault.latestRoot();
         vm.expectRevert(Vault.ExitActive.selector);
-        vault.postCheckpoint(seq + 1, bytes32(uint256(1)), true, seq, latest, "");
+        vault.postCheckpoint(seq + 1, bytes32(uint256(1)), true, seq, latest, "", "");
         Vault.Withdrawal memory withdrawal = Vault.Withdrawal(alice, 1e6, 1, 1, 1, 0, 86400);
         vm.expectRevert(Vault.ExitActive.selector);
-        vault.withdraw(withdrawal, seq, new bytes32[](0), "");
+        vault.withdraw(withdrawal, seq, new bytes32[](0), "", "");
         vm.expectRevert(Vault.ExitActive.selector);
         vault.claimDistribution(alice, 1, seq, new bytes32[](0));
         usdc.mint(funder, 10e6);
@@ -249,7 +254,7 @@ contract ExitTestCases is ExitTest {
         Vault.Withdrawal memory signed = Vault.Withdrawal(alice, 40e6, 1, 1, 1, issued, issued + 86400);
         bytes32[] memory proof = _siblings(keccak256(abi.encodePacked(uint8(32), alice, uint64(1))));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, vault.withdrawalDigest(signed));
-        vault.withdraw(signed, seq, proof, abi.encodePacked(r, s, v));
+        vault.withdraw(signed, seq, proof, abi.encodePacked(r, s, v), "");
         _startExit(terms);
         vm.expectRevert(Vault.WithdrawalAlreadyPaid.selector);
         vault.registerExitWithdrawal(approval, proof);
@@ -304,7 +309,7 @@ contract ExitTestCases is ExitTest {
         ExitVerifier.AccountState memory a = _addAccount(alice, 100e6 * UNIT);
         _post();
         _govern(address(vault), abi.encodeCall(Vault.setPauses, (true, true)));
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("new signer"))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("new signer"), TEST_PQ_KEY)));
         _startExit(terms);
         (ExitVerifier.PositionState[] memory positions, ExitVerifier.MarketState[] memory markets) = _none();
         vault.registerExit(alice, _withAccountProof(alice, a), positions, markets);
@@ -568,7 +573,7 @@ contract ExitTestCases is ExitTest {
 
     function testAChangeOfSignerBeforeTheExitEndsEmissionClaimsOnItsRootButNotTheExit() public {
         ExitVerifier.ExitTerms memory terms = _rootWithEmissionAndDistribution();
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("next signer"))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("next signer"), TEST_PQ_KEY)));
         _startExit(terms);
         _assertEmissionRefusedAndDistributionRegisters(Vault.InvalidSignerEpoch.selector);
     }
@@ -583,7 +588,7 @@ contract ExitTestCases is ExitTest {
 
     function testAChangeOfSignerAfterTheExitEndsEmissionClaimsOnItsRootButNotTheExit() public {
         _startExit(_rootWithEmissionAndDistribution());
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("next signer"))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (makeAddr("next signer"), TEST_PQ_KEY)));
         _assertEmissionRefusedAndDistributionRegisters(Vault.InvalidSignerEpoch.selector);
     }
 

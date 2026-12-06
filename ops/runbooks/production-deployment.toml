@@ -96,3 +96,23 @@ maximum = 4
 [parameter_vote]
 normal_window = 259200 # 3 days
 fast_window = 3600 # 1 hour
+
+# The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
+# `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and
+# each part it deploys at the fix's commit, to compare its code; the repoint then records the parts it deployed
+# (reference.md, "Repoint the vault's ML-DSA verifier").
+[pq_stack.helper]
+address = "0x0000000000000000000000000000000000000000" # REPLACE: the Keccak-f[1600] helper, once deployed
+commit = "0000000000000000000000000000000000000000" # REPLACE: the commit of main that built it
+
+[pq_stack.verifier]
+address = "0x0000000000000000000000000000000000000000" # REPLACE: ZKNOX_dilithium65, once deployed
+commit = "0000000000000000000000000000000000000000" # REPLACE: the commit of main that built it
+
+[pq_stack.key_store]
+address = "0x0000000000000000000000000000000000000000" # REPLACE: PqKeyStore, once deployed
+commit = "0000000000000000000000000000000000000000" # REPLACE: the commit of main that built it
+
+[pq_stack.pq_verifier]
+address = "0x0000000000000000000000000000000000000000" # REPLACE: PqVerifier, once deployed
+commit = "0000000000000000000000000000000000000000" # REPLACE: the commit of main that built it

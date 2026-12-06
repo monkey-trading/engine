@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The registry's vault and schedule, named together by the timelock and moved to another pair only
 /// while rotation is off and no drawn turn of either schedule runs; the pair it leaves cannot act on the
@@ -168,7 +169,7 @@ contract CustodyTest is ScheduleTest {
         vm.prank(address(governance));
         registry.setCustody(address(next), nextSchedule);
         // A new signer is live too.
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(NEXT_KEY + 1))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(NEXT_KEY + 1), TEST_PQ_KEY)));
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.VaultSignerLive.selector, vm.addr(NEXT_KEY + 1)));
         vm.prank(address(governance));
         registry.setCustody(address(next), nextSchedule);
@@ -333,7 +334,17 @@ contract CustodyTest is ScheduleTest {
     }
 
     function _newVault(uint256 key) private returns (Vault) {
-        return new Vault(new MockUSDC(), vm.addr(key), governance, multisig, 7 days, 3 days, 1 days);
+        return new Vault(
+            new MockUSDC(),
+            vm.addr(key),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
     }
 
     /// @dev A schedule for this registry and the receiver, over `heads`, with the test heartbeat rule.
@@ -367,8 +378,8 @@ contract CustodyTest is ScheduleTest {
                 bytes32(0)
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hybridHeadDigest(digest, keccak256("unchecked ML-DSA-65 half")));
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(1, link, 0, bytes32(0), abi.encodePacked(r, s, v));
+        heads.post(1, link, 0, bytes32(0), abi.encodePacked(r, s, v), "unchecked ML-DSA-65 half");
     }
 }

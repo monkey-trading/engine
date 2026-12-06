@@ -96,7 +96,7 @@ contract ExitVectorTest is ExitTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, false, 0, 0, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, false, 0, 0, abi.encodePacked(r, s, v), "");
     }
 
     function _startFixtureExit(string memory session) private {

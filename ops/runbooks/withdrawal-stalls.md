@@ -112,8 +112,9 @@ signs none and raises `checkpoint_withheld` with the cause `signer_retired`. The
 keeps sequencing instructions.
 
 1. Have the timelock install a signer, as [New keys](key-recovery.md#new-keys) describes. To install
-   the same trading server's key again, the timelock calls `setSigner(<address>)`, where `<address>`
-   is that key's address.
+   the same trading server's key again, the timelock calls `setSigner(<address>, <PQ key id>)`, where
+   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds. On the alpha
+   vault, which predates the pair, it calls `setSigner(<address>)`.
 
    **Changes the live system.** The owner must approve this timelock call.
 
@@ -285,6 +286,23 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
    - **Pending work at the relayer that is not the trading server's, or a nonce that another
      transaction has used.** Posting pauses until you act. Follow step 4 of
      [`checkpoint_backlog`](#checkpoint_backlog).
+   - **A revert with `InvalidPqSignature`.** The vault refused the checkpoint's ML-DSA half. A post whose
+     gas limit is too low for the ML-DSA check, about 1.6 million gas of it, reverts with the same error;
+     the trading server's own posts take their estimate and a quarter more. Otherwise, in this order:
+     - If `checkpointSignerPq()` is not the attested key's id, the vault holds another key: install the
+       pair as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
+     - If `$PQ_KEY_STORE`'s `blobs` names no blob for that id, deploy and check it as steps 2 and 3 of
+       [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describe. No `setSigner`
+       is needed, and none should run, since it would start a new epoch.
+     - Otherwise check the refused checkpoint off chain, the one whose parent seq and root are the vault's
+       `latestSeq()` and `latestRoot()`. The public archive holds completed segments only, so replay a copy
+       of the trading server's log that holds the segment it is still writing, from its host, as
+       [Where things live on the host](reference.md#where-things-live-on-the-host) describes, with
+       `--custody-config`, which checks each checkpoint's pair against the vault's epochs with the Rust
+       verifier, as [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
+       describes. If the replay accepts that checkpoint, the vault's verifier refuses a valid signature:
+       follow [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier). If it
+       refuses it, the enclave signed it wrongly, which no repoint fixes: tell the owner at once.
 
 **How to tell it is resolved.** The alert resolves when a post succeeds.
 
