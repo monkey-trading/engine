@@ -37,7 +37,7 @@ use crate::metrics::Metrics;
 use crate::node::member::Replica;
 use crate::sequencer::{LogCheckSetup, Request, Sequencer, SequencerConfig, genesis_commands};
 use crate::tee::sealing::KeyStore;
-use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
+use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
 use crate::test_support::{
     CHECKPOINT_EVERY, SEGMENT_COMMANDS, dev_config, sample_around, scratch_dir, sequencer_config,
 };
@@ -331,12 +331,8 @@ impl Node {
             Some((reader, feed)) => (Some(tokio::spawn(reader.run())), Some(feed)),
             None => (None, None),
         };
-        let bundle = AttestationBundle {
-            enclave_address: key.address(),
-            config_sha256: [0; 32],
-            tls_public_key_sha256: [0; 32],
-            pq_public_key: None,
-        };
+        // The bundle binds the ML-DSA key the node's frames carry, which a member's checks require.
+        let bundle = key.attestation_bundle([0; 32], [0; 32]);
         let (samples, samples_rx) = watch::channel(Some(sample_around(clock.as_ref())));
         let trusted = TrustedClock::new(clock.clone(), samples_rx.clone(), dev_config().time.max_drift);
         let asking = store.map(|store| {
