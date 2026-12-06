@@ -62,3 +62,22 @@ contract PqVerifier {
         return ok && result.length == 32 && uint256(bytes32(result)) == 1 ? MAGIC : REFUSED;
     }
 }
+
+/// @title PqCheck
+/// @notice A caller's side of `PqVerifier.verify`, for the contracts that check an ML-DSA-65 half after its ECDSA
+///         half: the log heads and the fault proofs.
+library PqCheck {
+    /// @notice Whether `verifier` accepts `signature` as key `keyId`'s over `engine.hybrid.v1 ‖ digest`: a call that
+    ///         succeeds and returns exactly one word, `PqVerifier.verify.selector` left-aligned. Anything else is a
+    ///         refusal: a revert, an address with no code, which returns no data, and a call starved by the
+    ///         caller's gas limit, since the call takes all the gas left and the only cap is the verifier's own.
+    function accepts(PqVerifier verifier, bytes32 keyId, bytes32 digest, bytes calldata signature)
+        internal
+        view
+        returns (bool)
+    {
+        (bool ok, bytes memory result) =
+            address(verifier).staticcall(abi.encodeCall(PqVerifier.verify, (keyId, digest, signature)));
+        return ok && result.length == 32 && bytes32(result) == bytes32(PqVerifier.verify.selector);
+    }
+}

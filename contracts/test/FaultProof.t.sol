@@ -113,21 +113,21 @@ contract FaultProofTest is LivenessTest {
         uint64 epoch = vault.signerEpoch();
         bytes memory refused = abi.encodeWithSelector(FaultProof.ReleaseNotAssigned.selector, b.release, b.generation);
         vm.expectRevert(refused);
-        faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, 1));
+        faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 1));
         // A release move adds a revision in a new generation; a head of the first names index 0, not 1.
         _moveRelease(alice, 200, 0);
         (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, a.position);
         assertEq(revisions.length, 2);
         vm.expectRevert(refused);
-        faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, 1));
+        faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 1));
     }
 
     function test_ARevisionPastTheLastMatchesNoHead() public {
         // Past the last revision the schedule answers zeros, which even a head of no release cannot match.
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         (a.release, a.generation, b.release, b.generation) = (bytes32(0), 0, bytes32(0), 0);
-        FaultProof.Evidence memory first = FaultProof.Evidence(a, _sign(a, _signerKey()), 9);
-        FaultProof.Evidence memory second = FaultProof.Evidence(b, _sign(b, _signerKey()), 9);
+        FaultProof.Evidence memory first = FaultProof.Evidence(a, _sign(a, _signerKey()), UNCHECKED_PQ, 9);
+        FaultProof.Evidence memory second = FaultProof.Evidence(b, _sign(b, _signerKey()), UNCHECKED_PQ, 9);
         uint64 epoch = vault.signerEpoch();
         vm.expectRevert(abi.encodeWithSelector(FaultProof.ReleaseNotAssigned.selector, bytes32(0), uint64(0)));
         faults.prove(epoch, first, second);
@@ -147,7 +147,9 @@ contract FaultProofTest is LivenessTest {
         bytes memory sigB = _sign(b, _signerKey());
         uint64 epoch = vault.signerEpoch();
         uint256 before = gasleft();
-        faults.prove(epoch, FaultProof.Evidence(a, sigA, 300), FaultProof.Evidence(b, sigB, 300));
+        faults.prove(
+            epoch, FaultProof.Evidence(a, sigA, UNCHECKED_PQ, 300), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 300)
+        );
         assertLt(before - gasleft(), 150_000, "a proof reads one revision per head");
     }
 
@@ -378,7 +380,7 @@ contract FaultProofTest is LivenessTest {
         pure
         returns (FaultProof.Evidence memory)
     {
-        return FaultProof.Evidence(head, signature, 0);
+        return FaultProof.Evidence(head, signature, UNCHECKED_PQ, 0);
     }
 
     /// @dev `head` signed by `key` under `epoch` of this test's vault.
@@ -458,7 +460,9 @@ contract FaultProofLimitsTest is LivenessTest {
         assertEq(moved.release, b.release);
         uint64 epoch = vault.signerEpoch();
         vm.expectRevert(FaultProof.DifferentAssignment.selector);
-        faults.prove(epoch, FaultProof.Evidence(a, sigA, 0), FaultProof.Evidence(b, sigB, 1));
+        faults.prove(
+            epoch, FaultProof.Evidence(a, sigA, UNCHECKED_PQ, 0), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 1)
+        );
     }
 
     /// Alice is drawn for two turns in a row, so her enclave keeps the keys in one generation. A head at
@@ -493,6 +497,8 @@ contract FaultProofLimitsTest is LivenessTest {
         assertEq(schedule.turnOf(b.turn).candidate, alice);
         uint64 epoch = vault.signerEpoch();
         vm.expectRevert(FaultProof.DifferentAssignment.selector);
-        faults.prove(epoch, FaultProof.Evidence(a, sigA, 0), FaultProof.Evidence(b, sigB, 0));
+        faults.prove(
+            epoch, FaultProof.Evidence(a, sigA, UNCHECKED_PQ, 0), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 0)
+        );
     }
 }

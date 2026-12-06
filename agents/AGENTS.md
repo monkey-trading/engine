@@ -809,8 +809,9 @@ an index: load only the rule whose hint matches the current action.
   `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
   the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
   alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
-  `PqVerifier` (`setPqVerifier`, to a contract with code); the contracts that are to check ML-DSA next
-  (#1601–#1603) are planned to read `vault.pqVerifier()`, so one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
+  `PqVerifier` (`setPqVerifier`, to a contract with code); `LogHeads` and `FaultProof` read
+  `vault.pqVerifier()` at each check, as the contracts to check ML-DSA next (#1602, #1603) are planned to, so
+  one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
   malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
   and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
   `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode
@@ -892,7 +893,15 @@ an index: load only the rule whose hint matches the current action.
   `headTolerance` of the block's, or for a held head a recent block (`ArbSys`, `src/ArbSys.sol`) newer
   than the bound one and no older than the latest witnessed slot's, and latches each assignment's first
   head once (`latches`), recording each signer epoch whose head binds an assignment while it is current
-  (`boundUnder`). `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
+  (`boundUnder`). From #1601 every head takes the enclave's ML-DSA-65 signature beside the ECDSA one and
+  stores its keccak-256 with the head's digest (`pqCommitments`, and in `HeadPosted`/`HeadPostedV2`); the
+  ML-DSA half is checked through `vault.pqVerifier()` against `signerPqAtEpoch`, by `PqCheck` in
+  `src/PqVerifier.sol`, only for a v2 head that binds an epoch, latches, names another release than
+  `headRelease` or is signed since `registryTurn` began while the verified head was not, which reverts unless
+  it verifies; any other head moves only `heads` (the heartbeat clock and the parent chain), and
+  `headRelease`, `keyHolder`, `freshRelease` and a promotion's head read `verifiedHeads`, which a caller moves to
+  the newest head by submitting its posted ML-DSA signature (`verifyHead`); an epoch a promotion began holds no
+  PQ key, so its every head is verified as it posts (#1602) (`test/LogHeadsPq.t.sol`). `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
   slots (`witness`), promotes the next qualified member's vouched standby key to the vault's signer in a
   new epoch with no timelock (`promote`, `Vault.promoteSigner`), keeps every assignment and its release
   revisions (`assignmentOf`, and `assignmentHeadOf` for the assignment with its revision count and latest at a cost that does not grow with them), and registers standby keys from the candidate with a vouch from the vault's
@@ -901,7 +910,7 @@ an index: load only the rule whose hint matches the current action.
   assignment no head latched within `takeWindow` marked slots to the next member in its order, in a new
   generation with no signer change (`skip`, `skipDueAt`), and promotes past an incumbent that still beats
   once no assignment of a turn of two or more members is latched within `heartbeatMisses + 1`;
-  `LogHeads.keyHolder()` names the key holder from the epoch's newest head signed since `registryTurn`
+  `LogHeads.keyHolder()` names the key holder from the epoch's newest verified head signed since `registryTurn`
   began, through the registry's `releaseOwner` of its release, which a release move never changes (none
   for a release no candidate owns: skips and promotions then revert `KeyHolderUnknown`,
   `DeploymentOperatorHolderTest` in `test/FirstTurnHolder.t.sol`), or else where the epoch found the keys
@@ -913,8 +922,9 @@ an index: load only the rule whose hint matches the current action.
   member that held the keys under an assignment of the turn (`heldKeys`) is never named again in it
   (`test/KeyHolder.t.sol`, `test/FirstTurnHolder.t.sol`, `test/PromotionOrder.t.sol`).
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
-  position and release that name different links at one seq, checks both against that epoch's signer
-  (`signerAtEpoch`) and the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
+  position and release that name different links at one seq, checks both heads' ECDSA and then ML-DSA-65
+  halves against that epoch's pair (`signerAtEpoch`, `signerPqAtEpoch` through `vault.pqVerifier()`, from #1601;
+  ECDSA alone in an epoch a promotion began, #1602, `test/FaultProofPq.t.sol`) and the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
   per head), requires the assignment to have held office under the epoch (`LogHeads.boundUnder`, of
   the schedule's log heads over the same vault), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names

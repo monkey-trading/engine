@@ -32,9 +32,9 @@ not upgradeable. None of the contracts has been deployed to a public network yet
 | `SeedSchedule` | The base of `SeedRelay`, `SeedReceiver` and `OperatorSchedule` | The shared timetable of turn boundaries, draw deadlines and seed epochs |
 | `SeedRelay` | Ethereum | Proves an epoch's RANDAO value from a beacon block root and sends it to Arbitrum |
 | `SeedReceiver` | Arbitrum | Records the relayed seeds and answers each turn's seed. When no seed arrived, the fallback folds in the hash of an Arbitrum block recorded from the turn's draw deadline. |
-| `LogHeads` | Arbitrum | Records the newest log head the enclave has signed, so that the host cannot roll back or fork the log unnoticed. While turns run, the same posts are the operator's heartbeats. |
+| `LogHeads` | Arbitrum | Records the newest log head the enclave has signed, so that the host cannot roll back or fork the log unnoticed. While turns run, the same posts are the operator's heartbeats. Each head carries both signatures. The ML-DSA one is checked on chain only for a head that binds a signer epoch, latches a turn's assignment or changes the release the key holder is read from; any other head moves only the heartbeat clock and stores its ML-DSA signature's hash, for the server and the members to check and for a caller to submit before a promotion fixes it. |
 | `ParameterVote` | Arbitrum | Stake-weighted votes of the rotation set on changes to the trading parameters. A proposal passes with more than two thirds of the votes. |
-| `FaultProof` | Arbitrum | Proves that an operator's enclave signed two different histories at the same position in the log, and names the member responsible |
+| `FaultProof` | Arbitrum | Proves that an operator's enclave signed two different histories at the same position in the log, each head with both signatures, and names the member responsible |
 | `GovernanceRecord` | Arbitrum, created by `OperatorSchedule` as it deploys | Records, once and only by the timelock, the `ParameterVote` over the schedule and the `FaultProof` over its vault. The server mirrors only those two contracts once the record names them. |
 | `ArbSys` | An interface | The interface to Arbitrum's system contract at address `0x64` |
 

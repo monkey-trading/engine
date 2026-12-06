@@ -66,7 +66,7 @@ contract LogHeadsV2Test is LivenessTest {
     function test_V1IsRefusedWhileATurnNamesTheOperator() public {
         bytes memory signature = _signV1(10, bytes32(uint256(10)), 0, bytes32(0));
         vm.expectRevert(LogHeads.UseV2.selector);
-        logHeads.post(10, bytes32(uint256(10)), 0, bytes32(0), signature);
+        logHeads.post(10, bytes32(uint256(10)), 0, bytes32(0), signature, UNCHECKED_PQ);
     }
 
     function test_V2IsRefusedWhileNoTurnNamesTheOperator() public {
@@ -76,8 +76,10 @@ contract LogHeadsV2Test is LivenessTest {
         LogHeads.HeadV2 memory head = _nextHead();
         bytes memory signature = _sign(head, _signerKey());
         vm.expectRevert(LogHeads.UseV1.selector);
-        logHeads.postV2(head, signature);
-        logHeads.post(10, bytes32(uint256(10)), 0, bytes32(0), _signV1(10, bytes32(uint256(10)), 0, bytes32(0)));
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
+        logHeads.post(
+            10, bytes32(uint256(10)), 0, bytes32(0), _signV1(10, bytes32(uint256(10)), 0, bytes32(0)), UNCHECKED_PQ
+        );
         LogHeads.Head memory held = _heldHead();
         assertEq(held.seq, 10);
         assertEq(held.signedAt, 0, "a v1 head carries no signing time");
@@ -87,13 +89,13 @@ contract LogHeadsV2Test is LivenessTest {
     function test_AV2HeadExtendsTheEpochsV1Head() public {
         vm.warp(schedule.boundary(turn) - 1 hours);
         bytes32 link = keccak256("v1 link");
-        logHeads.post(10, link, 0, bytes32(0), _signV1(10, link, 0, bytes32(0)));
+        logHeads.post(10, link, 0, bytes32(0), _signV1(10, link, 0, bytes32(0)), UNCHECKED_PQ);
         vm.warp(schedule.boundary(turn));
         LogHeads.HeadV2 memory head = _nextHead();
         (head.parentSeq, head.parentLink) = (10, keccak256("another link"));
         bytes memory signature = _sign(head, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.NotParent.selector, 1, 10, head.parentLink, 10, link));
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
         head = _nextHead();
         assertEq(head.parentSeq, 10);
         assertEq(head.parentLink, link);
@@ -104,8 +106,9 @@ contract LogHeadsV2Test is LivenessTest {
     function test_ALiveHeadRecordsItsSigningAndPostingTimes() public {
         vm.warp(block.timestamp + 7);
         LogHeads.HeadV2 memory head = _nextHead();
+        bytes32 pqHash = keccak256(_pqSign(head));
         vm.expectEmit(address(logHeads));
-        emit LogHeads.HeadPostedV2(1, head.seq, head.link, turn, 0, 0, head.signedAt);
+        emit LogHeads.HeadPostedV2(1, head.seq, head.link, turn, 0, 0, head.signedAt, pqHash);
         _post(head);
         LogHeads.Head memory held = _heldHead();
         assertEq(held.seq, head.seq);
@@ -123,7 +126,7 @@ contract LogHeadsV2Test is LivenessTest {
         vm.expectRevert(
             abi.encodeWithSelector(LogHeads.SigningTimeOutsideTolerance.selector, head.signedAt, block.timestamp * 1000)
         );
-        logHeads.postV2(head, early);
+        logHeads.postV2(head, early, UNCHECKED_PQ);
         head.signedAt += 1;
         _post(head);
         assertEq(_heldHead().signedAt, block.timestamp * 1000 - TOLERANCE_MS);
@@ -136,7 +139,7 @@ contract LogHeadsV2Test is LivenessTest {
         vm.expectRevert(
             abi.encodeWithSelector(LogHeads.SigningTimeOutsideTolerance.selector, head.signedAt, block.timestamp * 1000)
         );
-        logHeads.postV2(head, late);
+        logHeads.postV2(head, late, UNCHECKED_PQ);
         head.signedAt -= 1;
         _post(head);
         assertEq(_heldHead().signedAt, block.timestamp * 1000 + TOLERANCE_MS);
@@ -149,13 +152,13 @@ contract LogHeadsV2Test is LivenessTest {
         head.signedAt = first.signedAt;
         bytes memory same = _sign(head, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.SigningTimeNotNewer.selector, first.signedAt, first.signedAt));
-        logHeads.postV2(head, same);
+        logHeads.postV2(head, same, UNCHECKED_PQ);
         head.signedAt = first.signedAt - 1;
         bytes memory older = _sign(head, _signerKey());
         vm.expectRevert(
             abi.encodeWithSelector(LogHeads.SigningTimeNotNewer.selector, first.signedAt - 1, first.signedAt)
         );
-        logHeads.postV2(head, older);
+        logHeads.postV2(head, older, UNCHECKED_PQ);
         head.signedAt = first.signedAt + 1;
         _post(head);
     }
@@ -165,7 +168,7 @@ contract LogHeadsV2Test is LivenessTest {
         head.blockHash = ARB.hashOf(_arbBlock() - 11);
         bytes memory signature = _sign(head, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.BlockHashMismatch.selector, head.blockNumber));
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
     }
 
     function test_AHeldHeadOutsideTheBlockWindowIsRefused() public {
@@ -175,7 +178,7 @@ contract LogHeadsV2Test is LivenessTest {
             LogHeads.HeadV2 memory head = _held(_nextHead(), 1, outside[i]);
             bytes memory signature = _sign(head, _signerKey());
             vm.expectRevert(abi.encodeWithSelector(LogHeads.BlockOutsideWindow.selector, outside[i], current));
-            logHeads.postV2(head, signature);
+            logHeads.postV2(head, signature, UNCHECKED_PQ);
         }
         _post(_held(_nextHead(), 1, current - HEAD_BLOCKS));
         assertEq(_heldHead().boundBlock, current - HEAD_BLOCKS);
@@ -189,7 +192,7 @@ contract LogHeadsV2Test is LivenessTest {
             LogHeads.HeadV2 memory head = _held(_nextHead(), 1, stale[i]);
             bytes memory signature = _sign(head, _signerKey());
             vm.expectRevert(abi.encodeWithSelector(LogHeads.BlockNotNewer.selector, stale[i], bound));
-            logHeads.postV2(head, signature);
+            logHeads.postV2(head, signature, UNCHECKED_PQ);
         }
         _post(_held(_nextHead(), 1, bound + 1));
         assertEq(_heldHead().boundBlock, bound + 1);
@@ -202,7 +205,7 @@ contract LogHeadsV2Test is LivenessTest {
         LogHeads.HeadV2 memory head = _held(_nextHead(), 2, marked - 1);
         bytes memory signature = _sign(head, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.BlockBeforeMark.selector, marked - 1, marked));
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
         _post(_held(_nextHead(), 2, marked));
     }
 
@@ -221,7 +224,7 @@ contract LogHeadsV2Test is LivenessTest {
         (, uint64 marked) = schedule.latestMark();
         assertLe(_arbBlock() - bound, HEAD_BLOCKS, "the cached block is still in the window");
         vm.expectRevert(abi.encodeWithSelector(LogHeads.BlockBeforeMark.selector, bound, marked));
-        logHeads.postV2(cached, signature);
+        logHeads.postV2(cached, signature, UNCHECKED_PQ);
     }
 
     function test_AHeldHeadMayRepeatTheSeqAndLinkItExtends() public {
@@ -241,13 +244,13 @@ contract LogHeadsV2Test is LivenessTest {
         (live.seq, live.link) = (first.seq, first.link);
         bytes memory liveSignature = _sign(live, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.NotNewer.selector, 1, first.seq, first.seq));
-        logHeads.postV2(live, liveSignature);
+        logHeads.postV2(live, liveSignature, UNCHECKED_PQ);
         ARB.setBlockNumber(_arbBlock() + 1);
         LogHeads.HeadV2 memory fork = _held(_nextHead(), 1, _arbBlock() - 1);
         (fork.seq, fork.link) = (first.seq, keccak256("fork"));
         bytes memory forkSignature = _sign(fork, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.NotNewer.selector, 1, first.seq, first.seq));
-        logHeads.postV2(fork, forkSignature);
+        logHeads.postV2(fork, forkSignature, UNCHECKED_PQ);
     }
 
     function test_AHeldHeadIsNotHeldToTheSigningTimeWindow() public {
@@ -265,7 +268,7 @@ contract LogHeadsV2Test is LivenessTest {
         LogHeads.HeadV2 memory head = _held(_nextHead(), 3, _arbBlock() - 1);
         bytes memory signature = _sign(head, _signerKey());
         vm.expectRevert(abi.encodeWithSelector(LogHeads.InvalidHold.selector, 3));
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
     }
 
     function test_ARelayedHeadCountsForTheEnclaveThatSignedIt() public {
@@ -273,7 +276,7 @@ contract LogHeadsV2Test is LivenessTest {
         LogHeads.HeadV2 memory head = _nextHead();
         bytes memory signature = _sign(head, _signerKey());
         vm.prank(makeAddr("follower relaying the head"));
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
         assertEq(_heldHead().postedAt, block.timestamp);
         assertEq(schedule.promotionDueAt(), (_slot() + MISSES + 1) * INTERVAL, "the count restarts at the head");
     }
@@ -283,13 +286,13 @@ contract LogHeadsV2Test is LivenessTest {
         bytes memory signature = _sign(head, _signerKey());
         bytes memory forged = _sign(head, privateKeyOf[_freshStandbyKey()]);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        logHeads.postV2(head, forged);
+        logHeads.postV2(head, forged, UNCHECKED_PQ);
         for (uint256 field = 0; field < 14; ++field) {
             LogHeads.HeadV2 memory altered = _alter(head, field);
             vm.expectRevert(LogHeads.InvalidSigner.selector);
-            logHeads.postV2(altered, signature);
+            logHeads.postV2(altered, signature, UNCHECKED_PQ);
         }
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
     }
 
     /// @dev `head` with field `field`, in declaration order, changed.
@@ -385,7 +388,7 @@ contract LogHeadsV2Test is LivenessTest {
         uint64 moved = schedule.turnOf(turn).generation;
         assertTrue(moved != stale.generation);
         vm.recordLogs();
-        logHeads.postV2(stale, signature);
+        logHeads.postV2(stale, signature, UNCHECKED_PQ);
         assertEq(_countLatches(vm.getRecordedLogs()), 0, "the head is a heartbeat but latches nothing");
         assertEq(_heldHead().postedAt, block.timestamp);
         assertEq(_latch(turn, 0).at, 0);
@@ -412,7 +415,7 @@ contract LogHeadsV2Test is LivenessTest {
         _moveRelease(alice, 1);
         assertEq(registry.candidateOf(alice).release, stale.release);
         assertTrue(schedule.turnOf(turn).generation != stale.generation);
-        logHeads.postV2(stale, signature);
+        logHeads.postV2(stale, signature, UNCHECKED_PQ);
         assertEq(_latch(turn, 0).at, 0);
         _beat();
         assertEq(_latch(turn, 0).generation, schedule.turnOf(turn).generation);

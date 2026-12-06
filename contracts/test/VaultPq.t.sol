@@ -6,38 +6,13 @@ import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
-import {MockPqVerifier, TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-
-/// @notice A `PqVerifier` stand-in that replies with something other than one word: `mode` 0 reverts, 1 returns
-///         no data, 2 returns the magic value alone (four bytes), 3 returns it followed by a second word, 4
-///         returns it with a low bit set, and anything else burns its gas.
-contract MalformedPqVerifier {
-    uint256 internal immutable mode;
-
-    constructor(uint256 mode_) {
-        mode = mode_;
-    }
-
-    fallback() external {
-        uint256 m = mode;
-        bytes4 magic = PqVerifier.verify.selector;
-        assembly {
-            mstore(0, magic)
-            switch m
-            case 0 { revert(0, 32) }
-            case 1 { return(0, 0) }
-            case 2 { return(0, 4) }
-            case 3 { return(0, 64) }
-            case 4 {
-                mstore(0, or(magic, 1))
-                return(0, 32)
-            }
-            default {
-                for {} 1 {} {}
-            }
-        }
-    }
-}
+import {
+    MalformedPqVerifier,
+    MockPqVerifier,
+    TEST_PQ_KEY,
+    acceptingPqVerifier,
+    storePqVerifier
+} from "./mocks/MockPqVerifier.sol";
 
 /// @notice Stands in for the operator registry, naming `schedule` as the one contract that may promote.
 contract ScheduleOnlyRegistry {
@@ -121,7 +96,7 @@ contract VaultPqTest is WithdrawalTest {
         ];
         bytes memory signature = checkpointBy(1, KEY);
         for (uint256 i = 0; i < slots.length; i++) {
-            storePqVerifier(slots[i]);
+            storePqVerifier(vault, slots[i]);
             assertEq(address(vault.pqVerifier()), slots[i]);
             vm.expectRevert(Vault.InvalidPqSignature.selector);
             // The vault forwards all its gas, so a verifier that burns it is given a bounded call.
@@ -242,19 +217,6 @@ contract VaultPqTest is WithdrawalTest {
     }
 
     // ── Helpers ──
-
-    /// @notice Writes `verifier` into the low 160 bits of the vault's storage slot holding `pqVerifier`, which
-    ///         it shares with `signerSince`.
-    function storePqVerifier(address verifier) internal {
-        uint256 held = uint160(address(vault.pqVerifier()));
-        for (uint256 i = 0; i < 64; i++) {
-            uint256 word = uint256(vm.load(address(vault), bytes32(i)));
-            if (uint160(word) != held) continue;
-            vm.store(address(vault), bytes32(i), bytes32((word >> 160 << 160) | uint160(verifier)));
-            return;
-        }
-        revert("no slot holds the verifier");
-    }
 
     function refusing() internal returns (PqVerifier) {
         return PqVerifier(address(new MockPqVerifier(0xffffffff)));

@@ -245,7 +245,7 @@ contract LivenessRuleTest is LivenessTest {
         bytes memory signature = _sign(late, _signerKey());
         schedule.promote();
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        logHeads.postV2(late, signature);
+        logHeads.postV2(late, signature, UNCHECKED_PQ);
     }
 
     function test_ATimestampJumpMarksOnlyTheSlotItLandsIn() public {

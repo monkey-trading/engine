@@ -250,7 +250,7 @@ contract SkipScheduleTest is SkipTest {
         bytes memory signature = _sign(head, _signerKey());
         schedule.skip();
         vm.warp(block.timestamp + 20);
-        logHeads.postV2(head, signature);
+        logHeads.postV2(head, signature, UNCHECKED_PQ);
         (uint64 drawnAt,,,,) = logHeads.latches(turn, 0);
         assertEq(drawnAt, 0);
         assertEq(schedule.skipDueAt(), (_slot() + TAKE + 1) * INTERVAL, "bob's window runs on");
@@ -967,7 +967,7 @@ contract UntakenTurnTest is SkipTest {
         LogHeads.HeadV2 memory stale = _incumbentHead();
         bytes memory signature = _sign(stale, privateKeyOf[vault.signerAtEpoch(1)]);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        logHeads.postV2(stale, signature);
+        logHeads.postV2(stale, signature, UNCHECKED_PQ);
     }
 
     function test_TheMembersFirstHeadEndsTheUntakenPath() public {
