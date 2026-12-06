@@ -68,19 +68,23 @@ impl Format {
         }
     }
 
-    /// The tag of a request for the keys' report data.
-    pub(super) fn request_tag(self) -> &'static [u8] {
-        match self {
-            Self::XWing => b"engine.handover.request.v4",
-            Self::Classical => b"engine.handover.request.v3",
+    /// The tag of a request for the keys' report data, for a request naming the key-set format `key_set`, which is
+    /// under the request's quote and standby signature this way: a request naming one has its own tag. A classical
+    /// request names none, as its holder, from before X-Wing, is from before the hybrid identity too.
+    pub(super) fn request_tag(self, key_set: Option<u32>) -> &'static [u8] {
+        match (self, key_set) {
+            (Self::XWing, Some(_)) => b"engine.handover.request.v5",
+            (Self::XWing, None) => b"engine.handover.request.v4",
+            (Self::Classical, _) => b"engine.handover.request.v3",
         }
     }
 
-    /// The tag of a tail request's report data.
-    pub(super) fn tail_tag(self) -> &'static [u8] {
-        match self {
-            Self::XWing => b"engine.handover.tail-request.v1",
-            Self::Classical => b"engine.handover.request.v2",
+    /// The tag of a tail request's report data, for a request naming the key-set format `key_set`, as `request_tag`.
+    pub(super) fn tail_tag(self, key_set: Option<u32>) -> &'static [u8] {
+        match (self, key_set) {
+            (Self::XWing, Some(_)) => b"engine.handover.tail-request.v2",
+            (Self::XWing, None) => b"engine.handover.tail-request.v1",
+            (Self::Classical, _) => b"engine.handover.request.v2",
         }
     }
 
@@ -154,7 +158,7 @@ pub(crate) fn ensure_kem(peer: &str, kem: Option<u16>) -> anyhow::Result<()> {
     };
     Err(anyhow::anyhow!(
         "{peer} speaks {theirs}, and this release hands over and takes secrets only under X-Wing, KEM 0x{KEM_ID:04x} \
-         (handover request v4, secret delivery v2)"
+         (handover request v4 or v5, secret delivery v2)"
     ))
 }
 

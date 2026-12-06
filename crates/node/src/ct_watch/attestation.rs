@@ -19,7 +19,9 @@ use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 
 use crate::ct_watch::config::WatchedNode;
 use crate::tee::Attestation;
-use crate::verify::{Bundles, CollateralUnavailable, Options, ReleaseManifest, load_release, verify_attestation};
+use crate::verify::{
+    Bundles, CollateralUnavailable, Options, ReleaseManifest, load_release, naming_alpha_setting, verify_attestation,
+};
 
 /// An attestation is a few KiB of hex.
 const MAX_ATTESTATION_BYTES: usize = 1024 * 1024;
@@ -189,7 +191,9 @@ impl AttestationSource {
                 collateral: None,
                 bundles: self.bundles,
             };
-            let verified = verify_attestation(attestation, &self.release, &options).await?;
+            let verified = verify_attestation(attestation, &self.release, &options)
+                .await
+                .map_err(|e| naming_alpha_setting(e, "node.alpha_classical"))?;
             (verified.enclave_address, verified.tls_public_key_sha256)
         };
         ensure!(

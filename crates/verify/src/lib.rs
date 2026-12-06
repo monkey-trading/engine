@@ -18,7 +18,9 @@ use sha2::Digest as _;
 use x509_parser::time::ASN1Time;
 
 mod attestation;
-pub use attestation::{Attestation, AttestationBundle, Bundles, MOCK_QUOTE_MARKER};
+pub use attestation::{
+    Attestation, AttestationBundle, Bundles, ClassicalBundle, MOCK_QUOTE_MARKER, naming_alpha_setting,
+};
 mod chain;
 use chain::{QuoteChain, Roots};
 pub use chain::{Window, pem_certificates};
@@ -74,7 +76,7 @@ pub struct VerifiedAttestation {
 /// - `now` is out of the certificate time range
 /// - the quote is not an SEV-SNP attestation report, its chain does not verify to a pinned root,
 ///   its signature does not verify, or its report data does not bind the served bundle
-/// - the bundle is v1 and `bundles` is `Hybrid`
+/// - the bundle is v1 and `bundles` is `Hybrid` (`ClassicalBundle`)
 /// - the report is of version 2, or its CPUID, its VCEK's product name and its chain do not name one
 ///   product line (see `QuoteChain::product_name`)
 /// - no release admits the quote: with one release, the first of its guest feature, measurement,
@@ -91,11 +93,9 @@ pub fn verify_attestation(
     let (report, chip, validity) = signed_report(&quote, collateral, root_pem, now)?;
 
     let (bundle, report_data) = served_bundle(attestation)?;
-    ensure!(
-        bundle.pq_public_key.is_some() || bundles == Bundles::AlphaClassical,
-        "the attestation is a v1 bundle, which binds no ML-DSA key: only a verifier configured for the alpha \
-         deployment takes one"
-    );
+    if bundle.pq_public_key.is_none() && bundles == Bundles::Hybrid {
+        return Err(ClassicalBundle.into());
+    }
     ensure!(report.report_data[..] == report_data[..], "the quote's report data differs from the served one");
 
     let (release_name, config_name) = match_release(&report, &chip, &bundle, releases)?;

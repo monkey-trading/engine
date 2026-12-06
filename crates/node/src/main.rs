@@ -20,8 +20,8 @@ use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
     AnswerArgs, Bundles, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SentRequest,
     VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
-    load_relayed_collateral, parse_launch_digest, run_dedicated, verify_attestation_files, verify_frames_file,
-    verify_response_files,
+    load_relayed_collateral, naming_alpha_setting, parse_launch_digest, run_dedicated, verify_attestation_files,
+    verify_frames_file, verify_response_files,
 };
 use engine_wire::Signer;
 
@@ -471,6 +471,7 @@ fn verify(
             let options = VerifyOptions { collateral: relayed.as_ref(), ..options };
             verify_attestation_files(attestation, release, &options).await
         })
+        .map_err(|e| naming_alpha_setting(e, "--classical-only"))
 }
 
 /// The bundles an attestation may be: v1 too only where `--classical-only` names the alpha deployment.

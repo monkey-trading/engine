@@ -57,7 +57,7 @@ let attestedPq;
 let attestedPqId;
 const keyOf = (v) => (v.pqKeyId === undefined ? 'no ML-DSA key (bundle v1)' : `ML-DSA key ${v.pqKeyId}`);
 for (const c of cases) {
-  const browser = wasmVerdict(() => {
+  const verdict = wasmVerdict(() => {
     const v = wasm.verifyAttestation(
       text(fixtures, c.attestation),
       c.releases.map((release) => text(fixtures, release)),
@@ -74,6 +74,8 @@ for (const c of cases) {
     }
     return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ${keyOf(v)}, config ${v.configName}`;
   });
+  // A v1 bundle's refusal names each side's own setting for the alpha: the package's argument, the CLI's flag.
+  const browser = 'err' in verdict ? { err: verdict.err.replace('with alphaClassical,', 'with --classical-only,') } : verdict;
   // The CLI takes one release: with several, the first it verifies against is the one to name.
   // A case where the CLI refuses every release of several has no CLI message to compare.
   const runs = c.releases.map((release) =>

@@ -27,7 +27,8 @@ use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 /// The dev scenario: a hand-built log whose checkpoints and signed withdrawal one enclave key
 /// signed replays through the `engine replay` binary with `--attestation` and no `--signer`, and
-/// the same command with a mismatched `--signer` fails. Runs without hardware or vendor access;
+/// the same command with a mismatched `--signer` fails, as does the alpha's v1 attestation without
+/// `--classical-only`, which then verifies with it. Runs without hardware or vendor access;
 /// `scripts/dev-attestation-verifier.sh` runs it, and CI runs the script. The scenario loads its
 /// attestation and manifest from files, the same path the CLI takes.
 #[tokio::test]
@@ -55,23 +56,22 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
     entries.push(LogEntry::Checkpoint(first));
     entries.push(LogEntry::Withdrawal(payout(&engine, &key, domain, 1)?));
 
-    // The attestation binds the key's address, for a configuration the release lists.
-    let bundle = AttestationBundle {
-        enclave_address: key.address(),
-        config_sha256: [0xc0; 32],
-        tls_public_key_sha256: [0x71; 32],
-        pq_public_key: None,
-    };
+    // The attestation binds the key's address and ML-DSA key, for a configuration the release lists; the alpha's v1
+    // bundle binds the address alone.
+    let bundle = key.attestation_bundle([0xc0; 32], [0x71; 32]);
+    let classical = AttestationBundle { pq_public_key: None, ..bundle.clone() };
     let chip_id = [0x9d; 64];
     let chain = test_chain(chip_id, REPORTED_TCB);
     let stub = kds_stub(&chain).await;
-    let quote = forged_report(&chain, LAUNCH_DIGEST, bundle.report_data(), chip_id);
-    let attestation = attestation(&bundle, &quote);
+    let quoted = |bundle: &AttestationBundle| {
+        attestation(bundle, &forged_report(&chain, LAUNCH_DIGEST, bundle.report_data(), chip_id))
+    };
 
     let dir = scratch_dir("replay-dispatch-attested-signer");
     std::fs::create_dir_all(&dir)?;
     let log_path = dir.join("public.jsonl");
     let attestation_path = dir.join("attestation.json");
+    let classical_path = dir.join("attestation-classical.json");
     let release_path = dir.join("release.toml");
     let root_path = dir.join("root.pem");
     let text = entries
@@ -79,7 +79,8 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
         .map(|entry| serde_json::to_string(entry).expect("a log entry serializes") + "\n")
         .collect::<String>();
     std::fs::write(&log_path, text)?;
-    std::fs::write(&attestation_path, serde_json::to_string(&attestation)?)?;
+    std::fs::write(&attestation_path, serde_json::to_string(&quoted(&bundle))?)?;
+    std::fs::write(&classical_path, serde_json::to_string(&quoted(&classical))?)?;
     std::fs::write(&release_path, release_toml())?;
     std::fs::write(&root_path, pem(&chain.ark))?;
 
@@ -119,6 +120,26 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
         !mismatched.status.success() && stderr.contains("differs from the attested enclave address"),
         "a mismatched --signer must fail: status {:?}, stderr {stderr}",
         mismatched.status
+    );
+
+    // The alpha's v1 attestation verifies only with `--classical-only`, which the refusal names.
+    let refused =
+        replay_command(&binary, &log_path, &classical_path, &release_path, &stub.base, &root_path, &[]).await?;
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    ensure!(
+        !refused.status.success() && stderr.contains("a v1 bundle verifies only with --classical-only"),
+        "a v1 attestation must be refused without --classical-only: status {:?}, stderr {stderr}",
+        refused.status
+    );
+    let alpha = ["--classical-only"];
+    let verified =
+        replay_command(&binary, &log_path, &classical_path, &release_path, &stub.base, &root_path, &alpha).await?;
+    let stdout = String::from_utf8_lossy(&verified.stdout);
+    ensure!(
+        verified.status.success() && stdout.contains("attestation verified") && stdout.contains(&key.address_hex()),
+        "a v1 attestation must verify with --classical-only: status {:?}, stdout {stdout}, stderr {}",
+        verified.status,
+        String::from_utf8_lossy(&verified.stderr)
     );
     Ok(())
 }

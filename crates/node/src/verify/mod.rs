@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 use engine_verify::SnpReport;
-pub use engine_verify::{Bundles, RelayedCollateral, ReleaseManifest};
+pub use engine_verify::{Bundles, RelayedCollateral, ReleaseManifest, naming_alpha_setting};
 use engine_wire::PqPublicKey;
 
 use crate::tee::Attestation;

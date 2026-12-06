@@ -86,7 +86,10 @@ other than the attested enclave answers. Take the pin from an attestation that y
    the product under which AMD's key distribution service issues the host's certificates: `Milan`,
    or `Genoa` for a Genoa, Bergamo or Siena host. The verifier refuses a quote whose certificate
    names another product line, or whose CPU model the manifest does not list. The command exits with
-   status 0 and prints a line that begins `verified:`.
+   status 0 and prints a line that begins `verified:`. For the alpha deployment, whose releases from
+   before the hybrid identity attest v1 bundles, add `--classical-only`. Never add it for another
+   deployment, whose attestations are v2 bundles: the flag lets a server drop its ML-DSA key by
+   serving an earlier attestation of the same address.
 
 2. Set the pin and the signer from the verified attestation:
 
@@ -370,7 +373,10 @@ anyone can replay them.
 
 `replay` verifies every checkpoint's root and signature. To pin the signer as well, add
 `--signer $SIGNER`. For a log whose signer has changed, give one `--attestation` and `--release`
-pair for each signer, in order.
+pair for each signer, in order. For the alpha deployment, whose releases from before the hybrid
+identity attest v1 bundles, add `--classical-only`. Never add it for another deployment, whose
+attestations are v2 bundles: the flag lets a server drop its ML-DSA key by serving an earlier
+attestation of the same address.
 
 The archive holds completed segments only. The segment still being written, which holds the newest
 instructions, is not in it.

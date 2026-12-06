@@ -193,6 +193,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         if let Err(e) = ensure_requested_key_set(request.key_set) {
             return Ok(refuse(stream, e).await);
         }
+        // Derived under the format's tag: a quote over a request that named no format fails the admission below.
         let reads = &request.reads;
         let report_data = match &request.tail {
             Some(tip) => tail_report_data(self.domain, &challenge, &public_key, &config_sha256, reads, tip),

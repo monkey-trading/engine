@@ -785,10 +785,10 @@ report data's binding of the enclave address, the configuration and the TLS key.
    done
    ```
 
-   Each run prints `verified: release <guest>, enclave 0x..., config node.toml`. The verifier
-   fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
-   The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
-   last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
+   Each run prints `verified: release <guest>, enclave 0x... and ML-DSA key 0x..., config node.toml`.
+   The verifier fetches the chip's VCEK from AMD's key distribution service, and the three guests share
+   one chip. The service answers `429 Too Many Requests` to a request for the same VCEK a second after
+   the last, and answers requests for that VCEK that come at least ten seconds apart. Run a refused
    check again after the pause.
 
    A run that fails with `the quote's VCEK names product <name>, not the Genoa the release lists`

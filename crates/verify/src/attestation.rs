@@ -32,6 +32,31 @@ pub enum Bundles {
     AlphaClassical,
 }
 
+/// The refusal of a v1 bundle by a verifier that takes v2 alone (`Bundles::Hybrid`), which a caller names its own
+/// setting for the alpha deployment on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClassicalBundle;
+
+impl std::fmt::Display for ClassicalBundle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "the attestation is a v1 bundle, which binds no ML-DSA key: only a verifier configured for the alpha \
+             deployment takes one",
+        )
+    }
+}
+
+impl std::error::Error for ClassicalBundle {}
+
+/// `error`, naming `setting` where it is a `ClassicalBundle` refusal: the caller's own setting for the alpha deployment,
+/// a CLI flag, a config key or an argument.
+pub fn naming_alpha_setting(error: anyhow::Error, setting: &str) -> anyhow::Error {
+    if error.downcast_ref::<ClassicalBundle>().is_none() {
+        return error;
+    }
+    error.context(format!("a v1 bundle verifies only with {setting}, which is for the alpha deployment alone"))
+}
+
 /// What an attestation vouches for. Its encoding is the domain tag followed by each field, at fixed
 /// widths and in this order, then for v2 the PQ key id; report data bytes 0..32 are the SHA-256 of
 /// that encoding, and bytes 32..64 are reserved as zero.

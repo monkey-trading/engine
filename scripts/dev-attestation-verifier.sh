@@ -4,7 +4,8 @@
 # manifest and names the release; a mock quote, an unlisted configuration, an altered measurement,
 # and an unattested checkpoint signer fail. A hand-built log whose checkpoints and signed
 # withdrawal one enclave key signed also replays through `engine replay --attestation` without a
-# `--signer` pin, and the same command with a mismatched `--signer` fails. The node relays the
+# `--signer` pin, and the same command with a mismatched `--signer` fails, as does the alpha's v1
+# attestation without `--classical-only`, which then verifies with it. The node relays the
 # stand-in's collateral at `/v1/attestation/collateral`; with the stand-in stopped,
 # `engine verify-attestation --collateral <the route>` and `--collateral <the route's response saved
 # to a file>` still verify, and a served VCEK for another chip or a stale revocation list fails,

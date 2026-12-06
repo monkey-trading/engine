@@ -193,10 +193,12 @@ days remain, the owner decides whether to start the installation anyway or to le
      --attestation new.json --release release.toml --processor <name>
    ```
 
-   `<name>` is the product under which AMD's key distribution service issues the host's
-   certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. The replay
-   prints a line that begins `verified:`. **Keep the old attestation file. It is the only proof of
-   what the old key was.**
+   `<name>` is the product under which AMD's key distribution service issues the host's certificates:
+   `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. The replay prints a line that begins
+   `verified:`. For the alpha deployment, whose releases from before the hybrid identity attest v1
+   bundles, add `--classical-only`. Never add it for another deployment, whose attestations are v2
+   bundles: the flag lets a server drop its ML-DSA key by serving an earlier attestation of the same
+   address. **Keep the old attestation file. It is the only proof of what the old key was.**
 
 8. **Update the companion processes that pin the key.** The Certificate Transparency watcher accepts
    the new TLS key from the next verified attestation. Restart the benchmark worker with the new

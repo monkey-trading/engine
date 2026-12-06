@@ -5,6 +5,11 @@
 //! holder that named it, since a holder from before the hybrid identity refuses a request with the field. It completes
 //! that holder's keys once, as they arrive (`received`).
 //!
+//! The format a request names is under its quote and standby signature, as the tag of its report data
+//! (`Format::request_tag`, `Format::tail_tag`). This release's holder derives a request's report data under the format's
+//! tag, so a host that strips the format from the challenge to a successor from before the hybrid identity, and names
+//! it in that successor's request, fails the holder's admission before the stop.
+//!
 //! The seed travels only under X-Wing. A holder seals the keys to an X-Wing key alone, and the one handover a
 //! successor takes under DHKEM(X25519), from a holder from before X-Wing, carries keys from before the seed. A set
 //! that crossed the classical KEM carrying a seed or a journal key is refused, so no such secret is ever used after
@@ -70,9 +75,47 @@ pub(crate) fn received(mut keys: KeySet, format: Format) -> anyhow::Result<KeySe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handover::{OneTimeKey, open_keys, request_report_data, seal_keys};
+    use crate::handover::tail::{Tip, tail_report_data, tail_report_data_in};
+    use crate::handover::{OneTimeKey, open_keys, padded, request_report_data, request_report_data_in, seal_keys};
     use crate::log::CheckpointDomain;
+    use engine_core::eip712::B256;
     use engine_core::types::AccountId;
+    use sha2::{Digest as _, Sha256};
+
+    /// The format a request names is under its quote as the tag of its report data: a request naming none keeps the
+    /// layout a holder from before the hybrid identity derives, and one naming the format has tags of its own, which
+    /// this release's holder derives.
+    #[test]
+    fn the_key_set_format_is_bound_as_the_tag_of_a_requests_report_data() {
+        let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([0x0a; 20]) };
+        let (challenge, public, config, reads) = ([0x5c; 32], [7u8; 32], [0xc1; 32], "v51");
+        let tip = Tip { seq: 9, link: B256::repeat_byte(1) };
+        let tagged = |tag: &[u8], tip: Option<&Tip>| {
+            let mut hash = Sha256::new();
+            hash.update(tag);
+            hash.update(domain.chain_id.to_be_bytes());
+            hash.update(domain.vault.0);
+            hash.update(challenge);
+            hash.update(public);
+            hash.update(config);
+            if let Some(tip) = tip {
+                hash.update(tip.seq.to_be_bytes());
+                hash.update(tip.link.0);
+            }
+            hash.update((reads.len() as u64).to_be_bytes());
+            hash.update(reads.as_bytes());
+            padded(hash.finalize().into())
+        };
+        let (named, unnamed) = ((Format::XWing, Some(KEY_SET_FORMAT)), (Format::XWing, None));
+        let request = |format| request_report_data_in(format, domain, &challenge, &public, &config, reads);
+        let tail = |format| tail_report_data_in(format, domain, &challenge, &public, (&config, reads), &tip);
+        assert_eq!(request(unnamed), tagged(b"engine.handover.request.v4", None));
+        assert_eq!(tail(unnamed), tagged(b"engine.handover.tail-request.v1", Some(&tip)));
+        assert_eq!(request(named), tagged(b"engine.handover.request.v5", None));
+        assert_eq!(tail(named), tagged(b"engine.handover.tail-request.v2", Some(&tip)));
+        assert_eq!(request_report_data(domain, &challenge, &public, &config, reads), request(named));
+        assert_eq!(tail_report_data(domain, &challenge, &public, &config, reads, &tip), tail(named));
+    }
 
     #[test]
     fn a_holder_takes_a_request_naming_its_format_alone() {

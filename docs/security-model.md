@@ -1816,7 +1816,7 @@ pair holds while either half holds.
   handover a release takes under DHKEM(X25519), from a release from before X-Wing, carry none, and a
   successor refuses any that do. A holder names its keys' format in its challenge, so a successor
   that cannot read the seed stops before it asks, and the holder refuses, before it stops, a request
-  that names no format. The attestation binds the key's
+  that names no format, or names it outside what the successor's quote binds. The attestation binds the key's
   PQ key id, the keccak-256 hash of its 1,952-byte public key, and `/v1/attestation` serves the public
   key. The enclave's journal key, a third random secret sealed and handed over with them, keys the
   chart history's row authentication, which therefore owes nothing to the secp256k1 key.

@@ -15,6 +15,8 @@ pub(crate) use payouts::{Owed, Payouts};
 pub(crate) mod pins;
 mod references;
 pub(crate) mod sealing;
+mod signature;
+use signature::{digest, sign};
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -25,7 +27,6 @@ use engine_core::Engine;
 use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
 use serde::{Deserialize, Deserializer, Serialize};
-use sha3::{Digest, Keccak256};
 use tracing::warn;
 
 use crate::config::SnapshotSection;
@@ -81,10 +82,9 @@ pub(crate) fn prepare(cfg: &SnapshotSection, prune: &mut impl Prune) -> anyhow::
 /// owner stages caches, so this runs outside the lifecycle lock; `prepare` runs first.
 /// Error cases:
 /// - encoding, the size limit, or the staging write or sync fails
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
 pub(crate) fn stage(cfg: &SnapshotSection, snapshot: &Snapshot, key: &EnclaveKey) -> anyhow::Result<Staged> {
     let payload = serde_json::to_string(snapshot).context("encoding snapshot")?;
-    let signature = key.sign_digest(digest(snapshot.chain_id, snapshot.vault, payload.as_bytes()));
+    let signature = sign(key, snapshot.chain_id, snapshot.vault, &payload);
     let bytes = serde_json::to_vec(&Envelope { payload, signature }).context("encoding snapshot envelope")?;
     ensure!(bytes.len() <= cfg.max_bytes.get(), "snapshot exceeds snapshots.max_bytes");
     fs::create_dir_all(&cfg.dir).context("creating snapshot directory")?;
@@ -472,16 +472,6 @@ pub(super) fn decode_payload(
 /// Warning episodes identify the skipped cache; another cache or full replay remains available.
 pub(crate) fn rejected(path: &Path, reason: &anyhow::Error) {
     warn!(alert = "snapshot_rejected", path = %path.display(), "ignoring snapshot: {reason:#}");
-}
-
-/// Domain-separated authentication covers every byte, including replay facts and checkpoint offset.
-fn digest(chain_id: u64, vault: AccountId, payload: &[u8]) -> [u8; 32] {
-    let mut hash = Keccak256::new();
-    hash.update(b"engine.snapshot.v3");
-    hash.update(chain_id.to_be_bytes());
-    hash.update(vault.0);
-    hash.update(payload);
-    hash.finalize().into()
 }
 
 /// Stable lexical ordering matches checkpoint order, including repeated checkpoints at one seq.

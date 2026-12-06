@@ -1,12 +1,12 @@
 //! The key-set format between releases. A successor from before the hybrid identity cannot read a holder's challenge,
 //! which names format 2, whose keys carry an ML-DSA-65 seed. A holder refuses a request for the keys that names
-//! another format, or none, before its stop.
+//! another format, or none, or names it outside the request's quote, before its stop.
 
 use serde::Deserialize;
 
 use super::*;
 
-use crate::handover::KEY_SET_FORMAT;
+use crate::handover::{Format, KEY_SET_FORMAT, OneTimeKey, request_report_data_in};
 
 /// The challenge a release with X-Wing and from before the hybrid identity reads: every field it knows, and no other.
 #[derive(Debug, Deserialize)]
@@ -46,6 +46,45 @@ async fn a_holder_refuses_a_request_for_the_keys_naming_no_key_set_or_another_be
         let Reply::Refused { reason } = reply else { panic!("{said}: the holder answered with more than a refusal") };
         assert!(reason.contains(said), "{said}: {reason}");
     }
+    assert!(exchange.drains.try_recv().is_err(), "sequencing stopped");
+    assert!(!exchange.run.is_finished(), "the holder stopped serving");
+}
+
+/// A successor from before the hybrid identity, once a host strips the format from the holder's challenge, quotes a
+/// request naming none. A host that then names format 2 in it is refused before the stop: the format is under the
+/// request's quote and standby signature, as the tag of its report data.
+#[tokio::test]
+async fn a_holder_refuses_a_format_named_outside_the_requests_quote_before_it_stops() {
+    let mut exchange = Exchange::start("handover-key-set-unquoted").await;
+    exchange.make_upgrade_current();
+    let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
+    let challenge: Challenge = receive(&mut stream).await.unwrap();
+    let challenge: [u8; 32] = hex::decode(challenge.nonce).unwrap().try_into().unwrap();
+    let (_, public) = OneTimeKey::generate(Format::XWing);
+    let reads = crate::handover::tail::version_name(engine_core::protocol::ProtocolVersion::LATEST);
+    let config = exchange.successor.file_sha256;
+    let unnamed = (Format::XWing, None);
+    let quoted = request_report_data_in(unnamed, exchange.domain(), &challenge, &public, &config, &reads);
+    let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
+    let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
+    let request = Request {
+        public_key: hex::encode(&public),
+        kem: Some(KEM_ID),
+        key_set: Some(KEY_SET_FORMAT),
+        config_sha256: hex::encode(config),
+        log_tip: None,
+        tail: None,
+        reads,
+        secrets_only: false,
+        binding: None,
+        standby_signature: exchange.standby_signature(&quoted),
+        admission: exchange.requester().admission,
+        evidence: evidence::produce(&quoting, &MockAttestor, &platform, quoted).await.unwrap(),
+    };
+    send(&mut stream, &request).await.unwrap();
+    let reply = timeout(Duration::from_secs(5), receive(&mut stream)).await.expect("no answer in time").unwrap();
+    let Reply::Refused { reason } = reply else { panic!("the holder answered with more than a refusal") };
+    assert!(reason.contains("quote binds other data"), "{reason}");
     assert!(exchange.drains.try_recv().is_err(), "sequencing stopped");
     assert!(!exchange.run.is_finished(), "the holder stopped serving");
 }

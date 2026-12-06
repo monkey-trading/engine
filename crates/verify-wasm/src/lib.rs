@@ -176,7 +176,8 @@ pub fn verify_attestation(
             extra_root_pem.as_deref(),
             now,
             bundles,
-        )?;
+        )
+        .map_err(|e| engine_verify::naming_alpha_setting(e, "alphaClassical"))?;
         let (pq_public_key, pq_key_id) = pq_fields(verified.pq_public_key.as_ref());
         Ok(VerifiedAttestation {
             mock: false,

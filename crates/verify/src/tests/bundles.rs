@@ -3,7 +3,7 @@
 //! configured for the alpha takes.
 
 use super::*;
-use crate::AttestationBundle;
+use crate::{AttestationBundle, ClassicalBundle, naming_alpha_setting};
 
 #[test]
 fn a_v2_bundle_binds_the_ml_dsa_key_and_verification_names_it() {
@@ -36,7 +36,15 @@ fn a_v1_bundle_verifies_only_for_the_alpha_deployment_and_names_no_ml_dsa_key() 
     // The deployment says whether a v1 bundle is taken, never the bundle: every one but the alpha's
     // refuses it, so a served v1 attestation of an address cannot drop its ML-DSA half.
     let refusal = verify(&served, &[release()], &collateral, now()).expect_err("a hybrid deployment took v1");
+    assert_eq!(refusal.downcast_ref::<ClassicalBundle>(), Some(&ClassicalBundle), "{refusal:#}");
     assert!(refusal.to_string().contains("only a verifier configured for the alpha"), "{refusal:#}");
+    // Each caller names its own setting for the alpha on that refusal, and on no other.
+    let named = format!("{:#}", naming_alpha_setting(refusal, "--classical-only"));
+    assert!(named.starts_with("a v1 bundle verifies only with --classical-only, which is for the alpha"), "{named}");
+    assert!(named.ends_with("only a verifier configured for the alpha deployment takes one"), "{named}");
+    let other = verify(&hybrid, &[], &collateral, now()).expect_err("no release took the quote");
+    let unnamed = format!("{other:#}");
+    assert_eq!(format!("{:#}", naming_alpha_setting(other, "--classical-only")), unnamed);
     let verified = verify_as(&served, &[release()], &collateral, now(), Bundles::AlphaClassical)
         .expect("the alpha deployment takes the v1 quote");
     assert_eq!((verified.enclave_address, verified.pq_public_key), ([0x5e; 20], None));

@@ -172,7 +172,8 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_SIGNER_EPOCHS: u64 = 1 << 16;
 
 /// The report data a successor's quote binds: the connection's challenge, its public key, its
-/// config's hash and the newest protocol version its build `reads`, for this deployment.
+/// config's hash and the newest protocol version its build `reads`, for this deployment, as this
+/// release's holder takes it: under X-Wing, naming `KEY_SET_FORMAT`.
 fn request_report_data(
     domain: CheckpointDomain,
     challenge: &[u8; 32],
@@ -180,12 +181,13 @@ fn request_report_data(
     config_sha256: &[u8; 32],
     reads: &str,
 ) -> [u8; 64] {
-    request_report_data_in(Format::XWing, domain, challenge, public_key, config_sha256, reads)
+    let format = (Format::XWing, Some(KEY_SET_FORMAT));
+    request_report_data_in(format, domain, challenge, public_key, config_sha256, reads)
 }
 
-/// `request_report_data` in `format`, under its tag.
+/// `request_report_data` in a KEM's format, for a request naming a key-set format, under their tag.
 fn request_report_data_in(
-    format: Format,
+    (format, key_set): (Format, Option<u32>),
     domain: CheckpointDomain,
     challenge: &[u8; 32],
     public_key: &[u8],
@@ -193,7 +195,7 @@ fn request_report_data_in(
     reads: &str,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(format.request_tag());
+    hash.update(format.request_tag(key_set));
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);

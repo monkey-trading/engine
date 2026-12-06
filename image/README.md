@@ -79,7 +79,8 @@ report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bund
 | 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
 
 A release from before ML-DSA keys attests the first four rows alone, 105 bytes under the tag
-`engine.attestation.v1`, and `engine verify-attestation` still accepts it.
+`engine.attestation.v1`. `engine verify-attestation` accepts it only with `--classical-only`, which is
+for the alpha deployment alone, and refuses it for every other deployment.
 
 `engine verify-attestation` accepts a report only when all of the following hold:
 
