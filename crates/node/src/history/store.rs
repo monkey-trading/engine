@@ -9,7 +9,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use engine_core::types::Millis;
@@ -17,7 +17,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, ToSql, TransactionBehavior, params};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::spawn_blocking;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::history::derived::{Deriver, Rows, indexed};
 use crate::history::{HistoryEvent, Page, PageQuery, account_of};
@@ -60,8 +60,21 @@ const PAGE_OF_KIND: &str = "SELECT seq, idx, ts, event FROM events INDEXED BY ev
 const WRITE_BATCH: usize = 1024;
 /// How long a connection waits on another's lock before it fails.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a write keeps retrying its transaction's start while another connection holds the file's
+/// write lock. Past it the write fails, and the history owner stops, so it outlasts a stalled disk
+/// by minutes rather than seconds.
+const WRITE_WAIT: Duration = Duration::from_secs(300);
 /// Pages read at once, each on its own connection.
 const MAX_READS: usize = 16;
+
+/// Whether SQLite gave up on a lock held by another connection.
+fn is_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(e.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
 
 /// One row of `sqlite_schema`: its type, name, table, and SQL.
 pub(super) type SchemaRow = (String, String, String, Option<String>);
@@ -73,6 +86,8 @@ pub(super) struct Writer {
     retention_ms: Millis,
     /// What `SCHEMA` creates, which every write checks the file against.
     schema: Vec<SchemaRow>,
+    /// How long `write_derived` retries on a lock before it fails.
+    write_wait: Duration,
 }
 
 /// What the index has taken: the last command, and the retention its rows were pruned under.
@@ -156,7 +171,14 @@ impl Writer {
             })
             .transpose()?;
         tx.commit().context("committing the history schema")?;
-        Ok((Self { conn, path: path.to_owned(), retention_ms, schema }, progress))
+        Ok((Self { conn, path: path.to_owned(), retention_ms, schema, write_wait: WRITE_WAIT }, progress))
+    }
+
+    /// Sets how long a lock is waited on in one attempt and in all, for tests.
+    #[cfg(test)]
+    pub(super) fn wait_for_locks(&mut self, attempt: Duration, total: Duration) {
+        self.conn.busy_timeout(attempt).unwrap();
+        self.write_wait = total;
     }
 
     /// Takes commands from `rx` until every sender is gone, with the rows each derived from
@@ -227,8 +249,18 @@ impl Writer {
         let Some((last, _)) = commands.last() else {
             return Ok(None);
         };
-        let tx =
-            self.conn.transaction_with_behavior(TransactionBehavior::Immediate).context("starting a history write")?;
+        let deadline = Instant::now() + self.write_wait;
+        // Each attempt waits `BUSY_TIMEOUT` inside SQLite; a lock held longer is retried until the
+        // deadline, so one stalled disk does not end the writer for good.
+        let tx = loop {
+            match self.conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                Ok(tx) => break tx,
+                Err(error) if is_busy(&error) && Instant::now() < deadline => {
+                    warn!("the history index's write lock is held; retrying");
+                }
+                Err(error) => return Err(error).context("starting a history write"),
+            }
+        };
         check_schema(&tx, &self.schema, &self.path)?;
         {
             let mut insert = tx

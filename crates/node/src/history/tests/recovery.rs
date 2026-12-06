@@ -299,3 +299,30 @@ async fn a_failed_index_write_stops_the_history_task() {
     let err = history.finish().await.expect_err("the write fails");
     assert!(format!("{err:#}").contains("did not create"), "{err:#}");
 }
+
+#[test]
+fn a_write_outlasts_a_lock_held_past_one_busy_wait() {
+    let path = file(&index_dir("busy-retry"));
+    let mut writer = Writer::open(&path, ms(RETENTION)).unwrap().0;
+    writer.wait_for_locks(Duration::from_millis(20), Duration::from_secs(30));
+    let lock = Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Many busy waits long, so a writer that gave up after one would fail.
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        lock.execute_batch("ROLLBACK").unwrap();
+    });
+    assert_eq!(writer.write(&sample_log()).unwrap(), Some(13));
+    release.join().unwrap();
+}
+
+#[test]
+fn a_write_still_fails_once_a_lock_outlasts_its_whole_wait() {
+    let path = file(&index_dir("busy-fails"));
+    let mut writer = Writer::open(&path, ms(RETENTION)).unwrap().0;
+    writer.wait_for_locks(Duration::from_millis(20), Duration::from_millis(200));
+    let lock = Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let error = writer.write(&sample_log()).unwrap_err();
+    assert!(transient(&error), "{error:#}");
+}
