@@ -1876,7 +1876,9 @@ pair holds while either half holds.
     its enclave has verified the attestation of that key, and from then on. Until then, as while the
     member's vendor collateral does not answer, it counts the status on the ECDSA key the schedule
     lists, under Warning `standby_key_unattested`, so the operator's liveness never waits on a
-    member's collateral.
+    member's collateral. A member quotes that attestation afresh, with fresh collateral, at each turn
+    boundary and a day before its collateral's revocation list lapses, so each turn's operator is
+    served one that verifies.
   - A holder names the hybrid signatures in its challenge, which an earlier successor cannot read,
     and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
     upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on
@@ -1922,13 +1924,13 @@ Known limits:
   that the holder accepts. Until the schedule registers a standby key's ML-DSA half, the holder takes
   that half from the request's quote, or from an admission that the admin key signs with ECDSA alone.
   A quantum computer that could forge the VCEK signature and the standby key's, or the admin key's,
-  ECDSA signature would therefore receive the enclave's keys, its ML-DSA key included.
+  ECDSA signature would therefore receive the enclave's keys, its ML-DSA key included. A secret
+  delivery binds no such key, so the same forgery would reveal the delivered secrets. The release
+  manifest's format version and `engine-verify`'s report parser are where a post-quantum attestation
+  chain would enter, once AMD offers one.
 - A member's statuses count on its promotable standby key's ECDSA half alone until the operator has
   verified that key's attestation, as the Warning `standby_key_unattested` shows. A log-check answer
-  from a member with no promotable standby key rests on its quote alone, as before. A secret delivery binds no such key, so the
-  same forgery would reveal the delivered secrets. The release manifest's format version and
-  `engine-verify`'s report parser are where a post-quantum attestation chain would enter, once AMD
-  offers one.
+  from a member with no promotable standby key rests on its quote alone, as before.
 
 These parts are outside the trading server's control and stay classical until their owners move:
 

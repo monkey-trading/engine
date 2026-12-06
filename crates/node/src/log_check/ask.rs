@@ -6,8 +6,9 @@
 //! to in a turn the range spans, and each member with no handover endpoint, and gives the first it admits
 //! to the sequencer. Each question is hybrid, and each answer carries, beside its quote, the member's standby
 //! key's hybrid signature, which must be the member's promotable standby key where the schedule lists one, as
-//! the custody quorum reads it at the round's finalized block, and is otherwise the key the quote binds. A round that no member answers is tried again for the same
-//! checkpoint; a check that stays due pages `log_check_pending`, and each check the sequencer takes ends the wait.
+//! the custody quorum reads it at the round's finalized block, and is otherwise the key the quote binds. A
+//! round that no member answers is tried again for the same checkpoint; a check that stays due pages
+//! `log_check_pending`, and each check the sequencer takes ends the wait.
 
 use std::sync::Arc;
 use std::time::Duration;

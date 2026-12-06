@@ -8,7 +8,13 @@
 //! A member with a promotable standby key: its statuses count on both halves once the attestation of that
 //! key verifies, and from then on only on both. Until it does, as while the member's vendor collateral does
 //! not answer, they count on the ECDSA key the schedule lists, under the Warning `standby_key_unattested`
-//! naming the member, so the operator's liveness never waits on a member's collateral.
+//! naming the member, so the operator's liveness never waits on a member's collateral. An attestation whose
+//! quote did not verify is checked again only once the member serves another, which it quotes afresh at
+//! each turn boundary and before its collateral lapses (`node::member::standby`).
+//!
+//! Each standby key's ML-DSA-65 key, once either attestation verified it, is kept for as long as the
+//! members read names that key for that member, promotable or attested, so a key the operator verified
+//! before its registration landed keeps both halves after it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
@@ -59,9 +65,9 @@ impl Registration {
 
 /// The attested keys this enclave verified, by candidate, with the release each quote proved and the
 /// ML-DSA-65 key it bound, and the candidates whose latest re-check failed: a failed re-check keeps the key
-/// until a check refutes it. Beside them, the ML-DSA-65 key of each promotable standby key whose
-/// attestation verified, kept for good: the schedule registers a key once, so these grow only with its
-/// registrations.
+/// until a check refutes it. Beside them, by member and standby key, the ML-DSA-65 key either attestation
+/// verified, the promotable keys' attestations that failed their quote check, and the open
+/// `standby_key_unattested` episodes, each kept only while the members read names that key for that member.
 #[derive(Default)]
 pub(crate) struct Kept(Mutex<Held>);
 
@@ -69,8 +75,10 @@ pub(crate) struct Kept(Mutex<Held>);
 struct Held {
     keys: BTreeMap<AccountId, (AccountId, B256, PqPublicKey)>,
     failing: BTreeSet<AccountId>,
-    /// By promotable standby key.
-    promotable: BTreeMap<AccountId, PqPublicKey>,
+    /// By member and standby key.
+    verified: BTreeMap<(AccountId, AccountId), PqPublicKey>,
+    /// The nonce of the attestation whose quote last failed, by member and promotable standby key.
+    stale: BTreeMap<(AccountId, AccountId), u64>,
     /// The members and promotable keys whose statuses count on ECDSA alone, each an open
     /// `standby_key_unattested` episode.
     unattested: BTreeSet<(AccountId, AccountId)>,
@@ -84,6 +92,18 @@ impl Kept {
 
     fn with<T>(&self, f: impl FnOnce(&mut Held) -> T) -> T {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Forgets every verified key, stale attestation and open episode whose member and key `named`, the pairs
+    /// the members read names, no longer holds, and returns the episodes it ends.
+    fn retain(&self, named: &BTreeSet<(AccountId, AccountId)>) -> Vec<(AccountId, AccountId)> {
+        self.with(|held| {
+            held.verified.retain(|pair, _| named.contains(pair));
+            held.stale.retain(|pair, _| named.contains(pair));
+            let ended = held.unattested.iter().filter(|pair| !named.contains(pair)).copied().collect();
+            held.unattested.retain(|pair| named.contains(pair));
+            ended
+        })
     }
 }
 
@@ -113,6 +133,7 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
                     debug!(member = %member.candidate, %key, "taking the member's statuses on its attested key");
                     self.kept.with(|held| {
                         held.keys.insert(member.candidate, (key, release, pq.clone()));
+                        held.verified.insert((member.candidate, key), pq.clone());
                         held.failing.remove(&member.candidate);
                     });
                     (member.standby, member.standby_pq) = (Some(key), Some(pq));
@@ -144,13 +165,19 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
             }
             member
         };
-        join_all(listed.into_iter().map(attest)).await
+        let members = join_all(listed.into_iter().map(attest)).await;
+        let named = members.iter().filter_map(|member| Some((member.candidate, member.standby?))).collect();
+        for (member, key) in self.kept.retain(&named) {
+            info!(alert_resolved = "standby_key_unattested", %member, %key, "the members read no longer names the key");
+        }
+        members
     }
 
-    /// The ML-DSA-65 half of `member`'s promotable standby `key`: the one kept once its attestation
-    /// verified, or the one its attestation binds once this enclave verifies it now (`attested_key`).
-    /// `None` while it does not verify: the member's statuses then count on the ECDSA key the schedule
-    /// lists, under the Warning `standby_key_unattested`, raised once and resolved once it verifies.
+    /// The ML-DSA-65 half of `member`'s promotable standby `key`: the one kept once an attestation of the key
+    /// verified, as before it was registered, or the one its attestation binds once this enclave verifies it
+    /// now (`attested_key`). `None` while it does not verify: the member's statuses then count on the ECDSA
+    /// key the schedule lists, under the Warning `standby_key_unattested`, raised once and resolved once it
+    /// verifies, whether or not this process raised it.
     async fn promotable_pq(
         &self,
         block: &impl AgreedBlock,
@@ -158,21 +185,18 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         member: &Member,
         key: AccountId,
     ) -> Option<PqPublicKey> {
-        if let Some(pq) = self.kept.with(|held| held.promotable.get(&key).cloned()) {
+        let candidate = member.candidate;
+        if let Some(pq) = self.kept.with(|held| held.verified.get(&(candidate, key)).cloned()) {
             return Some(pq);
         }
-        let candidate = member.candidate;
         match self.attested_key(block, domain, member, Some(key)).await {
             Ok((_, _, pq)) => {
-                let resolved = self.kept.with(|held| {
-                    held.promotable.insert(key, pq.clone());
-                    held.unattested.remove(&(candidate, key))
+                self.kept.with(|held| {
+                    held.verified.insert((candidate, key), pq.clone());
+                    held.unattested.remove(&(candidate, key));
                 });
-                if resolved {
-                    info!(alert_resolved = "standby_key_unattested", member = %candidate, %key, "the member's standby key's attestation verified: its statuses count on both halves");
-                } else {
-                    debug!(member = %candidate, %key, "the member's standby key's attestation verified");
-                }
+                // A restart forgets which episodes it raised, so every first verification ends the key's.
+                info!(alert_resolved = "standby_key_unattested", member = %candidate, %key, "the member's standby key's attestation verified: its statuses count on both halves");
                 Some(pq)
             }
             Err(e) => {
@@ -208,11 +232,13 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
     /// (`vouch::admit`), names the member, and proves the release its candidacy registered, approved for
     /// it; and, for a member with no `promotable` key, the schedule never took the key, so a key a
     /// promotion consumed or a release move voided never counts again, or, with one, the attested key is
-    /// that key. Every failure after the registered release is read carries what the check read of the
-    /// registration (`Registration`).
+    /// that key, in an attestation other than the one whose quote last failed for it (`Held::stale`).
+    /// Every failure after the registered release is read carries what the check read of the registration
+    /// (`Registration`).
     /// Error cases:
     /// - this enclave has no sealed platform or trusted time sample to verify against
     /// - the member does not answer within `STATUS_TIMEOUT`, answers no attestation, or a check fails
+    /// - the member serves the attestation of its promotable key whose quote failed before
     /// - a read fails
     async fn attested_key(
         &self,
@@ -226,11 +252,22 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         let asked = tokio::time::timeout(STATUS_TIMEOUT, self.asking.ask(&member.endpoint, &Request::Attestation));
         let reply = asked.await.map_err(|_| anyhow::anyhow!("no answer within {STATUS_TIMEOUT:?}"))??;
         let Reply::Attestation { request } = reply else { bail!("no attestation: {}", describe(&reply)) };
-        ensure!(request.candidate == member.candidate, "the attestation is candidate {}'s", request.candidate);
+        let candidate = member.candidate;
+        ensure!(request.candidate == candidate, "the attestation is candidate {}'s", request.candidate);
         if let Some(promotable) = promotable {
             ensure!(request.key == promotable, "the attestation is of standby key {}, not {promotable}", request.key);
+            let stale = self.kept.with(|held| held.stale.get(&(candidate, promotable)) == Some(&request.nonce));
+            ensure!(
+                !stale,
+                "the member serves the attestation whose quote did not verify, checked again once it serves another"
+            );
         }
-        let (release, identity) = admit(&request, domain, (*provider, cpu_models, platform), at / 1000)?;
+        let checked = admit(&request, domain, (*provider, cpu_models, platform), at / 1000);
+        let (release, identity) = checked.inspect_err(|_| {
+            if let Some(promotable) = promotable {
+                self.kept.with(|held| held.stale.insert((candidate, promotable), request.nonce));
+            }
+        })?;
         let quoted = B256::from(release.id());
         let pq = identity.pq_key().cloned().context("an attestation binds the ML-DSA-65 key")?;
         let registered = registered_release(block, domain, member.candidate).await?;

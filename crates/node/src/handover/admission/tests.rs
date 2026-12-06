@@ -89,3 +89,28 @@ fn a_successor_sends_only_an_admission_of_its_own_key_for_its_own_release() {
     assert!(Admission::read(&dir).is_err(), "a file that does not parse");
     assert_eq!(Requester::with_admission(keys, &dir).admission, None, "a file that does not parse");
 }
+
+/// A successor whose admission is not of the form its holder reads is refused as one with none, and says how the
+/// key that answers for the release admits its standby key in that form.
+#[test]
+fn a_refusal_names_the_admission_form_the_holder_reads() {
+    let dir = scratch_dir("handover-admission-refused");
+    let keys = Arc::new(StandbyKeys::for_test(&dir));
+    let (own, pq_key_id, release) = (keys.address(), keys.pq_public_key().key_id(), keys.release().id());
+    std::fs::write(dir.join(ADMISSION_FILE), serde_json::to_vec(&classical(own, release)).unwrap()).unwrap();
+    let requester = Requester::with_admission(keys, &dir);
+    let cfg = crate::test_support::dev_config();
+    let refused = |signatures| {
+        let reason = ("keys", "no admission names it");
+        format!("{:#}", super::refused(&cfg, reason, Some(&requester), signatures))
+    };
+    let hybrid = refused(Signatures::Hybrid);
+    assert!(hybrid.contains(&format!("--pq-key-id 0x{}", hex::encode(pq_key_id))), "{hybrid}");
+    assert_eq!(refused(Signatures::Classical), "the predecessor keeps its keys: no admission names it");
+    let unadmitted = Requester { admission: None, ..requester };
+    let classical = format!(
+        "{:#}",
+        super::refused(&cfg, ("keys", "no admission names it"), Some(&unadmitted), Signatures::Classical)
+    );
+    assert!(classical.contains("from before hybrid member messages"), "{classical}");
+}

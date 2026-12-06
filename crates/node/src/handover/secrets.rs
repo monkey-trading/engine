@@ -163,7 +163,7 @@ pub(crate) async fn fetch_secrets(
             evidence,
         ),
         Reply::Refused { reason } | Reply::Missed { reason, .. } => {
-            let refusal = super::successor::refused(cfg, "secrets", &reason, requester);
+            let refusal = super::admission::refused(cfg, ("secrets", &reason), requester, signatures);
             return Err(signatures.refused(format.refused(refusal)));
         }
         Reply::Keys { .. } | Reply::Confirmed { .. } => {

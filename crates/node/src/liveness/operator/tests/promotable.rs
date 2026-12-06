@@ -65,6 +65,85 @@ async fn a_promotable_member_counts_on_ecdsa_until_its_attestation_verifies_and_
     rig.task.abort();
 }
 
+/// The member quotes its attestation afresh at each turn boundary and before its collateral lapses. An operator
+/// that verified the key keeps it for as long as the schedule lists it, checking none of the member's later
+/// attestations, even one that no longer verifies; the next turn's operator verifies the one the member serves
+/// then. Neither counts the member's statuses on ECDSA alone, nor raises `standby_key_unattested`, while the first
+/// verification of each ends any episode an earlier process of the node left open.
+#[tokio::test(start_paused = true)]
+async fn a_refreshed_attestation_keeps_both_halves_across_operators_with_no_warning() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let keys = StandbyKeys::for_test(&scratch_dir("operator-refreshed"));
+    let quoted = || request(&QUOTING, &MockAttestor, &keys, &DOMAIN.standby, AccountId([MEMBER; 20]), TRUE_MS);
+    let (first, refreshed) = (quoted().await.unwrap(), quoted().await.unwrap());
+    let mut lapsed = first.clone();
+    lapsed.nonce += 1;
+    for (turn, served, later) in [("this", first, Some(lapsed)), ("the next", refreshed, None)] {
+        let rig = verified(&keys, served, 10).await;
+        assert_eq!(rig.gate.confirmed(), 10, "{turn} turn: both halves confirmed nothing");
+        assert_eq!(named(&mut resolved, "standby_key_unattested").len(), 1, "{turn} turn's first verification");
+        if let Some(later) = later {
+            rig.members.2.lock().unwrap().insert("member:1".into(), later);
+            tokio::time::sleep(MEMBERS_EVERY).await;
+            settle().await;
+        }
+        rig.members.3.lock().unwrap().insert("member:1".into());
+        rig.answer(Some(12));
+        settle().await;
+        assert_eq!(rig.gate.confirmed(), 10, "{turn} turn: another key's ML-DSA-65 half confirmed the log");
+        rig.members.3.lock().unwrap().clear();
+        rig.answer(Some(14));
+        settle().await;
+        assert_eq!(rig.gate.confirmed(), 14, "{turn} turn: both halves confirmed nothing");
+        assert!(named(&mut alerts, "standby_key_unattested").is_empty(), "{turn} turn raised the Warning");
+        rig.task.abort();
+    }
+}
+
+/// An attestation whose quote does not verify keeps one Warning episode while the member serves it, and the fresh
+/// quote the member serves next ends it.
+#[tokio::test(start_paused = true)]
+async fn an_attestation_that_failed_keeps_one_episode_until_the_member_serves_a_fresh_one() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let keys = StandbyKeys::for_test(&scratch_dir("operator-stale"));
+    let quoted = request(&QUOTING, &MockAttestor, &keys, &DOMAIN.standby, AccountId([MEMBER; 20]), TRUE_MS);
+    let fresh = quoted.await.unwrap();
+    let mut lapsed = fresh.clone();
+    lapsed.nonce += 1;
+    let rig = verified(&keys, lapsed, 10).await;
+    assert_eq!(rig.gate.confirmed(), 10, "the listed ECDSA key confirmed nothing");
+    assert_eq!(named(&mut alerts, "standby_key_unattested").len(), 1);
+    tokio::time::sleep(MEMBERS_EVERY).await;
+    settle().await;
+    assert!(named(&mut alerts, "standby_key_unattested").is_empty(), "the Warning repeated within its episode");
+    assert!(named(&mut resolved, "standby_key_unattested").is_empty(), "the same quote verified on a second look");
+    rig.members.2.lock().unwrap().insert("member:1".into(), fresh);
+    tokio::time::sleep(MEMBERS_EVERY).await;
+    settle().await;
+    assert_eq!(named(&mut resolved, "standby_key_unattested").len(), 1, "the fresh quote ended the episode");
+    rig.members.3.lock().unwrap().insert("member:1".into());
+    rig.answer(Some(12));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 10, "another key's ML-DSA-65 half confirmed the log");
+    rig.task.abort();
+}
+
+/// A rule over a chain listing `keys` as the other member's promotable standby key, whose link serves
+/// `attestation`: the rule has read the members, and the member answered a copy durable through `answered`.
+async fn verified(keys: &StandbyKeys, attestation: crate::standby_key::vouch::VouchRequest, answered: u64) -> Rig {
+    let rig = Rig::spawn(14);
+    rig.chain.set(|chain| {
+        chain.members[1].2 = Address::from(keys.address().0);
+        chain.release = B256::from(keys.release().id());
+    });
+    let signing = Arc::new(keys.signing_for_test());
+    rig.members.0.lock().unwrap().insert("member:1".into(), (AccountId([MEMBER; 20]), signing, None));
+    rig.members.2.lock().unwrap().insert("member:1".into(), attestation);
+    rig.answer(Some(answered));
+    settle().await;
+    rig
+}
+
 /// The alerts, or their resolutions, named `name` that `lines` has received.
 fn named(
     lines: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>,

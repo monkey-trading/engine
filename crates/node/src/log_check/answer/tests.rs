@@ -110,6 +110,28 @@ async fn a_member_attests_only_the_checkpoint_its_replica_verified_in_that_turn(
     }
 }
 
+/// A member attests nothing for a checkpoint's signer whose ML-DSA-65 key its followers did not check: one it holds
+/// no key for, one whose key it holds only under another enclave, and one it holds another key for, however both
+/// halves of the question are signed.
+#[tokio::test]
+async fn a_member_attests_nothing_for_a_signer_it_holds_no_checked_ml_dsa_key_for() {
+    let (nonce, asked) = ([0x5e; 32], statement(head(40)));
+    let (own, other) = (EnclaveKey::test_key().pq_public_key().clone(), EnclaveKey::generate());
+    let cases = [
+        ("none held", HeldKeys::default(), "holds no ML-DSA-65 key"),
+        ("held under another enclave", held_for_test(AccountId(other.address()), own), "holds no ML-DSA-65 key"),
+        ("another key held", held_for_test(operator(), other.pq_public_key().clone()), "not signed by"),
+    ];
+    for (what, held, says) in cases {
+        let checked = CheckedHeads::default();
+        checked.record(Checked { head: head(40), taken: Some((TURN, 1)), signer: operator(), from: 0 });
+        match answering_held(checked, Box::new(MockAttestor), held).answer(&ask(&nonce, asked), &standby()).await {
+            Answer::Refused { reason } => assert!(reason.contains(says), "{what}: {reason}"),
+            Answer::Verified { .. } => panic!("{what}: the member attested"),
+        }
+    }
+}
+
 #[test]
 fn the_checked_heads_keep_the_latest_and_a_rebuild_replaces_what_it_replays_again() {
     let checked = CheckedHeads::default();
@@ -275,17 +297,23 @@ pub(crate) fn answering(checked: CheckedHeads) -> Answering {
 
 /// `answering`, quoting with `attestor`.
 fn answering_with(checked: CheckedHeads, attestor: Box<dyn Attestor>) -> Answering {
+    answering_held(checked, attestor, held_for_test(operator(), EnclaveKey::test_key().pq_public_key().clone()))
+}
+
+/// `answering_with`, holding `held` as the operator's ML-DSA-65 keys its followers checked.
+fn answering_held(checked: CheckedHeads, attestor: Box<dyn Attestor>, held: HeldKeys) -> Answering {
     let mut cfg = dev_config();
     let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     cfg.tee.sealing = Some(toml::from_str(&format!("dir = '/nonexistent'\n[handover]\nlisten = '{listen}'")).unwrap());
     let platform = Platform { launch_digest: DIGEST, policy: 0, tcb: 0 };
-    let held = held_for_test(operator(), EnclaveKey::test_key().pq_public_key().clone());
     Answering::new(&cfg, attestor, platform, (checked, held)).unwrap().expect("[tee.sealing.handover] is set")
 }
 
-/// A member's standby keys, fresh, which sign its answers.
+/// A member's standby keys, fresh, which sign its answers, each in a directory of its own, since tests run at once.
 pub(crate) fn standby() -> StandbyKeys {
-    StandbyKeys::for_test(&crate::test_support::scratch_dir("log-check-answer-standby"))
+    static DIRS: AtomicUsize = AtomicUsize::new(0);
+    let dir = format!("log-check-answer-standby-{}", DIRS.fetch_add(1, Ordering::SeqCst));
+    StandbyKeys::for_test(&crate::test_support::scratch_dir(&dir))
 }
 
 /// The statement of `head` at `TURN`'s boundary, position 1.

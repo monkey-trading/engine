@@ -4,7 +4,8 @@
 //! providers hold it final, or their agreed head. It has its own identity admission and quorum state,
 //! one read at a time, and its alerts are Warnings under `quorum=handover_release`: a lost read refuses
 //! the handover, which the successor retries. The log check's asker reads a member's promotable standby
-//! key the same way, under `quorum=log_check` (`connect_named`).
+//! key the same way, under `quorum=log_check`, a block the providers name otherwise paging
+//! `checkpoint_endpoint_disagrees` apart from the handover's, under `reader=log_check` (`connect_log_check`).
 
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use engine_core::types::{AccountId, Millis};
 use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+use tracing::{info, warn};
 
 use crate::checkpoints::Observation;
 use crate::config::CustodySection;
@@ -36,6 +38,8 @@ pub(crate) struct ReleaseReader<R = VaultRpc> {
     vault: Address,
     /// Held by each read: another read's identity admission would clear this one's.
     session: Mutex<()>,
+    /// Whether the log check reads through it, rather than a holder handing its keys or secrets on.
+    log_check: bool,
 }
 
 impl ReleaseReader<VaultRpc> {
@@ -44,28 +48,31 @@ impl ReleaseReader<VaultRpc> {
     /// - EVM custody without its `[custody.evm]` section, fewer than three providers, or
     ///   `custody.vault` or a client does not parse
     pub(crate) fn connect(cfg: &CustodySection) -> anyhow::Result<Self> {
-        Self::connect_named(cfg, "handover_release")
-    }
-
-    /// `connect`, its quorum alerts under `quorum=<name>`.
-    /// Error cases:
-    /// - see `connect`
-    pub(crate) fn connect_named(cfg: &CustodySection, name: &'static str) -> anyhow::Result<Self> {
         let evm = cfg.evm.as_ref().context("a holder's handover reads need [custody.evm]")?;
         let vault = cfg.vault.parse().context("custody.vault")?;
-        Ok(Self::over(Quorum::connect(evm, vault)?, cfg.chain_id, vault).named(name))
+        Ok(Self::over(Quorum::connect(evm, vault)?, cfg.chain_id, vault))
+    }
+
+    /// `connect`, for the log check (`for_log_check`).
+    /// Error cases:
+    /// - see `connect`
+    pub(crate) fn connect_log_check(cfg: &CustodySection) -> anyhow::Result<Self> {
+        Ok(Self::connect(cfg)?.for_log_check())
     }
 }
 
 impl<R: VaultReader + Send + Sync> ReleaseReader<R> {
     /// A reader over `quorum`, for `vault` on `chain_id`.
     pub(crate) fn over(quorum: Quorum<R>, chain_id: u64, vault: Address) -> Self {
-        Self { quorum: quorum.named("handover_release", false), chain_id, vault, session: Mutex::new(()) }
+        let quorum = quorum.named("handover_release", false);
+        Self { quorum, chain_id, vault, session: Mutex::new(()), log_check: false }
     }
 
-    /// This reader, its quorum alerts under `quorum=<name>`.
-    fn named(self, name: &'static str) -> Self {
-        Self { quorum: self.quorum.named(name, false), ..self }
+    /// This reader for the log check: its quorum alerts under `quorum=log_check`, and a block the providers name
+    /// otherwise than the checkpoint endpoint paging under `reader=log_check`, resolved by its next read that
+    /// agrees.
+    pub(crate) fn for_log_check(self) -> Self {
+        Self { quorum: self.quorum.named("log_check", false), log_check: true, ..self }
     }
 
     /// `at`, once a strict majority names its hash at its height and, within `FINAL_WAIT`, holds a block
@@ -74,7 +81,7 @@ impl<R: VaultReader + Send + Sync> ReleaseReader<R> {
     /// Error cases:
     /// - the providers have no identity, finality or header quorum, or serve another chain
     /// - they hold no block at `at`'s height final in time, or name another hash there, which pages
-    ///   `checkpoint_endpoint_disagrees`
+    ///   `checkpoint_endpoint_disagrees`, for the log check under `reader=log_check`
     async fn final_block(&self, at: BlockRef) -> anyhow::Result<QuorumBlock<'_, R>> {
         self.ensure_chain().await?;
         let deadline = Instant::now() + FINAL_WAIT;
@@ -93,11 +100,20 @@ impl<R: VaultReader + Send + Sync> ReleaseReader<R> {
         let headers = self.quorum.headers(at.number, at.number).await?;
         let named = headers.first().filter(|header| header.number == at.number).context("the providers' header")?.hash;
         if named != at.hash {
-            page_disagreement(format_args!(
+            let what = format!(
                 "the checkpoint endpoint holds block {} final at height {}, but the custody providers name block {named} \
                  there",
                 at.hash, at.number
-            ));
+            );
+            match self.log_check {
+                true => warn!(
+                    alert = "checkpoint_endpoint_disagrees",
+                    reader = "log_check",
+                    "{what}: the log check counts no member's verification while they disagree, so withdrawals past \
+                     the verified head wait, and sequences on"
+                ),
+                false => page_disagreement(format_args!("{what}")),
+            }
             bail!("the custody providers name another block at height {}", at.number);
         }
         QuorumBlock::at(&self.quorum, at).await
@@ -154,7 +170,15 @@ impl<R: VaultReader + Send + Sync> ReleaseQuorum for ReleaseReader<R> {
     ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
         Box::pin(async move {
             let _session = self.session.lock().await;
-            promotable_at(&self.final_block(pinned(at)?).await?, self.vault, candidate).await
+            let block = self.final_block(pinned(at)?).await?;
+            if self.log_check {
+                info!(
+                    alert_resolved = "checkpoint_endpoint_disagrees",
+                    reader = "log_check",
+                    "the custody providers name the block the checkpoint endpoint holds final"
+                );
+            }
+            promotable_at(&block, self.vault, candidate).await
         })
     }
 }

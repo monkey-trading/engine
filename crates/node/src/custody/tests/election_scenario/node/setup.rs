@@ -74,7 +74,7 @@ pub(super) fn asker(
     .unwrap();
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
     let vault = CheckpointRpc::read_only(&section, domain, chain.usdc, chain.release_tag, 0).unwrap();
-    let quorum = Arc::new(crate::custody::ReleaseReader::connect_named(custody, "log_check").unwrap());
+    let quorum = Arc::new(crate::custody::ReleaseReader::connect_log_check(custody).unwrap());
     let platform = (domain, TeeProvider::Mock, Vec::new(), store.platform());
     Asker::new((vault, quorum), sequencer, due, platform, key, trusted)
 }

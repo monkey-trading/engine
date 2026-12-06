@@ -27,6 +27,7 @@ use k256::ecdsa::SigningKey;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::config::NodeConfig;
 use crate::handover::Signatures;
 use crate::handover::messages::StandbySignature;
 use crate::log::CheckpointDomain;
@@ -202,10 +203,44 @@ impl Requester {
             pq_key_id = %pq_key_id,
             release = %hex::encode(release),
             admitted = admission.is_some(),
+            admission_names_pq_key = admission.as_ref().is_some_and(|admission| admission.pq_key_id.is_some()),
             "this enclave signs its handover requests with its standby key"
         );
         Self { key, admission }
     }
+}
+
+/// The predecessor's refusal to send its `what` for `reason`, which names, for a request in `signatures` that
+/// carried no admission of the form its holder reads, the key this enclave signed it with and how an operator
+/// admits that key.
+pub(super) fn refused(
+    cfg: &NodeConfig,
+    (what, reason): (&str, &str),
+    requester: Option<&Requester>,
+    signatures: Signatures,
+) -> anyhow::Error {
+    let unadmitted = requester.filter(|requester| requester.admission_in(signatures).is_none());
+    let Some(requester) = unadmitted else { return anyhow::anyhow!("the predecessor keeps its {what}: {reason}") };
+    let dir = cfg.tee.sealing.as_ref().map(|sealing| sealing.dir.join(ADMISSION_FILE));
+    let dir = dir.map_or_else(|| "the sealing directory".into(), |dir| dir.display().to_string());
+    let (key, release) = (requester.key.address(), hex::encode(requester.key.release().id()));
+    let pq_key_id = hex::encode(requester.key.pq_public_key().key_id());
+    let admits = match signatures {
+        Signatures::Hybrid => format!(
+            "the key that answers for this release signs an admission naming both, `engine admin sign-admission` \
+             with `--pq-key-id 0x{pq_key_id}`, into {dir}"
+        ),
+        Signatures::Classical => format!(
+            "the predecessor's release reads only an admission from before hybrid member messages, naming the key \
+             alone, which the key that answers for this release signs with that release's `engine admin \
+             sign-admission`, into {dir}"
+        ),
+    };
+    anyhow::anyhow!(
+        "the predecessor keeps its {what}: {reason}. This enclave signed with its standby key {key} (ML-DSA-65 key \
+         0x{pq_key_id}) for release 0x{release}: {admits}, or, for a turn's member, the candidate registers it as its \
+         standby key"
+    )
 }
 
 /// The EIP-712 digest an admission of `key`, with the ML-DSA-65 key whose id is `pq_key_id`, running `release`

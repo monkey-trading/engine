@@ -44,12 +44,13 @@ async fn a_verification_counts_only_with_the_standby_key_its_quote_binds_signing
 }
 
 /// A member's answer counts only from its promotable standby key where the custody quorum reads the schedule
-/// listing one, and from the key its quote binds where it lists none: an answer by another key goes to the
-/// next member.
+/// listing one, and from the key its quote binds where it lists none: an answer by another key, or one whose
+/// listing the quorum cannot read, goes to the next member.
 #[tokio::test]
 async fn an_answer_counts_only_from_the_members_promotable_standby_key_where_the_schedule_lists_one() {
     assert_eq!(first_admitted_listing(Some(head()), &[], Listed::Own).await, release_of(0xb));
     assert_eq!(first_admitted_listing(Some(head()), &[], Listed::Other).await, release_of(0xc));
+    assert_eq!(first_admitted_listing(Some(head()), &[], Listed::Unread).await, release_of(0xc));
 }
 
 // ── Helpers ──

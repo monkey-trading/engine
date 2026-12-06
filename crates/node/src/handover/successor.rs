@@ -230,7 +230,8 @@ pub(super) async fn ask(
             evidence,
         ),
         Reply::Refused { reason } => {
-            return Err(signatures.refused(format.refused(refused(cfg, "keys", &reason, requester))));
+            let refusal = super::admission::refused(cfg, ("keys", &reason), requester, signatures);
+            return Err(signatures.refused(format.refused(refusal)));
         }
         Reply::Missed { reason, miss } => return Err(TailRefused { miss, reason }.into()),
         Reply::Confirmed { .. } => bail!("the predecessor confirmed a handover it never made"),
@@ -250,23 +251,6 @@ pub(super) async fn ask(
     format.warn_if_classical("keys");
     signatures.warn_if_classical("keys");
     Ok(Answered { stream, request, keys, peer, signatures })
-}
-
-/// The predecessor's refusal to send its `what` for `reason`, which names, for a request no admission
-/// came with, the key this enclave signed it with and how an operator admits that key.
-pub(super) fn refused(cfg: &NodeConfig, what: &str, reason: &str, requester: Option<&Requester>) -> anyhow::Error {
-    let unadmitted = requester.filter(|requester| requester.admission.is_none());
-    let Some(requester) = unadmitted else { return anyhow::anyhow!("the predecessor keeps its {what}: {reason}") };
-    let dir = cfg.tee.sealing.as_ref().map(|sealing| sealing.dir.join(crate::handover::admission::ADMISSION_FILE));
-    anyhow::anyhow!(
-        "the predecessor keeps its {what}: {reason}. This enclave signed with its standby key {} (ML-DSA-65 key \
-         0x{}) for release 0x{}: the key that answers for this release signs an admission naming both, `engine admin \
-         sign-admission`, into {}, or, for a turn's member, the candidate registers it as its standby key",
-        requester.key.address(),
-        hex::encode(requester.key.pq_public_key().key_id()),
-        hex::encode(requester.key.release().id()),
-        dir.map_or_else(|| "the sealing directory".into(), |dir| dir.display().to_string())
-    )
 }
 
 /// Takes the whole segments the keys name (`tails`) past the copy's listed tip `log_tip` into the

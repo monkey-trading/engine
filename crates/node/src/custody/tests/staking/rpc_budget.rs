@@ -306,7 +306,8 @@ async fn reads() -> BTreeMap<&'static str, ByMethod> {
     out.insert("standby renewal", take());
     // The operator's log check: a member's promotable standby key at the vault's finalized block, once the
     // providers hold that block final.
-    let release = ReleaseReader::over(Quorum::new(providers).unwrap(), DOMAIN.standby.chain_id, LIVENESS_VAULT);
+    let release =
+        ReleaseReader::over(Quorum::new(providers).unwrap(), DOMAIN.standby.chain_id, LIVENESS_VAULT).for_log_check();
     let finalized = finalized_at(chain.lock().unwrap().number);
     take();
     release.promotable(&finalized, candidate).await.unwrap();

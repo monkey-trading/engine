@@ -259,7 +259,7 @@ pub(super) fn spawn(
     };
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
     let platform = (domain, cfg.tee.provider, cfg.tee.cpu_models.clone(), store.platform());
-    let quorum = Arc::new(crate::custody::ReleaseReader::connect_named(&cfg.custody, "log_check")?);
+    let quorum = Arc::new(crate::custody::ReleaseReader::connect_log_check(&cfg.custody)?);
     let asker = Asker::new((vault, quorum), sequencer, due, platform, key.clone(), trusted);
     tasks.spawn(async move { ("log check", asker.run().await) });
     Ok(())

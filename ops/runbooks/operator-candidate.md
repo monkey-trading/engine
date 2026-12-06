@@ -864,6 +864,11 @@ these:
   successor's is accepted. The markets those vendors price have no price for a few seconds at each
   daily handover, until their first quotes arrive.
 - It pins the latest posted log head as its replica passes that head.
+- It quotes its standby key's attestation afresh, with fresh vendor collateral, at each turn boundary
+  and a day before the collateral's revocation list lapses, and serves the newest on its handover
+  endpoint. The operator in effect takes its statuses on both halves of the standby key once it
+  verifies one, and on the ECDSA half alone until then, under `standby_key_unattested` on the
+  operator's side. A quote that fails is logged on this server and tried again at its next stint.
 
 These alerts page what it finds. Each pages once per episode, and each resolves once the step works
 again.

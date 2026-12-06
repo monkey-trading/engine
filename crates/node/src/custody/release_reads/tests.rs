@@ -1,5 +1,5 @@
 //! The holder's quorum reads: at the checkpoint endpoint's own block once a majority holds it final,
-//! never at a block the providers do not name, which pages, and at the agreed head.
+//! never at a block the providers do not name, which pages, for the log check apart, and at the agreed head.
 
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -41,6 +41,27 @@ async fn a_block_the_providers_do_not_name_is_refused_and_pages() {
     let alert = alerts.try_recv().expect("the disagreement paged");
     let named = (alert.get("alert").map(String::as_str), alert.get("level").map(String::as_str));
     assert_eq!(named, (Some("checkpoint_endpoint_disagrees"), Some("WARN")));
+}
+
+/// The log check's reader pages a block the providers do not name under `reader=log_check`, apart from a holder's
+/// handover, and its next read at a block they name ends that episode.
+#[tokio::test]
+async fn the_log_checks_disagreement_pages_and_resolves_apart_from_the_handovers() {
+    let (_guard, mut alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let calls = Arc::new(StdMutex::new(Vec::new()));
+    let reader = reader([PINNED; 3], &calls).for_log_check();
+    let candidate = AccountId([0xb2; 20]);
+    let unnamed = observed(PINNED, B256::repeat_byte(0xee));
+    let err = reader.promotable(&unnamed, candidate).await.expect_err("an unnamed block read");
+    assert!(format!("{err:#}").contains("name another block"), "{err:#}");
+    let alert = alerts.try_recv().expect("the disagreement paged");
+    let named = (alert.get("alert").map(String::as_str), alert.get("reader").map(String::as_str));
+    assert_eq!(named, (Some("checkpoint_endpoint_disagrees"), Some("log_check")));
+    // The fake vault follows no registry at the pinned block, so the read fails past the agreement it resolves.
+    let _ = reader.promotable(&observed(PINNED, hash(PINNED)), candidate).await;
+    let ended = resolved.try_recv().expect("the agreement ended the episode");
+    let named = (ended.get("alert_resolved").map(String::as_str), ended.get("reader").map(String::as_str));
+    assert_eq!(named, (Some("checkpoint_endpoint_disagrees"), Some("log_check")));
 }
 
 #[tokio::test(start_paused = true)]

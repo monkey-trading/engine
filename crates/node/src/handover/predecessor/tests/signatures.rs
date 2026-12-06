@@ -2,14 +2,15 @@
 //! holder's challenge, which names them. A holder refuses, before its stop, a request its standby key signed on ECDSA
 //! alone, one whose ML-DSA-65 half another key made, one naming another ML-DSA-65 key than its quote binds, and one
 //! whose admission names another; and acknowledges no confirmation whose ML-DSA-65 half another key made. A successor
-//! takes the keys and the secrets from a holder from before them once, signing on ECDSA alone with an admission from
-//! before the ML-DSA-65 id, and raises `handover_classical_signatures`.
+//! takes the keys and the secrets from a holder from before them once, signing on ECDSA alone with the operator's
+//! admission from before the ML-DSA-65 id, and raises `handover_classical_signatures`.
 
+use engine_core::eip712;
 use serde::Deserialize;
 
 use super::*;
 
-use super::kem::frozen::{Era, Handed, hold_as};
+use super::kem::frozen::{Era, Handed, admitted_by, hold_as};
 use super::kem::{vault_naming, vault_release};
 use crate::handover::admission::{ADMISSION_FILE, Admission};
 use crate::handover::signatures::standby_report_data;
@@ -189,7 +190,8 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_hybrid_signatures_
     let store = store.expect("the keys of a holder from before hybrid signatures");
     let read = holder.await.unwrap();
     let admission = read.admission.expect("the admission from before the ML-DSA-65 id");
-    assert!(admission.get("pq_key_id").is_none(), "an admission it does not read: {admission}");
+    let operator = eip712::address(operator_key().verifying_key());
+    assert_eq!(admitted_by(domain_of(&successor), &admission), Some(operator), "the operator's admission");
     // The keys crossed X-Wing with their seed, which the successor keeps.
     let taken = store.keys().enclave_key().unwrap();
     assert_eq!(taken.pq_public_key(), old.enclave_key().unwrap().pq_public_key(), "the holder's seed was replaced");

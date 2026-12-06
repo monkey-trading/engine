@@ -2,9 +2,8 @@
 //! asked under its challenge, from the release the member registered, under a policy no weaker than
 //! its own, and from a member and release that sequenced none of the range; it asks the qualifying
 //! members of the turn's order first to last, signing each question, gives the sequencer the first it
-//! admits, signed by the member's promotable standby key where the custody quorum reads the schedule listing
-//! one, and pages
-//! `log_check_pending` once while a check stays due, which each verified check ends.
+//! admits, signed by the member's promotable standby key where the custody quorum reads the schedule
+//! listing one, and pages `log_check_pending` once while a check stays due, which each verified check ends.
 
 use super::*;
 
@@ -200,8 +199,8 @@ struct Order {
     reassigned: BTreeSet<AccountId>,
 }
 
-/// The members' promotable standby keys, as the custody quorum reads them.
-struct Listing(std::collections::BTreeMap<AccountId, AccountId>);
+/// The members' promotable standby keys, as the custody quorum reads them, or why its read of one fails.
+struct Listing(std::collections::BTreeMap<AccountId, Result<AccountId, &'static str>>);
 
 /// What the schedule lists as B's promotable standby key.
 #[derive(Clone, Copy)]
@@ -211,6 +210,8 @@ enum Listed {
     Own,
     /// Another key.
     Other,
+    /// Nothing the custody quorum can read.
+    Unread,
 }
 
 /// A following member's answers, and the standby keys it signs them with.
@@ -288,8 +289,8 @@ impl ReleaseQuorum for Listing {
         _at: &'a Observation,
         candidate: AccountId,
     ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
-        let listed = self.0.get(&candidate).copied();
-        Box::pin(async move { Ok(listed) })
+        let listed = self.0.get(&candidate).copied().transpose().map_err(|e| anyhow::anyhow!(e));
+        Box::pin(async move { listed })
     }
 }
 
@@ -310,8 +311,9 @@ async fn first_admitted_listing(b_head: Option<VerifiedHead>, reassigned: &[u8],
     let reassigned = reassigned.iter().map(|byte| AccountId([*byte; 20])).collect();
     let b_key = match listed {
         Listed::None => None,
-        Listed::Own => Some(b.keys.address()),
-        Listed::Other => Some(AccountId([0xee; 20])),
+        Listed::Own => Some(Ok(b.keys.address())),
+        Listed::Other => Some(Ok(AccountId([0xee; 20]))),
+        Listed::Unread => Some(Err("the providers disagree")),
     };
     let listing = Listing(b_key.map(|key| (AccountId([0xb; 20]), key)).into_iter().collect());
     let asker = asker_over((Order { order, delay: Duration::ZERO, reassigned }, listing), &sequencer, due_rx);

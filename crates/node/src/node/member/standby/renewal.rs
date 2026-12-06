@@ -100,6 +100,7 @@ impl Renewal {
             dir,
             written: None,
             unregistered: false,
+            served: None,
             samples: watch::channel(None).0,
             answering: None,
             certificates: None,

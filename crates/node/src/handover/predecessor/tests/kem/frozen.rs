@@ -2,8 +2,8 @@
 //! their messages (`Era`). Each one's challenge, its request schema, which refuses any field it does not know, and its
 //! tags, digests and HPKE suite are written out here, never read from the code under test, so a change to either format
 //! fails these tests as it would fail the upgrade. It checks what that release checks of the successor: the request's
-//! quote over its report data, the standby key's ECDSA signature, and the confirmation by the handed-over key on ECDSA
-//! alone.
+//! quote over its report data, the standby key's ECDSA signature, the admission in its schema, whose signer it recovers
+//! under its digest (`admitted_by`), and the confirmation by the handed-over key on ECDSA alone.
 
 use engine_core::eip712::{self, B256, Signature};
 use hpke::aead::ChaCha20Poly1305;
@@ -66,6 +66,36 @@ pub(in crate::handover::predecessor::tests) struct Request {
     #[serde(default)]
     pub admission: Option<serde_json::Value>,
     pub evidence: serde_json::Value,
+}
+
+/// The admission the releases before hybrid signatures read: every field they know, and no other.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Admission {
+    key: String,
+    release: String,
+    signature: String,
+}
+
+/// The key that signed `admission`, read in the schema of the releases before hybrid signatures and recovered under
+/// their EIP-712 digest of `HandoverAdmission(address key,bytes32 release)` for `domain`; `None` for one whose fields
+/// do not decode or whose signature recovers no key.
+/// Panics on an admission those releases do not parse.
+pub(in crate::handover::predecessor::tests) fn admitted_by(
+    domain: CheckpointDomain,
+    admission: &serde_json::Value,
+) -> Option<AccountId> {
+    let admission: Admission = serde_json::from_value(admission.clone()).expect("an admission the holder reads");
+    let unhex = |text: &str| hex::decode(text.strip_prefix("0x").unwrap_or(text)).ok();
+    let key: [u8; 20] = unhex(&admission.key)?.try_into().ok()?;
+    let release: [u8; 32] = unhex(&admission.release)?.try_into().ok()?;
+    let type_hash = Keccak256::digest(b"HandoverAdmission(address key,bytes32 release)");
+    let mut key_word = [0u8; 32];
+    key_word[12..].copy_from_slice(&key);
+    let struct_hash = Keccak256::digest([type_hash.as_slice(), &key_word, &release].concat());
+    let separator = eip712::domain(domain.chain_id, domain.vault).separator();
+    let digest = Keccak256::digest([b"\x19\x01".as_slice(), separator.as_slice(), &struct_hash].concat());
+    eip712::recover(&B256::from_slice(&digest), &admission.signature.parse().ok()?)
 }
 
 /// What the holder hands over: the keys, or the secrets alone.
@@ -200,6 +230,9 @@ pub(in crate::handover::predecessor::tests) async fn hold_as(
         let signature: Signature = request.standby_signature.as_deref().expect("a standby signature").parse().unwrap();
         let member = B256::from(digest(b"engine.handover.member.v1", domain, &requested));
         assert_eq!(eip712::recover(&member, &signature), Some(standby), "signed by the member's standby key");
+    }
+    if let Some(admission) = &request.admission {
+        assert!(admitted_by(domain, admission).is_some(), "an admission whose signer the holder cannot recover");
     }
     let public_key = hex::decode(&request.public_key).unwrap();
     let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };

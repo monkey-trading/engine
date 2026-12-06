@@ -61,6 +61,8 @@ pub(crate) struct Standby {
     written: Option<(u64, AccountId)>,
     /// Whether the `standby_unregistered` episode is open.
     unregistered: bool,
+    /// When the attestation the member link serves was quoted, and when its collateral lapses.
+    served: Option<attestation::Served>,
     /// The member's trusted time samples, which the member link's vouches check expiries against.
     samples: watch::Sender<Option<Sample>>,
     /// The member's answers to the operator's log checks, which the member link gives on the endpoint.
@@ -186,6 +188,7 @@ impl Standby {
             dir: sealing.dir.clone(),
             written: None,
             unregistered: false,
+            served: None,
             samples: watch::channel(None).0,
             answering,
             certificates: certificate::store(cfg, start).map(|store| (store, metrics)),
@@ -342,9 +345,9 @@ impl Standby {
     }
 
     /// Asks for a vouch and writes the registration, while the schedule does not list the key as
-    /// promotable and no written registration's vouch is still good; once it does, quotes the key's
-    /// attestation for the member link if none is held: from `operator`'s API first,
-    /// then from each member of the turn in effect's set on its handover endpoint. Quotes with
+    /// promotable and no written registration's vouch is still good: from `operator`'s API first,
+    /// then from each member of the turn in effect's set on its handover endpoint. Once it does, quotes the
+    /// key's attestation afresh for the member link when it is due (`attestation`). Quotes with
     /// `attestor` at `reached`, trusted time's lower bound.
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
@@ -369,13 +372,7 @@ impl Standby {
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
                 // key's attestation, which the member link answers with.
-                if self.copy.attestation(key).is_err() {
-                    match request(quoting, attestor, &self.keys, &self.domain, self.candidate, reached).await {
-                        Ok(request) => self.copy.attested(&request),
-                        Err(e) => warn!("quoting the promotable standby key's attestation failed: {e:#}"),
-                    }
-                }
-                return;
+                return self.refresh_attestation(quoting, attestor, reached).await;
             }
             Ok(_) => {}
             Err(e) => return warn!("reading whether the standby key is registered failed: {e:#}"),
@@ -397,7 +394,7 @@ impl Standby {
             Err(e) => return warn!("quoting the standby key for a vouch failed: {e:#}"),
         };
         // The operator takes this member's statuses on it until the registration lands.
-        self.copy.attested(&request);
+        self.serve(&request, reached);
         let Some(registration) = self.vouched(&request, operator).await else {
             return warn!(key = %self.keys.address(), "no operator or member vouched for the standby key: asking again later");
         };
@@ -426,6 +423,7 @@ impl Standby {
     }
 }
 
+mod attestation;
 pub(crate) mod certificate;
 mod keep;
 pub(super) use keep::Kept;
