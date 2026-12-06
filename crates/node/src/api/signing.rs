@@ -164,7 +164,6 @@ impl Signing {
     /// `sign_frame` for a message whose SHA-256 is already known.
     /// Error cases:
     /// - at a chain point, the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)
-    #[expect(clippy::disallowed_methods, reason = "a frame between chain points, which the next point's ML-DSA covers")]
     pub(crate) fn sign_frame_of_hash(
         &self,
         connection: &Connection,
@@ -179,9 +178,15 @@ impl Signing {
                 let HybridSignature { ecdsa, pq } = self.key.sign_hybrid(digest)?;
                 (ecdsa, Some(pq))
             }
-            false => (self.key.sign_chained(digest), None),
+            false => (self.sign_between_points(digest), None),
         };
         Ok(FrameSignature { digest, sig, pq })
+    }
+
+    /// The enclave's ECDSA signature over `digest`, a frame between chain points.
+    #[expect(clippy::disallowed_methods, reason = "a frame between chain points, which the next point's ML-DSA covers")]
+    fn sign_between_points(&self, digest: [u8; 32]) -> String {
+        self.key.sign_chained(digest)
     }
 }
 

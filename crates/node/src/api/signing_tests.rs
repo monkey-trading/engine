@@ -348,6 +348,24 @@ fn the_node_signs_the_published_vectors_byte_for_byte() {
     assert!(responses.iter().filter(valid).count() >= 3 && frames >= 3);
 }
 
+/// A bare chain point is signed whatever trusted time shows, but never while the liveness rule's fence
+/// stops the enclave.
+#[test]
+fn a_fenced_enclave_signs_no_bare_point() {
+    let key = Arc::new(EnclaveKey::test_key());
+    let (gate, cfg) = (crate::liveness::Gate::default(), dev_config());
+    let time = trusted(Arc::new(TestClock::default()));
+    let signing =
+        Signing::new(key, cfg.custody.chain_id, cfg.custody.vault.parse().unwrap(), cfg.api.heartbeat_interval, time);
+    let signing =
+        signing.with_liveness(gate.clone(), tokio::sync::watch::channel(None).1, tokio::sync::watch::channel(None).1);
+    assert!(signing.sign_point([7; 32]).expect("an open gate signs").is_ok());
+    gate.fence(true);
+    assert!(signing.sign_point([7; 32]).is_none(), "the fence stops it");
+    gate.fence(false);
+    assert!(signing.sign_point([7; 32]).is_some());
+}
+
 // ── Helpers ──
 
 /// A sequencer over the dev genesis, and its API answering, and signing, at `NOW` under `api`'s

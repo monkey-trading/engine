@@ -130,7 +130,7 @@ fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_
     let err = verify(&unpointed, Some(&[0, 100, 200, 3_101])).unwrap_err();
     assert_eq!(format!("{err:#}"), "line 4: no ML-DSA signature confirmed frame 1 within 3000 ms");
     let err = verify(&unpointed, Some(&[0, 100])).unwrap_err();
-    assert_eq!(format!("{err:#}"), "2 arrivals for 4 frames");
+    assert_eq!(format!("{err:#}"), "2 arrivals for 4 lines of frames and bare points");
     // A bare point after them, as the server's trusted time halts, confirms them in time.
     let pq = EnclaveKey::test_key().sign_pq(last_digest(&unpointed)).unwrap();
     let point = serde_json::json!({ "type": "point", "n": 3, "pq": pq });

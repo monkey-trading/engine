@@ -164,7 +164,7 @@ pub fn verify_response_files(
 /// of `path_and_query` opened, each at its arrival, or all at once without arrivals, when only the
 /// points and the frame budget are checked.
 /// Error cases:
-/// - a file cannot be read, or the arrivals are not one decimal number a frame
+/// - a file cannot be read, or the arrivals are not one decimal number a line, frame or bare point
 /// - see `verify_saved_frames`
 pub fn verify_frames_file(
     expected: &Expected,
@@ -229,7 +229,12 @@ fn verify_saved_frames(
     let lines: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()).collect();
     ensure!(!lines.is_empty(), "no frames");
     if let Some(arrivals) = arrivals {
-        ensure!(arrivals.len() == lines.len(), "{} arrivals for {} frames", arrivals.len(), lines.len());
+        ensure!(
+            arrivals.len() == lines.len(),
+            "{} arrivals for {} lines of frames and bare points",
+            arrivals.len(),
+            lines.len()
+        );
     }
     let mut count = 0u64;
     for (at, (index, line)) in lines.iter().enumerate() {

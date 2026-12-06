@@ -96,12 +96,13 @@ trading server or with the operator.
    Before each stint, it reads the operator in effect from the registry, reaches it at `https://`
    and its registered API hostname, and verifies it against the vault's signer at the latest block.
    It therefore moves with each daily turn and each election, and with a `setSigner` replacement at
-   an unchanged hostname. Each stint still holds the operator's served ML-DSA key to `pq_key_id`. A
-   promotion or a replacement installs another key, so set `pq_key_id` to the new operator's,
-   verified as step 2 describes, and restart the standby. That includes archive recovery and the copy's first signer. A promotion
+   an unchanged hostname. That includes archive recovery and the copy's first signer. A promotion
    replays the copy against every signer that the vault recorded, rather than against `enclave`. A
    stint that fails within five minutes of a move logs a warning rather than paging, while the new
-   operator comes up. The mirrors and the certificate setting in `[standby]` still apply.
+   operator comes up. The mirrors and the certificate setting in `[standby]` still apply. Each stint
+   still holds the operator's served ML-DSA key to `pq_key_id`. A promotion or a replacement installs
+   another key, so set `pq_key_id` to the new operator's, verified as step 2 describes, and restart
+   the standby.
 
 2. Take the operator's enclave address and ML-DSA key id from a verified attestation, never from the
    operator's word.

@@ -240,8 +240,9 @@ enum Cmd {
         /// The saved frames.
         #[arg(long)]
         frames: PathBuf,
-        /// Each frame's arrival, in milliseconds on one monotonic clock, one a line as the frames are:
-        /// a frame not confirmed within the heartbeat interval and 2 s of its arrival fails. Without
+        /// Each line's arrival, frame or bare point, in milliseconds on one monotonic clock, one a line
+        /// as `--frames` has them: a frame not confirmed within the heartbeat interval and 2 s of its
+        /// arrival fails. Without
         /// it, the frames count as arriving at once, and only their points and the 512-frame budget
         /// are checked.
         #[arg(long)]

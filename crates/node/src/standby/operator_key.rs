@@ -9,15 +9,19 @@
 //! - a rotation-set member takes the key the operator's attestation binds once its own enclave's checks
 //!   pass: the quote binds the bundle, under the member's provider, `[[tee.cpu_models]]` and guest
 //!   policy, as a handover's evidence does (`handover::evidence`); the bundle names the followed enclave,
-//!   the vault's signer; and the release the quote proves belongs to a candidate (`releaseOwner`), which
-//!   only the registry's timelock's approval or installation, or its deployment, makes it, read at the
-//!   latest block a strict majority of the custody providers agrees on. It need not be the release of the
-//!   member the registry names: a member follows the key holder while a down successor's turn waits for
-//!   its skip. A mock quote proves no release, so between mock enclaves only the first two hold. The key
-//!   is taken once for each origin and enclave followed.
+//!   the vault's signer; and the release the quote proves belongs (`releaseOwner`) to the candidate the
+//!   registry names, or belongs to a candidate and signed the newest head, as the key holder a member
+//!   follows while a down successor's turn waits for its skip, read at the latest block a strict majority
+//!   of the custody providers agrees on (`holds_keys`). A mock quote proves no release, so between mock
+//!   enclaves only the first two hold. A member holds the key for the vault's signer and signer epoch it
+//!   was checked under, since the signer's keys move together at a handover: a new origin, as at each
+//!   turn, that presents the same key under the same signer and epoch is followed at once and its quote
+//!   checked in the background, so a turn change waits on no vendor collateral; a new epoch, as a
+//!   promotion makes, or another key is checked in full before anything is followed.
 //!
 //! Once the vault records each signer epoch's PQ key id, a member can read the key's id there instead.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256};
@@ -25,13 +29,21 @@ use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
 use engine_verify::{Attestation, AttestationBundle};
 use engine_wire::{PqPublicKey, Signer};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use tokio::task::JoinHandle;
+use tracing::{info, warn};
 
 use crate::config::{NodeConfig, TeeProvider};
 use crate::custody::StandbyReader;
+use crate::handover::assigned::call;
 use crate::handover::evidence::{self, Evidence, same_policy};
+use crate::handover::quorum::namedOperatorCall;
+use crate::liveness::chain::LivenessDomain;
 use crate::liveness::operator::PeerChecks;
+use crate::liveness::unowned::head_release;
 use crate::standby::{Followed, node_client};
-use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_owner};
+use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_owner, signerEpochCall};
 use crate::tee::MOCK_QUOTE_MARKER;
 use crate::tee::sealing::Release;
 
@@ -40,12 +52,9 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// The most bytes an attestation or its collateral may carry.
 const MAX_BYTES: usize = 1024 * 1024;
 
-/// Where a follower takes the followed operator's ML-DSA key from, and the key it last took.
+/// Where a follower takes the followed operator's ML-DSA key from.
 pub(crate) struct OperatorKeys {
     source: Source,
-    /// The key last taken from an attestation this enclave checked, with the origin and enclave it was
-    /// taken for.
-    held: Option<(String, AccountId, PqPublicKey)>,
 }
 
 /// Where the key comes from.
@@ -55,28 +64,60 @@ enum Source {
     /// None: `[standby].alpha_classical`, the alpha deployment's ECDSA alone.
     Classical,
     /// The key an attestation binds once this enclave's own checks, on this platform, pass.
-    Attested(PeerChecks),
-    /// A key a test fixes.
+    Attested(Box<Attested>),
+    /// A key a test fixes, taken after a delay a test sets.
     #[cfg(test)]
-    Fixed(PqPublicKey),
+    Fixed(PqPublicKey, Duration),
 }
+
+/// A rotation-set member's key source, and the key it holds.
+struct Attested {
+    checks: Arc<PeerChecks>,
+    /// The chain its checks read, connected at the first.
+    chain: Option<Arc<ChainRead>>,
+    held: Option<Held>,
+    /// The background check of a new origin's quote that presented the held key: the origin and the
+    /// task.
+    recheck: Option<(String, JoinHandle<anyhow::Result<PqPublicKey>>)>,
+}
+
+/// The key a member took, for the vault's signer and signer epoch it was checked under, and the origin
+/// whose quote was checked in full. The signer's keys, the ML-DSA key among them, move together at a
+/// handover, so another origin that presents the same key under the same signer and epoch holds them.
+struct Held {
+    enclave: AccountId,
+    epoch: u64,
+    key: PqPublicKey,
+    origin: String,
+}
+
+/// What a member's checks read through the custody quorum: the reader, and the vault's chain id, the
+/// vault and its log heads contract.
+struct ChainRead {
+    reader: StandbyReader,
+    at: (u64, Address, Address),
+}
+
+/// A full check of an operator's quote, for the background or before a key is held.
+type Check = Box<dyn Fn(Followed) -> BoxFuture<'static, anyhow::Result<PqPublicKey>> + Send + Sync>;
 
 impl OperatorKeys {
     /// The key whose id `[standby].pq_key_id` names: a `--standby` node's.
     pub(crate) fn named(id: B256) -> Self {
-        Self { source: Source::Named(id), held: None }
+        Self { source: Source::Named(id) }
     }
 
     /// No key: frames verify by ECDSA alone, for a standby of the alpha deployment only
     /// (`[standby].alpha_classical`).
     pub(crate) fn classical() -> Self {
-        Self { source: Source::Classical, held: None }
+        Self { source: Source::Classical }
     }
 
     /// The key an attestation binds once `checks`, this enclave's provider, CPU models and platform,
     /// pass: a rotation-set member's.
     pub(crate) fn attested(checks: PeerChecks) -> Self {
-        Self { source: Source::Attested(checks), held: None }
+        let attested = Attested { checks: Arc::new(checks), chain: None, held: None, recheck: None };
+        Self { source: Source::Attested(Box::new(attested)) }
     }
 
     /// The key an attestation binds once a mock enclave's checks pass: a mock member's, as the rotation
@@ -90,7 +131,13 @@ impl OperatorKeys {
     /// `key`, whatever the operator serves: for tests whose subject is not the key's source.
     #[cfg(test)]
     pub(crate) fn fixed(key: PqPublicKey) -> Self {
-        Self { source: Source::Fixed(key), held: None }
+        Self::fixed_after(key, Duration::ZERO)
+    }
+
+    /// `fixed`, each take of the key waiting `delay` first, as a slow read of an attestation does.
+    #[cfg(test)]
+    pub(crate) fn fixed_after(key: PqPublicKey, delay: Duration) -> Self {
+        Self { source: Source::Fixed(key, delay) }
     }
 
     /// The identity `followed`'s frames must be signed by: its enclave and the ML-DSA key this source
@@ -99,26 +146,150 @@ impl OperatorKeys {
     /// - the operator's attestation cannot be read or parsed, or serves no ML-DSA key
     /// - by name: the served key's id is not `[standby].pq_key_id`, or the bundle does not bind it to the
     ///   followed enclave
-    /// - by attestation: a check fails (see `attested_key`)
+    /// - by attestation: the chain cannot be read, or a check fails (see `Attested::key`)
     pub(crate) async fn signer(&mut self, cfg: &NodeConfig, followed: &Followed) -> anyhow::Result<Signer> {
-        let key = match &self.source {
+        let key = match &mut self.source {
             Source::Classical => return Ok(Signer::classical_only(followed.enclave.0)),
             Source::Named(id) => named_key(followed, *id).await?,
-            Source::Attested(checks) => match &self.held {
-                Some((origin, enclave, key)) if *origin == followed.origin && *enclave == followed.enclave => {
-                    key.clone()
-                }
-                _ => {
-                    let key = attested_key(cfg, checks, followed).await?;
-                    self.held = Some((followed.origin.clone(), followed.enclave, key.clone()));
-                    key
-                }
-            },
+            Source::Attested(attested) => attested.key(cfg, followed).await?,
             #[cfg(test)]
-            Source::Fixed(key) => key.clone(),
+            Source::Fixed(key, delay) => {
+                tokio::time::sleep(*delay).await;
+                key.clone()
+            }
         };
         Ok(Signer::hybrid(followed.enclave.0, key))
     }
+}
+
+impl Attested {
+    /// The key `followed`'s attestation binds (see `take`), its quote checked on this platform, `checks`,
+    /// and on hardware with its release one that may hold the keys, read through the custody quorum
+    /// (`holds_keys`). A mock quote needs no vendor collateral, so a mock member checks each new origin
+    /// in full first.
+    /// Error cases:
+    /// - on hardware, the node has no `[log_heads]`, or the vault's signer epoch cannot be read
+    /// - see `take` and `checked_key`
+    async fn key(&mut self, cfg: &NodeConfig, followed: &Followed) -> anyhow::Result<PqPublicKey> {
+        let checks = self.checks.clone();
+        if checks.0 == TeeProvider::Mock {
+            if let Some(held) = self.held.as_ref().filter(|held| held.holds_for(followed)) {
+                return Ok(held.key.clone());
+            }
+            let key = checked_key(&checks, followed, (crate::clock::now_ms() / 1000, None), async |_| Ok(())).await?;
+            let (enclave, origin) = (followed.enclave, followed.origin.clone());
+            self.held = Some(Held { enclave, epoch: 0, key: key.clone(), origin });
+            return Ok(key);
+        }
+        let chain = match &self.chain {
+            Some(chain) => chain.clone(),
+            None => self.chain.insert(Arc::new(ChainRead::connect(cfg)?)).clone(),
+        };
+        let epoch = chain.clone().signer_epoch();
+        let check: Check = Box::new(move |followed| {
+            let (chain, checks) = (chain.clone(), checks.clone());
+            Box::pin(async move { attested_key(&chain, &checks, &followed).await })
+        });
+        self.take(followed, epoch, check).await
+    }
+
+    /// The key for `followed`: the held one at the origin it was checked at; at another origin, the
+    /// held one when the vault's signer and signer `epoch` are the ones it was checked under and the
+    /// origin presents it, the origin's quote then checked in the background by `check`, which pages
+    /// Warning `operator_quote_unverified` when it fails; otherwise the key `check` takes in full, before
+    /// anything is followed, as after a promotion's new epoch.
+    /// Error cases:
+    /// - `epoch` fails, the attestation cannot be read, or `check` fails
+    async fn take(
+        &mut self,
+        followed: &Followed,
+        epoch: impl Future<Output = anyhow::Result<u64>>,
+        check: Check,
+    ) -> anyhow::Result<PqPublicKey> {
+        self.collect();
+        if let Some(held) = self.held.as_ref().filter(|held| held.holds_for(followed)) {
+            return Ok(held.key.clone());
+        }
+        let epoch = epoch.await.context("reading the vault's signer epoch")?;
+        if let Some(held) = self.held.as_ref().filter(|held| (held.enclave, held.epoch) == (followed.enclave, epoch)) {
+            let (_, bundle) = served(followed).await?;
+            if bundle.pq_public_key.as_ref() == Some(&held.key) {
+                let key = held.key.clone();
+                if self.recheck.as_ref().is_none_or(|(origin, _)| *origin != followed.origin) {
+                    let checked = rechecked(followed.origin.clone(), key.clone(), check(followed.clone()));
+                    self.recheck = Some((followed.origin.clone(), tokio::spawn(checked)));
+                }
+                return Ok(key);
+            }
+        }
+        let key = check(followed.clone()).await?;
+        let (enclave, origin) = (followed.enclave, followed.origin.clone());
+        self.held = Some(Held { enclave, epoch, key: key.clone(), origin });
+        Ok(key)
+    }
+
+    /// Takes the background check's outcome once it is done: one that took the held key makes its
+    /// origin the held key's, which later stints then follow with no read.
+    fn collect(&mut self) {
+        let Some((origin, task)) = self.recheck.take_if(|(_, task)| task.is_finished()) else { return };
+        if let (Some(Ok(Ok(key))), Some(held)) = (task.now_or_never(), self.held.as_mut())
+            && held.key == key
+        {
+            held.origin = origin;
+        }
+    }
+}
+
+impl Held {
+    /// Whether this key is `followed`'s with no read: the same enclave at the origin it was checked at.
+    fn holds_for(&self, followed: &Followed) -> bool {
+        self.enclave == followed.enclave && self.origin == followed.origin
+    }
+}
+
+impl ChainRead {
+    /// The chain `cfg`'s custody quorum reads.
+    /// Error cases:
+    /// - the node has no `[log_heads]` or `[custody.evm]`, or the vault does not parse
+    fn connect(cfg: &NodeConfig) -> anyhow::Result<Self> {
+        let log_heads = cfg.log_heads.as_ref().context("a member's checks read the chain through [log_heads]")?;
+        let reader = StandbyReader::connect_named(&cfg.custody, log_heads.contract, "operator_key")?;
+        let vault: Address = cfg.custody.vault.parse().context("custody.vault")?;
+        Ok(Self { reader, at: (cfg.custody.chain_id, vault, log_heads.contract) })
+    }
+
+    /// The vault's signer epoch at the latest block a strict majority of the providers agrees on.
+    /// Error cases:
+    /// - the providers have no quorum, or the read fails
+    async fn signer_epoch(self: Arc<Self>) -> anyhow::Result<u64> {
+        let block = self.reader.latest().await?;
+        call(&block, "operator_key_epoch", self.at.1, signerEpochCall {}).await
+    }
+}
+
+/// `check`, the background check of `origin`'s quote, which must take `key`; pages Warning
+/// `operator_quote_unverified` when it does not, and resolves it when it does.
+async fn rechecked(
+    origin: String,
+    key: PqPublicKey,
+    check: BoxFuture<'static, anyhow::Result<PqPublicKey>>,
+) -> anyhow::Result<PqPublicKey> {
+    let checked = check.await.and_then(|taken| {
+        ensure!(taken == key, "it binds another ML-DSA key than the one its signer epoch proved");
+        Ok(taken)
+    });
+    match &checked {
+        Ok(_) => {
+            info!(alert_resolved = "operator_quote_unverified", origin, "the operator's quote at its origin checks")
+        }
+        Err(e) => warn!(
+            alert = "operator_quote_unverified",
+            origin,
+            "following the operator under the ML-DSA key its signer epoch proved, but its quote at this origin \
+             does not check: {e:#}"
+        ),
+    }
+    checked
 }
 
 /// The key `followed`'s attestation serves, once its id is `id` and the bundle binds it to the followed
@@ -139,18 +310,12 @@ async fn named_key(followed: &Followed, id: B256) -> anyhow::Result<PqPublicKey>
 
 /// The key `followed`'s attestation binds, once this enclave's checks on its platform, `checks`, pass
 /// (`checked_key`), at the host's time, which the registry naming the release bounds, and with the
-/// release one the registry's timelock approved or installed, read through the custody quorum (`owned`).
+/// release one that may hold the keys, read through `chain` (`holds_keys`).
 /// Error cases:
 /// - see `checked_key`
-/// - the node has no `[log_heads]`, the chain cannot be read, or no candidate owns the release the quote
-///   proves
-async fn attested_key(cfg: &NodeConfig, checks: &PeerChecks, followed: &Followed) -> anyhow::Result<PqPublicKey> {
-    let approve = async |release: Release| {
-        let log_heads = cfg.log_heads.as_ref().context("a member's checks read the chain through [log_heads]")?;
-        let chain = StandbyReader::connect_named(&cfg.custody, log_heads.contract, "operator_key")?;
-        let vault: Address = cfg.custody.vault.parse().context("custody.vault")?;
-        owned(&chain, (cfg.custody.chain_id, vault), &release).await
-    };
+/// - the chain cannot be read, or the release the quote proves may not hold the keys (see `holds_keys`)
+async fn attested_key(chain: &ChainRead, checks: &PeerChecks, followed: &Followed) -> anyhow::Result<PqPublicKey> {
+    let approve = async |release: Release| holds_keys(&chain.reader, chain.at, &release).await;
     checked_key(checks, followed, (crate::clock::now_ms() / 1000, None), approve).await
 }
 
@@ -194,19 +359,43 @@ async fn checked_key(
     bundle.pq_public_key.context("the operator's attestation binds no ML-DSA key")
 }
 
-/// Requires `release` to belong to a candidate, at the latest block of `chain` a strict majority of the
-/// custody providers agrees on, for the vault `vault` on `chain_id`: only the registry's timelock, by
-/// approving or installing a release, or its deployment makes one belong, and it then belongs for good,
-/// so the release holding the keys counts whichever member's turn the registry names.
+/// Requires `release` to be one that may hold the keys, at the latest block of `chain` a strict majority of
+/// the custody providers agrees on, for the vault `vault` on `chain_id` and its `log_heads`: a release that
+/// belongs (`releaseOwner`) to the candidate the registry names, or one that belongs to a candidate and
+/// signed the signer epoch's newest head, as the key holder a member follows while a down successor's turn
+/// waits for its skip. The second branch rests on a head that `LogHeads` took only under the vault's current
+/// signer key, which a host without that key cannot forge, so it admits only the release that holds the keys.
+/// Only the registry's timelock, by approving or installing a release, or its deployment makes a release
+/// belong to a candidate, and it belongs for good, so a release the named candidate has moved off still
+/// passes. That is safe because the bundle must also name the vault's signer: a release's code binds only
+/// its own keys, so only an enclave that holds the signer's keys can produce one, and a superseded release
+/// holds them only until its handover ends.
 /// Error cases:
-/// - the providers have no quorum, a read fails, or no candidate owns the release
-async fn owned(chain: &impl StandbyChain, (chain_id, vault): (u64, Address), release: &Release) -> anyhow::Result<()> {
+/// - the providers have no quorum, or a read fails
+/// - the release belongs to no candidate, or to another than the registry names and signed no newest head
+async fn holds_keys(
+    chain: &impl StandbyChain,
+    (chain_id, vault, log_heads): (u64, Address, Address),
+    release: &Release,
+) -> anyhow::Result<()> {
     let block = chain.latest().await?;
     let domain = StandbyDomain::at(&block, chain_id, vault).await?;
     let id = B256::from(release.id());
-    if release_owner(&block, &domain, id).await?.is_none() {
-        bail!("the operator's quote proves release {id}, which the registry's timelock never approved or installed");
+    let owner = release_owner(&block, &domain, id).await?;
+    let Some(owner) = owner else {
+        bail!("the operator's quote proves release {id}, which the registry's timelock never approved or installed")
+    };
+    let named = call(&block, "operator_key_named", domain.registry, namedOperatorCall {}).await?;
+    if owner.0 == named.candidate.0.0 {
+        return Ok(());
     }
+    let epoch = call(&block, "operator_key_epoch", vault, signerEpochCall {}).await?;
+    let newest = head_release(&block, &LivenessDomain { standby: domain, log_heads }, epoch).await?;
+    ensure!(
+        newest == id,
+        "the operator's quote proves release {id}, which belongs to candidate {owner}, not the candidate the \
+         registry names, and signed no newest head"
+    );
     Ok(())
 }
 

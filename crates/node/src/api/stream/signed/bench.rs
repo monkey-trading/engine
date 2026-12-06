@@ -50,7 +50,7 @@ async fn rollover_frame_cost() {
         let mut bytes = 0;
         for framing in &mut framings {
             let json = serde_json::to_string(&msg).unwrap();
-            bytes = framing.frame(json).unwrap().len();
+            bytes = framing.frame(json).unwrap().frame.len();
             black_box(&bytes);
         }
         let per_subscriber = began.elapsed();
@@ -86,7 +86,7 @@ async fn chain_point_cost_at_256_connections() {
             tokio::time::advance(std::time::Duration::from_secs(1) / rate).await;
             let began = Instant::now();
             for framing in &mut framings {
-                points += usize::from(black_box(framing.frame(msg.clone()).unwrap()).contains(r#","pq":"#));
+                points += usize::from(black_box(framing.frame(msg.clone()).unwrap().frame).contains(r#","pq":"#));
             }
             busy += began.elapsed();
         }

@@ -214,9 +214,12 @@ impl Follower {
         self.copied.admit(followed.enclave);
         self.replica.admit(followed.enclave);
         self.forget_opened();
+        // The key's read and the stream share the stint's one budget.
+        let started = tokio::time::Instant::now();
         let signer = self.signer(cfg, followed, (budget, None)).await?;
-        let (link, following) = (self.link.as_ref(), (followed, &signer));
-        match follow(&mut self.writer, &mut self.copied, cfg, following, budget, Some(&mut self.replica), link).await {
+        let (link, following, left) =
+            (self.link.as_ref(), (followed, &signer), budget.saturating_sub(started.elapsed()));
+        match follow(&mut self.writer, &mut self.copied, cfg, following, left, Some(&mut self.replica), link).await {
             Err(e) if before_served(&e) => self.catch_up(followed).await,
             followed => followed,
         }
@@ -259,6 +262,7 @@ impl Follower {
                 self.replica.admit(followed.enclave);
                 let followed_now = match self.signer(cfg, followed, (left, Some(until.clone()))).await {
                     Ok(signer) => {
+                        let left = budget.saturating_sub(started.elapsed());
                         let (stint, link) = ((left, Some(until.clone())), self.link.as_ref());
                         let following = (followed, &signer);
                         let replica = Some(&mut self.replica);

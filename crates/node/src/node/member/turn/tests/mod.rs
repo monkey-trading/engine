@@ -297,8 +297,8 @@ impl Sampling for Time {
 struct Operator {
     host: String,
     connected: Arc<AtomicUsize>,
-    /// How many times a member read the attestation.
-    attested: Arc<AtomicUsize>,
+    /// The enclave address the stand-in's attestation names.
+    enclave: Arc<Mutex<[u8; 20]>>,
 }
 
 impl Operator {
@@ -320,7 +320,7 @@ impl Operator {
         let host = listener.local_addr().unwrap().to_string();
         let connected = Arc::new(AtomicUsize::new(0));
         let (counted, from_start) = (connected.clone(), Arc::new(AtomicBool::new(from_start)));
-        let attested = Arc::new(AtomicUsize::new(0));
+        let enclave = Arc::new(Mutex::new(EnclaveKey::test_key().address()));
         let app = Router::new()
             .route(
                 "/v1/stream",
@@ -330,25 +330,15 @@ impl Operator {
                     async move { ws.on_upgrade(move |socket| stream(socket, uri, log, from_start, held)) }
                 }),
             )
-            .route("/v1/attestation", attestation(attested.clone()));
+            .route("/v1/attestation", attestation(enclave.clone()));
         let api = dev_config().api;
         let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
         tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-        Self { host, connected, attested }
+        Self { host, connected, enclave }
     }
 
     fn connections(&self) -> usize {
         self.connected.load(Ordering::SeqCst)
-    }
-
-    /// Waits until a member has read the stand-in's attestation `count` times.
-    async fn wait_for_attestations(&self, count: usize) {
-        crate::test_support::wait_for("the member's attestation reads", async {
-            while self.attested.load(Ordering::SeqCst) < count {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await;
     }
 
     /// Waits until the stand-in has taken `count` connections.
@@ -427,15 +417,15 @@ async fn archive(log: &std::path::Path) -> String {
     url
 }
 
-/// `GET /v1/attestation` of a stand-in operator: the published mock key's mock attestation, each read
-/// counted in `attested`.
-fn attestation(attested: Arc<AtomicUsize>) -> axum::routing::MethodRouter {
-    let key = EnclaveKey::test_key();
-    let bundle = key.attestation_bundle([0; 32], [0; 32]);
-    let served = serde_json::to_string(&crate::tee::attest_bundle(&crate::tee::MockAttestor, &bundle).unwrap());
-    let served = served.unwrap();
+/// `GET /v1/attestation` of a stand-in operator: a mock attestation of the published mock key's ML-DSA key
+/// for the address `enclave` holds, the published mock key's unless a test names another.
+fn attestation(enclave: Arc<Mutex<[u8; 20]>>) -> axum::routing::MethodRouter {
     get(move || {
-        attested.fetch_add(1, Ordering::SeqCst);
-        std::future::ready(served.clone())
+        let bundle = engine_verify::AttestationBundle {
+            enclave_address: *enclave.lock().unwrap(),
+            ..EnclaveKey::test_key().attestation_bundle([0; 32], [0; 32])
+        };
+        let served = crate::tee::attest_bundle(&crate::tee::MockAttestor, &bundle).unwrap();
+        std::future::ready(serde_json::to_string(&served).unwrap())
     })
 }

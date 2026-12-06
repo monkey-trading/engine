@@ -2123,8 +2123,10 @@ fails to verify.
 `engine.hybrid.v1` and the same digest, as `X-Engine-Signature-PQ` carries it. Since each digest
 hashes the one before it, a frame with `pq` is a chain point that confirms itself and every frame
 before it on the connection. The server places one on every heartbeat, on its `close` frame, and on
-the first message frame once a second, or 128 frames, have passed since the last. No frame waits for
-one.
+the first message frame once a second, 128 frames, or 64 KiB of messages have passed since the last.
+A message of 64 KiB or more goes alone: the server first sends a bare chain point over the frames
+before it, described below, and the message's own frame is a chain point. So however slow the
+client's link, no frame waits behind a long transfer for its point. No frame waits for one.
 
 A client may show a frame as soon as its ECDSA signature verifies, and holds it as confirmed once a
 chain point covers it. It requires chain points because the attestation it verified names the ML-DSA
@@ -2137,11 +2139,12 @@ chain point remain unconfirmed. Only the alpha deployment's frames verify withou
 only for a client configured for that deployment: its releases attest no ML-DSA key and send version
 1 frames, which carry none.
 
-When the server's time stops being trustworthy, it can sign no new frame, but it first sends a chain
-point over the last frame it sent, bare, outside any frame: `{"type": "point", "n": <n>, "pq": "…"}`.
-The signature covers that frame's digest, which already holds its time, so no frame stays unconfirmed
-into the halt. A client routes each message by its top-level `type` before it reads it as a frame:
-`point` for a bare point, `log_head` for a bare log head, and anything else as a frame.
+A bare chain point is a chain point over the last frame the server sent, outside any frame:
+`{"type": "point", "n": <n>, "pq": "…"}`. The signature covers that frame's digest, which already holds
+its time. The server sends one before a long message, as above, and when its time stops being
+trustworthy: it can then sign no new frame, so its bare point leaves no frame unconfirmed into the
+halt. A client routes each message by its top-level `type` before it reads it as a frame: `point` for
+a bare point, `log_head` for a bare log head, and anything else as a frame.
 
 After a connection ends, a client resumes with `after` set to the offset of the newest log message that
 a chain point confirmed, the verifier's confirmed offset. It replaces whatever it showed after that
@@ -2151,8 +2154,8 @@ the unconfirmed ones again, so none of them would ever be confirmed or contradic
 
 `engine verify-frames` checks a saved connection, one frame or bare point a line, under the key from
 `--attestation`, `--pq-key` or, for the alpha deployment alone, `--classical-only`.
-`--arrivals <file>` gives each frame's arrival in milliseconds on one monotonic clock, one a line,
-which the deadline is checked against, and `--heartbeat-interval-ms` the server's heartbeat
+`--arrivals <file>` gives each line's arrival, frame or bare point, in milliseconds on one monotonic
+clock, one a line in the order of the saved lines, which the deadline is checked against, and `--heartbeat-interval-ms` the server's heartbeat
 interval, 5,000 by default. Without `--arrivals`, only the chain points and the 512-frame budget are
 checked. It prints
 `verified: <count> frames, n 0 to <last>, signed by 0x… and ML-DSA key 0x…; confirmed through n <c>`,

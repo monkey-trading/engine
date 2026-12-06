@@ -247,8 +247,9 @@ an index: load only the rule whose hint matches the current action.
   verifier refuses a failed point and an unconfirmed frame still waiting after the heartbeat interval plus
   `PQ_GRACE_MS` (2 s), or `PQ_FRAME_BUDGET` (512) frames, the server's heartbeat at most
   `MAX_HEARTBEAT_INTERVAL_MS` (5 s) and its points every heartbeat, its close, and a message frame once
-  `PQ_POINT_INTERVAL_MS` (1 s) or `PQ_POINT_FRAMES` (128) frames have passed, and a bare point over the
-  last frame as trusted time halts the frames.
+  `PQ_POINT_INTERVAL_MS` (1 s), `PQ_POINT_FRAMES` (128) frames or `PQ_POINT_BYTES` (64 KiB) of messages
+  have passed, and a bare point over the last frame as trusted time halts the frames and before a message
+  of `PQ_POINT_BYTES` or more, which goes alone, a point itself.
   `hybrid.rs` is the hybrid rule every verifier shares: a `Signer` is an address and an ML-DSA-65
   `PqPublicKey` (its PQ key id the keccak-256 of the 1,952-byte key), or, only where a caller names
   it, `Signer::classical_only`; `verify_hybrid` checks ECDSA over a digest first, then ML-DSA-65 (pure,
@@ -402,8 +403,9 @@ an index: load only the rule whose hint matches the current action.
   frames numbered per connection, chained and bound to the opening request, with heartbeats, ECDSA on
   each (`EnclaveKey::sign_chained`) and ML-DSA at its chain points (`sign_hybrid`): every heartbeat, a
   signed `close` frame before a close the server makes while it can sign, and a message frame once a
-  second or 128 frames have passed since the last, and a bare point over the last frame as trusted time
-  halts the frames, with `api.heartbeat_interval` from 1 s to 5 s;
+  second, 128 frames or 64 KiB of messages have passed since the last, and a bare point over the last
+  frame as trusted time halts the frames and before a message of 64 KiB or more, which goes alone, with
+  `api.heartbeat_interval` from 1 s to 5 s;
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
@@ -522,7 +524,8 @@ an index: load only the rule whose hint matches the current action.
   (`verify/`: `engine verify-attestation` loads or fetches (`verify/fetch.rs`) what `engine-verify`
   checks and passes the system clock; `engine replay --attestation` requires every checkpoint
   signer to have passed it, one attestation per signer when the log spans a change of signer; a mock quote never verifies; `verify/refresh.rs` fetches the node's own
-  quote's vendor certificate chain and revocation list in the background, checks and bounds them,
+  quote's vendor certificate chain and revocation list in the background, checks and bounds them, a
+  failed fetch retried from 5 s, doubling to 5 minutes,
   and serves them at `/v1/attestation/collateral` for a verifier that cannot call the vendor, which
   pins the roots itself), the enclave's hybrid identity (`tee/mod.rs`: `EnclaveKey` holds the secp256k1 key, an ML-DSA-65 key
   pair on aws-lc-rs from its seed, and the journal key, from which the marks cache's key derives;
@@ -599,8 +602,9 @@ an index: load only the rule whose hint matches the current action.
   standby (`standby/`: a `--standby` node follows the operator in effect's signed stream, its chain points
   under the ML-DSA key whose id `[standby] pq_key_id` names, or ECDSA alone for the alpha's
   `alpha_classical`, and a member under the key the operator's attestation binds once its enclave's checks
-  of the quote, the vault's signer and the release's owner in the registry pass
-  (`standby/operator_key.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
+  of the quote, the vault's signer and the release's owner, the named candidate or the newest head's, pass,
+  held for the vault's signer and signer epoch, so a new origin presenting it under them is followed at
+  once and its quote checked behind, Warning `operator_quote_unverified` (`standby/operator_key.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
   (`standby/backfill.rs`: a cold start's backfill must replay as the takeover replays the copy before
   it is followed, and one that does not is set aside and backfilled from the operator alone, Critical
   `standby_backfill_refused`),

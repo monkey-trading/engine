@@ -50,9 +50,13 @@ pub type Served = watch::Receiver<Option<Bytes>>;
 
 /// How long one refresh may take in all, however many attempts its fetches make.
 const REFRESH_DEADLINE: Duration = Duration::from_secs(5 * 60);
-/// How soon a failed refresh is tried again, when sooner than the configured cadence; also the
-/// shortest wait before refreshing a list that is close to its `nextUpdate`.
+/// The longest wait before a failed refresh is tried again, when sooner than the configured cadence;
+/// also the shortest wait before refreshing a list that is close to its `nextUpdate`.
 const SHORT_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How soon a first failed refresh is tried again; each failure in a row after it doubles the wait, up
+/// to `SHORT_WAIT`. Until its first refresh a node serves no collateral, and a member's check of its
+/// quote, as at a turn, waits on it.
+const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// How long a node may go without any collateral before failing fetches page, however long the
 /// refresh cadence is.
 const FIRST_FETCH_PAGE_AFTER: Duration = Duration::from_secs(30 * 60);
@@ -123,6 +127,7 @@ impl Relay {
         let collateral = Collateral::new(&self.kds_base, &self.processor)?;
         // The held list's `nextUpdate` in Unix seconds, once a refresh has succeeded.
         let mut held: Option<Option<i64>> = None;
+        let mut failures = 0u32;
         loop {
             let wait = match self.refresh_once(&collateral).await {
                 Ok(fetched) => {
@@ -150,7 +155,7 @@ impl Relay {
                             info!(alert_resolved = "cpu_model_unlisted", "tee.cpu_models admits this node's CPU model")
                         }
                     }
-                    held = Some(fetched.next_update);
+                    (held, failures) = (Some(fetched.next_update), 0);
                     self.served.send_replace(Some(fetched.json));
                     next_wait(self.refresh, fetched.next_update, unix_now())
                 }
@@ -162,7 +167,8 @@ impl Relay {
                             "attestation collateral is stale or missing and refreshing fails: {err:#}"
                         );
                     }
-                    self.refresh.min(SHORT_WAIT)
+                    failures = failures.saturating_add(1);
+                    retry_wait(self.refresh, failures)
                 }
             };
             sleep(wait).await;
@@ -213,7 +219,28 @@ pub(super) fn next_wait(refresh: Duration, next_update: Option<i64>, now_secs: i
     refresh.min(half_left.max(SHORT_WAIT.min(refresh)))
 }
 
+/// How long to wait after the `failures`th failed refresh in a row: `FIRST_RETRY`, doubling with each
+/// failure after it up to `SHORT_WAIT`, and never past the configured cadence, `refresh`.
+pub(super) fn retry_wait(refresh: Duration, failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    FIRST_RETRY.saturating_mul(1 << doublings).min(SHORT_WAIT).min(refresh)
+}
+
 /// The host's clock in Unix seconds, for dates only: a skew makes the node refuse or page, never accept.
 fn unix_now() -> i64 {
     (crate::clock::now_ms() / 1000) as i64
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_refresh_is_tried_again_from_seconds_doubling_to_five_minutes() {
+        let daily = Duration::from_secs(24 * 3600);
+        let waits: Vec<u64> = (1..=8).map(|failures| retry_wait(daily, failures).as_secs()).collect();
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300]);
+        assert_eq!(retry_wait(daily, u32::MAX), SHORT_WAIT, "however many in a row");
+        assert_eq!(retry_wait(Duration::from_secs(20), 4), Duration::from_secs(20), "never past the cadence");
+    }
 }

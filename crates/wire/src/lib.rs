@@ -39,8 +39,8 @@ use sha3::{Digest, Keccak256};
 mod frames;
 pub use frames::{
     BarePoint, CLASSICAL_FRAME_VERSION, Connection, FRAME_TAG, FRAME_VERSION, FrameError, FrameVerifier,
-    MAX_HEARTBEAT_INTERVAL_MS, PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS, SignedFrame,
-    frame_digest, frame_digest_of_hash,
+    MAX_HEARTBEAT_INTERVAL_MS, PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_BYTES, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS,
+    SignedFrame, frame_digest, frame_digest_of_hash,
 };
 mod hybrid;
 pub use hybrid::{

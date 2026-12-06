@@ -195,7 +195,7 @@ async fn the_stream_refuses_a_signed_flag_other_than_1_or_a_missing_or_malformed
 // ── Helpers ──
 
 /// A held head at `seq`, signed under epoch 1.
-fn held(seq: u64) -> crate::log_heads::SignedHead {
+pub(super) fn held(seq: u64) -> crate::log_heads::SignedHead {
     use crate::log_heads::{Head, HeadV2, Hold};
     let head = HeadV2 {
         head: Head { seq, link: alloy::primitives::B256::repeat_byte(7) },
@@ -305,7 +305,9 @@ async fn a_frame_from_shared_parts_is_the_frame_serde_writes() {
     for (n, msg) in ["", "{}", r#"{"a":"b\"c"}"#, big.as_str()].into_iter().enumerate() {
         let escaped = serde_json::to_string(msg).unwrap();
         let sha256: [u8; 32] = sha2::Sha256::digest(msg.as_bytes()).into();
-        let made = framing.frame_parts(&sha256, &escaped).unwrap();
+        let Framed { before: None, frame: made } = framing.frame_parts(&sha256, &escaped).unwrap() else {
+            panic!("message {n} is under PQ_POINT_BYTES")
+        };
         let pq = serde_json::from_str::<SignedFrame>(&made).unwrap().pq;
         // The first frame is a chain point, and the next three, within a second, are not.
         assert_eq!(pq.is_some(), n == 0, "message {n}");

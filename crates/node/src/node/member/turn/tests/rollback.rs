@@ -46,7 +46,7 @@ async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
     let host = listener.local_addr().unwrap().to_string();
     let connected = Arc::new(AtomicUsize::new(0));
     let (counted, log) = (connected.clone(), log.to_owned());
-    let attested = Arc::new(AtomicUsize::new(0));
+    let enclave = Arc::new(Mutex::new(EnclaveKey::test_key().address()));
     let app = Router::new()
         .route(
             "/v1/stream",
@@ -55,11 +55,11 @@ async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
                 async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats)) }
             }),
         )
-        .route("/v1/attestation", attestation(attested.clone()));
+        .route("/v1/attestation", attestation(enclave.clone()));
     let api = dev_config().api;
     let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
     tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-    Operator { host, connected, attested }
+    Operator { host, connected, enclave }
 }
 
 /// Serves connection `n` of `rolled_back_then`.

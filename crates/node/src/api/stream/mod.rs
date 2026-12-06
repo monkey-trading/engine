@@ -42,7 +42,7 @@ mod start;
 mod status;
 use notice::NoticeFeed;
 use quotes::Quotes;
-use signed::{Framing, close_signed, halted, next_heartbeat};
+use signed::{Framed, Framing, close_signed, halted, next_heartbeat};
 use status::StatusFeed;
 
 /// Subscribers reading a batch from disk at once, each holding one checked chunk of a segment while
@@ -337,7 +337,7 @@ async fn send_feed<S: Sink<Message> + Unpin>(
                             return;
                         }
                     };
-                    if !send_text(sink, heartbeat, send_timeout, None).await {
+                    if !send_framed(sink, heartbeat, send_timeout, None).await {
                         return;
                     }
                     continue;
@@ -348,14 +348,14 @@ async fn send_feed<S: Sink<Message> + Unpin>(
             };
             // Quotes exist only on a signed connection.
             for text in texts {
-                let text = match framing.as_mut() {
+                let framed = match framing.as_mut() {
                     Some(framing) => match framing.frame(text) {
-                        Ok(frame) => frame,
+                        Ok(framed) => framed,
                         Err(unsigned) => return halted(sink, framing, (unsigned, None), send_timeout).await,
                     },
-                    None => text,
+                    None => Framed::alone(text),
                 };
-                if !send_text(sink, text, send_timeout, None).await {
+                if !send_framed(sink, framed, send_timeout, None).await {
                     return;
                 }
             }
@@ -375,10 +375,10 @@ async fn send_feed<S: Sink<Message> + Unpin>(
         };
         // Closing rather than skipping keeps the subscriber's view gap-free; it can resume.
         // The encoding, hash and escaping are made once by the first subscriber to send the message.
-        let text = match framing.as_mut() {
+        let framed = match framing.as_mut() {
             Some(framing) => match msg.framed() {
                 Ok(framed) => match framing.frame_parts(&framed.sha256, &framed.escaped) {
-                    Ok(frame) => frame,
+                    Ok(framed) => framed,
                     Err(unsigned) => return halted(sink, framing, (unsigned, Some(msg.offset)), send_timeout).await,
                 },
                 Err(e) => {
@@ -388,11 +388,11 @@ async fn send_feed<S: Sink<Message> + Unpin>(
                 }
             },
             None => match msg.json() {
-                Ok(json) => json.to_owned(),
+                Ok(json) => Framed::alone(json.to_owned()),
                 Err(e) => return encode_failed(&msg, e),
             },
         };
-        if !send_text(sink, text, send_timeout, Some(msg.offset)).await {
+        if !send_framed(sink, framed, send_timeout, Some(msg.offset)).await {
             return;
         }
         note_sent(timed.as_ref(), &msg);
@@ -449,6 +449,22 @@ async fn left_the_host<S: Sink<Message> + Unpin>(
     close_signed(sink, framing, reason, send_timeout).await;
     let close = Message::Close(Some(CloseFrame { code: close_code::NORMAL, reason: reason.into() }));
     let _ = timeout(send_timeout, sink.send(close)).await;
+}
+
+/// Sends `framed`, the message at `offset` or a heartbeat, after the bare point before it; `false` once
+/// the subscriber has disconnected or stopped reading for `send_timeout`.
+async fn send_framed<S: Sink<Message> + Unpin>(
+    sink: &mut S,
+    Framed { before, frame }: Framed,
+    send_timeout: Duration,
+    offset: Option<Offset>,
+) -> bool {
+    if let Some(point) = before
+        && !send_text(sink, point, send_timeout, offset).await
+    {
+        return false;
+    }
+    send_text(sink, frame, send_timeout, offset).await
 }
 
 /// Sends `text`, the message at `offset` or a heartbeat; `false` once the subscriber has

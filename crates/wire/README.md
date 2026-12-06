@@ -80,8 +80,8 @@ The server signs its host's clock only while that clock is within its drift boun
 so a signed time is accurate to within that bound. Without trusted time, the server signs nothing.
 A stream connection opened with `heads=1` on a server that holds a daily operator turn stays open
 then, and receives each log head bare, as `{"type":"log_head",…}` outside any frame, since a head
-carries its own signature. Before any connection's frames stop, the server sends a bare chain point
-over the last of them. `FrameVerifier::verify_text` refuses a message that is not a frame and then
+carries its own signature. When trusted time halts a connection's frames, and before a message of
+`PQ_POINT_BYTES` (64 KiB) or more, the server sends a bare chain point over the last frame it sent. `FrameVerifier::verify_text` refuses a message that is not a frame and then
 every frame after it, so a client reads each message's top-level `type` first: a bare point goes to
 `confirm_text`, a bare head is checked by its own signature, and only frames go to `verify_text`.
 

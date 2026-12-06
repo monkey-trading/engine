@@ -2,8 +2,10 @@
 //! it, so an ML-DSA signature over one frame's digest covers that frame and every frame before it on
 //! the connection: a chain point. The server signs ECDSA on every frame and ML-DSA on chain points,
 //! which go in the frame's `pq`: every heartbeat, a close, and a data frame once
-//! `PQ_POINT_INTERVAL_MS` or `PQ_POINT_FRAMES` frames have passed since the last point, whichever comes
-//! first. No frame waits for a point.
+//! `PQ_POINT_INTERVAL_MS`, `PQ_POINT_FRAMES` frames or `PQ_POINT_BYTES` have passed since the last point,
+//! whichever comes first. A message of `PQ_POINT_BYTES` or more goes alone between points, after a bare
+//! point (`BarePoint`) over the frames before it, so none of them waits behind its transfer. No frame waits
+//! for a point.
 //!
 //! A client shows a frame as soon as its ECDSA signature verifies, and holds it as confirmed once a
 //! chain point covers it. Its `FrameVerifier` fails the connection at a point whose ML-DSA signature does
@@ -12,8 +14,8 @@
 //! client drives that deadline (`FrameVerifier::check`), so a connection that falls silent while it holds
 //! an unconfirmed frame fails too. A connection that ends with frames after its last point leaves them
 //! unconfirmed (`FrameVerifier::unconfirmed`). A server whose trusted time halts sends, bare, a point over
-//! the last frame it sent (`BarePoint`), which needs no new time, so no frame stays unconfirmed into the
-//! halt. A client resumes a connection after the offset of the last log message a point confirmed
+//! the last frame it sent, which needs no new time, so no frame stays unconfirmed into the halt. A client
+//! resumes a connection after the offset of the last log message a point confirmed
 //! (`FrameVerifier::confirmed_offset`), and takes what the new connection sends again in place of what it
 //! showed after it. Whether a point is required follows from the identity the verifier holds, never from
 //! the frames: a `Signer::classical_only` verifier, for the alpha deployment's releases alone, reads no
@@ -43,6 +45,12 @@ pub const PQ_POINT_INTERVAL_MS: u64 = 1_000;
 /// A data frame is a chain point once this many frames have passed since the last point: the frame
 /// this many places after it.
 pub const PQ_POINT_FRAMES: u64 = 128;
+/// A data frame is a chain point once its escaped message and those since the last point reach this many
+/// bytes, and a message this long goes alone between points: a bare point over the frames before it
+/// first, then its frame, a point. So under twice this crosses the link between a frame's arrival and the
+/// point that confirms it, about 1 s at 1 Mbit/s, however long one message is. A typical log entry's frame
+/// is under 1 KiB, so `PQ_POINT_FRAMES` places most points.
+pub const PQ_POINT_BYTES: usize = 64 * 1024;
 /// A verifier fails a connection whose oldest unconfirmed frame and the frames after it reach this many
 /// with no chain point among them.
 pub const PQ_FRAME_BUDGET: u64 = 512;
@@ -73,9 +81,10 @@ pub struct SignedFrame {
     pub pq: Option<String>,
 }
 
-/// A chain point the server sends bare, outside any frame, when trusted time halts the frames: the
-/// ML-DSA-65 signature over `engine.hybrid.v1` and the digest of frame `n`, the last it sent, which
-/// confirms it and every frame before it. As JSON, `{"type":"point","n":…,"pq":"…"}`.
+/// A chain point the server sends bare, outside any frame, when trusted time halts the frames and before
+/// a message of `PQ_POINT_BYTES` or more: the ML-DSA-65 signature over `engine.hybrid.v1` and the digest
+/// of frame `n`, the last it sent, which confirms it and every frame before it. As JSON,
+/// `{"type":"point","n":…,"pq":"…"}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "PointJson", from = "PointJson")]
 pub struct BarePoint {

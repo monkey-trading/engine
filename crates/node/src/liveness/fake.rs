@@ -8,6 +8,7 @@ use alloy::sol_types::SolCall;
 use anyhow::{bail, ensure};
 use engine_core::types::AccountId;
 
+use crate::handover::quorum::{namedOperatorCall, namedOperatorReturn};
 use crate::liveness::chain::{
     LivenessDomain, currentSetIdCall, fallbackBlockCall, fallbackHashCall, headsCall, headsReturn, keyHolderCall,
     latestMarkCall, latestMarkReturn, livenessCall, livenessReturn, pendingSetIdCall, promotionDueAtCall,
@@ -256,6 +257,10 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
         })
     } else if to == REGISTRY && is::<releaseApprovedCall>(data) {
         releaseApprovedCall::abi_encode_returns(&chain.approved)
+    } else if to == REGISTRY && is::<namedOperatorCall>(data) {
+        let (candidate, release) = (chain.named.0, chain.release);
+        let named = namedOperatorReturn { candidate, adminKey: Address::ZERO, release, since: 0 };
+        namedOperatorCall::abi_encode_returns(&named)
     } else if to == REGISTRY && is::<releaseOwnerCall>(data) {
         let release = releaseOwnerCall::abi_decode(data)?.release;
         let owner = chain.owners.iter().find(|(owned, _)| *owned == release).map(|(_, owner)| *owner);
