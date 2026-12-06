@@ -46,6 +46,7 @@ pub(crate) use cut::{cut_marked, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
+#[cfg(test)]
 use follow::follow;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
@@ -215,10 +216,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
         copied.admit(operator.enclave);
         // The copy's last command is the resume point, so an error mid-stint never duplicates
         // appends: the next stint re-requests from it.
-        let followed = match keys.signer(cfg, &operator).await.context("the operator's ML-DSA key") {
-            Ok(signer) => follow(&mut writer, &mut copied, cfg, (&operator, &signer), STINT, None, None).await,
-            Err(e) => Err(e),
-        };
+        let followed = follow::standby_stint(&mut writer, &mut copied, cfg, (&mut keys, &operator), STINT).await;
         if let Err(e) = &followed
             && catch_up::before_served(e)
         {

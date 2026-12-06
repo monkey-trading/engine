@@ -101,13 +101,24 @@ pub(super) async fn follow_until(
     let connector = tokio_tungstenite::Connector::Rustls(tls(followed.danger_accept_invalid_certs)?);
     let connect = tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, Some(connector));
     let connect = timeout(FETCH_TIMEOUT, connect);
-    // A stint that `until` ends while it still connects ends there, with nothing appended.
-    let connected = match until.clone() {
-        Some(mut until) => tokio::select! {
-            connected = connect => connected,
-            _ = until.wait_for(|ended| *ended) => anyhow::bail!("following ended before the stream at {url} connected"),
-        },
-        None => connect.await,
+    // The budget runs from here, so the handshake spends it too; a stint that `until` or the budget ends
+    // while it still connects ends there, with nothing appended.
+    let deadline = async move {
+        let ended = async {
+            match until {
+                Some(mut until) => _ = until.wait_for(|ended| *ended).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = sleep(budget) => {}
+            () = ended => {}
+        }
+    };
+    pin_mut!(deadline);
+    let connected = tokio::select! {
+        connected = connect => connected,
+        () = &mut deadline => anyhow::bail!("following ended before the stream at {url} connected"),
     };
     let (mut stream, _) = match connected.context("connecting to the stream timed out")? {
         Ok(connected) => connected,
@@ -138,19 +149,6 @@ pub(super) async fn follow_until(
     let elapsed = move || u64::try_from(opened.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut deadlines = interval(DEADLINE_CHECK);
     deadlines.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let deadline = async move {
-        let ended = async {
-            match until {
-                Some(mut until) => _ = until.wait_for(|ended| *ended).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            () = sleep(budget) => {}
-            () = ended => {}
-        }
-    };
-    pin_mut!(deadline);
     copied.begin();
     // The last command the copy appended in this stint, with the cumulative prefix after it: what a
     // sync makes durable, never what the replica applied before an append that failed.
@@ -333,6 +331,25 @@ pub(super) fn signed_head(
     link.saw(signed.epoch, signed.head.head);
     link.signed_head(signed);
     Ok(())
+}
+
+/// One follow stint of a `--standby` node: the operator's key read, the connection and the stream share
+/// one deadline, `budget` from now.
+/// Error cases:
+/// - the key read takes the budget or fails, or see `follow`
+pub(super) async fn standby_stint(
+    writer: &mut LogWriter,
+    copied: &mut Chain,
+    cfg: &NodeConfig,
+    (keys, operator): (&mut super::OperatorKeys, &super::operator::Followed),
+    budget: Duration,
+) -> anyhow::Result<Option<Offset>> {
+    let started = tokio::time::Instant::now();
+    let signer = match timeout(budget, keys.signer(cfg, operator)).await {
+        Ok(signer) => signer.context("the operator's ML-DSA key")?,
+        Err(_) => anyhow::bail!("reading the operator's ML-DSA key took the stint's budget"),
+    };
+    follow(writer, copied, cfg, (operator, &signer), budget.saturating_sub(started.elapsed()), None, None).await
 }
 
 #[cfg(test)]
