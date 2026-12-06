@@ -298,7 +298,7 @@ pub(super) fn stream_url(origin: &str, path_and_query: &str) -> anyhow::Result<S
 /// the copy's tip is final as it was; and from its signer's first seal on, only a command its signer's `pq` seal
 /// names right after it, which the replica verified under the key it expects, so the entries after it are provisional
 /// and a promotion can go on from it with every run end sealed.
-fn final_head(replica: &LiveReplay, entry: &LogEntry) -> Option<(Head, Option<AccountId>)> {
+pub(super) fn final_head(replica: &LiveReplay, entry: &LogEntry) -> Option<(Head, Option<AccountId>)> {
     match entry {
         LogEntry::Command(command) => {
             let sealer = command.seal.as_ref().map(|seal| seal.signer);

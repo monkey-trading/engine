@@ -107,17 +107,21 @@ pub(super) fn print_growth(days: &[Day], dir: &Path, segment_commands: u64) {
 /// about 25 ms on CI).
 const ROOT_WAIT_MS: f64 = 25.0;
 
-/// Prints how long each checkpoint waited on its seal past its root, `waits`, against the root's own bound: the seal
-/// signs while the root is computed, so a wait is the signing the root did not cover.
-pub(super) fn print_checkpoint_waits(waits: &[std::time::Duration]) {
-    let mut ms: Vec<f64> = waits.iter().map(|wait| wait.as_secs_f64() * 1_000.0).collect();
-    ms.sort_by(f64::total_cmp);
-    let at = |share: f64| ms.get(((ms.len() as f64 - 1.0) * share).round() as usize).copied().unwrap_or(0.0);
-    println!(
-        "RECOVERY checkpoint_seal_wait checkpoints={} p50_ms={:.3} p99_ms={:.3} max_ms={:.3} root_bound_ms={ROOT_WAIT_MS}",
-        ms.len(),
-        at(0.5),
-        at(0.99),
-        ms.last().copied().unwrap_or(0.0)
-    );
+/// Prints how long each checkpoint waited on its seal past its root, `checkpoints`, against the root's own bound: the
+/// seal signs while the root is computed, so a wait is the signing the root did not cover; and how long each clean
+/// seal held the batches after its command, `holds` (`journal::hold`): what those batches' sync waits, every
+/// `CLEAN_INTERVAL` under flow, while prices are stamped on.
+pub(super) fn print_seal_waits(checkpoints: &[std::time::Duration], holds: &[std::time::Duration]) {
+    for (name, waits) in [("checkpoint_seal_wait", checkpoints), ("clean_seal_hold", holds)] {
+        let mut ms: Vec<f64> = waits.iter().map(|wait| wait.as_secs_f64() * 1_000.0).collect();
+        ms.sort_by(f64::total_cmp);
+        let at = |share: f64| ms.get(((ms.len() as f64 - 1.0) * share).round() as usize).copied().unwrap_or(0.0);
+        let max = ms.last().copied().unwrap_or(0.0);
+        println!(
+            "RECOVERY {name} count={} p50_ms={:.3} p99_ms={:.3} max_ms={max:.3} root_bound_ms={ROOT_WAIT_MS}",
+            ms.len(),
+            at(0.5),
+            at(0.99),
+        );
+    }
 }

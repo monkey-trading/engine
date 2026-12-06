@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
+use engine_core::types::AccountId;
+
 use crate::checkpoints::Takeover;
-use crate::log::{MANIFEST, segment_seq, truncate_to_checkpoint};
+use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 
 /// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
 /// Error cases:
@@ -44,6 +46,51 @@ pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {
     crate::log::truncate::truncate_after_command(dir, seq)?;
     std::fs::remove_file(dir.join("sealed-cut.json")).context("removing the sealed cut marker")?;
     sync(dir)
+}
+
+/// The command a copy goes on from when the operator in effect's log refuses its tail while another signer than
+/// `followed`, the operator in effect, sealed the copy's last command, as after a promotion: the last command that
+/// signer's `pq` seal follows with no command between, in the copy's newest segments, when commands follow it. A
+/// promotion went on from that seal or one before it, so the commands past it are provisional; `None` otherwise.
+/// Error cases:
+/// - a segment cannot be read, or holds a line that is no entry
+pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Result<Option<u64>> {
+    let files = crate::log::list_segments(dir)?;
+    // The last command and its sealer, and the last seal that follows its command with no command between.
+    let mut last: Option<(u64, Option<AccountId>)> = None;
+    let mut clean: Option<(u64, AccountId)> = None;
+    for (_, path) in &files[files.len().saturating_sub(3)..] {
+        let input = std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("{}", path.display()))?);
+        crate::log::read_lines(input, |n, line| {
+            match crate::log::parse_line(n, line).ok().flatten().filter(|_| line.ends_with(b"\n")) {
+                Some(LogEntry::Command(command)) => {
+                    last = Some((command.sequenced.seq, command.seal.map(|seal| seal.signer)));
+                }
+                Some(LogEntry::Pq(seal)) if last == Some((seal.seq, Some(seal.signer))) => {
+                    clean = Some((seal.seq, seal.signer));
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+    }
+    let (Some((tip, Some(sealer))), Some((seq, by))) = (last, clean) else { return Ok(None) };
+    Ok((sealer != followed && by == sealer && seq < tip).then_some(seq))
+}
+
+/// Cuts the copy in `dir` back to the command at `seq` (`provisional_from`), whose tail the operator in effect's log
+/// refused, and opens it again for `followed`, whose stream it then follows on from there.
+/// Error cases:
+/// - the cut or the open fails
+pub(super) fn reopen_at_seal(
+    dir: &Path,
+    seq: u64,
+    segment_commands: u64,
+    followed: super::Chain,
+) -> anyhow::Result<(crate::log::LogWriter, super::Chain)> {
+    tracing::warn!(seq, "the copy's tail past its last signer's last seal is provisional: it goes on from that seal");
+    cut_to_seal(dir, seq)?;
+    super::open_copy(dir, segment_commands, followed)
 }
 
 /// Finishes a cut the marker in `dir` names, if one is there: whether or not what the crash left opens,

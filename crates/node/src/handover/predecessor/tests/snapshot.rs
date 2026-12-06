@@ -37,7 +37,10 @@ async fn a_restore_and_a_take_replay_a_copy_from_a_snapshot_without_its_segments
     assert!(!log.join(&first).exists(), "the successor fetched a segment before the snapshot's");
     let mut last = None;
     SegmentedLog::open_from(&log, Offset::start_of(listed.seq), |entry| {
-        last = Some(entry);
+        // The journal MAC that ended the head's batch follows it.
+        if !crate::test_support::is_journal(&entry) {
+            last = Some(entry);
+        }
         Ok(())
     })
     .unwrap();

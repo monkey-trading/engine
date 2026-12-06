@@ -29,7 +29,12 @@ use crate::tee::EnclaveKey;
 
 mod capture;
 mod heads;
+#[cfg(test)]
+mod inspect;
 mod stop;
+
+#[cfg(test)]
+pub(crate) use inspect::TestState;
 
 /// Commands indexed between signed heads outside captured checkpoints and shutdown, and between
 /// collections of retired versions. Both cost several fsyncs, so they run at this cadence rather
@@ -57,16 +62,6 @@ pub(crate) enum Input {
     /// let its input run ahead of it.
     #[cfg(test)]
     Pause(std::sync::mpsc::Receiver<()>),
-}
-
-#[cfg(test)]
-pub(crate) struct TestState {
-    pub last_entry: Option<Offset>,
-    pub catalog_pins: usize,
-    pub history_pins: usize,
-    pub pending_receipts: u64,
-    /// The oldest history version anything pins, below which collection may retire versions.
-    pub pinned_floor: u64,
 }
 
 /// Asks the history owner to stop at its next turn boundary rather than mid-transaction; commands it
@@ -132,7 +127,11 @@ struct Actor {
     #[cfg(test)]
     index_held: Arc<AtomicBool>,
     retained_catalog: BTreeMap<Offset, Arc<crate::log::catalog::LazyCatalogView>>,
+    /// The last entry taken but for journal entries, which a capture's checkpoint must be.
     last_entry: Option<Offset>,
+    /// The last entry taken, journal entries included: how far a test sees the owner has read the log.
+    #[cfg(test)]
+    read_to: Option<Offset>,
     /// The checkpoint at `last_entry`, when the last entry taken is one.
     at_checkpoint: Option<crate::log::Checkpoint>,
     rebuild: Rebuild,
@@ -188,6 +187,8 @@ impl Runtime {
                 index_held: endpoint.index_held.clone(),
                 retained_catalog: BTreeMap::new(),
                 last_entry: None,
+                #[cfg(test)]
+                read_to: None,
                 at_checkpoint: None,
                 rebuild,
                 stopped: stopped.clone(),
@@ -357,24 +358,6 @@ impl Actor {
         Ok(())
     }
 
-    /// Replies after the maintenance turn, while the owner is about to wait for its next input.
-    #[cfg(test)]
-    fn reply_inspections(&mut self) {
-        for done in self.inspections.drain(..) {
-            let _ = done.send(TestState {
-                last_entry: self.last_entry,
-                catalog_pins: self.retained_catalog.len(),
-                history_pins: self.pins.len(),
-                pending_receipts: self
-                    .current
-                    .store
-                    .pending_receipts(&self.current.index.head().root)
-                    .unwrap_or(u64::MAX),
-                pinned_floor: self.current.store.pinned_floor(&self.current.index.head().root).unwrap_or(0),
-            });
-        }
-    }
-
     /// Buffers commands, with their derived rows, for the turn's batch update; a captured checkpoint
     /// first indexes every command up to it, so its history head is exactly the checkpoint's command.
     /// Error cases:
@@ -383,6 +366,15 @@ impl Actor {
     fn entry(&mut self, message: Arc<StreamMsg>, deriver: &mut Deriver) -> Result<()> {
         #[cfg(test)]
         self.taken.fetch_add(1, Ordering::AcqRel);
+        #[cfg(test)]
+        {
+            self.read_to = Some(message.offset);
+        }
+        if matches!(message.body, StreamBody::Pq(_) | StreamBody::Mac(_) | StreamBody::Signer(_)) {
+            // A journal entry indexes nothing and moves no capture's fence: the MAC that ends a batch stands after the
+            // checkpoint a shutdown's capture pairs with.
+            return Ok(());
+        }
         if let StreamBody::Command(command) = &message.body {
             // A stop that ends a replay of the log leaves the command to the next start.
             let Some(taken) = deriver.taken(command)? else { return Ok(()) };

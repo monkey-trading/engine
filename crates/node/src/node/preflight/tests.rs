@@ -135,16 +135,19 @@ async fn replay_valid_truncated_log_cannot_discard_a_newer_valid_history_index()
         .unwrap();
     cfg.node.log_dir = root.join("short-log");
     std::fs::create_dir_all(&cfg.node.log_dir).unwrap();
+    // Every entry before the anchor's seq, the journal's included.
+    let mut at = None;
     let short = entries
         .iter()
-        .filter(|entry| match entry {
-            crate::log::LogEntry::Command(command) => command.sequenced.seq < anchor.seq,
-            crate::log::LogEntry::Checkpoint(cp) => cp.seq < anchor.seq,
-            _ => true,
+        .filter(|entry| {
+            at = crate::log::offset_of(at, entry).ok();
+            at.is_some_and(|at| at.seq < anchor.seq)
         })
         .map(|entry| format!("{}\n", serde_json::to_string(entry).unwrap()))
         .collect::<String>();
     std::fs::write(cfg.node.log_dir.join("00000000000000000000.jsonl"), short).unwrap();
+    // The cut log ends where the enclave's journal keeps it, so the start reads it as it is.
+    crate::test_support::end_with_mac(&cfg.node.log_dir);
     let before = files(&root);
     let key = EnclaveKey::test_key();
     let mut found = None;
@@ -336,6 +339,8 @@ async fn incomplete_genesis_and_missing_checkpoint_service_preserve_history_byte
             let bytes =
                 entries.iter().map(|entry| format!("{}\n", serde_json::to_string(entry).unwrap())).collect::<String>();
             std::fs::write(cfg.node.log_dir.join("00000000000000000000.jsonl"), bytes).unwrap();
+            // The cut log ends where the enclave's journal keeps it, so the start reads its partial genesis.
+            crate::test_support::end_with_mac(&cfg.node.log_dir);
         }
         std::fs::create_dir_all(&cfg.history.dir).unwrap();
         let db = rusqlite::Connection::open(cfg.history.dir.join(crate::history::INDEX_FILE)).unwrap();

@@ -1,0 +1,138 @@
+//! A start's hold on its log's tail, as the start wires it (`recover_tail`, `authenticate_read`): a tail the enclave did
+//! not write is cut while no anchor names it, and refused, changing nothing, once one does; a tail the host writes
+//! after the cut is refused by the replay that reads it; and commands forged ahead of a genuine seal are refused.
+
+use std::path::Path;
+
+use engine_core::command::Command;
+use engine_core::eip712::B256;
+
+use crate::config::NodeConfig;
+use crate::log::journal::frontier::{EndUnauthenticated, TailUnauthenticated};
+use crate::log::{CheckpointParent, LogEntry};
+use crate::node::tests::read_log_and_history_observe;
+use crate::tee::EnclaveKey;
+use crate::test_support::{TestSequencer, capture_alerts, dev_config, forge_command, log_entries, scratch_dir};
+
+/// A node config whose log and history index are under a scratch directory named `name`.
+fn config(name: &str) -> NodeConfig {
+    let root = scratch_dir(name);
+    let mut cfg = dev_config();
+    cfg.node.log_dir = root.join("log");
+    cfg.history.dir = root.join("history");
+    cfg
+}
+
+/// The last command's seq the log in `dir` holds.
+fn last_command(dir: &Path) -> u64 {
+    let entries = log_entries(dir);
+    let last = entries.iter().rev().find_map(|entry| match entry {
+        LogEntry::Command(command) => Some(command.sequenced.seq),
+        _ => None,
+    });
+    last.expect("a command")
+}
+
+/// Every byte of the log's files in `dir`, by name.
+fn bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|file| file.unwrap())
+        .map(|file| (file.file_name().to_string_lossy().into_owned(), std::fs::read(file.path()).unwrap()))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Writes `ticks` ticks after the genesis into `cfg`'s log.
+async fn written(cfg: &NodeConfig, ticks: usize) {
+    let node = TestSequencer::start(&cfg.node.log_dir, 1024);
+    for _ in 0..ticks {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+}
+
+#[tokio::test]
+async fn a_start_refuses_a_forged_tail_an_anchor_names_and_cuts_one_none_does() {
+    let cfg = config("recovery-tail-anchored");
+    written(&cfg, 4).await;
+    let last = last_command(&cfg.node.log_dir);
+    let forged = forge_command(&cfg.node.log_dir);
+    // The vault's checkpoint at the forged seq names it: the start changes nothing and pages.
+    let before = bytes(&cfg.node.log_dir);
+    let (_guard, mut alerts) = capture_alerts();
+    let parent = CheckpointParent { has_checkpoint: true, seq: forged, root: B256::repeat_byte(1) };
+    let refused = read_log_and_history_observe(&cfg, Some(parent), |_| {}).await.err().expect("a named tail refused");
+    assert!(refused.downcast_ref::<TailUnauthenticated>().is_some(), "{refused:#}");
+    let page = alerts.try_recv().expect("the refusal pages");
+    assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
+    assert_eq!(bytes(&cfg.node.log_dir), before, "the refused start changed the log");
+    // With no anchor naming it, the start cuts it and replays to the last command the enclave wrote.
+    let (log, _) = read_log_and_history_observe(&cfg, None, |_| {}).await.expect("the start cuts the forged tail");
+    assert_eq!(log.replayed.engine.last_seq(), Some(last));
+    assert_eq!(last_command(&cfg.node.log_dir), last, "the forged command was not cut");
+}
+
+#[tokio::test]
+async fn a_tail_the_host_writes_after_the_cut_is_refused_by_the_replay_that_reads_it() {
+    // More entries than the replay's read runs ahead of it, so a line appended at its first entry is one it reads.
+    let cfg = config("recovery-tail-raced");
+    written(&cfg, 800).await;
+    let last = last_command(&cfg.node.log_dir);
+    let (_guard, mut alerts) = capture_alerts();
+    let mut forged = None;
+    let dir = cfg.node.log_dir.clone();
+    let observe = |_: &LogEntry| {
+        if forged.is_none() {
+            forged = Some(forge_command(&dir));
+        }
+    };
+    let refused = read_log_and_history_observe(&cfg, None, observe).await.err().expect("a raced tail refused");
+    assert!(refused.downcast_ref::<EndUnauthenticated>().is_some(), "{refused:#}");
+    let page = alerts.try_recv().expect("the refusal pages");
+    assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
+    // The next start cuts what the host wrote.
+    let (log, _) = read_log_and_history_observe(&cfg, None, |_| {}).await.expect("the next start cuts it");
+    assert_eq!(log.replayed.engine.last_seq(), Some(last));
+}
+
+#[tokio::test]
+async fn commands_forged_ahead_of_a_genuine_seal_are_refused() {
+    let cfg = config("recovery-tail-ahead-of-seal");
+    let node = TestSequencer::start_sealing_every_batch(&cfg.node.log_dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let entries = log_entries(&cfg.node.log_dir);
+    // The last seal that follows the command it names with no command between.
+    let (at, seq) = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| match entry {
+            LogEntry::Pq(seal) => Some((index, seal.seq)),
+            _ => None,
+        })
+        .rfind(|(index, seq)| {
+            let before = entries[..*index].iter().rev().find_map(|entry| match entry {
+                LogEntry::Command(command) => Some(command.sequenced.seq),
+                _ => None,
+            });
+            before == Some(*seq)
+        })
+        .expect("a clean seal");
+    let command = entries[..at].iter().rposition(|entry| matches!(entry, LogEntry::Command(_))).unwrap();
+    let link = crate::sequencer::replay(&entries[..command]).unwrap().origin.link;
+    // The host rewrites the command the genuine seal names, forging its ECDSA seal over the link it now chains to,
+    // and drops everything after the seal's seq.
+    let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: engine_core::types::AccountId([0; 20]) };
+    crate::test_support::rewrite_command(&cfg.node.log_dir, seq, |command| {
+        command.sequenced.ts += 1;
+        let forged = crate::log::command_seal::command_link(link, command).unwrap();
+        command.seal = Some(EnclaveKey::test_key().seal_command(domain, forged));
+    });
+    crate::log::truncate::truncate_after_command(&cfg.node.log_dir, seq).unwrap();
+    let refused = read_log_and_history_observe(&cfg, None, |_| {}).await.err().expect("the forged command refused");
+    assert!(format!("{refused:#}").contains(&format!("the pq seal of seq {seq}")), "{refused:#}");
+}

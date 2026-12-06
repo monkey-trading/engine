@@ -205,7 +205,7 @@ async fn run() {
     let bar_commands = flow.scheduled(&node.seq.engine, node.clock.now_ms(), BAR_DAYS * DAY_SECS, 1.0);
     let days = write_log(node, &mut flow, &log);
     journal::print_growth(&days, &log, flow::SEGMENT_COMMANDS);
-    journal::print_checkpoint_waits(&node.seq.journal.checkpoint_waits);
+    journal::print_seal_waits(&node.seq.journal.checkpoint_waits, &node.seq.journal.hold_waits);
     let closed = node.closed();
     println!("RECOVERY closes periods={} epochs={}", closed.periods, closed.epochs);
     assert!(closed.periods > 0 && closed.epochs > 0, "the flow closed no emission period or staking epoch");

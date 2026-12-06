@@ -257,7 +257,11 @@ async fn a_copy_lacking_the_vaults_checkpoint_entry_anchors_at_its_own_state_wit
     assert!(format!("{refused:#}").contains("not among the checkpoints"), "another root: {refused:#}");
     // At a command sealed by another key, captured before it applies.
     let mut next = fed();
-    let LogEntry::Command(mut command) = copy.last().cloned().unwrap() else { panic!("the copy ends at a command") };
+    let command = copy.iter().rev().find_map(|entry| match entry {
+        LogEntry::Command(command) => Some(command.clone()),
+        _ => None,
+    });
+    let mut command = command.expect("the copy ends at a command and the seal over it");
     command.seal.as_mut().expect("sealed").signer = AccountId([0x77; 20]);
     let _ = next.apply(&LogEntry::Command(command));
     assert!(next.checkpoint_at(accepted.seq).is_some(), "another key's command captures the tip first");
@@ -310,7 +314,11 @@ async fn a_recovery_under_a_promoted_key_passes_the_outgoing_keys_unaccepted_che
             signer: outgoing,
             signer_epoch: 1,
         };
-        replay.set_authorities(crate::checkpoints::SignerHistory { checkpoints: vec![authority], epochs })?;
+        replay.set_authorities(crate::checkpoints::SignerHistory {
+            checkpoints: vec![authority],
+            epochs,
+            own_pq: None,
+        })?;
         entries.iter().try_for_each(|entry| replay.apply(entry))?;
         anyhow::Ok(replay)
     };

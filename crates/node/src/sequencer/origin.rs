@@ -2,6 +2,7 @@
 
 pub(crate) mod pq;
 mod seals;
+pub(crate) mod tail;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -13,7 +14,9 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 
 use crate::log::command_seal::{checkpoint_link, command_link};
-use crate::log::{Checkpoint, CheckpointDomain, CommandEntry, PqSeal, ReplayWorkers, SealsAhead, SignerKey};
+use crate::log::{
+    Checkpoint, CheckpointDomain, CommandEntry, LogEntry, Offset, PqSeal, ReplayWorkers, SealsAhead, SignerKey,
+};
 use crate::sequencer::origin::pq::{Cover, Coverage, Expected};
 use crate::sequencer::origin::seals::{Runs, Seals};
 
@@ -40,6 +43,8 @@ pub(crate) struct Origin {
     seals: Seals,
     /// The commands' cover by their signers' ML-DSA seals (`pq`).
     cover: Cover,
+    /// Where the replay's read ended (`ended_with`).
+    tail: tail::Tail,
 }
 
 impl Origin {
@@ -139,6 +144,11 @@ impl Origin {
     /// Error cases:
     /// - the seal does not stand where the replay is, or does not verify (`Cover::seal`)
     pub(crate) fn pq(&mut self, seal: &PqSeal) -> anyhow::Result<()> {
+        // A copy's tail from a command no accepted signer sealed is cut back or refused whatever seals it holds
+        // (`copy`): a seal in it, an honest one over the commands a forger resealed, stands for nothing.
+        if self.copy && self.first_untrusted.is_some() {
+            return Ok(());
+        }
         let verified = self.cover.key_for(seal).map(|key| match &mut self.seals {
             Seals::Every(Some(ahead)) => ahead.verify_pq(seal, &key),
             Seals::Every(None) => seal.verify(&key),
@@ -150,9 +160,11 @@ impl Origin {
         self.cover.seal(seal, self.domain, verified)
     }
 
-    /// Goes on from the checkpoint at `seq`, a snapshot's, the seals before it unread (`Cover::resume`).
-    pub(crate) fn resume_cover(&mut self, seq: u64) {
-        self.cover.resume(seq);
+    /// Goes on from the checkpoint at `seq`, a snapshot's, the seals before it unread (`Cover::resume`), its command's
+    /// cumulative prefix and stamp `base` when known.
+    pub(crate) fn resume_cover(&mut self, seq: u64, base: Option<(B256, engine_core::types::Millis)>) {
+        let base = base.map(|(prefix, ts)| crate::sequencer::journal::Sealable { seq, link: self.link, prefix, ts });
+        self.cover.resume(seq, base);
     }
 
     /// Records the cumulative prefix after the command last taken, which a seal over it names.
@@ -172,6 +184,16 @@ impl Origin {
             self.cover.finish()?;
         }
         Ok(())
+    }
+
+    /// Notes `entry`, applied at `at`, the replay's last command being `last`, as where its read ends (`tail::Tail`).
+    pub(crate) fn ended_with(&mut self, entry: &LogEntry, at: Option<Offset>, last: Option<u64>) {
+        self.tail = tail::Tail::after(entry, at, self.link, last);
+    }
+
+    /// Where the replay's read ended.
+    pub(crate) fn tail(&self) -> &tail::Tail {
+        &self.tail
     }
 
     /// The commands' cover so far.

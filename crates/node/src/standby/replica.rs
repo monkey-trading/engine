@@ -24,7 +24,6 @@ use crate::history::derived::RowsStore;
 use crate::history::marks::fold::MarkFold;
 use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, offset_of};
 use crate::log_check::answer::CheckedHeads;
-use crate::log_heads::Head;
 use crate::sequencer::ReplayedLog;
 use crate::sequencer::replay::LiveReplay;
 use crate::stats::Stats;
@@ -59,8 +58,12 @@ pub(crate) struct Follower {
 }
 
 /// What a replica records as it applies entries: the dashboard record, the folded marks, the checkpoints it
-/// verified and the store of each command's derived rows.
-pub(crate) type Records = (Option<Stats>, Option<Rc<RefCell<MarkFold>>>, Option<CheckedHeads>, Option<Arc<RowsStore>>);
+/// verified and the store of each command's derived rows; and a signer whose ML-DSA key it expects before it reads
+/// the copy, as a promotion's rebuild holds the outgoing signer's seals to its live replica's key (`Expect`).
+pub(crate) type Records =
+    (Option<Stats>, Option<Rc<RefCell<MarkFold>>>, Option<CheckedHeads>, Option<Arc<RowsStore>>, Option<Expect>);
+/// A signer and the ML-DSA key a replica expects of it (`LiveReplay::expect`).
+pub(crate) type Expect = (AccountId, Option<engine_wire::PqPublicKey>);
 
 impl Follower {
     /// Opens the copy in `dir` and builds its replica by replaying it as it is read: commands sealed,
@@ -92,7 +95,7 @@ impl Follower {
             domain,
             enclave,
             signers,
-            (stats, None, None, None),
+            (stats, None, None, None, None),
             (None, &[]),
             None,
             observe,
@@ -381,10 +384,10 @@ impl Follower {
                                 self.replica.head_link(),
                                 command.seal.as_ref().map(|seal| seal.signer),
                             );
-                            last = Some((
-                                Head { seq: command.sequenced.seq, link: self.replica.head_link() },
-                                command.seal.as_ref().map(|seal| seal.signer),
-                            ));
+                        }
+                        // A page confirms what the stream does (`final_head`).
+                        if let Some(head) = super::follow::final_head(&self.replica, &entry) {
+                            last = Some(head);
                         }
                     }
                     None => self.forget_opened(),
@@ -459,9 +462,12 @@ fn recording(replica: LiveReplay, records: &Records) -> LiveReplay {
 /// (`Stats::restore`), or started over when there is none.
 fn recording_from(
     mut replica: LiveReplay,
-    (stats, marks, checked, rows): &Records,
+    (stats, marks, checked, rows, expect): &Records,
     record: Option<crate::stats::Record>,
 ) -> LiveReplay {
+    if let Some((signer, key)) = expect {
+        replica.expect(*signer, key.clone());
+    }
     match (stats, record) {
         (Some(stats), Some(record)) => {
             stats.restore(record);

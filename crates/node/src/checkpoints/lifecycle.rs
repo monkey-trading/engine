@@ -68,6 +68,9 @@ pub(crate) struct AcceptedCheckpoint {
 pub(crate) struct SignerHistory {
     pub checkpoints: Vec<AcceptedCheckpoint>,
     pub epochs: BTreeMap<u64, AccountId>,
+    /// The ML-DSA key of the enclave whose own recovery reads the log, which its seals verify under and which holds
+    /// each of its runs to a seal from its first one on (`Expected::Own`); none for a replay of another's log.
+    pub own_pq: Option<engine_wire::PqPublicKey>,
 }
 
 impl SignerHistory {

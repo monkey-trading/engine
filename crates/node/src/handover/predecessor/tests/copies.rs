@@ -207,7 +207,10 @@ async fn a_restore_refuses_a_copy_a_mirror_dropped_or_replaced_a_seal_in() {
                 .await
                 .err()
                 .unwrap_or_else(|| panic!("{how}: the successor restored a copy without its writer's seals"));
-        assert!(format!("{refused:#}").contains("seq 0 carries no seal by an accepted signer"), "{how}: {refused:#}");
+        // The journal's seal over the changed command refuses it first, else its missing or foreign command seal.
+        let refused = format!("{refused:#}");
+        let by_seal = refused.contains("seq 0 carries no seal by an accepted signer");
+        assert!(by_seal || refused.contains("names another command prefix than the log's"), "{how}: {refused}");
         assert!(exchange.drains.try_recv().is_err(), "{how}: the predecessor was asked to stop");
         assert!(!exchange.run.is_finished(), "{how}: the predecessor stopped serving");
         ticks(&node, 1).await;
@@ -299,9 +302,9 @@ pub(super) fn answer_stop(exchange: &mut Exchange, node: TestSequencer, operator
         node.tx.send(SequencerRequest::FinalCheckpoint(stop)).await.unwrap();
         stopped.await.unwrap().unwrap();
         node.stop().await;
-        let Some(LogEntry::Checkpoint(last)) = log_entries(&operator).pop() else {
-            panic!("the drained log ends at its final checkpoint")
-        };
+        let entries = log_entries(&operator);
+        let last = crate::test_support::final_checkpoint(&entries).cloned();
+        let last = last.expect("the drained log ends at its final checkpoint");
         let _ = reply.send(Ok(Head { seq: last.seq, root: last.root }));
         last.seq
     })

@@ -41,7 +41,7 @@ pub(super) struct Recovered {
 /// - see `from_replica` and `read_log_and_history_authorities`, or the dashboard record cannot be read
 pub(super) async fn recover(
     cfg: &NodeConfig,
-    (key, handed): (&Arc<EnclaveKey>, Option<crate::tee::keys::Head>),
+    (key, store): (&Arc<EnclaveKey>, Option<&crate::tee::sealing::KeyStore>),
     setup: Option<&Setup>,
     marks: &marks::MarksStartup,
     replica: Option<(Replica, &Ready)>,
@@ -89,9 +89,11 @@ pub(super) async fn recover(
     // Read only for a replay of the log, from its start or the snapshot's: a cache's suffix replays under
     // this node's key alone.
     let authorities = async |from| {
-        super::signer_history::load(setup, &cfg.node.log_dir, from)
+        let mut history = super::signer_history::load(setup, &cfg.node.log_dir, from)
             .await
-            .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))
+            .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))?;
+        history.own_pq = Some(key.pq_public_key().clone());
+        anyhow::Ok(history)
     };
     let mut anchor = None;
     let observe = |entry: &crate::log::LogEntry| {
@@ -101,7 +103,7 @@ pub(super) async fn recover(
             anchor = Some(cp.clone());
         }
     };
-    let parent = setup.map(|setup| setup.parent);
+    let (parent, handed) = (setup.map(|setup| setup.parent), store.and_then(|store| store.keys().predecessor_head));
     let (log, history, pending) =
         read_log_and_history_authorities(cfg, (key, handed), (parent, start), authorities, marks, &stats, observe)
             .await?;
@@ -214,7 +216,7 @@ pub(super) async fn read_log_and_history_authorities(
         .await
         .inspect_err(|e| error!(alert = "log_heads_startup_failed", "refusing to serve: {e:#}"))?;
     let capture = pending.as_ref().and_then(crate::log_heads::setup::Pending::posted);
-    recover_tail(cfg, key, (parent, handed, capture))?;
+    recover_tail(cfg, key, (parent, handed.clone(), capture))?;
     if cfg.snapshots.is_some() {
         // Snapshot recovery replays the authenticated suffix only and attaches no marks sink, so the
         // cache keeps the rows it imported and the provider backfill gives the depth they lack.
@@ -241,6 +243,7 @@ pub(super) async fn read_log_and_history_authorities(
                     .inspect_err(recovery_failed)?
             }
         };
+        authenticate_read(cfg, key, (parent, handed.clone(), capture), &log)?;
         return Ok((log, HistoryPlan::authenticated(plan)?, pending));
     }
     let start = start.await;
@@ -262,32 +265,42 @@ pub(super) async fn read_log_and_history_authorities(
         }
         read => read?,
     };
+    authenticate_read(cfg, key, (parent, handed, capture), &log)?;
     Ok((log, check, pending))
 }
 
-/// Cuts the log's tail past the last entry this enclave wrote and verifies (`log::journal::frontier`), before anything
-/// replays it, unless an anchor outside the log names a later seq: the vault's finalized checkpoint `parent`, the
-/// handover's final checkpoint `handed` the sealed keys carry, or the posted log head `posted`. Then it changes
-/// nothing and refuses to serve under Critical `log_tail_unauthenticated`.
+/// What outside the log vouches for in it at a start: the vault's finalized checkpoint `parent`, the handover's
+/// final checkpoint `handed` the sealed keys carry, and the posted log head `posted`.
+pub(super) type Anchored =
+    (Option<crate::log::CheckpointParent>, Option<crate::tee::keys::Head>, Option<crate::log_heads::Head>);
+
+/// This enclave's journal key and deployment, and the anchors `anchored` names.
 /// Error cases:
-/// - the log cannot be read or cut, or its unauthenticated tail is anchored (`TailUnauthenticated`)
-fn recover_tail(
+/// - the config's vault is no address
+fn journal_trust(
     cfg: &NodeConfig,
     key: &EnclaveKey,
-    (parent, handed, posted): (
-        Option<crate::log::CheckpointParent>,
-        Option<crate::tee::keys::Head>,
-        Option<crate::log_heads::Head>,
-    ),
-) -> anyhow::Result<()> {
-    use crate::log::journal::frontier::{Anchors, Own, TailUnauthenticated};
-    let vault = parent.filter(|parent| parent.has_checkpoint).map(|parent| (parent.seq, parent.root.to_string()));
-    let checkpoints: Vec<_> = vault.into_iter().chain(handed.map(|head| (head.seq, head.root))).collect();
+    (parent, handed, posted): Anchored,
+) -> anyhow::Result<(crate::log::JournalKey, crate::log::CheckpointDomain, crate::log::journal::frontier::Anchors)> {
+    let vault = parent.filter(|parent| parent.has_checkpoint).map(|parent| (parent.seq, parent.root));
+    let handed = handed.map(|head| head.root.parse().map(|root| (head.seq, root))).transpose();
+    let handed = handed.context("the sealed keys' final checkpoint has a root that is no hash")?;
+    let checkpoints: Vec<_> = vault.into_iter().chain(handed).collect();
     let named = checkpoints.iter().map(|(seq, _)| *seq).chain(posted.map(|head| head.seq)).max();
-    let journal = key.journal_mac_key();
     let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
+    Ok((key.journal_mac_key(), domain, crate::log::journal::frontier::Anchors { checkpoints, named }))
+}
+
+/// Cuts the log's tail past the last entry this enclave wrote and verifies (`log::journal::frontier`), before anything
+/// replays it, unless an anchor outside the log (`Anchored`) names a later seq. Then it changes nothing and refuses
+/// to serve under Critical `log_tail_unauthenticated`.
+/// Error cases:
+/// - the log cannot be read or cut, or its unauthenticated tail is anchored (`TailUnauthenticated`)
+pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchored) -> anyhow::Result<()> {
+    use crate::log::journal::frontier::{Own, TailUnauthenticated};
+    let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
     let own = Own { key: &journal, signer: AccountId(key.address()), pq: key.pq_public_key(), domain };
-    match crate::log::journal::frontier::recover_tail(&cfg.node.log_dir, &own, &Anchors { checkpoints, named }) {
+    match crate::log::journal::frontier::recover_tail(&cfg.node.log_dir, &own, &anchors) {
         Ok(None) => Ok(()),
         Ok(Some(cut)) => {
             warn!(
@@ -307,6 +320,36 @@ fn recover_tail(
             Err(e)
         }
     }
+}
+
+/// Requires the replay's own read of the log to have ended where this enclave's journal or an anchor authenticates
+/// it (`frontier::authenticate_end`): the host may write the log between the cut and the replay. Otherwise it refuses
+/// to serve under Critical `log_tail_unauthenticated`, and the next start cuts the tail again.
+/// Error cases:
+/// - the read ended unauthenticated (`EndUnauthenticated`)
+fn authenticate_read(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchored, log: &ReplayedLog) -> anyhow::Result<()> {
+    authenticate_tail(cfg, key, anchored, log.replayed.origin.tail())
+}
+
+/// `authenticate_read` of a read that ended at `tail`, as a promoted member's rebuilt replica's.
+/// Error cases:
+/// - as `authenticate_read`
+pub(super) fn authenticate_tail(
+    cfg: &NodeConfig,
+    key: &EnclaveKey,
+    anchored: Anchored,
+    tail: &crate::sequencer::origin::tail::Tail,
+) -> anyhow::Result<()> {
+    let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
+    let own = crate::log::journal::frontier::Own {
+        key: &journal,
+        signer: AccountId(key.address()),
+        pq: key.pq_public_key(),
+        domain,
+    };
+    crate::log::journal::frontier::authenticate_end(tail, &own, &anchors)
+        .inspect_err(|e| error!(alert = "log_tail_unauthenticated", "refusing to serve: {e:#}"))
+        .map_err(anyhow::Error::from)
 }
 
 /// The log replayed without `[snapshots]`, from the daily snapshot `start` when one is given or else from its start,
@@ -411,6 +454,8 @@ mod snapshot;
 
 #[cfg(test)]
 pub(crate) mod history_tests;
+#[cfg(test)]
+mod tail_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

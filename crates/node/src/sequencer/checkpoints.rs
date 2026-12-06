@@ -180,12 +180,13 @@ impl Sequencer {
     /// answer is `false` and nothing seals.
     pub(super) fn seal_handover_tail(&mut self, reply: Option<oneshot::Sender<anyhow::Result<()>>>) -> bool {
         let Some(reply) = reply else { return false };
-        let sealed =
-            self.log.seal_open_segment().context("sealing the log's final segment for the handover").and_then(|_| {
-                let refused =
-                    |e: anyhow::Error| anyhow::anyhow!(crate::sequencer::HandoverRefused::new(format!("{e:#}")));
-                self.log_check_hand_over().map_err(refused)
-            });
+        let sealed = self
+            .settle_hold()
+            .and_then(|()| self.log.seal_open_segment().context("sealing the log's final segment for the handover"));
+        let sealed = sealed.and_then(|_| {
+            let refused = |e: anyhow::Error| anyhow::anyhow!(crate::sequencer::HandoverRefused::new(format!("{e:#}")));
+            self.log_check_hand_over().map_err(refused)
+        });
         let ok = sealed.as_ref().inspect(|_| self.handed_over()).is_ok();
         let _ = reply.send(sealed);
         ok

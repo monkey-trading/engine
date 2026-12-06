@@ -15,7 +15,7 @@ use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -406,17 +406,24 @@ fn read(
                 found.send(Found { seq, job }).map_err(|_| Stop)?;
             }
             LogEntry::Checkpoint(checkpoint) if started => link = checkpoint_link(&checkpoint).ok(),
-            LogEntry::Signer(entry) if !given.contains(&entry.signer) => {
+            // Only a key the replay can hold too: one from an entry it applies.
+            LogEntry::Signer(entry) if started && !given.contains(&entry.signer) => {
                 if let Ok(key) = entry.key() {
                     keys.insert(entry.signer, key);
                 }
             }
             LogEntry::Pq(seal) if started => {
                 if let Some(key) = keys.get(&seal.signer).cloned() {
-                    let seq = seal.seq;
-                    jobs.send(Job { id: jobs_sent, subject: Subject::Pq { seal, key } }).map_err(|_| Stop)?;
-                    found_pq.send((seq, jobs_sent)).map_err(|_| Stop)?;
-                    jobs_sent += 1;
+                    // A replay that takes no pairing, as one that holds no key or reads no seals, never holds the read
+                    // up: past a full queue the seal goes unpaired, and the replay checks it in place.
+                    match found_pq.try_send((seal.seq, jobs_sent)) {
+                        Ok(()) => {
+                            jobs.send(Job { id: jobs_sent, subject: Subject::Pq { seal, key } }).map_err(|_| Stop)?;
+                            jobs_sent += 1;
+                        }
+                        Err(TrySendError::Full(_)) => {}
+                        Err(TrySendError::Disconnected(_)) => return Err(Stop.into()),
+                    }
                 }
             }
             LogEntry::Checkpoint(_)

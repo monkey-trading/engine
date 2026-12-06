@@ -82,16 +82,26 @@ impl Sequencer {
         let seal = self.key.seal_command(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, link);
         encoded.seal = Some(&seal);
         let line = encoded.line()?;
-        // A command that starts the next segment follows the open one's last MAC.
-        self.journal_before_command(line.len() as u64)?;
         self.command_prefix = extend_command_prefix(self.command_prefix, encoded.digest()?);
         self.prefixes.record(sequenced.seq, B256::from(self.command_prefix));
-        let offset = self.log.append_command_line(sequenced.seq, &line)?;
+        // While a clean seal is signed the line is held, to follow it (`journal::hold`).
+        let (seq, held) = (sequenced.seq, self.journal.holding());
+        let offset = match held {
+            true => Offset::start_of(seq),
+            false => {
+                // A command that starts the next segment follows the open one's last MAC.
+                self.journal_before_command(line.len() as u64)?;
+                self.log.append_command_line(seq, &line)?
+            }
+        };
         self.command_link = link;
-        self.journal_command(sequenced.seq, link, B256::from(self.command_prefix), sequenced.ts);
+        self.journal_command(seq, link, B256::from(self.command_prefix), sequenced.ts);
         let entry = CommandEntry { sequenced, events: Some(events), seal: Some(seal) };
         let message = Arc::new(StreamMsg::new(offset, LogEntry::Command(entry)).stamped_at(self.time.stamped_at()));
-        self.outbox.push(message.clone());
+        match held {
+            true => self.hold_command(line, link, message.clone()),
+            false => self.outbox.push(message.clone()),
+        }
         let stamped = Stamped(Some(message));
         self.report_stats(&stamped, derived);
         // Before the stats worker starts, no fold takes the command, so the one recovery folded no longer stands.
@@ -109,17 +119,42 @@ impl Sequencer {
     /// Error cases:
     /// - the log cannot be written
     pub(super) fn record(&mut self, entry: LogEntry) -> anyhow::Result<Offset> {
-        if matches!(entry, LogEntry::Withdrawal(_)) {
-            self.captures.uncaptured = None;
+        if !self.journal.holding() {
+            return self.record_direct(entry);
         }
-        match self.marks.stats() {
-            Some(stats) => stats.follow_entry(&entry),
-            None => self.captures.fold_before_worker(&entry),
+        // While a clean seal is signed the entry is held, after a held command (`journal::hold`); one before any
+        // would stand at the seal's seq, which the seal precedes, so the seal is waited for.
+        if !self.journal.holds_command() {
+            self.settle_hold()?;
+            return self.record_direct(entry);
         }
+        self.follow(&entry);
+        let offset = self.held_offset(&entry)?;
+        self.hold_entry(Arc::new(StreamMsg::new(offset, entry)));
+        self.journal_entry();
+        Ok(offset)
+    }
+
+    /// `record`, appending to the log now.
+    /// Error cases:
+    /// - the log cannot be written
+    pub(super) fn record_direct(&mut self, entry: LogEntry) -> anyhow::Result<Offset> {
+        self.follow(&entry);
         let offset = self.log.append(&entry)?;
         self.outbox.push(Arc::new(StreamMsg::new(offset, entry)));
         self.journal_entry();
         Ok(offset)
+    }
+
+    /// Notes `entry` for the stats worker or the fold before it, and a withdrawal for shutdown's capture.
+    fn follow(&mut self, entry: &LogEntry) {
+        if matches!(entry, LogEntry::Withdrawal(_)) {
+            self.captures.uncaptured = None;
+        }
+        match self.marks.stats() {
+            Some(stats) => stats.follow_entry(entry),
+            None => self.captures.fold_before_worker(entry),
+        }
     }
 
     /// A receiver of the newest commands' derived rows, which the sequencer publishes as it applies

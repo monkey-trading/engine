@@ -31,6 +31,13 @@ fn offsets(dir: &Path) -> Vec<(Offset, LogEntry)> {
         .collect()
 }
 
+/// Requires `served` to be the first page of `expected`: a page holds at most `ENTRIES_BYTES`, which a log of the
+/// journal's seals passes in a few commands.
+fn first_page(served: &[(Offset, LogEntry)], expected: &[(Offset, LogEntry)], what: &str) {
+    assert!(!served.is_empty() && served.len() <= expected.len(), "{what}: {} of {}", served.len(), expected.len());
+    assert_eq!(served, &expected[..served.len()], "{what}");
+}
+
 async fn ticks(dir: &Path, count: usize) {
     let node = TestSequencer::start(dir, 1024);
     for _ in 0..count {
@@ -46,13 +53,9 @@ async fn entries_older_than_the_ring_and_from_the_first_come_from_the_durable_lo
     let log = offsets(&dir);
     let copy = copy_over(&dir);
     assert_eq!(copy.entries_after(None), Vec::new(), "the ring holds nothing");
-    assert_eq!(copy.entries(None).await.unwrap(), log, "an empty asker is given the log from its first entry");
+    first_page(&copy.entries(None).await.unwrap(), &log, "an empty asker is given the log from its first entry");
     let after = log[2].0;
-    assert_eq!(
-        copy.entries(Some(after)).await.unwrap(),
-        log[3..].to_vec(),
-        "a gap beyond the ring is read from the log"
-    );
+    first_page(&copy.entries(Some(after)).await.unwrap(), &log[3..], "a gap beyond the ring is read from the log");
     let tip = log.last().unwrap().0;
     assert!(copy.entries(Some(tip)).await.unwrap().is_empty(), "nothing past the log's tip");
     let largest = Some(Offset { seq: u64::MAX, index: u32::MAX });
@@ -85,7 +88,7 @@ async fn the_member_link_answers_entries_from_the_durable_log() {
         let Reply::Entries { entries } = server.answer(&Request::Entries { after }).await.unwrap() else {
             panic!("no entries")
         };
-        assert_eq!(entries, expected, "after {after:?}");
+        first_page(&entries, &expected, &format!("after {after:?}"));
     }
 }
 
@@ -125,7 +128,7 @@ async fn a_ring_that_lost_the_checkpoint_before_its_first_command_gives_way_to_t
     assert!(matches!(log[next].1, LogEntry::Command(_)), "a command follows the checkpoint");
     let copy = copy_over(&dir);
     log[next..].iter().for_each(|(offset, entry)| copy.appended(*offset, entry));
-    assert_eq!(copy.entries(Some(after)).await.unwrap(), log[at..].to_vec(), "the asker is given the checkpoint first");
+    first_page(&copy.entries(Some(after)).await.unwrap(), &log[at..], "the asker is given the checkpoint first");
 }
 
 /// A copy that keeps only its newest segments answers from them, and refuses an asker whose entries are in

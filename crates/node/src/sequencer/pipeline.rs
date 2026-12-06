@@ -19,6 +19,9 @@
 //! is what an inline seal gives: the old segment is listed before the new one takes its name.
 
 mod hold;
+mod staging;
+
+pub(super) use staging::Staged;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,8 +77,8 @@ pub(super) struct Release {
     charge: u64,
     /// The log head this batch made durable, with the stamp of its command, captured at stage: the sync
     /// thread may finish an earlier batch after a later one is staged, so the link at finish is not this
-    /// batch's. With the journal, the last command a seal names (`released_head`).
-    head: Option<(crate::log_heads::Head, engine_core::types::Millis)>,
+    /// batch's. With the journal, the last command a clean seal names (`released_head`).
+    head: Option<crate::liveness::Released>,
     outbox: Vec<Arc<StreamMsg>>,
     marks: Vec<Report>,
     house: Option<(Vec<oneshot::Sender<HouseState>>, HouseState)>,
@@ -307,49 +310,6 @@ impl Sequencer {
         Ok(())
     }
 
-    /// Writes the batch's entries to the operating system and takes what it releases once they are
-    /// durable. The entries go out in the next `finish` in line.
-    /// Error cases:
-    /// - the buffered write fails, or a file handle cannot be duplicated
-    pub(super) fn stage(&mut self, batch: Batch) -> anyhow::Result<Release> {
-        self.journal_batch_end()?;
-        let withdrawals = self.outbox.iter().any(|msg| matches!(msg.body, StreamBody::Withdrawal(_)));
-        let directory = withdrawals || !batch.syncs.is_empty() || !self.after_sync.is_empty();
-        let job = Arc::new(self.log.begin_sync(directory)?);
-        let charge = job.appended_bytes() + BATCH_CHARGE;
-        let schedule =
-            std::mem::take(&mut self.benchmark_schedule_dirty).then(|| BenchmarkSchedule::from_engine(&self.engine));
-        Ok(Release {
-            job,
-            batch,
-            last_seq: self.engine.last_seq(),
-            staged: tokio::time::Instant::now(),
-            charge,
-            head: self.released_head(),
-            outbox: std::mem::take(&mut self.outbox),
-            marks: self.marks.take_pending(),
-            house: self.house.take_answer(&self.engine, self.progress.params_seq),
-            schedule,
-            stats: self.marks.stage_stats(),
-            after: std::mem::take(&mut self.after_sync),
-            roots: std::mem::take(&mut self.roots.releases),
-        })
-    }
-
-    /// The log head a batch staged now makes durable, with the stamp of its command: the last command a `pq` seal
-    /// names, so a posted head, the liveness rule's tip and a member's confirmation all stand where the log is
-    /// covered by ML-DSA, or `None` before the first seal. A sequencer that writes no journal, a release from before
-    /// it, stands at its last command.
-    fn released_head(&self) -> Option<(crate::log_heads::Head, engine_core::types::Millis)> {
-        if !self.journal.writes() {
-            let head =
-                crate::log_heads::Head { seq: self.engine.last_seq().unwrap_or(0), link: self.command_prefix.into() };
-            return Some((head, self.engine.now()));
-        }
-        let sealed = self.journal.sealed()?;
-        Some((crate::log_heads::Head { seq: sealed.seq, link: sealed.prefix }, sealed.ts))
-    }
-
     /// Releases a batch whose entries are durable: hands the stats worker the batch's commands,
     /// publishes the entries as flushed, then sends what they produced. The worker has the commands
     /// before anything a client could act on goes out, so a view read after it sees them.
@@ -376,13 +336,10 @@ impl Sequencer {
         for (seq, root) in roots {
             self.roots.worker.release(seq, root)?;
         }
-        if let (Some(publisher), Some((head, _))) = (&self.log_heads, head)
-            && *publisher.tx.borrow() != head
-        {
-            publisher.tx.send_replace(head);
-        }
-        if let (Some(publisher), Some((head, stamp))) = (&self.log_heads, head) {
-            let released = crate::liveness::Released { head, stamp: u64::try_from(stamp).unwrap_or(0) };
+        if let (Some(publisher), Some(released)) = (&self.log_heads, head) {
+            if *publisher.tx.borrow() != released.head {
+                publisher.tx.send_replace(released.head);
+            }
             publisher.released.send_if_modified(|was| std::mem::replace(was, released) != released);
         }
         self.run_after(after)?;
@@ -479,6 +436,7 @@ impl Sequencer {
     /// Error cases:
     /// - the log cannot be written or synced
     pub(super) fn flush(&mut self) -> anyhow::Result<()> {
+        self.settle_hold()?;
         self.settle()?;
         let release = self.stage(Batch::default())?;
         release.job.sync()?;

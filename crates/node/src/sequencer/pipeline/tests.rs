@@ -191,7 +191,7 @@ async fn the_released_head_announced_is_the_batchs_own_not_a_later_one() {
     seq.seal_log_end().unwrap();
     let first_head = crate::log_heads::Head { seq: seq.engine.last_seq().unwrap(), link: seq.command_prefix.into() };
     let first = seq.stage(Batch::default()).unwrap();
-    assert_eq!(first.head.map(|(head, _)| head), Some(first_head), "a release carries its batch's durable head");
+    assert_eq!(first.head.map(|released| released.head), Some(first_head), "a release carries its batch's head");
     seq.submit(first).unwrap();
     entered.recv_timeout(Duration::from_secs(10)).expect("the thread starts the first batch's sync");
     seq.sequence(Command::Tick).unwrap().unwrap();

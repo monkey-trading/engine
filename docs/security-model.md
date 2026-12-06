@@ -672,7 +672,7 @@ only where a range starts, and its replay state must be the one the range before
 
 A replay in ranges is projected, not yet measured, to take about 25 minutes for 30 days of launch
 flow, the expected mix of prices and orders, at 100,000 accounts, about 246 million instructions, on
-a machine with 20 physical cores and 64 GB of memory, with `--signer` alone or `--attestation`. The
+a machine with 20 physical cores and 64 GB of memory, with `--signer` and `--pq-key`, or `--attestation`. The
 projection takes about 79 CPU-microseconds an instruction with run-end seal checks and about 40
 CPU-seconds to load and root each day's snapshot, about 20,800 CPU-seconds in all, and assumes each
 range keeps about 1.6 cores busy as one replaying alone does. The default runs one range for every
@@ -2033,8 +2033,12 @@ pair holds while either half holds.
   covers every command before it, and the previous seq chains each signer's seals, so a seal the host removes breaks
   the next. The enclave signs them on a thread of its own and writes one a second or more after the last while
   commands arrive, at the next second once the log goes quiet, before every checkpoint entry, and before a
-  handover, drain or stop ends its log. A `signer` entry carries the ML-DSA public key in each segment before the
-  signer's first seal there. The entries stand outside the command prefix, so no seal, link or prefix that a client,
+  handover, drain or stop ends its log. Under flow a seal the thread signs lands after commands the sequencer stamped
+  meanwhile, so at least every 5 seconds a batch's end asks for a seal over its last command and holds the commands
+  stamped while it signs, appending them after it: prices are stamped and applied throughout, and only the batches
+  held wait for their sync, about a signing's time. The 5 seconds bound how far a log head, a member's confirmation
+  and a promotion's start trail the log under flow, well inside the liveness rule's heartbeat interval. A `signer`
+  entry carries the ML-DSA public key in each segment before the signer's first seal there. The entries stand outside the command prefix, so no seal, link or prefix that a client,
   a member or the chain already holds changes.
 - **What requires the log's seals.** `engine replay`, the node's recovery, a member's replica and a standby require
   the seals of a signer whose identity they hold from outside the log names an ML-DSA key: a v2 attestation, the
@@ -2051,12 +2055,20 @@ pair holds while either half holds.
   last of its own MACs in the newest segments and cuts the complete entries after it, a batch a crash cut short or a
   tail the host appended, unless the posted log head, the vault's checkpoint or a handover's final checkpoint names
   a later seq. Then it changes nothing and refuses under Critical `log_tail_unauthenticated`, as it does on a log
-  that holds no MAC of its own.
+  that holds no MAC of its own. The walk to that MAC starts only where the log's hash chains bind every entry before
+  it: the log's start, an anchored checkpoint, or one of the enclave's own seals over the command right before it,
+  which the replay then holds every command before it to. The replay requires, in the bytes it reads itself, that the
+  log end at one of the enclave's MACs, at one of its seals over the last command, at an anchored checkpoint or at the
+  log's start, so a tail the host writes between the cut and the replay is refused too; and it holds the enclave's
+  own seals to its key, each of its runs ending on one from its first seal on. A promoted member's restart checks its
+  copy the same way.
 - **Log heads, confirmations and promotions.** A posted log head, the liveness rule's tip and a member's
   confirmation name only a command that a `pq` seal follows with no command between, once the signer seals. A
   promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log sealed: the
-  promoted member cuts its copy back to it, dropping the failed operator's commands after it, about a second of
-  them, which the operator acknowledged and no member confirmed.
+  promoted member cuts its copy back to it, dropping the failed operator's commands after it, up to about 5 seconds
+  of them under flow and about a second when it is quiet, which the operator acknowledged and no member confirmed.
+  The members and standbys holding those commands cut their copies back to the same seal when the promoted
+  member's log does not hold them, and follow on.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -2086,9 +2098,9 @@ Known limits:
   follow the signing of the last seal under sustained flow. The enclave's journal MACs keep a host that forges
   ECDSA from appending to the enclave's own log, but a host can still roll back the tail that no anchor outside the
   log names at a restart, as it could before the seals.
-- A promotion drops up to about a second of the failed operator's acknowledged commands: those after its last seal,
-  which its successor could not show the operator's key covered. Under flow that leaves no seal clear of the next
-  command, the last checkpoint's seal stands instead, a checkpoint interval back.
+- A promotion drops up to about 5 seconds of the failed operator's acknowledged commands under flow, and about a
+  second when it is quiet: those after its last seal that no command separates from the command it names, which its
+  successor could not show the operator's key covered.
 - A follower takes the tip of an operator on a release from before the seals as final, as before, until that
   signer's first seal: such a log holds none to require. Its frames' chain points cover what it receives live.
 - `engine replay --snapshots` checks each range's seals apart and leaves the commands' cover unchecked across

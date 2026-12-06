@@ -130,7 +130,7 @@ impl Follower {
             match Self::open_with(copy, ids.clone(), &mut prepare, posted, observing) {
                 Ok(mut follower) => {
                     info!(seq, snapshot = %path.display(), %signer, "built the replica from a daily snapshot");
-                    let (_, _, _, rows) = records;
+                    let (_, _, _, rows, _) = records;
                     let now = follower.replica().engine().now();
                     follower.rows_before = rows.clone().and_then(|store| RowsBefore::start(dir, (seq, now), store));
                     return Ok(follower);

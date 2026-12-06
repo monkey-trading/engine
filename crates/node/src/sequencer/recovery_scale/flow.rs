@@ -247,7 +247,8 @@ impl Node {
         let stamped = self.seq.sequence(cmd).expect("the log takes the command").expect("trusted time admits it");
         self.pending += 1;
         if self.pending >= FLUSH_EVERY {
-            self.seq.flush().expect("the batch syncs");
+            // As the node's loop ends a batch: a clean seal is held into place when one is due.
+            self.seq.flush_holding().expect("the batch syncs");
             self.settle();
         }
         stamped.to_vec()

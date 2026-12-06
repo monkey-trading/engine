@@ -343,3 +343,20 @@ fn verify(
 ) -> anyhow::Result<Verified> {
     super::verify(dir, domain, signer, anchor, base, certified_prefix, ReplayWorkers::default())
 }
+
+/// The pass reads no `pq` seal, so more of them than the seal reader's pairing queue holds never hold its read up.
+#[test]
+fn many_seals_never_hold_the_pass_up() {
+    let dir = crate::test_support::scratch_dir("prefix-sealed");
+    crate::sequencer::fixture_tests::write_funded_log_sealing(&dir, 2, 100);
+    let entries = crate::test_support::log_entries(&dir);
+    let seals = entries.iter().filter(|entry| matches!(entry, LogEntry::Pq(_))).count();
+    assert!(seals > 64, "{seals} seals");
+    let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let replayed = crate::sequencer::replay::replay_with_signer(&entries, domain, signer).unwrap();
+    let base = replayed.engine.last_seq().unwrap();
+    let anchor = crate::test_support::final_checkpoint(&entries).expect("a last checkpoint").seq;
+    let verified = verify(&dir, domain, signer, anchor, base, replayed.command_prefix).unwrap();
+    assert_eq!(verified.base_prefix, replayed.command_prefix);
+}

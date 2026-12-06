@@ -73,7 +73,8 @@ async fn shutdown_waits_for_a_capture_in_flight_and_caches_the_final_checkpoint(
     drop(in_flight);
     let (cfg, reader) = stopped.await.unwrap();
     drop(reader);
-    assert!(alerts.try_recv().is_err(), "no warning: the wait ends once the capture completes");
+    let alert = alerts.try_recv();
+    assert!(alert.is_err(), "no warning: the wait ends once the capture completes: {alert:?}");
     let newest = snapshot::candidates_readonly(cfg.snapshots.as_ref().unwrap()).unwrap().remove(0);
     assert_eq!(seq_of(&newest), final_checkpoint, "the final checkpoint is cached once the wait resolves");
 }

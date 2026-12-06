@@ -1,31 +1,28 @@
-//! A standby for the operator in effect: follows its signed stream into a local copy of the
-//! published log, ready to take over when the registry's liveness rule promotes this node's
-//! candidate. The copy is written in the log's own segment format, so a promoted standby starts
-//! from it like any log.
+//! A standby for the operator in effect: follows its signed stream into a local copy of the published log, ready to
+//! take over when the registry's liveness rule promotes this node's candidate. The copy is written in the log's own
+//! segment format, so a promoted standby starts from it like any log.
 //!
-//! Following verifies every frame against the enclave address the operator's verified attestation
-//! names (`[standby].enclave`), and its chain points against the ML-DSA key the same attestation names
-//! (`[standby].pq_key_id`, `operator_key`): the host that carries the connection can delay, drop, or
-//! splice bytes, but cannot forge a frame. Missed history is backfilled from the operator's public
-//! archive on a cold start, and by the stream itself after a restart; the archive's bytes are
-//! checked against its manifest, and must replay as the takeover replays the copy before the
-//! standby follows onto them (`backfill`).
+//! Following verifies every frame against the enclave address the operator's verified attestation names
+//! (`[standby].enclave`), and its chain points against the ML-DSA key the same attestation names
+//! (`[standby].pq_key_id`, `operator_key`): the host that carries the connection can delay, drop, or splice bytes, but
+//! cannot forge a frame. Missed history is backfilled from the operator's public archive on a cold start, and by the
+//! stream itself after a restart; the archive's bytes are checked against its manifest, and must replay as the
+//! takeover replays the copy before the standby follows onto them (`backfill`).
 //!
-//! The copy takes only history that extends it (`chain`): each stream resumes at the copy's last
-//! command, which the operator must repeat exactly, and each later command must carry the enclave's
-//! seal over the link that continues the copy. An operator whose host cut its log back and
-//! restarted it fails that check at the first entry, or signed heartbeat, that shows it. The
-//! standby then raises `operator_log_rollback`, appends nothing more, and keeps its copy as the
-//! source for restoring what the operator lost.
+//! The copy takes only history that extends it (`chain`): each stream resumes at the copy's last command, which the
+//! operator must repeat exactly, and each later command must carry the enclave's seal over the link that continues
+//! the copy. An operator whose host cut its log back and restarted it fails that check at the first entry, or signed
+//! heartbeat, that shows it. The standby then raises `operator_log_rollback`, appends nothing more, and keeps its copy
+//! as the source for restoring what the operator lost; but a tail past a promoted signer's predecessor's last clean
+//! seal is provisional, and is cut back to that seal (`cut::provisional_from`).
 //!
-//! A takeover starts when the registry's pending election names this node's admin key and the
-//! vault has had no checkpoint for the liveness timeout (a normal election, the incumbent still
-//! checkpointing, hands the keys over instead — #44). The standby then finalizes its copy: it
-//! refreshes completed segments from the archive in case the last vault-accepted checkpoint
-//! posted after the stream last delivered, requires the checkpoint the vault accepted last, and
-//! truncates the copy after it, dropping the unsigned tail. It then exits: the operator restarts
-//! the node without `--standby`, with `--new-key`, which serves only its attestation until the
-//! timelock installs the registered enclave address, recovers the copy, and resumes.
+//! A takeover starts when the registry's pending election names this node's admin key and the vault has had no
+//! checkpoint for the liveness timeout (a normal election, the incumbent still checkpointing, hands the keys over
+//! instead — #44). The standby then finalizes its copy: it refreshes completed segments from the archive in case the
+//! last vault-accepted checkpoint posted after the stream last delivered, requires the checkpoint the vault accepted
+//! last, and truncates the copy after it, dropping the unsigned tail. It then exits: the operator restarts the node
+//! without `--standby`, with `--new-key`, which serves only its attestation until the timelock installs the registered
+//! enclave address, recovers the copy, and resumes.
 
 use std::time::Duration;
 
@@ -42,7 +39,7 @@ mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut};
+pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut, provisional_from};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
@@ -58,7 +55,7 @@ mod tls;
 pub(crate) use tls::node_client;
 use tls::tls;
 mod replica;
-pub(crate) use replica::Follower;
+pub(crate) use replica::{Expect, Follower};
 
 use crate::config::{CustodyProvider, NodeConfig, StandbySection};
 use crate::log::{CheckpointDomain, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, SegmentedLog};
@@ -266,6 +263,13 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
                 sleep(Duration::from_secs(1)).await;
             }
             StintAction::Rollback(evidence) => {
+                // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
+                if let Some(seq) = provisional_from(dir, operator.enclave)? {
+                    drop(writer);
+                    let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
+                    (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;
+                    continue;
+                }
                 if let Some(paged) = follow_failed.take() {
                     info!(alert_resolved = "standby_follow_failed", operator = %paged, "following works again");
                 }

@@ -7,6 +7,7 @@ mod covered;
 mod dev_config;
 pub(crate) mod events;
 mod guaranteed;
+mod journal;
 mod operator;
 mod ports;
 mod readers;
@@ -18,14 +19,15 @@ pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_
 pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
+pub use journal::{end_with_mac, final_checkpoint, forge_command, is_journal, last_written, without_journal};
 pub use operator::{
     DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,
 };
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
-    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer, unprefixed,
-    upper_case, upper_case_seal,
+    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer, strip_journal,
+    unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;
@@ -128,17 +130,20 @@ impl TestSequencer {
     /// As `start`, on a sequencer that writes no journal entries: a stand-in for a release from before them. Only
     /// a fresh log: the recovery of one that holds entries ends it with a journal MAC first.
     pub fn start_before_journal(dir: &Path, stream_capacity: usize) -> Self {
+        Self::preparing(dir, stream_capacity, Sequencer::write_no_journal)
+    }
+
+    /// As `start`, sealing at every batch's end: a log of a seal a command, as many seconds of flow would write.
+    pub fn start_sealing_every_batch(dir: &Path, stream_capacity: usize) -> Self {
+        Self::preparing(dir, stream_capacity, Sequencer::seal_every_batch)
+    }
+
+    /// As `start`, its sequencer prepared by `prepare` before its first command.
+    fn preparing(dir: &Path, stream_capacity: usize, prepare: impl FnOnce(&mut Sequencer)) -> Self {
         let genesis = dev_config().genesis;
         let (commands, ceilings) = (genesis_commands(&genesis), genesis.close_spread_ceilings);
-        let before = (None, |seq: &mut Sequencer| seq.write_no_journal());
-        Self::booting(
-            dir,
-            stream_capacity,
-            Arc::new(SystemClock),
-            (commands, ceilings),
-            ProtocolVersion::LATEST,
-            before,
-        )
+        let version = ProtocolVersion::LATEST;
+        Self::booting(dir, stream_capacity, Arc::new(SystemClock), (commands, ceilings), version, (None, prepare))
     }
 
     /// As `start`, activating `V18`: a version that signs each withdrawal when it is approved, as logs

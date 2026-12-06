@@ -67,6 +67,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     ) -> anyhow::Result<Start> {
         let (mut follower, mut stats, mut history, mut marks) = opened;
         let before = follower.replica().last_seq().unwrap_or(0);
+        // A rebuild from the copy on disk holds the outgoing signer's seals to the key its live replica held them to.
+        let expect = outgoing(follower.replica());
+        let keep = [promotion.head_seq, promotion.checkpoint_seq];
         let (deadline, mut refused) = (tokio::time::Instant::now() + gap::BUDGET, BTreeSet::new());
         while let Some(source) =
             Box::pin(gap::fetch(&standby, &promotion, &mut follower, operator, (deadline, &refused))).await
@@ -75,17 +78,26 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             warn!(?source, "the copy refused a source's entries for the gap: asking the others on a rebuilt replica");
             refused.insert(source);
             (follower, stats, history, marks) =
-                self.open_admitting(None, None, &[promotion.head_seq, promotion.checkpoint_seq]).await?;
+                Box::pin(self.open_admitting(None, (None, expect.clone()), &keep)).await?;
         }
         // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
         // so every run end in the log stays sealed. A signer that wrote no seal, a release from before them, keeps
         // the copy's tip.
-        if let Some(to) = provisional(follower.replica()) {
-            warn!(to, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
+        if let Some(clean) = provisional(follower.replica()) {
+            warn!(to = clean.seq, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
+            let expect = outgoing(follower.replica()).or(expect);
             drop((follower, stats, history, marks));
-            crate::standby::cut_to_seal(&self.cfg.node.log_dir, to)?;
-            (follower, stats, history, marks) =
-                self.open_admitting(None, None, &[promotion.head_seq, promotion.checkpoint_seq]).await?;
+            crate::standby::cut_to_seal(&self.cfg.node.log_dir, clean.seq)?;
+            (follower, stats, history, marks) = Box::pin(self.open_admitting(None, (None, expect), &keep)).await?;
+            // The copy read again from disk holds exactly the commands the live replica held under that seal.
+            let (last, link) = (follower.replica().last_seq(), follower.replica().head_link());
+            anyhow::ensure!(
+                (last, link) == (Some(clean.seq), clean.prefix),
+                "the copy changed on disk under the promotion's cut: it ends at seq {last:?} with prefix {link}, where \
+                 its replica held seq {} with prefix {}",
+                clean.seq,
+                clean.prefix
+            );
         }
         // The vault's checkpoint at the copy's tip may be one no member received: the copy's state
         // there anchors the start when its root is the vault's.
@@ -187,7 +199,18 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         }
         // The promotion's fixed head and checkpoint stay checkable however far the copy has run past.
         let keep = [promotion.head_seq, promotion.checkpoint_seq];
-        let opened = self.open_admitting(None, Some(record.key), &keep).await?;
+        // The copy is this enclave's own log since the promotion: its journal binds its tail, as a start's does, and
+        // the replica built from it holds its own seals to its key.
+        let posted = match &self.heads {
+            Some(heads) => heads.posted_head().await.ok().flatten(),
+            None => None,
+        };
+        // The key is opened again after the open's wait, so no future holds it across one.
+        crate::node::recovery::recover_tail(self.cfg, &store.keys().enclave_key()?, (None, None, posted))?;
+        let own = Some((record.key, Some(store.keys().enclave_key()?.pq_public_key().clone())));
+        let opened = Box::pin(self.open_admitting(None, (Some(record.key), own), &keep)).await?;
+        let (key, tail) = (store.keys().enclave_key()?, opened.0.replica().tail());
+        crate::node::recovery::authenticate_tail(self.cfg, &key, (None, None, posted), tail)?;
         if let Some(missing) = missing(opened.0.replica(), &promotion) {
             anyhow::bail!("the promoted copy lacks {missing}");
         }
@@ -296,16 +319,22 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
     Ok(())
 }
 
-/// What the replica lacks of `promotion`'s prefixes, if anything: the outgoing epoch's latest head,
-/// matched by link, and the vault's latest accepted checkpoint, matched by root.
-/// The seq a promotion cuts the copy back to: the last command its signer's seal names with no command between
-/// them, while commands follow it and the signer seals; `None` to go on from the copy's tip.
-fn provisional(replica: &LiveReplay) -> Option<u64> {
+/// The command a promotion cuts the copy back to: the last one its signer's seal names with no command between them,
+/// while commands follow it and the signer seals; `None` to go on from the copy's tip.
+fn provisional(replica: &LiveReplay) -> Option<crate::sequencer::journal::Sealable> {
     let sealer = replica.tip_sealer()?;
     let clean = replica.clean().filter(|_| replica.seals(&sealer))?;
-    (Some(clean.seq) < replica.last_seq()).then_some(clean.seq)
+    (Some(clean.seq) < replica.last_seq()).then_some(clean)
 }
 
+/// The copy's last signer and the ML-DSA key the replica holds its seals to, if it was given one.
+fn outgoing(replica: &LiveReplay) -> Option<crate::standby::Expect> {
+    let sealer = replica.tip_sealer()?;
+    Some((sealer, replica.expected(&sealer)?))
+}
+
+/// What the replica lacks of `promotion`'s prefixes, if anything: the outgoing epoch's latest head,
+/// matched by link, and the vault's latest accepted checkpoint, matched by root.
 pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<String> {
     let last = replica.last_seq().unwrap_or(0);
     if promotion.head_seq > 0 {

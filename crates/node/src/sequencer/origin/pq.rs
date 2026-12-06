@@ -30,6 +30,10 @@ pub enum Expected {
     KeyId([u8; 32]),
     /// No ML-DSA key: the alpha deployment's, named so by the caller.
     Classical,
+    /// The enclave's own key, in its own recovery: its seals verify under it, and from its first seal on each of its
+    /// runs ends on one, but its runs before its first seal need no seal to come, as a log a release from before the
+    /// seals handed over, or a start that stopped within a second of its first command, holds.
+    Own(PqPublicKey),
 }
 
 /// The most commands the cover holds since the last checkpoint and seal: a seal names one of the last of them,
@@ -75,6 +79,12 @@ pub(crate) struct Cover {
     /// The last command a verified seal names that the seal follows with no command between: where a log head, a
     /// member's confirmation and a promotion's start may stand.
     clean: Option<Sealable>,
+    /// The last checkpoint's command, or the checkpoint a replay went on from: where a log head may stand when no
+    /// clean seal does, as every checkpoint since the seals follows its command's seal.
+    base: Option<Sealable>,
+    /// The stamp of the first command after the head (`head`), from which the commands no member can yet confirm
+    /// run.
+    after_head: Option<Millis>,
     /// How many commands follow the last one a verified seal names.
     after: u64,
     /// Seals no expected key verified, since the replay was given no identity for their signers.
@@ -114,9 +124,21 @@ impl std::fmt::Display for Coverage {
 }
 
 impl Cover {
-    /// Goes on from the checkpoint at `seq`, a snapshot's, with no seal before it read.
-    pub(crate) fn resume(&mut self, seq: u64) {
+    /// Goes on from the checkpoint at `seq`, a snapshot's, with no seal before it read; `base`, when known, is its
+    /// command.
+    pub(crate) fn resume(&mut self, seq: u64, base: Option<Sealable>) {
         self.resumed_at = Some(seq);
+        self.base = base;
+    }
+
+    /// Where a log head stands: the last clean seal's command, else the last checkpoint's.
+    pub(crate) fn head(&self) -> Option<Sealable> {
+        self.clean.or(self.base)
+    }
+
+    /// The stamp of the first command after the head (`head`), if any.
+    pub(crate) fn after_head(&self) -> Option<Millis> {
+        self.after_head
     }
 
     /// Expects `signer`'s ML-DSA key as `expected`.
@@ -127,7 +149,7 @@ impl Cover {
     /// The ML-DSA keys the replay was given in full, for the checks ahead of it.
     pub(crate) fn expected_keys(&self) -> BTreeMap<AccountId, PqPublicKey> {
         let keys = self.expected.iter().filter_map(|(signer, expected)| match expected {
-            Expected::Key(key) => Some((*signer, key.clone())),
+            Expected::Key(key) | Expected::Own(key) => Some((*signer, key.clone())),
             Expected::KeyId(_) | Expected::Classical => None,
         });
         keys.collect()
@@ -135,16 +157,25 @@ impl Cover {
 
     /// Whether the replay was given an identity for `signer` that requires its seals.
     fn requires(&self, signer: &AccountId) -> bool {
-        matches!(self.expected.get(signer), Some(Expected::Key(_) | Expected::KeyId(_)))
+        matches!(self.expected.get(signer), Some(Expected::Key(_) | Expected::KeyId(_) | Expected::Own(_)))
     }
 
     /// The key `signer`'s seals verify under: the expected one, or the log's under the expected id or, with no
     /// identity, the log's own.
     fn key(&self, signer: &AccountId) -> Option<&PqPublicKey> {
         match self.expected.get(signer) {
-            Some(Expected::Key(key)) => Some(key),
+            Some(Expected::Key(key) | Expected::Own(key)) => Some(key),
             Some(Expected::Classical) => None,
             Some(Expected::KeyId(_)) | None => self.keys.get(signer),
+        }
+    }
+
+    /// What the replay was given for `signer`: `Some(Some(key))` for an ML-DSA key, the expected one or the log's under
+    /// the expected id, `Some(None)` for a classical identity, `None` for none.
+    pub(crate) fn expected(&self, signer: &AccountId) -> Option<Option<PqPublicKey>> {
+        match self.expected.get(signer)? {
+            Expected::Classical => Some(None),
+            Expected::Key(_) | Expected::KeyId(_) | Expected::Own(_) => Some(self.key(signer).cloned()),
         }
     }
 
@@ -158,7 +189,7 @@ impl Cover {
     /// - the key does not decode, or is not the expected key or id
     pub(crate) fn signer(&mut self, entry: &SignerKey) -> anyhow::Result<()> {
         let key = match self.expected.get(&entry.signer) {
-            Some(Expected::Key(expected)) => {
+            Some(Expected::Key(expected) | Expected::Own(expected)) => {
                 let key = entry.key()?;
                 ensure!(key == *expected, "the signer entry of {} carries another ML-DSA key", entry.signer);
                 key
@@ -197,6 +228,9 @@ impl Cover {
             });
         }
         let command = Sealable { seq, link, prefix: B256::ZERO, ts };
+        if self.after_head.is_none() && self.head().is_some_and(|head| seq > head.seq) {
+            self.after_head = Some(ts);
+        }
         self.held.push_back(Held { command, known_prefix: false, sealer: sealer.map(|(signer, _)| signer) });
         if self.held.len() > HELD {
             self.held.pop_front();
@@ -217,6 +251,12 @@ impl Cover {
     /// - the run must end on a seal and does not
     pub(crate) fn checkpoint(&mut self) -> anyhow::Result<()> {
         self.end_run()?;
+        if let Some(command) = self.held.back().filter(|held| held.known_prefix).map(|held| held.command) {
+            self.base = Some(command);
+            if self.clean.is_none() {
+                self.after_head = None;
+            }
+        }
         self.held.clear();
         Ok(())
     }
@@ -268,6 +308,7 @@ impl Cover {
         self.after = self.held.len().saturating_sub(covered) as u64;
         if covered == self.held.len() {
             self.clean = Some(held.command);
+            self.after_head = None;
         }
         self.held.drain(..covered);
         self.sealed = Some(held.command);
@@ -291,6 +332,7 @@ impl Cover {
                 run.last,
                 run.signer
             ),
+            None if matches!(self.expected.get(&run.signer), Some(Expected::Own(_))) => Ok(()),
             None => {
                 let first = self.awaiting.get(&run.signer).map_or(run.first, |(first, _)| *first);
                 self.awaiting.insert(run.signer, (first, run.last));

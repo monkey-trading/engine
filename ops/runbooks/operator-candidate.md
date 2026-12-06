@@ -1307,9 +1307,18 @@ Once the outgoing operator's log carries ML-DSA seals, the promoted trading serv
 back to the outgoing signer's last `pq` seal that no command separates from the command it names. A
 log head, a member's confirmation and the promotion's own head stand only at such a seal, so the cut
 keeps every command a member confirmed, and every run of commands in the log ends on its signer's
-seal. It drops up to about a second of the failed operator's commands after that seal. Those commands
-were acknowledged to clients, but nothing shows that the operator's ML-DSA key covered them, so they
-cannot stand in a log whose every signer's run must end on its own seal.
+seal. It drops the failed operator's commands after that seal: up to about 5 seconds of them under
+flow, since the operator holds such a seal into place at least that often, and about a second when it is
+quiet. Those commands were acknowledged to clients, but nothing shows that the operator's ML-DSA key
+covered them, so they cannot stand in a log whose every signer's run must end on its own seal. Every
+other member and standby that holds them cuts its copy back to the same seal once the promoted server's
+log does not hold them, and follows on without paging `operator_log_rollback`. A copy that holds a later
+seal the promoted server's log contradicts still pages it.
+
+A promoted trading server's restart checks its copy's tail as any start does: it cuts what its own journal
+MACs do not cover, unless the posted log head names it, and then refuses under Critical
+`log_tail_unauthenticated`. A crash between the promotion's cut and the server's first MAC leaves a copy
+it cannot authenticate: the next promotion then passes it.
 
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy

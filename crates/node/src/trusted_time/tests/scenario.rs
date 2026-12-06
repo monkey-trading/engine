@@ -117,8 +117,8 @@ async fn skew_and_outage_halt_sequencing_until_a_sample_within_the_bound_returns
     let last_genesis = commands.iter().take_while(|s| !matches!(s.cmd, Command::Tick)).last().expect("genesis").seq;
     let first_tick =
         entries.iter().position(|e| matches!(e, LogEntry::Command(c) if matches!(c.sequenced.cmd, Command::Tick)));
-    let before_tick = &entries[first_tick.expect("a tick") - 1];
-    assert!(matches!(before_tick, LogEntry::Checkpoint(cp) if cp.seq == last_genesis), "{before_tick:?}");
+    let before_tick = crate::test_support::last_written(&entries[..first_tick.expect("a tick")]);
+    assert!(matches!(before_tick, Some(LogEntry::Checkpoint(cp)) if cp.seq == last_genesis), "{before_tick:?}");
 }
 
 #[tokio::test]

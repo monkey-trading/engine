@@ -325,6 +325,16 @@ impl LiveReplay {
         self.replay.origin.cover().clean()
     }
 
+    /// What the replica expects of `signer`'s ML-DSA key (`Cover::expected`).
+    pub(crate) fn expected(&self, signer: &AccountId) -> Option<Option<engine_wire::PqPublicKey>> {
+        self.replay.origin.cover().expected(signer)
+    }
+
+    /// Where the replica's read of the copy ended (`Origin::tail`).
+    pub(crate) fn tail(&self) -> &crate::sequencer::origin::tail::Tail {
+        self.replay.origin.tail()
+    }
+
     /// Whether `signer` has written a seal or signer key in the copy: from then on only what its seals name is final.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
         self.replay.origin.cover().seals(signer)

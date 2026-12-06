@@ -165,7 +165,7 @@ fn member_start_bench() {
         let follower = Follower::open_seeded(
             (&copy, SEGMENT_COMMANDS, workers),
             ids,
-            (None, None, None, None),
+            (None, None, None, None, None),
             (|| base.engine(), snapshot),
             |_| Ok(()),
         );

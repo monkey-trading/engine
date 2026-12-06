@@ -21,7 +21,6 @@ use engine_node::{
     verify_frames_file, verify_response_files,
 };
 
-#[expect(clippy::large_enum_variant, reason = "parsed once, at start, so its variants' sizes cost nothing")]
 #[derive(Subcommand)]
 enum Cmd {
     /// Run the node.

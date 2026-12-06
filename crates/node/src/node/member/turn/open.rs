@@ -27,7 +27,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// - the archive, the vault, the history index or the copy cannot be read, or, for a copy that holds nothing yet,
     ///   the schedule or trusted time under `[daily_snapshots]`, or the copy does not replay (`CopyRefused`)
     pub(in crate::node::member) async fn open(&self, operator: Option<&Followed>) -> anyhow::Result<Opened> {
-        self.open_admitting(operator, None, &[]).await
+        self.open_admitting(operator, (None, None), &[]).await
     }
 
     /// `open`, with `admitted` among the signers the copy replays under: the key a standing promotion
@@ -39,7 +39,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     pub(in crate::node::member) async fn open_admitting(
         &self,
         operator: Option<&Followed>,
-        admitted: Option<AccountId>,
+        (admitted, expect): (Option<AccountId>, Option<crate::standby::Expect>),
         keep: &[u64],
     ) -> anyhow::Result<Opened> {
         let dir = self.cfg.node.log_dir.as_path();
@@ -113,7 +113,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let daily = self.cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
         let rows =
             Arc::new(RowsStore::new(&self.cfg.history.dir, self.cfg.history.retention_ms()?).with_snapshots(daily));
-        let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows));
+        let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows), expect.clone());
         let stopping = &self.stopping;
         let pins = (posted, keep);
         let workers = self.cfg.node.replay_workers;
@@ -148,7 +148,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 if crate::archive::restore_whole(self.cfg, dir).await? == 0 {
                     return Err(e.context(CopyRefused));
                 }
-                return Box::pin(self.open_admitting(operator, admitted, keep)).await;
+                return Box::pin(self.open_admitting(operator, (admitted, expect), keep)).await;
             }
             Err(e) => return Err(e.context(CopyRefused)),
         };

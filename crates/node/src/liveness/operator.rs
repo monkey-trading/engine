@@ -400,12 +400,15 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
             .filter(|_| self.gate.start_checked())
             .map_or(Signing::Nothing, |signable| Signing::Confirmed(Signable { until, ..signable }));
         self.signing.send_if_modified(|was| std::mem::replace(was, signing) != signing);
-        // The log runs unconfirmed from the first command past the newest confirmed seq, as the earliest
-        // released head past it shows (within a poll): with none yet, the next command starts that run
-        // whenever it comes, however long the log was quiet before (a promotion's start, a restart).
-        let since = current.filter(|signable| signable.released.head.seq < tip.head.seq).map(|signable| {
-            let after = stamps.range(signable.released.head.seq.saturating_add(1)..).next();
-            after.map_or(tip.stamp, |(_, released)| released.stamp)
+        // The log runs unconfirmed from the first command past the newest confirmed seq: the first durable command
+        // past the released head there, which that head carries once one follows (`Released::past`), else the
+        // earliest released head past it (within a poll), since a head stands only at a clean seal. With none yet,
+        // the next command starts that run whenever it comes, however long the log was quiet (a promotion, a restart).
+        let since = current.and_then(|signable| {
+            let confirmed = signable.released.head.seq;
+            let at = stamps.get(&confirmed).and_then(|released| released.past).map(|past| past.first);
+            let after = stamps.range(confirmed.saturating_add(1)..).next().map(|(_, released)| released.stamp);
+            at.or(after)
         });
         let lagging = !genesis && lagging(tip, current, since, view.rule);
         self.gate.lag(lagging);

@@ -271,7 +271,7 @@ pub(crate) fn read_from(
 /// one, holding one line in memory at a time.
 /// Error cases:
 /// - `input` cannot be read, or `visit` fails
-fn read_lines(
+pub(crate) fn read_lines(
     mut input: impl BufRead,
     mut visit: impl FnMut(usize, &[u8]) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -289,7 +289,7 @@ fn read_lines(
 /// The entry on line `n`, or `None` for a blank line.
 /// Error cases:
 /// - a non-blank line is not a valid entry
-fn parse_line(n: usize, line: &[u8]) -> anyhow::Result<Option<LogEntry>> {
+pub(crate) fn parse_line(n: usize, line: &[u8]) -> anyhow::Result<Option<LogEntry>> {
     if line.trim_ascii().is_empty() {
         return Ok(None);
     }

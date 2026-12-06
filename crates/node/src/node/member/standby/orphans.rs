@@ -119,6 +119,24 @@ fn set_aside(dir: &Path, suffix: &str) -> std::io::Result<OsString> {
 }
 
 impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
+    /// The command the copy goes on from when the log of `followed`, the operator in effect, refuses its tail, which
+    /// another signer sealed: a promotion went on from that signer's last clean seal, and the commands past it are
+    /// provisional (`standby::provisional_from`). `None` when they are not, or the copy cannot be read.
+    pub(in crate::node::member) fn provisional(&self, followed: AccountId) -> Option<u64> {
+        crate::standby::provisional_from(&self.cfg.node.log_dir, followed).ok().flatten()
+    }
+
+    /// Cuts the copy, which no follower holds open, back to that command (`provisional`), for the next open to follow
+    /// `followed` on from there, with no rollback page: what it drops is a failed operator's provisional tail. Whether
+    /// it did; a cut that fails leaves the rollback to page.
+    pub(in crate::node::member) fn cut_provisional(&self, followed: AccountId) -> bool {
+        let Some(seq) = self.provisional(followed) else { return false };
+        warn!(seq, "the copy's tail past its last signer's last seal is provisional: it goes on from that seal");
+        crate::standby::cut_to_seal(&self.cfg.node.log_dir, seq)
+            .inspect_err(|e| warn!("cutting the copy's provisional tail failed: {e:#}"))
+            .is_ok()
+    }
+
     /// Sets the copy aside when the operator in effect's log refuses it and a final block shows its tail
     /// is an orphaned promotion's or a superseded epoch's (see `Tail`): the member then rebuilds its copy
     /// from that operator's archive, and the set-aside copy keeps the tail as evidence. Raises Critical

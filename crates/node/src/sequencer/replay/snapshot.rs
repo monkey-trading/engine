@@ -144,7 +144,10 @@ impl Replay {
         // Commands after its checkpoint are checked independently from that checkpoint's link.
         let mut origin = crate::sequencer::origin::Origin::new(Some(domain), trusted_signer);
         origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
-        origin.resume_cover(checkpoint.seq);
+        origin.resume_cover(
+            checkpoint.seq,
+            Some((engine_core::eip712::B256::from(context.command_prefix), engine.now())),
+        );
         let requires_checkpoint_gate = checkpoint.parent.is_some();
         // The base's prefix is authenticated with the snapshot: with no command after it, a member's
         // status at the base's seq still has a prefix to match.

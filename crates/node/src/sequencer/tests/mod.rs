@@ -14,7 +14,7 @@ use crate::clock::test_clock::TestClock;
 use crate::log::{CommandEntry, Manifest, Offset, segment_seq};
 use crate::test_support::{
     SEGMENT_COMMANDS, TRADER, TestSequencer, deposit, dev_config, log_entries, log_messages, sample_around,
-    scratch_dir, sequencer_config, trusted_now, withdraw,
+    scratch_dir, sequencer_config, trusted_now, withdraw, without_journal,
 };
 use tokio::sync::oneshot;
 
@@ -191,7 +191,7 @@ async fn replay_refuses_a_checkpoint_after_an_approval_whose_signed_entry_is_mis
     node.submit(withdraw(40)).await;
     node.stop().await;
     let mut entries = log_entries(&dir);
-    assert!(matches!(entries.last(), Some(LogEntry::Checkpoint(_))));
+    assert!(crate::test_support::final_checkpoint(&entries).is_some());
     let at = entries.iter().position(|e| matches!(e, LogEntry::Withdrawal(_))).unwrap();
     entries.remove(at);
     let err = replay(&entries).err().unwrap();
@@ -248,9 +248,10 @@ fn protocol_activation_and_genesis_wait_for_trusted_time_then_go_in_order() {
 fn a_restart_with_the_recorded_client_auth_sequences_nothing() {
     let dir = scratch_dir("activation-restart");
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    let written = log_entries(&dir).len();
+    // Each start ends the log with its journal MAC, and sequences nothing else.
+    let written = without_journal(log_entries(&dir)).len();
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    assert_eq!(log_entries(&dir).len(), written);
+    assert_eq!(without_journal(log_entries(&dir)).len(), written);
 }
 
 #[test]
@@ -264,7 +265,7 @@ fn a_log_holding_only_client_auth_activates_on_restart() {
     assert_eq!(commands(&written).iter().filter(|cmd| **cmd == auth).count(), 1);
     assert_eq!(replay(&written).unwrap().engine.protocol_version(), ProtocolVersion::LATEST);
     recover(&dir, &client_auth).activate_protocol().unwrap();
-    assert_eq!(log_entries(&dir).len(), written.len());
+    assert_eq!(without_journal(log_entries(&dir)).len(), without_journal(written).len());
 }
 
 #[test]

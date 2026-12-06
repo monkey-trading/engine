@@ -93,7 +93,8 @@ fn legacy_staking_references_need_genuine_seals_before_writable_recovery() {
         genesis.clone(),
         vec![Command::Stake { account, amount: TokenUnits(500), block: 10, chain_ref: "original-stake".into() }],
     );
-    let original = log_entries(&original_dir);
+    // A release from before the journal wrote the logs this test stands for.
+    let original = crate::test_support::without_journal(log_entries(&original_dir));
     let key = Arc::new(EnclaveKey::test_key());
     let signer = AccountId(key.address());
     let domain = original
@@ -138,6 +139,7 @@ fn legacy_staking_references_need_genuine_seals_before_writable_recovery() {
         root: final_checkpoint.root.parse().unwrap(),
     };
     let history = crate::checkpoints::SignerHistory {
+        own_pq: None,
         epochs: [(1, signer), (2, current_signer)].into(),
         checkpoints: rotated
             .iter()
