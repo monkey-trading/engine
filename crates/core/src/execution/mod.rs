@@ -227,9 +227,9 @@ impl Engine {
         let share = tier.map(|tier| tier.best_price_share_bps);
         let priced = self.price(&exec, share)?;
         if priced.increases && !exec.liquidation {
-            self.check_risk(&exec, &priced, &HouseTotals::of(self), self.margin_floor_of(tier))?;
+            self.check_risk(&exec, &priced, &HouseTotals::of(self), self.tier_margin_of(tier))?;
         } else if exec.close_checked {
-            self.check_close(&exec, &priced, self.margin_floor_of(tier))?;
+            self.check_close(&exec, &priced, self.tier_margin_of(tier))?;
         }
         check(self, &priced, share)?;
         Ok(self.book(&exec, priced))

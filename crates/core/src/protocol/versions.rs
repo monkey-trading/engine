@@ -614,4 +614,9 @@ pub enum ProtocolVersion {
     /// members are closed, which counts a market and its knock-out markets as one exposure: the earlier closes move
     /// that exposure, so a member's fill could pay a level other than the one its step scored it at.
     V105,
+    /// A margin discount per volume tier (`volume_tier::leverage`): a tier takes a share off every margin band of
+    /// the account's initial requirement, in every market, new risk and withdrawals reading the discounted bands,
+    /// each rounded up to the bp, a price close-out the market's bands and a weekend gap's start the discount of the tier then. The discounts move only with the table, never
+    /// above launch's or falling with the tier. The account read and the preview state the discounted leverage.
+    V106,
 }

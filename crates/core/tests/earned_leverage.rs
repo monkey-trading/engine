@@ -253,6 +253,7 @@ fn tiers(version: ProtocolVersion) -> Vec<VolumeTier> {
             fee_discount_bps: 0,
             financing_discount_bps: 0,
             emissions_boost_bps: 0,
+            margin_discount_bps: 0,
         })
         .collect()
 }

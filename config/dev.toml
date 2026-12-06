@@ -311,12 +311,16 @@ profit_fee_curve = [
 # day counting at most threshold / day_divisor, so it takes trading on that many
 # days (#614, D1): under $1M a quarter of the first bound, $1M over 2 days half,
 # $25M over 5 days all of it, and $250M over 10 days two and a half times it.
+# From protocol V106 a tier's margin_discount_bps is the share it takes off every margin band of its
+# accounts' initial requirement, rounded up to the basis point (#1589). These are TEST FIXTURES, not
+# calibrated values: 10%, 20% and 30% at tiers 1 to 3, so a 0.5% band opens at about 222x, 250x and 286x.
+# A log started from this file before it names them needs a fresh start, as its genesis parameters differ.
 # The table moves only after a seven-day notice, never more generously (D7).
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500 },
-  { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000 },
-  { threshold = "25000000", day_divisor = 5, best_price_share_bps = 10000 },
-  { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000 },
+  { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000, margin_discount_bps = 1000 },
+  { threshold = "25000000", day_divisor = 5, best_price_share_bps = 10000, margin_discount_bps = 2000 },
+  { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000, margin_discount_bps = 3000 },
 ]
 
 # From protocol V104 the bounds an option's volatility surface stays inside (`options`), which change only by a notice or a vote: a

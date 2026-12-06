@@ -5,6 +5,7 @@ use engine_core::account::Account;
 use engine_core::fixed::Rounding;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Millis};
+use engine_core::volume_tier::TierMargin;
 use engine_core::{Engine, Fixed};
 
 use crate::common::launch_book::genesis::BOOK_TIME;
@@ -204,7 +205,7 @@ pub fn near_level_cash(engine: &Engine, account: &Account, position_usd: i64) ->
     let required: Fixed = account
         .positions
         .keys()
-        .map(|id| engine.markets()[id].spec.floored_margin_for(notional, 0, Rounding::Up))
+        .map(|id| engine.markets()[id].spec.floored_margin_for(notional, TierMargin::NONE, Rounding::Up))
         .sum();
     required.mul_bps_rounded(level_bps, Rounding::Up) + notional.mul_bps(100).mul_int(account.positions.len() as i64)
 }

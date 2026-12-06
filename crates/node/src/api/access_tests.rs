@@ -12,6 +12,7 @@ mod holding_fee;
 mod knock_outs;
 mod levels;
 mod levels_scenario;
+mod margin_discount;
 mod portfolio_margin;
 mod pre_deposit;
 mod pre_deposit_budgets;
@@ -67,7 +68,6 @@ use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
 use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
 
 use bodies::{declaration, key, order, withdrawal};
-
 const NOW: i64 = 1_792_504_800_000;
 const VAULT: AccountId = AccountId([0xaa; 20]);
 

@@ -12,7 +12,7 @@ use crate::market::MarketSpec;
 use crate::portfolio::PortfolioGrid;
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::{HORIZON_MS, ScoreTier, validate_score_tiers};
-use crate::volume_tier::{VolumeTier, names_benefits, names_limits, validate_volume_tiers};
+use crate::volume_tier::{VolumeTier, check_margin_discounts, names_benefits, names_limits, validate_volume_tiers};
 
 /// The most any per-trade rate may be: 100%.
 pub(crate) const MAX_RATE_BPS: i64 = 10_000;
@@ -354,6 +354,7 @@ impl ProtocolParams {
         if version < ProtocolVersion::V68 && names_benefits(&self.volume_tiers) {
             return Err(format!("a tier discount or boost needs protocol {:?}", ProtocolVersion::V68));
         }
+        check_margin_discounts(&self.volume_tiers, version)?;
         if version < ProtocolVersion::V76 && !is_launch(&self.corporate_bounds) {
             return Err(format!("corporate bounds need protocol {:?}", ProtocolVersion::V76));
         }

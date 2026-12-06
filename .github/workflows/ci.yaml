@@ -347,7 +347,8 @@ jobs:
                 scripts/dev-acme.sh) areas+=" acme" ;;
                 scripts/dev-corporate-actions.sh | scripts/dev-operator-bounds.sh | scripts/dev-params-notice.sh \
                   | scripts/dev-holding-fee.sh | scripts/dev-volume-tiers.sh | scripts/dev-weekend-margin.sh \
-                  | scripts/dev-earned-leverage.sh | scripts/dev-tier-limits.sh | scripts/dev-volume-benefits.sh \
+                  | scripts/dev-earned-leverage.sh | scripts/dev-margin-discount.sh | scripts/dev-tier-limits.sh \
+                  | scripts/dev-volume-benefits.sh \
                   | scripts/dev-spreads.sh | scripts/dev-portfolio-margin.sh | scripts/dev-position-levels.sh \
                   | scripts/dev-multi-leg-orders.sh \
                   | scripts/dev-trailing-stops.sh \
@@ -936,6 +937,8 @@ jobs:
         run: ./scripts/dev-weekend-margin.sh
       - name: Run the earned leverage dev scenario
         run: ./scripts/dev-earned-leverage.sh
+      - name: Run the margin discount dev scenario
+        run: ./scripts/dev-margin-discount.sh
       - name: Run the tier limits dev scenario
         run: ./scripts/dev-tier-limits.sh
       - name: Run the volume benefits dev scenario

@@ -15,6 +15,7 @@ mod v102;
 mod v103;
 mod v104;
 mod v105;
+mod v106;
 mod v11;
 mod v12;
 mod v14;
