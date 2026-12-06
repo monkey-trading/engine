@@ -151,14 +151,15 @@ activated V90, no build older than V90 can read it.
 
 ### 3. Deploy the launch contracts
 
-From one deployer account, deploy in this order: `Vault` on real USDC, which deploys its exit
-verifier; `LogHeads` for the launch vault; `OperatorSchedule` over the kept registry, the kept
+First deploy the launch vault's ML-DSA-65 verifier from another account, as step 2 of
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes. Then, from one deployer
+account, deploy in this order: `Vault` on real USDC, which deploys its exit verifier; `LogHeads` for the launch vault; `OperatorSchedule` over the kept registry, the kept
 `SeedReceiver` and the new `LogHeads`; `ParameterVote` over the new schedule; and `FaultProof` for
 the launch vault. Plan the addresses with `cast compute-address`, and use the constructor values
 that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) and
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) give. The
-launch vault's signer is a placeholder until step 11, and it must be the keyless `$PLACEHOLDER` that
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) derives: from batch B until D runs
+launch vault's signer pair is a placeholder until step 11, and it must be the keyless `$PLACEHOLDER`
+and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) derives: from batch B until D runs
 in step 11, `MonkeyMinter` mints against the checkpoints that the launch vault's signer posts, and until
 D a key for that signer could also pay itself any USDC deposited to the launch vault. Do not set the
 launch vault's registry here, because batch B sets it after the registry has moved.
@@ -180,13 +181,17 @@ cast call $RECORD 'schedule()(address)' --rpc-url $RPC
 cast call $RECORD 'vault()(address)' --rpc-url $RPC
 ```
 
-The commands print `$RECORD`, `$SCHEDULE` and `$VAULT`. Check the launch vault's signer too:
+The commands print `$RECORD`, `$SCHEDULE` and `$VAULT`. Check the launch vault's signer pair and
+verifier too:
 
 ```shell
 cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
+cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC
+cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC
 ```
 
-The command prints `$PLACEHOLDER`. If it prints any other address, deploy the launch vault again.
+The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any prints another value,
+deploy the launch vault again.
 
 **Changes the live system.** The owner approves each deployment.
 
@@ -313,12 +318,12 @@ about two more days. The alpha's checkpoints, withdrawals and claims continue.
 
 Boot the launch trading server with new keys, deliver its secrets and verify its attestation, as
 steps 2 to 4 of [First deployment](deploy-and-rollback.md#first-deployment) describe. It serves only
-its attestation, and its serial console shows `signer_unregistered`. Then schedule D, the launch
-vault's `setSigner($SIGNER)`, as
-[Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-describes.
+its attestation, and its serial console shows `signer_unregistered`. Then deploy and check its ML-DSA
+key's blob and schedule D, the launch vault's `setSigner($SIGNER, $PQ_KEY_ID)`, as
+[Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
 
-**Changes the live system.** The owner approves the boot, and the owner and the multisig approve D.
+**Changes the live system.** The owner approves the boot and the blob's deployment, and the owner and
+the multisig approve D.
 
 **If it fails:** boot the launch trading server again. D can be cancelled until it runs.
 
@@ -724,6 +729,8 @@ its configuration hash.
 3. The alpha's restored release runs in a new generation. Boot its trading server with `new-key`,
    verify its attestation, and have the timelock call `setSigner` on the alpha vault with its new
    signer, as step 4 of [When no standby qualifies](standby.md#when-no-standby-qualifies) describes.
+   The alpha vault predates the signer pair: it takes the address alone, as
+   `cast calldata 'setSigner(address)' $NEW`, and no ML-DSA blob.
    Its trading servers start without the `frozen` file, which undoes step 7. Checkpoints, withdrawals
    and claims resume on the alpha vault in a new signer epoch.
 

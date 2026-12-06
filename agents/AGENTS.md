@@ -795,8 +795,27 @@ an index: load only the rule whose hint matches the current action.
   The vault stores increasing state checkpoints whose signed parents match its latest commitment,
   authorized by its attestation-verified enclave signer. Withdrawals require its current signer and
   epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
-  The constructor takes the token, the signer, an existing OpenZeppelin timelock with a nonzero
-  delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
+  Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
+  (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
+  the digest and check ECDSA first, then the ML-DSA one over `engine.hybrid.v1 ‖ digest` through
+  `src/PqVerifier.sol` with a fixed gas cap, requiring one word holding its magic value, so an address
+  with no code refuses (#1600). `PqVerifier` holds no state: it reads the key's blob from
+  `src/pq/PqKeyStore.sol`, which expands any 1,952-byte key on chain into SSTORE2 code under keccak256
+  of the key, for anyone, recording both halves' code hashes, and calls ZKNox's ML-DSA-65 verifier,
+  vendored unchanged at `4c370bb` in `src/pq/zknox/` with its Keccak-f[1600] helper (`src/pq/f1600/`,
+  bound by code hash) and its two dependencies at the project root (`sstore2/`, `InterfaceVerifier/`),
+  where its imports resolve with no remapping, since a remapping enters every contract's metadata and
+  would change the pinned sub-account code; `foundry.toml` compiles `src/pq/**`, those two and
+  `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
+  the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
+  alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
+  `PqVerifier` (`setPqVerifier`). `test/VaultPq.t.sol` holds the composition to accepting, refusing and
+  malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
+  and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
+  `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode
+  prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas.
+  The constructor takes the token, the signer pair, its `PqVerifier`, an existing OpenZeppelin timelock
+  with a nonzero delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,
   MONKEY's only minter for good, takes the timelock and the engine's initial MONKEY emission period
   budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys: `claimEmissions` mints an account's

@@ -1232,10 +1232,12 @@ leaves. A release belongs to the first candidate that the timelock approves it f
 it. The deployment's release belongs to the deployment's operator. The registry refuses a release
 for any candidate but its own.
 
-The timelock installs the vault's signer. While rotation is on, it can install only the enclave
-address that the operator in effect registered. The vault also moves its signer, with no timelock,
-to a member's vouched standby key when the schedule promotes that member, as
-[liveness and promotion](#liveness-and-promotion) describes.
+The timelock installs the vault's signer, a pair of the enclave's address and its ML-DSA-65 key's id.
+While rotation is on, it can install only the enclave address that the operator in effect registered.
+The vault also moves its signer, with no timelock, to a member's vouched standby key when the schedule
+promotes that member, as [liveness and promotion](#liveness-and-promotion) describes. The timelock
+alone points the vault at another `PqVerifier`, the contract that checks the ML-DSA half of its
+signer's signatures.
 
 The timelock also names the vault that `MonkeyMinter` mints against, which must be a vault under the
 same timelock, and the vault and the schedule that the registry follows. It moves the minter to
@@ -1260,7 +1262,10 @@ Known limits:
 
 - The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install
   any signer. While rotation is on, it can install the enclave address that the operator in effect
-  registered, which the chain does not check against an attestation.
+  registered, which the chain does not check against an attestation, with any ML-DSA key id: the
+  registry names no enclave's ML-DSA key.
+- The vault trusts the timelock's choice of `PqVerifier`. One that accepts every ML-DSA signature
+  leaves the ECDSA check alone in force, as before the vault took the pair.
 - The trading server learns of a pause or a retirement from finalized evidence. For up to one
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current

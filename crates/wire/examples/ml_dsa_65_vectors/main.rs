@@ -8,6 +8,10 @@
 //!
 //! `--zknox-kat` checks this generator's blob against the one in the verifier's own repository for its
 //! known-answer key.
+//!
+//! `cargo run -p engine-wire --example ml_dsa_65_vectors -- --blob <public key>` prints a key's PQ key id
+//! and the code hashes of its blob's halves, which the key store records for it, from the key in standard
+//! base64 as an attestation serves it: a reviewer's check of the blob a timelock proposal installs.
 
 mod blob;
 mod book;
@@ -31,6 +35,9 @@ use crate::book::Book;
 /// - `--zknox-kat`'s file cannot be read, or its blob differs from this generator's
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--blob") {
+        return print_blob(args.get(1).context("--blob takes a public key in base64")?);
+    }
     let out = PathBuf::from(args.first().context("usage: ml_dsa_65_vectors <out dir> [--zknox-kat <file>]")?);
     std::fs::create_dir_all(&out).context("creating the output directory")?;
     let kat = match args.get(1).map(String::as_str) {
@@ -98,6 +105,22 @@ fn zknox_kat(path: &Path) -> anyhow::Result<Value> {
     anyhow::ensure!(h1 == field("half1")?, "half 1 differs from the verifier repository's");
     let file = path.file_name().map(|name| name.to_string_lossy().into_owned());
     Ok(json!({ "file": file, "halvesEqual": true }))
+}
+
+/// Prints the PQ key id of the key `base64` holds and its blob's code hashes, as `PqKeyStore.blobs` names them.
+/// Error cases:
+/// - `base64` is not a 1,952-byte key in standard base64
+fn print_blob(base64: &str) -> anyhow::Result<()> {
+    let key = engine_wire::PqPublicKey::from_base64(base64).context("an ML-DSA-65 public key in base64")?;
+    let pk: &[u8; 1952] = key.as_bytes().try_into().context("a 1,952-byte key")?;
+    let [h0, h1] = blob::halves(pk);
+    let out = json!({
+        "keyId": format!("0x{}", hex::encode(key.key_id())),
+        "codeHash0": format!("0x{}", hex::encode(blob::code_hash(&h0))),
+        "codeHash1": format!("0x{}", hex::encode(blob::code_hash(&h1))),
+    });
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    Ok(())
 }
 
 /// Writes `value` as `name` in `out`.

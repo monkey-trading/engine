@@ -269,16 +269,15 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
 
    The second command prints `$NEW`.
 
-9. Have the timelock install the enclave, with the pattern in
-   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   and this target and data. **Schedule it the moment `$NEW` is known, because it waits the
-   timelock's delay.**
+9. Have the timelock install the enclave's pair, with its ML-DSA key's blob deployed and checked first,
+   as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes, with this
+   target and data. **Schedule it the moment `$NEW` is known, because it waits the timelock's delay.**
 
-   **Changes the live system.** The owner must approve this contract call.
+   **Changes the live system.** The owner must approve the blob's deployment and this contract call.
 
    ```shell
    TARGET=$VAULT
-   DATA=$(cast calldata 'setSigner(address)' $NEW)
+   DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW $PQ_KEY_ID)
    ```
 
    Any address other than the registered one reverts with
@@ -460,8 +459,8 @@ operator's admin key, and the people who can sign the timelock calls.
    cap.
 
 4. Boot the fallback on its own host, with the published log from a standby's copy or a mirror, and
-   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW)`, as steps 3
-   to 5 of [New keys](key-recovery.md#new-keys) describe.
+   with `new-key`. Verify its attestation, and have the timelock call `setSigner($NEW, $PQ_KEY_ID)`, as
+   steps 3 to 6 of [New keys](key-recovery.md#new-keys) describe.
 
    **Changes the live system.** The owner must approve the deployment and the contract call.
 
