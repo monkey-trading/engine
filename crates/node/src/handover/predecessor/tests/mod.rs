@@ -345,7 +345,7 @@ impl Exchange {
             }),
             assignments: Some(assignments.clone()),
             // With no sequencer to ask, the log's operator key is what a stop retained: the dev config's.
-            retained_operator: std::sync::Mutex::new(no_log.then(|| dev_config().operator().unwrap().address)),
+            retained_operator: std::sync::Mutex::new(no_log.then(|| dev_config().operator().unwrap())),
         };
         let run = tokio::spawn(predecessor.run());
         let successor_log = successor.node.log_dir.clone();

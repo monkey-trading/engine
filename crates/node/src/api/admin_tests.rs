@@ -259,7 +259,13 @@ async fn the_market_view_shows_every_market_reduce_only() {
 async fn engine_admin_fails_when_the_engine_rejects_the_command() {
     let node = Node::start("cli-rejected").await;
     let url = format!("https://{}", node.serve().await);
-    let key = || KeyEnv { key_file: None, key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))) };
+    let key = || KeyEnv {
+        key_file: None,
+        key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     // The dev parameters have three stress levels, so level 9 does not exist.
     let err = admin::run_with_clock(node.args(&url, &["set-stress-floor", "9"]), key(), || NOW).await.unwrap_err();
     assert!(err.to_string().contains("rejected the command: stress level 9 does not exist"), "{err:#}");

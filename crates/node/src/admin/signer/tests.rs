@@ -24,7 +24,10 @@ async fn both_halves_pass_the_engines_check_and_neither_alone_does() {
     let ecdsa_only = RequestAuth { pq: None, ..req.auth.clone() };
     assert_eq!(operator.check(&command, &ecdsa_only), Err(Reject::InvalidSignature));
     let other = AdminSigner::from_key(key.clone(), Some(PqKey::from_seed(&[0x43; 32]).unwrap()));
-    let swapped = RequestAuth { pq: other.sign_admin(&operator, command.clone(), 3, 1_000).await.unwrap().auth.pq, ..req.auth.clone() };
+    let swapped = RequestAuth {
+        pq: other.sign_admin(&operator, command.clone(), 3, 1_000).await.unwrap().auth.pq,
+        ..req.auth.clone()
+    };
     assert_eq!(operator.check(&command, &swapped), Err(Reject::InvalidSignature));
     let elsewhere = Operator { pq_key_id: other.pq_key_id(), ..operator };
     assert_eq!(elsewhere.check(&command, &req.auth), Err(Reject::InvalidSignature));

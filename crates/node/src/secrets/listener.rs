@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, ensure};
 use engine_core::Engine;
+use engine_core::auth::Operator;
 use engine_core::types::{AccountId, Millis};
 use hpke::{Kem, Serializable};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -56,7 +57,7 @@ const EVICTION_WAIT: Duration = Duration::from_millis(500);
 #[derive(Clone)]
 pub(crate) enum Authority {
     /// The key the attested config names, before any log can be authenticated.
-    Configured(AccountId),
+    Configured(Operator),
     /// The key the log records, or a rotation's that has come due by trusted time, as
     /// `POST /v1/admin` checks it, with the configured key until the log records one. While the
     /// registry elects operators, or on a node a pending rotation names as the successor, or one
@@ -65,7 +66,7 @@ pub(crate) enum Authority {
     /// hold the sequencer open past its drain.
     Log {
         tx: mpsc::WeakSender<Request>,
-        configured: AccountId,
+        configured: Operator,
         installed: Option<RegistryOperator>,
         trusted: Arc<TrustedClock>,
     },
@@ -105,13 +106,21 @@ struct Deliveries {
 }
 
 impl Authority {
-    /// Whether `signer` may deliver now. An untrusted clock leaves a pending rotation not yet due:
-    /// the host's clock must not bring a key in early, and the recorded key still delivers.
+    /// Whether `signer` may deliver now (see `admitted`).
     /// Error cases:
     /// - the sequencer has stopped
     pub(crate) async fn admits(&self, signer: AccountId) -> anyhow::Result<bool> {
+        Ok(self.admitted(signer).await?.is_some())
+    }
+
+    /// The operator whose address `signer` is, if it may deliver now: with its ML-DSA-65 key's id when it has
+    /// one, which the bundle's second signature must verify under. An untrusted clock leaves a pending rotation
+    /// not yet due: the host's clock must not bring a key in early, and the recorded key still delivers.
+    /// Error cases:
+    /// - the sequencer has stopped
+    pub(crate) async fn admitted(&self, signer: AccountId) -> anyhow::Result<Option<Operator>> {
         match self {
-            Authority::Configured(configured) => Ok(signer == *configured),
+            Authority::Configured(configured) => Ok((signer == configured.address).then_some(*configured)),
             Authority::Log { tx, configured, installed, trusted } => {
                 let tx = tx.upgrade().ok_or_else(|| anyhow!("the node is stopping"))?;
                 let (now, configured, installed) = (trusted.now_ms(), *configured, *installed);
@@ -410,8 +419,10 @@ impl Deliveries {
         // Read now, not at the hello: a connection can outlive the switch to the log's key.
         let authority = authority.borrow().clone();
         let admitted =
-            timeout(MESSAGE_TIMEOUT, authority.admits(signer)).await.context("the sequencer did not answer")??;
-        ensure!(admitted, "the bundle is signed by {signer}, not the operator key in effect");
+            timeout(MESSAGE_TIMEOUT, authority.admitted(signer)).await.context("the sequencer did not answer")??;
+        let operator =
+            admitted.with_context(|| format!("the bundle is signed by {signer}, not the operator key in effect"))?;
+        signed.check_signed_by(self.domain, &operator)?;
         ensure!(
             self.provider == TeeProvider::Mock || !is_published_operator(signer)?,
             "the bundle is signed by a published test key"
@@ -446,16 +457,18 @@ impl Deliveries {
     }
 }
 
-/// Whether `signer` may deliver to a node whose config names `configured`, by `engine`'s log at trusted
-/// time `now` (`Authority::Log`).
+/// The operator, whose address `signer` is, that may deliver to a node whose config names `configured`, by
+/// `engine`'s log at trusted time `now` (`Authority::Log`), if one may.
 fn log_admits(
     engine: &Engine,
     signer: AccountId,
-    configured: AccountId,
+    configured: Operator,
     installed: Option<RegistryOperator>,
     now: Option<Millis>,
-) -> bool {
-    let recorded = engine.operator().map_or(configured, |operator| operator.address);
+) -> Option<Operator> {
+    let recorded = engine.operator().copied().unwrap_or(configured);
+    let configured_pair = configured;
+    let configured = configured.address;
     // Under elections each operator's secrets are its own, so a key the registry
     // elects reaches into no other operator's enclave. That narrowing holds only
     // while an election that governs the key is in force: one still handing the
@@ -480,8 +493,12 @@ fn log_admits(
         || engine.operator_bounds().rotation.is_some_and(|r| r.address == configured)
         || engine.awaited_election_keys().any(|key| key == configured)
         || installed.and_then(|seated| seated.unscanned(engine)) == Some(configured);
-    let due = now.and_then(|now| engine.due_key(now)).is_some_and(|r| r.address == signer);
-    if own_key_only { signer == configured } else { signer == recorded || due }
+    let due = now.and_then(|now| engine.due_operator(now)).filter(|due| due.address == signer);
+    if own_key_only {
+        (signer == configured).then_some(configured_pair)
+    } else {
+        (signer == recorded.address).then_some(recorded).or(due)
+    }
 }
 
 #[cfg(test)]

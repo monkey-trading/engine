@@ -1,0 +1,97 @@
+use super::*;
+
+/// A key file opens under its passphrase to the key whose seed it holds, and under another passphrase, or altered,
+/// does not.
+#[test]
+fn a_key_file_opens_under_its_passphrase_alone() {
+    let dir = crate::test_support::scratch_dir("pq-file-open");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = write_for_test(dir.as_path(), [0x42; 32], "a dev passphrase");
+    let key = read(&path, &Passphrase::new("a dev passphrase".into())).unwrap();
+    assert_eq!(key.public_key(), PqKey::from_seed(&[0x42; 32]).unwrap().public_key());
+    let err = read(&path, &Passphrase::new("another passphrase".into())).err().unwrap();
+    assert!(format!("{err:#}").contains("the passphrase is wrong, or the file was altered"), "{err:#}");
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut file: KeyFile = serde_json::from_str(&text).unwrap();
+    let mut sealed = hex::decode(&file.ciphertext).unwrap();
+    sealed[0] ^= 1;
+    file.ciphertext = hex::encode(sealed);
+    let altered = dir.as_path().join("altered.json");
+    std::fs::write(&altered, serde_json::to_string(&file).unwrap()).unwrap();
+    let err = read(&altered, &Passphrase::new("a dev passphrase".into())).err().unwrap();
+    assert!(format!("{err:#}").contains("the passphrase is wrong, or the file was altered"), "{err:#}");
+}
+
+/// A file whose public key was replaced by another key's does not open: the tag covers the public key, and the
+/// recorded id must be the key's.
+#[test]
+fn a_file_naming_another_public_key_does_not_open() {
+    let dir = crate::test_support::scratch_dir("pq-file-swap");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = write_for_test(dir.as_path(), [0x42; 32], "a dev passphrase");
+    let other = PqKey::from_seed(&[0x43; 32]).unwrap();
+    let mut file: KeyFile = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    file.public_key = BASE64.encode(other.public_key().as_bytes());
+    std::fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
+    let err = read(&path, &Passphrase::new("a dev passphrase".into())).err().unwrap();
+    assert!(format!("{err:#}").contains("does not have the id it records"), "{err:#}");
+    file.key_id = other.public_key().key_id();
+    std::fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
+    let err = read(&path, &Passphrase::new("a dev passphrase".into())).err().unwrap();
+    assert!(format!("{err:#}").contains("the passphrase is wrong, or the file was altered"), "{err:#}");
+}
+
+/// A file asking for more memory or work than the bounds is refused before any is spent.
+#[test]
+fn a_file_asking_for_more_than_the_bounds_is_refused() {
+    let dir = crate::test_support::scratch_dir("pq-file-bounds");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = write_for_test(dir.as_path(), [0x42; 32], "a dev passphrase");
+    let mut file: KeyFile = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    file.kdf.log_n = MAX_LOG_N + 1;
+    std::fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
+    let err = read(&path, &Passphrase::new("a dev passphrase".into())).err().unwrap();
+    assert!(format!("{err:#}").contains("past 2^20"), "{err:#}");
+}
+
+/// `pq-keygen` writes an owner-only file that opens to the key it prints, refuses a short passphrase, and never
+/// overwrites a file.
+#[test]
+fn keygen_writes_an_owner_only_file_and_never_overwrites() {
+    let dir = crate::test_support::scratch_dir("pq-file-keygen");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (out, passphrase) = (dir.as_path().join("operator-pq.json"), dir.as_path().join("passphrase"));
+    std::fs::write(&passphrase, "short\n").unwrap();
+    let err = keygen(&out, Some(&passphrase)).unwrap_err();
+    assert!(format!("{err:#}").contains("fewer than 12 characters"), "{err:#}");
+    assert!(!out.exists());
+    std::fs::write(&passphrase, "a long enough passphrase\n").unwrap();
+    keygen(&out, Some(&passphrase)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let key = read(&out, &Passphrase::from_file(&passphrase).unwrap()).unwrap();
+    assert_eq!(read_public_key(&out).unwrap(), *key.public_key());
+    let file: KeyFile = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!((file.kdf.log_n, file.kdf.r, file.kdf.p), (KEYGEN_LOG_N, KEYGEN_R, KEYGEN_P));
+    let err = keygen(&out, Some(&passphrase)).unwrap_err();
+    assert!(format!("{err:#}").contains("never overwrites"), "{err:#}");
+}
+
+/// `rotate-operator --pq-public-key` reads a key file's public key without its passphrase, or a file of base64.
+#[test]
+fn a_public_key_reads_from_a_key_file_or_base64() {
+    let dir = crate::test_support::scratch_dir("pq-file-public");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = write_for_test(dir.as_path(), [0x42; 32], "a dev passphrase");
+    let expected = PqKey::from_seed(&[0x42; 32]).unwrap().public_key().clone();
+    assert_eq!(read_public_key(&path).unwrap(), expected);
+    let text = dir.as_path().join("key.pub");
+    std::fs::write(&text, format!("{}\n", BASE64.encode(expected.as_bytes()))).unwrap();
+    assert_eq!(read_public_key(&text).unwrap(), expected);
+    std::fs::write(&text, "not a key").unwrap();
+    assert!(read_public_key(&text).is_err());
+}

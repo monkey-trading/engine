@@ -37,10 +37,14 @@ impl Engine {
         self.operator_election.waiting = self.operator_election.waiting.split_off(taken);
         self.operator_election.seated =
             Some(SeatedCandidate { candidate: seated.candidate, admin_key: seated.admin_key });
-        let operator = self.operator.expect("an election is recorded beside an operator").address;
+        let operator = self.operator.expect("an election is recorded beside an operator");
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
+        // Once the operator's ML-DSA-65 key id is recorded, an election whose time has come was refused, not seated
+        // with its key, and is not handed over to again.
+        let refused = |next: &Election| operator.pq_key_id.is_some() && self.taken_effect_by(next, ts);
+        let operator = operator.address;
         self.operator_bounds.rotation = next
-            .filter(|next| !next.cancelled && next.admin_key != operator)
+            .filter(|next| !next.cancelled && next.admin_key != operator && !refused(next))
             .map(|next| PendingRotation { address: next.admin_key, effective_at: next.effective_at, pq_key_id: None });
     }
 

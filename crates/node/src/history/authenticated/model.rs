@@ -350,6 +350,9 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::OperatorElected { .. }
         | Event::OperatorInstalled { .. }
         | Event::ElectionRejected { .. }
+        | Event::ElectionRefused { .. }
+        | Event::InstallationRefused { .. }
+        | Event::RotationRefused { .. }
         | Event::RotationSetAdopted { .. }
         | Event::TurnAssigned { .. }
         | Event::TurnRefused { .. }

@@ -118,7 +118,7 @@ pub(crate) async fn run_with_cpu(
                 );
             }
         }
-        let operator = cfg.operator()?.address;
+        let operator = cfg.operator()?;
         run_turns(
             member,
             async |handed| {

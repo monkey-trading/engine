@@ -4,6 +4,7 @@ use super::*;
 
 use crate::checkpoints::RegistryOperator;
 use crate::secrets::Authority;
+use crate::test_support::classical_operator;
 use engine_core::election::{RegistryElection, RegistryInstallation};
 
 #[tokio::test]
@@ -16,7 +17,7 @@ async fn a_running_node_takes_deliveries_from_the_key_in_effect_and_no_other() {
     let authority =
         |clock: std::sync::Arc<dyn crate::clock::Clock>, tx: &tokio::sync::mpsc::Sender<_>| Authority::Log {
             tx: tx.downgrade(),
-            configured: old,
+            configured: classical_operator(old),
             installed: None,
             trusted: std::sync::Arc::new(crate::test_support::trusted(clock)),
         };
@@ -82,7 +83,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -168,7 +169,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -209,7 +210,7 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: elected(0x67),
+        configured: classical_operator(elected(0x67)),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -274,7 +275,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: incumbent,
+        configured: classical_operator(incumbent),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -293,7 +294,7 @@ async fn a_named_successor_takes_deliveries_from_its_own_key_and_not_the_outgoin
     let own = engine_core::eip712::address(SigningKey::from_slice(&[0x55; 32]).unwrap().verifying_key());
     let successor = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: own,
+        configured: classical_operator(own),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.stamps.clone())),
     };
@@ -333,7 +334,7 @@ async fn an_unbounded_clock_does_not_bring_a_pending_key_in_early() {
     for trusted in [no_sample, contradicted] {
         let authority = Authority::Log {
             tx: node.state.tx.downgrade(),
-            configured: node.state.operator.address,
+            configured: classical_operator(node.state.operator.address),
             installed: None,
             trusted: std::sync::Arc::new(trusted),
         };
@@ -354,7 +355,7 @@ async fn an_elected_key_takes_no_deliveries_on_the_incumbents_node() {
     node.pass_the_notice(effective_at).await;
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: incumbent,
+        configured: classical_operator(incumbent),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -387,7 +388,7 @@ async fn an_installed_successor_takes_deliveries_from_its_own_key_and_not_the_fa
     );
     let authority = |installed| Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: own,
+        configured: classical_operator(own),
         installed,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.stamps.clone())),
     };
@@ -440,7 +441,7 @@ async fn re_seating_the_recorded_key_takes_deliveries_from_it_and_not_a_due_rota
 
     let authority = |installed| Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed,
         trusted: std::sync::Arc::new(crate::test_support::trusted(clock.clone())),
     };

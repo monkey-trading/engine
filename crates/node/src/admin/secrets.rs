@@ -8,12 +8,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 use clap::Args;
-use k256::ecdsa::SigningKey;
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::admin::CALL_TIMEOUT;
+use crate::admin::{AdminSigner, CALL_TIMEOUT};
 use crate::clock::now_ms;
 use crate::config::{NamedSecret, NodeConfig, SecretName, SecretUse, TeeProvider};
 use crate::handover::evidence;
@@ -72,21 +71,21 @@ struct Attested {
     root: Option<String>,
 }
 
-/// Delivers the bundle in `args`, signed by `key`, and prints the enclave's quoted receipt.
+/// Delivers the bundle in `args`, signed by `signer`, and prints the enclave's quoted receipt.
 /// Error cases:
 /// - the file is not a bundle, or holds what this config's fields do not read, or a malformed value
 /// - it lacks a secret the node cannot run without, and `--partial` is not given
 /// - the enclave cannot be reached, or fails its quote (see `connect`)
 /// - the bundle is older than what the enclave attests it holds
 /// - the enclave refuses it, or its receipt's quote does not bind the receipt on this connection
-pub(super) async fn deliver(cfg: &NodeConfig, key: &SigningKey, args: &DeliverArgs) -> anyhow::Result<()> {
-    deliver_unshown(cfg, key, args).await.map_err(unshown)
+pub(super) async fn deliver(cfg: &NodeConfig, signer: &AdminSigner, args: &DeliverArgs) -> anyhow::Result<()> {
+    deliver_unshown(cfg, signer, args).await.map_err(unshown)
 }
 
 /// `deliver`, whose errors may quote what the host sent.
 /// Error cases:
 /// - see `deliver`
-async fn deliver_unshown(cfg: &NodeConfig, key: &SigningKey, args: &DeliverArgs) -> anyhow::Result<()> {
+async fn deliver_unshown(cfg: &NodeConfig, signer: &AdminSigner, args: &DeliverArgs) -> anyhow::Result<()> {
     let bundle = Bundle::from_file(&args.secrets_file)?;
     let named = cfg.named_secrets()?;
     bundle.check(&named)?;
@@ -107,7 +106,7 @@ async fn deliver_unshown(cfg: &NodeConfig, key: &SigningKey, args: &DeliverArgs)
             bundle.version
         );
     }
-    let signed = bundle.sign(peer.domain, key);
+    let signed = bundle.sign_with(peer.domain, signer).await?;
     let message = delivery::encrypt(peer.domain, &peer.release, &peer.public_key, &peer.nonce, &signed)?;
     send(&mut peer.stream, &message).await?;
     let reply: Reply = timeout(REPLY_TIMEOUT, receive(&mut peer.stream))

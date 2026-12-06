@@ -253,7 +253,18 @@ async fn the_workers_refused_rate_alert_reaches_its_webhook() {
     if let Some(args) = std::env::var_os(CHILD) {
         let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
         let args = Cli::try_parse_from(args).unwrap().args;
-        admin::run(args, KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) }).await.unwrap();
+        admin::run(
+            args,
+            KeyEnv {
+                key_file: None,
+                key: Some(HexKey("42".repeat(32))),
+                pq_key_file: None,
+                pq_passphrase: None,
+                pq_passphrase_file: None,
+            },
+        )
+        .await
+        .unwrap();
         return;
     }
     let dir = scratch_dir("operator-bounds-worker-alert");

@@ -72,13 +72,13 @@ impl<C: CheckpointChain> Predecessor<C> {
                 None => None,
             };
             let who = format!("turn {}'s member {}", turn.turn, turn.candidate);
-            let answers = Answers { who, admin_key: turn.admin_key, standby };
+            let answers = Answers { who, admin_key: turn.admin_key, pq_key_id: None, standby };
             ensure_requester(self.domain, answers, (request, report_data), release)?;
             return self.ensure_logged(&turn).await;
         };
         ensure_bound(&assigned, request.binding.as_ref(), release)?;
         let who = format!("turn {}'s member {}", assigned.binding.turn, assigned.candidate);
-        let answers = Answers { who, admin_key: assigned.admin_key, standby: assigned.standby };
+        let answers = Answers { who, admin_key: assigned.admin_key, pq_key_id: None, standby: assigned.standby };
         ensure_requester(self.domain, answers, (request, report_data), release)?;
         match assigned.reason {
             Reason::Skip if !assigned.revised => self.ensure_noticed(&assigned, reached).await,

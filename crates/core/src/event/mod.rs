@@ -440,6 +440,27 @@ pub enum Event {
         chain_ref: String,
         reason: String,
     },
+    /// Once the log records the operator's ML-DSA-65 key id (`V108`), an election whose time came but whose key,
+    /// another address with no ML-DSA-65 key id, does not take over: the key in effect and its id stay.
+    ElectionRefused {
+        epoch: u64,
+        candidate: AccountId,
+        admin_key: AccountId,
+        reason: String,
+    },
+    /// Once the log records the operator's ML-DSA-65 key id (`V108`), an installation whose time came but whose key,
+    /// another address with no ML-DSA-65 key id, does not take over: the key in effect and its id stay.
+    InstallationRefused {
+        candidate: AccountId,
+        admin_key: AccountId,
+        reason: String,
+    },
+    /// A signed rotation from before the log recorded the operator's ML-DSA-65 key id (`V108`), naming another
+    /// address alone, whose time came: it does not take over, and the key in effect and its id stay.
+    RotationRefused {
+        admin_key: AccountId,
+        reason: String,
+    },
     /// From `V51`, a rotation set the operator schedule adopted, mirrored; it takes effect on chain at `effective_at`.
     RotationSetAdopted {
         set: u32,
@@ -456,7 +477,8 @@ pub enum Event {
         applies_at: Millis,
     },
     /// From `V51`, a turn assignment credited but refused, so the key in effect stays: no set mirrored
-    /// seven days earlier names its key, or its turn is over.
+    /// seven days earlier names its key, or its turn is over; or, once the log records the operator's ML-DSA-65
+    /// key id (`V108`), when its time came, it named another address with no ML-DSA-65 key id.
     TurnRefused {
         turn: u64,
         position: u16,

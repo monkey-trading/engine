@@ -257,6 +257,17 @@ pub(super) fn alert_on(event: &Event) {
         Event::TurnRefused { turn, candidate, reason, .. } => {
             warn!(alert = "turn_refused", turn, %candidate, "the schedule's turn keeps the key in effect: {reason}");
         }
+        // A handover the operator's ML-DSA-65 key refuses keeps the key in effect: its member, candidate or key
+        // cannot operate until a protocol version carries admin keys' ML-DSA-65 ids.
+        Event::ElectionRefused { epoch, candidate, admin_key, reason } => {
+            warn!(alert = "election_refused", epoch, %candidate, %admin_key, "an election keeps the key in effect: {reason}");
+        }
+        Event::InstallationRefused { candidate, admin_key, reason } => {
+            warn!(alert = "installation_refused", %candidate, %admin_key, "an installation keeps the key in effect: {reason}");
+        }
+        Event::RotationRefused { admin_key, reason } => {
+            warn!(alert = "rotation_refused", %admin_key, "a signed rotation keeps the key in effect: {reason}");
+        }
         Event::TurnTakenRejected { reason } => {
             warn!(alert = "turn_take_refused", "this node's TurnTaken was refused: {reason}");
         }

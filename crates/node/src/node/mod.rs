@@ -362,7 +362,7 @@ async fn serve_node(
     if let Some(authority) = &delivered.authority {
         authority.send_replace(crate::secrets::Authority::Log {
             tx: tx.downgrade(),
-            configured: operator.address,
+            configured: operator,
             installed: registry_operator,
             trusted: Arc::new(trusted()),
         });

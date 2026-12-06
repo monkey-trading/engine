@@ -62,6 +62,12 @@ impl PqKey {
         Ok(Self { pair, public })
     }
 
+    /// The ML-DSA-65 key whose seed is `key`'s scalar: the tests' operators' second halves.
+    #[cfg(test)]
+    pub(crate) fn twin(key: &SigningKey) -> Self {
+        Self::from_seed(&key.to_bytes().into()).expect("a seed derives a key")
+    }
+
     /// The public key.
     pub(crate) fn public_key(&self) -> &PqPublicKey {
         &self.public

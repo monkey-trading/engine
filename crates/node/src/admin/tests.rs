@@ -4,6 +4,8 @@ use std::fs;
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser};
+use engine_core::auth::Operator;
+use engine_core::eip712;
 use engine_core::emissions::EmissionSchedule;
 use engine_core::listing_bounds::ListingNotice;
 use engine_core::market::QuoteCurrency;
@@ -62,13 +64,25 @@ fn the_key_file_flag_wins_over_the_environment_then_its_file_over_its_key() {
     let (flag, env_file) = (dir.join("flag.key"), dir.join("env.key"));
     fs::write(&flag, DEV_KEY).unwrap();
     fs::write(&env_file, OTHER_KEY).unwrap();
-    let env = || KeyEnv { key_file: Some(env_file.clone()), key: Some(HexKey(OTHER_KEY.into())) };
+    let env = || KeyEnv {
+        key_file: Some(env_file.clone()),
+        key: Some(HexKey(OTHER_KEY.into())),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     let dev = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap().to_bytes();
     let other = operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap().to_bytes();
     assert_eq!(resolve_key(Some(&flag), env()).unwrap().to_bytes(), dev);
     let env_file_only = KeyEnv { key: Some(HexKey(DEV_KEY.into())), ..env() };
     assert_eq!(resolve_key(None, env_file_only).unwrap().to_bytes(), other);
-    let key_only = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
+    let key_only = KeyEnv {
+        key_file: None,
+        key: Some(HexKey(DEV_KEY.into())),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     assert_eq!(resolve_key(None, key_only).unwrap().to_bytes(), dev);
 }
 
@@ -79,7 +93,13 @@ async fn a_key_that_is_not_the_operators_is_refused_before_any_call() {
     let node = format!("https://127.0.0.1:{port}");
     let argv = ["engine", "--config", DEV_CONFIG, "--node", &node, "--pin", ZERO_PIN, "set-reduce-only", "true"];
     let args = Cli::try_parse_from(argv).unwrap().args;
-    let env = KeyEnv { key_file: None, key: Some(HexKey(OTHER_KEY.into())) };
+    let env = KeyEnv {
+        key_file: None,
+        key: Some(HexKey(OTHER_KEY.into())),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("is not the operator key"), "{err:#}");
 }
@@ -87,16 +107,24 @@ async fn a_key_that_is_not_the_operators_is_refused_before_any_call() {
 #[test]
 fn a_rotated_key_signs_as_its_own_address_on_the_configured_domain() {
     let configured = dev_config().operator().unwrap();
-    let other = operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap();
+    let other_key = operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap();
+    let other = AdminSigner::from_key(other_key.clone(), Some(PqKey::twin(&other_key)));
     let config = std::path::Path::new(DEV_CONFIG);
     let rotated = signing_operator(configured, &other, true, config).unwrap();
-    assert_eq!(rotated.address, eip712::address(other.verifying_key()));
+    assert_eq!(rotated.address, eip712::address(other_key.verifying_key()));
+    assert_eq!(rotated.pq_key_id, other.pq_key_id());
     assert_ne!(rotated.address, configured.address);
     assert_eq!((rotated.chain_id, rotated.vault), (configured.chain_id, configured.vault));
     let err = signing_operator(configured, &other, false, config).unwrap_err();
     assert!(err.to_string().contains("is not the operator key"), "{err:#}");
-    let dev = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap();
+    let dev_key = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap();
+    let dev = AdminSigner::from_key(dev_key.clone(), configured.pq_key_id.map(|_| PqKey::twin(&dev_key)));
     assert_eq!(signing_operator(configured, &dev, false, config).unwrap(), configured);
+    // The dev key with another ML-DSA-65 key is not the configured operator.
+    let hybrid = Operator { pq_key_id: Some(PqKey::twin(&dev_key).public_key().key_id()), ..configured };
+    let misnamed = AdminSigner::from_key(dev_key, Some(PqKey::twin(&other_key)));
+    let err = signing_operator(hybrid, &misnamed, false, config).unwrap_err();
+    assert!(err.to_string().contains("is not the operator's ML-DSA-65 key"), "{err:#}");
 }
 
 #[test]
@@ -122,7 +150,10 @@ fn a_missing_or_malformed_key_is_refused_without_echoing_it() {
 fn no_argument_takes_the_key_itself() {
     let mut names: Vec<String> = Cli::command().get_arguments().map(|arg| arg.get_id().to_string()).collect();
     names.sort();
-    assert_eq!(names, ["config", "key_file", "node", "pin", "rotated"]);
+    assert_eq!(
+        names,
+        ["config", "key_file", "ledger", "ledger_path", "node", "pin", "pq_key_file", "pq_passphrase_file", "rotated"]
+    );
     let with_key = ["engine", "--pin", ZERO_PIN, "--key", DEV_KEY, "set-reduce-only", "true"];
     assert!(Cli::try_parse_from(with_key).is_err());
 }
@@ -428,7 +459,13 @@ fn a_pin_is_the_attested_key_hash_in_hex() {
 #[tokio::test]
 async fn an_admin_command_needs_its_pin_and_a_secrets_delivery_does_not() {
     let args = Cli::try_parse_from(["engine", "--config", DEV_CONFIG, "set-reduce-only", "true"]).unwrap().args;
-    let env = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
+    let env = KeyEnv {
+        key_file: None,
+        key: Some(HexKey(DEV_KEY.into())),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("--pin is required"), "{err:#}");
 

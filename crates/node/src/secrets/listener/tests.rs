@@ -13,13 +13,13 @@ use crate::secrets::tests::{CONFIG, Enclave, RELEASE, config, domain_of, full, o
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::MockAttestor;
 use crate::tee::sealing::{MockSealer, Sealer};
-use crate::test_support::{dev_config, sample_around};
+use crate::test_support::{classical_operator, dev_config, sample_around};
 
 /// `signing`, as the key in effect, sealing a delivery on an enclave of `provider`, its connection
 /// past the quote a real one would need hardware for.
 async fn sealing(name: &str, provider: TeeProvider, signing: &SigningKey) -> anyhow::Result<Receipt> {
     let signer = engine_core::eip712::address(signing.verifying_key());
-    let (_authority, taking) = watch::channel(Authority::Configured(signer));
+    let (_authority, taking) = watch::channel(Authority::Configured(classical_operator(signer)));
     deliver(name, provider, signing, taking).await
 }
 
@@ -70,14 +70,15 @@ async fn a_delivery_after_a_confirmed_handover_is_taken_from_the_members_own_key
     let (stopped, _) = mpsc::channel(1);
     let clock = Arc::new(crate::clock::SystemClock);
     let trusted = Arc::new(TrustedClock::new(clock, watch::channel(None).1, Duration::from_secs(1)));
-    let log = Authority::Log { tx: stopped.downgrade(), configured: signer, installed: None, trusted };
+    let log =
+        Authority::Log { tx: stopped.downgrade(), configured: classical_operator(signer), installed: None, trusted };
     let (authority, taking) = watch::channel(log);
     drop(stopped);
     let err = deliver("listener-handed-over", TeeProvider::Mock, &signing, taking.clone()).await.unwrap_err();
     assert!(format!("{err:#}").contains("the node is stopping"), "{err:#}");
 
     let delivered = crate::node::secrets::Delivered { authority: Some(authority), ..Default::default() };
-    delivered.following(signer);
+    delivered.following(classical_operator(signer));
     deliver("listener-following", TeeProvider::Mock, &signing, taking).await.expect("the member's own key was refused");
 }
 
@@ -161,7 +162,8 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
     submit(Command::Tick).await;
     let own = AccountId([0xd2; 20]);
     let trusted = Arc::new(crate::test_support::trusted(Arc::new(crate::clock::SystemClock)));
-    let authority = Authority::Log { tx: tx.downgrade(), configured: own, installed: None, trusted };
+    let authority =
+        Authority::Log { tx: tx.downgrade(), configured: classical_operator(own), installed: None, trusted };
     assert!(!authority.admits(member).await.unwrap(), "the turn member's key reached another member's enclave");
     assert!(authority.admits(own).await.unwrap(), "the member's own key was refused");
 
@@ -197,7 +199,7 @@ async fn listening(
     attestor: Box<dyn Attestor>,
     loopback: bool,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<anyhow::Result<()>>) {
-    let (_authority, taking) = watch::channel(Authority::Configured(AccountId([1; 20])));
+    let (_authority, taking) = watch::channel(Authority::Configured(classical_operator(AccountId([1; 20]))));
     let cfg = config(name);
     let sealer: Box<dyn Sealer> = Box::new(MockSealer { launch_digest: RELEASE });
     let platform = sealer.platform().unwrap();

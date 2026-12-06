@@ -374,6 +374,15 @@ impl Metrics {
             Event::TurnRefused { .. } => {
                 rejection("turn_refused", "other");
             }
+            Event::ElectionRefused { .. } => {
+                rejection("election_refused", "other");
+            }
+            Event::InstallationRefused { .. } => {
+                rejection("installation_refused", "other");
+            }
+            Event::RotationRefused { .. } => {
+                rejection("rotation_refused", "other");
+            }
             Event::TurnTakenRejected { .. } => {
                 rejection("turn_take_refused", "other");
             }

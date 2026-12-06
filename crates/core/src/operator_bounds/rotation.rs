@@ -5,6 +5,7 @@
 
 use crate::eip712::B256;
 use crate::engine::Engine;
+use crate::event::Event;
 use crate::operator_bounds::{NOTICE_MS, PendingRotation};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
@@ -77,14 +78,37 @@ impl Engine {
     /// Hands the operator's role to the pending rotation's address once it is due (see
     /// `Engine::due_rotation`), before the command stamped `ts` is authorised, so the old key signs
     /// nothing from then. From `V88` the waiting elections whose time has come are then seated, and
-    /// the next one's handover left pending (`Engine::advance_waiting_elections`).
-    pub(crate) fn apply_due_rotation(&mut self, ts: Millis) {
+    /// the next one's handover left pending (`Engine::advance_waiting_elections`). A rotation naming
+    /// an ML-DSA-65 key id hands that over too; once the operator's id is recorded, one naming another
+    /// address alone is refused (`refuse_handover`), so no handover clears the id.
+    pub(crate) fn apply_due_rotation(&mut self, ts: Millis, events: &mut Vec<Event>) {
         if let Some(rotation) = self.due_rotation(ts) {
             // A rotation is recorded only beside a recorded operator, which is never removed.
-            self.operator.as_mut().expect("a rotation needs a recorded operator").address = rotation.address;
+            let operator = self.operator.expect("a rotation needs a recorded operator");
+            if operator.pq_key_id.is_some() && rotation.pq_key_id.is_none() {
+                events.push(self.refuse_handover(rotation));
+            } else {
+                let operator = self.operator.as_mut().expect("checked above");
+                operator.address = rotation.address;
+                operator.pq_key_id = rotation.pq_key_id.or(operator.pq_key_id);
+                self.operator_bounds.rotations += 1;
+            }
             self.operator_bounds.rotation = None;
-            self.operator_bounds.rotations += 1;
         }
         self.advance_waiting_elections(ts);
+    }
+
+    /// The refusal of `rotation`, a handover to another address naming no ML-DSA-65 key id while the operator's
+    /// is recorded: an election's, an installation's or a signed rotation's from before the id was recorded.
+    fn refuse_handover(&self, rotation: PendingRotation) -> Event {
+        let reason = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded".to_owned();
+        let admin_key = rotation.address;
+        if let Some(election) = self.election_of(rotation) {
+            Event::ElectionRefused { epoch: election.epoch, candidate: election.candidate, admin_key, reason }
+        } else if let Some(installed) = self.operator_election.installed.filter(|_| self.is_installed(rotation)) {
+            Event::InstallationRefused { candidate: installed.candidate, admin_key, reason }
+        } else {
+            Event::RotationRefused { admin_key, reason }
+        }
     }
 }

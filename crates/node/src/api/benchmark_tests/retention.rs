@@ -259,7 +259,13 @@ async fn run_admin(node: &Node, config: &Path, action: &[&str], clock: fn() -> M
     args.extend_from_slice(action);
     admin::run_with_clock(
         Cli::try_parse_from(args)?.args,
-        KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) },
+        KeyEnv {
+            key_file: None,
+            key: Some(HexKey("42".repeat(32))),
+            pq_key_file: None,
+            pq_passphrase: None,
+            pq_passphrase_file: None,
+        },
         clock,
     )
     .await

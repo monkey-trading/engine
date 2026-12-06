@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine_core::auth::ClientAuth;
+use engine_core::auth::{ClientAuth, Operator};
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::Event;
@@ -292,6 +292,11 @@ pub async fn keep_time_fresh(tx: mpsc::WeakSender<Request>) {
 
 #[cfg(test)]
 mod tests;
+
+/// The operator at `address` on the dev config's deployment, signing with ECDSA alone.
+pub fn classical_operator(address: AccountId) -> Operator {
+    Operator { address, pq_key_id: None, ..dev_config().operator().expect("the dev config names an operator") }
+}
 
 /// An operator public key nobody has published: the uncompressed SEC1 hex of a fresh random key.
 pub fn own_operator_key() -> String {

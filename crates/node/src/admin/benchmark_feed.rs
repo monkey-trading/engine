@@ -20,13 +20,14 @@ use engine_core::event::Event;
 use engine_core::params::Rollover;
 use engine_core::types::{MAX_STAMP_MS, Millis};
 use hyper::Method;
-use k256::ecdsa::SigningKey;
 use tokio::sync::watch as channel;
 use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
 use crate::admin::input::NonceView;
-use crate::admin::{CALL_TIMEOUT, EXPIRES_IN_MS, NodeApi, benchmark_watch, call, retry_nonce_conflict, sign, submit};
+use crate::admin::{
+    AdminSigner, CALL_TIMEOUT, EXPIRES_IN_MS, NodeApi, benchmark_watch, call, retry_nonce_conflict, submit,
+};
 use crate::benchmarks;
 use crate::config::NodeConfig;
 
@@ -36,7 +37,7 @@ use crate::config::NodeConfig;
 pub(super) async fn run(
     cfg: &NodeConfig,
     node: &NodeApi,
-    key: &SigningKey,
+    signer: &AdminSigner,
     operator: &Operator,
     clock: impl Fn() -> Millis,
     watch: bool,
@@ -115,7 +116,8 @@ pub(super) async fn run(
                         checked_horizon(now, budget)?;
                         let batch = benchmarks::snapshot(settings, &client, &state, state.date_at(now)).await?;
                         let expires_at = checked_horizon(clock(), EXPIRES_IN_MS)?;
-                        let req = sign(key, operator, AdminCommand::SetBenchmarkRates(batch), next_nonce, expires_at);
+                        let command = AdminCommand::SetBenchmarkRates(batch);
+                        let req = signer.sign_admin(operator, command, next_nonce, expires_at).await?;
                         let events = submit(node, &req).await?;
                         if let Some(reason) = events.iter().find_map(|event| match event {
                             Event::AdminRejected { reason } => Some(reason),

@@ -81,7 +81,13 @@ fn worker(config: &Path, node: &Node) -> JoinHandle<anyhow::Result<engine_core::
     let clock = node.clock.clone();
     tokio::spawn(admin::run_with_clock(
         args,
-        KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) },
+        KeyEnv {
+            key_file: None,
+            key: Some(HexKey("42".repeat(32))),
+            pq_key_file: None,
+            pq_passphrase: None,
+            pq_passphrase_file: None,
+        },
         move || clock.now_ms(),
     ))
 }

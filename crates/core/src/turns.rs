@@ -433,11 +433,25 @@ impl Engine {
 
     /// Hands the operator's role to the due turn's key (see `due_turn`), before the command stamped
     /// `ts` is authorised, so the previous turn's key signs nothing from then. Earlier assignments
-    /// it supersedes are dropped.
-    pub(crate) fn apply_due_turn(&mut self, ts: Millis) {
+    /// it supersedes are dropped. Once the operator's ML-DSA-65 key id is recorded, a turn naming another
+    /// address, which names no ML-DSA-65 key id, is refused as `TurnRefused`, as at its mirror, with the key in
+    /// effect and its id kept.
+    pub(crate) fn apply_due_turn(&mut self, ts: Millis, events: &mut Vec<Event>) {
         let Some(due) = self.due_turn(ts) else { return };
         // `V8` on always records an operator, and `V51` is later.
         let operator = self.operator.as_mut().expect("V51 records an operator");
+        if operator.pq_key_id.is_some() && operator.address != due.admin_key {
+            self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
+            // The schedule can promote a turn no later turn in effect superseded, from the set that drew it.
+            let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= due.turn);
+            if self.protocol_version >= ProtocolVersion::V72 && promotable {
+                self.daily_turns.refused.entry(due.turn).or_insert(due.set);
+            }
+            let reason = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded".to_owned();
+            let TurnAssignment { turn, position, reason: cause, candidate, admin_key, .. } = due;
+            events.push(Event::TurnRefused { turn, position, cause, candidate, admin_key, reason });
+            return;
+        }
         if operator.address != due.admin_key {
             operator.address = due.admin_key;
             self.operator_bounds.rotations += 1;

@@ -212,7 +212,13 @@ async fn corporate_actions_dev_scenario_signed_dividend_split_restart_and_replay
 
 /// Runs the normal signed operator client against a local pinned TLS listener.
 async fn cli(node: &Node, url: &str, action: &str, file: &std::path::Path) -> AdminRequest {
-    let key = KeyEnv { key_file: None, key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))) };
+    let key = KeyEnv {
+        key_file: None,
+        key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     admin::run_with_clock(node.args(url, &[action, file.to_str().unwrap()]), key, || node.stamps.true_ms())
         .await
         .unwrap()

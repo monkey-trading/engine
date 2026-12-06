@@ -54,6 +54,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Operator;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::operator_bounds::{NOTICE_MS, PendingRotation};
@@ -378,6 +379,16 @@ impl Engine {
         turn.or_else(|| self.due_rotation(ts))
     }
 
+    /// The operator that signs a command stamped `ts` when it is not the one recorded: the pair a due handover
+    /// (`due_key`) moves to. `None` when none is due, or once the operator's ML-DSA-65 key id is recorded for one
+    /// that names an address alone, which is refused when it comes due.
+    pub fn due_operator(&self, ts: Millis) -> Option<Operator> {
+        let operator = self.operator?;
+        let due = self.due_key(ts)?;
+        let refused = operator.pq_key_id.is_some() && due.pq_key_id.is_none();
+        (!refused).then_some(Operator { address: due.address, pq_key_id: due.pq_key_id, ..operator })
+    }
+
     /// From `V47`, seats the last election's candidate, with its key, once that election's time has
     /// come (`has_taken_effect`). These are `due_rotation`'s conditions, so a handover and its candidate
     /// move together, and an election naming the key already in effect moves the candidate at the time
@@ -430,7 +441,7 @@ impl Engine {
     }
 
     /// The election `rotation` hands over to: the last, not cancelled, or from `V88` a waiting one.
-    fn election_of(&self, rotation: PendingRotation) -> Option<Election> {
+    pub(crate) fn election_of(&self, rotation: PendingRotation) -> Option<Election> {
         let names = |election: &Election| {
             !election.cancelled
                 && election.admin_key == rotation.address

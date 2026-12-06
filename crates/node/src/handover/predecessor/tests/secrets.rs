@@ -23,7 +23,14 @@ impl Exchange {
         let sealer = MockSealer { launch_digest: UPGRADE };
         let requester = self.requester();
         let parts = (&sealer as &dyn crate::tee::sealing::Sealer, &MockAttestor as _, Some(&requester));
-        fetch_secrets(&self.successor, &self.address, parts, operator, &named(self)).await
+        fetch_secrets(
+            &self.successor,
+            &self.address,
+            parts,
+            crate::test_support::classical_operator(operator),
+            &named(self),
+        )
+        .await
     }
 
     /// Has the predecessor hold `bundle`, signed by `key`.

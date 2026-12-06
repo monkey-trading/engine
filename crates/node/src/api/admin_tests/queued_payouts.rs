@@ -37,7 +37,13 @@ async fn engine_admin_fails_on_a_rejection_followed_by_the_withdrawals_it_pays()
     assert_eq!(events.iter().filter(|e| matches!(e, Event::WithdrawalApproved { .. })).count(), 16, "{events:?}");
 
     let url = format!("https://{}", node.serve().await);
-    let key = || KeyEnv { key_file: None, key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))) };
+    let key = || KeyEnv {
+        key_file: None,
+        key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     let err = admin::run_with_clock(node.args(&url, &["set-stress-floor", "9"]), key(), || NOW).await.unwrap_err();
     assert!(err.to_string().contains("rejected the command: stress level 9 does not exist"), "{err:#}");
     let logged = admin_entries(&node.entries());

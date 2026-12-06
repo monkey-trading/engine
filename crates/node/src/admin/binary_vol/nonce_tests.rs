@@ -71,9 +71,11 @@ async fn set_against(skip_reads: u64, reject_in_events: bool) -> (anyhow::Result
     let limits = Arc::new(crate::limits::ApiLimits::new(&dev_config().api));
     tokio::spawn(serve(listener, tls.acceptors.clone(), app, limits, dev_config().api));
     let node = NodeApi { url, pin: tls.public_key_sha256 };
-    let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
+    let key = k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();
+    let pq = operator.pq_key_id.map(|_| crate::admin::PqKey::twin(&key));
+    let admin = AdminSigner::from_key(key, pq);
     let clock = || 1_792_504_800_000;
-    let signer = Signer { node: &node, key: &key, operator: &operator, clock: &clock };
+    let signer = Signer { node: &node, admin: &admin, operator: &operator, clock: &clock };
     (signer.set(1, 4500).await, stand)
 }
 

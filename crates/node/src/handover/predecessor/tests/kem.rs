@@ -158,7 +158,7 @@ async fn a_successor_takes_the_secrets_from_a_holder_from_before_x_wing_once_ove
     let (successor, _successor_dir) = successor_config("handover-kem-classical-secrets");
     let domain = domain_of(&successor);
     let signed = full(1, "a").sign(domain, &operator_key());
-    let operator = signed.signer(domain).unwrap();
+    let operator = crate::test_support::classical_operator(signed.signer(domain).unwrap());
     let standby = Arc::new(StandbyKeys::for_test(&scratch_dir("handover-kem-classical-secrets-standby")));
     let requester = crate::handover::Requester { key: standby.clone(), admission: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -196,7 +196,15 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
             receive::<Request>(&mut stream).await.is_ok()
         });
         let refused = if secrets_only {
-            fetch_secrets(&successor, &address, (&sealer, &MockAttestor, None), AccountId([0x22; 20]), &[]).await.err()
+            fetch_secrets(
+                &successor,
+                &address,
+                (&sealer, &MockAttestor, None),
+                crate::test_support::classical_operator(AccountId([0x22; 20])),
+                &[],
+            )
+            .await
+            .err()
         } else {
             let metrics = crate::metrics::Metrics::new();
             take(&successor, &address, (&sealer, &MockAttestor, None), &vault, None, &metrics).await.err()

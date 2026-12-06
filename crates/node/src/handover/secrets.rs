@@ -13,8 +13,8 @@
 //! election or promotion, and the operator it names brings its own vendor accounts and provider keys
 //! (#359): the running release refuses, and the elected enclave holds its own bundle.
 
-use anyhow::{Context, bail, ensure};
-use engine_core::types::AccountId;
+use anyhow::{Context, bail};
+use engine_core::auth::Operator;
 use sha2::{Digest as _, Sha256};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -109,7 +109,7 @@ pub(crate) async fn fetch_secrets(
     cfg: &NodeConfig,
     address: &str,
     (sealer, attestor, requester): (&dyn Sealer, &dyn Attestor, Option<&Requester>),
-    operator: AccountId,
+    operator: Operator,
     named: &[NamedSecret],
 ) -> anyhow::Result<SignedBundle> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
@@ -178,8 +178,7 @@ pub(crate) async fn fetch_secrets(
         .open(&hpke_info_in(format, domain), &request, &encapped_key, &ciphertext)
         .context("the moved bundle does not decrypt")?;
     let signed = SignedBundle::from_bytes(&plaintext)?;
-    let signer = signed.signer(domain)?;
-    ensure!(signer == operator, "the moved bundle is signed by {signer}, not this config's operator {operator}");
+    signed.check_signed_by(domain, &operator).context("the moved bundle is not this config's operator's")?;
     signed.bundle.check_values(named)?;
     info!(version = signed.bundle.version, "took the delivered secrets from the running release");
     format.warn_if_classical("secrets");

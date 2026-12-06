@@ -208,7 +208,7 @@ async fn a_successor_takes_the_secrets_from_a_holder_from_before_hybrid_signatur
     let (successor, _successor_dir) = successor_config("handover-signatures-earlier-secrets");
     let domain = domain_of(&successor);
     let signed = full(1, "a").sign(domain, &operator_key());
-    let operator = signed.signer(domain).unwrap();
+    let operator = crate::test_support::classical_operator(signed.signer(domain).unwrap());
     let (requester, _) = earlier_requester(&successor);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();

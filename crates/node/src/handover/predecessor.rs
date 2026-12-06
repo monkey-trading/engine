@@ -76,7 +76,7 @@ pub(crate) struct Predecessor<C = CheckpointRpc> {
     retained: std::sync::Mutex<Option<engine_core::turns::DailyTurns>>,
     /// The log's operator key as sequencing stopped, which answers for a successor the vault's own
     /// release names once the sequencer is gone (`requester`).
-    retained_operator: std::sync::Mutex<Option<AccountId>>,
+    retained_operator: std::sync::Mutex<Option<engine_core::auth::Operator>>,
     /// The log's protocol version and the last tip found on it, which answer a tail request once the
     /// sequencer is gone (`tail_after`).
     tail_evidence: std::sync::Mutex<tail::Evidence>,

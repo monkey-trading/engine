@@ -112,7 +112,13 @@ endpoint = "{publisher}/estr"
             "--watch",
         ])?
         .args;
-        let env = KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) };
+        let env = KeyEnv {
+            key_file: None,
+            key: Some(HexKey("42".repeat(32))),
+            pq_key_file: None,
+            pq_passphrase: None,
+            pq_passphrase_file: None,
+        };
         worker = Some(tokio::spawn(admin::run_with_clock(args, env, || RESTART)));
         ensure!(requests.recv().await == Some(2), "worker fetches while trusted time is halted");
         // A sequential worker cannot start request three until the refused POST has returned.

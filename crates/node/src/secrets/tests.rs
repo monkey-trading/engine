@@ -115,7 +115,7 @@ impl Enclave {
         let store = Arc::new(SecretStore::open(&dir, sealer, CONFIG).unwrap());
         let listen = "127.0.0.1:0".parse().unwrap();
         let named = cfg.named_secrets().unwrap();
-        let (authority, taking) = watch::channel(Authority::Configured(cfg.operator().unwrap().address));
+        let (authority, taking) = watch::channel(Authority::Configured(cfg.operator().unwrap()));
         let listener = Listener::bind(&cfg, listen, platform, Box::new(MockAttestor), store.clone(), named, taking)
             .await
             .unwrap()
@@ -388,7 +388,9 @@ async fn a_connection_goes_by_the_key_in_effect_when_it_delivers() {
     let enclave = Enclave::start("secrets-authority-switch").await;
     let mut opened_before = enclave.connect().await;
     let delivery = opened_before.encrypt(&full(1, "a").sign(opened_before.domain, &operator_key()));
-    enclave.authority.send_replace(Authority::Configured(AccountId([0x55; 20])));
+    enclave
+        .authority
+        .send_replace(Authority::Configured(crate::test_support::classical_operator(AccountId([0x55; 20]))));
     let refused = reason(opened_before.send(&delivery).await);
     assert!(refused.contains("not the operator key in effect"), "{refused}");
     assert_eq!(enclave.store.current(), None);
@@ -410,7 +412,7 @@ async fn the_delivery_authority_does_not_hold_the_sequencer_open() {
     let (tx, mut rx) = mpsc::channel::<crate::sequencer::Request>(1);
     let authority = Authority::Log {
         tx: tx.downgrade(),
-        configured: AccountId([1; 20]),
+        configured: crate::test_support::classical_operator(AccountId([1; 20])),
         installed: None,
         trusted: Arc::new(crate::test_support::trusted(Arc::new(crate::clock::SystemClock))),
     };

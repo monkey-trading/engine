@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use engine_core::types::AccountId;
+use engine_core::auth::Operator;
 use futures_util::future::BoxFuture;
 use rustls::ClientConfig;
 use tokio::sync::watch;
@@ -65,7 +65,7 @@ impl Delivered {
     /// Hands the delivery listener back to `operator`, the member's own key, once its run ended with
     /// its keys handed over: the stopped sequencer answers nothing, and while the member follows,
     /// its secrets are its own operator's to deliver.
-    pub(crate) fn following(&self, operator: AccountId) {
+    pub(crate) fn following(&self, operator: Operator) {
         if let Some(authority) = &self.authority {
             authority.send_replace(Authority::Configured(operator));
         }
@@ -78,7 +78,7 @@ struct Moving<'a> {
     address: &'a str,
     start: &'a KeyStart,
     store: &'a SecretStore,
-    operator: AccountId,
+    operator: Operator,
     named: &'a [NamedSecret],
     retry: Interval,
     attempt: Option<BoxFuture<'a, anyhow::Result<Replaced>>>,
@@ -183,7 +183,7 @@ pub(crate) async fn startup(
     }
     let attestor = attestor_for(cfg.tee.provider, &GuestClock::default())
         .inspect_err(|e| error!(alert = "clocksource_unprotected", "refusing to serve: {e:#}"))?;
-    let operator = cfg.operator()?.address;
+    let operator = cfg.operator()?;
     let (authority, taking) = watch::channel(Authority::Configured(operator));
     let listener =
         Listener::bind(cfg, section.listen, platform, attestor, store.clone(), named.clone(), taking).await?;
@@ -295,7 +295,7 @@ impl<'a> Moving<'a> {
         address: &'a str,
         start: &'a KeyStart,
         store: &'a SecretStore,
-        operator: AccountId,
+        operator: Operator,
         named: &'a [NamedSecret],
     ) -> Self {
         let mut retry = interval_at(Instant::now() + PREDECESSOR_RETRY, PREDECESSOR_RETRY);

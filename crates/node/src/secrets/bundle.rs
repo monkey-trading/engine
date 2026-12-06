@@ -3,22 +3,40 @@
 //! proves who chose these secrets once an approved upgrade has moved them to the next release.
 //! Errors here never quote what failed to parse, since a mistyped file can put a value where a
 //! parser would repeat it.
+//!
+//! `engine admin` signs a bundle as EIP-712 typed data, `SecretsBundle`, under the deployment's domain, whose
+//! `contents` is the keccak of the tagged encoding a bundle was first signed over (`digest`), so a Ledger can sign
+//! it; an operator with an ML-DSA-65 key signs the same digest with it too (`hybrid`). A bundle from before signs
+//! that keccak alone, and only an operator without an ML-DSA-65 key may have signed one.
 
 use std::fmt;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use alloy::sol;
+use alloy::sol_types::SolStruct;
+use anyhow::{Context, bail, ensure};
+use engine_core::auth::Operator;
 use engine_core::eip712::{self, B256, Signature};
+use engine_core::hybrid::PqAuth;
 use engine_core::types::AccountId;
-use k256::ecdsa::SigningKey;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest as _, Keccak256};
 
+use crate::admin::AdminSigner;
+use crate::admin::ledger::typed_digest;
 use crate::config::{NamedSecret, SecretName, SecretUse, Values, WebhookUrl};
 use crate::log::CheckpointDomain;
 
 /// Domain tag of what the operator signs.
 const SIGNED_TAG: &[u8] = b"engine.secrets.bundle.v1";
+
+sol! {
+    /// The operator's signature over secrets bundle `version`, whose names and values hash to `contents`.
+    struct SecretsBundle {
+        uint64 version;
+        bytes32 contents;
+    }
+}
 
 /// A version and the secrets it holds. `Debug` prints the names alone.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +54,13 @@ pub(crate) struct SignedBundle {
     pub bundle: Bundle,
     /// 65-byte `r || s || v`, hex.
     signature: String,
+    /// Whether the signatures are over the typed data (`typed_hashes`) rather than `digest` alone, as before
+    /// `SecretsBundle`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    typed: bool,
+    /// The ML-DSA-65 half, over the typed data's digest, of an operator with an ML-DSA-65 key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pq: Option<PqAuth>,
 }
 
 impl fmt::Debug for Bundle {
@@ -82,11 +107,39 @@ impl Bundle {
         B256::from(<[u8; 32]>::from(hash.finalize()))
     }
 
-    /// This bundle under `key`'s signature.
-    #[expect(clippy::disallowed_methods, reason = "the operator's key signs with ECDSA until its hybrid key (#1599)")]
-    pub fn sign(self, domain: CheckpointDomain, key: &SigningKey) -> SignedBundle {
+    /// The two hashes of the typed data the operator signs: the deployment's domain separator, and the struct hash
+    /// of `SecretsBundle` naming this version and `digest`.
+    pub fn typed_hashes(&self, domain: CheckpointDomain) -> (B256, B256) {
+        let typed = SecretsBundle { version: self.version, contents: self.digest(domain) };
+        (eip712::domain(domain.chain_id, domain.vault).separator(), typed.eip712_hash_struct())
+    }
+
+    /// This bundle under `signer`'s signature over its typed data: both halves for a signer with an ML-DSA-65 key.
+    /// Error cases:
+    /// - the signer cannot sign (see `AdminSigner::sign_typed`)
+    pub async fn sign_with(self, domain: CheckpointDomain, signer: &AdminSigner) -> anyhow::Result<SignedBundle> {
+        let (separator, struct_hash) = self.typed_hashes(domain);
+        let signed = signer.sign_typed(separator, struct_hash).await?;
+        let signature = format!("0x{}", hex::encode(signed.ecdsa));
+        Ok(SignedBundle { bundle: self, signature, typed: true, pq: signed.pq })
+    }
+
+    /// This bundle under the hybrid signature of `key` and the ML-DSA-65 key whose seed is `key`'s scalar, as the
+    /// tests' operators sign.
+    #[cfg(test)]
+    pub fn sign(self, domain: CheckpointDomain, key: &k256::ecdsa::SigningKey) -> SignedBundle {
+        let (separator, struct_hash) = self.typed_hashes(domain);
+        let digest = typed_digest(separator, struct_hash);
+        let pq = crate::admin::PqKey::twin(key).sign(digest).expect("AWS-LC signs");
+        let signature = format!("0x{}", hex::encode(eip712::sign(key, &digest)));
+        SignedBundle { bundle: self, signature, typed: true, pq: Some(pq) }
+    }
+
+    /// This bundle under `key`'s ECDSA signature alone over `digest`, as a bundle was signed before the typed data.
+    #[cfg(test)]
+    pub fn sign_classical(self, domain: CheckpointDomain, key: &k256::ecdsa::SigningKey) -> SignedBundle {
         let signature = format!("0x{}", hex::encode(eip712::sign(key, &self.digest(domain))));
-        SignedBundle { bundle: self, signature }
+        SignedBundle { bundle: self, signature, typed: false, pq: None }
     }
 
     /// Checks a bundle being delivered against the fields that read it, before it is sealed or
@@ -124,13 +177,47 @@ impl Bundle {
 }
 
 impl SignedBundle {
-    /// The key that signed this bundle for `domain`.
+    /// The key whose ECDSA signature this bundle carries for `domain`.
     /// Error cases:
     /// - the signature is malformed or recovers no key
     pub fn signer(&self, domain: CheckpointDomain) -> anyhow::Result<AccountId> {
         let signature: Signature =
             self.signature.parse().map_err(|_| anyhow::anyhow!("the bundle's signature is malformed"))?;
-        eip712::recover(&self.bundle.digest(domain), &signature).context("the bundle's signature recovers no key")
+        eip712::recover(&self.signed_digest(domain), &signature).context("the bundle's signature recovers no key")
+    }
+
+    /// Checks this bundle carries `operator`'s signature for `domain`: the ECDSA half by its address and, for an
+    /// operator with an ML-DSA-65 key, the ML-DSA-65 half under that key over the typed data, which a bundle signed
+    /// with ECDSA alone does not carry. Whether the second half is needed follows from `operator` alone.
+    /// Error cases:
+    /// - the ECDSA signature is malformed, or not `operator`'s address's
+    /// - `operator` names an ML-DSA-65 key id, and the bundle carries no ML-DSA-65 half, or not one by that key
+    pub fn check_signed_by(&self, domain: CheckpointDomain, operator: &Operator) -> anyhow::Result<()> {
+        let signer = self.signer(domain)?;
+        ensure!(
+            signer == operator.address,
+            "the bundle is signed by {signer}, not the operator key {}",
+            operator.address
+        );
+        let Some(key_id) = operator.pq_key_id else { return Ok(()) };
+        let pq = self.pq.as_ref().filter(|_| self.typed).with_context(|| {
+            format!("the bundle carries no ML-DSA-65 signature, which operator {} signs with key {key_id}", signer)
+        })?;
+        ensure!(
+            pq.verifies(key_id, self.signed_digest(domain)),
+            "the bundle's ML-DSA-65 signature is not operator {signer}'s key {key_id}'s"
+        );
+        Ok(())
+    }
+
+    /// The digest the bundle's signatures are over: the typed data's, or before it `Bundle::digest`.
+    fn signed_digest(&self, domain: CheckpointDomain) -> B256 {
+        if self.typed {
+            let (separator, struct_hash) = self.bundle.typed_hashes(domain);
+            typed_digest(separator, struct_hash)
+        } else {
+            self.bundle.digest(domain)
+        }
     }
 
     /// The encoding the delivery encrypts and the seal holds.

@@ -7,8 +7,10 @@
 //! (`predecessor::assignment::ensure_requester`). An admission is EIP-712 typed data under the
 //! deployment's domain, which `engine admin sign-admission` writes and the successor reads from
 //! `ADMISSION_FILE` in its sealing directory. It names the standby key's address and its ML-DSA-65 key's id
-//! (`HandoverAdmission` v2), so the admitting signature binds both halves of the key it admits. The host
-//! carries the file, and can only withhold it: it names a key no other enclave holds.
+//! (`HandoverAdmission` v2), so the admitting signature binds both halves of the key it admits. An admitting key
+//! with an ML-DSA-65 key, as the operator's is once its log records the key's id, signs the same digest with it
+//! too (`hybrid`), and the holder requires that half of such a key. The host carries the file, and can only
+//! withhold it: it names a key no other enclave holds.
 //!
 //! An admission from before the ML-DSA-65 id names the address alone. A successor sends one only for the one
 //! upgrade from a holder from before hybrid signatures (`signatures`), which reads no other, and a holder with
@@ -20,12 +22,15 @@ use std::sync::Arc;
 use alloy::primitives::{Address, B256};
 use alloy::sol;
 use alloy::sol_types::SolStruct;
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use engine_core::eip712::{self, Signature};
+use engine_core::hybrid::PqAuth;
 use engine_core::types::AccountId;
-use k256::ecdsa::SigningKey;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+
+use crate::admin::AdminSigner;
+use crate::admin::ledger::typed_digest;
 
 use crate::config::NodeConfig;
 use crate::handover::Signatures;
@@ -71,6 +76,9 @@ pub(crate) struct Admission {
     pub release: B256,
     /// The signature of the key that answers for the successor, over `digest`.
     pub signature: Signature,
+    /// The ML-DSA-65 half of that key's signature over the same digest, for a key that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq: Option<PqAuth>,
 }
 
 /// What binds a successor's request to its own enclave: its release's standby keys, which sign the
@@ -116,35 +124,74 @@ impl Requester {
 
 impl Admission {
     /// `key`, with the ML-DSA-65 key whose id is `pq_key_id`, of an enclave running `release`, admitted by
-    /// `signer` for `domain`.
-    #[expect(clippy::disallowed_methods, reason = "an admin key signs with ECDSA until the hybrid admin key (#1599)")]
+    /// `signer` for `domain`: by both halves of a signer with an ML-DSA-65 key.
+    /// Error cases:
+    /// - the signer cannot sign (see `AdminSigner::sign_typed`)
+    pub(crate) async fn sign_with(
+        signer: &AdminSigner,
+        domain: CheckpointDomain,
+        (key, pq_key_id): (AccountId, [u8; 32]),
+        release: [u8; 32],
+    ) -> anyhow::Result<Self> {
+        let (pq_key_id, release) = (Some(B256::from(pq_key_id)), B256::from(release));
+        let (separator, struct_hash) = typed_hashes(domain, key, pq_key_id, release);
+        let signed = signer.sign_typed(separator, struct_hash).await?;
+        Ok(Self { key, pq_key_id, release, signature: signed.ecdsa, pq: signed.pq })
+    }
+
+    /// `key`, with the ML-DSA-65 key whose id is `pq_key_id`, of an enclave running `release`, admitted for `domain`
+    /// by `signer` and the ML-DSA-65 key whose seed is its scalar, as the tests' operators sign.
+    #[cfg(test)]
     pub(crate) fn sign(
-        signer: &SigningKey,
+        signer: &k256::ecdsa::SigningKey,
         domain: CheckpointDomain,
         (key, pq_key_id): (AccountId, [u8; 32]),
         release: [u8; 32],
     ) -> Self {
         let (pq_key_id, release) = (Some(B256::from(pq_key_id)), B256::from(release));
         let digest = digest(domain, key, pq_key_id, release);
-        Self { key, pq_key_id, release, signature: eip712::sign(signer, &digest) }
+        let pq = crate::admin::PqKey::twin(signer).sign(digest).expect("AWS-LC signs");
+        Self { key, pq_key_id, release, signature: eip712::sign(signer, &digest), pq: Some(pq) }
     }
 
     /// `key` of an enclave running `release`, admitted by `signer` for `domain` from before the ML-DSA-65 id, as an
     /// earlier `engine admin sign-admission` writes it: for tests of the one upgrade into hybrid signatures.
     #[cfg(test)]
     pub(crate) fn sign_classical(
-        signer: &SigningKey,
+        signer: &k256::ecdsa::SigningKey,
         domain: CheckpointDomain,
         key: AccountId,
         release: [u8; 32],
     ) -> Self {
         let release = B256::from(release);
-        Self { key, pq_key_id: None, release, signature: eip712::sign(signer, &digest(domain, key, None, release)) }
+        let signature = eip712::sign(signer, &digest(domain, key, None, release));
+        Self { key, pq_key_id: None, release, signature, pq: None }
     }
 
     /// The key that signed it for `domain`; `None` for a signature that does not recover.
     pub(crate) fn signer(&self, domain: CheckpointDomain) -> Option<AccountId> {
         eip712::recover(&digest(domain, self.key, self.pq_key_id, self.release), &self.signature)
+    }
+
+    /// Checks it is signed for `domain` by `address` and, when `pq_key_id` names its ML-DSA-65 key, by that key
+    /// over the same digest too, which an admission signed with ECDSA alone does not carry.
+    /// Error cases:
+    /// - the ECDSA signature is not `address`'s
+    /// - `pq_key_id` names a key and the admission carries no ML-DSA-65 half, or not one by that key
+    pub(crate) fn check_signed_by(
+        &self,
+        domain: CheckpointDomain,
+        (address, pq_key_id): (AccountId, Option<B256>),
+    ) -> anyhow::Result<()> {
+        let signer = self.signer(domain);
+        ensure!(signer == Some(address), "the admission is signed by {signer:?}, not by key {address}");
+        let Some(id) = pq_key_id else { return Ok(()) };
+        let pq = self.pq.as_ref().with_context(|| {
+            format!("the admission carries no ML-DSA-65 signature, which key {address} signs with key {id}")
+        })?;
+        let digest = digest(domain, self.key, self.pq_key_id, self.release);
+        ensure!(pq.verifies(id, digest), "the admission's ML-DSA-65 signature is not key {address}'s key {id}'s");
+        Ok(())
     }
 
     /// Whether it names `key`, with the ML-DSA-65 key whose id is `pq_key_id`, running `release`.
@@ -246,12 +293,20 @@ pub(super) fn refused(
 /// The EIP-712 digest an admission of `key`, with the ML-DSA-65 key whose id is `pq_key_id`, running `release`
 /// signs, for `domain`; from before the id, for none.
 fn digest(domain: CheckpointDomain, key: AccountId, pq_key_id: Option<B256>, release: B256) -> B256 {
-    let domain = eip712::domain(domain.chain_id, domain.vault);
+    let (separator, struct_hash) = typed_hashes(domain, key, pq_key_id, release);
+    typed_digest(separator, struct_hash)
+}
+
+/// The two hashes of the typed data `digest` combines, as a Ledger signs it: the deployment's domain separator, and
+/// the struct hash of the admission, from before the ML-DSA-65 id when `pq_key_id` is `None`.
+fn typed_hashes(domain: CheckpointDomain, key: AccountId, pq_key_id: Option<B256>, release: B256) -> (B256, B256) {
+    let separator = eip712::domain(domain.chain_id, domain.vault).separator();
     let key = Address::from(key.0);
-    match pq_key_id {
-        Some(pq_key_id) => HandoverAdmission { key, pqKeyId: pq_key_id, release }.eip712_signing_hash(&domain),
-        None => classical::HandoverAdmission { key, release }.eip712_signing_hash(&domain),
-    }
+    let struct_hash = match pq_key_id {
+        Some(pq_key_id) => HandoverAdmission { key, pqKeyId: pq_key_id, release }.eip712_hash_struct(),
+        None => classical::HandoverAdmission { key, release }.eip712_hash_struct(),
+    };
+    (separator, struct_hash)
 }
 
 #[cfg(test)]

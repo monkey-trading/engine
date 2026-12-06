@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use engine_core::auth::{ClientAuth, Operator};
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
-use engine_node::admin::{self, AdminArgs, HexKey, KeyEnv};
+use engine_node::admin::{self, AdminArgs, HexKey, KeyEnv, Passphrase};
 use engine_node::carry::CarryArgs;
 use engine_node::ct_watch::{self, CtWatchArgs};
 use engine_node::exit::{ExitSubject, exit_bundle};
@@ -453,6 +453,9 @@ fn main() -> anyhow::Result<()> {
             let env = KeyEnv {
                 key_file: std::env::var_os("OPERATOR_KEY_FILE").map(PathBuf::from),
                 key: std::env::var("OPERATOR_KEY").ok().map(HexKey),
+                pq_key_file: std::env::var_os("OPERATOR_PQ_KEY_FILE").map(PathBuf::from),
+                pq_passphrase_file: std::env::var_os("OPERATOR_PQ_PASSPHRASE_FILE").map(PathBuf::from),
+                pq_passphrase: std::env::var("OPERATOR_PQ_PASSPHRASE").ok().map(Passphrase::new),
             };
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(admin::dispatch(args, env))
         }

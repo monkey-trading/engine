@@ -396,7 +396,14 @@ async fn a_request_for_the_secrets_fetches_its_collateral_before_it_connects() {
     let (cfg, kds) = hardware_successor(&forging).await;
     let (address, answering) = challenging(kds.attempts.clone(), Duration::ZERO).await;
     let sealer = crate::tee::sealing::MockSealer { launch_digest: LAUNCH_DIGEST };
-    let fetched = fetch_secrets(&cfg, &address, (&sealer, &forging, None), AccountId([1; 20]), &[]).await;
+    let fetched = fetch_secrets(
+        &cfg,
+        &address,
+        (&sealer, &forging, None),
+        crate::test_support::classical_operator(AccountId([1; 20])),
+        &[],
+    )
+    .await;
     assert!(fetched.is_err(), "secrets came from a predecessor that sent none");
     fetched_before_the_challenge(&cfg, &forging, answering.await.unwrap());
 }

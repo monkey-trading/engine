@@ -133,10 +133,7 @@ impl Ledger {
         let mut data = self.path.encode();
         data.extend_from_slice(separator.as_slice());
         data.extend_from_slice(struct_hash.as_slice());
-        println!(
-            "confirm on the Ledger: domain hash {separator}, message hash {struct_hash}, for {:?}",
-            self.path
-        );
+        println!("confirm on the Ledger: domain hash {separator}, message hash {struct_hash}, for {:?}", self.path);
         let answer = self.transport.exchange(apdu(INS_SIGN_EIP712, &data)).await?;
         let bytes = ok(answer, "signing")?;
         ensure!(bytes.len() == 65, "the device returned {} bytes for a signature, not 65", bytes.len());
@@ -208,5 +205,7 @@ fn split_prefixed(data: &[u8]) -> Option<(&[u8], &[u8])> {
     (rest.len() >= usize::from(len)).then(|| rest.split_at(usize::from(len)))
 }
 
+#[cfg(feature = "ledger")]
+pub(crate) mod hid;
 #[cfg(test)]
 pub(crate) mod tests;

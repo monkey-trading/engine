@@ -16,6 +16,9 @@ production = []
 # Five-minute operator turns, for development stacks only (`engine_core::turns::TURN_MS`); a
 # `production` build refuses to compile with it.
 short-turns = ["engine-core/short-turns"]
+# `engine admin --ledger`: the operator's ECDSA half on a Ledger, over USB HID. Off in the enclave's image, which
+# never signs as the operator.
+ledger = ["dep:coins-ledger"]
 
 [dependencies]
 engine-core.workspace = true
@@ -34,6 +37,7 @@ base64.workspace = true
 borsh.workspace = true
 chrono.workspace = true
 clap.workspace = true
+coins-ledger = { workspace = true, optional = true }
 crc32fast.workspace = true
 csv.workspace = true
 ed25519-dalek.workspace = true
@@ -62,6 +66,7 @@ reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rusty-s3.workspace = true
+scrypt.workspace = true
 rustls.workspace = true
 rustls-webpki.workspace = true
 serde.workspace = true
@@ -80,10 +85,11 @@ webpki-roots.workspace = true
 x509-parser.workspace = true
 zstd.workspace = true
 
-# `statvfs` reads each data volume's free space, and `clock_settime` sets the guest's wall clock from
-# trusted time; the `sched` feature the workspace sets is Linux's.
+# `statvfs` reads each data volume's free space, `clock_settime` sets the guest's wall clock from
+# trusted time, and `termios` hides a passphrase `engine admin` asks for; the `sched` feature the workspace sets is
+# Linux's.
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["fs", "time"] }
+nix = { workspace = true, features = ["fs", "term", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sev.workspace = true

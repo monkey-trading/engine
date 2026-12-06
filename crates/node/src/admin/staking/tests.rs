@@ -54,7 +54,13 @@ async fn a_cooldown_or_epoch_that_is_not_the_contracts_is_refused_before_anythin
             cooldown_ms,
         ];
         let args = Cli::try_parse_from(argv).unwrap().args;
-        let env = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
+        let env = KeyEnv {
+            key_file: None,
+            key: Some(HexKey(DEV_KEY.into())),
+            pq_key_file: None,
+            pq_passphrase: None,
+            pq_passphrase_file: None,
+        };
         async move { format!("{:#}", run_with_clock(args, env, || 1_000).await.unwrap_err()) }
     };
 
@@ -182,7 +188,13 @@ async fn a_config_with_no_staking_contract_passes_the_check_and_goes_on_to_the_n
         "1",
     ];
     let args = Cli::try_parse_from(argv).unwrap().args;
-    let env = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
+    let env = KeyEnv {
+        key_file: None,
+        key: Some(HexKey(DEV_KEY.into())),
+        pq_key_file: None,
+        pq_passphrase: None,
+        pq_passphrase_file: None,
+    };
     let sent = format!("{:#}", run_with_clock(args, env, || 1_000).await.unwrap_err());
     assert!(!sent.contains("staking contract") && !sent.contains("refusing to sign"), "{sent}");
     assert!(sent.contains("127.0.0.1"), "the run reached for the node: {sent}");
