@@ -979,6 +979,26 @@ payout as a `binary_payout` event, with the `market`, the contracts held in `qty
 no) and the `payout` paid into the account's cash. The server derives those events from the settlement, and gives
 each one an index past every event the command logged and past its `financing` events.
 
+Each `binary_filled` and `binary_payout` event also carries `question`, which names the bet the row is on, so a
+client can show it once the strike has settled and left `GET /v1/binaries`. The server keeps each strike's terms from
+its `binary_listed` event, for a strike that settled before it started as for one that is open.
+
+| Field | Meaning |
+| --- | --- |
+| `underlying` | The market whose index the bet settles on, and `underlying_symbol` its symbol, `null` when that market is no longer listed. |
+| `kind` | `daily` or `weekly`. |
+| `strike` | The index at or above which yes pays. |
+| `expiry_ms` | The time the bet settles. |
+| `listed` | Where the strike's `binary_listed` sits in the log, written `<seq>:<index>`, absent for a strike the server took from a snapshot's state. |
+| `market` | The strike's market, as in the event. |
+
+The server keeps the terms in a file whose every line carries an HMAC tag under a key the enclave holds, chained to the line before it, so a line the host changed is never served: it is dropped, with the lines after it, and read again from the log.
+
+The question reads "does `underlying`'s index settle at or above `strike` at `expiry_ms`". The side the row is on is
+in the row: `binary_payout`'s `qty` is positive for yes and negative for no, and `binary_filled`'s `held` is the contracts
+held after the fill on the same sign, with `side` the order's side. `question` is `null` when the server holds no terms for
+the strike, as for a strike listed before the history it keeps begins.
+
 The index keeps events for the period that `history.retention` sets, 30 days in production, counted
 back from the newest command, and the log keeps every event: an older event is in the public log and
 its archive, where a replay finds it. While the index is still taking the commands that the log held

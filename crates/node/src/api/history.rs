@@ -1,10 +1,13 @@
 //! `GET /v1/accounts/{address}/history`: an account's events from the history index, newest first,
 //! a page at a time. History is public, like the log it is derived from. A bear knock-out's fills are shown as the
-//! trader made them (`trader_view`).
+//! trader made them (`trader_view`), and each binary row names its strike's question (`questions`).
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use engine_core::types::AccountId;
+use std::collections::BTreeMap;
+
+use engine_core::event::Event;
+use engine_core::types::{AccountId, MarketId};
 use serde::Deserialize;
 use tracing::field::display;
 use tracing::{Span, error};
@@ -42,7 +45,7 @@ pub async fn history(
     State(s): State<ApiState>,
     Path(address): Path<String>,
     Query(params): Query<HistoryParams>,
-) -> ApiResult<Page> {
+) -> ApiResult<serde_json::Value> {
     let account: AccountId = address.parse().map_err(|e| ApiError::BadRequest(format!("{e}")))?;
     Span::current().record("id", display(account));
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
@@ -65,5 +68,51 @@ pub async fn history(
         let bears = s.read(Bears::of).await?;
         page.events.iter_mut().for_each(|row| bears.turn(&mut row.event));
     }
-    Ok(Json(page))
+    let mut body = serde_json::to_value(&page).map_err(|e| {
+        error!("a history page does not serialize: {e}");
+        ApiError::Internal
+    })?;
+    questions(&s, &page, &mut body).await?;
+    Ok(Json(body))
 }
+
+/// Gives each `binary_filled` and `binary_payout` row of `body`, `page` as JSON, a `question`: the strike's terms as
+/// its `binary_listed` logged them, and the underlying's symbol from the engine's markets, `null` where the node
+/// holds no terms for the strike.
+/// Error cases:
+/// - the API's engine copy cannot be read
+async fn questions(s: &ApiState, page: &Page, body: &mut serde_json::Value) -> Result<(), ApiError> {
+    let binary = |event: &Event| match event {
+        Event::BinaryFilled(fill) => Some(fill.market),
+        Event::BinaryPayout(payout) => Some(payout.market),
+        _ => None,
+    };
+    let found: Vec<_> = page.events.iter().map(|row| binary(&row.event).map(|m| s.history.terms()?.get(m))).collect();
+    let underlyings: Vec<MarketId> = found.iter().flatten().flatten().map(|question| question.underlying).collect();
+    if underlyings.is_empty() && found.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let symbols = s
+        .read(move |engine| {
+            underlyings
+                .into_iter()
+                .filter_map(|id| Some((id, engine.markets().get(&id)?.spec.symbol.clone())))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .await?;
+    let Some(rows) = body.get_mut("events").and_then(serde_json::Value::as_array_mut) else { return Ok(()) };
+    for (row, found) in rows.iter_mut().zip(found) {
+        let (Some(found), Some(row)) = (found, row.as_object_mut()) else { continue };
+        let question = found.map(|question| {
+            let symbol = symbols.get(&question.underlying).cloned();
+            let mut question = serde_json::to_value(&question).expect("a question is plain data");
+            question["underlying_symbol"] = symbol.into();
+            question
+        });
+        row.insert("question".to_owned(), question.unwrap_or(serde_json::Value::Null));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

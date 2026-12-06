@@ -11,6 +11,7 @@ use tokio::task::spawn_blocking;
 
 use crate::authenticated::{Lease, Store};
 use crate::history::authenticated::{Head, Index};
+use crate::history::binaries::BinaryTerms;
 use crate::history::derived::{DerivedRows, RowsStore};
 use crate::history::{Page, PageQuery, store};
 use crate::snapshot::head::StoreId;
@@ -26,6 +27,7 @@ pub struct Reader {
     backend: Backend,
     derived: watch::Receiver<DerivedRows>,
     stored: Option<Arc<RowsStore>>,
+    terms: Option<Arc<BinaryTerms>>,
 }
 
 #[derive(Clone)]
@@ -88,7 +90,12 @@ impl Published {
 impl Reader {
     /// Preserves the legacy reader's public constructor and eager legacy-integrity contract.
     pub fn new(path: PathBuf, ready: watch::Receiver<bool>) -> Self {
-        Self { backend: Backend::Legacy(store::Reader::new(path, ready)), derived: no_rows(), stored: None }
+        Self {
+            backend: Backend::Legacy(store::Reader::new(path, ready)),
+            derived: no_rows(),
+            stored: None,
+            terms: None,
+        }
     }
 
     /// Connects the single storage owner's complete-head publication and bounded repair queue.
@@ -106,12 +113,23 @@ impl Reader {
             }),
             derived: no_rows(),
             stored: None,
+            terms: None,
         }
     }
 
     /// This reader, with the derived rows `derived` publishes and those `stored` holds.
     pub(crate) fn with_derived(self, derived: watch::Receiver<DerivedRows>, stored: Option<Arc<RowsStore>>) -> Self {
         Self { derived, stored, ..self }
+    }
+
+    /// This reader, naming each binary row's strike from `terms`.
+    pub(crate) fn with_terms(self, terms: Arc<BinaryTerms>) -> Self {
+        Self { terms: Some(terms), ..self }
+    }
+
+    /// The questions the strikes ask, where the node keeps them.
+    pub(crate) fn terms(&self) -> Option<&Arc<BinaryTerms>> {
+        self.terms.as_ref()
     }
 
     /// The newest commands' derived rows (`history::derived`).
