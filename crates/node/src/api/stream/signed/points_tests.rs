@@ -132,6 +132,26 @@ async fn a_long_message_goes_alone_so_a_slow_client_confirms_every_frame_in_time
     assert_eq!(verifier.confirmed_offset(), Some("3:0"));
 }
 
+/// A long message that trusted time stops framing leaves the point state as it was, so the halt's bare
+/// point, over the last frame sent, still goes out, once.
+#[tokio::test(start_paused = true)]
+async fn a_halt_at_a_long_message_still_sends_the_bare_point_over_the_last_frame() {
+    let clock = std::sync::Arc::new(TestClock::default());
+    let (_, manifest) = watch::channel(crate::log::Manifest::default());
+    let mut framing = Framing::new(signing_with(trusted(clock.clone())), opened(), manifest, false);
+    let mut verifier = verifier();
+    for msg in [log_message(1, 10), log_message(2, 10)] {
+        verifier.verify_text(&framing.frame(msg).unwrap().frame, 0).unwrap();
+    }
+    clock.skew(3_600_000);
+    assert_eq!(framing.frame(log_message(3, PQ_POINT_BYTES)), Err(Unsigned::Time));
+    let mut sent: Vec<axum::extract::ws::Message> = Vec::new();
+    halted(&mut sent, &mut framing, (Unsigned::Time, None), Duration::from_secs(1)).await;
+    let [axum::extract::ws::Message::Text(text)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(verifier.confirm_text(text, 0).unwrap().n, 1);
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(1), None));
+}
+
 /// A connection with heads sends a bare point over its last frame as trusted time halts its heartbeat,
 /// and then skips heartbeats with no second point while its heads go out bare.
 #[tokio::test(start_paused = true)]

@@ -153,7 +153,8 @@ impl FrameVerifier {
     }
 
     /// Checks a bare chain point, its JSON text as received at `nowMs`, which a server sends when its
-    /// trusted time halts its frames: the point confirms the last frame and every frame before it. A
+    /// trusted time halts its frames and before a message of 64 KiB or more: the point confirms the last
+    /// frame and every frame before it. A
     /// page routes a message to this by its top-level `type`, `point`.
     /// Error cases:
     /// - `nowMs` is not a finite number of zero or more

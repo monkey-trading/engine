@@ -292,11 +292,12 @@ async fn reads() -> BTreeMap<&'static str, ByMethod> {
     out.insert("log-head read", take());
     // A following member's stint: whether a promotion names its standby key and whether the schedule still
     // lists the key as promotable, each at the latest agreed block, then the posted head it pins its copy
-    // to, as a log-head read.
+    // to, as a log-head read, and the vault's signer epoch its hold on the operator's ML-DSA key reads.
     let (candidate, key) = (AccountId([0xa1; 20]), AccountId([0xb1; 20]));
     crate::standby_key::chain::standby_state(&reader, &DOMAIN.standby, candidate, key).await.unwrap();
     promotable(&reader.latest().await.unwrap(), &DOMAIN.standby, candidate).await.unwrap();
     crate::log_heads::posted(&quorum, LOG_HEADS, DOMAIN.standby.chain_id).await.unwrap();
+    crate::standby::operator_key::signer_epoch(&reader, LIVENESS_VAULT).await.unwrap();
     out.insert("member stint", take());
     // The operator's standby renewal: whether the schedule still lists its standby key as promotable.
     promotable(&reader.latest().await.unwrap(), &DOMAIN.standby, candidate).await.unwrap();

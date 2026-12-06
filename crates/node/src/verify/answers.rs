@@ -40,7 +40,8 @@ pub struct SavedFrames<'a> {
 
 /// Who must have signed an answer, for which deployment, and under the challenge the client sent.
 pub struct Expected {
-    /// The enclave identity a verified attestation names; a frame checks its address alone.
+    /// The enclave identity a verified attestation names: its address and, at a response and a frame's
+    /// chain points, its ML-DSA key.
     pub signer: Signer,
     pub chain_id: u64,
     pub vault: AccountId,
@@ -239,8 +240,8 @@ fn verify_saved_frames(
     let mut count = 0u64;
     for (at, (index, line)) in lines.iter().enumerate() {
         let arrived = arrivals.map_or(0, |arrivals| arrivals[at]);
-        // A bare chain point, as the server's trusted time halts, confirms the frames before it. A frame
-        // fails to read as one at its first field.
+        // A bare chain point, as the server's trusted time halts or before a long message, confirms the
+        // frames before it. A frame fails to read as one at its first field.
         let verified = match serde_json::from_str::<BarePoint>(line) {
             Ok(point) => verifier.confirm(&point, arrived).map_err(Into::into),
             Err(_) => verifier.verify_text(line, arrived).map(|_| count += 1),

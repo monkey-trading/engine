@@ -1852,10 +1852,12 @@ pair holds while either half holds.
   safe because the bundle must name the vault's signer: a release's code binds only its own keys, so
   only an enclave that holds the signer's keys produces such a bundle. A member holds the key for the
   vault's signer and signer epoch it checked it under, since the signer's keys move together at a
-  handover. At a new origin, as at each turn, it follows at once when the origin presents that key
-  under the same signer and epoch, and checks the origin's quote in the background, under Warning
-  `operator_quote_unverified` when that fails, so a turn waits on no vendor collateral. A new epoch,
-  as a promotion makes, or another key is checked in full before anything is followed.
+  handover, reads the epoch at every stint, and keeps the key across its own turns. At a new origin,
+  as at each turn, it follows at once when the origin presents that key under the same signer and
+  epoch, and checks the origin's quote in the background, under Warning `operator_quote_unverified`
+  when that fails, so a turn waits on no vendor collateral. A new epoch, as a promotion or a
+  `setSigner` that installs the same address again makes, or another key is checked in full before
+  anything is followed.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third

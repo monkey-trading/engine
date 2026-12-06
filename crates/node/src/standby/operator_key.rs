@@ -14,14 +14,16 @@
 //!   follows while a down successor's turn waits for its skip, read at the latest block a strict majority
 //!   of the custody providers agrees on (`holds_keys`). A mock quote proves no release, so between mock
 //!   enclaves only the first two hold. A member holds the key for the vault's signer and signer epoch it
-//!   was checked under, since the signer's keys move together at a handover: a new origin, as at each
+//!   was checked under, which it reads at every stint, since the signer's keys move together at a
+//!   handover; it holds it across its followers and its own turns (`HeldKeys`). A new origin, as at each
 //!   turn, that presents the same key under the same signer and epoch is followed at once and its quote
 //!   checked in the background, so a turn change waits on no vendor collateral; a new epoch, as a
-//!   promotion makes, or another key is checked in full before anything is followed.
+//!   promotion or a `setSigner` that installs the same address again makes, or another key is checked in
+//!   full before anything is followed.
 //!
 //! Once the vault records each signer epoch's PQ key id, a member can read the key's id there instead.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256};
@@ -70,20 +72,34 @@ enum Source {
     Fixed(PqPublicKey, Duration),
 }
 
-/// A rotation-set member's key source, and the key it holds.
+/// A rotation-set member's key source.
 struct Attested {
     checks: Arc<PeerChecks>,
     /// The chain its checks read, connected at the first.
     chain: Option<Arc<ChainRead>>,
+    keys: HeldKeys,
+}
+
+/// The key a member holds, shared by every key source it opens, so it outlives each follower and the
+/// member's own turns: after its turn it follows its successor, who holds the keys it handed over, under
+/// the key it held before.
+pub(crate) type HeldKeys = Arc<Mutex<Keys>>;
+
+/// What a member's key sources share.
+#[derive(Default)]
+pub(crate) struct Keys {
     held: Option<Held>,
     /// The background check of a new origin's quote that presented the held key: the origin and the
     /// task.
     recheck: Option<(String, JoinHandle<anyhow::Result<PqPublicKey>>)>,
+    /// The origin whose background check last failed, whose `operator_quote_unverified` episode is open.
+    unverified: Option<String>,
 }
 
 /// The key a member took, for the vault's signer and signer epoch it was checked under, and the origin
 /// whose quote was checked in full. The signer's keys, the ML-DSA key among them, move together at a
 /// handover, so another origin that presents the same key under the same signer and epoch holds them.
+#[derive(Clone)]
 struct Held {
     enclave: AccountId,
     epoch: u64,
@@ -114,10 +130,9 @@ impl OperatorKeys {
     }
 
     /// The key an attestation binds once `checks`, this enclave's provider, CPU models and platform,
-    /// pass: a rotation-set member's.
-    pub(crate) fn attested(checks: PeerChecks) -> Self {
-        let attested = Attested { checks: Arc::new(checks), chain: None, held: None, recheck: None };
-        Self { source: Source::Attested(Box::new(attested)) }
+    /// pass, held in `keys`, which the member's other key sources share: a rotation-set member's.
+    pub(crate) fn attested(checks: PeerChecks, keys: HeldKeys) -> Self {
+        Self { source: Source::Attested(Box::new(Attested { checks: Arc::new(checks), chain: None, keys })) }
     }
 
     /// The key an attestation binds once a mock enclave's checks pass: a mock member's, as the rotation
@@ -125,7 +140,7 @@ impl OperatorKeys {
     #[cfg(test)]
     pub(crate) fn mock_attested() -> Self {
         let platform = crate::tee::sealing::Platform { launch_digest: [0; 48], policy: 0, tcb: 0 };
-        Self::attested((TeeProvider::Mock, Vec::new(), platform))
+        Self::attested((TeeProvider::Mock, Vec::new(), platform), HeldKeys::default())
     }
 
     /// `key`, whatever the operator serves: for tests whose subject is not the key's source.
@@ -173,12 +188,13 @@ impl Attested {
     async fn key(&mut self, cfg: &NodeConfig, followed: &Followed) -> anyhow::Result<PqPublicKey> {
         let checks = self.checks.clone();
         if checks.0 == TeeProvider::Mock {
-            if let Some(held) = self.held.as_ref().filter(|held| held.holds_for(followed)) {
-                return Ok(held.key.clone());
+            let held = self.lock().held.clone().filter(|held| held.enclave == followed.enclave);
+            if let Some(held) = held.filter(|held| held.origin == followed.origin) {
+                return Ok(held.key);
             }
             let key = checked_key(&checks, followed, (crate::clock::now_ms() / 1000, None), async |_| Ok(())).await?;
             let (enclave, origin) = (followed.enclave, followed.origin.clone());
-            self.held = Some(Held { enclave, epoch: 0, key: key.clone(), origin });
+            self.lock().held = Some(Held { enclave, epoch: 0, key: key.clone(), origin });
             return Ok(key);
         }
         let chain = match &self.chain {
@@ -193,11 +209,12 @@ impl Attested {
         self.take(followed, epoch, check).await
     }
 
-    /// The key for `followed`: the held one at the origin it was checked at; at another origin, the
-    /// held one when the vault's signer and signer `epoch` are the ones it was checked under and the
-    /// origin presents it, the origin's quote then checked in the background by `check`, which pages
-    /// Warning `operator_quote_unverified` when it fails; otherwise the key `check` takes in full, before
-    /// anything is followed, as after a promotion's new epoch.
+    /// The key for `followed`, once the vault's signer epoch, `epoch`, is read: the held one when the
+    /// vault's signer and that epoch are the ones it was checked under, at once at the origin it was
+    /// checked at, and at another origin once it presents the key, the origin's quote then checked in the
+    /// background by `check`, which pages Warning `operator_quote_unverified` when it fails; otherwise the
+    /// key `check` takes in full, before anything is followed, as after a promotion's new epoch or a
+    /// `setSigner` that installs the same address again.
     /// Error cases:
     /// - `epoch` fails, the attestation cannot be read, or `check` fails
     async fn take(
@@ -206,44 +223,69 @@ impl Attested {
         epoch: impl Future<Output = anyhow::Result<u64>>,
         check: Check,
     ) -> anyhow::Result<PqPublicKey> {
-        self.collect();
-        if let Some(held) = self.held.as_ref().filter(|held| held.holds_for(followed)) {
-            return Ok(held.key.clone());
-        }
+        let held = {
+            let mut keys = self.lock();
+            keys.collect();
+            // A check of an origin the operator has left would page for nothing.
+            if let Some((_, left)) = keys.recheck.take_if(|(origin, _)| *origin != followed.origin) {
+                left.abort();
+            }
+            keys.leave(&followed.origin);
+            keys.held.clone()
+        };
         let epoch = epoch.await.context("reading the vault's signer epoch")?;
-        if let Some(held) = self.held.as_ref().filter(|held| (held.enclave, held.epoch) == (followed.enclave, epoch)) {
+        if let Some(held) = held.filter(|held| (held.enclave, held.epoch) == (followed.enclave, epoch)) {
+            if held.origin == followed.origin {
+                return Ok(held.key);
+            }
             let (_, bundle) = served(followed).await?;
             if bundle.pq_public_key.as_ref() == Some(&held.key) {
-                let key = held.key.clone();
-                if self.recheck.as_ref().is_none_or(|(origin, _)| *origin != followed.origin) {
-                    let checked = rechecked(followed.origin.clone(), key.clone(), check(followed.clone()));
-                    self.recheck = Some((followed.origin.clone(), tokio::spawn(checked)));
+                let mut keys = self.lock();
+                if keys.recheck.is_none() {
+                    let checked = rechecked(followed.origin.clone(), held.key.clone(), check(followed.clone()));
+                    keys.recheck = Some((followed.origin.clone(), tokio::spawn(checked)));
                 }
-                return Ok(key);
+                return Ok(held.key);
             }
         }
         let key = check(followed.clone()).await?;
         let (enclave, origin) = (followed.enclave, followed.origin.clone());
-        self.held = Some(Held { enclave, epoch, key: key.clone(), origin });
+        self.lock().held = Some(Held { enclave, epoch, key: key.clone(), origin });
         Ok(key)
     }
 
-    /// Takes the background check's outcome once it is done: one that took the held key makes its
-    /// origin the held key's, which later stints then follow with no read.
-    fn collect(&mut self) {
-        let Some((origin, task)) = self.recheck.take_if(|(_, task)| task.is_finished()) else { return };
-        if let (Some(Ok(Ok(key))), Some(held)) = (task.now_or_never(), self.held.as_mut())
-            && held.key == key
-        {
-            held.origin = origin;
-        }
+    /// The key sources' shared state.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Keys> {
+        self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-impl Held {
-    /// Whether this key is `followed`'s with no read: the same enclave at the origin it was checked at.
-    fn holds_for(&self, followed: &Followed) -> bool {
-        self.enclave == followed.enclave && self.origin == followed.origin
+impl Keys {
+    /// Takes the background check's outcome once it is done: one that took the held key makes its
+    /// origin the held key's, which later stints then follow with no fetch; one that failed leaves its
+    /// episode open (`unverified`).
+    fn collect(&mut self) {
+        let Some((origin, task)) = self.recheck.take_if(|(_, task)| task.is_finished()) else { return };
+        match (task.now_or_never(), self.held.as_mut()) {
+            (Some(Ok(Ok(key))), Some(held)) if held.key == key => {
+                held.origin = origin;
+                self.unverified = None;
+            }
+            (Some(Ok(Err(_))), _) => self.unverified = Some(origin),
+            _ => {}
+        }
+    }
+
+    /// Resolves the open `operator_quote_unverified` episode of an origin the operator has left for
+    /// `origin`, which no check of this member's reads again.
+    fn leave(&mut self, origin: &str) {
+        if let Some(left) = self.unverified.take_if(|left| left != origin) {
+            info!(
+                alert_resolved = "operator_quote_unverified",
+                origin = left,
+                "the operator left this origin, so its quote is no longer followed"
+            );
+        }
     }
 }
 
@@ -258,13 +300,21 @@ impl ChainRead {
         Ok(Self { reader, at: (cfg.custody.chain_id, vault, log_heads.contract) })
     }
 
-    /// The vault's signer epoch at the latest block a strict majority of the providers agrees on.
+    /// The vault's signer epoch (see `signer_epoch`).
     /// Error cases:
-    /// - the providers have no quorum, or the read fails
+    /// - see `signer_epoch`
     async fn signer_epoch(self: Arc<Self>) -> anyhow::Result<u64> {
-        let block = self.reader.latest().await?;
-        call(&block, "operator_key_epoch", self.at.1, signerEpochCall {}).await
+        signer_epoch(&self.reader, self.at.1).await
     }
+}
+
+/// The signer epoch of `vault` at the latest block of `chain` a strict majority of the providers agrees
+/// on: a member's read at every stint.
+/// Error cases:
+/// - the providers have no quorum, or the read fails
+pub(crate) async fn signer_epoch(chain: &impl StandbyChain, vault: Address) -> anyhow::Result<u64> {
+    let block = chain.latest().await?;
+    call(&block, "operator_key_epoch", vault, signerEpochCall {}).await
 }
 
 /// `check`, the background check of `origin`'s quote, which must take `key`; pages Warning

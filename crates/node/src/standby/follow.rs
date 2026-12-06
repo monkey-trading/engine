@@ -206,8 +206,8 @@ pub(super) async fn follow_until(
                     // of the API does with what a subscriber sends.
                     _ => continue,
                 };
-                // A bare chain point, as the operator's trusted time halts its frames, confirms the frames
-                // before it.
+                // A bare chain point, as the operator's trusted time halts its frames or before a long
+                // message, confirms the frames before it.
                 if text.starts_with(r#"{"type":"point""#) {
                     verifier.confirm_text(&text, elapsed()).context("a stream frame failed verification")?;
                     frames += 1;

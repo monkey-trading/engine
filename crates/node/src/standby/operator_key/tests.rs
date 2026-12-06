@@ -134,55 +134,74 @@ async fn a_release_holds_the_keys_as_the_named_candidates_or_as_the_newest_heads
 }
 
 /// A turn moves the operator to another origin under the same signer and epoch: the member follows it at
-/// once under the key it holds, though the new origin's node has fetched no collateral yet, and takes the
-/// origin once its quote checks in the background. A new epoch, or another key, is checked in full first.
+/// once under the key it holds, though the new origin's node has fetched no collateral yet, pages Warning
+/// `operator_quote_unverified` while that origin's quote does not check, resolves it once the operator
+/// leaves the origin, and takes an origin once its quote checks. The member's next follower, as after its
+/// own turn, shares the key and follows its successor at once too.
 #[tokio::test]
 async fn a_hardware_member_follows_a_new_origin_of_its_signer_epoch_at_once_and_checks_its_quote_after() {
-    let (key, other) = (EnclaveKey::test_key(), EnclaveKey::generate());
-    let bundle = key.attestation_bundle([0x33; 32], [0x44; 32]);
+    let (_guard, mut alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let key = EnclaveKey::test_key();
     let (chain, collateral, root, checks) = vendor();
-    let served = hardware(&chain, &bundle);
-    let mut attested = Attested { checks: Arc::new(checks.clone()), chain: None, held: None, recheck: None };
-    let (epoch, reads) = (Arc::new(AtomicU64::new(3)), Arc::new(AtomicUsize::new(0)));
-    let read = || {
-        let (epoch, reads) = (epoch.clone(), reads.clone());
-        async move { Ok(epoch.load(Ordering::SeqCst)).inspect(|_| _ = reads.fetch_add(1, Ordering::SeqCst)) }
-    };
-    let check = || full_check(checks.clone(), root.clone());
-    let (a, _) = serve_hardware(served.to_string(), Some(collateral.clone())).await;
-    assert_eq!(attested.take(&followed(&a, &key), read(), check()).await.unwrap(), *key.pq_public_key());
-    assert_eq!(attested.take(&followed(&a, &key), read(), check()).await.unwrap(), *key.pq_public_key());
-    assert_eq!(reads.load(Ordering::SeqCst), 1, "the origin checked in full is followed with no read");
+    let served = hardware(&chain, &key.attestation_bundle([0x33; 32], [0x44; 32])).to_string();
+    let keys = HeldKeys::default();
+    let mut member = Source::new(&checks, &root, keys.clone());
+    let (a, _) = serve_hardware(served.clone(), Some(collateral.clone())).await;
+    assert_eq!(member.take(&a, &key).await.unwrap(), *key.pq_public_key());
+    assert_eq!(member.take(&a, &key).await.unwrap(), *key.pq_public_key());
+    assert_eq!(member.checks(), 1, "the origin checked in full is followed with no check");
 
     // The next turn's origin, whose node has no collateral yet: followed at once, its check failing behind.
-    let (b, b_collateral) = serve_hardware(served.to_string(), None).await;
-    assert_eq!(attested.take(&followed(&b, &key), read(), check()).await.unwrap(), *key.pq_public_key());
-    settled(&attested).await;
-    attested.collect();
-    assert_eq!(attested.held.as_ref().unwrap().origin, a, "an origin whose quote does not check is not taken");
-    // Its collateral arrives: the next stint's check in the background passes, and the origin is taken.
-    *b_collateral.lock().unwrap() = Some(collateral.clone());
-    assert_eq!(attested.take(&followed(&b, &key), read(), check()).await.unwrap(), *key.pq_public_key());
-    settled(&attested).await;
-    let reads_before = reads.load(Ordering::SeqCst);
-    assert_eq!(attested.take(&followed(&b, &key), read(), check()).await.unwrap(), *key.pq_public_key());
-    assert_eq!(
-        (attested.held.as_ref().unwrap().origin.as_str(), reads.load(Ordering::SeqCst)),
-        (b.as_str(), reads_before)
-    );
+    let (b, _) = serve_hardware(served.clone(), None).await;
+    assert_eq!(member.take(&b, &key).await.unwrap(), *key.pq_public_key());
+    member.settled().await;
+    let raised = alerts.try_recv().expect("a failed check pages");
+    assert_eq!((raised["alert"].as_str(), raised["origin"].as_str()), ("operator_quote_unverified", b.as_str()));
+    assert_eq!(member.take(&b, &key).await.unwrap(), *key.pq_public_key(), "followed while unverified");
+    assert_eq!(keys.lock().unwrap().held.as_ref().unwrap().origin, a, "an origin that does not check is not taken");
 
-    // A new epoch, as a promotion makes, is checked in full before anything is followed.
-    epoch.store(4, Ordering::SeqCst);
-    let (c, _) = serve_hardware(served.to_string(), None).await;
-    assert!(attested.take(&followed(&c, &key), read(), check()).await.is_err(), "a new epoch waits for its check");
-    // So is another key under the same signer and epoch.
-    epoch.store(3, Ordering::SeqCst);
+    // The operator moves on before that origin's quote checks: its episode ends, and the next origin, whose
+    // quote checks, is taken.
+    let (c, _) = serve_hardware(served.clone(), Some(collateral.clone())).await;
+    assert_eq!(member.take(&c, &key).await.unwrap(), *key.pq_public_key());
+    let resolution = resolved.try_recv().expect("the left origin's episode ends");
+    assert!(crate::alerts::resolution::ends_episode(&raised, &resolution), "{resolution:?}");
+    member.settled().await;
+    let checks_before = member.checks();
+    assert_eq!(member.take(&c, &key).await.unwrap(), *key.pq_public_key());
+    assert_eq!(keys.lock().unwrap().held.as_ref().unwrap().origin, c);
+    assert_eq!(member.checks(), checks_before, "an origin taken is followed with no check");
+
+    // After the member's own turn, its next follower shares the key and follows the successor at once.
+    let mut next = Source::new(&checks, &root, keys.clone());
+    let (d, _) = serve_hardware(served, None).await;
+    assert_eq!(next.take(&d, &key).await.unwrap(), *key.pq_public_key());
+    assert_eq!(next.checks(), 1, "only the check in the background");
+}
+
+/// A new signer epoch, as a `setSigner` that installs the same address again at the same hostname makes,
+/// and another key under the same signer and epoch are each checked in full before anything is followed.
+#[tokio::test]
+async fn a_hardware_member_checks_a_new_epoch_or_another_key_in_full_first() {
+    let (key, other) = (EnclaveKey::test_key(), EnclaveKey::generate());
+    let (chain, collateral, root, checks) = vendor();
+    let bundle = key.attestation_bundle([0x33; 32], [0x44; 32]);
+    let mut member = Source::new(&checks, &root, HeldKeys::default());
+    let (origin, relayed) = serve_hardware(hardware(&chain, &bundle).to_string(), Some(collateral.clone())).await;
+    assert_eq!(member.take(&origin, &key).await.unwrap(), *key.pq_public_key());
+
+    member.epoch.store(4, Ordering::SeqCst);
+    *relayed.lock().unwrap() = None;
+    assert!(member.take(&origin, &key).await.is_err(), "the same address in a new epoch waits for its check");
+    *relayed.lock().unwrap() = Some(collateral.clone());
+    assert_eq!(member.take(&origin, &key).await.unwrap(), *key.pq_public_key());
+    assert_eq!(member.checks(), 3, "the refused check and the one that passed");
+
     let swapped = AttestationBundle { pq_public_key: Some(other.pq_public_key().clone()), ..bundle };
-    let swapped = hardware(&chain, &swapped);
-    let (d, d_collateral) = serve_hardware(swapped.to_string(), None).await;
-    assert!(attested.take(&followed(&d, &key), read(), check()).await.is_err(), "another key waits for its check");
-    *d_collateral.lock().unwrap() = Some(collateral);
-    assert_eq!(attested.take(&followed(&d, &key), read(), check()).await.unwrap(), *other.pq_public_key());
+    let (moved, relayed) = serve_hardware(hardware(&chain, &swapped).to_string(), None).await;
+    assert!(member.take(&moved, &key).await.is_err(), "another key waits for its check");
+    *relayed.lock().unwrap() = Some(collateral);
+    assert_eq!(member.take(&moved, &key).await.unwrap(), *other.pq_public_key());
 }
 
 // ── Helpers ──
@@ -213,24 +232,53 @@ fn hardware(chain: &TestChain, bundle: &AttestationBundle) -> serde_json::Value 
     served
 }
 
-/// A full check under `checks`, its chain ending at `root`, whatever release the quote proves.
-fn full_check(checks: PeerChecks, root: String) -> Check {
-    let checks = Arc::new(checks);
-    Box::new(move |followed| {
-        let (checks, root) = (checks.clone(), root.clone());
-        Box::pin(async move { checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await })
-    })
+/// A member's key source on hardware evidence, with the vault's signer epoch a test sets, 3 at first,
+/// and a count of the full checks it starts.
+struct Source {
+    attested: Attested,
+    epoch: Arc<AtomicU64>,
+    checks: Arc<AtomicUsize>,
+    check: (PeerChecks, String),
 }
 
-/// Waits for `attested`'s background check, if any, to finish.
-async fn settled(attested: &Attested) {
-    for _ in 0..400 {
-        if attested.recheck.as_ref().is_none_or(|(_, task)| task.is_finished()) {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+impl Source {
+    /// A source under `checks`, its chain ending at `root`, holding its key in `keys`.
+    fn new(checks: &PeerChecks, root: &str, keys: HeldKeys) -> Self {
+        let attested = Attested { checks: Arc::new(checks.clone()), chain: None, keys };
+        let (epoch, counted) = (Arc::new(AtomicU64::new(3)), Arc::new(AtomicUsize::new(0)));
+        Self { attested, epoch, checks: counted, check: (checks.clone(), root.to_owned()) }
     }
-    panic!("the background check did not finish");
+
+    /// The key for `key`'s enclave at `origin`, whatever release the quote proves.
+    async fn take(&mut self, origin: &str, key: &EnclaveKey) -> anyhow::Result<PqPublicKey> {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let (checks, root) = self.check.clone();
+        let counted = self.checks.clone();
+        let check: Check = Box::new(move |followed| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let (checks, root) = (checks.clone(), root.clone());
+            Box::pin(
+                async move { checked_key(&checks, &followed, (1_800_000_000, Some(&root)), async |_| Ok(())).await },
+            )
+        });
+        self.attested.take(&followed(origin, key), async move { Ok(epoch) }, check).await
+    }
+
+    /// The full checks it started, in the background or not.
+    fn checks(&self) -> usize {
+        self.checks.load(Ordering::SeqCst)
+    }
+
+    /// Waits for its background check, if any, to finish.
+    async fn settled(&self) {
+        for _ in 0..400 {
+            if self.attested.lock().recheck.as_ref().is_none_or(|(_, task)| task.is_finished()) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("the background check did not finish");
+    }
 }
 
 /// Serves `attestation`, and `collateral` while it is set, else 503, as a node before its first fetch

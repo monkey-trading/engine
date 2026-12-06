@@ -47,9 +47,10 @@ pub const PQ_POINT_INTERVAL_MS: u64 = 1_000;
 pub const PQ_POINT_FRAMES: u64 = 128;
 /// A data frame is a chain point once its escaped message and those since the last point reach this many
 /// bytes, and a message this long goes alone between points: a bare point over the frames before it
-/// first, then its frame, a point. So under twice this crosses the link between a frame's arrival and the
-/// point that confirms it, about 1 s at 1 Mbit/s, however long one message is. A typical log entry's frame
-/// is under 1 KiB, so `PQ_POINT_FRAMES` places most points.
+/// first, then its frame, a point. So under twice this in messages, with the frames' envelopes and the
+/// point's ML-DSA signature, about 160 KiB, crosses the link between a frame's arrival and the point that
+/// confirms it, about 1.3 s at 1 Mbit/s, however long one message is. A typical log entry's frame is under
+/// 1 KiB, so `PQ_POINT_FRAMES` places most points.
 pub const PQ_POINT_BYTES: usize = 64 * 1024;
 /// A verifier fails a connection whose oldest unconfirmed frame and the frames after it reach this many
 /// with no chain point among them.
