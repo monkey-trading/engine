@@ -290,13 +290,29 @@ pub(super) fn judge(figures: &Figures, node: &Delta) -> Vec<Breach> {
     breaches
 }
 
-/// What keeps a leg from measuring what it claims, which no budget can show: a request refused,
-/// rejected or unanswered, no market order filled, a subscriber that took no frame, lost its
+/// The share of a leg's requests, a thousandth rounded up, that may be answered 429 with the leg still
+/// measuring what it claims. The traders send under their tier's request rate, but the node's screening
+/// slots, which its background refreshes of kept decisions share with an account's and a client's own
+/// requests, can all be held by a trader's requests bunched behind a stall of the client's connection,
+/// and the node answers the next 429 by design. A leg refused more often than this, or refused any
+/// other way, did not measure what it claims.
+const LIMITED_PER_THOUSAND: u64 = 1;
+
+/// What keeps a leg from measuring what it claims, which no budget can show: a request refused (over
+/// `LIMITED_PER_THOUSAND` a thousand answered 429, any other), rejected or unanswered, no market order filled, a subscriber that took no frame, lost its
 /// connection or had not taken the leg's last commands by the end of its drain, or no price
 /// stamped.
 pub(super) fn unmeasured(figures: &Figures, node: &Delta) -> Vec<String> {
+    let requests: u64 = figures.sent.values().sum();
+    let limited: u64 =
+        figures.replies.iter().filter(|(reply, _)| reply.ends_with("_429")).map(|(_, count)| count).sum();
+    let refused = figures.refused.saturating_sub(limited);
     let gaps = [
-        (figures.refused > 0, format!("{} requests refused, rejected or failed", figures.refused)),
+        (refused > 0, format!("{refused} requests refused, rejected or failed")),
+        (
+            limited > (requests * LIMITED_PER_THOUSAND).div_ceil(1_000),
+            format!("{limited} of {requests} requests answered 429, over {LIMITED_PER_THOUSAND} in a thousand"),
+        ),
         (figures.unanswered > 0, format!("{} requests unanswered at the drain's end", figures.unanswered)),
         (figures.order_to_fill_us.count == 0, "no market order filled".to_owned()),
         (figures.silent_subscribers > 0, format!("{} subscribers took no frame", figures.silent_subscribers)),
