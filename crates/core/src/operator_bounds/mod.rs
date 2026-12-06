@@ -41,7 +41,7 @@ use crate::params::{MAX_RATE_BPS, ProtocolParams, Rollover, StressLevel};
 use crate::portfolio::{PortfolioGrid, spend_grid_notice};
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::ScoreTier;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId, Millis};
+use crate::types::{MAX_STAMP_MS, MarketId, Millis};
 use crate::volume_tier::{VolumeTier, spend_volume_tier_notice};
 
 mod held;

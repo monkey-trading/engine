@@ -29,10 +29,8 @@ fn v108_activates_only_once_the_operators_ml_dsa_key_id_is_recorded() {
     assert_eq!(h.engine.protocol_version(), ProtocolVersion::V107);
 
     let pq_key_id = harness_pq_public().key_id();
-    for (id, reason) in [(B256::ZERO, "an ML-DSA-65 key id is nonzero")] {
-        let events = raw(&mut h, Command::Admin(AdminCommand::SetOperatorPqKey { pq_key_id: id }));
-        assert_eq!(rejection(&events), reason);
-    }
+    let events = raw(&mut h, Command::Admin(set_pq(B256::ZERO)));
+    assert_eq!(rejection(&events), "an ML-DSA-65 key id is nonzero");
     // The operator cannot sign the id in: the node alone records it, from its config.
     let signed = Client { expires_at: h.ts + 60_000, ..Client::operator() }.admin(0, set_pq(pq_key_id));
     assert_eq!(rejection(&h.cmd(signed)), "the operator may not send this command");

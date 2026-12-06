@@ -151,6 +151,10 @@ mod tests {
         assert!(format!("{err:#}").contains("operator.pq_public_key is a published test key"), "{err:#}");
         let dev_id = dev_config().operator().unwrap().pq_key_id.expect("dev.toml names the dev ML-DSA-65 key");
         assert_eq!(TestKeys::published().unwrap().operator_pq_key_ids, [dev_id]);
+        let own = public_key_address(&own_operator_key()).unwrap();
+        let err = attested(&own_operator_key()).refuse_rotation_to_test_key(own, Some(dev_id)).unwrap_err();
+        assert!(format!("{err:#}").contains("is a published test key"), "{err:#}");
+        NodeConfig::load(Path::new(DEV_CONFIG)).unwrap().refuse_rotation_to_test_key(own, Some(dev_id)).unwrap();
     }
 
     #[test]

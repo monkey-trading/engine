@@ -133,7 +133,7 @@ impl Ledger {
         let mut data = self.path.encode();
         data.extend_from_slice(separator.as_slice());
         data.extend_from_slice(struct_hash.as_slice());
-        println!("confirm on the Ledger: domain hash {separator}, message hash {struct_hash}, for {:?}", self.path);
+        eprintln!("confirm on the Ledger: domain hash {separator}, message hash {struct_hash}, for {:?}", self.path);
         let answer = self.transport.exchange(apdu(INS_SIGN_EIP712, &data)).await?;
         let bytes = ok(answer, "signing")?;
         ensure!(bytes.len() == 65, "the device returned {} bytes for a signature, not 65", bytes.len());
