@@ -449,8 +449,9 @@ The ML-DSA-65 key comes from exactly one of three options:
 | `--classical-only` | None: the ECDSA signature alone, for the alpha deployment's answers only. |
 
 Against a live server, take the address and the key from an attestation that you have verified with
-`engine verify-attestation`, and the chain id and vault from the deployment you trade on. A signed
-stream connection's frames carry the ECDSA signature alone, so `engine verify-frames` takes no key.
+`engine verify-attestation`, and the chain id and vault from the deployment you trade on.
+`engine verify-frames` takes the key in the same three ways, as [Signed frames](#signed-frames)
+describes.
 
 ### When an answer is unsigned
 
@@ -2095,12 +2096,13 @@ The first command in a log has seq 0. A command message looks like this:
 With `signed=1`, every message is sent inside a frame that the enclave signs:
 
 ```json
-{"v": 1, "n": 0, "time": 1792504804200, "msg": "<the message as a JSON string>", "sig": "0x…"}
+{"v": 2, "n": 0, "time": 1792504804200, "msg": "<the message as a JSON string>", "sig": "0x…", "pq": "…"}
 ```
 
 `n` counts the frames on the connection from 0, and `time` is the server's time in milliseconds.
-`msg` is the message as a JSON string, so that the signed bytes survive decoding. The signature
-covers the keccak-256 hash of the following values, in this order:
+`msg` is the message as a JSON string, so that the signed bytes survive decoding. `sig` is the
+enclave's ECDSA signature, as `X-Engine-Signature` carries it, over the keccak-256 hash of the
+following values, in this order:
 
 1. The ASCII text `engine.frame.v1`.
 2. The chain id, as an unsigned 64-bit big-endian integer.
@@ -2115,17 +2117,48 @@ covers the keccak-256 hash of the following values, in this order:
 
 Because each frame names the one before it and the request that opened the connection, a frame fits
 only in its own place on its own connection. A client closes the connection at the first frame that
-fails to verify. `engine verify-frames` checks a saved connection, one frame a line.
+fails to verify.
+
+**Chain points.** Some frames also carry `pq`: the enclave's ML-DSA-65 signature over the text
+`engine.hybrid.v1` and the same digest, as `X-Engine-Signature-PQ` carries it. Since each digest
+hashes the one before it, a frame with `pq` is a chain point that confirms itself and every frame
+before it on the connection. The server places one on every heartbeat, on its `close` frame, and on
+the first message frame once a second, or 128 frames, have passed since the last. No frame waits for
+one.
+
+A client may show a frame as soon as its ECDSA signature verifies, and holds it as confirmed once a
+chain point covers it. It requires chain points because the attestation it verified names the ML-DSA
+key, never because the frames carry them. It closes the connection when a `pq` does not verify, and
+when the oldest frame that no chain point has confirmed waits longer for one than the server's
+heartbeat interval plus 2 seconds, on the client's own monotonic clock, or than 512 frames. The
+client checks that deadline on a timer as well as on each frame, so a connection that falls silent
+while it holds an unconfirmed frame is closed too. When a connection ends, the frames after its last
+chain point remain unconfirmed. Only the alpha deployment's frames verify without chain points, and
+only for a client configured for that deployment: its releases attest no ML-DSA key and send version
+1 frames, which carry none.
+
+`engine verify-frames` checks a saved connection, one frame a line, under the key from
+`--attestation`, `--pq-key` or, for the alpha deployment alone, `--classical-only`.
+`--arrivals <file>` gives each frame's arrival in milliseconds on one monotonic clock, one a line,
+which the deadline is checked against, and `--heartbeat-interval-ms` the server's heartbeat
+interval, 5,000 by default. Without `--arrivals`, only the chain points and the 512-frame budget are
+checked. It prints
+`verified: <count> frames, n 0 to <last>, signed by 0x… and ML-DSA key 0x…; confirmed through n <c>`,
+followed by `, n <first> to <last> unconfirmed` when the saved connection ends after its last chain
+point.
 
 The server sends a heartbeat frame when the connection opens and then at least every
-`api.heartbeat_interval`, 5 seconds by default. Its message is
+`api.heartbeat_interval`, 5 seconds by default, never less than 1 second, and never more than 5
+seconds, the most a client that does not know the interval allows. Its message is
 `{"type": "heartbeat", "head": "<seq>:<index>"}`, where `head` is the last message the server has
 stored, or `null` before the first. A client treats the stream as stale when
-no heartbeat has arrived for about two intervals. While the server's time is not trustworthy, it
-cannot sign a frame, so it closes the connection, and the client resumes it with `after`. The
-exception is a connection with `heads=1` on a server that holds a daily operator turn. It stays
-open, skips its heartbeats, and receives each log head bare, outside a frame, since a head carries
-its own signature.
+no heartbeat has arrived for about two intervals. When the server ends a connection itself while
+it can still sign, as when it stops, its last frame is `{"type": "close", "reason": "…"}`, a chain
+point, before it closes the connection. While the server's time is not trustworthy, it
+cannot sign a frame, so it closes the connection without one, and the client resumes it with
+`after`. The exception is a connection with `heads=1` on a server that holds a daily operator turn.
+It stays open, skips its heartbeats, and receives each log head bare, outside a frame, since a head
+carries its own signature.
 
 With `status=1`, the connection receives the body of `GET /v1/status`, with `"type": "status"`, at
 the start and whenever it changes. With `notice=1`, it receives the body of `GET /v1/notice`, with

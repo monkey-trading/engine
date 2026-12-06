@@ -189,6 +189,8 @@ impl Rig {
         for member in members.iter().enumerate().filter(|(i, _)| *i != operator).map(|(_, m)| m) {
             let (copy, enclave, cfg, following) =
                 (member.copy.clone(), AccountId(signing.address()), cfg.clone(), following.0.clone());
+            // The rig's API serves no attestation of the operator's key: its subject is the liveness parts.
+            let keys = crate::standby::OperatorKeys::fixed(signing.pq_public_key().clone());
             let followed = Followed {
                 origin: origin.clone(),
                 enclave,
@@ -215,7 +217,8 @@ impl Rig {
                         None,
                         |_| {},
                     )
-                    .unwrap();
+                    .unwrap()
+                    .with_operator_keys(keys);
                     follower.link_with(copy);
                     while following.load(Ordering::SeqCst) {
                         let _ = follower.stint(&cfg, &followed, Duration::from_secs(2)).await;

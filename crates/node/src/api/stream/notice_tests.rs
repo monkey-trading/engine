@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use engine_core::command::{AdminCommand, Command};
-use engine_wire::{Connection, Deployment, FrameVerifier, SignedFrame};
+use engine_wire::{Connection, Deployment, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame};
 use futures_util::StreamExt;
 use k256::ecdsa::SigningKey;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -38,7 +38,7 @@ async fn next_notice(ws: &mut Ws, verifier: &mut FrameVerifier) -> serde_json::V
             continue;
         };
         let frame: SignedFrame = serde_json::from_str(&text).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+        assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
         let msg: serde_json::Value = serde_json::from_str(&frame.msg).unwrap();
         if msg["type"] == "notice" {
             return msg;
@@ -92,7 +92,8 @@ async fn the_notice_is_served_and_streamed_in_signed_frames_at_the_start_and_on_
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/stream?{QUERY}")).await.unwrap();
     let deployment = Deployment { chain_id: cfg.custody.chain_id, vault: vault.0 };
     let connection = Connection::new(parse(CHALLENGE), &format!("/v1/stream?{QUERY}"));
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     assert_eq!(next_notice(&mut ws, &mut verifier).await["notice"], serde_json::Value::Null);
     // Quiet while nothing changes.
     assert!(timeout(Duration::from_millis(600), next_notice(&mut ws, &mut verifier)).await.is_err());
@@ -112,7 +113,8 @@ async fn the_notice_is_served_and_streamed_in_signed_frames_at_the_start_and_on_
     operate(&node, 2, AdminCommand::SetNotice { text: text.into() }).await;
     let (mut late, _) = connect_async(format!("ws://{addr}/v1/stream?{QUERY}")).await.unwrap();
     let connection = Connection::new(parse(CHALLENGE), &format!("/v1/stream?{QUERY}"));
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     assert_eq!(next_notice(&mut late, &mut verifier).await["notice"]["text"], text);
 }
 

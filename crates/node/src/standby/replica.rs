@@ -18,6 +18,7 @@ use super::catch_up::before_served;
 use super::chain::{Chain, Step, rollback_of};
 use super::follow::{ReplicaRefused, follow, follow_until};
 use super::operator::Followed;
+use super::operator_key::OperatorKeys;
 use crate::config::NodeConfig;
 use crate::history::derived::RowsStore;
 use crate::history::marks::fold::MarkFold;
@@ -52,6 +53,9 @@ pub(crate) struct Follower {
     replays: u64,
     /// For a replica built from a daily snapshot, the thread deriving the rows of the rollovers before it.
     rows_before: Option<rows::RowsBefore>,
+    /// Where the followed operator's ML-DSA key comes from (`with_operator_keys`); a follower with none
+    /// follows nothing.
+    keys: Option<OperatorKeys>,
 }
 
 /// What a replica records as it applies entries: the dashboard record, the folded marks, the checkpoints it
@@ -62,7 +66,9 @@ impl Follower {
     /// Opens the copy in `dir` and builds its replica by replaying it as it is read: commands sealed,
     /// checkpoints and typed withdrawals signed, by one of `signers`, the vault's recorded signers,
     /// in `domain`, with `enclave` the followed one. With `stats`, the replica records every command
-    /// into it, as recovery would, and `observe` sees each entry as it is read.
+    /// into it, as recovery would, and `observe` sees each entry as it is read. Its frames' chain points
+    /// verify under the published mock key's ML-DSA key, which every test sequencer signs with, unless
+    /// `with_operator_keys` names another source.
     /// Error cases:
     /// - the copy cannot be opened, or does not replay (see `Replay::apply`)
     #[cfg(test)]
@@ -91,6 +97,10 @@ impl Follower {
             None,
             observe,
         )
+        .map(|follower| {
+            let key = crate::tee::EnclaveKey::test_key().pq_public_key().clone();
+            follower.with_operator_keys(OperatorKeys::fixed(key))
+        })
     }
 
     /// `open`, with the command seals checked ahead of the build by `workers`, pinning the posted log head
@@ -204,8 +214,9 @@ impl Follower {
         self.copied.admit(followed.enclave);
         self.replica.admit(followed.enclave);
         self.forget_opened();
-        let link = self.link.as_ref();
-        match follow(&mut self.writer, &mut self.copied, cfg, followed, budget, Some(&mut self.replica), link).await {
+        let signer = self.signer(cfg, followed, (budget, None)).await?;
+        let (link, following) = (self.link.as_ref(), (followed, &signer));
+        match follow(&mut self.writer, &mut self.copied, cfg, following, budget, Some(&mut self.replica), link).await {
             Err(e) if before_served(&e) => self.catch_up(followed).await,
             followed => followed,
         }
@@ -246,18 +257,16 @@ impl Follower {
                 }
                 self.copied.admit(followed.enclave);
                 self.replica.admit(followed.enclave);
-                let (stint, link) = ((left, Some(until.clone())), self.link.as_ref());
-                match follow_until(
-                    &mut self.writer,
-                    &mut self.copied,
-                    cfg,
-                    followed,
-                    stint,
-                    Some(&mut self.replica),
-                    link,
-                )
-                .await
-                {
+                let followed_now = match self.signer(cfg, followed, (left, Some(until.clone()))).await {
+                    Ok(signer) => {
+                        let (stint, link) = ((left, Some(until.clone())), self.link.as_ref());
+                        let following = (followed, &signer);
+                        let replica = Some(&mut self.replica);
+                        follow_until(&mut self.writer, &mut self.copied, cfg, following, stint, replica, link).await
+                    }
+                    Err(e) => Err(e),
+                };
+                match followed_now {
                     Err(e) if e.downcast_ref::<ReplicaRefused>().is_some() || rollback_of(&e).is_some() => {
                         return Err(e);
                     }
@@ -460,6 +469,7 @@ fn recording_from(
 }
 
 mod build;
+mod keys;
 mod rows;
 #[cfg(test)]
 mod seeded;

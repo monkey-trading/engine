@@ -16,7 +16,8 @@
 //!
 //! A response carries a hybrid signature (`hybrid`): ECDSA in `X-Engine-Signature`, and ML-DSA-65 over
 //! `engine.hybrid.v1 ‖ digest` in `X-Engine-Signature-PQ`, and verifies only with both under the
-//! enclave's attested address and ML-DSA key. Frames carry ECDSA alone.
+//! enclave's attested address and ML-DSA key. A frame carries ECDSA, and a chain point among them the
+//! ML-DSA half too, which covers every frame before it (`frames`).
 //!
 //! A client binds an answer to its own request with a fresh random challenge: the
 //! `X-Engine-Challenge` header of a request, or the `challenge` parameter of a stream connection.
@@ -32,12 +33,16 @@
 //! confirms it with a signed read of the account, under a fresh challenge, before showing it. The
 //! node signs the host's clock only while it is within its drift bound of trusted time.
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
 
+mod frames;
+pub use frames::{
+    CLASSICAL_FRAME_VERSION, Connection, FRAME_TAG, FRAME_VERSION, FrameError, FrameVerifier,
+    MAX_HEARTBEAT_INTERVAL_MS, PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS, SignedFrame,
+    frame_digest, frame_digest_of_hash,
+};
 mod hybrid;
-use hybrid::check_ecdsa;
 pub use hybrid::{
     HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, encode_pq_signature, pq_message,
     verify_hybrid,
@@ -45,10 +50,6 @@ pub use hybrid::{
 
 /// The response digest's domain tag.
 pub const RESPONSE_TAG: &[u8] = b"engine.response.v1";
-/// The frame digest's domain tag.
-pub const FRAME_TAG: &[u8] = b"engine.frame.v1";
-/// The envelope version a signed frame carries in `v`.
-pub const FRAME_VERSION: u8 = 1;
 /// The request header that carries the client's challenge, which the signed response echoes.
 pub const CHALLENGE_HEADER: &str = "x-engine-challenge";
 /// The response header that carries the enclave key's ECDSA signature.
@@ -114,40 +115,6 @@ pub struct VerifiedResponse {
     pub head_seq: u64,
 }
 
-/// The request that opened a signed stream connection, which every frame on it binds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Connection {
-    /// The challenge the client opened the connection with.
-    pub challenge: [u8; 32],
-    /// The request hash of the `GET` that opened it.
-    pub request: [u8; 32],
-}
-
-/// One message on a signed stream connection. `msg` is the unsigned stream's message as a JSON
-/// string, so the bytes the signature covers survive a JSON round trip.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SignedFrame {
-    pub v: u8,
-    pub n: u64,
-    pub time: u64,
-    pub msg: String,
-    pub sig: String,
-}
-
-/// Checks one connection's frames in order. Once a frame fails, every later one does too: a
-/// connection that has dropped, repeated, altered, or spliced in a frame is closed, not trusted
-/// again.
-pub struct FrameVerifier {
-    signer: [u8; 20],
-    deployment: Deployment,
-    connection: Connection,
-    /// The `n` the next frame must carry; `None` once a frame has failed.
-    next: Option<u64>,
-    /// The digest of the last frame verified; zero before the first.
-    previous: [u8; 32],
-}
-
 /// Why an answer does not verify.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -169,16 +136,10 @@ pub enum Error {
     WrongPqSigner,
     #[error("the ML-DSA public key is not 1952 bytes of standard base64")]
     MalformedPqKey,
-}
-
-/// Why a received frame's text does not verify.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum FrameError {
-    /// The text is not a signed frame's JSON; the parser's reason follows.
-    #[error("not a signed frame: {0}")]
-    NotAFrame(String),
-    #[error(transparent)]
-    Refused(#[from] Error),
+    #[error("no ML-DSA signature confirmed frame {oldest} within {budget_ms} ms")]
+    PqDeadline { oldest: u64, budget_ms: u64 },
+    #[error("no ML-DSA signature confirmed frame {oldest} within {PQ_FRAME_BUDGET} frames")]
+    PqFrameBudget { oldest: u64 },
 }
 
 /// Why a received response does not verify.
@@ -193,62 +154,6 @@ pub enum ReceivedError {
     Malformed(&'static str),
     #[error(transparent)]
     Signature(#[from] Error),
-}
-
-impl Connection {
-    /// The connection a client opened with `challenge` by `GET` of `path_and_query`, exactly as it
-    /// sent it.
-    pub fn new(challenge: [u8; 32], path_and_query: &str) -> Self {
-        Self { challenge, request: request_hash("GET", path_and_query) }
-    }
-}
-
-impl FrameVerifier {
-    /// A verifier for `connection` from its first frame.
-    pub fn new(signer: [u8; 20], deployment: Deployment, connection: Connection) -> Self {
-        Self { signer, deployment, connection, next: Some(0), previous: [0; 32] }
-    }
-
-    /// Checks the connection's next frame: its version, its place, and the attested key's
-    /// signature over it and the frame before it.
-    /// Error cases:
-    /// - an earlier frame failed
-    /// - the frame's version is not `FRAME_VERSION`
-    /// - its `n` is not the next place: a frame was dropped, repeated, or reordered
-    /// - its signature is malformed, or not the signer's over this deployment, connection, previous
-    ///   frame, place, time, and message
-    pub fn verify(&mut self, frame: &SignedFrame) -> Result<(), Error> {
-        let expected = self.next.take().ok_or(Error::ConnectionFailed)?;
-        if frame.v != FRAME_VERSION {
-            return Err(Error::UnsupportedVersion(frame.v));
-        }
-        if frame.n != expected {
-            return Err(Error::OutOfSequence { expected, got: frame.n });
-        }
-        let digest = frame_digest(&self.deployment, &self.connection, &self.previous, frame.n, frame.time, &frame.msg);
-        check_ecdsa(&self.signer, &digest, &frame.sig)?;
-        self.previous = digest;
-        self.next = expected.checked_add(1);
-        Ok(())
-    }
-
-    /// Checks the connection's next frame from its JSON text, as received, and returns it. Text that
-    /// is not a signed frame fails the connection like any other failed frame.
-    /// Error cases:
-    /// - an earlier frame failed
-    /// - the text is not a signed frame
-    /// - see `verify`
-    pub fn verify_text(&mut self, text: &str) -> Result<SignedFrame, FrameError> {
-        if self.next.is_none() {
-            return Err(Error::ConnectionFailed.into());
-        }
-        let frame: SignedFrame = serde_json::from_str(text).map_err(|err| {
-            self.next = None;
-            FrameError::NotAFrame(err.to_string())
-        })?;
-        self.verify(&frame)?;
-        Ok(frame)
-    }
 }
 
 /// Parses a challenge: exactly 64 hex characters, without `0x`.
@@ -274,45 +179,9 @@ pub fn response_digest(deployment: &Deployment, response: &Response<'_>) -> [u8;
     h.finalize().into()
 }
 
-/// The digest a signature over frame `n` of `connection` covers, where `previous` is the digest of
-/// frame `n - 1`, or 32 zero bytes for frame 0.
-pub fn frame_digest(
-    deployment: &Deployment,
-    connection: &Connection,
-    previous: &[u8; 32],
-    n: u64,
-    time_ms: u64,
-    msg: &str,
-) -> [u8; 32] {
-    frame_digest_of_hash(deployment, connection, previous, n, time_ms, &Sha256::digest(msg.as_bytes()).into())
-}
-
-/// `frame_digest` for a message whose SHA-256 the caller already has, so one message framed on
-/// many connections is hashed once.
-pub fn frame_digest_of_hash(
-    deployment: &Deployment,
-    connection: &Connection,
-    previous: &[u8; 32],
-    n: u64,
-    time_ms: u64,
-    msg_sha256: &[u8; 32],
-) -> [u8; 32] {
-    let mut h = Keccak256::new();
-    h.update(FRAME_TAG);
-    h.update(deployment.chain_id.to_be_bytes());
-    h.update(deployment.vault);
-    h.update(connection.challenge);
-    h.update(connection.request);
-    h.update(previous);
-    h.update(n.to_be_bytes());
-    h.update(time_ms.to_be_bytes());
-    h.update(msg_sha256);
-    h.finalize().into()
-}
-
 /// SHA-256 of `method`, a zero byte, and `path_and_query`; the zero byte keeps the two from
 /// trading characters.
-fn request_hash(method: &str, path_and_query: &str) -> [u8; 32] {
+pub(crate) fn request_hash(method: &str, path_and_query: &str) -> [u8; 32] {
     Sha256::digest([method.as_bytes(), &[0], path_and_query.as_bytes()].concat()).into()
 }
 

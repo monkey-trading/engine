@@ -185,7 +185,20 @@ pub(crate) fn verify_with(
 ) -> Result<(), Error> {
     check_ecdsa(&signer.address, digest, ecdsa)?;
     let Some(key) = &signer.pq else { return Ok(()) };
-    let pq = pq.ok_or(Error::MissingPqSignature)?;
+    check_pq_with(verifier, key, digest, pq.ok_or(Error::MissingPqSignature)?)
+}
+
+/// Checks that `pq` (base64) is `key`'s ML-DSA signature over `engine.hybrid.v1 ‖ digest`.
+/// Error cases:
+/// - `pq` is not 3,309 bytes of base64, or not that key's signature
+pub(crate) fn check_pq(key: &PqPublicKey, digest: &[u8; 32], pq: &str) -> Result<(), Error> {
+    check_pq_with(&MlDsa65Verifier, key, digest, pq)
+}
+
+/// `check_pq` with `verifier` as the ML-DSA check.
+/// Error cases:
+/// - see `check_pq`
+fn check_pq_with(verifier: &impl PqVerifier, key: &PqPublicKey, digest: &[u8; 32], pq: &str) -> Result<(), Error> {
     let signature = Some(pq)
         .filter(|text| text.len() == PQ_SIGNATURE_BASE64_CHARS)
         .and_then(|text| BASE64.decode(text).ok())

@@ -196,7 +196,8 @@ impl Client {
             let segment_commands = cfg.node.segment_commands;
             let mut copy =
                 Follower::open(&cfg.node.log_dir, segment_commands, domain, at.state.signer, signers, None, |_| {})
-                    .unwrap();
+                    .unwrap()
+                    .with_operator_keys(crate::standby::OperatorKeys::mock_attested());
             loop {
                 let Ok(operator) = crate::standby::resolve(cfg, &vault).await else {
                     tokio::time::sleep(Duration::from_millis(200)).await;

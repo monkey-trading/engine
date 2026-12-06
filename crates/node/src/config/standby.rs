@@ -19,6 +19,17 @@ pub struct StandbySection {
     /// The enclave address the operator's verified attestation names; every stream frame verifies
     /// against it, so the host that carries the connection authenticates nothing.
     pub enclave: engine_core::types::AccountId,
+    /// The id of the ML-DSA-65 key the same verified attestation names, as `engine verify-attestation`
+    /// prints it: keccak-256 of the key, which each stint takes from the operator's attestation and
+    /// holds to this id. The stream's chain points verify under it. A promotion, which moves the
+    /// vault's signer to another key, needs the new operator's id here. Every deployment's standby
+    /// names one but the alpha's (`alpha_classical`).
+    #[serde(default)]
+    pub pq_key_id: Option<engine_core::eip712::B256>,
+    /// Follow with ECDSA alone: true only for a standby of the alpha deployment, whose releases attest no
+    /// ML-DSA key. Nothing the operator serves selects it.
+    #[serde(default)]
+    pub alpha_classical: bool,
     /// How often the vault and registry are polled for this candidate's promotion.
     #[serde(default = "StandbySection::default_poll_interval", with = "humantime_serde")]
     pub poll_interval: Duration,

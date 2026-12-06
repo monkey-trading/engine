@@ -129,6 +129,8 @@ async fn a_restore_reads_the_operator_on_the_hybrid_group_alone_and_a_mirror_wit
         operator: operator.origin(),
         mirrors: vec![mirror.origin()],
         enclave: engine_core::types::AccountId([1; 20]),
+        pq_key_id: Some(engine_core::eip712::B256::repeat_byte(1)),
+        alpha_classical: false,
         poll_interval: std::time::Duration::from_secs(30),
         danger_accept_invalid_certs: false,
     });

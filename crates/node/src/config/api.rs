@@ -55,7 +55,9 @@ pub struct ApiSection {
     #[serde(with = "humantime_serde")]
     pub send_timeout: Duration,
     /// A signed stream connection gets a signed heartbeat at least this often, so its client can
-    /// tell a quiet log from a held-back one. At least one second.
+    /// tell a quiet log from a held-back one. Each heartbeat is an ML-DSA chain point, which a frame
+    /// verifier waits for at most this interval and 2 s, so the interval is from one second to the
+    /// 5 s a verifier that does not know it assumes (`engine_wire::MAX_HEARTBEAT_INTERVAL_MS`).
     #[serde(default = "default_heartbeat_interval", with = "humantime_serde")]
     pub heartbeat_interval: Duration,
     /// A signed stream connection that asked for an account's quotes gets them again when one

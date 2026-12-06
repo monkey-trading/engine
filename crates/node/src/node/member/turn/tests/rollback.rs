@@ -46,17 +46,20 @@ async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
     let host = listener.local_addr().unwrap().to_string();
     let connected = Arc::new(AtomicUsize::new(0));
     let (counted, log) = (connected.clone(), log.to_owned());
-    let app = Router::new().route(
-        "/v1/stream",
-        get(move |ws: WebSocketUpgrade, uri: Uri| {
-            let (n, log) = (counted.fetch_add(1, Ordering::SeqCst), log.clone());
-            async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats)) }
-        }),
-    );
+    let attested = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/v1/stream",
+            get(move |ws: WebSocketUpgrade, uri: Uri| {
+                let (n, log) = (counted.fetch_add(1, Ordering::SeqCst), log.clone());
+                async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats)) }
+            }),
+        )
+        .route("/v1/attestation", attestation(attested.clone()));
     let api = dev_config().api;
     let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
     tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-    Operator { host, connected }
+    Operator { host, connected, attested }
 }
 
 /// Serves connection `n` of `rolled_back_then`.
@@ -82,9 +85,9 @@ async fn held(mut socket: axum::extract::ws::WebSocket, uri: Uri, log: std::path
     for (i, msg) in messages.into_iter().enumerate() {
         let time = 1_700_000_000_000u64;
         let digest = engine_wire::frame_digest(&deployment, &connection, &previous, i as u64, time, &msg);
-        let sig = key.sign_digest(digest);
+        let signed = key.sign_hybrid(digest).unwrap();
         previous = digest;
-        let frame = SignedFrame { v: FRAME_VERSION, n: i as u64, time, msg, sig };
+        let frame = SignedFrame { v: FRAME_VERSION, n: i as u64, time, msg, sig: signed.ecdsa, pq: Some(signed.pq) };
         if socket.send(Message::Text(serde_json::to_string(&frame).unwrap().into())).await.is_err() {
             return;
         }

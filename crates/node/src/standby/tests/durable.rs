@@ -46,7 +46,9 @@ async fn a_stint_syncs_its_copy_once_a_burst_not_once_an_entry() {
     let dir = scratch_dir("standby-sync-burst-copy");
     let (mut writer, mut copied) = open_copy(&dir, 1024, Chain::new(DOMAIN, enclave())).unwrap();
     let followed = Followed::from_standby(&standby_section(port));
-    follow(&mut writer, &mut copied, &config(), &followed, Duration::from_secs(1), None, None).await.unwrap();
+    follow(&mut writer, &mut copied, &config(), (&followed, &enclave_signer()), Duration::from_secs(1), None, None)
+        .await
+        .unwrap();
     server.abort();
     let syncs = writer.sync_count();
     assert!(syncs * 10 < taken, "{syncs} syncs for the {taken} entries of one burst");

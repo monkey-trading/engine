@@ -210,7 +210,8 @@ fn a_config_that_names_a_secret_needs_a_listener_to_receive_it() {
 }
 
 const STANDBY: &str = "[standby]\noperator = 'https://api.operator.example'\nmirrors = []\n\
-                       enclave = '0x0000000000000000000000000000000000000001'\n";
+                       enclave = '0x0000000000000000000000000000000000000001'\n\
+                       pq_key_id = '0x0101010101010101010101010101010101010101010101010101010101010101'\n";
 
 #[test]
 fn a_standby_needs_no_listener_for_the_vendor_keys_it_never_reads_and_a_node_still_does() {
@@ -332,7 +333,8 @@ fn a_config_with_a_standby_section_loads_on_the_environment_and_starts_no_node_o
     cfg.refuse_environment_secrets_at_load(true).unwrap_err();
     cfg.standby = Some(
         toml::from_str(
-            "operator = 'https://api.operator.example'\nenclave = '0x0000000000000000000000000000000000000001'",
+            "operator = 'https://api.operator.example'\nenclave = '0x0000000000000000000000000000000000000001'\n\
+             pq_key_id = '0x0101010101010101010101010101010101010101010101010101010101010101'",
         )
         .unwrap(),
     );

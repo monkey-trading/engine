@@ -42,7 +42,7 @@ mod start;
 mod status;
 use notice::NoticeFeed;
 use quotes::Quotes;
-use signed::Framing;
+use signed::{Framing, close_signed, log_unsigned, next_heartbeat};
 use status::StatusFeed;
 
 /// Subscribers reading a batch from disk at once, each holding one checked chunk of a segment while
@@ -310,7 +310,7 @@ async fn read_until_closed<S: Stream<Item = Result<Message, Error>> + Unpin>(
 
 /// Sends the feed until the subscriber disconnects, stops reading for `send_timeout`, or the
 /// sequencer stops; with `framing`, in signed frames between heartbeats and the messages of its
-/// `quotes`.
+/// `quotes`, and, when the server ends the connection itself, a signed `close` frame last.
 async fn send_feed<S: Sink<Message> + Unpin>(
     sink: &mut S,
     mut feed: Feed,
@@ -327,9 +327,9 @@ async fn send_feed<S: Sink<Message> + Unpin>(
             let texts = tokio::select! {
                 msg = &mut next => break msg,
                 heartbeat = next_heartbeat(&mut framing) => {
-                    let Some(heartbeat) = heartbeat else {
-                        log_unbounded_time(None);
-                        return;
+                    let heartbeat = match heartbeat {
+                        Ok(heartbeat) => heartbeat,
+                        Err(unsigned) => return log_unsigned(unsigned, None),
                     };
                     if !send_text(sink, heartbeat, send_timeout, None).await {
                         return;
@@ -344,11 +344,8 @@ async fn send_feed<S: Sink<Message> + Unpin>(
             for text in texts {
                 let text = match framing.as_mut() {
                     Some(framing) => match framing.frame(text) {
-                        Some(frame) => frame,
-                        None => {
-                            log_unbounded_time(None);
-                            return;
-                        }
+                        Ok(frame) => frame,
+                        Err(unsigned) => return log_unsigned(unsigned, None),
                     },
                     None => text,
                 };
@@ -359,13 +356,15 @@ async fn send_feed<S: Sink<Message> + Unpin>(
         };
         let msg = match msg {
             Ok(Some(msg)) => msg,
-            Ok(None) => return,
+            Ok(None) => return close_signed(sink, framing.as_mut(), "the server stopped", send_timeout).await,
             // The local window let a segment go under this backfill, which holds none: the subscriber reads on from
             // the archive.
-            Err(e) if e.is::<crate::log::NotLocal>() => return left_the_host(sink, &e, send_timeout).await,
+            Err(e) if e.is::<crate::log::NotLocal>() => {
+                return left_the_host(sink, framing.as_mut(), &e, send_timeout).await;
+            }
             Err(e) => {
                 error!(alert = "stream_backfill_failed", "{e:#}");
-                return;
+                return close_signed(sink, framing.as_mut(), "the server could not read the log", send_timeout).await;
             }
         };
         // Closing rather than skipping keeps the subscriber's view gap-free; it can resume.
@@ -373,13 +372,14 @@ async fn send_feed<S: Sink<Message> + Unpin>(
         let text = match framing.as_mut() {
             Some(framing) => match msg.framed() {
                 Ok(framed) => match framing.frame_parts(&framed.sha256, &framed.escaped) {
-                    Some(frame) => frame,
-                    None => {
-                        log_unbounded_time(Some(msg.offset));
-                        return;
-                    }
+                    Ok(frame) => frame,
+                    Err(unsigned) => return log_unsigned(unsigned, Some(msg.offset)),
                 },
-                Err(e) => return encode_failed(&msg, e),
+                Err(e) => {
+                    encode_failed(&msg, e);
+                    return close_signed(sink, Some(framing), "the server could not encode a message", send_timeout)
+                        .await;
+                }
             },
             None => match msg.json() {
                 Ok(json) => json.to_owned(),
@@ -406,21 +406,6 @@ fn encode_failed(msg: &StreamMsg, e: &str) {
     error!(alert = "stream_encode_failed", "encoding the message at {}: {e}", msg.offset);
 }
 
-/// Logs the close of a signed connection whose next frame, the message at `offset` or a heartbeat,
-/// trusted time gave no time to sign at.
-fn log_unbounded_time(offset: Option<Offset>) {
-    info!(offset = offset.map(display), "closing a signed subscriber: trusted time does not bound the host clock");
-}
-
-/// The connection's next heartbeat frame once it is due, or `None` as `Framing::frame`; never, on
-/// an unsigned connection.
-async fn next_heartbeat(framing: &mut Option<Framing>) -> Option<String> {
-    match framing {
-        Some(framing) => framing.next_heartbeat().await,
-        None => pending().await,
-    }
-}
-
 /// The connection's next quote messages; never, with no quote subscription.
 async fn next_quotes(quotes: &mut Option<Quotes>) -> Vec<String> {
     match quotes {
@@ -445,10 +430,17 @@ async fn next_status(status: &mut Option<StatusFeed>) -> Vec<String> {
     }
 }
 
-/// Closes a subscriber whose backfill reached a segment this host no longer holds, `e`, naming the archive.
-async fn left_the_host<S: Sink<Message> + Unpin>(sink: &mut S, e: &anyhow::Error, send_timeout: Duration) {
+/// Closes a subscriber whose backfill reached a segment this host no longer holds, `e`, naming the archive,
+/// a signed one after its `close` frame.
+async fn left_the_host<S: Sink<Message> + Unpin>(
+    sink: &mut S,
+    framing: Option<&mut Framing>,
+    e: &anyhow::Error,
+    send_timeout: Duration,
+) {
     info!("closing a subscriber whose backfill reached a segment this host no longer holds: {e:#}");
-    let reason = "the log's next segment left this host: read on from the public archive".to_owned();
+    let reason = "the log's next segment left this host: read on from the public archive";
+    close_signed(sink, framing, reason, send_timeout).await;
     let close = Message::Close(Some(CloseFrame { code: close_code::NORMAL, reason: reason.into() }));
     let _ = timeout(send_timeout, sink.send(close)).await;
 }

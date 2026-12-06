@@ -2,9 +2,10 @@
 //! do: a response saved with `curl -D <headers> -o <body>`, against the request the client sent, or
 //! a signed stream connection's frames saved one per line from its first, against the request that
 //! opened it; both against the attested enclave identity, the deployment, and the client's
-//! challenge. A response verifies only with both halves of its hybrid signature, under the enclave's
-//! address and the ML-DSA key the verifier names (`PqKeyArgs`); frames carry ECDSA alone until hybrid
-//! frames (#1596). The digests and checks are `engine_wire`'s, which a browser runs too.
+//! challenge. Both verify under the enclave's address and the ML-DSA key the verifier names
+//! (`PqKeyArgs`): a response only with both halves of its hybrid signature, and frames with ECDSA on
+//! each and ML-DSA at the chain points that confirm them, each within its deadline on the arrival
+//! times saved beside them. The digests and checks are `engine_wire`'s, which a browser runs too.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,24 @@ use engine_wire::{
     SIGNATURE_HEADER, Signer, TIME_HEADER, verify_received,
 };
 pub use engine_wire::{SentRequest, VerifiedResponse};
+
+/// What a saved connection's frames show: how many verified, the last a chain point confirmed with
+/// every frame before it, and the first and last verified after that point, which the connection
+/// left unconfirmed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerifiedFrames {
+    pub count: u64,
+    pub confirmed: Option<u64>,
+    pub unconfirmed: Option<(u64, u64)>,
+}
+
+/// A saved connection: its frames, one a line, each frame's arrival in milliseconds on one monotonic
+/// clock when the recorder saved them, and the heartbeat interval of the server that sent them.
+pub struct SavedFrames<'a> {
+    pub frames: &'a Path,
+    pub arrivals: Option<&'a Path>,
+    pub heartbeat_interval_ms: u64,
+}
 
 /// Who must have signed an answer, for which deployment, and under the challenge the client sent.
 pub struct Expected {
@@ -99,6 +118,25 @@ impl PqKeyArgs {
     }
 }
 
+impl VerifiedFrames {
+    /// The line `engine verify-frames` prints for these frames, verified under `expected`'s identity:
+    /// how many, by whom, the last a chain point confirmed and the frames after it.
+    pub fn summary(&self, expected: &Expected) -> String {
+        let key = expected.signer.pq_key().map(|key| hex::encode(key.key_id()));
+        let key = key.map_or_else(|| "ECDSA alone".to_owned(), |id| format!("ML-DSA key 0x{id}"));
+        let confirmed =
+            self.confirmed.map_or_else(|| "none confirmed".to_owned(), |n| format!("confirmed through n {n}"));
+        let unconfirmed = self.unconfirmed.map(|(first, last)| format!(", n {first} to {last} unconfirmed"));
+        format!(
+            "verified: {} frames, n 0 to {}, signed by 0x{} and {key}; {confirmed}{}",
+            self.count,
+            self.count.saturating_sub(1),
+            hex::encode(expected.signer.address()),
+            unconfirmed.unwrap_or_default()
+        )
+    }
+}
+
 /// Parses a challenge argument: 64 hex characters, as the client sent it.
 /// Error cases:
 /// - not exactly 64 hex characters
@@ -122,14 +160,29 @@ pub fn verify_response_files(
     verify_saved_response(expected, request, &headers, &body)
 }
 
-/// Verifies the frames in `frames`, one JSON frame a line from the first of the connection that
-/// `GET` of `path_and_query` opened, and returns how many there are.
+/// Verifies the frames in `saved`, one JSON frame a line from the first of the connection that `GET`
+/// of `path_and_query` opened, each at its arrival, or all at once without arrivals, when only the
+/// points and the frame budget are checked.
 /// Error cases:
-/// - the file cannot be read
+/// - a file cannot be read, or the arrivals are not one decimal number a frame
 /// - see `verify_saved_frames`
-pub fn verify_frames_file(expected: &Expected, path_and_query: &str, frames: &Path) -> anyhow::Result<u64> {
-    let text = std::fs::read_to_string(frames).with_context(|| format!("reading {}", frames.display()))?;
-    verify_saved_frames(expected, path_and_query, &text)
+pub fn verify_frames_file(
+    expected: &Expected,
+    path_and_query: &str,
+    saved: &SavedFrames<'_>,
+) -> anyhow::Result<VerifiedFrames> {
+    let read = |path: &Path| std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()));
+    let text = read(saved.frames)?;
+    let arrivals = saved.arrivals.map(|path| arrivals(&read(path)?)).transpose()?;
+    verify_saved_frames(expected, path_and_query, &text, arrivals.as_deref(), saved.heartbeat_interval_ms)
+}
+
+/// The arrivals in `text`, one decimal number of milliseconds a non-empty line.
+/// Error cases:
+/// - a line is not a decimal number
+fn arrivals(text: &str) -> anyhow::Result<Vec<u64>> {
+    let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+    lines.map(|(index, line)| line.trim().parse().with_context(|| format!("arrival line {}", index + 1))).collect()
 }
 
 /// Verifies a response from its headers as `curl -D` writes them and its body as sent, with the
@@ -157,21 +210,33 @@ fn verify_saved_response(
     Ok(verify_received(&expected.signer, &expected.deployment(), &expected.challenge, request, &received)?)
 }
 
-/// Verifies the frames, one a line, of the connection `GET` of `path_and_query` opened, and returns
-/// how many verified.
+/// Verifies the frames, one a line, of the connection `GET` of `path_and_query` opened, each at its
+/// arrival in `arrivals`, or all at 0, from a server whose heartbeat interval is
+/// `heartbeat_interval_ms`.
 /// Error cases:
-/// - there are no frames
+/// - there are no frames, or `arrivals` holds another count
 /// - a line is not a signed frame, or its frame fails (see `FrameVerifier::verify_text`)
-fn verify_saved_frames(expected: &Expected, path_and_query: &str, text: &str) -> anyhow::Result<u64> {
+fn verify_saved_frames(
+    expected: &Expected,
+    path_and_query: &str,
+    text: &str,
+    arrivals: Option<&[u64]>,
+    heartbeat_interval_ms: u64,
+) -> anyhow::Result<VerifiedFrames> {
     let connection = Connection::new(expected.challenge, path_and_query);
-    let mut verifier = FrameVerifier::new(expected.signer.address(), expected.deployment(), connection);
-    let mut count = 0;
-    for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
-        verifier.verify_text(line).with_context(|| format!("line {}", index + 1))?;
-        count += 1;
+    let mut verifier =
+        FrameVerifier::new(expected.signer.clone(), expected.deployment(), connection, heartbeat_interval_ms);
+    let lines: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()).collect();
+    ensure!(!lines.is_empty(), "no frames");
+    if let Some(arrivals) = arrivals {
+        ensure!(arrivals.len() == lines.len(), "{} arrivals for {} frames", arrivals.len(), lines.len());
     }
-    ensure!(count > 0, "no frames");
-    Ok(count)
+    for (at, (index, line)) in lines.iter().enumerate() {
+        let arrived = arrivals.map_or(0, |arrivals| arrivals[at]);
+        verifier.verify_text(line, arrived).with_context(|| format!("line {}", index + 1))?;
+    }
+    let count = u64::try_from(lines.len()).expect("a file's lines fit in u64");
+    Ok(VerifiedFrames { count, confirmed: verifier.confirmed(), unconfirmed: verifier.unconfirmed() })
 }
 
 /// The status and the `X-Engine-*` headers of the last response in `text`, which may hold an

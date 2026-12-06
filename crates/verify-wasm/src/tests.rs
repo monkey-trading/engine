@@ -273,25 +273,60 @@ fn every_connection_vector_verifies_to_its_recorded_frame_and_a_garbled_frame_en
     let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
     for v in &vectors.connections {
         let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
-        let mut verifier = FrameVerifier::new(&expected, &v.path_and_query);
-        let results: Vec<Result<String, String>> =
-            v.frames.iter().map(|frame| verifier.verify_frame(&frame.to_string())).collect();
+        let heartbeat = u32::try_from(v.heartbeat_interval_ms).unwrap();
+        let mut verifier = FrameVerifier::new(&expected, &v.path_and_query, Some(heartbeat));
+        let results: Vec<Result<String, String>> = v
+            .frames
+            .iter()
+            .zip(&v.arrivals)
+            .map(|(frame, at)| verifier.verify_frame(&frame.to_string(), *at as f64))
+            .collect();
         assert_eq!(results.iter().take_while(|r| r.is_ok()).count(), v.verified, "{}", v.name);
         let failed = v.frames.get(v.verified).map(|frame| (v.verified, frame["n"].as_u64().unwrap()));
-        let expected_error = v.error.as_deref().map(|kind| message_of(kind, failed));
+        let expected_error = v.error.as_deref().map(|kind| frame_message_of(kind, failed, v));
         assert_eq!(results.iter().find_map(|r| r.clone().err()), expected_error, "{}", v.name);
         for (frame, result) in v.frames.iter().zip(&results).take(v.verified) {
             assert_eq!(result.as_deref().ok(), frame["msg"].as_str(), "{}: the message is returned", v.name);
         }
+        assert_eq!(verifier.confirmed(), v.confirmed, "{}: confirmed", v.name);
+        assert_eq!(verifier.unconfirmed_from(), v.unconfirmed.map(|(first, _)| first), "{}: unconfirmed", v.name);
     }
 
     let v = vectors.connections.iter().find(|v| v.error.is_none()).unwrap();
     let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
-    let mut verifier = FrameVerifier::new(&expected, &v.path_and_query);
-    let err = verifier.verify_frame("not json").unwrap_err();
+    let mut verifier = FrameVerifier::new(&expected, &v.path_and_query, None);
+    let err = verifier.verify_frame("not json", 0.0).unwrap_err();
     assert!(err.starts_with("not a signed frame: "), "{err}");
-    let err = verifier.verify_frame(&v.frames[0].to_string()).unwrap_err();
+    let err = verifier.verify_frame(&v.frames[0].to_string(), 0.0).unwrap_err();
     assert_eq!(err, message_of("connection_failed", None));
+}
+
+#[test]
+fn a_page_checks_the_deadline_on_its_own_clock_and_a_silent_connection_fails() {
+    let vectors: Vectors = serde_json::from_str(VECTORS).unwrap();
+    let v = vectors.connections.iter().find(|v| v.name == "an unconfirmed tail").unwrap();
+    let expected = vectors.expected(v.chain_id, &v.vault, &v.challenge);
+    let mut verifier = FrameVerifier::new(&expected, &v.path_and_query, Some(1_000));
+    for (frame, at) in v.frames.iter().zip(&v.arrivals) {
+        verifier.verify_frame(&frame.to_string(), *at as f64).unwrap();
+    }
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed_from()), (Some(0), Some(1)));
+    // Frame 1 arrived at 100 ms: no point by 3,100 ms is a failure, found by the page's timer alone.
+    assert_eq!(verifier.check(3_100.9), Ok(()));
+    assert_eq!(verifier.check(3_101.0), Err("no ML-DSA signature confirmed frame 1 within 3000 ms".into()));
+    assert_eq!(verifier.check(3_101.0), Err(message_of("connection_failed", None)));
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        assert_eq!(verifier.check(bad), Err("nowMs is not a monotonic time".into()), "{bad}");
+    }
+
+    // The alpha's identity reads no point and needs none.
+    let classical = ExpectedSigner::classical_only(&vectors.signer, v.chain_id, &v.vault, &v.challenge).unwrap();
+    let mut verifier = FrameVerifier::new(&classical, &v.path_and_query, None);
+    for frame in &v.frames {
+        verifier.verify_frame(&frame.to_string(), 0.0).unwrap();
+    }
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed_from()), (Some(1), None));
+    assert_eq!(verifier.check(f64::MAX), Ok(()));
 }
 
 #[test]
@@ -353,9 +388,13 @@ struct ConnectionVector {
     vault: String,
     challenge: String,
     path_and_query: String,
+    heartbeat_interval_ms: u64,
     frames: Vec<serde_json::Value>,
+    arrivals: Vec<u64>,
     verified: usize,
     error: Option<String>,
+    confirmed: Option<u64>,
+    unconfirmed: Option<(u64, u64)>,
 }
 
 impl Vectors {
@@ -368,6 +407,20 @@ impl Vectors {
 /// The collateral document a node would serve for `chain`.
 fn collateral(chain: &TestChain) -> String {
     String::from_utf8(collateral_of(chain, &crl_revoking(chain, &[])).to_json()).unwrap()
+}
+
+/// `message_of` for connection `v`'s error kind: an unsupported version names the frame's version, and
+/// a missed deadline the oldest unconfirmed frame `v` holds and its budget.
+fn frame_message_of(kind: &str, failed: Option<(usize, u64)>, v: &ConnectionVector) -> String {
+    match kind {
+        "unsupported_version" => format!("frame version {} is not 2", v.frames[failed.unwrap().0]["v"]),
+        "pq_deadline" => format!(
+            "no ML-DSA signature confirmed frame {} within {} ms",
+            v.unconfirmed.unwrap().0,
+            v.heartbeat_interval_ms + 2_000
+        ),
+        _ => message_of(kind, failed),
+    }
 }
 
 /// The message `engine_wire` gives for a vector's error kind; an out-of-sequence frame names the

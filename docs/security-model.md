@@ -46,7 +46,8 @@ challenge can therefore tell a forged, replayed or substituted response from a g
 enclave signs only while its clock is within the bound of its trusted time, which it takes from public
 Roughtime servers. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
 chains every frame, so the client can also tell when a frame was dropped, repeated or taken from
-another connection.
+another connection. It signs each frame with ECDSA and the chain with ML-DSA-65 at chain points, and
+a client holds a frame as confirmed only once a chain point covers it.
 
 Known limits:
 
@@ -1826,6 +1827,22 @@ pair holds while either half holds.
   ML-DSA under the attested key, and accept the response only when both verify. The verifier requires
   the ML-DSA signature because the identity it verified names the key, never because the response
   carries one, so a response whose ML-DSA signature is stripped is refused.
+- **Signed stream frames.** Every frame carries an ECDSA signature over its digest, which hashes the
+  frame before it, and a chain point carries an ML-DSA-65 signature over the text `engine.hybrid.v1`
+  and its digest, which therefore covers every frame before it on the connection. Heartbeats, the
+  server's `close` frame, and a message frame once a second or 128 frames have passed since the last
+  point are chain points. `FrameVerifier` in `engine-wire`, the browser verifier and
+  `engine verify-frames` show a frame once its ECDSA signature verifies, and refuse the connection at
+  a chain point whose ML-DSA signature fails, and when the oldest unconfirmed frame waits longer than
+  the heartbeat interval plus 2 seconds, on the verifier's own monotonic clock, or than 512 frames.
+  The server's heartbeat interval is at most 5 seconds, which a verifier that does not know the
+  interval assumes.
+- **A follower's key.** A standby or rotation-set member that follows the operator's stream requires
+  its chain points under a key it fixes itself. A standby takes the key whose id its `[standby]
+  pq_key_id` names, from the same verified attestation as its `enclave`. A member takes the key the
+  operator's attestation binds only once its own enclave has verified the quote over the bundle, under
+  its own provider, CPU models and guest policy, the bundle names the vault's signer, and the
+  registry's timelock approved the release the quote proves.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -1834,8 +1851,15 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
-  checkpoints, withdrawal authorizations, log heads, stream frames, daily snapshots and recovery
-  caches, the messages between trading servers, standby keys and their vouches, and admin commands.
+  checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, the
+  messages between trading servers, standby keys and their vouches, and admin commands.
+- A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
+  as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
+  or fails, after its last chain point leaves the frames since then confirmed by ECDSA alone: at most
+  a heartbeat interval of them, or 128 frames, from an honest server. A standby or member whose
+  stream fails a chain point stops following it, but keeps the entries it already took.
+- A standby of the alpha deployment, configured with `[standby] alpha_classical`, follows by ECDSA
+  alone, as a client configured for the alpha reads its frames.
   A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
 - The alpha deployment's releases attest no ML-DSA key and sign their answers with ECDSA alone. A
   verifier takes such an attestation, and those answers, only when it is configured for the alpha

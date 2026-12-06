@@ -4,8 +4,9 @@
 //! from it like any log.
 //!
 //! Following verifies every frame against the enclave address the operator's verified attestation
-//! names (`[standby].enclave`): the host that carries the connection can delay, drop, or splice
-//! bytes, but cannot forge a frame. Missed history is backfilled from the operator's public
+//! names (`[standby].enclave`), and its chain points against the ML-DSA key the same attestation names
+//! (`[standby].pq_key_id`, `operator_key`): the host that carries the connection can delay, drop, or
+//! splice bytes, but cannot forge a frame. Missed history is backfilled from the operator's public
 //! archive on a cold start, and by the stream itself after a restart; the archive's bytes are
 //! checked against its manifest, and must replay as the takeover replays the copy before the
 //! standby follows onto them (`backfill`).
@@ -48,6 +49,8 @@ pub(crate) use follow::ReplicaRefused;
 use follow::follow;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
+mod operator_key;
+pub(crate) use operator_key::OperatorKeys;
 mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
@@ -149,6 +152,12 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
     info!(operator = %operator.origin, enclave = %operator.enclave, "standby following the operator in effect");
     // When the followed operator last moved: its successor may take a while to serve.
     let mut moved_at: Option<std::time::Instant> = None;
+    // The ML-DSA key `[standby]` names, which the operator's chain points verify under; the alpha's
+    // operator signs none.
+    let mut keys = match standby.pq_key_id {
+        Some(id) => OperatorKeys::named(id),
+        None => OperatorKeys::classical(),
+    };
     // The operator each open episode paged, which its resolution names: a resolution under another
     // key would end no episode.
     let mut follow_failed: Option<String> = None;
@@ -206,7 +215,10 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
         copied.admit(operator.enclave);
         // The copy's last command is the resume point, so an error mid-stint never duplicates
         // appends: the next stint re-requests from it.
-        let followed = follow(&mut writer, &mut copied, cfg, &operator, STINT, None, None).await;
+        let followed = match keys.signer(cfg, &operator).await.context("the operator's ML-DSA key") {
+            Ok(signer) => follow(&mut writer, &mut copied, cfg, (&operator, &signer), STINT, None, None).await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = &followed
             && catch_up::before_served(e)
         {
@@ -466,22 +478,6 @@ async fn catch_up_copy(
     let caught = catch_up::catch_up(archive, &operator.archive(), head, take).await?;
     info!(head = ?caught, "the copy caught up from the archive; the stream resumes from it");
     Ok(())
-}
-
-/// The WebSocket URL for the stream: the operator's origin with an `http(s)` scheme rewritten to
-/// `ws(s)`.
-/// Error cases:
-/// - the origin is not a URL with an http(s) scheme
-fn stream_url(origin: &str, path_and_query: &str) -> anyhow::Result<String> {
-    let origin = origin.trim_end_matches('/');
-    let url = if origin.starts_with("https://") {
-        format!("wss://{}{path_and_query}", origin.strip_prefix("https://").unwrap())
-    } else if origin.starts_with("http://") {
-        format!("ws://{}{path_and_query}", origin.strip_prefix("http://").unwrap())
-    } else {
-        bail!("[standby].operator must be an http(s) URL, not {origin:?}");
-    };
-    Ok(url)
 }
 
 /// What shows the operator's log no longer extends the copy, anywhere in `error`'s causes.

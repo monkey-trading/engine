@@ -8,7 +8,7 @@ use std::task::{Context as TaskContext, Poll};
 
 use engine_core::command::{Command, Sequenced};
 use engine_core::types::AccountId;
-use engine_wire::{FrameVerifier, SignedFrame};
+use engine_wire::{FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame};
 use tokio::time::{Instant, timeout};
 
 use crate::api::Signing;
@@ -143,14 +143,49 @@ async fn a_quiet_signed_subscriber_gets_a_heartbeat_at_once_and_then_exactly_eac
     let offsets: Vec<Duration> = subscriber.sent_at.iter().map(|at| at.duration_since(started)).collect();
     assert_eq!(offsets, [Duration::ZERO, interval, interval * 2, interval * 3]);
     let deployment = engine_wire::Deployment { chain_id: 31337, vault: [0; 20] };
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     for sent in &subscriber.sent {
         let Message::Text(text) = sent else { panic!("{sent:?}") };
         let frame: SignedFrame = serde_json::from_str(text).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()));
+        assert_eq!(verifier.verify(&frame, 0), Ok(()));
         assert_eq!(frame.msg, r#"{"type":"heartbeat","head":null}"#);
     }
     drop(live);
+}
+
+/// A server that stops ends a signed connection with a signed `close` frame, a chain point that confirms
+/// every frame before it.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_stops_ends_a_signed_connection_with_a_signed_close() {
+    let (live, feed) = live_feed(4);
+    let time = trusted(Arc::new(TestClock::default()));
+    let signing =
+        Signing::new(Arc::new(EnclaveKey::test_key()), 31337, AccountId([0; 20]), Duration::from_secs(5), time);
+    let connection = Connection::new([7; 32], "/v1/stream?signed=1&challenge=07");
+    let framing = Framing::new(Arc::new(signing), connection, watch::channel(Manifest::default()).1, false);
+    live.send(tick(0)).unwrap();
+    // The sequencer stops: its channel closes once the subscriber has the tick.
+    drop(live);
+    let mut subscriber = Subscriber::default();
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, Some(framing), (None, None, None)))
+        .await
+        .expect("the stream ends");
+    let deployment = engine_wire::Deployment { chain_id: 31337, vault: [0; 20] };
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
+    let frames: Vec<SignedFrame> = subscriber
+        .sent
+        .iter()
+        .map(|sent| match sent {
+            Message::Text(text) => verifier.verify_text(text, 0).unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let close = frames.last().expect("frames");
+    assert_eq!(close.msg, r#"{"type":"close","reason":"the server stopped"}"#);
+    assert!(close.pq.is_some() && frames.iter().any(|frame| frame.msg.contains(r#""type":"command""#)));
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(close.n), None));
 }
 
 // ── Helpers ──

@@ -162,6 +162,8 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
         cfg["standby"] = json!({
             "operator": format!("https://127.0.0.1:{a_port}"),
             "enclave": node.chain.signer.to_string(),
+            // A signs with the published mock key, whose ML-DSA key A's attestation names.
+            "pq_key_id": format!("0x{}", hex::encode(crate::tee::EnclaveKey::test_key().pq_public_key().key_id())),
             "poll_interval": "1s",
             "danger_accept_invalid_certs": true,
         });

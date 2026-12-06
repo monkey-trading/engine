@@ -25,7 +25,8 @@ async fn a_stint_its_until_ends_while_connecting_returns_at_once() {
     let (cfg, followed) = (config(), Followed::from_standby(&standby_section(port)));
     let started = Instant::now();
     let budget = (Duration::from_secs(60), Some(until));
-    let stint = follow_until(&mut writer, &mut copied, &cfg, &followed, budget, None, None);
+    let signer = enclave_signer();
+    let stint = follow_until(&mut writer, &mut copied, &cfg, (&followed, &signer), budget, None, None);
     let end = async {
         tokio::time::sleep(Duration::from_millis(300)).await;
         ended.send_replace(true);

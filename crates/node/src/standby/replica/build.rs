@@ -245,7 +245,19 @@ impl Follower {
         writer.publish_on(published);
         let dir = dir.to_owned();
         let (signers, rows_before) = (recorded, None);
-        Ok(Self { writer, copied, replica, link: None, opened, dir, manifest, signers, replays, rows_before })
+        Ok(Self {
+            writer,
+            copied,
+            replica,
+            link: None,
+            opened,
+            dir,
+            manifest,
+            signers,
+            replays,
+            rows_before,
+            keys: None,
+        })
     }
 }
 

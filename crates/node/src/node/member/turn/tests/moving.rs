@@ -16,7 +16,8 @@ async fn a_member_follows_while_a_change_of_signer_is_not_final_and_holds_once_i
     let mut member = fixture.member();
     tokio::select! {
         _ = member.until_turn() => panic!("the member reopened keys a change of signer moves past"),
-        () = operator.wait_for_connections(1) => {}
+        // It goes to follow the moving key, whose attestation the stand-in does not serve.
+        () = operator.wait_for_attestations(1) => {}
     }
     *fixture.registry.moving.lock().unwrap() = None;
     let mut member = fixture.member();

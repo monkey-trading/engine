@@ -51,7 +51,7 @@ Use this procedure to set up a standby for a candidate and keep it following the
 
 The standby is an ordinary process on an ordinary host. It needs no enclave, and the image has no
 mode for it, because it holds no keys. It verifies every stream frame against the operator's enclave
-address, and copies public bytes. Run it on a host that shares no failure with the operator's
+address, and the stream's chain points against the operator's ML-DSA-65 key, and copies public bytes. Run it on a host that shares no failure with the operator's
 trading server or with the operator.
 
 1. Write the standby's configuration. It is the candidate's release configuration plus a `[standby]`
@@ -81,8 +81,14 @@ trading server or with the operator.
    mirrors = ["https://mirror-a.example", "https://mirror-b.example"]
    # The enclave address the operator's VERIFIED attestation names. OWNER: set after verifying it.
    enclave = "0x..."
+   # The id of the ML-DSA key the same VERIFIED attestation names. OWNER: set after verifying it.
+   pq_key_id = "0x..."
    poll_interval = "30s"
    ```
+
+   For the alpha deployment alone, whose releases attest no ML-DSA key, leave `pq_key_id` out and
+   set `alpha_classical = true`: the standby then follows by ECDSA alone. Never set it for another
+   deployment.
 
    A production build refuses `standby.danger_accept_invalid_certs`.
 
@@ -90,12 +96,15 @@ trading server or with the operator.
    Before each stint, it reads the operator in effect from the registry, reaches it at `https://`
    and its registered API hostname, and verifies it against the vault's signer at the latest block.
    It therefore moves with each daily turn and each election, and with a `setSigner` replacement at
-   an unchanged hostname. That includes archive recovery and the copy's first signer. A promotion
+   an unchanged hostname. Each stint still holds the operator's served ML-DSA key to `pq_key_id`. A
+   promotion or a replacement installs another key, so set `pq_key_id` to the new operator's,
+   verified as step 2 describes, and restart the standby. That includes archive recovery and the copy's first signer. A promotion
    replays the copy against every signer that the vault recorded, rather than against `enclave`. A
    stint that fails within five minutes of a move logs a warning rather than paging, while the new
    operator comes up. The mirrors and the certificate setting in `[standby]` still apply.
 
-2. Take the operator's enclave address from a verified attestation, never from the operator's word.
+2. Take the operator's enclave address and ML-DSA key id from a verified attestation, never from the
+   operator's word.
 
    ```shell
    curl -sf <operator API>/v1/attestation > op.json
@@ -109,8 +118,9 @@ trading server or with the operator.
    key distribution service issues the operator host's certificates, `Milan`, or `Genoa` for a Genoa,
    Bergamo or Siena host, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin) describes.
-   `verify-attestation` exits with status 0, and the last command prints the enclave address to put
-   in `enclave`. For the alpha deployment, whose releases from before the hybrid identity attest v1
+   `verify-attestation` exits with status 0 and prints
+   `verified: release …, enclave 0x… and ML-DSA key 0x…, config …`: the key id goes in `pq_key_id`. The
+   last command prints the enclave address to put in `enclave`. For the alpha deployment, whose releases from before the hybrid identity attest v1
    bundles, add `--classical-only`. Never add it for another deployment, whose attestations are v2
    bundles: the flag lets a server drop its ML-DSA key by serving an earlier attestation of the same
    address. **Keep `op.json` and the release manifest.** A replay across a change of signer needs one

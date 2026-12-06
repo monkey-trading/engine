@@ -2,7 +2,8 @@
 //! it answers with its body, the client's challenge, the node's time, the log head, and the status
 //! and body as sent (`engine_wire::response_digest`), with both halves of the hybrid signature:
 //! ECDSA in `X-Engine-Signature` and ML-DSA-65 in `X-Engine-Signature-PQ`. A stream frame carries
-//! ECDSA alone until hybrid frames (#1596). Health, the attestation and its collateral,
+//! ECDSA, and at a chain point the ML-DSA half too, over the frame chain (`engine_wire::frames`).
+//! Health, the attestation and its collateral,
 //! and the archive stay unsigned: the attestation and the archive's catalog authenticate
 //! themselves, and health carries nothing to rely on. This layer sits inside the browser origin
 //! check, the per-client rate limit, and the body read, so a refused request (a 403 stream upgrade
@@ -55,6 +56,14 @@ pub(crate) struct Signing {
     vault_signer: Option<tokio::sync::watch::Receiver<Option<crate::liveness::VaultSigner>>>,
     /// The enclave key's vouches for candidates' standby keys, with the rule's chain access.
     vouching: Option<Arc<Vouching>>,
+}
+
+/// A frame's signatures: its digest, which the next frame chains to, the ECDSA signature over it, and
+/// at a chain point the ML-DSA signature, in base64.
+pub(crate) struct FrameSignature {
+    pub digest: [u8; 32],
+    pub sig: String,
+    pub pq: Option<String>,
 }
 
 /// The operator's vouching for standby keys over the custody quorum.
@@ -127,32 +136,43 @@ impl Signing {
     }
 
     /// The digest of frame `n` of `connection`, chained to `previous`, and the enclave key's
-    /// signature over it.
+    /// signatures over it: ECDSA, and at a chain point (`point`) ML-DSA too.
+    /// Error cases:
+    /// - see `sign_frame_of_hash`
     #[cfg(test)]
     pub(crate) fn sign_frame(
         &self,
         connection: &Connection,
         previous: &[u8; 32],
-        n: u64,
-        time_ms: u64,
+        (n, time_ms): (u64, u64),
         msg: &str,
-    ) -> ([u8; 32], String) {
+        point: bool,
+    ) -> anyhow::Result<FrameSignature> {
         use sha2::{Digest, Sha256};
-        self.sign_frame_of_hash(connection, previous, n, time_ms, &Sha256::digest(msg.as_bytes()).into())
+        self.sign_frame_of_hash(connection, previous, (n, time_ms), &Sha256::digest(msg.as_bytes()).into(), point)
     }
 
     /// `sign_frame` for a message whose SHA-256 is already known.
-    #[expect(clippy::disallowed_methods, reason = "frames carry ECDSA alone until hybrid frames (#1596)")]
+    /// Error cases:
+    /// - at a chain point, the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)
+    #[expect(clippy::disallowed_methods, reason = "a frame between chain points, which the next point's ML-DSA covers")]
     pub(crate) fn sign_frame_of_hash(
         &self,
         connection: &Connection,
         previous: &[u8; 32],
-        n: u64,
-        time_ms: u64,
+        (n, time_ms): (u64, u64),
         msg_sha256: &[u8; 32],
-    ) -> ([u8; 32], String) {
+        point: bool,
+    ) -> anyhow::Result<FrameSignature> {
         let digest = frame_digest_of_hash(&self.deployment, connection, previous, n, time_ms, msg_sha256);
-        (digest, self.key.sign_digest(digest))
+        let (sig, pq) = match point {
+            true => {
+                let HybridSignature { ecdsa, pq } = self.key.sign_hybrid(digest)?;
+                (ecdsa, Some(pq))
+            }
+            false => (self.key.sign_chained(digest), None),
+        };
+        Ok(FrameSignature { digest, sig, pq })
     }
 }
 

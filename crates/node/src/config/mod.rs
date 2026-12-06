@@ -448,6 +448,8 @@ mod production_tests;
 #[cfg(test)]
 mod proxy_tests;
 #[cfg(test)]
+mod standby_tests;
+#[cfg(test)]
 mod telemetry_tests;
 #[cfg(test)]
 mod tests;

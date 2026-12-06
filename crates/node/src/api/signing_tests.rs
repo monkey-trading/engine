@@ -12,8 +12,8 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL, ORIGIN};
 use axum::http::{HeaderMap, Request as HttpRequest};
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, Error, PQ_SIGNATURE_HEADER, SEQ_HEADER, SIGNATURE_HEADER, SignedFrame,
-    Signer, TIME_HEADER, verify_response,
+    CHALLENGE_HEADER, Connection, Deployment, Error, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, PQ_SIGNATURE_HEADER,
+    SEQ_HEADER, SIGNATURE_HEADER, SignedFrame, Signer, TIME_HEADER, verify_response,
 };
 use governor::Quota;
 use governor::clock::DefaultClock;
@@ -330,11 +330,19 @@ fn the_node_signs_the_published_vectors_byte_for_byte() {
         let connection =
             Connection::new(parse(v["challenge"].as_str().unwrap()), v["path_and_query"].as_str().unwrap());
         let mut previous = [0; 32];
+        let vault: AccountId = v["vault"].as_str().unwrap().parse().unwrap();
+        let deployment = Deployment { chain_id: v["chain_id"].as_u64().unwrap(), vault: vault.0 };
+        let mut verifier = FrameVerifier::new(signer.clone(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
         for frame in v["frames"].as_array().unwrap() {
             let frame: SignedFrame = serde_json::from_value(frame.clone()).unwrap();
-            let (digest, sig) = signing_for(v).sign_frame(&connection, &previous, frame.n, frame.time, &frame.msg);
-            assert_eq!(sig, frame.sig, "{} frame {}", v["name"], frame.n);
-            (previous, frames) = (digest, frames + 1);
+            let (place, point) = ((frame.n, frame.time), frame.pq.is_some());
+            let signed = signing_for(v).sign_frame(&connection, &previous, place, &frame.msg, point).unwrap();
+            assert_eq!(signed.sig, frame.sig, "{} frame {}", v["name"], frame.n);
+            // The ML-DSA half is hedged, so it verifies at the vector's points rather than repeats them.
+            let made = SignedFrame { pq: signed.pq, ..frame.clone() };
+            assert_eq!(verifier.verify(&made, 0), Ok(()), "{} frame {}", v["name"], frame.n);
+            assert_eq!(made.pq.is_some(), point, "{} frame {}", v["name"], frame.n);
+            (previous, frames) = (signed.digest, frames + 1);
         }
     }
     assert!(responses.iter().filter(valid).count() >= 3 && frames >= 3);

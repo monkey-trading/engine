@@ -3,7 +3,8 @@
 //! a production build requires of one, two TLS sources for every launch market but the futures markets
 //! (Massive alone, by the owner's decision of 2026-11-20) included. Every
 //! placeholder carries a marker, so none is mistaken for a value. The share markets are quoted by
-//! Massive and Alpaca's consolidated feed, and without Alpaca would fall short of `min_sources`.
+//! Massive and Alpaca's consolidated feed, and without Alpaca would fall short of `min_sources`. Its
+//! signed stream heartbeats, each an ML-DSA chain point, come within a frame verifier's budget.
 
 use std::fs;
 use std::path::Path;
@@ -39,6 +40,14 @@ fn the_template_with_the_production_genesis_loads_as_a_node_config() {
     assert_eq!(cfg.custody.chain_id, 42_161, "Arbitrum One");
     assert!(cfg.benchmarks.is_some(), "the publishers' section is part of the assembled config");
     assert!(cfg.genesis.markets.len() > 30, "the production genesis is in place");
+}
+
+/// Every heartbeat is an ML-DSA chain point, so the template's interval is within what a client that
+/// does not know it waits for one: the config load refuses a longer one.
+#[test]
+fn the_template_heartbeats_within_a_frame_verifiers_budget() {
+    let interval = assembled("heartbeat").api.heartbeat_interval;
+    assert!(interval <= std::time::Duration::from_millis(engine_wire::MAX_HEARTBEAT_INTERVAL_MS), "{interval:?}");
 }
 
 #[test]

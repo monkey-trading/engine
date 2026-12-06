@@ -1,7 +1,8 @@
 //! Replays `vectors.json`, the known answers a browser verifier replays too: each digest is
 //! recomputed from its inputs, each verification ends as recorded, and each signature is
 //! re-derived from how the vector says it was made, so no vector can pass by accident. A response's
-//! ML-DSA half is FIPS 204's deterministic signature, so it is re-derived as the ECDSA half is.
+//! ML-DSA half, and a frame's point, is FIPS 204's deterministic signature, so it is re-derived as the
+//! ECDSA half is.
 
 use engine_wire::{
     Connection, Deployment, Error, FrameVerifier, PQ_SIGNATURE_BYTES, PqPublicKey, Response, SignedFrame, Signer,
@@ -74,17 +75,34 @@ struct ConnectionVector {
     challenge: String,
     /// The path and query of the `GET` that opened the connection.
     path_and_query: String,
+    /// The heartbeat interval the verifier expects of the server.
+    heartbeat_interval_ms: u64,
     frames: Vec<SignedFrame>,
+    /// Each frame's arrival on the verifier's monotonic clock.
+    arrivals: Vec<u64>,
     /// Each frame's digest under this connection, each chained to the frame listed before it.
     digests: Vec<String>,
     verified: usize,
     error: Option<String>,
+    /// The last frame a chain point covered once the verified frames are in.
+    confirmed: Option<u64>,
+    /// The first and last frames verified after it.
+    unconfirmed: Option<(u64, u64)>,
     /// The valid connections these frames are taken from.
     #[serde(default)]
     bases: Vec<String>,
     /// Signed by the other key over this connection's own digests.
     #[serde(default)]
     other_key: bool,
+    /// Its frames are the bases' with some of their points removed.
+    #[serde(default)]
+    pq_stripped: bool,
+    /// A point is the other key's ML-DSA signature over its frame's digest.
+    #[serde(default)]
+    pq_other_key: bool,
+    /// A point is a base's with its first byte flipped.
+    #[serde(default)]
+    pq_altered: bool,
 }
 
 #[test]
@@ -162,7 +180,9 @@ fn every_response_vector_digests_verifies_and_was_signed_as_it_says() {
 fn every_connection_vector_digests_verifies_to_its_recorded_frame_and_was_signed_as_it_says() {
     let vectors = vectors();
     let (key, other) = (key(&vectors.private_key), key(&vectors.other_private_key));
-    let signer = bytes::<20>(&vectors.signer);
+    let (pq_key, other_pq) = (pq_key(&vectors.pq_seed), pq_key(&vectors.other_pq_seed));
+    let pq_public = PqPublicKey::from_base64(&vectors.pq_public_key).expect("a base64 ML-DSA-65 key");
+    let signer = Signer::hybrid(bytes::<20>(&vectors.signer), pq_public);
     for v in &vectors.connections {
         let deployment = deployment(v.chain_id, &v.vault);
         let connection = Connection::new(parse_challenge(&v.challenge).expect("a 64-hex challenge"), &v.path_and_query);
@@ -176,25 +196,29 @@ fn every_connection_vector_digests_verifies_to_its_recorded_frame_and_was_signed
             })
             .collect();
         assert_eq!(digests.iter().map(|d| hex0x(d)).collect::<Vec<_>>(), v.digests, "{}: digests", v.name);
+        assert_eq!(v.arrivals.len(), v.frames.len(), "{}: an arrival for each frame", v.name);
 
-        let mut verifier = FrameVerifier::new(signer, deployment, connection);
-        let results: Vec<Result<(), Error>> = v.frames.iter().map(|f| verifier.verify(f)).collect();
+        let mut verifier = FrameVerifier::new(signer.clone(), deployment, connection, v.heartbeat_interval_ms);
+        let results: Vec<Result<(), Error>> =
+            v.frames.iter().zip(&v.arrivals).map(|(f, at)| verifier.verify(f, *at)).collect();
         let verified = results.iter().take_while(|r| r.is_ok()).count();
         assert_eq!(verified, v.verified, "{}: frames verified", v.name);
         let error = results.into_iter().find_map(Result::err).map(kind);
         assert_eq!(error, v.error, "{}: error", v.name);
+        assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (v.confirmed, v.unconfirmed), "{}", v.name);
 
         match (v.bases.as_slice(), v.other_key) {
-            ([], false) => {
-                assert!(v.error.is_none(), "{}: a connection the key signed verifies", v.name);
+            ([], other_key) => {
+                assert!(other_key || v.error.is_none(), "{}: a connection the key signed verifies", v.name);
+                let (key, pq_key) = if other_key { (&other, &other_pq) } else { (&key, &pq_key) };
                 for (frame, digest) in v.frames.iter().zip(digests) {
-                    assert_eq!(sign(&key, digest), frame.sig, "{}: frame {}", v.name, frame.n);
+                    assert_eq!(sign(key, digest), frame.sig, "{}: frame {}", v.name, frame.n);
+                    let point = frame.pq.as_ref().map(|_| sign_pq(pq_key, digest));
+                    assert_eq!(point, frame.pq, "{}: frame {}'s point", v.name, frame.n);
                 }
-            }
-            ([], true) => {
-                for (frame, digest) in v.frames.iter().zip(digests) {
-                    assert_eq!(sign(&other, digest), frame.sig, "{}: frame {}", v.name, frame.n);
-                }
+                // The server's points: the opening heartbeat, and a frame a second after it.
+                let points: Vec<u64> = v.frames.iter().filter(|f| f.pq.is_some()).map(|f| f.n).collect();
+                assert_eq!(points, [0, 2], "{}: points", v.name);
             }
             (bases, false) => {
                 let valid = |name: &String| vectors.connections.iter().find(|b| &b.name == name && b.error.is_none());
@@ -202,11 +226,36 @@ fn every_connection_vector_digests_verifies_to_its_recorded_frame_and_was_signed
                     .iter()
                     .flat_map(|name| &valid(name).unwrap_or_else(|| panic!("{}: no valid base {name}", v.name)).frames)
                     .collect();
-                assert!(v.frames.iter().all(|f| frames.contains(&f)), "{}: frames from the bases", v.name);
+                for (frame, digest) in v.frames.iter().zip(digests) {
+                    // The base's frame at the same place, time and message, with the same ECDSA signature.
+                    let same = |base: &&&SignedFrame| {
+                        SignedFrame { v: base.v, pq: None, ..frame.clone() }
+                            == SignedFrame { pq: None, ..(**base).clone() }
+                    };
+                    let base =
+                        frames.iter().find(same).unwrap_or_else(|| panic!("{}: frame {} from a base", v.name, frame.n));
+                    let unsupported = v.error.as_deref() == Some("unsupported_version");
+                    assert!(frame.v == base.v || unsupported, "{}: frame {}'s version", v.name, frame.n);
+                    let derived = [
+                        (v.pq_stripped || unsupported).then_some(None),
+                        v.pq_other_key.then(|| Some(sign_pq(&other_pq, digest))),
+                        v.pq_altered.then(|| altered(base.pq.clone(), true)),
+                    ];
+                    assert!(
+                        frame.pq == base.pq || derived.contains(&Some(frame.pq.clone())),
+                        "{}: frame {}'s point",
+                        v.name,
+                        frame.n
+                    );
+                }
             }
             (_, true) => panic!("{}: a vector reuses bases or is the other key's", v.name),
         }
     }
+    for error in ["pq_deadline", "wrong_pq_signer", "unsupported_version"] {
+        assert!(vectors.connections.iter().any(|v| v.error.as_deref() == Some(error)), "no {error} connection");
+    }
+    assert!(vectors.connections.iter().any(|v| v.error.is_none() && v.unconfirmed.is_some()), "no unconfirmed tail");
 }
 
 // ── Helpers ──
@@ -273,6 +322,8 @@ fn kind(error: Error) -> String {
         Error::MalformedPqSignature => "malformed_pq_signature",
         Error::WrongPqSigner => "wrong_pq_signer",
         Error::MalformedPqKey => "malformed_pq_key",
+        Error::PqDeadline { .. } => "pq_deadline",
+        Error::PqFrameBudget { .. } => "pq_frame_budget",
     }
     .to_owned()
 }

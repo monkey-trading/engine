@@ -239,8 +239,15 @@ an index: load only the rule whose hint matches the current action.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
-  received), `FrameVerifier` (`verify_text` for a frame's JSON), the `SignedFrame` envelope, and
-  known-answer vectors (`tests/vectors.json`) the browser verifier replays. No IO and no runtime.
+  received), `FrameVerifier` (`verify_text` for a frame's JSON at its arrival on the caller's monotonic
+  clock, `check` on the caller's timer, `confirmed` and `unconfirmed`), the `SignedFrame` envelope (`v: 2`,
+  `pq` on a chain point), and known-answer vectors (`tests/vectors.json`, connections with each frame's
+  arrival) the browser verifier replays. No IO and no runtime. `frames.rs` holds the chain points: ECDSA on
+  every frame, ML-DSA-65 over a frame's digest at a chain point, covering every frame before it; a hybrid
+  verifier refuses a failed point and an unconfirmed frame still waiting after the heartbeat interval plus
+  `PQ_GRACE_MS` (2 s), or `PQ_FRAME_BUDGET` (512) frames, the server's heartbeat at most
+  `MAX_HEARTBEAT_INTERVAL_MS` (5 s) and its points every heartbeat, its close, and a message frame once
+  `PQ_POINT_INTERVAL_MS` (1 s) or `PQ_POINT_FRAMES` (128) frames have passed.
   `hybrid.rs` is the hybrid rule every verifier shares: a `Signer` is an address and an ML-DSA-65
   `PqPublicKey` (its PQ key id the keccak-256 of the 1,952-byte key), or, only where a caller names
   it, `Signer::classical_only`; `verify_hybrid` checks ECDSA over a digest first, then ML-DSA-65 (pure,
@@ -269,7 +276,8 @@ an index: load only the rule whose hint matches the current action.
   each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused unless `alphaClassical`;
   `ExpectedSigner`, which takes the ML-DSA-65 key, or `ExpectedSigner.classicalOnly` for the alpha
   deployment; `verifyResponse`, which takes the
-  `X-Engine-Signature-PQ` value; `FrameVerifier`); `scripts/build-wasm-verifier.sh` packages it as an
+  `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame` and `check` take the page's
+  monotonic `nowMs`, with `confirmed` and `unconfirmedFrom`); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
   secrets (`secrets/`, `tee/secrets.rs`, `node/secrets.rs`, `config/secrets.rs`, `admin/secrets.rs`,
@@ -390,12 +398,16 @@ an index: load only the rule whose hint matches the current action.
   `x-engine-signature` and ML-DSA-65 in `x-engine-signature-pq`, both on the CORS expose list, over the
   request and its body, the client's challenge, the node's time and log head, signed only while trusted
   time bounds the host clock (`trusted_time::TrustedClock`); `api/stream/signed.rs`: `signed=1` stream
-  frames numbered per connection, chained and bound to the opening request, with heartbeats;
+  frames numbered per connection, chained and bound to the opening request, with heartbeats, ECDSA on
+  each (`EnclaveKey::sign_chained`) and ML-DSA at its chain points (`sign_hybrid`): every heartbeat, a
+  signed `close` frame before a close the server makes while it can sign, and a message frame once a
+  second or 128 frames have passed since the last, with `api.heartbeat_interval` from 1 s to 5 s;
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
   verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for the alpha
-  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), the account history index (SQLite, derived from the log, with each command's derived rows after its logged
+  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), which takes
+  the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, the account history index (SQLite, derived from the log, with each command's derived rows after its logged
   events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest eight commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
   retention (`history/derived/store.rs`, checked against the logged root when read), and the rest re-derived by a
@@ -582,8 +594,11 @@ an index: load only the rule whose hint matches the current action.
   governance record names one, only from that one, with the contract and
   penalty the config names recorded once `V70` is in force, at a start or after a passed activation,
   and a start refused on a log recording others), the
-  standby (`standby/`: a `--standby` node follows the operator in effect's signed stream into a
-  segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
+  standby (`standby/`: a `--standby` node follows the operator in effect's signed stream, its chain points
+  under the ML-DSA key whose id `[standby] pq_key_id` names, or ECDSA alone for the alpha's
+  `alpha_classical`, and a member under the key the operator's attestation binds once its enclave's checks
+  of the quote, the vault's signer and the release the registry's timelock approved pass
+  (`standby/operator_key.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
   (`standby/backfill.rs`: a cold start's backfill must replay as the takeover replays the copy before
   it is followed, and one that does not is set aside and backfilled from the operator alone, Critical
   `standby_backfill_refused`),
@@ -1459,7 +1474,8 @@ an index: load only the rule whose hint matches the current action.
   a local stand-in for CME's token endpoint and stream beside a local Massive; `dev-share-feeds.sh`, the US share
   feeds' dev scenario against a local stand-in for Alpaca's consolidated feed beside a local Massive; `dev-signed-api.sh`, the signed API answers scenario:
   responses verified with both signatures, under the attestation's ML-DSA key and a key file, and stream
-  frames, and refused tampering, replay, gaps and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
+  frames with their chain points at the times they arrived, and refused tampering, replay, gaps, points
+  removed past their deadline, a swapped point and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
   the enclave key lifecycle scenario on Anvil (keys only for the vault's current release,
   registration of new keys, a restart with a withdrawal outstanding, a refused start without the
   sealed file, an edited config, an upgrade, the superseded release refused, and named again, a second
@@ -1944,8 +1960,9 @@ Run from the repo root:
 - Verify a signed response or stream connection: `cargo run -p engine-node -- verify-response
   --signer <attested address> --chain-id <id> --vault <address> --challenge <64 hex> --path <path>
   --headers <curl -D file> --body <file>` with the ML-DSA key from `--attestation <file>` or `--pq-key
-  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames ... --frames <one
-  frame a line>`; the cost benchmark, with the hybrid signature's sign and verify cost (run on the
+  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames` with the same key options
+  and `--frames <one frame a line>`, `--arrivals <one millisecond arrival a line>` and
+  `--heartbeat-interval-ms <ms>`; the cost benchmark, with the chain points' signing at 256 connections, with the hybrid signature's sign and verify cost (run on the
   SEV-SNP host only with the owner's approval): `cargo test -p engine-node --lib signing_bench -- --ignored
   --nocapture --test-threads=1`
 - Public certificate dev scenario: `./scripts/dev-acme.sh` (Pebble, Let's Encrypt's ACME test CA,

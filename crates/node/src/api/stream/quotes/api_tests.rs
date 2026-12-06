@@ -10,7 +10,7 @@ use engine_core::command::{Command, OrderKind, OrderRequest};
 use engine_core::event::{Event, Reject};
 use engine_core::price::SourceQuote;
 use engine_core::types::Side;
-use engine_wire::{Connection, Deployment, FrameVerifier, SignedFrame};
+use engine_wire::{Connection, Deployment, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -57,7 +57,8 @@ async fn a_signed_connection_streams_verified_quotes_that_fill_at_their_price_un
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/stream?{QUERY}")).await.unwrap();
     let deployment = Deployment { chain_id: cfg.custody.chain_id, vault: vault.0 };
     let connection = Connection::new(parse(CHALLENGE), &format!("/v1/stream?{QUERY}"));
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     ws.send(WsMessage::text(format!(r#"{{"op":"quotes","account":"{TRADER}","markets":[1]}}"#))).await.unwrap();
 
     // The first message is a verified signed frame holding the market's quote.
@@ -122,7 +123,7 @@ async fn next_quote(ws: &mut Ws, verifier: &mut FrameVerifier) -> serde_json::Va
             continue;
         };
         let frame: SignedFrame = serde_json::from_str(&text).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+        assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
         let msg: serde_json::Value = serde_json::from_str(&frame.msg).unwrap();
         if msg["type"] == "quote" {
             return msg;

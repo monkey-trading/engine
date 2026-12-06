@@ -1,7 +1,8 @@
 // The browser verifier's dev scenario harness, run by scripts/dev-wasm-verifier.sh: checks each
 // attestation fixture and each engine-wire vector with the WebAssembly package and with the
 // `engine` CLI, and fails unless every verdict and message matches and each ends as recorded. A
-// response verifies under the attested hybrid identity, its address and ML-DSA-65 key.
+// response and a connection's frames verify under the attested hybrid identity, its address and
+// ML-DSA-65 key, the frames each at its recorded arrival.
 //
 // Usage: node dev-wasm-verifier.mjs <package-dir> <engine binary> <fixtures-dir> <vectors.json> <work-dir>
 
@@ -128,35 +129,55 @@ function response(name, v, signer, pq, expected) {
   check(name, native, browser, expected ?? (signer === attested && pq === attestedPq && v.error === null));
 }
 
-function connection(name, v, signer) {
+// Checks connection vector `v` under `signer` and the ML-DSA key `pq`, or ECDSA alone when `pq` is null,
+// each frame at its recorded arrival from a server of the vector's heartbeat interval.
+function connection(name, v, signer, pq, expected) {
+  const dir = join(work, `connection-${compared}`);
+  mkdirSync(dir, { recursive: true });
   const lines = v.frames.map((frame) => JSON.stringify(frame));
-  const path = join(work, `frames-${compared}`);
-  writeFileSync(path, lines.join('\n') + '\n');
-  const native = cli(['verify-frames', ...answerArgs(signer, v), '--path', v.path_and_query, '--frames', path]);
+  writeFileSync(join(dir, 'frames'), lines.join('\n') + '\n');
+  writeFileSync(join(dir, 'arrivals'), v.arrivals.join('\n') + '\n');
+  writeFileSync(join(dir, 'pq-key'), pq ?? '');
+  const key = pq === null ? ['--classical-only'] : ['--pq-key', join(dir, 'pq-key')];
+  const native = cli(['verify-frames', ...answerArgs(signer, v), ...key, '--path', v.path_and_query,
+    '--frames', join(dir, 'frames'), '--arrivals', join(dir, 'arrivals'),
+    '--heartbeat-interval-ms', String(v.heartbeat_interval_ms)]);
   const browser = wasmVerdict(() => {
-    const expected = new wasm.ExpectedSigner(signer, attestedPq, BigInt(v.chain_id), v.vault, v.challenge);
-    const frames = new wasm.FrameVerifier(expected, v.path_and_query);
+    const signed = pq === null
+      ? wasm.ExpectedSigner.classicalOnly(signer, BigInt(v.chain_id), v.vault, v.challenge)
+      : new wasm.ExpectedSigner(signer, pq, BigInt(v.chain_id), v.vault, v.challenge);
+    const frames = new wasm.FrameVerifier(signed, v.path_and_query, v.heartbeat_interval_ms);
     lines.forEach((line, index) => {
       try {
-        if (frames.verifyFrame(line) !== v.frames[index].msg) throw 'the verified message differs from the frame';
+        if (frames.verifyFrame(line, v.arrivals[index]) !== v.frames[index].msg) {
+          throw 'the verified message differs from the frame';
+        }
       } catch (error) {
         throw `line ${index + 1}: ${error}`;
       }
     });
-    return `verified: ${lines.length} frames, n 0 to ${lines.length - 1}, signed by ${signer}`;
+    const last = lines.length - 1;
+    const by = pq === null ? 'ECDSA alone' : `ML-DSA key ${attestedPqId}`;
+    const confirmed = frames.confirmed === undefined ? 'none confirmed' : `confirmed through n ${frames.confirmed}`;
+    const unconfirmed = frames.unconfirmedFrom === undefined ? '' : `, n ${frames.unconfirmedFrom} to ${last} unconfirmed`;
+    return `verified: ${lines.length} frames, n 0 to ${last}, signed by ${signer} and ${by}; ${confirmed}${unconfirmed}`;
   });
-  check(name, native, browser, signer === attested && v.error === null);
+  check(name, native, browser, expected ?? (signer === attested && pq === attestedPq && v.error === null));
 }
 
 for (const v of vectors.responses) response(`response: ${v.name}`, v, attested, attestedPq);
-for (const v of vectors.connections) connection(`connection: ${v.name}`, v, attested);
+for (const v of vectors.connections) connection(`connection: ${v.name}`, v, attested, attestedPq);
 const valid = (list) => list.find((v) => v.error === null);
 response('response: an unattested signer', valid(vectors.responses), unattested, attestedPq);
 response('response: an unattested ML-DSA key', valid(vectors.responses), attested, unattestedPq);
 // The legacy path, named by the caller, reads a response without its ML-DSA signature.
 const stripped = vectors.responses.find((v) => v.error === 'missing_pq_signature');
 response('response: a classical-only signer, named', stripped, attested, null, true);
-connection('connection: an unattested signer', valid(vectors.connections), unattested);
+connection('connection: an unattested signer', valid(vectors.connections), unattested, attestedPq);
+connection('connection: an unattested ML-DSA key', valid(vectors.connections), attested, unattestedPq);
+// The legacy path, named by the caller, reads frames whose points were removed, and needs none.
+const unpointed = vectors.connections.find((v) => v.name === 'a point stripped past its deadline');
+connection('connection: a classical-only signer, named', unpointed, attested, null, true);
 
 // 3. The development entry point reads a mock attestation and says so; nothing else reads through it.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));

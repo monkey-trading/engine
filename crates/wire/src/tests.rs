@@ -3,7 +3,6 @@ use crate::test_keys::TestKey;
 
 const DEPLOYMENT: Deployment = Deployment { chain_id: 31337, vault: [0x5f; 20] };
 const CHALLENGE: [u8; 32] = [0xc4; 32];
-const STREAM: &str = "/v1/stream?after=1200:3&signed=1&challenge=c4";
 
 #[test]
 fn a_response_verifies_only_under_every_field_it_was_signed_over() {
@@ -122,92 +121,6 @@ fn a_challenge_is_exactly_64_hex_characters() {
 }
 
 #[test]
-fn frames_verify_from_zero_in_order() {
-    let key = key(0x43);
-    let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-    for frame in frames(&key, DEPLOYMENT, connection(), 3, 0) {
-        assert_eq!(verifier.verify(&frame), Ok(()));
-    }
-}
-
-#[test]
-fn a_dropped_repeated_or_reordered_frame_fails_where_it_breaks_the_sequence() {
-    let key = key(0x43);
-    let sent = frames(&key, DEPLOYMENT, connection(), 3, 0);
-    for (what, order, fails_at, error) in [
-        ("dropped", vec![0, 2], 1, Error::OutOfSequence { expected: 1, got: 2 }),
-        ("repeated", vec![0, 1, 1], 2, Error::OutOfSequence { expected: 2, got: 1 }),
-        ("reordered", vec![1, 0], 0, Error::OutOfSequence { expected: 0, got: 1 }),
-    ] {
-        let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-        for (at, index) in order.into_iter().enumerate() {
-            let result = verifier.verify(&sent[index]);
-            if at < fails_at {
-                assert_eq!(result, Ok(()), "{what}: frame {at}");
-            } else {
-                assert_eq!(result, Err(error), "{what}: frame {at}");
-                break;
-            }
-        }
-    }
-}
-
-#[test]
-fn a_frame_from_another_connection_request_deployment_or_key_fails() {
-    let key = key(0x43);
-    let after_another = Connection::new(CHALLENGE, "/v1/stream?after=1500:0&signed=1&challenge=c4");
-    for (what, frame) in [
-        ("challenge", frames(&key, DEPLOYMENT, Connection { challenge: [0xc5; 32], ..connection() }, 1, 0)),
-        ("opening request", frames(&key, DEPLOYMENT, after_another, 1, 0)),
-        ("chain id", frames(&key, Deployment { chain_id: 1, ..DEPLOYMENT }, connection(), 1, 0)),
-        ("vault", frames(&key, Deployment { vault: [0x60; 20], ..DEPLOYMENT }, connection(), 1, 0)),
-        ("key", frames(&self::key(0x44), DEPLOYMENT, connection(), 1, 0)),
-    ] {
-        let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-        assert_eq!(verifier.verify(&frame[0]), Err(Error::WrongSigner), "a frame for another {what} verified");
-    }
-}
-
-#[test]
-fn a_frame_spliced_in_from_a_second_connection_with_the_same_challenge_and_request_fails() {
-    let key = key(0x43);
-    // Two connections the node opened for the same request, whose frames differ only in time.
-    let (first, second) = (frames(&key, DEPLOYMENT, connection(), 3, 0), frames(&key, DEPLOYMENT, connection(), 3, 7));
-    let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-    assert_eq!(verifier.verify(&first[0]), Ok(()));
-    assert_eq!(verifier.verify(&second[1]), Err(Error::WrongSigner));
-    // The second connection still verifies on its own.
-    let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-    assert!(second.iter().all(|frame| verifier.verify(frame).is_ok()));
-}
-
-#[test]
-fn a_frame_with_an_altered_message_time_or_version_fails() {
-    let key = key(0x43);
-    let frame = frames(&key, DEPLOYMENT, connection(), 1, 0).remove(0);
-    for (what, altered, error) in [
-        ("message", SignedFrame { msg: frame.msg.replace("0:0", "0:1"), ..frame.clone() }, Error::WrongSigner),
-        ("time", SignedFrame { time: frame.time + 1, ..frame.clone() }, Error::WrongSigner),
-        ("version", SignedFrame { v: 2, ..frame.clone() }, Error::UnsupportedVersion(2)),
-    ] {
-        let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-        assert_eq!(verifier.verify(&altered), Err(error), "an altered {what}");
-    }
-}
-
-#[test]
-fn once_a_frame_fails_no_later_frame_verifies() {
-    let key = key(0x43);
-    let sent = frames(&key, DEPLOYMENT, connection(), 2, 0);
-    let mut verifier = FrameVerifier::new(signer(&key), DEPLOYMENT, connection());
-    let forged = SignedFrame { msg: "{}".into(), ..sent[0].clone() };
-    assert_eq!(verifier.verify(&forged), Err(Error::WrongSigner));
-    // The genuine frame 0, and then frame 1, would otherwise verify.
-    assert_eq!(verifier.verify(&sent[0]), Err(Error::ConnectionFailed));
-    assert_eq!(verifier.verify(&sent[1]), Err(Error::ConnectionFailed));
-}
-
-#[test]
 fn the_two_tags_are_distinct_and_neither_prefixes_the_other() {
     assert!(!RESPONSE_TAG.starts_with(FRAME_TAG) && !FRAME_TAG.starts_with(RESPONSE_TAG));
 }
@@ -216,11 +129,6 @@ fn the_two_tags_are_distinct_and_neither_prefixes_the_other() {
 
 fn key(byte: u8) -> TestKey {
     TestKey::new(byte)
-}
-
-/// The address a frame verifier expects for `key`.
-fn signer(key: &TestKey) -> [u8; 20] {
-    key.address()
 }
 
 /// `key`'s recoverable ECDSA signature over `digest`, as the node writes it.
@@ -245,23 +153,4 @@ fn response(body: &[u8]) -> Response<'_> {
         request_body: br#"{"nonce":7}"#,
         body,
     }
-}
-
-/// The connection the tests open with `CHALLENGE`.
-fn connection() -> Connection {
-    Connection::new(CHALLENGE, STREAM)
-}
-
-/// The first `count` frames of `connection` that `key` signs for `deployment`, `shift` milliseconds
-/// later than a connection with no shift.
-fn frames(key: &TestKey, deployment: Deployment, connection: Connection, count: u64, shift: u64) -> Vec<SignedFrame> {
-    let mut previous = [0; 32];
-    (0..count)
-        .map(|n| {
-            let (time, msg) = (1_792_540_800_000 + shift + n, format!(r#"{{"offset":"{n}:0","type":"command"}}"#));
-            let digest = frame_digest(&deployment, &connection, &previous, n, time, &msg);
-            previous = digest;
-            SignedFrame { v: FRAME_VERSION, n, time, msg, sig: sign(key, digest) }
-        })
-        .collect()
 }
