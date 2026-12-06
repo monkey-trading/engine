@@ -416,7 +416,7 @@ fn reseal(dir: &std::path::Path, key: &EnclaveKey, seqs: &[u64]) {
                 LogEntry::Checkpoint(checkpoint) => {
                     link = crate::log::command_seal::checkpoint_link(&checkpoint).unwrap()
                 }
-                LogEntry::Withdrawal(_) => {}
+                LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
             }
         }
         crate::test_support::rewrite_command(dir, *seq, |command| {

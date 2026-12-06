@@ -88,6 +88,7 @@ impl Captures {
         let folded = match entry {
             LogEntry::Withdrawal(withdrawal) => fold.withdrawal(withdrawal),
             LogEntry::Checkpoint(checkpoint) => fold.checkpoint(checkpoint),
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => Ok(()),
             LogEntry::Command(command) => Err(anyhow::anyhow!(
                 "the command at seq {} was logged before the stats worker started",
                 command.sequenced.seq

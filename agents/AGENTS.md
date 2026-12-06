@@ -337,7 +337,19 @@ an index: load only the rule whose hint matches the current action.
   its slots at a time per account, one slot per signed request, and a production floor of 68 slots a second
   of `access.timeout`),
   sequencer (each command's log entry built around its events encoded once, its seal's link, digest and line
-  byte for byte the typed entry's, `log/encoded.rs` and `sequencer/stamped.rs`; a batch's log writes and data sync run on a `log-sync` thread, `sequencer/pipeline.rs`, so the next price is stamped while the last batch reaches storage and its thread makes no call on the log file, and replies, stream messages, signed withdrawals and checkpoint posts leave in batch order once their sync is done, with no request taken while the oldest batch's sync is held past 5 s (Critical `log_sync_held`); the API's views, `ApiState::read`, run on the stats worker's engine copy, which applies only durable batches; from #925 the state root's catch-up runs on the `state-root` thread, `root_worker/`, which owns the tree: the sequencer copies leaf writes out in pieces of about a millisecond and waits only for a checkpoint's commit, a paced checkpoint deferred while that wait would pass about 25 ms and taken in full after 30 s under Warning `root_backlog_held` (`sequencer/roots.rs`), each version released once its checkpoint is durable, and account, exit and claim proofs and payouts' first proofs read there; its wake-up handshake is checked under `loom`, a dev-dependency), the public log with signed checkpoints (segmented, a segment ending before a command that would take it past `log::segments::MAX_SEGMENT_BYTES`, half what a member fetches, with a public archive), the log's archive in object storage (`archive/`,
+  byte for byte the typed entry's, `log/encoded.rs` and `sequencer/stamped.rs`; a batch's log writes and data sync run on a `log-sync` thread, `sequencer/pipeline.rs`, so the next price is stamped while the last batch reaches storage and its thread makes no call on the log file, and replies, stream messages, signed withdrawals and checkpoint posts leave in batch order once their sync is done, with no request taken while the oldest batch's sync is held past 5 s (Critical `log_sync_held`); the API's views, `ApiState::read`, run on the stats worker's engine copy, which applies only durable batches; from #925 the state root's catch-up runs on the `state-root` thread, `root_worker/`, which owns the tree: the sequencer copies leaf writes out in pieces of about a millisecond and waits only for a checkpoint's commit, a paced checkpoint deferred while that wait would pass about 25 ms and taken in full after 30 s under Warning `root_backlog_held` (`sequencer/roots.rs`), each version released once its checkpoint is durable, and account, exit and claim proofs and payouts' first proofs read there; its wake-up handshake is checked under `loom`, a dev-dependency), the PQ-covered log (`log/journal.rs` and
+  `sequencer/journal.rs`, #1597: `pq` entries, each its signer's ML-DSA seal over a command's seal link, the
+  cumulative prefix and its previous seal's seq, signed on a `pq-seal` thread and appended to the next batch, a second
+  or more after the last, at the next second once the log goes quiet, before every checkpoint entry, and at a drain or
+  stop; a `mac` at the end of every batch and of every segment, under a key derived from the journal key; a `signer`
+  entry with the key in each segment before its first seal; `sequencer/origin/pq.rs` the rule every replay, replica
+  and standby holds a signer to whose identity names an ML-DSA key, the seal-ahead workers checking the seals, and
+  `engine replay`'s `--pq-key` and "PQ-covered through seq N; M commands after it"; `log/journal/frontier.rs` a
+  start's cut of the tail past its last MAC before it replays, unless the posted head, the vault's checkpoint or a
+  handover's final checkpoint names a later seq, Critical `log_tail_unauthenticated`; log heads, members'
+  confirmations and a promotion's start, which cuts its copy back (`standby::cut_to_seal`), at the last command a seal
+  follows with no command between; `sequencer/recovery_scale/journal.rs` the bytes the entries add a day), the public
+  log with signed checkpoints (segmented, a segment ending before a command that would take it past `log::segments::MAX_SEGMENT_BYTES`, half what a member fetches, with a public archive), the log's archive in object storage (`archive/`,
   `[archive]`: for the process's life, beside the log writer in use, the serving sequencer's or a following member's copy's,
   the log in fixed ranges of 10,000 seqs, each built from the copy's checked segments however they are cut
   (`archive/range.rs`), compressed with zstd and uploaded create-only to an S3-compatible bucket, Cloudflare R2 in
@@ -1832,8 +1844,9 @@ Run from the repo root:
   `<public origin>/log/<chain id>/<vault>/`, read from the bucket alone through the vault's checkpoint with `--seq <the
   vault's latestSeq> --state-root <its latestRoot>`; `--attestation <attestation.json>
   --release <release.toml> --processor <name>` additionally verifies an attestation against
-  the release manifest and requires every checkpoint signer to be the enclave address it names;
-  `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
+  the release manifest and requires every checkpoint signer to be the enclave address it names, and its v2 bundle's
+  ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`, or `--classical-only` for the alpha;
+  the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
   the first and last of each run; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
   `TMPDIR` through the node and the bucket it redirects to, `--jobs` ranges at once (one per two physical cores,

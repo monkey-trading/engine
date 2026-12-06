@@ -16,6 +16,7 @@ use engine_core::types::{AccountId, Millis};
 use crate::checkpoints::Work;
 use crate::history::derived::RowsStore;
 use crate::log::{Checkpoint, CheckpointDomain, CheckpointParent, LogEntry, LogWriter};
+use crate::sequencer::origin::pq::Expected;
 use crate::sequencer::replay::live::retained::Retained;
 use crate::sequencer::replay::{Replay, ReplayedLog};
 use crate::stats::Stats;
@@ -224,6 +225,7 @@ impl LiveReplay {
                 }
             }
             LogEntry::Withdrawal(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     }
@@ -309,6 +311,23 @@ impl LiveReplay {
     /// from here on (see `Replay::admit`).
     pub(crate) fn admit(&mut self, signer: AccountId) {
         self.replay.admit(signer);
+    }
+
+    /// Requires `signer`'s seals under `key`, the ML-DSA key the follower expects of it from its own configuration or
+    /// verified attestation, or none for a signer named classical (`Cover`).
+    pub(crate) fn expect(&mut self, signer: AccountId, key: Option<engine_wire::PqPublicKey>) {
+        self.replay.origin.expect(signer, key.map_or(Expected::Classical, Expected::Key));
+    }
+
+    /// The last command a verified seal names with no command between them: where a promotion goes on from, once
+    /// the copy's signer seals.
+    pub(crate) fn clean(&self) -> Option<crate::sequencer::journal::Sealable> {
+        self.replay.origin.cover().clean()
+    }
+
+    /// Whether `signer` has written a seal or signer key in the copy: from then on only what its seals name is final.
+    pub(crate) fn seals(&self, signer: &AccountId) -> bool {
+        self.replay.origin.cover().seals(signer)
     }
 
     /// The latest links the replica retains, oldest first, at most `crate::liveness::link`'s window.

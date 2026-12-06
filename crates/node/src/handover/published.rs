@@ -50,7 +50,7 @@ impl Published {
                         (self.last_seq, self.last_ts) = (Some(command.sequenced.seq), Some(command.sequenced.ts));
                     }
                     StreamBody::Checkpoint(cp) => self.checkpoint = Some(Head { seq: cp.seq, root: cp.root.clone() }),
-                    StreamBody::Withdrawal(_) => {}
+                    StreamBody::Withdrawal(_) | StreamBody::Pq(_) | StreamBody::Mac(_) | StreamBody::Signer(_) => {}
                 },
                 Err(TryRecvError::Lagged(_)) => {}
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,

@@ -1,6 +1,8 @@
 //! Command seals checked ahead of a replay. A reader of the log's files of its own finds each sealed
 //! command's link as the replay will compute it, and a pool of workers checks the seal over that link
-//! while the replay applies the commands before it. The replay still computes every link itself, and
+//! while the replay applies the commands before it. The workers check each `pq` seal the same way, under
+//! the key the replay was given for its signer or, failing one, the one the log's `signer` entry carries,
+//! and the replay takes a verdict only under the key it decided on itself. The replay still computes every link itself, and
 //! takes a worker's verdict only for the seal and link it computed, checking any other seal in place:
 //! the verdict it acts on is always `CommandSeal::verify` of its own inputs, for the command it applies
 //! next, so a seal that fails fails at the same command with the same error as a replay that checks
@@ -18,15 +20,19 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use engine_core::eip712::B256;
+use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 use serde::Deserialize;
 use tracing::{info, warn};
 
 use crate::log::command_seal::{checkpoint_link, command_link};
 use crate::log::segments::list_segments;
-use crate::log::{CommandSeal, LogEntry, Stop, parse_line, read_lines};
+use crate::log::{CommandSeal, LogEntry, PqSeal, Stop, parse_line, read_lines};
 
 /// How many commands the reader may pass that the replay has not reached.
 const AHEAD: usize = 1024;
+/// How many `pq` seals the reader may pass that the replay has not reached.
+const AHEAD_PQ: usize = 64;
 
 /// How many threads check command seals ahead of a replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -59,6 +65,10 @@ pub(crate) struct SealsAhead {
 struct Live {
     /// Each command the reader passes, in log order.
     found: Receiver<Found>,
+    /// The seq and job of each `pq` seal the reader passes, in log order.
+    found_pq: Receiver<(u64, u64)>,
+    /// A `pq` seal the reader passed that the replay has not reached.
+    next_pq: Option<(u64, u64)>,
     /// The workers' verdicts, as they finish them: one for each job, and a job only for a command the
     /// reader passed and the replay has not reached, so `found`'s bound and the job queue's bound them.
     verdicts: Receiver<Verdict>,
@@ -78,18 +88,23 @@ struct Found {
     job: Option<u64>,
 }
 
-/// A seal for a worker to check over `link`, numbered in the order the reader found it.
+/// A seal for a worker to check, numbered in the order the reader found it.
 struct Job {
     id: u64,
-    seal: CommandSeal,
-    link: B256,
+    subject: Subject,
 }
 
-/// A worker's verdict on job `job`'s seal over its link: `None` when the check panicked.
+/// What a worker checks: a command's seal over its link, or a `pq` seal under its signer's key.
+#[derive(PartialEq)]
+enum Subject {
+    Command { seal: CommandSeal, link: B256 },
+    Pq { seal: PqSeal, key: PqPublicKey },
+}
+
+/// A worker's verdict on job `job`'s subject: `None` when the check panicked.
 struct Verdict {
     job: u64,
-    seal: CommandSeal,
-    link: B256,
+    subject: Subject,
     result: Option<anyhow::Result<()>>,
 }
 
@@ -171,13 +186,20 @@ impl SealsAhead {
     /// at or after `from`, whose link follows `link`, and `workers` checking the seals it finds. `None`
     /// when the log cannot be read a second time (`readable_twice`) or a thread cannot start: the replay
     /// then checks every seal in place.
-    pub(crate) fn start(path: &Path, from: u64, link: B256, workers: ReplayWorkers) -> Option<Self> {
+    pub(crate) fn start(
+        path: &Path,
+        from: u64,
+        link: B256,
+        workers: ReplayWorkers,
+        keys: BTreeMap<AccountId, PqPublicKey>,
+    ) -> Option<Self> {
         if !readable_twice(path) {
             info!(path = %path.display(), "the replay checks each command seal in place: the log cannot be read a second time");
             return None;
         }
         let workers = workers.0.get();
         let (found_tx, found) = sync_channel(AHEAD);
+        let (found_pq_tx, found_pq) = sync_channel(AHEAD_PQ);
         let (jobs_tx, jobs) = sync_channel(2 * workers);
         let (verdicts_tx, verdicts) = channel();
         // The workers take their jobs from one queue.
@@ -185,6 +207,8 @@ impl SealsAhead {
         let stop = Arc::new(AtomicBool::new(false));
         let mut live = Live {
             found,
+            found_pq,
+            next_pq: None,
             verdicts,
             next: None,
             arrived: BTreeMap::new(),
@@ -194,7 +218,7 @@ impl SealsAhead {
         let path = path.to_owned();
         let reader = thread::Builder::new()
             .name("seal-reader".into())
-            .spawn(move || read(&path, (from, link), &stop, found_tx, jobs_tx));
+            .spawn(move || read(&path, (from, link), &stop, (found_tx, found_pq_tx), (jobs_tx, keys)));
         let spawned = reader.map(|reader| live.threads.0.push(reader)).and_then(|()| {
             (0..workers).try_for_each(|n| {
                 let (jobs, verdicts) = (jobs.clone(), verdicts_tx.clone());
@@ -238,6 +262,19 @@ impl SealsAhead {
         seal.verify(link)
     }
 
+    /// `seal.verify(key)`: the workers' verdict when they checked this seal under this key, waited for while
+    /// they may still give it, and otherwise checked in place.
+    /// Error cases:
+    /// - as `PqSeal::verify`
+    pub(crate) fn verify_pq(&mut self, seal: &PqSeal, key: &PqPublicKey) -> anyhow::Result<()> {
+        if let Some(verdict) = self.live.as_mut().and_then(|live| live.take_pq(seal, key)) {
+            self.ahead += 1;
+            return verdict;
+        }
+        self.in_place += 1;
+        seal.verify(key)
+    }
+
     /// How many seals' verdicts the replay took from the workers.
     #[cfg(test)]
     pub(crate) fn taken_ahead(&self) -> u64 {
@@ -270,20 +307,54 @@ impl Live {
             return Ahead::InPlace;
         }
         let Some(job) = found.job else { return Ahead::InPlace };
-        let verdict = loop {
-            if let Some(verdict) = self.arrived.remove(&job) {
-                break verdict;
+        let Some(verdict) = self.verdict(job) else { return Ahead::InPlace };
+        match (verdict.subject, verdict.result) {
+            (Subject::Command { seal: checked, link: over }, Some(result)) if checked == *seal && over == link => {
+                Ahead::Verdict(result)
             }
-            match self.verdicts.recv() {
-                Ok(verdict) => {
-                    self.arrived.insert(verdict.job, verdict);
-                }
-                Err(_) => return Ahead::InPlace,
+            _ => Ahead::InPlace,
+        }
+    }
+
+    /// The workers' verdict on `seal` under `key`, when the reader has passed it; `None` when it has not, or they
+    /// checked it under another key, and the replay checks it in place. Seals name rising seqs, so one the reader
+    /// passed below `seal`'s is one the replay checked in place, and one above it is the replay's next. Nothing
+    /// here waits for the reader.
+    fn take_pq(&mut self, seal: &PqSeal, key: &PqPublicKey) -> Option<anyhow::Result<()>> {
+        let job = loop {
+            let (seq, job) = match self.next_pq.take() {
+                Some(next) => next,
+                None => self.found_pq.try_recv().ok()?,
+            };
+            if seq == seal.seq {
+                break job;
+            }
+            if seq > seal.seq {
+                self.next_pq = Some((seq, job));
+                return None;
             }
         };
-        match verdict.result {
-            Some(result) if verdict.seal == *seal && verdict.link == link => Ahead::Verdict(result),
-            _ => Ahead::InPlace,
+        let verdict = self.verdict(job)?;
+        match (verdict.subject, verdict.result) {
+            (Subject::Pq { seal: checked, key: under }, Some(result)) if checked == *seal && under == *key => {
+                Some(result)
+            }
+            _ => None,
+        }
+    }
+
+    /// Job `job`'s verdict, waited for while the workers may still give it. Jobs are taken in the order the reader
+    /// found them, so the verdicts of earlier jobs the replay passed over are dropped.
+    fn verdict(&mut self, job: u64) -> Option<Verdict> {
+        loop {
+            if let Some(verdict) = self.arrived.remove(&job) {
+                self.arrived = self.arrived.split_off(&job);
+                return Some(verdict);
+            }
+            let verdict = self.verdicts.recv().ok()?;
+            if verdict.job >= job {
+                self.arrived.insert(verdict.job, verdict);
+            }
         }
     }
 }
@@ -302,9 +373,17 @@ fn readable_twice(path: &Path) -> bool {
 
 /// The reader: from the first command at or after `from`, chains each command's link from `link` as
 /// the replay does, restarting at each checkpoint, sends each sealed command's seal and link to the
-/// workers as a job and each command to the replay. It stops at the log's end, at an entry it cannot
-/// read, from which the replay checks in place, or once the replay is done (`stop`).
-fn read(path: &Path, (from, link): (u64, B256), stop: &AtomicBool, found: SyncSender<Found>, jobs: SyncSender<Job>) {
+/// workers as a job and each command to the replay, and each `pq` seal with its signer's key, from `keys`
+/// or else the log's `signer` entry, to the workers and its job to the replay. It stops at the log's end, at
+/// an entry it cannot read, from which the replay checks in place, or once the replay is done (`stop`).
+fn read(
+    path: &Path,
+    (from, link): (u64, B256),
+    stop: &AtomicBool,
+    (found, found_pq): (SyncSender<Found>, SyncSender<(u64, u64)>),
+    (jobs, mut keys): (SyncSender<Job>, BTreeMap<AccountId, PqPublicKey>),
+) {
+    let given: Vec<AccountId> = keys.keys().copied().collect();
     let (mut link, mut started, mut jobs_sent) = (Some(link), false, 0);
     // The read ends at the log's end or at what stops it; either way the replay checks the rest in place.
     let _ = each_entry(path, from, stop, |entry| {
@@ -318,7 +397,7 @@ fn read(path: &Path, (from, link): (u64, B256), stop: &AtomicBool, found: SyncSe
                 link = link.and_then(|link| command_link(link, &command).ok());
                 let job = match (command.seal, link) {
                     (Some(seal), Some(link)) => {
-                        jobs.send(Job { id: jobs_sent, seal, link }).map_err(|_| Stop)?;
+                        jobs.send(Job { id: jobs_sent, subject: Subject::Command { seal, link } }).map_err(|_| Stop)?;
                         jobs_sent += 1;
                         Some(jobs_sent - 1)
                     }
@@ -327,7 +406,24 @@ fn read(path: &Path, (from, link): (u64, B256), stop: &AtomicBool, found: SyncSe
                 found.send(Found { seq, job }).map_err(|_| Stop)?;
             }
             LogEntry::Checkpoint(checkpoint) if started => link = checkpoint_link(&checkpoint).ok(),
-            LogEntry::Checkpoint(_) | LogEntry::Withdrawal(_) => {}
+            LogEntry::Signer(entry) if !given.contains(&entry.signer) => {
+                if let Ok(key) = entry.key() {
+                    keys.insert(entry.signer, key);
+                }
+            }
+            LogEntry::Pq(seal) if started => {
+                if let Some(key) = keys.get(&seal.signer).cloned() {
+                    let seq = seal.seq;
+                    jobs.send(Job { id: jobs_sent, subject: Subject::Pq { seal, key } }).map_err(|_| Stop)?;
+                    found_pq.send((seq, jobs_sent)).map_err(|_| Stop)?;
+                    jobs_sent += 1;
+                }
+            }
+            LogEntry::Checkpoint(_)
+            | LogEntry::Withdrawal(_)
+            | LogEntry::Pq(_)
+            | LogEntry::Mac(_)
+            | LogEntry::Signer(_) => {}
         }
         Ok(())
     });
@@ -337,9 +433,13 @@ fn read(path: &Path, (from, link): (u64, B256), stop: &AtomicBool, found: SyncSe
 fn check(jobs: &Mutex<Receiver<Job>>, verdicts: &Sender<Verdict>) {
     loop {
         let job = jobs.lock().expect("no worker panics while it takes a job").recv();
-        let Ok(Job { id, seal, link }) = job else { return };
-        let result = panic::catch_unwind(AssertUnwindSafe(|| seal.verify(link))).ok();
-        if verdicts.send(Verdict { job: id, seal, link, result }).is_err() {
+        let Ok(Job { id, subject }) = job else { return };
+        let result = panic::catch_unwind(AssertUnwindSafe(|| match &subject {
+            Subject::Command { seal, link } => seal.verify(*link),
+            Subject::Pq { seal, key } => seal.verify(key),
+        }))
+        .ok();
+        if verdicts.send(Verdict { job: id, subject, result }).is_err() {
             return;
         }
     }

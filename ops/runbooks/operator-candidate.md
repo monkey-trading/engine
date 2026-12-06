@@ -1303,6 +1303,14 @@ sequencing from its copy at once if the copy holds the outgoing epoch's latest h
 latest checkpoint that the promotion fixed. `promotion_start_refused` pages a copy that cannot
 start, and the next promotion passes over that member.
 
+Once the outgoing operator's log carries ML-DSA seals, the promoted trading server first cuts its copy
+back to the outgoing signer's last `pq` seal that no command separates from the command it names. A
+log head, a member's confirmation and the promotion's own head stand only at such a seal, so the cut
+keeps every command a member confirmed, and every run of commands in the log ends on its signer's
+seal. It drops up to about a second of the failed operator's commands after that seal. Those commands
+were acknowledged to clients, but nothing shows that the operator's ML-DSA key covered them, so they
+cannot stand in a log whose every signer's run must end on its own seal.
+
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy
 back to the vault's anchor. Its checkpoints and payouts wait for the promotion's finality.

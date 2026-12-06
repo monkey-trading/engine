@@ -49,7 +49,13 @@ async fn the_tail_is_the_entries_after_the_tips_command() {
     stopped.await.unwrap().unwrap();
     node.stop().await;
     let entries = log_entries(&dir);
-    let LogEntry::Checkpoint(last) = entries.last().unwrap() else { panic!("the log ends at its final checkpoint") };
+    // The final checkpoint, which only the batch's journal MAC follows.
+    let last = entries.iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let last = last.expect("the log ends at its final checkpoint");
+    assert!(matches!(entries.last(), Some(LogEntry::Mac(_))), "the final checkpoint's batch ends with its MAC");
     let head = Head { seq: last.seq, root: last.root.clone() };
     let after = head.seq - 3;
 

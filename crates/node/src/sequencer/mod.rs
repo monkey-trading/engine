@@ -14,14 +14,15 @@ pub(crate) mod origin;
 mod recovery;
 pub(crate) mod replay;
 pub use replay::{
-    Replayed, ReplayedLog, replay, replay_path, replay_path_in_domain, replay_path_with_attested,
-    replay_path_with_trust, replay_with_signer,
+    Coverage, Expected, Identities, Replayed, ReplayedLog, replay, replay_path, replay_path_expecting,
+    replay_path_in_domain, replay_path_with_attested, replay_path_with_trust, replay_with_signer,
 };
 pub(crate) use replay::{replay_copy_from, replay_path_with_authorities};
 mod checkpoints;
 pub use crate::root_worker::ClaimAnswer;
 use checkpoints::publish::After;
 use checkpoints::{Gate, HandoverGate};
+pub(crate) mod journal;
 mod messages;
 pub use messages::{
     AccountPayouts, CheckWait, HandoverRefused, PayoutView, Query, Reissue, ReissueScreening, Request,
@@ -177,16 +178,11 @@ pub struct Sequencer {
     paced_waits: liveness::PacedWaits,
     /// A handover's stop parked while its final checkpoint waits, and when the wait runs out.
     handover_waits: Option<(tokio::sync::oneshot::Sender<anyhow::Result<()>>, Instant)>,
+    /// The log's MACs, ML-DSA seals and signer keys (`journal`).
+    journal: journal::Journal,
 }
 
 impl Sequencer {
-    /// Whether a detected log rollback froze sequencing: no stamp and no checkpoint is admitted,
-    /// and the drain writes no final checkpoint. The poster's latch, not the request queue, is
-    /// the source: it is set before the `Freeze` request travels.
-    fn frozen(&self) -> bool {
-        self.log_heads.as_ref().is_some_and(|publisher| publisher.freeze.frozen())
-    }
-
     /// Sequences requests until every sender is gone or an admitted handover stop ends the loop,
     /// then writes a final checkpoint. Each batch, of at most `MAX_BATCH` requests, is written and
     /// its data synced before its replies, stream messages, and mark reports go out; one that
@@ -253,6 +249,7 @@ impl Sequencer {
                         self.custody_status(posted, health, lifecycle)?;
                     }
                     Request::RootWake => self.root_wake()?,
+                    Request::JournalWake => self.journal_wake()?,
                     Request::FinalCheckpoint(reply) => {
                         // Stopping for a handover is the checkpoint gate's call: refused, the node
                         // goes on sequencing; admitted, nothing after this request sequences and the
@@ -322,6 +319,7 @@ impl Sequencer {
                 self.maintain_catalog();
             }
         }
+        self.seal_log_end()?;
         self.flush()?;
         info!(seq = ?self.engine.last_seq(), "sequencer drained");
         Ok(())

@@ -295,7 +295,7 @@ fn apply_bench() {
                 rooted += at.elapsed();
                 assert_eq!(format!("{root}"), cp.root, "the root at seq {}", cp.seq);
             }
-            LogEntry::Withdrawal(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     })

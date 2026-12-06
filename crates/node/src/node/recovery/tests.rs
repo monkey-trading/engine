@@ -25,7 +25,7 @@ async fn a_start_counts_its_full_replay_with_or_without_snapshots() {
         write_log(&cfg, &key).await;
         let marks = marks::startup(&cfg, key.marks_key(), false).unwrap();
         let metrics = Metrics::new();
-        let recovered = recover(&cfg, &key, None, &marks, None, &metrics).await.unwrap();
+        let recovered = recover(&cfg, (&key, None), None, &marks, None, &metrics).await.unwrap();
         assert_eq!(recovered.log.snapshot_sequence(), None, "snapshots {snapshots}: a snapshot recovered the log");
         assert_eq!(metrics.full_replays.get(), 1, "snapshots {snapshots}: the full replay is not counted once");
     }

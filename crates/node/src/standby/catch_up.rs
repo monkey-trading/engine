@@ -161,6 +161,8 @@ fn signed_by(entry: &LogEntry, domain: CheckpointDomain, signers: &BTreeSet<Acco
             anyhow::ensure!(signers.iter().any(verifies), "the withdrawal is signed by no key the vault named");
             Ok(())
         }
+        // A seal is the replica's to check under the key the follower expects; a MAC and a key sign nothing here.
+        LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => Ok(()),
     }
 }
 
