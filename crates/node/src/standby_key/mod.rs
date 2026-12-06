@@ -1,5 +1,5 @@
-//! A rotation-set member's standby key (#595): a secp256k1 signing key, and the TLS key it would serve
-//! with, which the member's enclave generates for its current release and seals under that release
+//! A rotation-set member's standby key (#595): a hybrid signing key, secp256k1 and ML-DSA-65, and the TLS
+//! key it would serve with, which the member's enclave generates for its current release and seals under that release
 //! apart from the turn's keys, in a file of its own kind that never opens as them
 //! (`tee::release_file`), with the ACME account its standby certificate is ordered under once
 //! registered, so every start orders under that account. Another enclave vouches for it once its
@@ -28,6 +28,11 @@
 //!   states;
 //! - altering it, or giving another release's or kind's file its name, fails authenticated
 //!   decryption, and the start refuses.
+//!
+//! The seal is `engine.sealed-standby.v2`: the keys carry the ML-DSA-65 seed, so every message the key
+//! signs for its member is hybrid (`sign_hybrid`, `sign_status`), and its attestation binds
+//! the ML-DSA key's id (`vouch`). A file an earlier release sealed under v1 does not open as v2, and a
+//! sealed set without the seed does not load (`KeySet::enclave_key`).
 
 use std::fmt;
 use std::fs::File;
@@ -41,17 +46,17 @@ use rcgen::PublicKeyData as _;
 use sha2::{Digest as _, Sha256};
 use tracing::info;
 
-use crate::tee::EnclaveKey;
 use crate::tee::keys::{AccountSeal, AcmeAccount, KeySet};
 use crate::tee::release_file::{Kind, ReleaseFile, file_for};
 use crate::tee::sealing::{KeyStore, Platform, Release, Sealer};
+use crate::tee::{EnclaveKey, HybridSignature};
 
 pub(crate) mod chain;
 use chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, standby_state};
 pub(crate) mod vouch;
 
 /// The standby seal, whose tag opens neither the turn's keys nor another kind as standby keys.
-const STANDBY: Kind = Kind { tag: b"engine.sealed-standby.v1", suffix: "standby.json", what: "standby keys" };
+const STANDBY: Kind = Kind { tag: b"engine.sealed-standby.v2", suffix: "standby.json", what: "standby keys" };
 
 /// What a start finds of its standby keys.
 #[derive(Debug)]
@@ -200,23 +205,45 @@ impl StandbyKeys {
         AccountId(self.signing.address())
     }
 
-    /// Signs `digest` as it is, with no message prefix: 65-byte `r || s || v`, `v` in {27, 28}.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
+    /// The ML-DSA-65 key's public half, whose id the standby key's attestation binds.
+    pub(crate) fn pq_public_key(&self) -> &engine_wire::PqPublicKey {
+        self.signing.pq_public_key()
+    }
+
+    /// The hybrid identity the key's messages verify under: its address and its ML-DSA-65 key.
+    #[cfg(test)]
+    pub(crate) fn identity(&self) -> engine_wire::Signer {
+        engine_wire::Signer::hybrid(self.signing.address(), self.signing.pq_public_key().clone())
+    }
+
+    /// Signs `digest` as it is, with no message prefix, with the ECDSA half alone: 65-byte
+    /// `r || s || v`, `v` in {27, 28}. Its callers each name, in an `#[expect]`, why one message stays
+    /// classical.
+    #[expect(clippy::disallowed_methods, reason = "the standby key's ECDSA primitive, refused at its callers")]
     pub(crate) fn sign(&self, digest: [u8; 32]) -> Signature {
         self.signing.sign_digest(digest).parse().expect("sign_digest writes 65 bytes of 0x hex")
     }
 
-    /// The signature over a member's copy's `status` for the deployment of `chain_id` and `vault`, in
-    /// answer to `nonce`, which the operator's liveness rule asks for.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
+    /// The hybrid signature over a member message's digest: a handover or secrets request's
+    /// (`handover::member_digest`), or a log-check answer's (`log_check::answer_digest`).
+    /// Error cases:
+    /// - AWS-LC fails to sign
+    pub(crate) fn sign_hybrid(&self, digest: [u8; 32]) -> anyhow::Result<HybridSignature> {
+        self.signing.sign_hybrid(digest)
+    }
+
+    /// The hybrid signature over a member's copy's `status` for the deployment of `chain_id` and
+    /// `vault`, in answer to `nonce`, which the operator's liveness rule asks for.
+    /// Error cases:
+    /// - AWS-LC fails to sign
     pub(crate) fn sign_status(
         &self,
         status: &crate::liveness::Status,
         (chain_id, vault): (u64, alloy::primitives::Address),
         member: AccountId,
         nonce: &[u8; 32],
-    ) -> Signature {
-        self.sign(status.digest(chain_id, vault, member, nonce))
+    ) -> anyhow::Result<HybridSignature> {
+        self.signing.sign_hybrid(status.digest(chain_id, vault, member, nonce))
     }
 
     /// The TLS key the member would serve with once promoted, which its standby certificate is for.

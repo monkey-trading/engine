@@ -168,4 +168,13 @@ impl crate::handover::quorum::ReleaseQuorum for Majority {
         let rotation = self.reads.lock().unwrap().rotation.unwrap_or(mirrored);
         Box::pin(async move { Ok(rotation) })
     }
+
+    /// No holder's admission reads it.
+    fn promotable<'a>(
+        &'a self,
+        _at: &'a Observation,
+        _candidate: AccountId,
+    ) -> futures_util::future::BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
+        Box::pin(async { anyhow::bail!("the holder's tests read no promotable standby key") })
+    }
 }

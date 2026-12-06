@@ -336,7 +336,8 @@ impl Node {
         let (samples, samples_rx) = watch::channel(Some(sample_around(clock.as_ref())));
         let trusted = TrustedClock::new(clock.clone(), samples_rx.clone(), dev_config().time.max_drift);
         let asking = store.map(|store| {
-            (tokio::spawn(setup::asker(chain, &tx, asked.clone(), (&store, key.clone()), trusted).run()), asked)
+            let asker = setup::asker((chain, &custody_cfg), &tx, asked.clone(), (&store, key.clone()), trusted);
+            (tokio::spawn(asker.run()), asked)
         });
         let unlimited = |_: RateLimit| Quota::per_second(NonZeroU32::MAX);
         let state = ApiState {

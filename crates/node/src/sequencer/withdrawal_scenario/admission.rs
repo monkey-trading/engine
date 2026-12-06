@@ -17,7 +17,8 @@ use crate::tee::sealing::{MockSealer, Release};
 /// - the standby key cannot be opened or sealed, or the admission cannot be written
 pub(super) fn admit(dir: &Path, release: Release, signer: &SigningKey, vault: Address) -> anyhow::Result<()> {
     let sealer = Box::new(MockSealer { launch_digest: release.launch_digest });
-    let key = StandbyKeys::open_or_seal(dir, sealer, release.config_sha256)?.address();
+    let keys = StandbyKeys::open_or_seal(dir, sealer, release.config_sha256)?;
+    let key = (keys.address(), keys.pq_public_key().key_id());
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) };
     let admission = Admission::sign(signer, domain, key, release.id());
     std::fs::write(dir.join(ADMISSION_FILE), serde_json::to_vec(&admission)?)?;

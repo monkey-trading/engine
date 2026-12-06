@@ -4,7 +4,7 @@
 //! sends and reads it, and raises `handover_classical_kem`. It refuses a holder naming any other KEM before it sends a
 //! request.
 
-mod frozen;
+pub(super) mod frozen;
 use frozen::{Handed, hold};
 
 use super::*;
@@ -76,7 +76,7 @@ async fn a_holder_refuses_a_request_naming_no_kem_or_another_before_it_stops() {
 }
 
 /// The vault naming the successor's release, with `signer` as its signer.
-fn vault_naming(successor: &NodeConfig, signer: AccountId) -> Vault {
+pub(super) fn vault_naming(successor: &NodeConfig, signer: AccountId) -> Vault {
     let named = CurrentRelease { id: vault_release(successor).id(), generation: GENERATION };
     Vault {
         signer,
@@ -115,7 +115,10 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_x_wing_once_over_x
     assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("handover_classical_kem", "WARN"));
     assert_eq!(alert["what"], "keys");
     assert!(alert["holder"].contains("handover request v3"), "{alert:?}");
-    assert!(alerts.try_recv().is_err(), "one Warning for the one handover");
+    // A holder from before X-Wing is from before hybrid signatures too.
+    let signatures = alerts.try_recv().expect("the signatures' Warning");
+    assert_eq!((signatures["alert"].as_str(), signatures["what"].as_str()), ("handover_classical_signatures", "keys"));
+    assert!(alerts.try_recv().is_err(), "one Warning of each for the one handover");
 }
 
 /// A tail request, a turn's take bound to its assignment and signed with the member's standby key, and both at once, in
@@ -187,6 +190,7 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
                 standby: true,
                 kem: Some(0x0020),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
+                signatures: Some(crate::handover::SIGNATURES),
             };
             send(&mut stream, &challenge).await.unwrap();
             receive::<Request>(&mut stream).await.is_ok()
@@ -204,6 +208,6 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
 }
 
 /// The release the vault names for `successor`.
-fn vault_release(successor: &NodeConfig) -> Release {
+pub(super) fn vault_release(successor: &NodeConfig) -> Release {
     Release { launch_digest: UPGRADE, config_sha256: successor.file_sha256 }
 }

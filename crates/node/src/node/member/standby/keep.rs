@@ -45,7 +45,10 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 }
             }
             let (answering, metrics, sends) = (self.answering.clone(), self.metrics.clone(), self.sends.clone());
-            match Standby::open(self.cfg, &self.start, answering, metrics, sends, self.clock.clone()).await {
+            // The attestation the member link serves from its first answer is quoted at trusted time.
+            let reached = self.reached().await.inspect_err(|e| warn!("no trusted time to quote at: {e:#}")).ok();
+            let timing = (self.clock.clone(), self.collateral.clone(), reached);
+            match Standby::open(self.cfg, &self.start, answering, metrics, sends, timing).await {
                 Ok((opened, promotion)) => {
                     // Until the follower links the copy, an operator that handed its keys over answers
                     // from its log's last command: the successor may have no other member to ask.
@@ -97,10 +100,12 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         // A member makes its standby key promotable only over a copy its start would serve under this config.
         let copy = follower.as_ref().map(|(replica, ..)| replica.replica().engine());
         let served = crate::carry::boot::serves_copy(self.cfg, copy);
-        if served && let Ok(reached) = self.reached().await {
-            if let Some(sample) = self.sample {
-                open.sampled(sample);
-            }
+        let reached = self.reached().await;
+        // The member link's vouches and the attestation's task read the time whether or not the key registers.
+        if let Some(sample) = self.sample {
+            open.sampled(sample);
+        }
+        if served && let Ok(reached) = reached {
             open.register(&Quoting::from(&self.cfg.tee), self.attestor.as_ref(), reached, operator).await;
         }
         Ok(Kept::Follow)

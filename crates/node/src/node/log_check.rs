@@ -241,10 +241,11 @@ pub(super) fn setup(store: Option<&Arc<KeyStore>>) -> (Option<LogCheckSetup>, Op
     (Some(LogCheckSetup { store: store.clone(), due }), Some(asking))
 }
 
-/// Spawns the asking for the checks `due` publishes, reading the vault `[checkpoints]` names, signing
-/// each question with `key`, and verifying quotes against `store`'s platform at `trusted` time.
+/// Spawns the asking for the checks `due` publishes, reading the vault `[checkpoints]` names, and each
+/// member's promotable standby key through the custody quorum, signing each question with `key`, and
+/// verifying quotes against `store`'s platform at `trusted` time.
 /// Error cases:
-/// - the vault's client cannot be built, or the vault address does not parse
+/// - the vault's client or the custody quorum cannot be built, or the vault address does not parse
 pub(super) fn spawn(
     cfg: &NodeConfig,
     tasks: &mut JoinSet<TaskResult>,
@@ -258,7 +259,8 @@ pub(super) fn spawn(
     };
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
     let platform = (domain, cfg.tee.provider, cfg.tee.cpu_models.clone(), store.platform());
-    let asker = Asker::new(vault, sequencer, due, platform, key.clone(), trusted);
+    let quorum = Arc::new(crate::custody::ReleaseReader::connect_log_check(&cfg.custody)?);
+    let asker = Asker::new((vault, quorum), sequencer, due, platform, key.clone(), trusted);
     tasks.spawn(async move { ("log check", asker.run().await) });
     Ok(())
 }

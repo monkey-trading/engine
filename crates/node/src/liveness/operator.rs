@@ -155,8 +155,8 @@ pub(crate) struct Operator<C, A> {
     /// What a member's standby key's attestation is checked against; `None` without sealed keys,
     /// when only promotable keys count.
     pub platform: Option<PeerChecks>,
-    /// The attested keys it verified, which a failed re-check keeps (`attested`).
-    pub kept: attested::Kept,
+    /// The standby keys it verified, which a failed re-check keeps (`attested`): the process's, across its turns.
+    pub kept: Arc<attested::Kept>,
 }
 
 impl<C: StandbyChain, A: Asking> Operator<C, A> {
@@ -481,6 +481,7 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
 mod assess;
 pub(crate) use assess::assess;
 mod attested;
+pub(crate) use attested::Kept;
 mod episodes;
 use episodes::{Episodes, resolve};
 mod fencing;

@@ -12,10 +12,12 @@ use engine_core::eip712;
 use k256::ecdsa::SigningKey;
 
 use super::assignment::logged;
+use super::requester::{standby_of, standby_signed};
 use crate::handover::Requester;
 use crate::handover::assigned::{Assigned, Binding, Reason};
+use crate::handover::signatures::standby_report_data;
 use crate::handover::tail::version_name;
-use crate::handover::{bound_report_data, member_digest};
+use crate::handover::{StandbySignature, bound_report_data, member_digest};
 use crate::secrets::tests::operator_key;
 use crate::standby_key::StandbyKeys;
 
@@ -39,7 +41,7 @@ async fn an_enclave_on_the_members_release_without_its_standby_key_gets_no_keys(
     let other = Requester { key: Arc::new(other), admission: None };
     exchange.assignments.set(Some(exchange.member_skip(turn, key, Some(exchange.requesting.keys.address()))));
     for (what, requester, refusal) in [
-        ("no standby signature", None, "carries no signature by a standby key"),
+        ("no standby signature", None, "carries no hybrid signature by a standby key"),
         ("another standby key", Some(&other), "promotable standby key is"),
     ] {
         let err = exchange.take_signed(requester).await.err().unwrap_or_else(|| panic!("{what}: the keys moved"));
@@ -55,13 +57,13 @@ async fn an_enclave_on_the_members_release_without_its_standby_key_gets_no_keys(
         .connect_signed(binding, |report_data| {
             let mut recorded = *report_data;
             recorded[0] ^= 1;
-            Some(member.sign(member_digest(domain, &recorded)).to_string())
+            Some(standby_signed(&member, member_digest(domain, &recorded)))
         })
         .await;
     send(&mut stream, &request).await.unwrap();
     let reply = timeout(Duration::from_secs(5), receive(&mut stream)).await.expect("no answer in time").unwrap();
     let Reply::Refused { reason } = reply else { panic!("keys for a signature over another request") };
-    assert!(reason.contains("promotable standby key is"), "{reason}");
+    assert!(reason.contains("standby signature is not standby key"), "{reason}");
     exchange.assert_kept("a signature over another request");
 }
 
@@ -192,12 +194,13 @@ impl Exchange {
         assert!(std::fs::read_dir(&self.successor_dir).is_err(), "{what}: the successor sealed keys");
     }
 
-    /// Connects as a successor running `UPGRADE` bound to `binding`, and builds its request for the keys
-    /// with the standby signature `sign` makes of the request's report data: the stream and the request.
+    /// Connects as a successor running `UPGRADE` bound to `binding`, and builds its request for the keys, its
+    /// report data bound to the successor's standby key, with the standby signature `sign` makes of that report
+    /// data: the stream and the request.
     async fn connect_signed(
         &self,
         binding: Binding,
-        sign: impl FnOnce(&[u8; 64]) -> Option<String>,
+        sign: impl FnOnce(&[u8; 64]) -> Option<StandbySignature>,
     ) -> (TcpStream, Request) {
         let mut stream = TcpStream::connect(&self.address).await.unwrap();
         let challenge: Challenge = receive(&mut stream).await.unwrap();
@@ -208,6 +211,8 @@ impl Exchange {
         let config = self.successor.file_sha256;
         let report_data = request_report_data(self.domain(), &challenge, &public, &config, &reads);
         let report_data = bound_report_data(self.domain(), &report_data, &binding);
+        let (key, pq_key_id) = standby_of(&self.requesting.keys);
+        let report_data = standby_report_data(self.domain(), &report_data, key, &pq_key_id);
         let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
         let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
         let evidence = evidence::produce(&quoting, &MockAttestor, &platform, report_data).await.unwrap();
@@ -221,7 +226,9 @@ impl Exchange {
             reads,
             secrets_only: false,
             binding: Some(binding),
-            standby_signature: sign(&report_data),
+            signatures: Some(crate::handover::SIGNATURES),
+            standby: sign(&report_data),
+            standby_signature: None,
             admission: None,
             evidence,
         };

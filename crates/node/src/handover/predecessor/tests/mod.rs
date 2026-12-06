@@ -13,6 +13,7 @@ mod key_set;
 mod listener;
 mod member;
 mod secrets;
+mod signatures;
 mod snapshot;
 mod stop;
 mod successor;
@@ -222,8 +223,8 @@ async fn a_confirmation_by_another_key_ends_nothing_and_a_later_successor_reuses
     let (mut stream, report_data, request) = exchange.connect(exchange.successor.file_sha256).await;
     send(&mut stream, &request).await.unwrap();
     assert!(matches!(receive(&mut stream).await.unwrap(), Reply::Keys { .. }));
-    let forged = EnclaveKey::generate().sign_digest(confirm_digest(exchange.domain(), &report_data));
-    send(&mut stream, &Confirm { signature: forged }).await.unwrap();
+    let forged = EnclaveKey::generate().sign_hybrid(confirm_digest(exchange.domain(), &report_data)).unwrap();
+    send(&mut stream, &Confirm { signature: forged.ecdsa, pq_signature: Some(forged.pq) }).await.unwrap();
     assert!(receive::<Reply>(&mut stream).await.is_err(), "a forged confirmation was acknowledged");
     assert!(!exchange.run.is_finished(), "a forged confirmation ended the predecessor");
 
@@ -373,38 +374,6 @@ impl Exchange {
             majority,
             requesting,
         }
-    }
-
-    /// Connects as a successor running `UPGRADE`, takes the connection's challenge, and builds a
-    /// request that names the successor's config but whose quote binds `quoted`: the stream, the
-    /// report data, and the request.
-    async fn connect(&self, quoted: [u8; 32]) -> (TcpStream, [u8; 64], Request) {
-        let mut stream = TcpStream::connect(&self.address).await.unwrap();
-        let challenge: Challenge = receive(&mut stream).await.unwrap();
-        let challenge: [u8; 32] = hex::decode(challenge.nonce).unwrap().try_into().unwrap();
-        let (_, public) = <Kx as hpke::Kem>::gen_keypair();
-        let public = hpke::Serializable::to_bytes(&public).to_vec();
-        let reads = crate::handover::tail::version_name(engine_core::protocol::ProtocolVersion::LATEST);
-        let report_data = request_report_data(self.domain(), &challenge, &public, &quoted, &reads);
-        let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
-        let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
-        let evidence = evidence::produce(&quoting, &MockAttestor, &platform, report_data).await.unwrap();
-        let config_sha256 = hex::encode(self.successor.file_sha256);
-        let message = Request {
-            public_key: hex::encode(&public),
-            kem: Some(KEM_ID),
-            key_set: Some(crate::handover::KEY_SET_FORMAT),
-            config_sha256,
-            log_tip: None,
-            tail: None,
-            reads,
-            secrets_only: false,
-            binding: None,
-            standby_signature: self.standby_signature(&report_data),
-            admission: self.requester().admission,
-            evidence,
-        };
-        (stream, report_data, message)
     }
 
     /// The successor's release: `UPGRADE` running its config.

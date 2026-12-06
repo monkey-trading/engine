@@ -36,12 +36,13 @@ const OWN: AccountId = AccountId([0x0e; 20]);
 type Answering = (AccountId, Arc<EnclaveKey>, Option<Status>);
 
 /// Members that answer their status as a test sets it, by endpoint, after the delay a test sets, and
-/// their standby key's attestation.
+/// their standby key's attestation, and the endpoints whose statuses carry another key's ML-DSA-65 half.
 #[derive(Clone, Default)]
 struct Members(
     Arc<Mutex<BTreeMap<String, Answering>>>,
     Arc<Mutex<BTreeMap<String, Duration>>>,
     Arc<Mutex<BTreeMap<String, crate::standby_key::vouch::VouchRequest>>>,
+    Arc<Mutex<std::collections::BTreeSet<String>>>,
 );
 
 impl Asking for Members {
@@ -58,9 +59,17 @@ impl Asking for Members {
         let Request::Status { epoch, nonce } = request else { anyhow::bail!("only statuses") };
         let status = Status { epoch: *epoch, ..status.context("the copy is not durable")? };
         let digest = status.digest(DOMAIN.standby.chain_id, DOMAIN.standby.vault, member, &nonce.0);
-        Ok(Reply::Status { member, status, signature: key.sign_digest(digest).parse()? })
+        let signed = key.sign_hybrid(digest)?;
+        let pq_signature = match self.3.lock().unwrap().contains(endpoint) {
+            true => EnclaveKey::generate().sign_hybrid(digest)?.pq,
+            false => signed.pq,
+        };
+        Ok(Reply::Status { member, status, signature: signed.ecdsa.parse()?, pq_signature: Some(pq_signature) })
     }
 }
+
+/// The sequencer a rule asks for its prefixes.
+type Sequencer = mpsc::Sender<SequencerRequest>;
 
 /// What a test drives and reads of a running operator rule.
 struct Rig {
@@ -357,6 +366,21 @@ impl Rig {
 
     /// `spawn`, for an operator a promotion read at block `floor` made.
     fn promoted(tip: u64, floor: u64) -> Self {
+        Self::keeping(tip, floor, Arc::default())
+    }
+
+    /// `promoted`, keeping the standby keys of `kept`, as the process's earlier turns left them.
+    fn keeping(tip: u64, floor: u64, kept: Arc<Kept>) -> Self {
+        let (operator, sequencer, rig) = Self::built(tip, floor, kept);
+        let task = tokio::spawn(async move {
+            let _sequencer = sequencer;
+            operator.run().await
+        });
+        Self { task, ..rig }
+    }
+
+    /// `keeping`'s rule not yet running, with the sequencer it asks, beside what a test drives and reads of it.
+    fn built(tip: u64, floor: u64, kept: Arc<Kept>) -> (Operator<Arc<FakeChain>, Members>, Sequencer, Self) {
         let key = EnclaveKey::test_key();
         let member_key = Arc::new(EnclaveKey::generate());
         let chain = Arc::new(FakeChain::new(ChainState {
@@ -413,13 +437,10 @@ impl Rig {
             read_every: TEST_POLL,
             floor,
             platform,
-            kept: Default::default(),
+            kept,
         };
-        let task = tokio::spawn(async move {
-            let _sequencer = sequencer;
-            operator.run().await
-        });
-        Self { chain, members, gate, signing, _released: released, clock, prefixes, task }
+        let task = tokio::spawn(async { Ok(()) });
+        (operator, sequencer, Self { chain, members, gate, signing, _released: released, clock, prefixes, task })
     }
 
     /// The member's copy is durable through `seq`, with this log's link there.
@@ -460,4 +481,5 @@ mod attested;
 mod copies;
 mod exemptions;
 mod members;
+mod promotable;
 mod rounds;

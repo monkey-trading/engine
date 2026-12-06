@@ -18,12 +18,13 @@ use crate::clock::Clock;
 use crate::config::{NodeConfig, TimeSection};
 use crate::handover::Requester;
 use crate::handover::assigned::Assigned;
-use crate::handover::evidence::{CollateralCache, PREFETCH_REUSE};
+use crate::handover::evidence::CollateralCache;
 use crate::history::HistoryPlan;
 use crate::log_check::answer::{Answering, CheckedHeads};
 use crate::log_heads::{Head, PostedHeads};
 use crate::metrics::Metrics;
 use crate::node::keys::{KeyStart, attestor_for, sealer};
+use crate::node::member::standby::attestation::COLLATERAL_REUSE;
 use crate::node::price_feeds::Warm;
 use crate::node::ready::Start;
 use crate::node::secrets::Delivered;
@@ -220,9 +221,9 @@ pub(crate) struct Member<'a, C = CheckpointRpc, H = PostedHeads, T = Roughtime> 
     time: T,
     sealer: Box<dyn Sealer>,
     attestor: Box<dyn Attestor>,
-    /// The collateral of its quotes, fetched before each take of its turn connects and reused across
-    /// its attempts.
-    collateral: CollateralCache,
+    /// The collateral of its quotes, fetched by its standby attestation's refresh ahead of each boundary, or
+    /// before each take of its turn connects, and reused across its attempts.
+    collateral: Arc<CollateralCache>,
     release: Release,
     sample: Option<Sample>,
     /// The operator's start flags, which open the sealed certificate as a start does.
@@ -272,9 +273,10 @@ impl<'a> Member<'a> {
         let release = Release { launch_digest: sealer.platform()?.launch_digest, config_sha256: cfg.file_sha256 };
         let attestor = attestor_for(cfg.tee.provider, &GuestClock::default())?;
         let (heads, time) = (PostedHeads::new(cfg)?, Roughtime { time: cfg.time.clone(), clock: clock.clone() });
-        let checked = CheckedHeads::default();
+        let (checked, operator_keys) = (CheckedHeads::default(), crate::standby::HeldKeys::default());
         let quoting = attestor_for(cfg.tee.provider, &GuestClock::default())?;
-        let answering = Answering::new(cfg, quoting, sealer.platform()?, checked.clone())?.map(Arc::new);
+        let answering =
+            Answering::new(cfg, quoting, sealer.platform()?, (checked.clone(), operator_keys.clone()))?.map(Arc::new);
         let fallback = turn::Fallback::for_config(cfg)?;
         Ok(Self {
             cfg,
@@ -284,7 +286,7 @@ impl<'a> Member<'a> {
             time,
             sealer,
             attestor,
-            collateral: CollateralCache::new(PREFETCH_REUSE),
+            collateral: Arc::new(CollateralCache::new(COLLATERAL_REUSE)),
             release,
             sample: None,
             start: start.clone(),
@@ -292,7 +294,7 @@ impl<'a> Member<'a> {
             episodes: Default::default(),
             stopping: Arc::default(),
             checked,
-            operator_keys: Default::default(),
+            operator_keys,
             answering,
             fallback,
             sends,
@@ -322,9 +324,10 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
         let attestor: Box<dyn Attestor> = Box::new(crate::tee::MockAttestor);
         let start = KeyStart { mock_launch_digest: Some(release.launch_digest), ..Default::default() };
         let episodes = Default::default();
-        let checked = CheckedHeads::default();
+        let (checked, operator_keys) = (CheckedHeads::default(), crate::standby::HeldKeys::default());
         let platform = sealer.platform().unwrap();
-        let answering = Answering::new(cfg, Box::new(crate::tee::MockAttestor), platform, checked.clone()).unwrap();
+        let held = (checked.clone(), operator_keys.clone());
+        let answering = Answering::new(cfg, Box::new(crate::tee::MockAttestor), platform, held).unwrap();
         Self {
             cfg,
             metrics,
@@ -333,7 +336,7 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
             time,
             sealer,
             attestor,
-            collateral: CollateralCache::new(PREFETCH_REUSE),
+            collateral: Arc::new(CollateralCache::new(COLLATERAL_REUSE)),
             release,
             sample: None,
             start,
@@ -341,7 +344,7 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
             episodes,
             stopping: Arc::default(),
             checked,
-            operator_keys: Default::default(),
+            operator_keys,
             answering: answering.map(Arc::new),
             fallback: Default::default(),
             sends: Arc::default(),
@@ -380,16 +383,19 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     }
 
     /// `until_turn`, answering the operator's log checks on the handover endpoint meanwhile
-    /// (`log_check::answer`); the endpoint is free again once it returns. Where the liveness rule's
-    /// standby side runs, its member link holds the endpoint and answers them (`liveness::link`).
+    /// (`log_check::answer`), signed by this release's standby key; the endpoint is free again once it
+    /// returns. Where the liveness rule's standby side runs, its member link holds the endpoint and
+    /// answers them (`liveness::link`).
     /// Error cases:
-    /// - see `until_turn`
+    /// - see `until_turn`, or the standby keys cannot be opened
     pub(crate) async fn until_turn_answering(&mut self) -> anyhow::Result<Turn> {
         let answering = self.answering.clone().filter(|_| !standby::applies(self.cfg));
         let Some(answering) = answering else { return self.until_turn().await };
+        // The answers carry this release's standby key's signature, as its handover requests do.
+        let Some(standby) = requester(self.cfg, &self.start)? else { return self.until_turn().await };
         tokio::select! {
             turn = self.until_turn() => turn,
-            never = answering.run() => match never {},
+            never = answering.run(&standby.key) => match never {},
         }
     }
 }

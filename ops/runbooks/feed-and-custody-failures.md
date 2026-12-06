@@ -655,6 +655,7 @@ and the operator list are read from the code.
 | Log-head turn read (before each post and at least every 30 s, twice every 70 s, in a turn) | 14 | 34,560 |
 | Checkpoint relayer's balance read (5 minutes) | 6 | 1,728 |
 | Operator's standby renewal (60 s, with `operator.rotation_enabled`) | 8 | 11,520 |
+| Operator's log check (at most 15 minutes, one member asked) | 10 | 960 |
 | Fallback fixer (30 s, `liveness.fallback_interval`, every node) | 14 | 40,320 |
 | Liveness caller (35 s, a quarter of the heartbeat interval, member between turns) | 16 | 39,497 |
 | Follow stint (16 s, member between turns) | 30 | 162,000 |
@@ -684,6 +685,19 @@ key. A member's liveness caller also reads once for each head its stream brings 
 newest head is old enough to relay. That happens only while the operator's own posts fail, so the
 counts leave it out.
 
+The liveness rule's member list also reads, for each attestation of a member's promotable standby key
+whose quote verifies, that candidate's registered release and the release's approval, at the same
+block, or, for a member whose link did not answer, at the latest agreed block with its first answered
+status. It checks an attestation whose quote failed again only once the member serves another, quoted
+once a turn, and once one verifies it keeps the key's ML-DSA-65 half and reads neither again, so the
+counts leave these reads out.
+
+The operator's log check reads, for each member it asks, the member's promotable standby key at the
+vault's finalized block once the providers hold that block final: the registry, its schedule and the key.
+It takes a check at most once a checkpoint, and a checkpoint waits for the last one's finality, about 15
+minutes on Arbitrum One, so the table counts one read every 15 minutes, of the one member that usually
+answers.
+
 The fallback fixer reads every 30 s because anyone may fix a turn's fallback block, a draw included,
 and the schedule's governance may replace the seed receiver at any time: the block's hash must then be
 recorded within 256 blocks, 64 s on Arbitrum One. Once a block is fixed it reads every 5 s until the
@@ -692,17 +706,17 @@ a send as slow as that poll still fit inside the 64 s.
 
 Per provider account, a day's load is the operator in effect's readers plus the other two members'.
 The operator's are the watcher, the liveness rule, the log-head reads, the relayer balance read, the
-standby renewal, the fixer and the seed relay. Each member's are the liveness caller, the follow
-stints, the fixer and the seed relay. While a turn names the operator, the harness counts 779,122
+standby renewal, the log check, the fixer and the seed relay. Each member's are the liveness caller, the follow
+stints, the fixer and the seed relay. While a turn names the operator, the harness counts 780,082
 calls a day before the seed relays and the operator list:
 
-- 437,122 `eth_call`
-- 258,521 `eth_getBlockByNumber`
-- 71,671 `eth_chainId`
+- 437,506 `eth_call`
+- 259,001 `eth_getBlockByNumber`
+- 71,767 `eth_chainId`
 - 11,520 `eth_getLogs`
 - 288 `eth_getBalance`
 
-The three seed relays add about 51,000, so the account sees about 830,000 calls a day, about 10 a
+The three seed relays add about 51,000, so the account sees about 831,000 calls a day, about 10 a
 second on average. The costs below count the seed relays' calls at the price of an `eth_call`.
 
 The seed relays' fork watch adds one `eth_call` to each provider a poll, about 4,300 a day for three nodes (more while it
@@ -716,18 +730,18 @@ calls. The harness counts 295,956 calls a day for three nodes then, about 346,00
 
 | Provider | Published limit | The load against it | Result |
 | --- | --- | --- | --- |
-| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 19 million units a day, 557 million a month, and about 215 a second on average | The free tier does not fit. Pay as you go fits, at about $292 a month. |
+| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 19 million units a day, 557 million a month, and about 215 a second on average | The free tier does not fit. Pay as you go fits, at about $293 a month. |
 | Infura | Free: 3,000,000 credits a day and 500 a second. Developer: 15,000,000 a day for $50 a month. Team: 75,000,000 a day for $225 a month ([pricing](https://docs.infura.io/get-started/pricing/), [plans](https://www.infura.io/pricing)). `eth_getBlockByNumber`, `eth_call` and `eth_getBalance` cost 80 credits, `eth_getLogs` 255 and `eth_chainId` 5 ([credit costs](https://docs.infura.io/get-started/pricing/credit-cost/)) | About 63 million credits a day | Team fits, at $225 a month, using 84% of its daily credits. The operator list's reads, when `registry.lens` is set, take it to about 88%. |
-| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 498 million units per 30 days, 25 million requests | The free tier does not fit. Pay as you go fits, at about $149 a month. |
+| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 499 million units per 30 days, 25 million requests | The free tier does not fit. Pay as you go fits, at about $150 a month. |
 | PublicNode | None published ([publicnode.com](https://www.publicnode.com/)) | | Cannot be budgeted. A free public endpoint can limit any client without notice, so it counts as a provider that may fail, never as one the quorum can rest on. |
 
 Check each limit on the provider's page before relying on it, because they change.
 
 **What fits.** The cheapest set that carries the load with room to spare is dRPC on pay as you go
-and Infura's Team plan, at about $374 a month together, with PublicNode as the third provider.
+and Infura's Team plan, at about $375 a month together, with PublicNode as the third provider.
 Infura's plan leaves about 16% of its daily credits spare, or 12% with the operator list, and a
 provider past its daily limit fails every read until the day resets. Alchemy on pay as you go, in
-Infura's place, costs about $441 a month with dRPC and has no daily limit. The quorum rests on the
+Infura's place, costs about $443 a month with dRPC and has no daily limit. The quorum rests on the
 two paid providers, and loses its majority whenever either of them fails, so a second paid provider
 in the third seat costs more and keeps a provider's failure from pausing crediting.
 

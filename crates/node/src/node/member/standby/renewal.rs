@@ -3,7 +3,9 @@
 //! left out of the rotation set an election close adopts. While it serves, the operator keeps its
 //! release's standby key, sealing a new one when it has none with authority, and registers it as a
 //! following member does, vouching for it with the vault's signer key it holds, then asking the
-//! turn's members. It runs no member link: the handover endpoint is the operator's own.
+//! turn's members. It runs no member link: the handover endpoint is the operator's own. It keeps the key's
+//! attestation beside its seal current as a member's task does (`attestation`), so the standby side that
+//! reopens once the operator hands over serves it from its first answer.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,11 +21,12 @@ use tracing::{info, warn};
 
 use crate::config::{NodeConfig, TeeProvider};
 use crate::custody::StandbyReader;
-use crate::handover::evidence::Quoting;
+use crate::handover::evidence::{CollateralCache, Quoting};
 use crate::liveness::chain::candidate_of;
 use crate::liveness::link::Copy;
 use crate::node::KeyStart;
 use crate::node::member::standby::Standby;
+use crate::node::member::standby::attestation::{self, Attesting, COLLATERAL_REUSE};
 use crate::node::member::standby::registration::remove_registration;
 use crate::standby_key::chain::{StandbyChain, StandbyDomain};
 use crate::standby_key::vouch::Service;
@@ -45,6 +48,8 @@ pub(crate) struct Renewal {
     config_sha256: [u8; 32],
     dir: PathBuf,
     tee: (TeeProvider, Option<String>, String),
+    /// The CPU models a quote may come from, which a kept attestation is checked against.
+    cpu_models: Vec<engine_verify::CpuModel>,
     attestor: Box<dyn Attestor>,
     /// The operator's own vouching with the vault's signer key, asked first.
     vouching: Option<Arc<Service<StandbyReader>>>,
@@ -71,6 +76,7 @@ impl Renewal {
             config_sha256: cfg.file_sha256,
             dir: sealing.dir.clone(),
             tee: (cfg.tee.provider, cfg.tee.processor.clone(), cfg.tee.kds_base.clone()),
+            cpu_models: cfg.tee.cpu_models.clone(),
             attestor: crate::node::keys::attestor_for(cfg.tee.provider, &crate::tee::clock::GuestClock::default())?,
             vouching,
         })
@@ -89,9 +95,14 @@ impl Renewal {
             tokio::time::sleep(EVERY).await;
         };
         info!(key = %keys.address(), %candidate, "the serving operator's standby key for its release");
-        let Self { chain, dir, tee, attestor, vouching, .. } = self;
+        let Self { chain, dir, tee, attestor, vouching, cpu_models, .. } = self;
+        let (keys, attestor): (_, Arc<dyn Attestor>) = (Arc::new(keys), Arc::from(attestor));
+        let collateral = Arc::new(CollateralCache::new(COLLATERAL_REUSE));
+        let quote = attestation::quote((keys.clone(), candidate, domain), tee.clone(), attestor.clone(), collateral);
+        let checks = (tee.0, cpu_models);
+        let attesting = Attesting::new(quote, (&keys, candidate, domain), checks, &dir, None);
         let mut standby = Standby {
-            keys: Arc::new(keys),
+            keys,
             candidate,
             domain,
             chain,
@@ -100,6 +111,7 @@ impl Renewal {
             dir,
             written: None,
             unregistered: false,
+            attesting: Arc::new(tokio::sync::Mutex::new(attesting)),
             samples: watch::channel(None).0,
             answering: None,
             certificates: None,
@@ -109,9 +121,15 @@ impl Renewal {
             clock: Arc::new(crate::clock::SystemClock),
         };
         let quoting = Quoting { provider: tee.0, processor: tee.1.as_deref(), kds_base: &tee.2 };
+        let mut opened = false;
         loop {
             if let Some(reached) = trusted.reached_ms() {
                 standby.register(&quoting, attestor.as_ref(), reached, None).await;
+                let mut attesting = standby.attesting.lock().await;
+                match std::mem::replace(&mut opened, true) {
+                    false => attesting.open(reached).await,
+                    true => attesting.step(reached).await,
+                }
             }
             tokio::time::sleep(EVERY).await;
         }

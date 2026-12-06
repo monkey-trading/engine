@@ -399,11 +399,17 @@ fn the_report_data_and_the_question_bind_every_part_of_the_statement_and_the_cha
         (domain, [1; 32], Statement { head: VerifiedHead { root: B, ..head(39) }, ..statement }),
         (domain, [1; 32], Statement { from: 22, ..statement }),
     ];
-    let base = report_data(domain, &[1; 32], &statement, &[2; 32]);
-    assert_ne!(report_data(domain, &[1; 32], &statement, &[4; 32]), base, "another config");
+    let standby = (AccountId([5; 20]), [6; 32]);
+    let base = report_data(domain, &[1; 32], &statement, &[2; 32], standby);
+    assert_ne!(report_data(domain, &[1; 32], &statement, &[4; 32], standby), base, "another config");
+    let other_key = (AccountId([7; 20]), standby.1);
+    assert_ne!(report_data(domain, &[1; 32], &statement, &[2; 32], other_key), base, "another standby key");
+    let other_pq = (standby.0, [8; 32]);
+    assert_ne!(report_data(domain, &[1; 32], &statement, &[2; 32], other_pq), base, "another ML-DSA-65 key");
     let asked = ask_digest(domain, &[1; 32], &statement);
     for (index, (domain, nonce, statement)) in variants.iter().enumerate() {
-        assert_ne!(report_data(*domain, nonce, statement, &[2; 32]), base, "change {index} left the report data");
+        let changed = report_data(*domain, nonce, statement, &[2; 32], standby);
+        assert_ne!(changed, base, "change {index} left the report data");
         assert_ne!(ask_digest(*domain, nonce, statement), asked, "change {index} left the question's digest");
     }
     // The question is signed under its own tag, so its digest is no quote's report data.

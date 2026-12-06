@@ -60,7 +60,7 @@ async fn a_tail_request_carries_the_members_standby_signature() {
         let bound = Bound::of(&assigned, reader.clone());
         let prepared = Prepared { bound, requester, ..tailed.prepared(None) };
         let err = tailed.take(&prepared).await.err().unwrap_or_else(|| panic!("{what}: the keys moved"));
-        let refused_for_the_key = format!("{err:#}").contains("carries no signature by a standby key");
+        let refused_for_the_key = format!("{err:#}").contains("carries no hybrid signature by a standby key");
         assert_eq!(refused_for_the_key, what == "unsigned", "{what}: {err:#}");
         assert!(format!("{err:#}").contains("skip") || refused_for_the_key, "{what}: {err:#}");
         tailed.assert_sequencing_on().await;
@@ -398,9 +398,10 @@ impl Exchange {
             }
             None => request_report_data(self.domain(), &challenge, &public, &config, reads),
         };
+        let signed = self.signed(report_data);
         let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
         let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
-        let evidence = evidence::produce(&quoting, &MockAttestor, &platform, report_data).await.unwrap();
+        let evidence = evidence::produce(&quoting, &MockAttestor, &platform, signed.request).await.unwrap();
         let request = Request {
             public_key: hex::encode(&public),
             kem: Some(KEM_ID),
@@ -411,8 +412,10 @@ impl Exchange {
             reads: reads.into(),
             secrets_only: false,
             binding: None,
-            standby_signature: self.standby_signature(&report_data),
-            admission: self.requester().admission,
+            signatures: Some(crate::handover::SIGNATURES),
+            standby: signed.standby,
+            standby_signature: None,
+            admission: signed.admission,
             evidence,
         };
         (stream, request)

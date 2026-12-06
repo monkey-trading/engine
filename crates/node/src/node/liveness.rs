@@ -108,6 +108,8 @@ pub(super) struct Started<'a> {
     pub store: Option<&'a KeyStore>,
     /// The start's key choices, which a promoted operator's replacement standby key seals under.
     pub keys: &'a crate::node::KeyStart,
+    /// The standby keys the rule verified in the process's earlier turns, which it keeps.
+    pub kept: &'a Arc<crate::liveness::operator::Kept>,
 }
 
 /// Starts the operator's rule, with `wiring` from `prepare` and the sequencer's `released` heads, a
@@ -139,7 +141,7 @@ pub(super) fn start(
     }
     let floor = started.promoted.map_or(0, |promotion| promotion.block);
     let platform = started.store.map(|store| (cfg.tee.provider, cfg.tee.cpu_models.clone(), store.platform()));
-    spawn(cfg, wiring, (key, floor, platform), released, sequencer, trusted, tasks)?;
+    spawn(cfg, wiring, (key, floor, platform, started.kept.clone()), released, sequencer, trusted, tasks)?;
     Ok(Serving { shared: Some(shared), vouching })
 }
 
@@ -196,7 +198,7 @@ pub(super) async fn watch_release(
 fn spawn(
     cfg: &NodeConfig,
     wiring: Wiring,
-    (key, floor, platform): (AccountId, u64, Option<PeerChecks>),
+    (key, floor, platform, kept): (AccountId, u64, Option<PeerChecks>, Arc<crate::liveness::operator::Kept>),
     released: watch::Receiver<Released>,
     sequencer: &mpsc::Sender<Request>,
     trusted: TrustedClock,
@@ -227,7 +229,7 @@ fn spawn(
             read_every,
             floor,
             platform,
-            kept: Default::default(),
+            kept,
         };
         ("liveness", operator.run().await)
     });

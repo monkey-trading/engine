@@ -238,9 +238,10 @@ async fn a_host_cannot_turn_a_request_for_the_keys_into_one_for_the_secrets_or_b
     let public = hpke::Serializable::to_bytes(&public).to_vec();
     let config = exchange.successor.file_sha256;
     let bound = crate::handover::secrets::request_report_data(exchange.domain(), &challenge, &public, &config);
+    let signed = exchange.signed(bound);
     let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
     let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
-    let evidence = evidence::produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();
+    let evidence = evidence::produce(&quoting, &MockAttestor, &platform, signed.request).await.unwrap();
     let flipped = Request {
         public_key: hex::encode(&public),
         kem: Some(KEM_ID),
@@ -251,8 +252,10 @@ async fn a_host_cannot_turn_a_request_for_the_keys_into_one_for_the_secrets_or_b
         reads: String::new(),
         secrets_only: false,
         binding: None,
-        standby_signature: exchange.standby_signature(&bound),
-        admission: exchange.requester().admission,
+        signatures: Some(crate::handover::SIGNATURES),
+        standby: signed.standby,
+        standby_signature: None,
+        admission: signed.admission,
         evidence,
     };
     send(&mut stream, &flipped).await.unwrap();

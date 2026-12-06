@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
+use engine_wire::Signer;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
@@ -118,9 +119,9 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         Ok(holder)
     }
 
-    /// `member`'s status for `request`, once it recovers to the member's standby key over `nonce`, its
-    /// promotable one or, lacking that, the one it attests (`attested`), and names `epoch`; `None`,
-    /// logged, otherwise.
+    /// `member`'s status for `request`, once it is signed over `nonce` by the member's standby key, its
+    /// promotable one or, lacking that, the one it attests, on both halves wherever this enclave holds the
+    /// key's verified ML-DSA key (`attested`), and names `epoch`; `None`, logged, otherwise.
     fn status(
         &self,
         member: Member,
@@ -136,7 +137,14 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
                 let reply = tokio::time::timeout(STATUS_TIMEOUT, self.asking.ask(&member.endpoint, &request))
                     .await
                     .map_err(|_| anyhow::anyhow!("no answer within {STATUS_TIMEOUT:?}"))??;
-                let status = verified_status(reply, deployment, member.candidate, key, &nonce)?;
+                // Both halves once this enclave holds the key's verified ML-DSA key, asked of a link that answered
+                // no attestation question before with its first status; the schedule's ECDSA key alone only until
+                // then (`attested`).
+                let key = match self.status_pq(&member).await {
+                    Some(pq) => Signer::hybrid(key.0, pq),
+                    None => Signer::classical_only(key.0),
+                };
+                let status = verified_status(reply, deployment, member.candidate, &key, &nonce)?;
                 anyhow::ensure!(status.epoch == epoch, "the status names epoch {}", status.epoch);
                 anyhow::Ok((member.candidate, status))
             };

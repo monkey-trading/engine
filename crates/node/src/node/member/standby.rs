@@ -23,17 +23,18 @@ use tracing::{info, warn};
 use crate::clock::Clock;
 use crate::config::NodeConfig;
 use crate::custody::StandbyReader;
-use crate::handover::evidence::Quoting;
+use crate::handover::evidence::{CollateralCache, Quoting};
 use crate::liveness::caller::{Caller, Endpoint, Reached};
 use crate::liveness::chain::{LivenessDomain, Member as SetMember, candidate_of, members, promotable};
-use crate::liveness::link::{Asking, Copy, Reply, Request, Server, Tcp, describe};
+use crate::liveness::link::{Copy, Server};
 use crate::log_check::answer::Answering;
 use crate::metrics::Metrics;
 use crate::node::KeyStart;
+use crate::node::member::standby::attestation::Attesting;
 use crate::node::member::standby::registration::{REGISTRATION, remove_registration};
 use crate::standby::Followed;
-use crate::standby_key::chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, may_vouch, standby_state};
-use crate::standby_key::vouch::{Service, StandbyRegistration, VouchReply, VouchRequest, request};
+use crate::standby_key::chain::{Promotion, StandbyChain, StandbyDomain, StandbyState, standby_state};
+use crate::standby_key::vouch::{Service, request};
 use crate::standby_key::{StandbyKeys, StandbyStart};
 use crate::tee::Attestor;
 use crate::tee::certificates::CertificateStore;
@@ -61,6 +62,8 @@ pub(crate) struct Standby {
     written: Option<(u64, AccountId)>,
     /// Whether the `standby_unregistered` episode is open.
     unregistered: bool,
+    /// The standby key's attestation the member link serves, quoted afresh by a task beside it.
+    attesting: Arc<tokio::sync::Mutex<Attesting>>,
     /// The member's trusted time samples, which the member link's vouches check expiries against.
     samples: watch::Sender<Option<Sample>>,
     /// The member's answers to the operator's log checks, which the member link gives on the endpoint.
@@ -138,8 +141,10 @@ pub(crate) async fn named_at_latest(cfg: &NodeConfig, from: u64) -> anyhow::Resu
 
 impl Standby {
     /// Opens or generates this release's standby keys for the candidate whose admin key `cfg` names,
-    /// and starts the member link, with `[liveness]` the liveness caller, and with `[api.tls.acme]` the
-    /// standby certificate beside the following, all reading the time from `clock`.
+    /// serves their attestation, the one kept beside the seal while current, else one quoted at `reached`
+    /// (`Attesting::open`), its collateral through `collateral`, and starts the member link, with the task that
+    /// quotes it afresh, with `[liveness]` the liveness caller, and with `[api.tls.acme]` the standby
+    /// certificate beside the following, all reading the time from `clock`.
     /// With them it returns the promotion that made the key the vault's signer, if its reseal waits.
     /// Error cases:
     /// - the chain cannot be read, the admin key belongs to no candidate, or the keys cannot be opened
@@ -150,7 +155,7 @@ impl Standby {
         answering: Option<Arc<Answering>>,
         metrics: Arc<Metrics>,
         sends: Arc<crate::liveness::fallback::Sends>,
-        clock: Arc<dyn Clock>,
+        (clock, collateral, reached): (Arc<dyn Clock>, Arc<CollateralCache>, Option<Millis>),
     ) -> anyhow::Result<(Self, Option<Promotion>)> {
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?.contract;
         let sealing = cfg.tee.sealing.as_ref().context("a member seals its keys")?;
@@ -176,16 +181,27 @@ impl Standby {
             }
             StandbyStart::Promoted { keys, promotion } => (keys, Some(promotion)),
         };
+        let (keys, copy) = (Arc::new(keys), Copy::default());
+        let attestor = crate::node::keys::attestor_for(cfg.tee.provider, &crate::tee::clock::GuestClock::default())?;
+        let tee = (cfg.tee.provider, cfg.tee.processor.clone(), cfg.tee.kds_base.clone());
+        let quote = attestation::quote((keys.clone(), candidate, domain), tee, Arc::from(attestor), collateral);
+        let checks = (cfg.tee.provider, cfg.tee.cpu_models.clone());
+        let mut attesting = Attesting::new(quote, (&keys, candidate, domain), checks, &sealing.dir, Some(copy.clone()));
+        // Before the member link answers; a promoted start serves none, as it starts as the operator.
+        if let Some(reached) = reached.filter(|_| promotion.is_none()) {
+            attesting.open(reached).await;
+        }
         let mut standby = Self {
-            keys: Arc::new(keys),
+            keys,
             candidate,
             domain,
             chain,
-            copy: Copy::default(),
+            copy,
             tasks: JoinSet::new(),
             dir: sealing.dir.clone(),
             written: None,
             unregistered: false,
+            attesting: Arc::new(tokio::sync::Mutex::new(attesting)),
             samples: watch::channel(None).0,
             answering,
             certificates: certificate::store(cfg, start).map(|store| (store, metrics)),
@@ -215,6 +231,9 @@ impl Standby {
                 });
             }
         }
+        let (attesting, clock) = (self.attesting.clone(), self.clock.clone());
+        let trusted = TrustedClock::new(clock, samples.clone(), cfg.time.max_drift);
+        self.tasks.spawn(async move { match attestation::refreshing(attesting, trusted).await {} });
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?;
         let vault = self.domain.vault;
         let handover = cfg.tee.sealing.as_ref().and_then(|sealing| sealing.handover.as_ref());
@@ -343,8 +362,9 @@ impl Standby {
 
     /// Asks for a vouch and writes the registration, while the schedule does not list the key as
     /// promotable and no written registration's vouch is still good: from `operator`'s API first,
-    /// then from each member of the turn in effect's set on its handover endpoint. Quotes with
-    /// `attestor` at `reached`, trusted time's lower bound.
+    /// then from each member of the turn in effect's set on its handover endpoint. Quotes the vouch's request
+    /// with `attestor` at `reached`, trusted time's lower bound, serving it on the member link only while the
+    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`).
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
     pub(crate) async fn register(
@@ -366,6 +386,8 @@ impl Standby {
                         "the schedule lists the standby key {key} as promotable"
                     );
                 }
+                // The operator takes this member's statuses on both halves of the key once it verifies the
+                // key's attestation, which the member link answers with from the task beside it.
                 return;
             }
             Ok(_) => {}
@@ -387,8 +409,11 @@ impl Standby {
             Ok(request) => request,
             Err(e) => return warn!("quoting the standby key for a vouch failed: {e:#}"),
         };
-        // The operator takes this member's statuses on it until the registration lands.
-        self.copy.attested(&request);
+        // The operator takes this member's statuses on it until the registration lands: on the task's
+        // attestation, or on this one while the task serves none.
+        if self.copy.attestation(self.keys.address()).is_err() {
+            self.copy.attested(&request);
+        }
         let Some(registration) = self.vouched(&request, operator).await else {
             return warn!(key = %self.keys.address(), "no operator or member vouched for the standby key: asking again later");
         };
@@ -408,93 +433,22 @@ impl Standby {
         }
     }
 
-    /// The first usable registration for `request`: a serving operator's own vouch, a vouch from
-    /// `operator`'s API, then from each member of the turn's set but this one, passing over any that
-    /// does not recover to its voucher or whose voucher the schedule does not take (`usable`).
-    async fn vouched(&self, request: &VouchRequest, operator: Option<&Followed>) -> Option<StandbyRegistration> {
-        if let Some(own) = &self.vouching {
-            match own.vouch(request).await.map(|reply| self.usable(request, reply)) {
-                Ok(usable) => match usable.await {
-                    Ok(registration) => return Some(registration),
-                    Err(e) => warn!("this operator's own vouch is unusable: {e:#}"),
-                },
-                Err(e) => warn!("this operator did not vouch for its standby key: {e:#}"),
-            }
-        }
-        if let Some(operator) = operator {
-            match vouch_from_api(operator, request).await.map(|reply| self.usable(request, reply)) {
-                Ok(usable) => match usable.await {
-                    Ok(registration) => return Some(registration),
-                    Err(e) => warn!(operator = %operator.origin, "the operator's vouch is unusable: {e:#}"),
-                },
-                Err(e) => warn!(operator = %operator.origin, "the operator did not vouch for the standby key: {e:#}"),
-            }
-        }
-        let members = self.turn_members().await.unwrap_or_default();
-        let ask = Request::Vouch { request: Box::new(request.clone()) };
-        for member in members.iter().filter(|member| member.candidate != self.candidate && !member.endpoint.is_empty())
-        {
-            match Tcp.ask(&member.endpoint, &ask).await {
-                Ok(Reply::Vouch { reply }) => match self.usable(request, reply).await {
-                    Ok(registration) => return Some(registration),
-                    Err(e) => warn!(member = %member.candidate, "the member's vouch is unusable: {e:#}"),
-                },
-                Ok(other) => warn!(member = %member.candidate, "the member did not vouch: {}", describe(&other)),
-                Err(e) => warn!(member = %member.candidate, "asking a member to vouch failed: {e:#}"),
-            }
-        }
-        None
-    }
-
-    /// The registration `reply` makes for `request`, once its vouch recovers to its voucher and the
-    /// schedule takes that voucher at the latest agreed block.
-    /// Error cases:
-    /// - the vouch does not recover to its voucher, the schedule does not take the voucher, or the
-    ///   read fails
-    async fn usable(&self, request: &VouchRequest, reply: VouchReply) -> anyhow::Result<StandbyRegistration> {
-        let registration = StandbyRegistration::new(&self.domain, request, &reply)?;
-        anyhow::ensure!(self.takes(registration.voucher).await?, "the schedule takes no vouch from {}", reply.voucher);
-        Ok(registration)
-    }
-
-    /// Whether the schedule takes a vouch from `voucher` at the latest agreed block (`may_vouch`).
-    /// Error cases:
-    /// - the read fails
-    async fn takes(&self, voucher: AccountId) -> anyhow::Result<bool> {
-        let read: BoxFuture<'_, anyhow::Result<bool>> = Box::pin(async move {
-            let block = self.chain.latest().await?;
-            may_vouch(&block, &self.domain, voucher).await
-        });
-        read.await
-    }
-
     /// Stops the link and the caller, freeing the handover endpoint, and gives back the standby keys.
     /// Error cases:
     /// - a task still holds the keys
     pub(crate) async fn into_keys(mut self) -> anyhow::Result<StandbyKeys> {
         self.tasks.shutdown().await;
+        // Its quote holds the keys too.
+        drop(self.attesting);
         Arc::try_unwrap(self.keys).map_err(|_| anyhow::anyhow!("the standby keys are still in use"))
     }
 }
 
-/// `operator`'s vouch for `request` over its API.
-/// Error cases:
-/// - the request fails, times out, or is refused
-async fn vouch_from_api(operator: &Followed, request: &VouchRequest) -> anyhow::Result<VouchReply> {
-    let client = crate::standby::node_client(operator.danger_accept_invalid_certs, VOUCH_TIMEOUT)?;
-    let url = format!("{}/v1/standby/vouch", operator.origin.trim_end_matches('/'));
-    let response = tokio::time::timeout(VOUCH_TIMEOUT, client.post(&url).json(request).send())
-        .await
-        .context("the vouch request timed out")??;
-    let status = response.status();
-    let body = response.bytes().await.context("reading the vouch")?;
-    anyhow::ensure!(status.is_success(), "{status}: {}", String::from_utf8_lossy(&body));
-    serde_json::from_slice(&body).context("the vouch does not parse")
-}
-
+pub(crate) mod attestation;
 pub(crate) mod certificate;
 mod keep;
 pub(super) use keep::Kept;
 mod orphans;
 mod registration;
 pub(crate) mod renewal;
+mod vouching;

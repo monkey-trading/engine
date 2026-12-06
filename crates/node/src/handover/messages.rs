@@ -26,6 +26,24 @@ pub(super) struct Challenge {
     /// from before the hybrid identity names none, and a successor from before it refuses a challenge that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) key_set: Option<u32>,
+    /// The signatures the holder takes, `SIGNATURES`: hybrid (`signatures`). A holder from before them names none,
+    /// and a successor from before them refuses a challenge that names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) signatures: Option<u32>,
+}
+
+impl Challenge {
+    /// This release's challenge over `nonce`: asking for the standby key's signature, under X-Wing, for keys of
+    /// `KEY_SET_FORMAT`, in hybrid signatures.
+    pub(super) fn of_this_release(nonce: [u8; 32]) -> Self {
+        Self {
+            nonce: hex::encode(nonce),
+            standby: true,
+            kem: Some(super::KEM_ID),
+            key_set: Some(super::KEY_SET_FORMAT),
+            signatures: Some(super::SIGNATURES),
+        }
+    }
 }
 
 /// The successor's request: a one-time public key, the config it runs with and, for the keys, the
@@ -65,15 +83,38 @@ pub(super) struct Request {
     /// (`bound_report_data`) and the holder admits only while it reads the same (#596).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) binding: Option<super::assigned::Binding>,
-    /// The turn's member's signature over the report data with its registered standby key
-    /// (`member_digest`), which the holder requires while the schedule lists one as promotable.
+    /// The signatures the request is signed in, the challenge's (`signatures`): none to a holder from before
+    /// hybrid signatures, which refuses the field, and which a holder with them refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) signatures: Option<u32>,
+    /// The successor's standby key's hybrid signature over the report data bound to the key (`member_digest`,
+    /// `standby_report_data`), which a holder with hybrid signatures requires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) standby: Option<StandbySignature>,
+    /// The standby key's ECDSA signature alone over the report data (`member_digest`), which only a request to a
+    /// holder from before hybrid signatures carries, for the one upgrade into them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) standby_signature: Option<String>,
     /// The admission naming the standby key that signed, for a successor whose key the schedule does
-    /// not list as promotable (`admission`).
+    /// not list as promotable (`admission`): naming its ML-DSA-65 key's id in a hybrid request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) admission: Option<super::admission::Admission>,
     pub(super) evidence: Evidence,
+}
+
+/// A request's hybrid signature by the successor's standby key: the key, which the request's report data binds
+/// with its ML-DSA-65 key's id (`standby_report_data`), and both halves over that report data (`member_digest`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StandbySignature {
+    /// The standby key's address.
+    pub(crate) key: engine_core::types::AccountId,
+    /// Its ML-DSA-65 public key, standard base64.
+    pub(crate) pq_public_key: String,
+    /// The ECDSA half, `0x` hex.
+    pub(crate) signature: String,
+    /// The ML-DSA-65 half, standard base64.
+    pub(crate) pq_signature: String,
 }
 
 /// The predecessor's answers.
@@ -90,16 +131,24 @@ pub(super) enum Reply {
     /// and sequences on.
     Missed { reason: String, miss: tail::TailMiss },
     /// The confirmation verified, signed with the handed-over key so the host cannot forge it: the
-    /// predecessor exits.
-    Confirmed { signature: String },
+    /// predecessor exits. Hybrid, but from a holder from before hybrid signatures, whose acknowledgement carries
+    /// ECDSA alone.
+    Confirmed {
+        signature: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq_signature: Option<String>,
+    },
     /// The delivered secrets, encrypted to the request's public key, and the predecessor's quote
     /// over them. Sequencing goes on.
     Secrets { encapped_key: String, ciphertext: String, evidence: Evidence },
 }
 
-/// The successor's proof that it holds the keys: the handed-over key's signature.
+/// The successor's proof that it holds the keys: the handed-over key's hybrid signature, the ECDSA half alone to
+/// a holder from before hybrid signatures, which refuses the field.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Confirm {
     pub(super) signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pq_signature: Option<String>,
 }

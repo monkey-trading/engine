@@ -1,11 +1,13 @@
 //! Vouching for a standby key. The member's enclave quotes over report data binding the standby key,
-//! its TLS key's hash, the candidate, its release, the deployment and the purpose `engine.standby.v1`,
-//! with a nonce and an expiry (`request`). An attested enclave that holds the vault's signer key, or
-//! a standby key the schedule lists as promotable, verifies that quote as a handover's predecessor
+//! its ML-DSA-65 key's id, its TLS key's hash, the candidate, its release, the deployment and the
+//! purpose `engine.standby.v2`, with a nonce and an expiry (`request`). An attested enclave that holds
+//! the vault's signer key, or a standby key the schedule lists as promotable, verifies that quote as a
+//! handover's predecessor
 //! verifies a successor's, checks the candidate's registration through the custody quorum, and signs
 //! the schedule's `vouchDigest` (`answer`), which the candidate registers with the key
-//! (`StandbyRegistration`). The member-to-member transport carries both messages. Until the key is
-//! registered, the operator's enclave checks the same quote (`admit`) to take the member's statuses.
+//! (`StandbyRegistration`). The member-to-member transport carries both messages. The operator's enclave
+//! checks the same quote (`admit`) to take the member's statuses: on the attested key until the key is
+//! registered, and on both halves of a registered key once it holds the ML-DSA key the quote binds.
 
 use std::time::Duration;
 
@@ -15,13 +17,14 @@ use anyhow::{Context, bail, ensure};
 use engine_core::eip712::{self, Signature};
 use engine_core::types::{AccountId, Millis};
 use engine_verify::CpuModel;
+use engine_wire::{PqPublicKey, Signer};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tracing::info;
 
 use crate::config::TeeProvider;
-use crate::handover::evidence::{self, Evidence, Quoting, same_policy};
+use crate::handover::evidence::{self, CollateralCache, Evidence, Quoting, same_policy};
 use crate::handover::padded;
 use crate::standby_key::StandbyKeys;
 use crate::standby_key::chain::{StandbyChain, StandbyDomain, vouch_view};
@@ -29,8 +32,8 @@ use crate::tee::sealing::{Platform, Release};
 use crate::tee::{Attestor, EnclaveKey};
 use crate::trusted_time::TrustedClock;
 
-/// The purpose the standby key's attestation binds.
-const PURPOSE: &[u8] = b"engine.standby.v1";
+/// The purpose the standby key's attestation binds: from v2, with the ML-DSA-65 key's id.
+const PURPOSE: &[u8] = b"engine.standby.v2";
 /// The domain the schedule's `vouchDigest` hashes first, as `OperatorSchedule.VOUCH_DOMAIN` declares
 /// it before hashing.
 const VOUCH_DOMAIN: &[u8] = b"engine.standby-vouch.v1";
@@ -49,6 +52,8 @@ pub(crate) struct VouchRequest {
     pub candidate: AccountId,
     /// The standby key's address.
     pub key: AccountId,
+    /// The standby key's ML-DSA-65 public key, standard base64, whose id the quote binds.
+    pub pq_public_key: String,
     /// The SHA-256 of the TLS key's DER SubjectPublicKeyInfo.
     pub tls_public_key_sha256: B256,
     /// The release's launch measurement, which the quote proves.
@@ -60,6 +65,13 @@ pub(crate) struct VouchRequest {
     pub expiry: u64,
     /// The member's quote over the request's report data.
     pub evidence: Evidence,
+}
+
+impl VouchRequest {
+    /// When it was quoted, in Unix seconds: `REQUEST_LIFETIME` before the expiry its quote binds.
+    pub(crate) fn quoted_at(&self) -> u64 {
+        self.expiry.saturating_sub(REQUEST_LIFETIME.as_secs())
+    }
 }
 
 /// A vouch: the schedule's `vouchDigest` for the request, signed.
@@ -136,31 +148,50 @@ pub(crate) async fn request(
     candidate: AccountId,
     now_ms: Millis,
 ) -> anyhow::Result<VouchRequest> {
-    let mut nonce = [0u8; 8];
-    SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow::anyhow!("the RNG failed"))?;
-    let now = u64::try_from(now_ms / 1000).context("a time before the epoch")?;
-    quoted(quoting, attestor, keys, domain, candidate, u64::from_be_bytes(nonce), now + REQUEST_LIFETIME.as_secs())
-        .await
+    request_with((quoting, attestor, None), keys, domain, candidate, now_ms).await
 }
 
-/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`.
+/// `request`, a hardware quote's collateral fetched afresh into `collateral`, when given, where a later step reuses
+/// it (`evidence::produce_renewing`).
 /// Error cases:
-/// - the attestor cannot quote, or a hardware quote's collateral cannot be fetched
-pub(super) async fn quoted(
-    quoting: &Quoting<'_>,
-    attestor: &dyn Attestor,
+/// - see `request`
+pub(crate) async fn request_with(
+    (quoting, attestor, collateral): (&Quoting<'_>, &dyn Attestor, Option<&CollateralCache>),
     keys: &StandbyKeys,
     domain: &StandbyDomain,
     candidate: AccountId,
-    nonce: u64,
-    expiry: u64,
+    now_ms: Millis,
+) -> anyhow::Result<VouchRequest> {
+    let mut nonce = [0u8; 8];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow::anyhow!("the RNG failed"))?;
+    let now = u64::try_from(now_ms / 1000).context("a time before the epoch")?;
+    let bound = (u64::from_be_bytes(nonce), now + REQUEST_LIFETIME.as_secs());
+    quoted((quoting, attestor, collateral), keys, domain, candidate, bound).await
+}
+
+/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`, its collateral fetched afresh
+/// into `collateral` when given.
+/// Error cases:
+/// - the attestor cannot quote, or a hardware quote's collateral cannot be fetched
+pub(super) async fn quoted(
+    (quoting, attestor, collateral): (&Quoting<'_>, &dyn Attestor, Option<&CollateralCache>),
+    keys: &StandbyKeys,
+    domain: &StandbyDomain,
+    candidate: AccountId,
+    (nonce, expiry): (u64, u64),
 ) -> anyhow::Result<VouchRequest> {
     let (release, tls) = (keys.release(), keys.tls_public_key_sha256());
-    let bound = report_data(domain, candidate, keys.address(), &tls, &release, nonce, expiry);
-    let evidence = evidence::produce(quoting, attestor, &keys.platform(), bound).await?;
+    let key = (keys.address(), keys.pq_public_key().key_id());
+    let bound = report_data(domain, candidate, key, &tls, &release, nonce, expiry);
+    let platform = keys.platform();
+    let evidence = match collateral {
+        Some(collateral) => evidence::produce_renewing(quoting, attestor, &platform, bound, collateral).await?,
+        None => evidence::produce(quoting, attestor, &platform, bound).await?,
+    };
     Ok(VouchRequest {
         candidate,
         key: keys.address(),
+        pq_public_key: keys.pq_public_key().to_base64(),
         tls_public_key_sha256: B256::from(tls),
         launch_digest: FixedBytes(release.launch_digest),
         config_sha256: B256::from(release.config_sha256),
@@ -197,7 +228,8 @@ pub(crate) async fn answer<C: StandbyChain>(
         MAX_VOUCH_LIFETIME.as_secs()
     );
     let domain = &voucher.domain;
-    let release = admit(request, domain, (voucher.provider, voucher.cpu_models, &voucher.platform), latest / 1000)?;
+    let (release, _) =
+        admit(request, domain, (voucher.provider, voucher.cpu_models, &voucher.platform), latest / 1000)?;
     let own = voucher.standby.map(StandbyKeys::address);
     let view = vouch_view(voucher.chain, domain, request.candidate, own).await?;
     let registered = view.release.with_context(|| format!("candidate {} is not registered", request.candidate))?;
@@ -219,11 +251,12 @@ pub(crate) async fn answer<C: StandbyChain>(
     Ok(reply)
 }
 
-/// The release `request`'s quote proves, once the quote binds the request's report data in `domain` at
-/// `at_secs` (Unix seconds) from one of `cpu_models` at that model's minimum TCB, proves the
-/// request's measurement, and runs under `platform`'s policy, as a handover's predecessor checks a
-/// successor's.
+/// The release `request`'s quote proves, and the standby key's hybrid identity it binds, once the quote
+/// binds the request's report data in `domain` at `at_secs` (Unix seconds) from one of `cpu_models` at
+/// that model's minimum TCB, proves the request's measurement, and runs under `platform`'s policy, as a
+/// handover's predecessor checks a successor's.
 /// Error cases:
+/// - the ML-DSA-65 key is not 1,952 bytes of base64
 /// - the quote does not verify, comes from an unlisted model or below its model's minimum, proves
 ///   another measurement, or runs under another policy
 pub(crate) fn admit(
@@ -231,10 +264,13 @@ pub(crate) fn admit(
     domain: &StandbyDomain,
     (provider, cpu_models, platform): (TeeProvider, &[CpuModel], &Platform),
     at_secs: i64,
-) -> anyhow::Result<Release> {
+) -> anyhow::Result<(Release, Signer)> {
     let release = Release { launch_digest: request.launch_digest.0, config_sha256: request.config_sha256.0 };
     let tls = request.tls_public_key_sha256.0;
-    let bound = report_data(domain, request.candidate, request.key, &tls, &release, request.nonce, request.expiry);
+    let pq = PqPublicKey::from_base64(&request.pq_public_key)
+        .map_err(|e| anyhow::anyhow!("the standby key's ML-DSA-65 key: {e}"))?;
+    let key = (request.key, pq.key_id());
+    let bound = report_data(domain, request.candidate, key, &tls, &release, request.nonce, request.expiry);
     let peer = evidence::verify(provider, cpu_models, &request.evidence, &bound, Some(at_secs), None)?;
     ensure!(
         peer.launch_digest == release.launch_digest,
@@ -242,15 +278,16 @@ pub(crate) fn admit(
         hex::encode(peer.launch_digest)
     );
     same_policy(platform, &peer)?;
-    Ok(release)
+    Ok((release, Signer::hybrid(request.key.0, pq)))
 }
 
-/// The report data a standby key's quote binds: the purpose, the deployment, the candidate, the key,
-/// its TLS key's hash, the release, the nonce and the expiry, every field fixed-length.
+/// The report data a standby key's quote binds: the purpose, the deployment, the candidate, the key and
+/// its ML-DSA-65 key's id, its TLS key's hash, the release, the nonce and the expiry, every field
+/// fixed-length.
 pub(super) fn report_data(
     domain: &StandbyDomain,
     candidate: AccountId,
-    key: AccountId,
+    (key, pq_key_id): (AccountId, [u8; 32]),
     tls_public_key_sha256: &[u8; 32],
     release: &Release,
     nonce: u64,
@@ -263,6 +300,7 @@ pub(super) fn report_data(
     hash.update(domain.registry);
     hash.update(candidate.0);
     hash.update(key.0);
+    hash.update(pq_key_id);
     hash.update(tls_public_key_sha256);
     hash.update(release.launch_digest);
     hash.update(release.config_sha256);

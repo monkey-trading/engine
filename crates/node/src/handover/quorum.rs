@@ -19,7 +19,7 @@ use crate::checkpoints::{CheckpointChain, CurrentRelease, Observation, Scheduled
 use crate::handover::assigned::call;
 use crate::handover::turns::named_generation;
 use crate::liveness::chain::rotationStateCall;
-use crate::standby_key::chain::{AgreedBlock, candidateOfCall, registryCall, scheduleCall, turnAtCall};
+use crate::standby_key::chain::{AgreedBlock, candidateOfCall, promotableCall, registryCall, scheduleCall, turnAtCall};
 use crate::tee::sealing::Release;
 
 sol! {
@@ -82,6 +82,17 @@ pub(crate) trait ReleaseQuorum: Send + Sync {
     /// Error cases:
     /// - as `held`, or the providers have no quorum at their head
     fn rotation<'a>(&'a self, at: &'a Observation) -> BoxFuture<'a, anyhow::Result<(bool, bool)>>;
+
+    /// `candidate`'s promotable standby key in the schedule the vault's registry names, as the custody quorum
+    /// reads it at `at`'s block, held final as `held` holds it; `None` while it has none: whom the log check
+    /// holds a member's answer to (`log_check::ask`).
+    /// Error cases:
+    /// - as `held`, or the vault names no registry or the registry no schedule
+    fn promotable<'a>(
+        &'a self,
+        at: &'a Observation,
+        candidate: AccountId,
+    ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>>;
 }
 
 impl From<&ScheduledTurn> for TurnFacts {
@@ -215,6 +226,24 @@ pub(crate) async fn rotation_at(block: &impl AgreedBlock, vault: Address) -> any
         return Ok(false);
     }
     call(block, "handover_rotation", registry, rotationEnabledCall {}).await
+}
+
+/// `candidate`'s promotable standby key at `block`, in the schedule the registry of `vault` names; `None` while
+/// it has none.
+/// Error cases:
+/// - a call fails or does not decode, or the vault names no registry or the registry no schedule
+pub(crate) async fn promotable_at(
+    block: &impl AgreedBlock,
+    vault: Address,
+    candidate: AccountId,
+) -> anyhow::Result<Option<AccountId>> {
+    let registry = call(block, "log_check_registry", vault, registryCall {}).await?;
+    ensure!(!registry.is_zero(), "the vault follows no operator registry");
+    let schedule = call(block, "log_check_schedule", registry, scheduleCall {}).await?;
+    ensure!(!schedule.is_zero(), "the registry names no schedule");
+    let request = promotableCall { candidate: Address::from(candidate.0) };
+    let key = call(block, "log_check_promotable", schedule, request).await?;
+    Ok((!key.is_zero()).then_some(AccountId(key.0.0)))
 }
 
 /// The turn the schedule of `registry` names at `now_ms`, at `block`, as `CheckpointChain::scheduled_turn`
