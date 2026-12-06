@@ -16,6 +16,7 @@
 //! 6. The public log replays to the same accounts, and a restarted node recovers the same root.
 
 mod dropped;
+mod retired;
 
 use axum::http::StatusCode;
 use engine_core::binary::{BinaryPayoutProof, BinarySettled, VolChange};

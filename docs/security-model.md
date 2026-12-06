@@ -1410,10 +1410,11 @@ Limits:
 - Settlement depends on the price feeds, and the host that runs the system controls when its feeds reach it. It can
   make the index missing for up to a sixth of the settlement window, which changes the average slightly, or for more
   than a sixth, which voids the expiry and refunds each holder what it paid. Nothing the operator signs after the
-  cut-off changes a settlement unless a price-rule change it noticed seven days before takes effect after the
-  cut-off, in the 15 minutes before the window or inside it, which changes how the window counts its intervals from
-  then on (a change that would leave the
-  underlying with no price is refused while binaries are listed on it); a host that withholds feeds can change one,
+  cut-off changes a settlement unless a price-rule change takes effect after the cut-off, in the 15 minutes before
+  the window or inside it, which changes how the window counts its intervals from then on. The operator can give
+  notice of one seven days ahead, and with rotation on a passed vote can make the same change, applying seven days
+  after it is logged. A change that would leave the underlying with
+  no price is refused while binaries are listed on it; a host that withholds feeds can change one,
   within those two outcomes. An outage of the index
   through more than a sixth of the window voids the expiry rather than settling it, and a feed that is wrong through
   the window is wrong in the average. The security
