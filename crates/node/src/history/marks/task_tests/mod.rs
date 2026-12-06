@@ -4,6 +4,7 @@
 mod backfill_fault;
 mod catch_up;
 mod fold;
+mod key_change;
 mod live;
 mod recovery;
 

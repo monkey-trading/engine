@@ -1,6 +1,6 @@
 //! Importing a previous run's cache into the seed file: the rows whose authentication tags verify
-//! under that file's run key, re-tagged under this run's, and backfill markers — the provider-
-//! seeded rows and the markers being what the log cannot rebuild.
+//! under that file's run key, re-tagged under this run's, and the backfill markers of markets that
+//! lost none — the provider-seeded rows and the markers being what the log cannot rebuild.
 
 use std::path::Path;
 
@@ -22,10 +22,11 @@ impl Store {
     /// imported row is re-tagged under this run's key, with the tag of the row below it as
     /// imported, so the prior run's versions of these rows no longer verify and no stale record
     /// of a predecessor's tag is carried over.
-    /// Rows the host altered fail verification and are dropped with a warning, never imported. A
-    /// prior file of another schema version is skipped: this build cannot authenticate its rows,
-    /// and a configured backfill re-seeds the rest (a full recovery re-derives what the log proves). One
-    /// transaction; the prior file is opened read-only and never modified.
+    /// Rows the host altered, or a run under another key wrote, fail verification and are dropped with a warning,
+    /// never imported, and so is the backfill marker of each market that lost one, so a configured backfill seeds
+    /// that market again. A prior file of another schema version is skipped: this build cannot
+    /// authenticate its rows, and a configured backfill re-seeds the rest (a full recovery re-derives
+    /// what the log proves). One transaction; the prior file is opened read-only and never modified.
     /// Error cases:
     /// - the prior file cannot be read
     pub fn import_prior(&mut self, prior: &Path) -> anyhow::Result<usize> {
@@ -172,6 +173,9 @@ impl Store {
         chain::check_anchors(&tx, &prior_anchors, &pairs)?;
         let mut imported = 0;
         let mut dropped = 0;
+        // The markets any of whose prior rows was dropped: their backfill markers are not imported, so the backfill
+        // seeds what was lost again. A key change drops every row, and with it every marker.
+        let mut lost = std::collections::BTreeSet::new();
         {
             let mut insert = tx
                 .prepare(
@@ -186,6 +190,7 @@ impl Store {
                     Some(resolution) => resolution,
                     None => {
                         dropped += 1;
+                        lost.insert(market);
                         continue;
                     }
                 };
@@ -193,6 +198,7 @@ impl Store {
                     Ok(market) => market,
                     Err(_) => {
                         dropped += 1;
+                        lost.insert(market);
                         continue;
                     }
                 };
@@ -213,6 +219,7 @@ impl Store {
                 );
                 if stored != expected {
                     dropped += 1;
+                    lost.insert(i64::from(market));
                     continue;
                 }
                 // The row's link must name the row imported just below it; any other shape is a
@@ -268,6 +275,9 @@ impl Store {
                 )
                 .context("preparing the prior marker import")?;
             for (market, venue, symbol, [at, dm, dh, dd, rs, rm, rh, rd]) in markers {
+                if lost.contains(&market) {
+                    continue;
+                }
                 insert
                     .execute(params![market, venue, symbol, at, dm, dh, dd, rs, rm, rh, rd])
                     .context("importing a prior backfill marker")?;
@@ -280,7 +290,10 @@ impl Store {
         if dropped > 0 {
             warn!(
                 alert = "marks_prior_rows_dropped",
-                dropped, "the prior marks cache held rows that fail authentication; they were not imported"
+                dropped,
+                markets = lost.len(),
+                "the prior marks cache held rows that fail authentication; they and their markets' backfill markers \
+                 were not imported, so the backfill seeds those markets again"
             );
         }
         Ok(imported)
