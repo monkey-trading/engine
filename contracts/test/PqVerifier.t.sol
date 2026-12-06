@@ -4,7 +4,6 @@ pragma solidity 0.8.36;
 import {console} from "forge-std/Test.sol";
 
 import {IPqKeyStore, PqVerifier} from "../src/PqVerifier.sol";
-import {PQ_VERIFY_GAS} from "../src/Vault.sol";
 import {MlDsa65Harness} from "./helpers/MlDsa65Harness.sol";
 
 /// @notice An inner verifier that answers every query with one fixed reply, or reverts, or burns its gas.
@@ -126,25 +125,26 @@ contract PqVerifierTest is MlDsa65Harness {
         new PqVerifier(address(verifier), IPqKeyStore(nobody));
     }
 
-    /// @notice Given the vault's cap from a cold start, `PqVerifier` forwards its whole cap to the verifier, and
-    ///         given less it does not: the vault's cap covers the wrapper's own cost and the 63/64 rule.
-    function test_theVaultsCapLetsTheVerifierRunWithItsWholeCap() public {
+    /// @notice From a cold start, `PqVerifier` forwards its whole cap to the verifier once the call covers the cap
+    ///         by 64/63 and the wrapper's own cost, and a call given less starves the verifier and is refused.
+    function test_aStarvedVerifierIsRefused() public {
         MlDsaCase memory c = engineCase();
         handle(c.key);
         bytes32 id = keccak256(keys[c.key].pk);
         PqVerifier probed = new PqVerifier(address(new GasProbeInner()), IPqKeyStore(address(keyStore)));
         assertEq(probed.VERIFY_GAS(), 2_000_000, "the probe holds the inner cap");
-        uint256 cap = vaultCap();
         coolAll(probed, c.key);
-        assertEq(probed.verify{gas: cap}(id, digestOf(c.msg), c.sig), probed.MAGIC(), "the whole cap is forwarded");
+        assertEq(
+            probed.verify{gas: 2_100_000}(id, digestOf(c.msg), c.sig), probed.MAGIC(), "the whole cap is forwarded"
+        );
         coolAll(probed, c.key);
-        assertEq(probed.verify{gas: cap - 100_000}(id, digestOf(c.msg), c.sig), probed.REFUSED(), "the probe reads");
+        assertEq(probed.verify{gas: 2_000_000}(id, digestOf(c.msg), c.sig), probed.REFUSED(), "a starved call refuses");
     }
 
     /// @notice From a cold start, the gas a call to `PqVerifier` uses on each costliest input, and the least it
-    ///         needs on the valid ones, against the vault's cap; recorded in `snapshots/PqVerifier.json`. The
+    ///         needs on the valid ones, against the verifier's cap; recorded in `snapshots/PqVerifier.json`. The
     ///         crafted input is invalid and refused at any gas, so only its gas used is measured.
-    function test_gasThroughTheWrapperIsWithinTheVaultsCap() public {
+    function test_gasThroughTheWrapperIsWithinTheVerifiersCap() public {
         MlDsaCase[] memory costly = cases("cases-adversarial.json");
         uint256 mostUsed;
         uint256 mostNeeded;
@@ -169,15 +169,11 @@ contract PqVerifierTest is MlDsa65Harness {
         }
         vm.snapshotValue("PqVerifier", "verifyGasUsedCostliestInput", mostUsed);
         vm.snapshotValue("PqVerifier", "verifyLeastGasCostliestValidInput", mostNeeded);
-        assertLt(mostNeeded, vaultCap(), "the vault's cap covers the costliest valid input");
-        assertLt(mostUsed * 64 / 63, vaultCap(), "and the crafted one");
+        assertLt(mostNeeded, pq.VERIFY_GAS(), "the verifier's cap covers the costliest valid input and the wrapper");
+        assertLt(mostUsed, pq.VERIFY_GAS(), "and the crafted one");
     }
 
     // ── Helpers ──
-
-    function vaultCap() internal pure returns (uint256) {
-        return PQ_VERIFY_GAS;
-    }
 
     /// @notice The least gas `data`, a valid signature's query, needs through `pq` to be accepted, found by
     ///         halving with every account cold.
@@ -199,12 +195,14 @@ contract PqVerifierTest is MlDsa65Harness {
         return ok && ret.length == 32 ? bytes4(ret) : bytes4(0);
     }
 
+    /// @notice Cools every account a query reads, after the getters that read them have run.
     function coolAll(PqVerifier target, uint256 key) internal {
         (address p0, address p1) = keyStore.halves(keccak256(keys[key].pk));
+        address inner = target.verifier();
         vm.cool(address(target));
         vm.cool(address(keyStore));
         vm.cool(address(verifier));
-        vm.cool(target.verifier());
+        vm.cool(inner);
         vm.cool(helper);
         vm.cool(p0);
         vm.cool(p1);

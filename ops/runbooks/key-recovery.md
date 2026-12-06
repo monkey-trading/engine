@@ -164,6 +164,9 @@ days remain, the owner decides whether to start the installation anyway or to le
    DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW_SIGNER $PQ_KEY_ID)
    ```
 
+   On the alpha vault, which predates the signer pair, deploy no blob and install the address alone:
+   `DATA=$(cast calldata 'setSigner(address)' $NEW_SIGNER)`.
+
    **Changes the live system.** The owner must approve this contract call. The vault accepts it from
    a retired state, and raises `signerEpoch`.
 

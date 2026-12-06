@@ -106,7 +106,8 @@ contract VaultPqTest is WithdrawalTest {
 
     /// @notice Only one word holding the magic value accepts: an address with no code, a revert, no data, the
     ///         magic value in four bytes, followed by more, or with other bits set, a call that runs out of gas,
-    ///         and the refusal word each stop the checkpoint.
+    ///         and the refusal word each stop the checkpoint. `setPqVerifier` refuses an address with no code, so
+    ///         that case is written to the vault's storage directly.
     function test_anythingButTheMagicWordAtTheVerifiersSlotIsARefusal() public {
         address[8] memory slots = [
             makeAddr("an externally owned account"),
@@ -120,16 +121,34 @@ contract VaultPqTest is WithdrawalTest {
         ];
         bytes memory signature = checkpointBy(1, KEY);
         for (uint256 i = 0; i < slots.length; i++) {
-            vm.prank(address(governance));
-            vault.setPqVerifier(PqVerifier(slots[i]));
+            storePqVerifier(slots[i]);
+            assertEq(address(vault.pqVerifier()), slots[i]);
             vm.expectRevert(Vault.InvalidPqSignature.selector);
-            vault.postCheckpoint(1, keccak256("root"), false, 0, 0, signature, "");
+            // The vault forwards all its gas, so a verifier that burns it is given a bounded call.
+            vault.postCheckpoint{gas: 5_000_000}(1, keccak256("root"), false, 0, 0, signature, "");
         }
         assertFalse(vault.hasCheckpoint());
     }
 
+    /// @notice The vault checks ECDSA before it runs the ML-DSA check: under a verifier that refuses everything, a
+    ///         checkpoint and a withdrawal signed by another key fail on their ECDSA half.
+    function test_mlDsaNeverRunsBeforeEcdsa() public {
+        Vault.Withdrawal memory withdrawal = _approval(1, 10e6);
+        _postApproval(withdrawal);
+        _govern(address(vault), abi.encodeCall(Vault.setPqVerifier, (refusing())));
+        bytes memory wrong = checkpointBy(11, KEY + 1);
+        bytes32 parent = vault.latestRoot();
+        vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
+        vault.postCheckpoint(11, keccak256("root"), true, 10, parent, wrong, "");
+        withdrawal.issuedAt = uint64(block.timestamp);
+        withdrawal.expiresAt = uint64(block.timestamp + 1 days);
+        bytes memory paid = _sign(vault, withdrawal, KEY + 1);
+        vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
+        vault.withdraw(withdrawal, 10, new bytes32[](0), paid, "");
+    }
+
     /// @notice Neither the guardian, the timelock's proposer nor anyone else repoints the verifier; the
-    ///         timelock does, with an event naming both.
+    ///         timelock does, to a contract with code, with an event naming both.
     function test_onlyTheTimelockRepointsTheVerifier() public {
         PqVerifier next = refusing();
         address[3] memory callers = [multisig, trader, vm.addr(KEY)];
@@ -137,6 +156,12 @@ contract VaultPqTest is WithdrawalTest {
             vm.prank(callers[i]);
             vm.expectRevert(Vault.UnauthorizedGovernance.selector);
             vault.setPqVerifier(next);
+        }
+        address[2] memory codeless = [address(0), makeAddr("no code")];
+        for (uint256 i = 0; i < codeless.length; i++) {
+            vm.prank(address(governance));
+            vm.expectRevert(Vault.ZeroAddress.selector);
+            vault.setPqVerifier(PqVerifier(codeless[i]));
         }
         vm.expectEmit(address(vault));
         emit Vault.PqVerifierChanged(address(vault.pqVerifier()), address(next));
@@ -217,6 +242,19 @@ contract VaultPqTest is WithdrawalTest {
     }
 
     // ── Helpers ──
+
+    /// @notice Writes `verifier` into the low 160 bits of the vault's storage slot holding `pqVerifier`, which
+    ///         it shares with `signerSince`.
+    function storePqVerifier(address verifier) internal {
+        uint256 held = uint160(address(vault.pqVerifier()));
+        for (uint256 i = 0; i < 64; i++) {
+            uint256 word = uint256(vm.load(address(vault), bytes32(i)));
+            if (uint160(word) != held) continue;
+            vm.store(address(vault), bytes32(i), bytes32((word >> 160 << 160) | uint160(verifier)));
+            return;
+        }
+        revert("no slot holds the verifier");
+    }
 
     function refusing() internal returns (PqVerifier) {
         return PqVerifier(address(new MockPqVerifier(0xffffffff)));

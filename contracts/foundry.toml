@@ -23,7 +23,10 @@ remappings = [
 ]
 # The ML-DSA-65 verifier, the key store and the gas probe, under the settings the verifier's gas figures
 # assume: the IR pipeline (its packed kernels need it) and enough optimizer runs to keep its lane constants
-# inline. Nothing else imports them: `PqVerifier` and the tests reach them by address.
+# inline. Nothing else imports them: `PqVerifier` and the tests reach them by address. The verifier imports
+# `sstore2/` and `InterfaceVerifier/` by those names, and they sit at the project root, where the imports
+# resolve with no remapping: every remapping enters every contract's metadata, so adding one would change
+# the sub-account factory's code that the release configurations pin (`test/SubAccountCode.t.sol`).
 additional_compiler_profiles = [{ name = "pq", via_ir = true, optimizer_runs = 1000000 }]
 compilation_restrictions = [
     { paths = "src/pq/**", via_ir = true, optimizer_runs = 1000000 },

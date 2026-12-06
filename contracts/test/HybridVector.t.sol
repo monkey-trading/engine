@@ -87,6 +87,19 @@ contract HybridVectorTest is MlDsa65Harness, GovernanceTest {
         assertEq(target.checkpointRoots(seq), root);
     }
 
+    /// @notice A relayer's gas limit too low for the ML-DSA check starves it, and the vault refuses the checkpoint
+    ///         as it refuses a bad signature, recording nothing; the same checkpoint posts with enough gas.
+    function test_aStarvedVerificationIsRefused() public {
+        Signed memory checkpoint = signed(".checkpoint");
+        (uint64 seq, bytes32 root) = checkpointFields();
+        coolStack();
+        vm.expectRevert(Vault.InvalidPqSignature.selector);
+        target.postCheckpoint{gas: 1_000_000}(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
+        assertFalse(target.hasCheckpoint());
+        target.postCheckpoint(seq, root, false, 0, 0, checkpoint.signature, checkpoint.pqSignature);
+        assertEq(target.latestSeq(), seq);
+    }
+
     function test_aHybridWithdrawalPaysOnlyWithBothHalves() public {
         Signed memory checkpoint = signed(".checkpoint");
         (uint64 seq, bytes32 root) = checkpointFields();
