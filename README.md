@@ -318,7 +318,9 @@ report, the launch measurement matches the release's image, the processor is a C
 release lists, at that model's minimum firmware and microcode versions, and the report binds the
 signing key, the id of the enclave's ML-DSA-65 key and a configuration that the release lists. Anyone can [rebuild the image](image/README.md) to confirm
 its measurement. Against the local server, which simulates its enclave, the command prints
-`the quote is not an SEV-SNP attestation report; a mock quote never verifies`.
+`the quote is not an SEV-SNP attestation report; a mock quote never verifies`. The alpha deployment's
+attestations come from releases before the ML-DSA key, and they verify only with `--classical-only`,
+in `verify-attestation` and `replay --attestation` alike. Never pass it for another deployment.
 
 **A signed answer.** Each answer carries two signatures, an ECDSA signature and a post-quantum
 ML-DSA-65 signature, and verifies only with both. The local server runs on chain 31337 with the zero

@@ -64,7 +64,7 @@ async fn a_holder_refuses_a_format_named_outside_the_requests_quote_before_it_st
     let reads = crate::handover::tail::version_name(engine_core::protocol::ProtocolVersion::LATEST);
     let config = exchange.successor.file_sha256;
     let unnamed = (Format::XWing, None);
-    let quoted = request_report_data_in(unnamed, exchange.domain(), &challenge, &public, &config, &reads);
+    let quoted = request_report_data_in(unnamed, exchange.domain(), &challenge, &public, &config, &reads).unwrap();
     let platform = Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 };
     let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
     let request = Request {

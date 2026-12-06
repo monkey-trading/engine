@@ -181,11 +181,12 @@ fn request_report_data(
     config_sha256: &[u8; 32],
     reads: &str,
 ) -> [u8; 64] {
-    let format = (Format::XWing, Some(KEY_SET_FORMAT));
-    request_report_data_in(format, domain, challenge, public_key, config_sha256, reads)
+    request_report_data_tagged(kem::HYBRID_REQUEST_TAG, domain, challenge, public_key, config_sha256, reads)
 }
 
 /// `request_report_data` in a KEM's format, for a request naming a key-set format, under their tag.
+/// Error cases:
+/// - no tag binds the key-set format in that KEM's format (see `Format::request_tag`)
 fn request_report_data_in(
     (format, key_set): (Format, Option<u32>),
     domain: CheckpointDomain,
@@ -193,9 +194,22 @@ fn request_report_data_in(
     public_key: &[u8],
     config_sha256: &[u8; 32],
     reads: &str,
+) -> anyhow::Result<[u8; 64]> {
+    let tag = format.request_tag(key_set)?;
+    Ok(request_report_data_tagged(tag, domain, challenge, public_key, config_sha256, reads))
+}
+
+/// `request_report_data` under `tag`.
+fn request_report_data_tagged(
+    tag: &[u8],
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    config_sha256: &[u8; 32],
+    reads: &str,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(format.request_tag(key_set));
+    hash.update(tag);
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);

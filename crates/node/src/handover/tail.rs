@@ -37,8 +37,9 @@ use crate::config::NodeConfig;
 use crate::handover::admission::Requester;
 use crate::handover::assigned::{Assigned, Assignments, Bound};
 use crate::handover::evidence::CollateralCache;
+use crate::handover::kem::HYBRID_TAIL_TAG;
 use crate::handover::successor::{Answered, ask, confirm};
-use crate::handover::{Format, KEY_SET_FORMAT, padded, receive_bytes, send_bytes};
+use crate::handover::{Format, padded, receive_bytes, send_bytes};
 use crate::log::{CheckpointDomain, LogEntry, Manifest, Offset, offset_of};
 use crate::standby::{Followed, Follower, ReplicaRefused};
 use crate::tee::Attestor;
@@ -208,13 +209,26 @@ pub(crate) fn tail_report_data(
     reads: &str,
     tip: &Tip,
 ) -> [u8; 64] {
-    let format = (Format::XWing, Some(KEY_SET_FORMAT));
-    tail_report_data_in(format, domain, challenge, public_key, (config_sha256, reads), tip)
+    tail_report_data_tagged(HYBRID_TAIL_TAG, domain, challenge, public_key, (config_sha256, reads), tip)
 }
 
 /// `tail_report_data` in a KEM's format, for a request naming a key-set format, under their tag.
+/// Error cases:
+/// - no tag binds the key-set format in that KEM's format (see `Format::tail_tag`)
 pub(crate) fn tail_report_data_in(
     (format, key_set): (Format, Option<u32>),
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    read: (&[u8; 32], &str),
+    tip: &Tip,
+) -> anyhow::Result<[u8; 64]> {
+    Ok(tail_report_data_tagged(format.tail_tag(key_set)?, domain, challenge, public_key, read, tip))
+}
+
+/// `tail_report_data` under `tag`.
+fn tail_report_data_tagged(
+    tag: &[u8],
     domain: CheckpointDomain,
     challenge: &[u8; 32],
     public_key: &[u8],
@@ -222,7 +236,7 @@ pub(crate) fn tail_report_data_in(
     tip: &Tip,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(format.tail_tag(key_set));
+    hash.update(tag);
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);

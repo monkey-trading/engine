@@ -189,9 +189,9 @@ pub(super) async fn ask(
     let reads = version_name(ProtocolVersion::LATEST);
     let request = match tip {
         Some(tip) => {
-            tail_report_data_in((format, key_set), domain, &challenge, &public, (&cfg.file_sha256, &reads), tip)
+            tail_report_data_in((format, key_set), domain, &challenge, &public, (&cfg.file_sha256, &reads), tip)?
         }
-        None => request_report_data_in((format, key_set), domain, &challenge, &public, &cfg.file_sha256, &reads),
+        None => request_report_data_in((format, key_set), domain, &challenge, &public, &cfg.file_sha256, &reads)?,
     };
     let request = match binding {
         Some(binding) => bound_report_data(domain, &request, binding),

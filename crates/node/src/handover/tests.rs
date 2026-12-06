@@ -59,7 +59,8 @@ fn a_classical_key_opens_what_a_holder_from_before_x_wing_sealed() {
     let keys = KeySet::generate().unwrap().without_post_quantum();
     let (secret, public) = OneTimeKey::generate(Format::Classical);
     assert_eq!(public.len(), 32);
-    let request = request_report_data_in((Format::Classical, None), DOMAIN, &CHALLENGE, &public, &CONFIG, READS);
+    let request =
+        request_report_data_in((Format::Classical, None), DOMAIN, &CHALLENGE, &public, &CONFIG, READS).unwrap();
     let plaintext = serde_json::to_vec(&keys).unwrap();
     let info = hpke_info(Format::Classical, DOMAIN);
     let (encapped, ciphertext) = kem::seal_in::<kem::ClassicalKx>(&info, &public, &request, &plaintext).unwrap();

@@ -23,6 +23,8 @@ use hpke::kem::{X25519HkdfSha256, XWing};
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use tracing::warn;
 
+use crate::handover::KEY_SET_FORMAT;
+
 /// The HPKE suite: X-Wing (X25519 and ML-KEM-768), HKDF-SHA256, ChaCha20-Poly1305. What it carries stays private
 /// unless both X25519 and ML-KEM-768 fall.
 pub(crate) type Kx = XWing;
@@ -32,6 +34,22 @@ pub(crate) type ClassicalKx = X25519HkdfSha256;
 
 /// The KEM every handover challenge and request names, and every delivery offer: X-Wing's, `0x647a`.
 pub(crate) const KEM_ID: u16 = <Kx as Kem>::KEM_ID;
+
+/// The tag of a request for the keys naming `KEY_SET_FORMAT` under X-Wing, as this release's holder derives it.
+pub(super) const HYBRID_REQUEST_TAG: &[u8] = b"engine.handover.request.v5";
+/// The tag of a tail request naming `KEY_SET_FORMAT` under X-Wing, as this release's holder derives it.
+pub(super) const HYBRID_TAIL_TAG: &[u8] = b"engine.handover.tail-request.v2";
+// The tags above bind format 2 alone: a new key-set format needs tags of its own, or a quote over a request naming one
+// would pass for the other.
+const _: () = assert!(KEY_SET_FORMAT == 2, "a new key-set format needs report data tags of its own");
+
+/// The refusal of a request naming key-set format `key_set` in `format`, which no report data tag binds.
+fn unbound(format: Format, key_set: u32) -> anyhow::Error {
+    anyhow::anyhow!(
+        "no report data binds key-set format {key_set} in the {format:?} handover: this release binds format \
+         {KEY_SET_FORMAT}, under X-Wing alone"
+    )
+}
 
 /// What a release from before X-Wing speaks, by its formats.
 const CLASSICAL: &str = "DHKEM(X25519), as every release before X-Wing does (handover request v3, secret delivery v1)";
@@ -69,22 +87,28 @@ impl Format {
     }
 
     /// The tag of a request for the keys' report data, for a request naming the key-set format `key_set`, which is
-    /// under the request's quote and standby signature this way: a request naming one has its own tag. A classical
-    /// request names none, as its holder, from before X-Wing, is from before the hybrid identity too.
-    pub(super) fn request_tag(self, key_set: Option<u32>) -> &'static [u8] {
+    /// under the request's quote and standby signature this way: a request naming `KEY_SET_FORMAT` has its own tag. A
+    /// classical request names none, as its holder, from before X-Wing, is from before the hybrid identity too.
+    /// Error cases:
+    /// - `key_set` names another format, or any in the classical format: no tag binds it (`unbound`)
+    pub(super) fn request_tag(self, key_set: Option<u32>) -> anyhow::Result<&'static [u8]> {
         match (self, key_set) {
-            (Self::XWing, Some(_)) => b"engine.handover.request.v5",
-            (Self::XWing, None) => b"engine.handover.request.v4",
-            (Self::Classical, _) => b"engine.handover.request.v3",
+            (Self::XWing, Some(KEY_SET_FORMAT)) => Ok(HYBRID_REQUEST_TAG),
+            (Self::XWing, None) => Ok(b"engine.handover.request.v4"),
+            (Self::Classical, None) => Ok(b"engine.handover.request.v3"),
+            (format, Some(other)) => Err(unbound(format, other)),
         }
     }
 
     /// The tag of a tail request's report data, for a request naming the key-set format `key_set`, as `request_tag`.
-    pub(super) fn tail_tag(self, key_set: Option<u32>) -> &'static [u8] {
+    /// Error cases:
+    /// - `key_set` names another format, or any in the classical format: no tag binds it (`unbound`)
+    pub(super) fn tail_tag(self, key_set: Option<u32>) -> anyhow::Result<&'static [u8]> {
         match (self, key_set) {
-            (Self::XWing, Some(_)) => b"engine.handover.tail-request.v2",
-            (Self::XWing, None) => b"engine.handover.tail-request.v1",
-            (Self::Classical, _) => b"engine.handover.request.v2",
+            (Self::XWing, Some(KEY_SET_FORMAT)) => Ok(HYBRID_TAIL_TAG),
+            (Self::XWing, None) => Ok(b"engine.handover.tail-request.v1"),
+            (Self::Classical, None) => Ok(b"engine.handover.request.v2"),
+            (format, Some(other)) => Err(unbound(format, other)),
         }
     }
 

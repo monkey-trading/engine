@@ -1870,7 +1870,7 @@ These parts are outside the trading server's control and stay classical until th
 | USDC | None of the trading server's | None. |
 | SEV-SNP attestation | ECDSA P-384 VCEK, RSA-4096 AMD roots | A new verifier path under a new release manifest format, once AMD ships a post-quantum chain. |
 | Roughtime | Ed25519 | The server list is configuration. |
-| Web PKI certificates, the ACME account and Certificate Transparency logs | ECDSA P-256 or RSA | The certificate's key type is configuration. The key exchange is already hybrid. |
+| Web PKI certificates, the ACME account and Certificate Transparency logs | ECDSA P-256 or RSA | A new certificate key type is a code change in a release. The ACME CA is configuration, and the key exchange is already hybrid. |
 | RANDAO, beacon block roots and the Arbitrum bridge | BLS signatures, SSZ proofs and the bridge's address alias | None. They move with Ethereum and Arbitrum. |
 | The console's WalletConnect transport | X25519 and Ed25519 | None. It moves with WalletConnect. |
 

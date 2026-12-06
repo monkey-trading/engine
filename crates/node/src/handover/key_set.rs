@@ -107,14 +107,20 @@ mod tests {
             padded(hash.finalize().into())
         };
         let (named, unnamed) = ((Format::XWing, Some(KEY_SET_FORMAT)), (Format::XWing, None));
-        let request = |format| request_report_data_in(format, domain, &challenge, &public, &config, reads);
-        let tail = |format| tail_report_data_in(format, domain, &challenge, &public, (&config, reads), &tip);
+        let request = |format| request_report_data_in(format, domain, &challenge, &public, &config, reads).unwrap();
+        let tail = |format| tail_report_data_in(format, domain, &challenge, &public, (&config, reads), &tip).unwrap();
         assert_eq!(request(unnamed), tagged(b"engine.handover.request.v4", None));
         assert_eq!(tail(unnamed), tagged(b"engine.handover.tail-request.v1", Some(&tip)));
         assert_eq!(request(named), tagged(b"engine.handover.request.v5", None));
         assert_eq!(tail(named), tagged(b"engine.handover.tail-request.v2", Some(&tip)));
         assert_eq!(request_report_data(domain, &challenge, &public, &config, reads), request(named));
         assert_eq!(tail_report_data(domain, &challenge, &public, &config, reads, &tip), tail(named));
+        // No tag binds another format, nor any in the classical format, so neither side derives report data for one.
+        for unbound in [(Format::XWing, Some(KEY_SET_FORMAT + 1)), (Format::Classical, Some(KEY_SET_FORMAT))] {
+            let refused = request_report_data_in(unbound, domain, &challenge, &public, &config, reads).unwrap_err();
+            assert!(refused.to_string().contains("no report data binds key-set format"), "{refused}");
+            assert!(tail_report_data_in(unbound, domain, &challenge, &public, (&config, reads), &tip).is_err());
+        }
     }
 
     #[test]
