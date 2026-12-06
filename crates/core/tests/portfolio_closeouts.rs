@@ -307,3 +307,5 @@ mod index;
 mod marks;
 #[path = "portfolio_closeouts/weekend.rs"]
 mod weekend;
+#[path = "portfolio_closeouts/weekend_discount.rs"]
+mod weekend_discount;
