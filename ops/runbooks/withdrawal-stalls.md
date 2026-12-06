@@ -288,11 +288,18 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
      [`checkpoint_backlog`](#checkpoint_backlog).
    - **A revert with `InvalidPqSignature`.** The vault refused the checkpoint's ML-DSA half. A post whose
      gas limit is too low for the ML-DSA check, about 1.6 million gas of it, reverts with the same error;
-     the trading server's own posts take their estimate and a quarter more. If `checkpointSignerPq()` is not
-     the attested key's id, or `PQ_KEY_STORE`'s `blobs` names no blob for it, install the key as
-     [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes. Otherwise the
-     vault's verifier refuses valid signatures: follow
-     [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier).
+     the trading server's own posts take their estimate and a quarter more. Otherwise, in this order:
+     - If `checkpointSignerPq()` is not the attested key's id, the vault holds another key: install the
+       pair as [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
+     - If `$PQ_KEY_STORE`'s `blobs` names no blob for that id, deploy and check it as steps 2 and 3 of
+       [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describe. No `setSigner`
+       is needed, and none should run, since it would start a new epoch.
+     - Otherwise check the refused checkpoint off chain: replay the public log with `--custody-config`,
+       which checks each checkpoint's pair against the vault's epochs with the Rust verifier, as
+       [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
+       describes. If the replay accepts the newest checkpoint, the vault's verifier refuses a valid
+       signature: follow [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier).
+       If it refuses it, the enclave signed it wrongly, which no repoint fixes: tell the owner at once.
 
 **How to tell it is resolved.** The alert resolves when a post succeeds.
 

@@ -809,8 +809,8 @@ an index: load only the rule whose hint matches the current action.
   `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
   the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
   alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
-  `PqVerifier` (`setPqVerifier`, to a contract with code), and every other contract that checks ML-DSA
-  reads `vault.pqVerifier()`, so one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
+  `PqVerifier` (`setPqVerifier`, to a contract with code); the contracts that are to check ML-DSA next
+  (#1601–#1603) are planned to read `vault.pqVerifier()`, so one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
   malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
   and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
   `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode

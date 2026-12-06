@@ -105,7 +105,9 @@ other than the attested enclave answers. Take the pin from an attestation that y
    `$PIN` is the SHA-256 hash of the TLS key, which bytes 73 to 105 of the bundle hold. The
    verifier checked that the served `tls_public_key_sha256` is those bytes, so the two agree.
    `$PQ_KEY_ID`, the PQ key id, is the `ML-DSA key 0x…` that `verify-attestation` printed: the bundle
-   binds it, and the verifier checked that the served key hashes to it.
+   binds it, and the verifier checked that the served key hashes to it. The alpha deployment's v1
+   attestation carries no ML-DSA key, so `pq_public_key` is `null` and the last two exports do not apply:
+   its vault's `setSigner` takes the address alone.
 
 With `[tee.sealing]`, the TLS key survives restarts and upgrades, so the pin changes only when new
 keys are made, as [Key recovery](key-recovery.md) describes.
@@ -318,8 +320,12 @@ from the key itself, so a blob it holds is that key's and no other's.
    [The trading server's attested key and its pin](#the-trading-servers-attested-key-and-its-pin)
    describes.
 
-2. Deploy the key's blob. Anyone may send this transaction, and sending it again for a key the store
-   holds changes nothing. It uses about 19.4 million gas, under Arbitrum's 32 million a transaction, and about 100,000 for a key the store holds.
+2. Deploy the key's blob into the store of every `PqVerifier` the vault can read once the `setSigner`
+   executes: `$PQ_KEY_STORE`, and, while the timelock holds a `setPqVerifier` that is scheduled but not yet
+   executed, the store of the `PqVerifier` it names, `cast call <its address> 'keyStore()(address)' --rpc-url
+   $RPC`, so the key is in place whichever runs first. Anyone may send this transaction, and sending it again for
+   a key the store holds changes nothing. It uses about 19.4 million gas, under Arbitrum's 32 million a
+   transaction, and about 100,000 for a key the store holds.
 
    **Changes the live system.** The owner must approve the transaction.
 
@@ -327,8 +333,8 @@ from the key itself, so a blob it holds is that key's and no other's.
    cast send $PQ_KEY_STORE 'deploy(bytes)' 0x$(echo "$PQ_KEY" | base64 -d | xxd -p | tr -d '\n') --gas-limit 21000000 --rpc-url $RPC --account <account>
    ```
 
-3. Check the blob, as a reviewer of the timelock proposal does too. From a checkout of the release's
-   commit:
+3. Check the blob in each store of step 2, as a reviewer of the timelock proposal does too. From a checkout of
+   the release's commit:
 
    ```shell
    cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC
@@ -337,9 +343,9 @@ from the key itself, so a blob it holds is that key's and no other's.
    cargo run -p engine-wire --example ml_dsa_65_vectors -- --blob "$PQ_KEY"
    ```
 
-   The first two commands print `$PQ_VERIFIER` and `$PQ_KEY_STORE`. The third prints two nonzero
-   addresses and two code hashes, and the fourth prints `$PQ_KEY_ID` and the same two code hashes,
-   rebuilt from the attested key. **If a hash differs, or the addresses are zero, do not schedule the
+   The first two commands print `$PQ_VERIFIER` and `$PQ_KEY_STORE`. The third, run for each store of step 2,
+   prints two nonzero addresses and two code hashes, and the fourth prints `$PQ_KEY_ID` and the same two code
+   hashes, rebuilt from the attested key. **If a hash differs, or the addresses are zero, do not schedule the
    `setSigner`:** the store holds no blob for the key, or its expansion differs from the reviewed one.
 
 4. Have the timelock install the pair, as
@@ -381,52 +387,56 @@ block on, so the epoch's key must already be in the replacement's store then.
    [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) describes with `$NEW_PQ_KEY_STORE` for
    `$PQ_KEY_STORE`. The epoch's key id is `cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC`;
    its key is the `pq_public_key` of the attestation of the trading server that holds the vault's signer.
-   A store that already held the key changes nothing.
+   A store that already held the key changes nothing. A `setSigner` scheduled after this step deploys its key
+   into `$NEW_PQ_KEY_STORE` too, as step 2 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key)
+   describes for a scheduled repoint.
 
    **Changes the live system.** The owner must approve each transaction.
 
-3. Check the replacement, as a reviewer of the timelock proposal does too. Check its code and parts:
+3. Check the replacement, as a reviewer of the timelock proposal does too. First check every part's code
+   against the reviewed commit, from a checkout of it after `forge build` in `contracts/`. `built` simulates
+   each part's deployment on the chain itself with the constructor arguments the deployed part holds, so the
+   code it returns carries the same immutables as the deployed code:
 
    ```shell
-   cast code $NEW_PQ_VERIFIER --rpc-url $RPC
-   cast call $NEW_PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
+   deployed() { cast keccak $(cast code $1 --rpc-url $RPC); }
+   built() { cast keccak $(cast call --rpc-url $RPC --create "$(forge inspect $1 bytecode)$(cast abi-encode "constructor($2)" "${@:3}" | cut -c3-)"); }
+   VERIFIER=$(cast call $NEW_PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC)
+   HELPER=$(cast call $VERIFIER 'f1600Helper()(address)' --rpc-url $RPC)
    cast call $NEW_PQ_VERIFIER 'keyStore()(address)' --rpc-url $RPC
+   cast call $NEW_PQ_KEY_STORE 'f1600Helper()(address)' --rpc-url $RPC
+   deployed $NEW_PQ_VERIFIER; built src/PqVerifier.sol:PqVerifier address,address $VERIFIER $NEW_PQ_KEY_STORE
+   deployed $VERIFIER; built src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 address $HELPER
+   deployed $NEW_PQ_KEY_STORE; built src/pq/PqKeyStore.sol:PqKeyStore address $HELPER
+   deployed $HELPER; cast keccak 0x$(tr -d '\n' < src/pq/f1600/f1600_170.hex)
    ```
 
-   The code is that of `src/PqVerifier.sol` at the release's commit, built as `forge build` builds it; the
-   verifier is the one step 1 deployed or `$PQ_VERIFIER`'s, and the store is `$NEW_PQ_KEY_STORE`. Then check
-   each key of step 2 as step 3 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) checks it,
-   against `$NEW_PQ_KEY_STORE`. Last, run the replacement on a checkpoint signature by the key in force, which
-   the vault's last accepted checkpoint carries only if no `setSigner` or promotion has run since it:
+   The two `cast call`s print `$NEW_PQ_KEY_STORE` and `$HELPER`, and each of the last four lines prints the
+   same hash twice; the helper's is `0x4afb4435879cdf8e50474c7aab2bc3a679caed432550ad6dba64f509309a817b`. Then
+   check each key of step 2 as step 3 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) checks
+   it, against `$NEW_PQ_KEY_STORE`.
 
-   ```shell
-   cast call $VAULT 'checkpointEpochAt(uint64)(uint64)' $(cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC) --rpc-url $RPC
-   cast call $VAULT 'signerEpoch()(uint64)' --rpc-url $RPC
-   ```
-
-   When the two commands print the same epoch, take the checkpoint from the last `postCheckpoint` transaction
-   the vault accepted, `$TX`:
-
-   ```shell
-   cast calldata-decode 'postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)' $(cast tx $TX input --rpc-url $RPC)
-   ```
-
-   The command prints the seq, the root, whether it has a parent, the parent's seq and root, and the two
-   signatures. When the epochs differ, no accepted checkpoint carries the key's signature: take the same fields
-   from the newest checkpoint entry in the trading server's public log, which holds each checkpoint it signed
-   with both signatures, as [Download the public log and verify it](#download-the-public-log-and-verify-it)
-   describes. With them as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false), `$PARENT_SEQ`,
-   `$PARENT_ROOT` and `$PQ_SIGNATURE`:
+   Last, run the replacement on the checkpoint the trading server is failing to post: the newest checkpoint
+   entry in its public log, which holds each checkpoint it signs with both signatures, as
+   [Download the public log and verify it](#download-the-public-log-and-verify-it) describes. With its seq,
+   root, whether it has a parent, and the parent's seq and root as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for
+   true, `00` for false), `$PARENT_SEQ` and `$PARENT_ROOT`, and its ML-DSA signature in hex as `$PQ_SIGNATURE`:
 
    ```shell
    DIGEST=$(cast keccak $(cast concat-hex $(cast from-utf8 engine.checkpoint.v2) $(printf '%016x' $(cast chain-id --rpc-url $RPC)) $VAULT $(printf '%016x' $SEQ) $ROOT $HAS_PARENT $(printf '%016x' $PARENT_SEQ) $PARENT_ROOT))
-   cast call $NEW_PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC) $DIGEST $PQ_SIGNATURE --rpc-url $RPC
+   KEY_ID=$(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC)
+   BAD=${PQ_SIGNATURE:0:200}$(printf '%02x' $(( 0x${PQ_SIGNATURE:200:2} ^ 1 )))${PQ_SIGNATURE:202}
+   cast call $PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $KEY_ID $DIGEST $PQ_SIGNATURE --rpc-url $RPC
+   cast call $NEW_PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $KEY_ID $DIGEST $PQ_SIGNATURE --rpc-url $RPC
+   cast call $NEW_PQ_VERIFIER 'verify(bytes32,bytes32,bytes)(bytes4)' $KEY_ID $DIGEST $BAD --rpc-url $RPC
    ```
 
-   The last command prints `0xde12c640`, `PqVerifier`'s magic value. **If it prints `0xffffffff`, or any
-   check above fails, do not schedule the call:** the replacement refuses the enclave's signature, or lacks
-   its key. A replacement that accepts every signature passes this check too, so the code check above is
-   what rules it out.
+   The verifier in use refuses the signature, `0xffffffff`; the replacement accepts it with `PqVerifier`'s magic
+   value, `0xde12c640`, and refuses the same signature with one bit flipped, `0xffffffff`. If the verifier in use
+   accepts it, the stall lies elsewhere: go back to
+   [Posting fails](withdrawal-stalls.md#posting-fails). **If any check above fails, do not schedule the call.**
+   The code checks rule out a replacement built from other code, such as a verifier that accepts every
+   signature, and the flipped signature catches one that the dry run alone would pass.
 
 4. Have the timelock point the vault at the replacement, as
    [Calling a contract through the timelock](#calling-a-contract-through-the-timelock) describes:
