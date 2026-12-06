@@ -67,6 +67,13 @@ pub(crate) struct VouchRequest {
     pub evidence: Evidence,
 }
 
+impl VouchRequest {
+    /// When it was quoted, in Unix seconds: `REQUEST_LIFETIME` before the expiry its quote binds.
+    pub(crate) fn quoted_at(&self) -> u64 {
+        self.expiry.saturating_sub(REQUEST_LIFETIME.as_secs())
+    }
+}
+
 /// A vouch: the schedule's `vouchDigest` for the request, signed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
@@ -144,8 +151,8 @@ pub(crate) async fn request(
     request_with((quoting, attestor, None), keys, domain, candidate, now_ms).await
 }
 
-/// `request`, a hardware quote's collateral taken from `collateral`, when given, while it holds that chip's and
-/// TCB's (`evidence::produce_with`).
+/// `request`, a hardware quote's collateral fetched afresh into `collateral`, when given, where a later step reuses
+/// it (`evidence::produce_renewing`).
 /// Error cases:
 /// - see `request`
 pub(crate) async fn request_with(
@@ -162,8 +169,8 @@ pub(crate) async fn request_with(
     quoted((quoting, attestor, collateral), keys, domain, candidate, bound).await
 }
 
-/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`, its collateral through
-/// `collateral` when given.
+/// A request for a vouch for `keys` with `nonce` and `expiry`, quoted by `attestor`, its collateral fetched afresh
+/// into `collateral` when given.
 /// Error cases:
 /// - the attestor cannot quote, or a hardware quote's collateral cannot be fetched
 pub(super) async fn quoted(
@@ -176,7 +183,11 @@ pub(super) async fn quoted(
     let (release, tls) = (keys.release(), keys.tls_public_key_sha256());
     let key = (keys.address(), keys.pq_public_key().key_id());
     let bound = report_data(domain, candidate, key, &tls, &release, nonce, expiry);
-    let evidence = evidence::produce_with(quoting, attestor, &keys.platform(), bound, collateral).await?;
+    let platform = keys.platform();
+    let evidence = match collateral {
+        Some(collateral) => evidence::produce_renewing(quoting, attestor, &platform, bound, collateral).await?,
+        None => evidence::produce(quoting, attestor, &platform, bound).await?,
+    };
     Ok(VouchRequest {
         candidate,
         key: keys.address(),

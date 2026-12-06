@@ -157,8 +157,12 @@ needs its own approval, and an approval for one step does not cover the next.
     then every other member and standby, with rotation on before the next turn boundary. An operator on an earlier release
     reads no attestation of a member on this one, which names an ML-DSA-65 key, and vouches for none of
     its new standby keys, so members that move first count for nothing and that operator stops commands
-    under Critical `liveness_unconfirmed`. From the next boundary, an operator on this release refuses an
-    earlier member's handover request and log-check answers, and an earlier member refuses its questions.
+    under Critical `liveness_unconfirmed`. From the operator's upgrade, the log check finds no member to
+    verify its checkpoints: an operator on this release refuses an earlier member's log-check answers, and
+    an earlier member refuses its questions. With rotation on and a set of two or more, withdrawals past
+    the verified head wait, under `log_check_pending` after 30 minutes, until a member on this release
+    answers, so upgrade the members promptly after the operator. From the next boundary, an operator on
+    this release also refuses an earlier member's handover request.
   - A release that crosses both this one and the PQ-covered log, or hybrid frames, cannot keep a rotation
     set confirming by any order: the PQ-covered log needs the members first, this release the operator
     first, and hybrid frames stop every member's following both ways. Relaunch it on new keys from

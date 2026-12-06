@@ -134,6 +134,47 @@ async fn a_member_link_up_after_the_members_read_counts_its_first_status_on_both
     rig.task.abort();
 }
 
+/// A second ask of a member link's attestation that its round cuts short, during the chain reads or the ask,
+/// stays pending: the member's next status asks it again, and counts on both halves.
+#[tokio::test(start_paused = true)]
+async fn an_attestation_check_a_round_cuts_short_is_asked_again_with_the_next_status() {
+    for chain_reads in [true, false] {
+        let (operator, _sequencer, rig) = Rig::built(14, 0, Arc::default());
+        let keys = StandbyKeys::for_test(&scratch_dir("operator-cut-short"));
+        rig.chain.set(|chain| {
+            chain.members[1].2 = Address::from(keys.address().0);
+            chain.release = B256::from(keys.release().id());
+        });
+        let candidate = AccountId([MEMBER; 20]);
+        let member = crate::liveness::chain::Member {
+            candidate,
+            endpoint: "member:1".into(),
+            standby: Some(keys.address()),
+            standby_pq: None,
+            admin_key: candidate,
+            held: false,
+        };
+        // The link is not up at the members read.
+        rig.members.0.lock().unwrap().clear();
+        let block = crate::standby_key::chain::StandbyChain::latest(&rig.chain).await.unwrap();
+        let listed = operator.attested(&block, &DOMAIN.standby, vec![member.clone()]).await;
+        assert_eq!(listed[0].standby_pq, None, "a link that was not up attested");
+        // It comes up, and the round ends before the check does: in its chain reads, or in the ask.
+        let attestation = request(&QUOTING, &MockAttestor, &keys, &DOMAIN.standby, candidate, TRUE_MS).await.unwrap();
+        rig.members.2.lock().unwrap().insert("member:1".into(), attestation);
+        match chain_reads {
+            true => rig.chain.set(|chain| chain.latency = Duration::from_secs(2)),
+            false => _ = rig.members.1.lock().unwrap().insert("member:1".into(), Duration::from_secs(2)),
+        }
+        let cut = tokio::time::timeout(Duration::from_secs(1), operator.status_pq(&member)).await;
+        assert!(cut.is_err(), "chain reads {chain_reads}: the check was not cut short");
+        rig.chain.set(|chain| chain.latency = Duration::ZERO);
+        rig.members.1.lock().unwrap().clear();
+        let checked = operator.status_pq(&member).await;
+        assert_eq!(checked.as_ref(), Some(keys.pq_public_key()), "chain reads {chain_reads}: no second check");
+    }
+}
+
 /// A key the process's rule verified in an earlier turn keeps both halves in its next, with the member's attestation
 /// withheld: the turn's rule takes no status on the ECDSA half alone, and raises no Warning.
 #[tokio::test(start_paused = true)]

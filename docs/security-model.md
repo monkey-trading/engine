@@ -1883,9 +1883,10 @@ pair holds while either half holds.
     attestation afresh, with fresh collateral, in a task of its own beside the link, once a turn,
     15 minutes before each turn boundary, and a day before its collateral's revocation list lapses, so
     each turn's operator is served one that verifies. A quote taken within 30 minutes before a boundary
-    serves for it, and a failed quote is tried again after 5 minutes while the last one is still
-    served. No new quote starts within 5 minutes of a boundary, where the member may be taking its
-    own turn.
+    serves for it. The member serves a fresh quote only once it verifies as a verifier checks it, and
+    tries a failed one again after 5 minutes, the last one still served. The task starts no quote
+    within 5 minutes of a boundary, where the member may be taking its own turn, and its take reuses
+    the collateral that quote fetched.
   - A holder names the hybrid signatures in its challenge, which an earlier successor cannot read,
     and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
     upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on

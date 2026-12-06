@@ -866,12 +866,13 @@ these:
 - It pins the latest posted log head as its replica passes that head.
 - It quotes its standby key's attestation afresh, with fresh vendor collateral, 15 minutes before
   each turn boundary and a day before the collateral's revocation list lapses, and serves the newest
-  on its handover endpoint. It starts no new quote within 5 minutes of a boundary, where it may be
-  taking its own turn, and its take reuses that quote's collateral. It keeps the newest beside its
-  sealed standby key, `standby-attestation.json` in the sealing directory, so after a restart or its
-  own turn it serves it from its first answer. The operator in effect takes its statuses on both halves of the standby key once it
-  verifies one, and on the ECDSA half alone until then, under `standby_key_unattested` on the
-  operator's side. A quote that fails is logged on this server and tried again at its next stint.
+  on its handover endpoint once it verifies. It starts no refresh within 5 minutes of a boundary,
+  where it may be taking its own turn, and its take reuses that quote's collateral. It keeps the
+  newest beside its sealed standby key, `standby-attestation.json` in the sealing directory, so after
+  a restart or its own turn it serves it from its first answer. The operator in effect takes its
+  statuses on both halves of the standby key once it verifies one, and on the ECDSA half alone until
+  then, under `standby_key_unattested` on the operator's side. A quote that fails, or does not
+  verify, is logged on this server and tried again 5 minutes later, the last one still served.
 
 These alerts page what it finds. Each pages once per episode, and each resolves once the step works
 again.

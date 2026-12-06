@@ -240,7 +240,8 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
     /// The ML-DSA-65 half `member`'s answered status is checked on: the members read's, one verified since, or,
     /// for a promotable key whose link did not answer that read's attestation question, the one its attestation
     /// binds once this enclave verifies it now, at the latest agreed block. `None` while there is none, the status
-    /// counting on the ECDSA key alone (`promotable_pq`).
+    /// counting on the ECDSA key alone (`promotable_pq`). The question stays pending until its check ends, verified
+    /// or warned of, so a round that ends first leaves it to the member's next status.
     pub(super) async fn status_pq(&self, member: &Member) -> Option<PqPublicKey> {
         let key = member.standby?;
         if let Some(pq) = member.standby_pq.clone() {
@@ -248,15 +249,17 @@ impl<C: StandbyChain, A: Asking> Operator<C, A> {
         }
         let pair = (member.candidate, key);
         let (verified, pending) =
-            self.kept.with(|held| (held.verified.get(&pair).cloned(), held.pending.remove(&pair)));
+            self.kept.with(|held| (held.verified.get(&pair).cloned(), held.pending.get(&pair).copied()));
         if verified.is_some() {
             return verified;
         }
         let domain = pending?;
-        match self.chain.latest().await {
+        let checked = match self.chain.latest().await {
             Ok(block) => self.promotable_pq((&block, &domain), member, key, true).await,
             Err(e) => self.unattested(pair, e.context("reading the chain to check the member's attestation")),
-        }
+        };
+        self.kept.with(|held| held.pending.remove(&pair));
+        checked
     }
 
     /// Counts `member`'s statuses on its promotable standby `key`'s ECDSA half alone for `why`, under the Warning

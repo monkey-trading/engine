@@ -68,6 +68,9 @@ impl Asking for Members {
     }
 }
 
+/// The sequencer a rule asks for its prefixes.
+type Sequencer = mpsc::Sender<SequencerRequest>;
+
 /// What a test drives and reads of a running operator rule.
 struct Rig {
     chain: Arc<FakeChain>,
@@ -368,6 +371,16 @@ impl Rig {
 
     /// `promoted`, keeping the standby keys of `kept`, as the process's earlier turns left them.
     fn keeping(tip: u64, floor: u64, kept: Arc<Kept>) -> Self {
+        let (operator, sequencer, rig) = Self::built(tip, floor, kept);
+        let task = tokio::spawn(async move {
+            let _sequencer = sequencer;
+            operator.run().await
+        });
+        Self { task, ..rig }
+    }
+
+    /// `keeping`'s rule not yet running, with the sequencer it asks, beside what a test drives and reads of it.
+    fn built(tip: u64, floor: u64, kept: Arc<Kept>) -> (Operator<Arc<FakeChain>, Members>, Sequencer, Self) {
         let key = EnclaveKey::test_key();
         let member_key = Arc::new(EnclaveKey::generate());
         let chain = Arc::new(FakeChain::new(ChainState {
@@ -426,11 +439,8 @@ impl Rig {
             platform,
             kept,
         };
-        let task = tokio::spawn(async move {
-            let _sequencer = sequencer;
-            operator.run().await
-        });
-        Self { chain, members, gate, signing, _released: released, clock, prefixes, task }
+        let task = tokio::spawn(async { Ok(()) });
+        (operator, sequencer, Self { chain, members, gate, signing, _released: released, clock, prefixes, task })
     }
 
     /// The member's copy is durable through `seq`, with this log's link there.

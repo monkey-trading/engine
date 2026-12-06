@@ -19,6 +19,8 @@ enum Service {
     Answers,
     Refuses,
     Hangs,
+    /// Answers a quote that does not bind what it states.
+    Forges,
 }
 
 /// A member's standby keys, the member link's copy, and the quotes asked of a key service a test sets.
@@ -55,6 +57,14 @@ impl Rig {
                 Service::Answers => real(now),
                 Service::Refuses => Box::pin(async { anyhow::bail!("the key service refused") }),
                 Service::Hangs => Box::pin(std::future::pending()),
+                Service::Forges => {
+                    let quoted = real(now);
+                    Box::pin(async move {
+                        let mut request = quoted.await?;
+                        request.nonce ^= 1;
+                        Ok(request)
+                    })
+                }
             }
         });
         let checks = (crate::config::TeeProvider::Mock, Vec::new());
@@ -86,7 +96,7 @@ fn ms(secs: u64) -> Millis {
 
 /// A standby side that opens with nothing kept quotes before the member link answers and keeps it beside the
 /// seal; one that opens again, as after a handover, serves the kept one at once while it is current, and quotes
-/// afresh once it is due.
+/// afresh once it is due, or once the kept one is damaged or its expiry, from which its quote time is read, moved.
 #[tokio::test]
 async fn an_open_serves_the_kept_attestation_while_current_and_quotes_one_otherwise() {
     let rig = Rig::new("attestation-open");
@@ -111,10 +121,20 @@ async fn an_open_serves_the_kept_attestation_while_current_and_quotes_one_otherw
     rig.attesting(&damaged).open(ms(boundary() - LEAD + 60)).await;
     assert!(rig.served(&damaged).is_some_and(|nonce| nonce != fresh), "a damaged kept one was served");
     assert_eq!(rig.quotes(), 3);
+
+    // A kept one whose expiry was moved a turn on, so it would look quoted after this open, is quoted afresh.
+    let file = rig.dir.join(ATTESTATION_FILE);
+    let mut moved: VouchRequest = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    moved.expiry += TURN_SECS;
+    std::fs::write(&file, serde_json::to_vec(&moved).unwrap()).unwrap();
+    let later = Copy::default();
+    rig.attesting(&later).open(ms(boundary() + TURN_SECS - LEAD)).await;
+    assert!(rig.served(&later).is_some_and(|nonce| nonce != moved.nonce), "a kept one with a moved expiry was served");
+    assert_eq!(rig.quotes(), 4);
 }
 
-/// The task quotes afresh only when due, keeps serving the last through a refused quote, waits `RETRY_AFTER`
-/// before trying again, and serves the next quote the service answers.
+/// The task quotes afresh only when due, keeps serving the last through a refused quote or one that does not
+/// verify, waits `RETRY_AFTER` before trying again, and serves the next quote the service answers.
 #[tokio::test]
 async fn a_step_quotes_when_due_and_keeps_the_last_through_a_refused_quote() {
     let rig = Rig::new("attestation-step");
@@ -131,15 +151,21 @@ async fn a_step_quotes_when_due_and_keeps_the_last_through_a_refused_quote() {
     assert_eq!((rig.quotes(), rig.served(&rig.copy)), (2, first), "the refusal replaced the served attestation");
     attesting.step(ms(lead + RETRY_AFTER - 1)).await;
     assert_eq!(rig.quotes(), 2, "tried again within the retry wait");
-    rig.set(Service::Answers);
+    // A fresh quote that does not verify replaces neither the served attestation nor the kept one.
+    let kept = std::fs::read(rig.dir.join(ATTESTATION_FILE)).unwrap();
+    rig.set(Service::Forges);
     attesting.step(ms(lead + RETRY_AFTER)).await;
-    assert_eq!(rig.quotes(), 3);
+    assert_eq!((rig.quotes(), rig.served(&rig.copy)), (3, first), "a quote that does not verify was served");
+    assert_eq!(std::fs::read(rig.dir.join(ATTESTATION_FILE)).unwrap(), kept, "a quote that does not verify was kept");
+    rig.set(Service::Answers);
+    attesting.step(ms(lead + 2 * RETRY_AFTER)).await;
+    assert_eq!(rig.quotes(), 4);
     assert!(rig.served(&rig.copy).is_some_and(|nonce| Some(nonce) != first), "the fresh quote was not served");
 }
 
 /// A key service that never answers holds up neither an open, which starts the member link without an
-/// attestation after `OPEN_WAIT`, nor the link's answers while the task's quote hangs: the link serves the last
-/// attestation throughout.
+/// attestation after `OPEN_WAIT`, the task trying again only after `RETRY_AFTER`, nor the link's answers while the
+/// task's quote hangs: the link serves the last attestation throughout.
 #[tokio::test(start_paused = true)]
 async fn a_hanging_key_service_holds_up_no_open_and_no_answer_of_the_member_link() {
     let rig = Rig::new("attestation-hanging");
@@ -150,7 +176,9 @@ async fn a_hanging_key_service_holds_up_no_open_and_no_answer_of_the_member_link
     assert_eq!(rig.served(&rig.copy), None);
 
     rig.set(Service::Answers);
-    attesting.step(ms(start)).await;
+    attesting.step(ms(start + RETRY_AFTER - 1)).await;
+    assert_eq!(rig.quotes(), 1, "tried again within the retry wait");
+    attesting.step(ms(start + RETRY_AFTER)).await;
     let served = rig.served(&rig.copy).expect("served once the service answered");
     rig.set(Service::Hangs);
     let attesting = Arc::new(tokio::sync::Mutex::new(attesting));

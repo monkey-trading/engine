@@ -94,7 +94,8 @@ impl CollateralCache {
         Self { reuse, held: tokio::sync::Mutex::new(None) }
     }
 
-    /// The collateral for `chip` at `tcb`: the one fetched within the reuse time, else `fetch`'s.
+    /// The collateral for `chip` at `tcb`: the one fetched within the reuse time while its revocation list is
+    /// current (`current`), else `fetch`'s.
     /// Error cases:
     /// - `fetch` fails
     pub(super) async fn json<F: Future<Output = anyhow::Result<String>>>(
@@ -104,13 +105,30 @@ impl CollateralCache {
         fetch: impl FnOnce() -> F,
     ) -> anyhow::Result<String> {
         let mut held = self.held.lock().await;
-        if let Some(kept) =
-            held.as_ref().filter(|kept| kept.chip == chip && kept.tcb == tcb && kept.at.elapsed() < self.reuse)
-        {
+        let reusable = |kept: &&Held| {
+            kept.chip == chip && kept.tcb == tcb && kept.at.elapsed() < self.reuse && current(&kept.json)
+        };
+        if let Some(kept) = held.as_ref().filter(reusable) {
             return Ok(kept.json.clone());
         }
         let json = fetch().await?;
         *held = Some(Held { chip, tcb, at: Instant::now(), json: json.clone() });
+        Ok(json)
+    }
+
+    /// `fetch`'s collateral for `chip` at `tcb`, fetched now whatever the cache holds and kept from now for the
+    /// reuse time, so a later step that reuses the cache fetches nothing within it. The cache is not held while
+    /// `fetch` runs, so no other step waits on it.
+    /// Error cases:
+    /// - `fetch` fails, which leaves the cache as it was
+    async fn renewed<F: Future<Output = anyhow::Result<String>>>(
+        &self,
+        chip: [u8; 64],
+        tcb: Tcb,
+        fetch: impl FnOnce() -> F,
+    ) -> anyhow::Result<String> {
+        let json = fetch().await?;
+        *self.held.lock().await = Some(Held { chip, tcb, at: Instant::now(), json: json.clone() });
         Ok(json)
     }
 
@@ -121,6 +139,18 @@ impl CollateralCache {
         let kept = held.as_ref().map(|kept| Held { json: kept.json.clone(), ..*kept });
         Self { reuse: Duration::MAX, held: tokio::sync::Mutex::new(kept) }
     }
+}
+
+/// How long before its revocation list lapses held collateral is fetched again rather than reused.
+const LAPSE_MARGIN_SECS: i64 = 5 * 60;
+
+/// Whether held collateral's revocation list is still current `LAPSE_MARGIN_SECS` from now, by the host's clock:
+/// a verifier checks the list against its own time, so a clock that is off only fetches sooner or makes a take
+/// that its holder refuses retry. Collateral that does not parse, or names no `nextUpdate`, counts as current.
+fn current(json: &str) -> bool {
+    let next = RelayedCollateral::from_json(json.as_bytes()).and_then(|collateral| collateral.crl_next_update());
+    let now = crate::clock::now_ms() / 1000;
+    next.ok().flatten().is_none_or(|next| next > now.saturating_add(LAPSE_MARGIN_SECS))
 }
 
 /// Fills `cache` with this enclave's quote collateral, by one quote over no data, unless it holds a fresh
@@ -161,6 +191,33 @@ pub(crate) async fn produce_with(
     report_data: [u8; 64],
     cache: Option<&CollateralCache>,
 ) -> anyhow::Result<Evidence> {
+    produce_in(quoting, attestor, platform, report_data, cache.map(|cache| (cache, false))).await
+}
+
+/// `produce`, a hardware quote's collateral fetched afresh into `cache` and kept there from now for its reuse
+/// time (`CollateralCache::renewed`): a step ahead of a later one that reuses the cache, as a member's standby
+/// attestation refresh is ahead of its take at the boundary.
+/// Error cases:
+/// - see `produce`
+pub(crate) async fn produce_renewing(
+    quoting: &Quoting<'_>,
+    attestor: &dyn Attestor,
+    platform: &Platform,
+    report_data: [u8; 64],
+    cache: &CollateralCache,
+) -> anyhow::Result<Evidence> {
+    produce_in(quoting, attestor, platform, report_data, Some((cache, true))).await
+}
+
+/// `produce`, a hardware quote's collateral through `cache`: renewed in it when the flag is set, else reused from
+/// it while it holds that chip's and TCB's.
+async fn produce_in(
+    quoting: &Quoting<'_>,
+    attestor: &dyn Attestor,
+    platform: &Platform,
+    report_data: [u8; 64],
+    cache: Option<(&CollateralCache, bool)>,
+) -> anyhow::Result<Evidence> {
     let (provider, quote) = attestor.attest(report_data)?;
     let (collateral, mock_launch_digest) = match quoting.provider {
         TeeProvider::Mock => (None, Some(hex::encode(platform.launch_digest))),
@@ -172,7 +229,8 @@ pub(crate) async fn produce_with(
                 String::from_utf8(collateral.to_json()).context("collateral is JSON")
             };
             let json = match cache {
-                Some(cache) => cache.json(report.chip_id, report.reported_tcb, fetch).await?,
+                Some((cache, true)) => cache.renewed(report.chip_id, report.reported_tcb, fetch).await?,
+                Some((cache, false)) => cache.json(report.chip_id, report.reported_tcb, fetch).await?,
                 None => fetch().await?,
             };
             (Some(json), None)

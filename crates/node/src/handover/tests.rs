@@ -2,6 +2,7 @@
 //! each kind of evidence proves. `predecessor`'s tests run the whole handover over loopback.
 
 mod archive;
+mod collateral;
 
 use super::*;
 
