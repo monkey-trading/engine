@@ -96,10 +96,12 @@ other than the attested enclave answers. Take the pin from an attestation that y
    ```shell
    export PIN=$(jq -r '.tls_public_key_sha256[2:]' attestation.json)
    export SIGNER=$(jq -r .enclave_address attestation.json)
+   jq -r .pq_public_key attestation.json > pq-key
    ```
 
    `$PIN` is the SHA-256 hash of the TLS key, which bytes 73 to 105 of the bundle hold. The
-   verifier checked that the served `tls_public_key_sha256` is those bytes, so the two agree.
+   verifier checked that the served `tls_public_key_sha256` is those bytes, so the two agree. `pq-key`
+   holds the enclave's ML-DSA key, whose id the bundle binds, for `engine replay --pq-key`.
 
 With `[tee.sealing]`, the TLS key survives restarts and upgrades, so the pin changes only when new
 keys are made, as [Key recovery](key-recovery.md) describes.

@@ -69,6 +69,7 @@ pub(crate) fn signed_fixture(path: &Path) -> Vec<LogEntry> {
                 w.vault = domain.vault;
                 w.signature = key.sign_withdrawal(w.chain_id, &w.vault.0, w.account, w.amount, w.nonce);
             }
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         entries.push(entry);
         Ok(())

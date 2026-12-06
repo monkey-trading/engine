@@ -66,7 +66,9 @@ async fn the_cursor_moves_only_after_the_log_is_synced_past_the_credits() {
                 | Request::DistributionClaim { .. } => {
                     unreachable!("only the API asks for payouts, proofs and claims")
                 }
-                Request::RootWake => unreachable!("only the sequencer makes a root wake-up"),
+                Request::RootWake | Request::JournalWake => {
+                    unreachable!("only the sequencer makes a root or journal wake-up")
+                }
                 Request::FinalCheckpoint(_) | Request::PrefixAt { .. } => {
                     unreachable!("only a handover asks for the final checkpoint or a tip")
                 }

@@ -307,7 +307,7 @@ fn entry_seq(entry: &LogEntry) -> u64 {
     match entry {
         LogEntry::Command(command) => command.sequenced.seq,
         LogEntry::Checkpoint(checkpoint) => checkpoint.seq,
-        LogEntry::Withdrawal(_) => u64::MAX,
+        LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => u64::MAX,
     }
 }
 
@@ -345,7 +345,7 @@ fn forge_segment(dir: &Path, file: &str, forge: Forge) -> engine_core::types::Ac
         link = match entry {
             LogEntry::Command(command) => command_link(link, command).unwrap(),
             LogEntry::Checkpoint(checkpoint) => checkpoint_link(checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) => link,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => link,
         };
     }
     let mut forged = false;

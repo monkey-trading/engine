@@ -30,6 +30,9 @@ pub struct Audited {
     pub ranges: usize,
     /// The daily snapshots that started no range, since the log does not hold the checkpoint each names.
     pub skipped: Vec<PathBuf>,
+    /// The commands' cover by their signers' ML-DSA seals; a replay in ranges checks each range's seals apart and
+    /// reports the last range's cover unchecked.
+    pub coverage: crate::sequencer::Coverage,
 }
 
 impl From<Replayed> for Audited {
@@ -44,6 +47,7 @@ impl From<Replayed> for Audited {
             pending: replayed.unsigned.len() + replayed.deferred.len(),
             ranges: 1,
             skipped: Vec::new(),
+            coverage: replayed.origin.coverage(),
         }
     }
 }
@@ -133,7 +137,9 @@ pub(super) fn stitch(
     if let Trust::Custody { parent, .. } = trust {
         ensure!(!parent.has_checkpoint || anchored, "public log is shorter than or omits the finalized vault anchor");
     }
+    let coverage = crate::sequencer::Coverage { checked: false, classical: false, ..last.origin.coverage() };
     Ok(Audited {
+        coverage,
         commands,
         checkpoints,
         pending: last.unsigned.len() + deferred.len(),

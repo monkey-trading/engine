@@ -3,14 +3,11 @@
 //! or a response or stream connection the attested enclave signed, or signs and submits an
 //! operator's admin command.
 
-use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use engine_core::auth::{ClientAuth, Operator};
-use engine_core::eip712::B256;
-use engine_core::types::AccountId;
+use engine_core::{auth::ClientAuth, auth::Operator, eip712::B256, types::AccountId};
 use engine_node::admin::{self, AdminArgs, HexKey, KeyEnv};
 use engine_node::carry::CarryArgs;
 use engine_node::ct_watch::{self, CtWatchArgs};
@@ -24,6 +21,7 @@ use engine_node::{
     verify_frames_file, verify_response_files,
 };
 
+#[expect(clippy::large_enum_variant, reason = "parsed once, at start, so its variants' sizes cost nothing")]
 #[derive(Subcommand)]
 enum Cmd {
     /// Run the node.
@@ -76,10 +74,13 @@ enum Cmd {
         chain_id: Option<u64>,
         #[arg(long, requires = "chain_id")]
         vault: Option<AccountId>,
-        /// Pin an enclave signer obtained from a verified attestation or the vault. A log holding
-        /// signed withdrawals needs it, or `--attestation`, to authenticate them.
+        /// Pin an enclave signer obtained from a verified attestation or the vault, with its ML-DSA key from
+        /// `--pq-key` or `--attestation`, or `--classical-only` for the alpha. Signed withdrawals need one.
         #[arg(long)]
         signer: Option<AccountId>,
+        /// The `--signer`'s ML-DSA-65 key in base64, as `/v1/attestation` serves it: its `pq` seals must cover the log.
+        #[arg(long, requires = "signer", conflicts_with_all = ["classical_only", "attestation"])]
+        pq_key: Option<PathBuf>,
         /// Verify historical signers against this deployment's finalized vault history.
         #[arg(long, requires = "signer", conflicts_with_all = ["chain_id", "vault", "attestation"])]
         custody_config: Option<PathBuf>,
@@ -94,8 +95,8 @@ enum Cmd {
         /// or Siena processor (Turin is not supported yet). The quote's VCEK must name it.
         #[arg(long, requires = "attestation")]
         processor: Option<String>,
-        /// Take an attestation's v1 bundle, which binds no ML-DSA key: for the alpha deployment only.
-        #[arg(long, requires = "attestation")]
+        /// Take an attestation's v1 bundle, or a `--signer`, with no ML-DSA key: for the alpha deployment only.
+        #[arg(long)]
         classical_only: bool,
         /// The vendor key-distribution service's base URL; the vendor's service unless overridden.
         #[arg(long, default_value_t = KDS_BASE_URL.to_owned())]
@@ -301,6 +302,7 @@ fn main() -> anyhow::Result<()> {
             chain_id,
             vault,
             signer,
+            pq_key,
             custody_config,
             attestation,
             release,
@@ -340,6 +342,7 @@ fn main() -> anyhow::Result<()> {
                     verify(attestation, release, &processor, (&kds, root.as_deref(), None), bundles(classical_only))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            let signer = engine_node::replay_signer(signer, (pq_key.as_deref(), classical_only), &verified)?;
             let log = path.local_filled(seq.zip(state_root), archive_config.as_deref())?;
             let snapshots = snapshots.map(|snapshots| snapshots.local(log.path())).transpose()?;
             let jobs = jobs.unwrap_or_else(engine_node::default_jobs);
@@ -377,6 +380,7 @@ fn main() -> anyhow::Result<()> {
                 "checkpoint signers: {}",
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
+            println!("{}", replayed.coverage);
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);
             }
