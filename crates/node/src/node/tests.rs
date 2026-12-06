@@ -189,7 +189,8 @@ async fn a_node_is_refused_a_standby_config_that_names_vendor_secrets_with_no_li
     );
     cfg.standby = Some(
         toml::from_str(
-            "operator = 'https://api.operator.example'\nenclave = '0x0000000000000000000000000000000000000001'",
+            "operator = 'https://api.operator.example'\nenclave = '0x0000000000000000000000000000000000000001'\n\
+             pq_key_id = '0x0101010101010101010101010101010101010101010101010101010101010101'",
         )
         .unwrap(),
     );

@@ -2,8 +2,10 @@
 //! node's attestation, then every signed response and stream frame it relies on, with the code
 //! `engine verify-attestation`, `engine verify-response`, and `engine verify-frames` run:
 //! `engine_verify` and `engine_wire`. The attestation names the enclave's hybrid identity, its
-//! address and ML-DSA-65 key, and a response verifies only with both signatures under it. Inputs are
-//! the bodies and header values exactly as received; a failed check throws its message as a string.
+//! address and ML-DSA-65 key: a response verifies only with both signatures under it, and a stream
+//! frame with its ECDSA signature and, within its deadline on the page's monotonic clock, an ML-DSA
+//! chain point after it. Inputs are the bodies and header values exactly as received; a failed check
+//! throws its message as a string.
 
 use anyhow::Context as _;
 use engine_verify::{Attestation, AttestationBundle, Bundles, RelayedCollateral, ReleaseManifest};
@@ -68,8 +70,11 @@ pub struct VerifiedResponse {
     pub head_seq: u64,
 }
 
-/// Checks one signed stream connection's frames in the order received. Once a frame fails, every
-/// later one does too, and the page closes the connection.
+/// Checks one signed stream connection's frames in the order received, and which of them an ML-DSA
+/// chain point has confirmed. A page may show a frame once `verifyFrame` returns it, and holds it as
+/// final once `confirmed` reaches it. Once a frame fails, or the page's `check` finds the oldest
+/// unconfirmed frame past its deadline, every later call fails too, and the page closes the
+/// connection.
 #[wasm_bindgen]
 pub struct FrameVerifier {
     inner: engine_wire::FrameVerifier,
@@ -123,20 +128,73 @@ impl ExpectedSigner {
 #[wasm_bindgen]
 impl FrameVerifier {
     /// A verifier for the connection that `GET` of `pathAndQuery`, exactly as sent, opened with
-    /// `expected`'s challenge. Frames carry ECDSA alone, under `expected`'s address.
+    /// `expected`'s challenge, from a server whose heartbeat interval is `heartbeatIntervalMs`, or
+    /// 5,000, the longest a server runs, when it is not given. Frames verify under `expected`'s identity:
+    /// ECDSA on every frame and ML-DSA at its chain points, which only the alpha's
+    /// `ExpectedSigner.classicalOnly` does without.
     #[wasm_bindgen(constructor)]
-    pub fn new(expected: &ExpectedSigner, path_and_query: &str) -> FrameVerifier {
+    pub fn new(expected: &ExpectedSigner, path_and_query: &str, heartbeat_interval_ms: Option<u32>) -> FrameVerifier {
         let connection = Connection::new(expected.challenge, path_and_query);
-        Self { inner: engine_wire::FrameVerifier::new(expected.signer.address(), expected.deployment, connection) }
+        let heartbeat = heartbeat_interval_ms.map_or(engine_wire::MAX_HEARTBEAT_INTERVAL_MS, u64::from);
+        let inner =
+            engine_wire::FrameVerifier::new(expected.signer.clone(), expected.deployment, connection, heartbeat);
+        Self { inner }
     }
 
-    /// Checks the connection's next frame, its JSON text as received, and returns its message: the
-    /// unsigned stream's frame, as JSON text.
+    /// Checks the connection's next frame, its JSON text as received at `nowMs` on the page's monotonic
+    /// clock (`performance.now()`), and returns its message: the unsigned stream's frame, as JSON text.
     /// Error cases:
+    /// - `nowMs` is not a finite number of zero or more
     /// - see `engine_wire::FrameVerifier::verify_text`
     #[wasm_bindgen(js_name = verifyFrame)]
-    pub fn verify_frame(&mut self, frame: &str) -> Result<String, String> {
-        self.inner.verify_text(frame).map(|frame| frame.msg).map_err(|err| err.to_string())
+    pub fn verify_frame(&mut self, frame: &str, now_ms: f64) -> Result<String, String> {
+        let now = monotonic(now_ms)?;
+        self.inner.verify_text(frame, now).map(|frame| frame.msg).map_err(|err| err.to_string())
+    }
+
+    /// Checks a bare chain point, its JSON text as received at `nowMs`, which a server sends when its
+    /// trusted time halts its frames and before a message of 64 KiB or more: the point confirms the last
+    /// frame and every frame before it. A
+    /// page routes a message to this by its top-level `type`, `point`.
+    /// Error cases:
+    /// - `nowMs` is not a finite number of zero or more
+    /// - see `engine_wire::FrameVerifier::confirm_text`
+    #[wasm_bindgen(js_name = confirmPoint)]
+    pub fn confirm_point(&mut self, point: &str, now_ms: f64) -> Result<(), String> {
+        let now = monotonic(now_ms)?;
+        self.inner.confirm_text(point, now).map(|_| ()).map_err(|err| err.to_string())
+    }
+
+    /// Checks at `nowMs` that the oldest unconfirmed frame is within its deadline, failing the
+    /// connection once it is not; a page calls it on a timer, so a connection that falls silent while it
+    /// holds an unconfirmed frame fails too.
+    /// Error cases:
+    /// - `nowMs` is not a finite number of zero or more
+    /// - see `engine_wire::FrameVerifier::check`
+    pub fn check(&mut self, now_ms: f64) -> Result<(), String> {
+        self.inner.check(monotonic(now_ms)?).map_err(|err| err.to_string())
+    }
+
+    /// The last frame an ML-DSA chain point has confirmed, with every frame before it, or for the
+    /// alpha's identity the last verified; `undefined` before one.
+    #[wasm_bindgen(getter)]
+    pub fn confirmed(&self) -> Option<u64> {
+        self.inner.confirmed()
+    }
+
+    /// The offset of the newest log message a chain point confirmed, `<seq>:<index>`: once the connection
+    /// ends, the page resumes the stream after it (`after=`) and takes what the new connection sends in
+    /// place of what it showed after it; `undefined` before one.
+    #[wasm_bindgen(getter, js_name = confirmedOffset)]
+    pub fn confirmed_offset(&self) -> Option<String> {
+        self.inner.confirmed_offset().map(str::to_owned)
+    }
+
+    /// The first frame verified since the last chain point, which a connection that ends here leaves
+    /// unconfirmed with every frame after it; `undefined` when there is none.
+    #[wasm_bindgen(getter, js_name = unconfirmedFrom)]
+    pub fn unconfirmed_from(&self) -> Option<u64> {
+        self.inner.unconfirmed().map(|(first, _)| first)
     }
 }
 
@@ -256,6 +314,14 @@ pub fn verify_response(
         engine_wire::verify_received(&expected.signer, &expected.deployment, &expected.challenge, &request, &received)
             .map_err(|err| err.to_string())?;
     Ok(VerifiedResponse { status: verified.status, time_ms: verified.time_ms as f64, head_seq: verified.head_seq })
+}
+
+/// `now_ms`, a page's monotonic clock reading, in whole milliseconds.
+/// Error cases:
+/// - it is not a finite number of zero or more
+fn monotonic(now_ms: f64) -> Result<u64, String> {
+    // A finite, non-negative f64 converts by truncation, saturating above u64's range.
+    (now_ms.is_finite() && now_ms >= 0.0).then_some(now_ms as u64).ok_or_else(|| "nowMs is not a monotonic time".into())
 }
 
 /// Parses the attestation JSON.

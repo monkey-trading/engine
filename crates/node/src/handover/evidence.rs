@@ -57,6 +57,14 @@ impl<'a> From<&'a TeeSection> for Quoting<'a> {
     }
 }
 
+impl Evidence {
+    /// The evidence a node's `/v1/attestation` serves: its provider and quote, hex, and, for a hardware
+    /// quote, the collateral its `/v1/attestation/collateral` serves.
+    pub(crate) fn served(provider: String, quote: String, collateral: Option<String>) -> Self {
+        Self { provider, quote, collateral, mock_launch_digest: None }
+    }
+}
+
 /// The collateral fetched for one chip and TCB, kept for a while so each answer to a question does not
 /// fetch it again from the vendor.
 pub(crate) struct CollateralCache {

@@ -21,7 +21,16 @@ async fn a_copy_whose_last_line_a_crash_cut_short_resumes_at_its_last_whole_comm
     let (mut writer, mut copied) = open_copy(&dir, 100, Chain::new(DOMAIN, enclave())).unwrap();
     let (port, server, request) = operator_stream(Vec::new()).await;
     let followed = Followed::from_standby(&standby_section(port));
-    let stint = follow(&mut writer, &mut copied, &config(), &followed, Duration::from_millis(300), None, None).await;
+    let stint = follow(
+        &mut writer,
+        &mut copied,
+        &config(),
+        (&followed, &enclave_signer()),
+        Duration::from_millis(300),
+        None,
+        None,
+    )
+    .await;
     assert!(format!("{:#}", stint.unwrap_err()).contains("delivered no frame"));
     let request = request.await.unwrap();
     assert!(request.contains("from=0"), "the stream resumed at the copy's last whole command: {request}");

@@ -18,8 +18,8 @@ use crate::tee::Attestation;
 
 mod answers;
 pub use answers::{
-    AnswerArgs, Expected, PqKeyArgs, SentRequest, VerifiedResponse, parse_challenge_arg, verify_frames_file,
-    verify_response_files,
+    AnswerArgs, Expected, PqKeyArgs, SavedFrames, SentRequest, VerifiedFrames, VerifiedResponse, parse_challenge_arg,
+    verify_frames_file, verify_response_files,
 };
 mod fetch;
 pub(crate) use self::fetch::Collateral;

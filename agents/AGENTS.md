@@ -239,15 +239,24 @@ an index: load only the rule whose hint matches the current action.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
-  received), `FrameVerifier` (`verify_text` for a frame's JSON), the `SignedFrame` envelope, and
-  known-answer vectors (`tests/vectors.json`) the browser verifier replays. No IO and no runtime.
+  received), `FrameVerifier` (`verify_text` for a frame's JSON at its arrival on the caller's monotonic
+  clock, `check` on the caller's timer, `confirm_text` for a `BarePoint`, `confirmed`, `confirmed_offset`
+  to resume after and `unconfirmed`), the `SignedFrame` envelope (`v: 2`, `pq` on a chain point), and known-answer vectors (`tests/vectors.json`, connections with each frame's
+  arrival) the browser verifier replays. No IO and no runtime. `frames.rs` holds the chain points: ECDSA on
+  every frame, ML-DSA-65 over a frame's digest at a chain point, covering every frame before it; a hybrid
+  verifier refuses a failed point and an unconfirmed frame still waiting after the heartbeat interval plus
+  `PQ_GRACE_MS` (2 s), or `PQ_FRAME_BUDGET` (512) frames, the server's heartbeat at most
+  `MAX_HEARTBEAT_INTERVAL_MS` (5 s) and its points every heartbeat, its close, and a message frame once
+  `PQ_POINT_INTERVAL_MS` (1 s), `PQ_POINT_FRAMES` (128) frames or `PQ_POINT_BYTES` (64 KiB) of messages
+  have passed, and a bare point over the last frame as trusted time halts the frames and before a message
+  of `PQ_POINT_BYTES` or more, which goes alone, a point itself.
   `hybrid.rs` is the hybrid rule every verifier shares: a `Signer` is an address and an ML-DSA-65
   `PqPublicKey` (its PQ key id the keccak-256 of the 1,952-byte key), or, only where a caller names
   it, `Signer::classical_only`; `verify_hybrid` checks ECDSA over a digest first, then ML-DSA-65 (pure,
   empty context, RustCrypto `ml-dsa` pinned `=0.1.2`) over `engine.hybrid.v1 ‖ digest`, the ML-DSA half
   base64 in `X-Engine-Signature-PQ`; a crate-private `PqVerifier` seam lets the property test show an
-  always-true ML-DSA check cannot pass an invalid ECDSA half. A response's vectors carry FIPS 204's
-  deterministic ML-DSA signatures, re-derived by the test; frames stay ECDSA alone.
+  always-true ML-DSA check cannot pass an invalid ECDSA half. The vectors carry FIPS 204's deterministic
+  ML-DSA signatures, a response's and each chain point's, re-derived by the test.
 - **crates/verify/** — `engine-verify`: SEV-SNP attestation verification against a list of release
   manifests (format 2), each of which must launch with Secure TSC (`guest_features`) and lists the CPU
   models it accepts, each with its own minimum TCB (`cpu.rs`: a report's CPUID, its VCEK's product
@@ -269,7 +278,8 @@ an index: load only the rule whose hint matches the current action.
   each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused unless `alphaClassical`;
   `ExpectedSigner`, which takes the ML-DSA-65 key, or `ExpectedSigner.classicalOnly` for the alpha
   deployment; `verifyResponse`, which takes the
-  `X-Engine-Signature-PQ` value; `FrameVerifier`); `scripts/build-wasm-verifier.sh` packages it as an
+  `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame`, `confirmPoint` and `check` take
+  the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
   secrets (`secrets/`, `tee/secrets.rs`, `node/secrets.rs`, `config/secrets.rs`, `admin/secrets.rs`,
@@ -390,12 +400,18 @@ an index: load only the rule whose hint matches the current action.
   `x-engine-signature` and ML-DSA-65 in `x-engine-signature-pq`, both on the CORS expose list, over the
   request and its body, the client's challenge, the node's time and log head, signed only while trusted
   time bounds the host clock (`trusted_time::TrustedClock`); `api/stream/signed.rs`: `signed=1` stream
-  frames numbered per connection, chained and bound to the opening request, with heartbeats;
+  frames numbered per connection, chained and bound to the opening request, with heartbeats, ECDSA on
+  each (`EnclaveKey::sign_chained`) and ML-DSA at its chain points (`sign_hybrid`): every heartbeat, a
+  signed `close` frame before a close the server makes while it can sign, and a message frame once a
+  second, 128 frames or 64 KiB of messages have passed since the last, and a bare point over the last
+  frame as trusted time halts the frames and before a message of 64 KiB or more, which goes alone, with
+  `api.heartbeat_interval` from 1 s to 5 s;
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
   verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for the alpha
-  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), the account history index (SQLite, derived from the log, with each command's derived rows after its logged
+  deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), which takes
+  the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, the account history index (SQLite, derived from the log, with each command's derived rows after its logged
   events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest eight commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
   retention (`history/derived/store.rs`, checked against the logged root when read), and the rest re-derived by a
@@ -508,7 +524,8 @@ an index: load only the rule whose hint matches the current action.
   (`verify/`: `engine verify-attestation` loads or fetches (`verify/fetch.rs`) what `engine-verify`
   checks and passes the system clock; `engine replay --attestation` requires every checkpoint
   signer to have passed it, one attestation per signer when the log spans a change of signer; a mock quote never verifies; `verify/refresh.rs` fetches the node's own
-  quote's vendor certificate chain and revocation list in the background, checks and bounds them,
+  quote's vendor certificate chain and revocation list in the background, checks and bounds them, a
+  failed fetch retried from 5 s, doubling to 5 minutes,
   and serves them at `/v1/attestation/collateral` for a verifier that cannot call the vendor, which
   pins the roots itself), the enclave's hybrid identity (`tee/mod.rs`: `EnclaveKey` holds the secp256k1 key, an ML-DSA-65 key
   pair on aws-lc-rs from its seed, and the journal key, from which the marks cache's key derives;
@@ -582,8 +599,13 @@ an index: load only the rule whose hint matches the current action.
   governance record names one, only from that one, with the contract and
   penalty the config names recorded once `V70` is in force, at a start or after a passed activation,
   and a start refused on a log recording others), the
-  standby (`standby/`: a `--standby` node follows the operator in effect's signed stream into a
-  segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
+  standby (`standby/`: a `--standby` node follows the operator in effect's signed stream, its chain points
+  under the ML-DSA key whose id `[standby] pq_key_id` names, or ECDSA alone for the alpha's
+  `alpha_classical`, and a member under the key the operator's attestation binds once its enclave's checks
+  of the quote, the vault's signer and the release's owner, the named candidate or the newest head's, pass,
+  held for the vault's signer and signer epoch, read every stint, across its followers and its own turns
+  (`HeldKeys`), so a new origin presenting it under them is followed at once and its quote checked
+  behind, Warning `operator_quote_unverified` (`standby/operator_key.rs`), into a segment-for-segment copy, backfilled from the public archive and the archive mirrors #48 sets up
   (`standby/backfill.rs`: a cold start's backfill must replay as the takeover replays the copy before
   it is followed, and one that does not is set aside and backfilled from the operator alone, Critical
   `standby_backfill_refused`),
@@ -1459,7 +1481,8 @@ an index: load only the rule whose hint matches the current action.
   a local stand-in for CME's token endpoint and stream beside a local Massive; `dev-share-feeds.sh`, the US share
   feeds' dev scenario against a local stand-in for Alpaca's consolidated feed beside a local Massive; `dev-signed-api.sh`, the signed API answers scenario:
   responses verified with both signatures, under the attestation's ML-DSA key and a key file, and stream
-  frames, and refused tampering, replay, gaps and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
+  frames with their chain points at the times they arrived, and refused tampering, replay, gaps, points
+  removed past their deadline, a swapped point and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
   the enclave key lifecycle scenario on Anvil (keys only for the vault's current release,
   registration of new keys, a restart with a withdrawal outstanding, a refused start without the
   sealed file, an edited config, an upgrade, the superseded release refused, and named again, a second
@@ -1944,10 +1967,13 @@ Run from the repo root:
 - Verify a signed response or stream connection: `cargo run -p engine-node -- verify-response
   --signer <attested address> --chain-id <id> --vault <address> --challenge <64 hex> --path <path>
   --headers <curl -D file> --body <file>` with the ML-DSA key from `--attestation <file>` or `--pq-key
-  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames ... --frames <one
-  frame a line>`; the cost benchmark, with the hybrid signature's sign and verify cost (run on the
+  <file>` (`--classical-only` for the alpha deployment alone), or `verify-frames` with the same key options
+  and `--frames <one frame a line>`, `--arrivals <one millisecond arrival a line>` and
+  `--heartbeat-interval-ms <ms>`; the cost benchmark, with a chain point's signature and the hybrid signature's sign and verify cost (run on the
   SEV-SNP host only with the owner's approval): `cargo test -p engine-node --lib signing_bench -- --ignored
-  --nocapture --test-threads=1`
+  --nocapture --test-threads=1`; a second of signed frames at 256 connections at message rates up to a
+  backfill's, chain points included: `cargo test -p engine-node --lib api::stream::signed::bench::chain_point_cost_at_256_connections
+  -- --ignored --nocapture`
 - Public certificate dev scenario: `./scripts/dev-acme.sh` (Pebble, Let's Encrypt's ACME test CA,
   and its challenge test server, downloaded by SHA-256 under `image/retry`, certify a dev node's
   attested key over TLS-ALPN-01 on loopback, renew it without a restart, and a stopped CA raises

@@ -3,7 +3,7 @@
 #   1. with no notice, GET /v1/notice answers `null`, and the answer verifies with `engine verify-response`;
 #   2. `engine admin set-notice` sets one and the signed answer carries its text and the time it was set;
 #   3. a signed stream opened with `notice=1` sends a frame at its start and on each change, set, replaced
-#      and cleared, and every frame verifies with `engine verify-frames`;
+#      and cleared, and every frame verifies with `engine verify-frames` under the attested hybrid identity;
 #   4. text a notice may not hold (empty, over 280 characters, markup, a link) is refused before it is
 #      signed, and `clear-notice` with none in force is refused by the engine;
 #   5. a notice set again survives a restart of the node with the time it was set, and clears;
@@ -164,9 +164,8 @@ start_node() {
   signer="$(jq -r .enclave_address "$work/attestation.json")"
   pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")"
   [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
-  # Frames carry ECDSA alone; a response verifies under both halves of the attested identity.
-  answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
-  hybrid=("${answer[@]}" --attestation "$work/attestation.json")
+  # Answers and frames verify under both halves of the attested identity.
+  hybrid=(--signer "$signer" --chain-id "$chain_id" --vault "$vault" --attestation "$work/attestation.json")
 }
 
 stop_node() {
@@ -227,8 +226,9 @@ step "the stream's frames verify and carry null, the text, its replacement and n
 jq -se '[.[] | .msg | fromjson | select(.type == "notice") | .notice.text // null] == [null, $first, $second, null]' \
   --arg first "$first" --arg second "$second" "$work/frames" > /dev/null \
   || fail "unexpected notice frames: $(cat "$work/frames")"
-"$engine" verify-frames "${answer[@]}" --challenge "$streamed" --path "$path" --frames "$work/frames" \
-  || fail "the stream did not verify"
+"$engine" verify-frames "${hybrid[@]}" --challenge "$streamed" --path "$path" --frames "$work/frames" \
+  > "$work/frames.verified" || fail "the stream did not verify"
+grep -q "and ML-DSA key 0x" "$work/frames.verified" || fail "the frames were not checked under the ML-DSA key: $(cat "$work/frames.verified")"
 
 step "text a notice may not hold is refused before it is signed"
 long="$(printf 'a%.0s' $(seq 1 281))"

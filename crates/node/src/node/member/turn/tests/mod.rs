@@ -124,6 +124,7 @@ impl Fixture {
             episodes: Default::default(),
             stopping: Default::default(),
             checked: Default::default(),
+            operator_keys: Default::default(),
             answering: None,
             fallback: Default::default(),
             sends: Default::default(),
@@ -292,10 +293,13 @@ impl Sampling for Time {
     }
 }
 
-/// A stand-in operator: the operator's log, signed as its stream signs it, over TLS on loopback.
+/// A stand-in operator: the operator's log, signed as its stream signs it, over TLS on loopback, and
+/// the published mock key's attestation, whose ML-DSA key a member takes for the stream's chain points.
 struct Operator {
     host: String,
     connected: Arc<AtomicUsize>,
+    /// The enclave address the stand-in's attestation names.
+    enclave: Arc<Mutex<[u8; 20]>>,
 }
 
 impl Operator {
@@ -317,18 +321,21 @@ impl Operator {
         let host = listener.local_addr().unwrap().to_string();
         let connected = Arc::new(AtomicUsize::new(0));
         let (counted, from_start) = (connected.clone(), Arc::new(AtomicBool::new(from_start)));
-        let app = Router::new().route(
-            "/v1/stream",
-            get(move |ws: WebSocketUpgrade, uri: Uri| {
-                counted.fetch_add(1, Ordering::SeqCst);
-                let (log, from_start) = (log.clone(), from_start.load(Ordering::SeqCst));
-                async move { ws.on_upgrade(move |socket| stream(socket, uri, log, from_start, held)) }
-            }),
-        );
+        let enclave = Arc::new(Mutex::new(EnclaveKey::test_key().address()));
+        let app = Router::new()
+            .route(
+                "/v1/stream",
+                get(move |ws: WebSocketUpgrade, uri: Uri| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let (log, from_start) = (log.clone(), from_start.load(Ordering::SeqCst));
+                    async move { ws.on_upgrade(move |socket| stream(socket, uri, log, from_start, held)) }
+                }),
+            )
+            .route("/v1/attestation", attestation(enclave.clone()));
         let api = dev_config().api;
         let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
         tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-        Self { host, connected }
+        Self { host, connected, enclave }
     }
 
     fn connections(&self) -> usize {
@@ -367,9 +374,17 @@ async fn stream(
     for (n, msg) in messages.into_iter().enumerate() {
         let time = 1_700_000_000_000u64;
         let digest = engine_wire::frame_digest(&deployment, &connection, &previous, n as u64, time, &msg);
-        let sig = key.sign_digest(digest);
+        let signed = key.sign_hybrid(digest).unwrap();
         previous = digest;
-        let frame = serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n: n as u64, time, msg, sig }).unwrap();
+        let frame = serde_json::to_string(&SignedFrame {
+            v: FRAME_VERSION,
+            n: n as u64,
+            time,
+            msg,
+            sig: signed.ecdsa,
+            pq: Some(signed.pq),
+        })
+        .unwrap();
         if socket.send(Message::Text(frame.into())).await.is_err() {
             return;
         }
@@ -401,4 +416,17 @@ async fn archive(log: &std::path::Path) -> String {
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     url
+}
+
+/// `GET /v1/attestation` of a stand-in operator: a mock attestation of the published mock key's ML-DSA key
+/// for the address `enclave` holds, the published mock key's unless a test names another.
+fn attestation(enclave: Arc<Mutex<[u8; 20]>>) -> axum::routing::MethodRouter {
+    get(move || {
+        let bundle = engine_verify::AttestationBundle {
+            enclave_address: *enclave.lock().unwrap(),
+            ..EnclaveKey::test_key().attestation_bundle([0; 32], [0; 32])
+        };
+        let served = crate::tee::attest_bundle(&crate::tee::MockAttestor, &bundle).unwrap();
+        std::future::ready(serde_json::to_string(&served).unwrap())
+    })
 }

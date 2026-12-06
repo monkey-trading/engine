@@ -310,6 +310,8 @@ fn standby() -> StandbySection {
         operator: "https://standby.operator.example".into(),
         mirrors: vec!["https://mirror.example".into()],
         enclave: AccountId([0x77; 20]),
+        pq_key_id: Some(engine_core::eip712::B256::repeat_byte(0x78)),
+        alpha_classical: false,
         poll_interval: Duration::from_secs(30),
         danger_accept_invalid_certs: false,
     }

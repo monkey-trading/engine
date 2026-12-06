@@ -18,12 +18,11 @@ use engine_node::exit::{ExitSubject, exit_bundle};
 use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
-    AnswerArgs, Bundles, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SentRequest,
-    VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
+    AnswerArgs, Bundles, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SavedFrames,
+    SentRequest, VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
     load_relayed_collateral, naming_alpha_setting, parse_launch_digest, run_dedicated, verify_attestation_files,
     verify_frames_file, verify_response_files,
 };
-use engine_wire::Signer;
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -227,17 +226,31 @@ enum Cmd {
     },
     /// Verify a signed stream connection (`/v1/stream?signed=1&challenge=…`), saved one JSON frame a
     /// line from its first: each frame in its place on the connection the request opened, under the
-    /// challenge sent, by the attested enclave address. Exits non-zero at the first frame that
-    /// fails.
+    /// challenge sent, by the attested enclave address, and confirmed by an ML-DSA chain point within
+    /// its deadline. Exits non-zero at the first frame that fails, and names the frames after the last
+    /// point, which the saved connection leaves unconfirmed.
     VerifyFrames {
         #[command(flatten)]
         answer: AnswerArgs,
+        #[command(flatten)]
+        pq: PqKeyArgs,
         /// The path and query of the request that opened the connection, exactly as sent.
         #[arg(long)]
         path: String,
         /// The saved frames.
         #[arg(long)]
         frames: PathBuf,
+        /// Each line's arrival, frame or bare point, in milliseconds on one monotonic clock, one a line
+        /// as `--frames` has them: a frame not confirmed within the heartbeat interval and 2 s of its
+        /// arrival fails. Without
+        /// it, the frames count as arriving at once, and only their points and the 512-frame budget
+        /// are checked.
+        #[arg(long)]
+        arrivals: Option<PathBuf>,
+        /// The heartbeat interval of the server that sent the frames, in milliseconds; 5,000, the most a
+        /// server runs, by default.
+        #[arg(long, default_value_t = engine_wire::MAX_HEARTBEAT_INTERVAL_MS)]
+        heartbeat_interval_ms: u64,
     },
     /// Sign an admin command with the operator's key and submit it to a node, or deliver secrets into
     /// a node's attested enclave. The key comes from `--key-file`, or the `OPERATOR_KEY_FILE` or
@@ -428,10 +441,10 @@ fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
-        Cmd::VerifyFrames { answer, path, frames } => {
-            // Frames carry ECDSA alone until hybrid frames (#1596).
-            let count = verify_frames_file(&answer.expected(Signer::classical_only(answer.signer.0)), &path, &frames)?;
-            println!("verified: {count} frames, n 0 to {}, signed by {}", count - 1, answer.signer);
+        Cmd::VerifyFrames { answer, pq, path, frames, arrivals, heartbeat_interval_ms } => {
+            let expected = answer.expected(pq.signer(answer.signer)?);
+            let saved = SavedFrames { frames: &frames, arrivals: arrivals.as_deref(), heartbeat_interval_ms };
+            println!("{}", verify_frames_file(&expected, &path, &saved)?.summary(&expected));
             Ok(())
         }
         Cmd::Admin(args) => {

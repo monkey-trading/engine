@@ -9,7 +9,7 @@ use engine_core::market::{MarketSpec, Tier};
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice, StressSettings};
 use engine_core::spread_tier::SpreadTier;
 use engine_core::types::MarketId;
-use engine_wire::{Connection, Deployment, FrameVerifier, SignedFrame};
+use engine_wire::{Connection, Deployment, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame};
 use futures_util::{SinkExt, StreamExt};
 use tokio::time::timeout;
 use tokio_tungstenite::connect_async;
@@ -171,13 +171,14 @@ pub(super) async fn quote(node: &Node, account: AccountId, market: MarketId) -> 
         Deployment { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse::<AccountId>().unwrap().0 };
     let challenge: [u8; 32] = hex::decode(CHALLENGE).unwrap().try_into().unwrap();
     let connection = Connection::new(challenge, &format!("/v1/stream?{query}"));
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     ws.send(WsMessage::text(format!(r#"{{"op":"quotes","account":"{account}","markets":[{market}]}}"#))).await.unwrap();
     loop {
         let message = timeout(Duration::from_secs(10), ws.next()).await.expect("a frame").unwrap().unwrap();
         let WsMessage::Text(text) = message else { continue };
         let frame: SignedFrame = serde_json::from_str(&text).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+        assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
         let msg: Value = serde_json::from_str(&frame.msg).unwrap();
         if msg["type"] == "quote" {
             return msg;

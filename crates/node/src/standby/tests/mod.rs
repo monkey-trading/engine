@@ -9,6 +9,7 @@ use futures_util::SinkExt;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::follow::stream_url;
 use super::*;
 use crate::log::{Checkpoint, CommandEntry, LogEntry, Offset, SegmentedLog, truncate_to_checkpoint};
 use crate::tee::EnclaveKey;
@@ -176,20 +177,21 @@ fn stream_url_rewrites_http_schemes() {
     assert!(stream_url("operator.example.com", "/v1/stream").is_err());
 }
 
-/// One signed frame as the operator's stream serves it.
+/// One signed frame as the operator's stream serves it: `key`'s ECDSA signature, and `point`'s ML-DSA one,
+/// if any.
 fn frame(
-    key: &EnclaveKey,
-    deployment: &Deployment,
-    connection: &Connection,
+    (key, point): (&EnclaveKey, Option<&EnclaveKey>),
+    (deployment, connection): (&Deployment, &Connection),
     n: u64,
     previous: &mut [u8; 32],
     msg: String,
 ) -> String {
     let time = 1_700_000_000_000u64;
     let digest = engine_wire::frame_digest(deployment, connection, previous, n, time, &msg);
-    let sig = key.sign_digest(digest);
+    let sig = key.sign_hybrid(digest).unwrap().ecdsa;
+    let pq = point.map(|point| point.sign_hybrid(digest).unwrap().pq);
     *previous = digest;
-    serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n, time, msg, sig }).unwrap()
+    serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n, time, msg, sig, pq }).unwrap()
 }
 
 #[tokio::test]
@@ -208,7 +210,7 @@ async fn follow_appends_verified_frames_and_refuses_a_wrong_signer() {
         &mut writer,
         &mut copied,
         &config(),
-        &Followed::from_standby(&standby_section(port)),
+        (&Followed::from_standby(&standby_section(port)), &enclave_signer()),
         Duration::from_secs(5),
         None,
         None,
@@ -237,7 +239,7 @@ async fn follow_resumes_at_the_copys_last_command() {
         &mut writer,
         &mut copied,
         &config(),
-        &Followed::from_standby(&standby_section(port)),
+        (&Followed::from_standby(&standby_section(port)), &enclave_signer()),
         Duration::from_millis(300),
         None,
         None,
@@ -270,7 +272,7 @@ async fn follow_repeats_the_tail_without_reappending_it() {
         &mut writer,
         &mut copied,
         &config(),
-        &Followed::from_standby(&standby_section(port)),
+        (&Followed::from_standby(&standby_section(port)), &enclave_signer()),
         Duration::from_secs(5),
         None,
         None,
@@ -285,93 +287,32 @@ async fn follow_repeats_the_tail_without_reappending_it() {
     server.abort();
 }
 
-#[tokio::test]
-async fn follow_stops_at_an_operator_cut_back_and_keeps_its_copy() {
-    let operator = scratch_dir("standby-cut-back-operator");
-    ticks(&operator, 8).await;
-    let dir = scratch_dir("standby-cut-back-copy");
-    copy_log(&operator, &dir);
-    let before = log_entries(&dir);
-    let (mut writer, mut copied) = open_copy(&dir, 100, Chain::new(DOMAIN, enclave())).unwrap();
-    let head = copied.head().unwrap();
-    // The host cuts the operator's log back and restarts it, and it sequences other commands past
-    // the copy's head.
-    cut_back(&operator, head.seq);
-    ticks(&operator, 10).await;
-    let frames = log_messages(&operator, Offset::start_of(head.seq)).into_iter().map(|message| (By::Operator, message));
-    let (port, server, request) = operator_stream(frames.collect()).await;
-
-    let err = follow(
-        &mut writer,
-        &mut copied,
-        &config(),
-        &Followed::from_standby(&standby_section(port)),
-        Duration::from_secs(5),
-        None,
-        None,
-    )
-    .await
-    .unwrap_err();
-    let rollback = rollback_of(&err).unwrap_or_else(|| panic!("a rollback: {err:#}"));
-    assert_eq!(rollback.copy_head, Some(head));
-    assert!(rollback.evidence.starts_with(&format!("its entry at {}:0 differs", head.seq)), "{}", rollback.evidence);
-    assert!(request.await.unwrap().contains(&format!("from={}", head.seq)));
-    drop(writer);
-    // The copy is as it was, and still replays to its roots.
-    assert_eq!(log_entries(&dir), before);
-    crate::sequencer::replay_path(&dir).unwrap();
-    server.abort();
-}
-
-#[tokio::test]
-async fn follow_stops_at_a_signed_head_behind_its_copy() {
-    let operator = scratch_dir("standby-head-behind-operator");
-    ticks(&operator, 2).await;
-    let dir = scratch_dir("standby-head-behind-copy");
-    copy_log(&operator, &dir);
-    let before = log_entries(&dir);
-    let (mut writer, mut copied) = open_copy(&dir, 100, Chain::new(DOMAIN, enclave())).unwrap();
-    let head = copied.head().unwrap();
-    let behind = Offset::start_of(head.seq - 1);
-    let heartbeat = serde_json::json!({ "type": "heartbeat", "head": behind.to_string() }).to_string();
-    let (port, server, _) = operator_stream(vec![(By::Operator, heartbeat)]).await;
-
-    let err = follow(
-        &mut writer,
-        &mut copied,
-        &config(),
-        &Followed::from_standby(&standby_section(port)),
-        Duration::from_secs(5),
-        None,
-        None,
-    )
-    .await
-    .unwrap_err();
-    let rollback = rollback_of(&err).unwrap_or_else(|| panic!("a rollback: {err:#}"));
-    assert_eq!(
-        rollback.evidence,
-        format!("its signed head is {behind}, so it no longer holds the copy's entries after {behind} through {head}")
-    );
-    drop(writer);
-    assert_eq!(log_entries(&dir), before);
-    server.abort();
-}
-
 // ── Helpers ──
 
 /// The deployment `test_support::sequencer_config` seals and signs for.
 pub(super) const DOMAIN: CheckpointDomain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
 const DEPLOYMENT: Deployment = Deployment { chain_id: 31_337, vault: [0; 20] };
 
-/// Who signs a frame the stand-in operator sends.
+/// Who signs a frame the stand-in operator sends, each a chain point unless it says otherwise.
 enum By {
     Operator,
     Other,
+    /// The operator's ECDSA signature alone.
+    Unpointed,
+    /// The operator's ECDSA signature, and another key's ML-DSA signature.
+    ForgedPoint,
+    /// No frame: the operator's bare chain point over the frame before, as its trusted time halts.
+    BarePoint,
 }
 
 /// The test sequencer's enclave address, which seals its commands and signs its stream.
 fn enclave() -> AccountId {
     AccountId(EnclaveKey::test_key().address())
+}
+
+/// The test sequencer's hybrid identity, which its stream's frames verify under.
+pub(super) fn enclave_signer() -> engine_wire::Signer {
+    EnclaveKey::test_key().signer()
 }
 
 /// The dev config on the test sequencer's deployment.
@@ -388,6 +329,8 @@ fn standby_section(port: u16) -> StandbySection {
         operator: format!("http://127.0.0.1:{port}"),
         mirrors: Vec::new(),
         enclave: enclave(),
+        pq_key_id: Some(engine_core::eip712::B256::from(EnclaveKey::test_key().pq_public_key().key_id())),
+        alpha_classical: false,
         poll_interval: Duration::from_millis(50),
         danger_accept_invalid_certs: false,
     }
@@ -422,13 +365,23 @@ async fn operator_stream(
         let connection = Connection::new(challenge.unwrap(), &path);
         let _ = request_tx.send(path);
         let (operator, other) = (EnclaveKey::test_key(), EnclaveKey::generate());
-        let mut previous = [0u8; 32];
-        for (n, (by, message)) in frames.into_iter().enumerate() {
-            let key = match by {
-                By::Operator => &operator,
-                By::Other => &other,
+        let (mut previous, mut n) = ([0u8; 32], 0);
+        for (by, message) in frames {
+            let signers = match by {
+                By::Operator => (&operator, Some(&operator)),
+                By::Other => (&other, Some(&other)),
+                By::Unpointed => (&operator, None),
+                By::ForgedPoint => (&operator, Some(&other)),
+                By::BarePoint => {
+                    let point = engine_wire::BarePoint { n: n - 1, pq: operator.sign_pq(previous).unwrap() };
+                    if ws.send(Message::text(serde_json::to_string(&point).unwrap())).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
             };
-            let frame = frame(key, &DEPLOYMENT, &connection, n as u64, &mut previous, message);
+            let frame = frame(signers, (&DEPLOYMENT, &connection), n, &mut previous, message);
+            n += 1;
             // The standby closes the connection at the first frame it refuses.
             if ws.send(Message::text(frame)).await.is_err() {
                 return;
@@ -495,6 +448,8 @@ fn the_stint_alert_decision_keeps_the_two_alerts_apart() {
 }
 
 mod connect;
+mod cut_back;
 mod durable;
 mod heads;
+mod points;
 mod torn;

@@ -1,5 +1,5 @@
 //! Saved headers in curl's layout, each alteration a check refuses, and a frame removed from a
-//! capture.
+//! capture, its chain points stripped past their deadline or forged.
 
 use super::*;
 use engine_wire::{FRAME_VERSION, Response, SignedFrame};
@@ -88,27 +88,90 @@ fn a_response_without_its_signature_headers_or_with_one_twice_is_refused() {
 
 #[test]
 fn a_saved_connection_verifies_and_a_removed_garbled_or_misattributed_frame_fails_at_its_line() {
-    let frames = saved_frames(4);
-    assert_eq!(verify_saved_frames(&expected(), STREAM, &frames.join("\n")).unwrap(), 4);
+    let frames = saved_frames(4, |n| n == 0 || n == 3).join("\n");
+    let verify =
+        |expected: &Expected, stream: &str, text: &str| verify_saved_frames(expected, stream, text, None, 1_000);
+    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    assert_eq!(verify(&expected(), STREAM, &frames).unwrap(), confirmed);
 
-    let mut gap = frames.clone();
+    let mut gap: Vec<&str> = frames.lines().collect();
     gap.remove(2);
-    let err = verify_saved_frames(&expected(), STREAM, &gap.join("\n")).unwrap_err();
+    let err = verify(&expected(), STREAM, &gap.join("\n")).unwrap_err();
     assert_eq!(format!("{err:#}"), "line 3: frame 3 arrived where frame 2 was due");
 
-    let mut garbled = frames.clone();
-    garbled[1] = garbled[1].replace(r#""n":1"#, r#""n":"one""#);
-    let err = verify_saved_frames(&expected(), STREAM, &garbled.join("\n")).unwrap_err();
+    let garbled = frames.replacen(r#""n":1"#, r#""n":"one""#, 1);
+    let err = verify(&expected(), STREAM, &garbled).unwrap_err();
     assert!(format!("{err:#}").starts_with("line 2: not a signed frame"), "{err:#}");
 
     let refused = "line 1: the signature is not the attested key's over these bytes";
     let other = Expected { challenge: [0x90; 32], ..expected() };
-    assert_eq!(format!("{:#}", verify_saved_frames(&other, STREAM, &frames.join("\n")).unwrap_err()), refused);
+    assert_eq!(format!("{:#}", verify(&other, STREAM, &frames).unwrap_err()), refused);
     let rewritten = STREAM.replace("after=12:0", "after=40:0");
-    let err = verify_saved_frames(&expected(), &rewritten, &frames.join("\n")).unwrap_err();
-    assert_eq!(format!("{err:#}"), refused);
+    assert_eq!(format!("{:#}", verify(&expected(), &rewritten, &frames).unwrap_err()), refused);
 
-    assert_eq!(format!("{:#}", verify_saved_frames(&expected(), STREAM, "\n").unwrap_err()), "no frames");
+    assert_eq!(format!("{:#}", verify(&expected(), STREAM, "\n").unwrap_err()), "no frames");
+}
+
+#[test]
+fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_last() {
+    let unpointed = saved_frames(4, |n| n == 0).join("\n");
+    let verify = |text: &str, arrivals: Option<&[u64]>| verify_saved_frames(&expected(), STREAM, text, arrivals, 1_000);
+    // A connection that ends after its last point leaves the frames since unconfirmed.
+    let tail = VerifiedFrames { count: 4, confirmed: Some(0), unconfirmed: Some((1, 3)) };
+    assert_eq!(verify(&unpointed, Some(&[0, 100, 200, 3_100])).unwrap(), tail);
+    let (signer, key) = (EnclaveKey::test_key().address_hex(), hex::encode(test_pq_key().key_id()));
+    assert_eq!(
+        tail.summary(&expected()),
+        format!(
+            "verified: 4 frames, n 0 to 3, signed by {signer} and ML-DSA key 0x{key}; confirmed through n 0, n 1 to 3 unconfirmed"
+        )
+    );
+    // Frame 1 waits more than the heartbeat interval and 2 s for a point.
+    let err = verify(&unpointed, Some(&[0, 100, 200, 3_101])).unwrap_err();
+    assert_eq!(format!("{err:#}"), "line 4: no ML-DSA signature confirmed frame 1 within 3000 ms");
+    let err = verify(&unpointed, Some(&[0, 100])).unwrap_err();
+    assert_eq!(format!("{err:#}"), "2 arrivals for 4 lines of frames and bare points");
+    // A bare point after them, as the server's trusted time halts, confirms them in time.
+    let pq = EnclaveKey::test_key().sign_pq(last_digest(&unpointed)).unwrap();
+    let point = serde_json::json!({ "type": "point", "n": 3, "pq": pq });
+    let halted = format!("{unpointed}\n{point}");
+    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    assert_eq!(verify(&halted, Some(&[0, 100, 200, 3_100, 3_100])).unwrap(), confirmed);
+
+    // A point by another key fails at once.
+    let mut forged: Vec<SignedFrame> =
+        saved_frames(4, |n| n == 0 || n == 3).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    forged[3].pq = forged[0].pq.clone();
+    let forged: Vec<String> = forged.iter().map(|frame| serde_json::to_string(frame).unwrap()).collect();
+    let err = verify(&forged.join("\n"), None).unwrap_err();
+    assert_eq!(format!("{err:#}"), "line 4: the ML-DSA signature is not the attested key's over these bytes");
+
+    // The alpha's frames, version 1 with no points, verify only for a caller that names the alpha.
+    let alpha: Vec<String> = unpointed
+        .lines()
+        .map(|line| SignedFrame { v: 1, pq: None, ..serde_json::from_str(line).unwrap() })
+        .map(|frame| serde_json::to_string(&frame).unwrap())
+        .collect();
+    let alpha = alpha.join("\n");
+    let err = verify(&alpha, None).unwrap_err();
+    assert_eq!(format!("{err:#}"), "line 1: frame version 1 is not 2");
+    let classical = Expected { signer: Signer::classical_only(EnclaveKey::test_key().address()), ..expected() };
+    let all = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    assert_eq!(verify_saved_frames(&classical, STREAM, &alpha, None, 1_000).unwrap(), all);
+    let none = VerifiedFrames { count: 2, confirmed: None, unconfirmed: Some((0, 1)) };
+    assert_eq!(
+        none.summary(&classical),
+        format!(
+            "verified: 2 frames, n 0 to 1, signed by {signer} and ECDSA alone; none confirmed, n 0 to 1 unconfirmed"
+        )
+    );
+}
+
+#[test]
+fn arrivals_are_one_decimal_number_a_line() {
+    assert_eq!(arrivals("0\n\n 1500 \n3101\n").unwrap(), [0, 1_500, 3_101]);
+    let err = arrivals("0\n1.5\n").unwrap_err();
+    assert!(format!("{err:#}").starts_with("arrival line 2"), "{err:#}");
 }
 
 #[test]
@@ -206,15 +269,24 @@ fn other_pq_key() -> PqPublicKey {
 }
 
 /// The dev node's first `count` frames on the connection `GET` of `STREAM` opened with `CHALLENGE`,
-/// one JSON a line.
-fn saved_frames(count: u64) -> Vec<String> {
+/// one JSON a line, each frame `point` names a chain point.
+fn saved_frames(count: u64, point: impl Fn(u64) -> bool) -> Vec<String> {
     let (connection, mut previous) = (Connection::new(CHALLENGE, STREAM), [0; 32]);
     (0..count)
         .map(|n| {
             let (time, msg) = (1_793_145_600_000 + n, format!(r#"{{"type":"heartbeat","head":"{n}:0"}}"#));
-            let (digest, sig) = signing().sign_frame(&connection, &previous, n, time, &msg);
-            previous = digest;
-            serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n, time, msg, sig }).unwrap()
+            let signed = signing().sign_frame(&connection, &previous, (n, time), &msg, point(n)).unwrap();
+            previous = signed.digest;
+            let frame = SignedFrame { v: FRAME_VERSION, n, time, msg, sig: signed.sig, pq: signed.pq };
+            serde_json::to_string(&frame).unwrap()
         })
         .collect()
+}
+
+/// The digest of the last of `text`'s frames, one a line, on the connection `STREAM` opened.
+fn last_digest(text: &str) -> [u8; 32] {
+    let connection = Connection::new(CHALLENGE, STREAM);
+    text.lines().map(|line| serde_json::from_str::<SignedFrame>(line).unwrap()).fold([0; 32], |previous, frame| {
+        engine_wire::frame_digest(&expected().deployment(), &connection, &previous, frame.n, frame.time, &frame.msg)
+    })
 }

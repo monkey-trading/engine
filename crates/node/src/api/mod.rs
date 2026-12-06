@@ -33,7 +33,7 @@ mod origin;
 pub(crate) mod reissue;
 mod signing;
 mod standby;
-pub(crate) use signing::Signing;
+pub(crate) use signing::{FrameSignature, Signing};
 pub(crate) mod notes;
 mod notice;
 mod operating;

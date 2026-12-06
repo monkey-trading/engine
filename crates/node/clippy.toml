@@ -7,4 +7,5 @@ disallowed-methods = [
   { path = "engine_core::eip712::sign", reason = "sign with both halves through tee::EnclaveKey::sign_hybrid" },
   { path = "engine_node::tee::EnclaveKey::sign_digest", reason = "sign with both halves through tee::EnclaveKey::sign_hybrid" },
   { path = "engine_node::standby_key::StandbyKeys::sign", reason = "a standby key's ECDSA alone: name the message it signs in a helper with an #[expect]" },
+  { path = "engine_node::tee::EnclaveKey::sign_chained", reason = "ECDSA alone on a hash chain's element: name the chain whose next ML-DSA point covers it in an #[expect]" },
 ]

@@ -81,7 +81,7 @@ mod verify;
 mod withdrawals;
 pub use verify::{
     AnswerArgs, Bundles, Expected as ExpectedSigner, KDS_BASE_URL, Options as VerifyOptions, PqKeyArgs,
-    ReleaseManifest, SentRequest, VerifiedAttestation, VerifiedResponse, ensure_signers_verified, load_attestation,
-    load_relayed_collateral, naming_alpha_setting, parse_challenge_arg, reconcile_signer, verify_attestation,
-    verify_attestation_files, verify_frames_file, verify_response_files,
+    ReleaseManifest, SavedFrames, SentRequest, VerifiedAttestation, VerifiedFrames, VerifiedResponse,
+    ensure_signers_verified, load_attestation, load_relayed_collateral, naming_alpha_setting, parse_challenge_arg,
+    reconcile_signer, verify_attestation, verify_attestation_files, verify_frames_file, verify_response_files,
 };

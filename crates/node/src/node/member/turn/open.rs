@@ -152,6 +152,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             }
             Err(e) => return Err(e.context(CopyRefused)),
         };
+        // The operator's chain points verify under the key its attestation binds once this enclave's checks pass.
+        let checks = (self.cfg.tee.provider, self.cfg.tee.cpu_models.clone(), self.sealer.platform()?);
+        let keys = crate::standby::OperatorKeys::attested(checks, self.operator_keys.clone());
+        let follower = follower.with_operator_keys(keys);
         // A replica from a snapshot observed none of the copy before it, where the history index may have stopped.
         if let Some(seq) = snapshot_seq {
             history.observe_before(dir, seq);

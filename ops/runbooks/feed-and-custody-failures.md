@@ -657,7 +657,7 @@ and the operator list are read from the code.
 | Operator's standby renewal (60 s, with `operator.rotation_enabled`) | 8 | 11,520 |
 | Fallback fixer (30 s, `liveness.fallback_interval`, every node) | 14 | 40,320 |
 | Liveness caller (35 s, a quarter of the heartbeat interval, member between turns) | 16 | 39,497 |
-| Follow stint (16 s, member between turns) | 22 | 118,800 |
+| Follow stint (16 s, member between turns) | 30 | 162,000 |
 | Seed relay (60 s, every member) | 11 to 12 | 17,000 |
 | Operator list (60 s, only with `registry.lens`) | about 14 to 24 | up to 35,000 |
 
@@ -679,7 +679,7 @@ lowest event block up to its end, to link each event to the release tag's chain,
 
 A member's follow stint reads, at the latest agreed block, whether a promotion names its standby key
 and whether the schedule still lists the key as promotable. It also reads the posted log head it
-pins its copy to. The operator's standby renewal reads whether the schedule still lists its standby
+pins its copy to, and the vault's signer epoch, under which it holds the operator's ML-DSA key. The operator's standby renewal reads whether the schedule still lists its standby
 key. A member's liveness caller also reads once for each head its stream brings while the chain's
 newest head is old enough to relay. That happens only while the operator's own posts fail, so the
 counts leave it out.
@@ -693,16 +693,16 @@ a send as slow as that poll still fit inside the 64 s.
 Per provider account, a day's load is the operator in effect's readers plus the other two members'.
 The operator's are the watcher, the liveness rule, the log-head reads, the relayer balance read, the
 standby renewal, the fixer and the seed relay. Each member's are the liveness caller, the follow
-stints, the fixer and the seed relay. While a turn names the operator, the harness counts 692,722
+stints, the fixer and the seed relay. While a turn names the operator, the harness counts 779,122
 calls a day before the seed relays and the operator list:
 
-- 393,922 `eth_call`
-- 226,121 `eth_getBlockByNumber`
-- 60,871 `eth_chainId`
+- 437,122 `eth_call`
+- 258,521 `eth_getBlockByNumber`
+- 71,671 `eth_chainId`
 - 11,520 `eth_getLogs`
 - 288 `eth_getBalance`
 
-The three seed relays add about 51,000, so the account sees about 744,000 calls a day, about 9 a
+The three seed relays add about 51,000, so the account sees about 830,000 calls a day, about 10 a
 second on average. The costs below count the seed relays' calls at the price of an `eth_call`.
 
 The seed relays' fork watch adds one `eth_call` to each provider a poll, about 4,300 a day for three nodes (more while it
@@ -716,18 +716,18 @@ calls. The harness counts 295,956 calls a day for three nodes then, about 346,00
 
 | Provider | Published limit | The load against it | Result |
 | --- | --- | --- | --- |
-| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 17 million units a day, 504 million a month, and about 194 a second on average | The free tier does not fit. Pay as you go fits, at about $264 a month. |
-| Infura | Free: 3,000,000 credits a day and 500 a second. Developer: 15,000,000 a day for $50 a month. Team: 75,000,000 a day for $225 a month ([pricing](https://docs.infura.io/get-started/pricing/), [plans](https://www.infura.io/pricing)). `eth_getBlockByNumber`, `eth_call` and `eth_getBalance` cost 80 credits, `eth_getLogs` 255 and `eth_chainId` 5 ([credit costs](https://docs.infura.io/get-started/pricing/credit-cost/)) | About 57 million credits a day | Team fits, at $225 a month, using 76% of its daily credits. The operator list's reads, when `registry.lens` is set, take it to about 80%. |
-| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 446 million units per 30 days, 22 million requests | The free tier does not fit. Pay as you go fits, at about $134 a month. |
+| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 19 million units a day, 557 million a month, and about 215 a second on average | The free tier does not fit. Pay as you go fits, at about $292 a month. |
+| Infura | Free: 3,000,000 credits a day and 500 a second. Developer: 15,000,000 a day for $50 a month. Team: 75,000,000 a day for $225 a month ([pricing](https://docs.infura.io/get-started/pricing/), [plans](https://www.infura.io/pricing)). `eth_getBlockByNumber`, `eth_call` and `eth_getBalance` cost 80 credits, `eth_getLogs` 255 and `eth_chainId` 5 ([credit costs](https://docs.infura.io/get-started/pricing/credit-cost/)) | About 63 million credits a day | Team fits, at $225 a month, using 84% of its daily credits. The operator list's reads, when `registry.lens` is set, take it to about 88%. |
+| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 498 million units per 30 days, 25 million requests | The free tier does not fit. Pay as you go fits, at about $149 a month. |
 | PublicNode | None published ([publicnode.com](https://www.publicnode.com/)) | | Cannot be budgeted. A free public endpoint can limit any client without notice, so it counts as a provider that may fail, never as one the quorum can rest on. |
 
 Check each limit on the provider's page before relying on it, because they change.
 
 **What fits.** The cheapest set that carries the load with room to spare is dRPC on pay as you go
-and Infura's Team plan, at about $360 a month together, with PublicNode as the third provider.
-Infura's plan leaves about 24% of its daily credits spare, or 20% with the operator list, and a
+and Infura's Team plan, at about $374 a month together, with PublicNode as the third provider.
+Infura's plan leaves about 16% of its daily credits spare, or 12% with the operator list, and a
 provider past its daily limit fails every read until the day resets. Alchemy on pay as you go, in
-Infura's place, costs about $400 a month with dRPC and has no daily limit. The quorum rests on the
+Infura's place, costs about $441 a month with dRPC and has no daily limit. The quorum rests on the
 two paid providers, and loses its majority whenever either of them fails, so a second paid provider
 in the third seat costs more and keeps a provider's failure from pausing crediting.
 
@@ -743,8 +743,8 @@ a configuration change.
 so `custody.evm.poll_interval` trades 120,960 calls a day at 15 s against a deposit credited up to
 one interval after its block is two blocks deep. The rule and the callers, 123,428 calls a day
 between them, read four times a heartbeat interval, every 35 s at 140 s, which gives a caller four
-chances to witness each slot. The follow stints carry the most, 237,600 calls a day for two members,
-reading once a stint so a member notices its own promotion promptly.
+chances to witness each slot. The follow stints carry the most, 324,000 calls a day for two members,
+reading once a stint so a member notices its own promotion, and a new signer epoch, promptly.
 
 **`max_block_range` and `stall_critical_after` at 15 s.** Both stay. At 15 s the watcher reads about 60
 new blocks a poll, far under `max_block_range = 1000`, and after an outage it reads 1,000 a poll, which

@@ -303,6 +303,22 @@ impl StreamMsg {
         self.stamped
     }
 
+    /// A tick at `offset` whose encoding failed, as no logged entry's does: the stream's refusal of it.
+    #[cfg(test)]
+    pub(crate) fn unencodable(offset: Offset) -> Self {
+        let tick = crate::log::CommandEntry {
+            seal: None,
+            sequenced: engine_core::command::Sequenced {
+                seq: offset.seq,
+                ts: 0,
+                cmd: engine_core::command::Command::Tick,
+            },
+            events: Some(Vec::new()),
+        };
+        let encoded = OnceLock::from(Err("refused by the test".to_owned()));
+        Self { offset, body: StreamBody::Command(tick), encoded, stamped: None }
+    }
+
     /// The message's JSON, encoded once however many subscribers send it.
     /// Error cases:
     /// - the message does not encode

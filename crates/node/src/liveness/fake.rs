@@ -8,6 +8,7 @@ use alloy::sol_types::SolCall;
 use anyhow::{bail, ensure};
 use engine_core::types::AccountId;
 
+use crate::handover::quorum::{namedOperatorCall, namedOperatorReturn};
 use crate::liveness::chain::{
     LivenessDomain, currentSetIdCall, fallbackBlockCall, fallbackHashCall, headsCall, headsReturn, keyHolderCall,
     latestMarkCall, latestMarkReturn, livenessCall, livenessReturn, pendingSetIdCall, promotionDueAtCall,
@@ -17,8 +18,8 @@ use crate::liveness::chain::{
 use crate::liveness::unowned::headReleaseCall;
 use crate::standby_key::chain::{
     AgreedBlock, CandidateReturn, StandbyChain, StandbyDomain, TurnReturn, candidateOfCall, checkpointSignerCall,
-    heldTurnCall, promotableCall, registryCall, releaseApprovedCall, scheduleCall, signerEpochCall, standbyHolderCall,
-    turnAtCall, turnAtReturn,
+    heldTurnCall, promotableCall, registryCall, releaseApprovedCall, releaseOwnerCall, scheduleCall, signerEpochCall,
+    standbyHolderCall, turnAtCall, turnAtReturn,
 };
 
 pub(crate) const VAULT: Address = Address::repeat_byte(0x7a);
@@ -75,6 +76,8 @@ pub(crate) struct ChainState {
     pub holders: Vec<(Address, Address)>,
     /// Whether the timelock approved every candidate's registered release (`release`).
     pub approved: bool,
+    /// The candidate each release belongs to; every other release belongs to none.
+    pub owners: Vec<(B256, Address)>,
     /// The calls that fail, by operation, each after answering the given number more times.
     pub failing: Vec<(&'static str, usize)>,
     /// The registry's rotation switch.
@@ -121,6 +124,7 @@ impl Default for ChainState {
             latency: std::time::Duration::ZERO,
             holders: Vec::new(),
             approved: true,
+            owners: Vec::new(),
             failing: Vec::new(),
             switch: true,
             seed: (0, B256::ZERO, B256::ZERO, 0),
@@ -253,6 +257,14 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
         })
     } else if to == REGISTRY && is::<releaseApprovedCall>(data) {
         releaseApprovedCall::abi_encode_returns(&chain.approved)
+    } else if to == REGISTRY && is::<namedOperatorCall>(data) {
+        let (candidate, release) = (chain.named.0, chain.release);
+        let named = namedOperatorReturn { candidate, adminKey: Address::ZERO, release, since: 0 };
+        namedOperatorCall::abi_encode_returns(&named)
+    } else if to == REGISTRY && is::<releaseOwnerCall>(data) {
+        let release = releaseOwnerCall::abi_decode(data)?.release;
+        let owner = chain.owners.iter().find(|(owned, _)| *owned == release).map(|(_, owner)| *owner);
+        releaseOwnerCall::abi_encode_returns(&owner.unwrap_or_default())
     } else if to == SCHEDULE && is::<promotableCall>(data) {
         let candidate = promotableCall::abi_decode(data)?.candidate;
         let key = chain.members.iter().find(|(member, ..)| *member == candidate).map(|(.., key)| *key);

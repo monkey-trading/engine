@@ -9,11 +9,15 @@
 #      challenge fails, and with its X-Engine-Signature-PQ stripped, altered, or swapped from another
 #      response it fails;
 #   3. a signed stream from the start of the log, 20 frames, verifies with `engine verify-frames`
-#      with n 0..19; the same frames with one removed fail at the gap, and checked as the answer to
-#      a request from another start fail;
-#   4. a live signed stream on the quiet log gets a verifying heartbeat at least every interval.
-# Passes with `PASS: responses verify with both signatures and frames verify; tampering, replay, gaps and a
-# stripped, altered or swapped ML-DSA signature fail`.
+#      under the attested hybrid identity, at the times they arrived, with n 0..19 and its first frame
+#      an ML-DSA chain point; the same frames with one removed fail at the gap, and checked as the
+#      answer to a request from another start fail;
+#   4. a live signed stream on the quiet log gets a verifying heartbeat, a chain point, at least every
+#      interval; the same heartbeats with their points removed after the first fail at the first that
+#      arrives more than the interval and 2 s after the oldest unconfirmed one, and with one point
+#      swapped from another heartbeat fail at that heartbeat at once.
+# Passes with `PASS: responses verify with both signatures and frames with their chain points; tampering,
+# replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail`.
 #
 # Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
 # 18280 and 19564.
@@ -157,7 +161,7 @@ signer="$(jq -r .enclave_address "$work/attestation.json")"
 [[ "$signer" =~ ^0x[0-9a-f]{40}$ ]] || fail "no enclave address in the attestation: $signer"
 jq -r .pq_public_key "$work/attestation.json" > "$work/pq-key"
 [[ "$(tr -d '\n' < "$work/pq-key" | wc -c | tr -d ' ')" == 2604 ]] || fail "no ML-DSA-65 key in the attestation"
-# Frames carry ECDSA alone; a response verifies under both halves of the attested identity.
+# Answers and frames verify under both halves of the attested identity.
 answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
 hybrid=("${answer[@]}" --attestation "$work/attestation.json")
 
@@ -223,16 +227,19 @@ for headers in "$work/headers" "$work/headers.unechoed"; do
   grep -qE "echoes another challenge|not the attested key's" <<< "$out" || fail "unexpected refusal: $out"
 done
 
-step "a signed stream of 20 frames from the start of the log verifies"
+step "a signed stream of 20 frames from the start of the log verifies, its first frame a chain point"
 streamed="$(challenge)"
 from_start="/v1/stream?from=0&signed=1&challenge=$streamed"
 capture "$from_start" 20 "$work/frames" "$work/frame-arrivals" || fail "the signed stream could not be read"
-jq -se 'map(.n) == [range(0; 20)]' "$work/frames" > /dev/null || fail "frames are not n 0..19"
-"$engine" verify-frames "${answer[@]}" --challenge "$streamed" --path "$from_start" --frames "$work/frames" \
+jq -se 'map(.n) == [range(0; 20)] and (.[0].pq | length) == 4412' "$work/frames" > /dev/null \
+  || fail "frames are not n 0..19 from a chain point"
+"$engine" verify-frames "${hybrid[@]}" --challenge "$streamed" --path "$from_start" --frames "$work/frames" \
+  --arrivals "$work/frame-arrivals" --heartbeat-interval-ms 1000 > "$work/frames.verified" \
   || fail "the stream did not verify"
+grep -q "and ML-DSA key 0x" "$work/frames.verified" || fail "unexpected verdict: $(cat "$work/frames.verified")"
 
 step "the same frames fail as the answer to a request from another start"
-if out="$("$engine" verify-frames "${answer[@]}" --challenge "$streamed" --path "${from_start/from=0/from=5}" \
+if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$streamed" --path "${from_start/from=0/from=5}" \
   --frames "$work/frames" 2>&1)"; then
   fail "frames verified as the answer to another start"
 fi
@@ -240,28 +247,54 @@ grep -q "not the attested key's" <<< "$out" || fail "unexpected refusal of anoth
 
 step "the same frames with one removed fail at the gap"
 sed '10d' "$work/frames" > "$work/frames.gap"
-if out="$("$engine" verify-frames "${answer[@]}" --challenge "$streamed" --path "$from_start" \
+if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$streamed" --path "$from_start" \
   --frames "$work/frames.gap" 2>&1)"; then
   fail "frames with a gap verified"
 fi
 grep -q "line 10" <<< "$out" && grep -q "frame 10 arrived where frame 9 was due" <<< "$out" \
   || fail "unexpected refusal of a gap: $out"
 
-step "a live signed stream on the quiet log gets a heartbeat each interval"
+step "a live signed stream on the quiet log gets a heartbeat, a chain point, each interval"
 live="$(challenge)"
 live_only="/v1/stream?signed=1&challenge=$live"
-capture "$live_only" 3 "$work/beats" "$work/beat-arrivals" || fail "the live signed stream could not be read"
-jq -se 'all(.[]; .msg | fromjson | .type == "heartbeat" and (.head | test("^[0-9]+:[0-9]+$")))' "$work/beats" \
-  > /dev/null || fail "a live frame on the quiet log is not a heartbeat: $(cat "$work/beats")"
-"$engine" verify-frames "${answer[@]}" --challenge "$live" --path "$live_only" --frames "$work/beats" \
+capture "$live_only" 7 "$work/beats" "$work/beat-arrivals" || fail "the live signed stream could not be read"
+jq -se 'all(.[]; (.msg | fromjson | .type == "heartbeat" and (.head | test("^[0-9]+:[0-9]+$"))) and (.pq | length) == 4412)' \
+  "$work/beats" > /dev/null || fail "a live frame on the quiet log is not a heartbeat with a point: $(cat "$work/beats")"
+"$engine" verify-frames "${hybrid[@]}" --challenge "$live" --path "$live_only" --frames "$work/beats" \
+  --arrivals "$work/beat-arrivals" --heartbeat-interval-ms 1000 > "$work/beats.verified" \
   || fail "the heartbeats did not verify"
+grep -q "confirmed through n 6$" "$work/beats.verified" || fail "unexpected verdict: $(cat "$work/beats.verified")"
 # At most the one-second interval apart, with a second for a loaded machine.
 awk 'NR == 1 && $1 > 2000 { exit 1 } NR > 1 && $1 - last > 2000 { exit 1 } { last = $1 }' "$work/beat-arrivals" \
   || fail "a heartbeat came late: $(tr '\n' ' ' < "$work/beat-arrivals")ms after the upgrade"
+
+step "the heartbeats with their points removed after the first fail at the deadline"
+jq -c 'if .n > 0 then del(.pq) else . end' "$work/beats" > "$work/beats.stripped"
+if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$live" --path "$live_only" \
+  --frames "$work/beats.stripped" --arrivals "$work/beat-arrivals" --heartbeat-interval-ms 1000 2>&1)"; then
+  fail "heartbeats with their points removed verified: $out"
+fi
+grep -q "no ML-DSA signature confirmed frame 1 within 3000 ms" <<< "$out" || fail "unexpected refusal: $out"
+# The refusal comes at the first heartbeat past frame 1's deadline, not before it.
+line="$(sed -n 's/^Error: line \([0-9]*\).*/\1/p' <<< "$out")"
+[[ "$line" =~ ^[0-9]+$ ]] || fail "no failing line: $out"
+awk -v line="$line" 'NR == 2 { first = $1 } NR == line - 1 && $1 - first > 3000 { exit 1 }
+  NR == line && $1 - first <= 3000 { exit 1 }' "$work/beat-arrivals" \
+  || fail "the refusal at line $line is not at the deadline: $(tr '\n' ' ' < "$work/beat-arrivals")"
+
+step "a heartbeat whose point is swapped from another heartbeat fails at once"
+jq -c --slurpfile beats "$work/beats" 'if .n == 2 then .pq = $beats[3].pq else . end' "$work/beats" \
+  > "$work/beats.forged"
+if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$live" --path "$live_only" \
+  --frames "$work/beats.forged" --arrivals "$work/beat-arrivals" --heartbeat-interval-ms 1000 2>&1)"; then
+  fail "a heartbeat with a swapped point verified"
+fi
+grep -q "line 3" <<< "$out" && grep -q "the ML-DSA signature is not the attested key's" <<< "$out" \
+  || fail "unexpected refusal: $out"
 
 step "stop the node"
 kill -TERM "$node_pid"
 wait "$node_pid" || fail "node exited with an error"
 node_pid=""
 
-echo "PASS: responses verify with both signatures and frames verify; tampering, replay, gaps and a stripped, altered or swapped ML-DSA signature fail"
+echo "PASS: responses verify with both signatures and frames with their chain points; tampering, replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail"

@@ -13,6 +13,8 @@ async fn a_member_follows_while_a_change_of_signer_is_not_final_and_holds_once_i
     fixture.seal_own_turn();
     fixture.time.set(OWN + 1);
     *fixture.registry.moving.lock().unwrap() = Some(AccountId([0x77; 20]));
+    // The operator attests the moving key, so the member's following reaches its stream.
+    *operator.enclave.lock().unwrap() = [0x77; 20];
     let mut member = fixture.member();
     tokio::select! {
         _ = member.until_turn() => panic!("the member reopened keys a change of signer moves past"),

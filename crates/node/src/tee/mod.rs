@@ -13,9 +13,11 @@
 //! connections". Every signed digest carries a domain tag, the chain id and vault it is meant for,
 //! and a sequence number or nonce, so no signature can be replayed in another context.
 //!
-//! `sign_hybrid` signs an API answer with both keys. Every other signature here is ECDSA alone until
-//! the feature named at its site makes it hybrid; `crates/node/clippy.toml` refuses any new caller of
-//! the classical primitives outside the hybrid signer.
+//! `sign_hybrid` signs an API answer, and a stream frame at a chain point, with both keys;
+//! `sign_chained` signs a frame between chain points with ECDSA alone, since the next point's ML-DSA
+//! half covers it. Every other signature here is ECDSA alone until the feature named at its site makes
+//! it hybrid; `crates/node/clippy.toml` refuses any new caller of the classical primitives outside the
+//! hybrid signer.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -219,6 +221,12 @@ impl EnclaveKey {
         &self.pq_public
     }
 
+    /// The hybrid identity this key's answers and frames verify under, as a client holds it.
+    #[cfg(test)]
+    pub(crate) fn signer(&self) -> engine_wire::Signer {
+        engine_wire::Signer::hybrid(self.address(), self.pq_public.clone())
+    }
+
     /// The bundle an attestation of these keys binds: v2, with the ML-DSA key's id, and the config
     /// file's and API TLS key's hashes.
     pub fn attestation_bundle(&self, config_sha256: [u8; 32], tls_public_key_sha256: [u8; 32]) -> AttestationBundle {
@@ -238,12 +246,27 @@ impl EnclaveKey {
     #[expect(clippy::disallowed_methods, reason = "the hybrid signer's ECDSA half")]
     pub(crate) fn sign_hybrid(&self, digest: [u8; 32]) -> anyhow::Result<HybridSignature> {
         let ecdsa = self.sign_digest(digest);
+        Ok(HybridSignature { ecdsa, pq: self.sign_pq(digest)? })
+    }
+
+    /// The ML-DSA-65 half alone, hedged, over `engine.hybrid.v1 ‖ digest`, in base64: a chain point over
+    /// an element whose ECDSA half was signed with it, as a stream frame already sent.
+    /// Error cases:
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    pub(crate) fn sign_pq(&self, digest: [u8; 32]) -> anyhow::Result<String> {
         let mut pq = vec![0; ML_DSA_65_SIGNING.signature_len()];
         let len = self
             .pq
             .sign(&engine_wire::pq_message(&digest), &mut pq)
             .map_err(|e| anyhow::anyhow!("ML-DSA-65 signing failed: {e}"))?;
-        Ok(HybridSignature { ecdsa, pq: engine_wire::encode_pq_signature(&pq[..len]) })
+        Ok(engine_wire::encode_pq_signature(&pq[..len]))
+    }
+
+    /// The ECDSA half alone over `digest`, an element of a hash chain each of whose elements hashes the
+    /// one before: the ML-DSA half of the chain's next point, which `sign_hybrid` signs, covers it.
+    #[expect(clippy::disallowed_methods, reason = "a chain element between ML-DSA chain points")]
+    pub(crate) fn sign_chained(&self, digest: [u8; 32]) -> String {
+        self.sign_digest(digest)
     }
 
     /// Signs the state root after `seq`, for the vault on `chain_id` that will store it.

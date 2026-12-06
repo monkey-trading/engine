@@ -6,7 +6,7 @@ use super::*;
 use crate::test_support::DEV_CONFIG as DEV;
 
 #[test]
-fn a_signed_stream_heartbeat_is_five_seconds_unless_set_and_never_under_one() {
+fn a_signed_stream_heartbeat_is_five_seconds_unless_set_never_under_one_and_never_over_five() {
     let dev = std::fs::read_to_string(DEV).unwrap();
     let interval = |text: &str| {
         let cfg: NodeConfig = toml::from_str(text).unwrap();
@@ -20,6 +20,12 @@ fn a_signed_stream_heartbeat_is_five_seconds_unless_set_and_never_under_one() {
     for short in ["999ms", "0s"] {
         let err = interval(&set(short)).unwrap_err();
         assert!(format!("{err:#}").contains("api.heartbeat_interval must be at least 1s"), "{short}: {err:#}");
+    }
+    assert_eq!(interval(&set("5s")).unwrap(), Duration::from_secs(5));
+    // A frame verifier that does not know the interval waits 5 s and its grace for a chain point.
+    for long in ["5001ms", "6s"] {
+        let err = interval(&set(long)).unwrap_err();
+        assert!(format!("{err:#}").contains("api.heartbeat_interval must be at most 5000ms"), "{long}: {err:#}");
     }
 }
 

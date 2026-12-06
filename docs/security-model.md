@@ -46,7 +46,8 @@ challenge can therefore tell a forged, replayed or substituted response from a g
 enclave signs only while its clock is within the bound of its trusted time, which it takes from public
 Roughtime servers. On a stream connection opened with `signed=1` and a challenge, the enclave numbers and
 chains every frame, so the client can also tell when a frame was dropped, repeated or taken from
-another connection.
+another connection. It signs each frame with ECDSA and the chain with ML-DSA-65 at chain points, and
+a client holds a frame as confirmed only once a chain point covers it.
 
 Known limits:
 
@@ -1826,6 +1827,37 @@ pair holds while either half holds.
   ML-DSA under the attested key, and accept the response only when both verify. The verifier requires
   the ML-DSA signature because the identity it verified names the key, never because the response
   carries one, so a response whose ML-DSA signature is stripped is refused.
+- **Signed stream frames.** Every frame carries an ECDSA signature over its digest, which hashes the
+  frame before it, and a chain point carries an ML-DSA-65 signature over the text `engine.hybrid.v1`
+  and its digest, which therefore covers every frame before it on the connection. Heartbeats, the
+  server's `close` frame, and a message frame once a second, 128 frames or 64 KiB of messages have
+  passed since the last point are chain points, and a message of 64 KiB or more goes alone, after a
+  bare point over the frames before it. `FrameVerifier` in `engine-wire`, the browser verifier and
+  `engine verify-frames` show a frame once its ECDSA signature verifies, and refuse the connection at
+  a chain point whose ML-DSA signature fails, and when the oldest unconfirmed frame waits longer than
+  the heartbeat interval plus 2 seconds, on the verifier's own monotonic clock, or than 512 frames.
+  The server's heartbeat interval is at most 5 seconds, which a verifier that does not know the
+  interval assumes.
+- **A follower's key.** A standby or rotation-set member that follows the operator's stream requires
+  its chain points under a key it fixes itself. A standby takes the key whose id its `[standby]
+  pq_key_id` names, from the same verified attestation as its `enclave`. A member takes the key the
+  operator's attestation binds only once its own enclave has verified the quote over the bundle, under
+  its own provider, CPU models and guest policy, and the bundle names the vault's signer. The release
+  the quote proves must also belong, by the registry's `releaseOwner`, to the candidate the registry
+  names, or belong to a candidate and have signed the newest log head, as the key holder that a member
+  follows while a down successor's turn waits for its skip. That head is one the vault's current signer
+  key signed, which a host without the key cannot forge, so it names only the release that holds the
+  keys. A release belongs to a candidate only by the timelock's approval or installation, or the
+  deployment, and for good, so a release that the named candidate has moved off still passes. That is
+  safe because the bundle must name the vault's signer: a release's code binds only its own keys, so
+  only an enclave that holds the signer's keys produces such a bundle. A member holds the key for the
+  vault's signer and signer epoch it checked it under, since the signer's keys move together at a
+  handover, reads the epoch at every stint, and keeps the key across its own turns. At a new origin,
+  as at each turn, it follows at once when the origin presents that key under the same signer and
+  epoch, and checks the origin's quote in the background, under Warning `operator_quote_unverified`
+  when that fails, so a turn waits on no vendor collateral. A new epoch, as a promotion or a
+  `setSigner` that installs the same address again makes, or another key is checked in full before
+  anything is followed.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -1834,9 +1866,19 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
-  checkpoints, withdrawal authorizations, log heads, stream frames, daily snapshots and recovery
-  caches, the messages between trading servers, standby keys and their vouches, and admin commands.
+  checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, the
+  messages between trading servers, standby keys and their vouches, and admin commands.
   A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
+- A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
+  as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
+  or fails, after its last chain point leaves the frames since then confirmed by ECDSA alone: from an
+  honest server, frames sent within a second, fewer than 128 and under 64 KiB of messages, since it
+  sends a bare point over its last frame before trusted time halts its frames. A client resumes after
+  the newest log message a point confirmed and takes the rest again, so a forged message that a cut
+  connection left unconfirmed is replaced or contradicted. A standby or member whose stream fails a chain point stops
+  following it, but keeps the entries it already took.
+- A standby of the alpha deployment, configured with `[standby] alpha_classical`, follows by ECDSA
+  alone, as a client configured for the alpha reads its frames.
 - The alpha deployment's releases attest no ML-DSA key and sign their answers with ECDSA alone. A
   verifier takes such an attestation, and those answers, only when it is configured for the alpha
   deployment (`--classical-only`, `alphaClassical` and `ExpectedSigner.classicalOnly` in the browser

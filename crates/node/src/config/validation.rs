@@ -118,6 +118,8 @@ impl NodeConfig {
     /// - `node.tick`, `node.checkpoint_every`, `node.segment_commands`, `feeds.interval`,
     ///   `time.max_drift`, `time.interval`, or an `api` timeout is zero, or `time.interval` plus
     ///   twice `time.max_drift` is not under 60s
+    /// - `api.heartbeat_interval` is over `engine_wire::MAX_HEARTBEAT_INTERVAL_MS`
+    /// - `[standby]` names both or neither of `pq_key_id` and `alpha_classical`
     /// - `api.heartbeat_interval` or `api.operators_interval` is under one second, or the latter is not under
     ///   `custody.evm.finality_stalled_after` when a registry lens is set
     /// - `api.quote_interval` is under 100 ms
@@ -207,6 +209,20 @@ impl NodeConfig {
         // A shorter interval would have every signed subscriber sign heartbeats faster than a client
         // needs them.
         ensure!(self.api.heartbeat_interval >= Duration::from_secs(1), "api.heartbeat_interval must be at least 1s");
+        if let Some(standby) = &self.standby {
+            ensure!(
+                standby.pq_key_id.is_some() != standby.alpha_classical,
+                "[standby] names the operator's ML-DSA key in pq_key_id, or, for the alpha deployment alone, sets \
+                 alpha_classical = true, and not both"
+            );
+        }
+        // Every heartbeat is an ML-DSA chain point, and a frame verifier that does not know this interval
+        // waits for one at most the longest a server may run and its grace.
+        ensure!(
+            self.api.heartbeat_interval <= Duration::from_millis(engine_wire::MAX_HEARTBEAT_INTERVAL_MS),
+            "api.heartbeat_interval must be at most {}ms, the longest a frame verifier allows between ML-DSA chain points",
+            engine_wire::MAX_HEARTBEAT_INTERVAL_MS
+        );
         // Every quote read runs on the sequencer's thread, so the interval bounds how much of it
         // one connection can take.
         ensure!(self.api.quote_interval >= MIN_QUOTE_INTERVAL, "api.quote_interval must be at least 100ms");

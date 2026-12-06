@@ -1,6 +1,6 @@
 //! Signed frames from offset zero bound to their opening request, quiet-log heartbeats, a backfill
 //! read never cut short by a heartbeat, a connection closed while trusted time does not bound the
-//! host clock, and refused parameters.
+//! host clock, and refused parameters. Where the chain points go is `points_tests`.
 
 use super::*;
 use std::net::SocketAddr;
@@ -9,7 +9,9 @@ use std::time::Duration;
 use crate::log::Manifest;
 use crate::sequencer::StreamMsg;
 use engine_core::types::AccountId;
-use engine_wire::{Connection, Deployment, Error, FRAME_VERSION, FrameVerifier, SignedFrame};
+use engine_wire::{
+    Connection, Deployment, Error, FRAME_VERSION, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame, Signer,
+};
 use futures_util::StreamExt;
 use sha2::Digest;
 use tokio::net::{TcpListener, TcpStream};
@@ -41,11 +43,11 @@ async fn a_signed_stream_frames_every_message_from_zero_under_the_challenge() {
     let mut ws = connect(addr, &query).await;
 
     let expected = log_messages(&dir, Offset::start_of(0));
-    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query));
+    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query), MAX_HEARTBEAT_INTERVAL_MS);
     let (mut frames, mut messages) = (Vec::new(), Vec::new());
     while messages.len() < expected.len() {
         let frame: SignedFrame = serde_json::from_str(&next_text(&mut ws).await).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+        assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
         if !is_heartbeat(&frame) {
             messages.push(frame.msg.clone());
         }
@@ -58,8 +60,8 @@ async fn a_signed_stream_frames_every_message_from_zero_under_the_challenge() {
     // The same frames fit no connection opened with another challenge or from another start.
     let other_start = format!("after=3:0&signed=1&challenge={CHALLENGE}");
     for other in [Connection { challenge: [0xc5; 32], ..opened(&query) }, opened(&other_start)] {
-        let mut verifier = FrameVerifier::new(signer(), deployment(), other);
-        assert_eq!(verifier.verify(&frames[0]), Err(Error::WrongSigner));
+        let mut verifier = FrameVerifier::new(signer(), deployment(), other, MAX_HEARTBEAT_INTERVAL_MS);
+        assert_eq!(verifier.verify(&frames[0], 0), Err(Error::WrongSigner));
     }
 }
 
@@ -70,11 +72,11 @@ async fn a_quiet_signed_stream_sends_heartbeats_naming_the_log_head() {
     let addr = serve(&node, &dir, Duration::from_secs(1)).await;
     let query = format!("signed=1&challenge={CHALLENGE}");
     let mut ws = connect(addr, &query).await;
-    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query));
+    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query), MAX_HEARTBEAT_INTERVAL_MS);
     let head = node.manifest.borrow().flushed.expect("genesis is in the log");
     for _ in 0..2 {
         let frame: SignedFrame = serde_json::from_str(&next_text(&mut ws).await).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()));
+        assert_eq!(verifier.verify(&frame, 0), Ok(()));
         let msg: serde_json::Value = serde_json::from_str(&frame.msg).unwrap();
         assert_eq!(msg, serde_json::json!({ "type": "heartbeat", "head": head.to_string() }));
     }
@@ -92,13 +94,13 @@ async fn heartbeats_never_cut_short_a_backfill_read() {
     let query = format!("from=0&signed=1&challenge={CHALLENGE}");
     let mut ws = connect(addr, &query).await;
     let expected = log_messages(&dir, Offset::start_of(0));
-    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query));
+    let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query), MAX_HEARTBEAT_INTERVAL_MS);
     let mut messages = Vec::new();
     // Heartbeats keep arriving whether or not the backfill moves, so the whole read has a deadline.
     let read = async {
         while messages.len() < expected.len() {
             let frame: SignedFrame = serde_json::from_str(&next_text(&mut ws).await).unwrap();
-            assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+            assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
             if !is_heartbeat(&frame) {
                 messages.push(frame.msg);
             }
@@ -124,7 +126,10 @@ async fn a_signed_stream_closes_rather_than_frame_while_trusted_time_does_not_bo
     samples.send_replace(Some(sample_around(clock.as_ref())));
     let mut ws = connect(addr, &query).await;
     let heartbeat: SignedFrame = serde_json::from_str(&next_text(&mut ws).await).unwrap();
-    assert_eq!(FrameVerifier::new(signer(), deployment(), opened(&query)).verify(&heartbeat), Ok(()));
+    assert_eq!(
+        FrameVerifier::new(signer(), deployment(), opened(&query), MAX_HEARTBEAT_INTERVAL_MS).verify(&heartbeat, 0),
+        Ok(())
+    );
     assert_eq!(heartbeat.time, u64::try_from(clock.now_ms()).unwrap());
     // The host clock skewed past the bound: the next message is not framed.
     clock.skew(3_600_000);
@@ -190,7 +195,7 @@ async fn the_stream_refuses_a_signed_flag_other_than_1_or_a_missing_or_malformed
 // ── Helpers ──
 
 /// A held head at `seq`, signed under epoch 1.
-fn held(seq: u64) -> crate::log_heads::SignedHead {
+pub(super) fn held(seq: u64) -> crate::log_heads::SignedHead {
     use crate::log_heads::{Head, HeadV2, Hold};
     let head = HeadV2 {
         head: Head { seq, link: alloy::primitives::B256::repeat_byte(7) },
@@ -257,9 +262,9 @@ fn is_heartbeat(frame: &SignedFrame) -> bool {
     frame.msg.starts_with(r#"{"type":"heartbeat","#)
 }
 
-/// The published mock enclave key's address, which the dev config signs with.
-fn signer() -> [u8; 20] {
-    EnclaveKey::test_key().address()
+/// The published mock enclave key's hybrid identity, which the dev config signs with.
+pub(super) fn signer() -> Signer {
+    EnclaveKey::test_key().signer()
 }
 
 /// The connection `GET /v1/stream?<query>` opens under `CHALLENGE`.
@@ -273,18 +278,19 @@ fn deployment() -> Deployment {
     Deployment { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse::<AccountId>().unwrap().0 }
 }
 
-/// A frame the way every connection made it before the message's parts were shared.
+/// A frame the way every connection made it before the message's parts were shared, with `pq`, the
+/// ML-DSA half, which is hedged, taken as the shared parts' frame carries it.
 fn reference_frame(
     signing: &Signing,
     connection: &Connection,
     previous: &[u8; 32],
-    n: u64,
-    msg: &str,
+    (n, msg): (u64, &str),
+    pq: Option<String>,
 ) -> (String, [u8; 32]) {
     let time = signing.time_ms().unwrap();
-    let (digest, sig) = signing.sign_frame(connection, previous, n, time, msg);
-    let frame = SignedFrame { v: FRAME_VERSION, n, time, msg: msg.to_owned(), sig };
-    (serde_json::to_string(&frame).unwrap(), digest)
+    let signed = signing.sign_frame(connection, previous, (n, time), msg, false).unwrap();
+    let frame = SignedFrame { v: FRAME_VERSION, n, time, msg: msg.to_owned(), sig: signed.sig, pq };
+    (serde_json::to_string(&frame).unwrap(), signed.digest)
 }
 
 #[tokio::test]
@@ -295,12 +301,20 @@ async fn a_frame_from_shared_parts_is_the_frame_serde_writes() {
     let mut framing = Framing::new(signing.clone(), connection, manifest, false);
     let big = "\u{1F412} \"quoted\" \\ \n\t\u{0}\u{1f} <&> é".repeat(1000);
     let mut previous = [0; 32];
+    let mut verifier = FrameVerifier::new(signer(), deployment(), connection, MAX_HEARTBEAT_INTERVAL_MS);
     for (n, msg) in ["", "{}", r#"{"a":"b\"c"}"#, big.as_str()].into_iter().enumerate() {
-        let (expected, digest) = reference_frame(&signing, &connection, &previous, n as u64, msg);
         let escaped = serde_json::to_string(msg).unwrap();
         let sha256: [u8; 32] = sha2::Sha256::digest(msg.as_bytes()).into();
-        // Signing is deterministic, so the whole frame, signature included, matches byte for byte.
-        assert_eq!(framing.frame_parts(&sha256, &escaped).unwrap(), expected, "message {n}");
+        let Framed { before: None, frame: made } = framing.frame_parts(&sha256, &escaped).unwrap() else {
+            panic!("message {n} is under PQ_POINT_BYTES")
+        };
+        let pq = serde_json::from_str::<SignedFrame>(&made).unwrap().pq;
+        // The first frame is a chain point, and the next three, within a second, are not.
+        assert_eq!(pq.is_some(), n == 0, "message {n}");
+        let (expected, digest) = reference_frame(&signing, &connection, &previous, (n as u64, msg), pq);
+        // ECDSA is deterministic, so the whole frame matches byte for byte; the ML-DSA half verifies.
+        assert_eq!(made, expected, "message {n}");
+        assert_eq!(verifier.verify_text(&made, 0).map(|_| ()), Ok(()), "message {n}");
         previous = digest;
     }
 }
@@ -319,11 +333,11 @@ async fn many_signed_subscribers_get_the_messages_byte_for_byte_from_one_encodin
     let mut subscribers = [connect(addr, &query).await, connect(addr, &query).await, connect(addr, &query).await];
     let mut unsigned = unsigned;
     for ws in subscribers.iter_mut() {
-        let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query));
+        let mut verifier = FrameVerifier::new(signer(), deployment(), opened(&query), MAX_HEARTBEAT_INTERVAL_MS);
         let mut messages = Vec::new();
         while messages.len() < expected.len() {
             let frame: SignedFrame = serde_json::from_str(&next_text(ws).await).unwrap();
-            assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+            assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
             if !is_heartbeat(&frame) {
                 messages.push(frame.msg);
             }

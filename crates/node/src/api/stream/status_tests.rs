@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use engine_core::Fixed;
 use engine_core::command::Command;
 use engine_core::price::SourceQuote;
-use engine_wire::{Connection, Deployment, FrameVerifier, SignedFrame};
+use engine_wire::{Connection, Deployment, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, SignedFrame};
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -37,7 +37,7 @@ async fn next_status(ws: &mut Ws, verifier: &mut FrameVerifier) -> serde_json::V
             continue;
         };
         let frame: SignedFrame = serde_json::from_str(&text).unwrap();
-        assert_eq!(verifier.verify(&frame), Ok(()), "frame {}", frame.n);
+        assert_eq!(verifier.verify(&frame, 0), Ok(()), "frame {}", frame.n);
         let msg: serde_json::Value = serde_json::from_str(&frame.msg).unwrap();
         if msg["type"] == "status" {
             return msg;
@@ -93,7 +93,8 @@ async fn the_status_is_served_and_streamed_in_signed_frames_that_follow_what_hol
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/stream?{QUERY}")).await.unwrap();
     let deployment = Deployment { chain_id: cfg.custody.chain_id, vault: vault.0 };
     let connection = Connection::new(parse(CHALLENGE), &format!("/v1/stream?{QUERY}"));
-    let mut verifier = FrameVerifier::new(EnclaveKey::test_key().address(), deployment, connection);
+    let mut verifier =
+        FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
     let first = next_status(&mut ws, &mut verifier).await;
     assert_eq!((&first["takes_orders"], &first["holds"]), (&serde_json::json!(true), &serde_json::json!([])));
     // Quiet while nothing changes.

@@ -1,22 +1,31 @@
 //! One follow stint: the signed stream, its frames, and what they say about the copy. The
-//! module doc on `Chain` says what extends a copy; this is the wire path that feeds it.
+//! module doc on `Chain` says what extends a copy; this is the wire path that feeds it. Every frame
+//! verifies under the followed operator's hybrid identity (`operator_key`): its ECDSA signature as it
+//! arrives, and an ML-DSA chain point within the deadline after it (`engine_wire::frames`), which a
+//! timer here drives, so a stream that stops sending points while it holds an unconfirmed frame ends
+//! the stint. An entry takes its place in the copy as its frame's ECDSA signature verifies, as nothing
+//! is held back: one the stint's end leaves unconfirmed stays.
 
 use engine_core::types::AccountId;
 use std::time::{Duration, Instant};
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
+use engine_wire::{MAX_HEARTBEAT_INTERVAL_MS, Signer};
 use futures_util::{StreamExt, pin_mut};
 use rand::Rng;
-use tokio::time::{sleep, timeout};
+use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{FETCH_TIMEOUT, stream_url, tls};
+use super::{FETCH_TIMEOUT, tls};
 
 /// How often a follower's copy is synced while it takes entries: a member confirms what is synced.
 const SYNC_EVERY: Duration = Duration::from_millis(200);
 /// How long a follower's stream may stay quiet after an entry before its copy is synced: an operator
 /// whose checkpoint waits for a confirmation stamps nothing, so the stream goes quiet at once.
 const QUIET: Duration = Duration::from_millis(20);
+/// How often a stint checks that its oldest unconfirmed frame is within its deadline while no frame
+/// arrives.
+const DEADLINE_CHECK: Duration = Duration::from_millis(250);
 
 /// What a signed heartbeat names: the operator's flushed log head, or `None` before its first entry.
 #[derive(serde::Deserialize)]
@@ -45,14 +54,15 @@ impl std::fmt::Display for ReplicaRefused {
 
 impl std::error::Error for ReplicaRefused {}
 
-/// One follow stint: opens a signed stream at the copy's last command, verifies every frame against
-/// the followed enclave's address, checks each heartbeat and entry against the copy (`Chain`), and
-/// applies each new entry to `replica`, if any, before appending it, for up to `budget`. Returns the
-/// copy's head. A closed, failed, or ended connection returns to re-check the chain; the next stint
-/// opens a fresh connection, which the verifier binds, so a spliced connection is never trusted
-/// across stints.
+/// One follow stint: opens a signed stream at the copy's last command, verifies every frame under
+/// `signer`, the followed enclave's hybrid identity, checks each heartbeat and entry against the copy
+/// (`Chain`), and applies each new entry to `replica`, if any, before appending it, for up to `budget`.
+/// Returns the copy's head. A closed, failed, or ended connection returns to re-check the chain; the
+/// next stint opens a fresh connection, which the verifier binds, so a spliced connection is never
+/// trusted across stints.
 /// Error cases:
-/// - the connection fails, a frame fails verification, or the copy cannot be written
+/// - the connection fails, a frame fails verification, a chain point fails or misses its deadline, or
+///   the copy cannot be written
 /// - the operator serves its stream only from after the copy's head (`BeforeServed`)
 /// - the operator's log no longer extends the copy (a `Rollback`); nothing more is appended
 /// - the replica refuses an entry (`ReplicaRefused`), which the copy then does not take
@@ -60,12 +70,12 @@ pub(super) async fn follow(
     writer: &mut LogWriter,
     copied: &mut Chain,
     cfg: &NodeConfig,
-    followed: &Followed,
+    following: (&Followed, &Signer),
     budget: Duration,
     replica: Option<&mut LiveReplay>,
     link: Option<&Copy>,
 ) -> anyhow::Result<Option<Offset>> {
-    follow_until(writer, copied, cfg, followed, (budget, None), replica, link).await
+    follow_until(writer, copied, cfg, following, (budget, None), replica, link).await
 }
 
 /// One follow stint, as `follow`, that also ends once `until`, if any, turns true or closes.
@@ -75,7 +85,7 @@ pub(super) async fn follow_until(
     writer: &mut LogWriter,
     copied: &mut Chain,
     cfg: &NodeConfig,
-    followed: &Followed,
+    (followed, signer): (&Followed, &Signer),
     (budget, until): (Duration, Option<tokio::sync::watch::Receiver<bool>>),
     mut replica: Option<&mut LiveReplay>,
     link: Option<&Copy>,
@@ -112,14 +122,22 @@ pub(super) async fn follow_until(
         }
         Err(e) => return Err(e).with_context(|| format!("connecting to {url}")),
     };
+    anyhow::ensure!(signer.address() == followed.enclave.0, "the frames' identity is not the followed enclave");
+    // Whatever the operator's heartbeat interval, it is at most the longest a server may run.
     let mut verifier = engine_wire::FrameVerifier::new(
-        followed.enclave.0,
+        signer.clone(),
         engine_wire::Deployment {
             chain_id: cfg.custody.chain_id,
             vault: cfg.custody.vault.parse::<AccountId>().context("custody.vault")?.0,
         },
         engine_wire::Connection::new(challenge, &path_and_query),
+        MAX_HEARTBEAT_INTERVAL_MS,
     );
+    // The verifier's clock: milliseconds since the connection opened, on the monotonic clock.
+    let opened = Instant::now();
+    let elapsed = move || u64::try_from(opened.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut deadlines = interval(DEADLINE_CHECK);
+    deadlines.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let deadline = async move {
         let ended = async {
             match until {
@@ -166,6 +184,10 @@ pub(super) async fn follow_until(
                 // `next` is cancellation-safe: a quiet stream's sync drops it with nothing read.
                 let message = tokio::select! {
                     () = &mut deadline => break,
+                    _ = deadlines.tick() => {
+                        verifier.check(elapsed()).context("a stream frame failed verification")?;
+                        continue;
+                    }
                     () = quiet => {
                         writer.sync().context("syncing the copy")?;
                         if let Some(link) = link {
@@ -184,6 +206,13 @@ pub(super) async fn follow_until(
                     // of the API does with what a subscriber sends.
                     _ => continue,
                 };
+                // A bare chain point, as the operator's trusted time halts its frames or before a long
+                // message, confirms the frames before it.
+                if text.starts_with(r#"{"type":"point""#) {
+                    verifier.confirm_text(&text, elapsed()).context("a stream frame failed verification")?;
+                    frames += 1;
+                    continue;
+                }
                 // A held head through the operator's trusted-time halt comes bare, verified by its own
                 // signature against the followed enclave.
                 if let Some(head) = bare_head(&text) {
@@ -193,7 +222,7 @@ pub(super) async fn follow_until(
                     }
                     continue;
                 }
-                verifier.verify_text(&text).context("a stream frame failed verification")?
+                verifier.verify_text(&text, elapsed()).context("a stream frame failed verification")?
             };
             frames += 1;
             let value: serde_json::Value = serde_json::from_str(&frame.msg).context("a stream message is not JSON")?;
@@ -207,6 +236,11 @@ pub(super) async fn follow_until(
                     signed_head(link, value, cfg, followed)?;
                 }
                 continue;
+            }
+            // The operator ends the connection: its signed close, a chain point, confirms every frame.
+            if value.get("type").and_then(serde_json::Value::as_str) == Some("close") {
+                tracing::debug!(operator = %followed.origin, "the operator closed the stream: {}", frame.msg);
+                break;
             }
             let message: crate::sequencer::StreamMsg =
                 serde_json::from_value(value).context("a stream message is not a log entry")?;
@@ -240,6 +274,22 @@ pub(super) async fn follow_until(
         durable(link, appended);
     }
     followed
+}
+
+/// The WebSocket URL for the stream: the operator's origin with an `http(s)` scheme rewritten to
+/// `ws(s)`.
+/// Error cases:
+/// - the origin is not a URL with an http(s) scheme
+pub(super) fn stream_url(origin: &str, path_and_query: &str) -> anyhow::Result<String> {
+    let origin = origin.trim_end_matches('/');
+    let url = if origin.starts_with("https://") {
+        format!("wss://{}{path_and_query}", origin.strip_prefix("https://").unwrap())
+    } else if origin.starts_with("http://") {
+        format!("ws://{}{path_and_query}", origin.strip_prefix("http://").unwrap())
+    } else {
+        bail!("[standby].operator must be an http(s) URL, not {origin:?}");
+    };
+    Ok(url)
 }
 
 /// Records the last command the copy appended, if any, as its durable head, once synced: the copy's
