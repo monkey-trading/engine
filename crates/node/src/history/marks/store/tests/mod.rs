@@ -335,10 +335,10 @@ async fn a_row_the_host_rewrote_fails_authentication_before_it_is_served() {
 }
 
 #[tokio::test]
-async fn import_prior_keeps_authenticated_seeded_rows_and_drops_tampered_ones() {
+async fn import_prior_keeps_authenticated_seeded_rows_and_drops_tampered_ones_with_their_markers() {
     let prior_dir = scratch_dir("marks-import-prior");
     let mut prior = Store::open(&prior_dir.join("marks.sqlite"), Retentions::defaults(), mac_key()).unwrap();
-    prior.observe(&[(1, 1_792_489_860_000, fixed("3"))]).unwrap();
+    prior.observe(&[(1, 1_792_489_860_000, fixed("3")), (2, 1_792_489_860_000, fixed("5"))]).unwrap();
     prior
         .seed(
             &[Seed {
@@ -354,6 +354,7 @@ async fn import_prior_keeps_authenticated_seeded_rows_and_drops_tampered_ones() 
         )
         .unwrap();
     prior.mark_backfilled(1, "coinbase", "BTC-USD", 1_792_000_000_000, COVERAGE).unwrap();
+    prior.mark_backfilled(2, "coinbase", "ETH-USD", 1_792_000_000_000, COVERAGE).unwrap();
     // The host tampers with a row after the node stops: the import drops it.
     Connection::open(prior_dir.join("marks.sqlite"))
         .unwrap()
@@ -362,14 +363,32 @@ async fn import_prior_keeps_authenticated_seeded_rows_and_drops_tampered_ones() 
     drop(prior);
 
     let (path, mut store) = fresh_store_at("marks-import-fresh", Retentions::defaults());
-    // The one log-derived sample imports at all four resolutions; the tampered seeded row drops.
+    // Each market's log-derived sample imports at all four resolutions; the tampered seeded row drops.
     let imported = store.import_prior(&prior_dir.join("marks.sqlite")).unwrap();
-    assert_eq!(imported, 4);
+    assert_eq!(imported, 8);
     let page = minute(&store, 1).await;
     assert_eq!(page.entries.len(), 1, "{page:?}");
     assert_eq!(page.entries[0].ts, 1_792_489_860_000);
-    assert_eq!(store.backfilled().unwrap(), [(1, COVERAGE)].into_iter().collect());
+    // Market 1 lost its seeded row, so its marker stays behind and its backfill seeds it again; market 2 lost none.
+    assert_eq!(store.backfilled().unwrap(), [(2, COVERAGE)].into_iter().collect());
     assert!(path.exists());
+}
+
+/// A cache a run under another key wrote verifies under none of this run's keys: every row drops, and with them every
+/// backfill marker, so a configured backfill seeds each market again, as after a `--new-key` start.
+#[tokio::test]
+async fn a_prior_cache_under_another_key_imports_no_backfill_marker() {
+    let prior_dir = scratch_dir("marks-import-other-key");
+    let mut prior = Store::open(&prior_dir.join("marks.sqlite"), Retentions::defaults(), [0x43; 32]).unwrap();
+    prior.observe(&[(1, 1_792_489_860_000, fixed("3"))]).unwrap();
+    prior.mark_backfilled(1, "coinbase", "BTC-USD", 1_792_000_000_000, COVERAGE).unwrap();
+    drop(prior);
+
+    let (_path, mut store) = fresh_store_at("marks-import-other-key-fresh", Retentions::defaults());
+    assert_eq!(store.import_prior(&prior_dir.join("marks.sqlite")).unwrap(), 0);
+    assert!(store.backfilled().unwrap().is_empty(), "a backfill marker outlived its market's rows");
+    store.validate_chains().unwrap();
+    assert!(minute(&store, 1).await.entries.is_empty());
 }
 
 #[tokio::test]
