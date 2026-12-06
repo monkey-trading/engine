@@ -901,7 +901,10 @@ an index: load only the rule whose hint matches the current action.
   it verifies; any other head moves only `heads` (the heartbeat clock and the parent chain), and
   `headRelease`, `keyHolder`, `freshRelease` and a promotion's head read `verifiedHeads`, which a caller moves to
   the newest head by submitting its posted ML-DSA signature (`verifyHead`); an epoch a promotion began holds no
-  PQ key, so its every head is verified as it posts (#1602) (`test/LogHeadsPq.t.sol`). `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
+  PQ key, so its every head is verified as it posts (#1602) (`test/LogHeadsPq.t.sol`); `test/LogHeadsHybridVector.t.sol`
+  posts, verifies and proves `test/fixtures/log-heads-hybrid.json`, heads the node's hybrid signer signed
+  (`crates/node/src/log_heads/tests/vector.rs` writes and checks it), through the pinned verifier, with their gas in
+  `snapshots/LogHeads.json`. `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
   slots (`witness`), promotes the next qualified member's vouched standby key to the vault's signer in a
   new epoch with no timelock (`promote`, `Vault.promoteSigner`), keeps every assignment and its release
   revisions (`assignmentOf`, and `assignmentHeadOf` for the assignment with its revision count and latest at a cost that does not grow with them), and registers standby keys from the candidate with a vouch from the vault's
