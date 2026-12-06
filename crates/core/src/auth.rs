@@ -10,7 +10,10 @@
 //! invalid signature (see `session_keys`). Under `V24` and from `V26`, the rule sets that screen
 //! access, every client request needs a signature under the domain the log records, also in a dev log
 //! that records `Unsigned`. From `V94`, an owner's key signs every request for its sub-account, on the
-//! sub-account's nonce sequence (`sub_accounts`).
+//! sub-account's nonce sequence (`sub_accounts`). From `V108` the operator's key is a hybrid pair: an admin command
+//! carries the ECDSA signature and, under the ML-DSA-65 key whose id the log's `Operator` records, an ML-DSA-65
+//! signature over the same digest (`hybrid`), and both must verify. A client request carrying an ML-DSA-65 part is
+//! refused, since no account key has one yet.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +21,7 @@ use crate::command::AdminCommand;
 use crate::eip712::{self, B256, Eip712Domain, Signature};
 use crate::engine::Engine;
 use crate::event::Reject;
+use crate::hybrid::{MlDsa65Verifier, PqAuth, PqVerifier};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
@@ -53,13 +57,18 @@ pub(crate) enum RequestScope {
 }
 
 /// The key that signs admin commands from `V8`, by its address, and the domain it signs under: the
-/// vault `vault` on chain `chain_id`. Recorded once, so a replay needs only the log.
+/// vault `vault` on chain `chain_id`. Recorded once, so a replay needs only the log. From `V108` it also
+/// names its ML-DSA-65 key's id, the second half of the pair that signs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operator {
     pub address: AccountId,
     pub chain_id: u64,
     pub vault: AccountId,
+    /// From `V108`, keccak-256 of the operator's ML-DSA-65 public key, which every admin command's second
+    /// signature must verify under. Left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_key_id: Option<B256>,
 }
 
 /// A client's signature over a request, the account nonce the request uses, and the latest
@@ -71,6 +80,10 @@ pub struct RequestAuth {
     pub nonce: u64,
     pub expires_at: Millis,
     pub signature: Signature,
+    /// The ML-DSA-65 half of a hybrid signature over the same digest: from `V108` what an admin command needs
+    /// beside `signature`, and what a client request may not carry. Left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq: Option<PqAuth>,
 }
 
 impl ClientAuth {
@@ -88,12 +101,14 @@ impl ClientAuth {
     /// it. `hash` gives the digest the request signs under a domain with its nonce and expiry.
     /// Error cases:
     /// - `MissingSignature`: unsigned under `Eip712`
-    /// - `InvalidSignature`: signed under `Unsigned`, or a signature that recovers no key
+    /// - `InvalidSignature`: signed under `Unsigned`, a signature that recovers no key, or one carrying an
+    ///   ML-DSA-65 part (see `RequestAuth::refuse_pq`)
     pub fn signer(
         &self,
         auth: Option<&RequestAuth>,
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
     ) -> Result<Option<AccountId>, Reject> {
+        auth.map(RequestAuth::refuse_pq).transpose()?;
         match (self.domain(), auth) {
             (None, None) => Ok(None),
             (Some(_), None) => Err(Reject::MissingSignature),
@@ -107,20 +122,48 @@ impl ClientAuth {
 
 impl Operator {
     /// Checks `auth` carries this operator's signature over `command` with its nonce and expiry,
-    /// leaving the nonce and expiry to the caller.
+    /// leaving the nonce and expiry to the caller: the ECDSA signature first, then, for an operator that
+    /// names an ML-DSA-65 key id, the ML-DSA-65 signature over the same digest under the key with that id.
+    /// Whether the second half is needed follows from the operator, never from the request.
     /// Error cases:
-    /// - `InvalidSignature`: not signed by this operator's key, or over other content
+    /// - `InvalidSignature`: not signed by this operator's key, or over other content; for an operator naming
+    ///   an ML-DSA-65 key id, no ML-DSA-65 part, or one that is not that key's over the same digest; for one
+    ///   naming none, an ML-DSA-65 part
     pub fn check(&self, command: &AdminCommand, auth: &RequestAuth) -> Result<(), Reject> {
+        self.check_with(&MlDsa65Verifier, command, auth)
+    }
+
+    /// `check` with `verifier` as the ML-DSA-65 check.
+    /// Error cases:
+    /// - see `check`
+    pub(crate) fn check_with(
+        &self,
+        verifier: &impl PqVerifier,
+        command: &AdminCommand,
+        auth: &RequestAuth,
+    ) -> Result<(), Reject> {
         let domain = eip712::domain(self.chain_id, self.vault);
         let hash = eip712::admin_hash(&domain, command, auth.nonce, auth.expires_at);
-        match eip712::recover(&hash, &auth.signature) {
-            Some(signer) if signer == self.address => Ok(()),
+        if eip712::recover(&hash, &auth.signature) != Some(self.address) {
+            return Err(Reject::InvalidSignature);
+        }
+        match (self.pq_key_id, &auth.pq) {
+            (None, None) => Ok(()),
+            (Some(key_id), Some(pq)) if pq.verifies_with(verifier, key_id, hash) => Ok(()),
             _ => Err(Reject::InvalidSignature),
         }
     }
 }
 
 impl RequestAuth {
+    /// Refuses a client request that carries an ML-DSA-65 part: no account key has one, so the part can only be
+    /// stripped or forged. Nothing changes and no nonce is spent.
+    /// Error cases:
+    /// - `InvalidSignature`: it carries one
+    pub(crate) fn refuse_pq(&self) -> Result<(), Reject> {
+        if self.pq.is_some() { Err(Reject::InvalidSignature) } else { Ok(()) }
+    }
+
     /// Checks the request may execute at sequenced time `now`.
     /// Error cases:
     /// - `Expired`: `now` is past `expires_at`
@@ -214,7 +257,8 @@ impl Engine {
     /// Error cases:
     /// - `InvalidSignature`: not signed by `account`, its owner, or, from `V41`, one of its session
     ///   keys within `scope`; from `V75` a session key whose address is the operator key in effect is
-    ///   none, and spends no nonce; from `V88` neither is an account or owner whose address it is
+    ///   none, and spends no nonce; from `V88` neither is an account or owner whose address it is; a
+    ///   request carrying an ML-DSA-65 part, which spends no nonce
     /// - the rejections of `use_nonce`
     /// - `SessionKeyRevoked` or `SessionKeyExpired`: the key's state refuses it
     /// - `SessionKeyScope`: a live session key signed a `Funds` request
@@ -225,6 +269,7 @@ impl Engine {
         scope: RequestScope,
         hash: impl FnOnce(&RequestAuth) -> B256,
     ) -> Result<(), Reject> {
+        auth.refuse_pq()?;
         let signer = eip712::recover(&hash(auth), &auth.signature).ok_or(Reject::InvalidSignature)?;
         self.refuse_operator_signer(signer)?;
         if signer == account {
@@ -298,31 +343,4 @@ pub(crate) fn auth_failure(reject: &Reject) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use k256::ecdsa::SigningKey;
-
-    use super::*;
-
-    /// Under `Eip712` a request names the key its signature recovers to, the account's or any other,
-    /// and a signature that recovers none or a missing one is refused; under `Unsigned` only an
-    /// unsigned request passes, naming no one.
-    #[test]
-    fn a_requests_signer_is_the_key_its_signature_recovers_to() {
-        let signed = ClientAuth::Eip712 { chain_id: 1, vault: AccountId([7; 20]) };
-        let hash = |domain: &Eip712Domain, auth: &RequestAuth| {
-            eip712::cancel_hash(domain, AccountId([1; 20]), 3, auth.nonce, auth.expires_at)
-        };
-        let key = SigningKey::from_slice(&[0x11; 32]).expect("a valid scalar");
-        let unsigned = RequestAuth { nonce: 4, expires_at: 10, signature: Signature::ZERO };
-        let domain = signed.domain().expect("signed rules have a domain");
-        let auth = RequestAuth { signature: eip712::sign(&key, &hash(&domain, &unsigned)), ..unsigned.clone() };
-        assert_eq!(signed.signer(Some(&auth), hash), Ok(Some(eip712::address(key.verifying_key()))));
-        let other = RequestAuth { nonce: 5, ..auth.clone() };
-        let recovered = signed.signer(Some(&other), hash).expect("a well-formed signature recovers a key");
-        assert_ne!(recovered, Some(eip712::address(key.verifying_key())), "over another digest, another key");
-        assert_eq!(signed.signer(None, hash), Err(Reject::MissingSignature));
-        assert_eq!(signed.signer(Some(&unsigned), hash), Err(Reject::InvalidSignature));
-        assert_eq!(ClientAuth::Unsigned.signer(None, hash), Ok(None));
-        assert_eq!(ClientAuth::Unsigned.signer(Some(&auth), hash), Err(Reject::InvalidSignature));
-    }
-}
+mod tests;

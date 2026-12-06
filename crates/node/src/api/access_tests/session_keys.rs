@@ -101,7 +101,8 @@ async fn a_session_key_cancels_and_a_stale_nonce_stays_out_of_the_log() {
     let mut limit: OrderRequest = serde_json::from_value(session_order(&account, &session, 0)).unwrap();
     limit.kind = OrderKind::Limit { price: "90000".parse().unwrap() };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &limit, 0, NOW + 60_000);
-    limit.auth = Some(RequestAuth { nonce: 0, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash) });
+    limit.auth =
+        Some(RequestAuth { nonce: 0, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash), pq: None });
     let (status, events) = node.post("/v1/orders", serde_json::to_value(&limit).unwrap()).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     let order_id = events[0]["order_id"].as_u64().unwrap();
@@ -112,7 +113,7 @@ async fn a_session_key_cancels_and_a_stale_nonce_stays_out_of_the_log() {
         1,
         NOW + 60_000,
     );
-    let auth = RequestAuth { nonce: 1, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash) };
+    let auth = RequestAuth { nonce: 1, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash), pq: None };
     let body = serde_json::json!({
         "account": eip712::address(account.verifying_key()),
         "order_id": order_id,
@@ -266,7 +267,7 @@ async fn a_session_key_cannot_revoke_itself_or_another_key() {
         0,
         NOW + 60_000,
     );
-    let auth = RequestAuth { nonce: 0, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash) };
+    let auth = RequestAuth { nonce: 0, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash), pq: None };
     let body = serde_json::json!({
         "account": eip712::address(account.verifying_key()),
         "session_key": eip712::address(other.verifying_key()),
@@ -288,7 +289,7 @@ async fn a_session_key_cannot_revoke_itself_or_another_key() {
         1,
         NOW + 60_000,
     );
-    let auth = RequestAuth { nonce: 1, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash) };
+    let auth = RequestAuth { nonce: 1, expires_at: NOW + 60_000, signature: eip712::sign(&session, &hash), pq: None };
     let body = serde_json::json!({ "account": eip712::address(account.verifying_key()), "session_key": session_id, "auth": auth });
     let (status, body) = delete(&node, "/v1/session-keys", body).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
@@ -328,7 +329,7 @@ fn signed_registration_auth(
         nonce,
         NOW + 60_000,
     );
-    json!(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) })
+    json!(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None })
 }
 
 /// `account`'s signed revocation of `session`, as a JSON body.
@@ -343,7 +344,7 @@ pub(super) fn revocation(account: &SigningKey, session: &SigningKey, nonce: u64)
     json!({
         "account": eip712::address(account.verifying_key()),
         "session_key": eip712::address(session.verifying_key()),
-        "auth": RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(account, &hash) },
+        "auth": RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(account, &hash), pq: None  },
     })
 }
 
@@ -369,7 +370,7 @@ fn session_order_at(account: &SigningKey, key: &SigningKey, nonce: u64, expires_
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None });
     json!(request)
 }
 
@@ -386,7 +387,7 @@ pub(super) fn session_withdrawal(account: &SigningKey, key: &SigningKey, nonce: 
     json!(WithdrawalRequest {
         account: eip712::address(account.verifying_key()),
         amount,
-        auth: Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) })
+        auth: Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash), pq: None })
     })
 }
 

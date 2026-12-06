@@ -68,7 +68,7 @@ fn a_signature_for_one_account_never_passes_for_another() {
     };
     let (nonce, expires_at) = (h.engine.next_request_nonce(first), h.ts + 60_000);
     let hash = eip712::order_hash(&owner.domain, &request(first), nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash), pq: None };
     for account in [second, owner.account] {
         let moved = OrderRequest { auth: Some(auth.clone()), ..request(account) };
         let ev = evidence(&h, hash, Some(owner.account), None);
@@ -112,7 +112,12 @@ fn a_session_key_acts_only_for_the_account_it_was_registered_for() {
             nonce,
             owner.expires_at,
         );
-        *auth = Some(RequestAuth { nonce, expires_at: owner.expires_at, signature: eip712::sign(&owner.key, &hash) });
+        *auth = Some(RequestAuth {
+            nonce,
+            expires_at: owner.expires_at,
+            signature: eip712::sign(&owner.key, &hash),
+            pq: None,
+        });
     }
     let events = h.cmd(registration);
     assert!(matches!(&events[..], [Event::SessionKeyRegistered { account, .. }] if *account == first), "{events:?}");
@@ -140,7 +145,7 @@ fn the_owner_cannot_be_its_sub_accounts_session_key() {
         nonce,
         expires_at,
     );
-    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash) });
+    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash), pq: None });
     let events = h.cmd(Command::RegisterSessionKey {
         account: first,
         session_key: owner.account,
@@ -156,7 +161,7 @@ fn the_operator_key_in_effect_signs_for_no_sub_account() {
     let first = sub(&owner, 0);
     transfer(&mut h, &owner, owner.account, first, "5000");
     // The owner's key becomes the operator key in effect by a rotation, seven days on.
-    h.operator_admin(AdminCommand::RotateOperator { address: owner.account });
+    h.operator_admin(AdminCommand::RotateOperator { address: owner.account, pq_key_id: None });
     h.advance(7 * 24 * 60 * 60 * 1000 + 1);
     h.price(BTC, "100000");
     assert_eq!(h.engine.operator().map(|operator| operator.address), Some(owner.account));

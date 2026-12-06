@@ -199,7 +199,12 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                 Command::ElectOperator(election),
             ]
         } else {
-            vec![signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: next })]
+            vec![signed_by(
+                &seq,
+                &clock,
+                RECORDED_SEED,
+                AdminCommand::RotateOperator { address: next, pq_key_id: None },
+            )]
         };
         for cmd in cmds {
             let events = seq.sequence(cmd).unwrap().expect("admitted");

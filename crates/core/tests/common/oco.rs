@@ -41,7 +41,7 @@ pub fn oco_cmd(h: &Harness, signer: &Client, account: AccountId, nonce: u64, leg
     let mut request = OcoRequest { account, legs, auth: None };
     let expires_at = h.ts + 60_000;
     let hash = eip712::oco_hash(&signer.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(account), None);
     Command::AccessPlaceOco { request, evidence: ev }
 }

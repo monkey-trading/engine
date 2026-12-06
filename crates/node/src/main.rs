@@ -369,8 +369,10 @@ fn main() -> anyhow::Result<()> {
                 },
                 match replayed.engine.operator() {
                     None => "none recorded".to_owned(),
-                    Some(Operator { address, chain_id, vault }) =>
+                    Some(Operator { address, chain_id, vault, pq_key_id: None }) =>
                         format!("{address} (chain {chain_id}, vault {vault})"),
+                    Some(Operator { address, chain_id, vault, pq_key_id: Some(id) }) =>
+                        format!("{address} with ML-DSA-65 key {id} (chain {chain_id}, vault {vault})"),
                 }
             );
             println!(

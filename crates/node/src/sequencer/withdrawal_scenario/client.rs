@@ -59,7 +59,7 @@ impl User {
 
     /// This key's request signature over `hash`, `nonce` and `expires_at`.
     pub fn auth(&self, hash: &engine_core::eip712::B256, nonce: u64, expires_at: i64) -> RequestAuth {
-        RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, hash) }
+        RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, hash), pq: None }
     }
 }
 
@@ -161,7 +161,7 @@ impl Client {
         Ok(WithdrawalRequest {
             account: user.account,
             amount,
-            auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash) }),
+            auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash), pq: None }),
         })
     }
 
@@ -183,6 +183,7 @@ impl Client {
                     &user.key,
                     &eip712::eligibility_hash(&self.domain, user.account, class, nonce, expires_at),
                 ),
+                pq: None,
             },
         };
         let events = self.post("/v1/eligibility", &request).await?;
@@ -222,7 +223,7 @@ impl Client {
         let mut request = NotesRequest { account: user.account, amount: amount.parse()?, whole: false, auth: None };
         let expires_at = now_ms() + 120_000;
         let hash = eip712::notes_subscription_hash(&self.domain, &request, nonce, expires_at);
-        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash) });
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash), pq: None });
         self.post("/v1/notes/subscribe", &request).await
     }
 
@@ -247,7 +248,7 @@ impl Client {
         };
         let expires_at = now_ms() + 120_000;
         let hash = eip712::order_hash(&self.domain, &order, nonce, expires_at);
-        order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash) });
+        order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&user.key, &hash), pq: None });
         self.post("/v1/orders", &order).await
     }
 

@@ -17,6 +17,7 @@ use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::VerifyingKey;
 use engine_core::auth::{ClientAuth, Operator};
 use engine_core::eip712;
+use engine_core::hybrid::PqPublicKey;
 use engine_core::types::AccountId;
 use k256::ecdsa;
 use serde::de::Error;
@@ -213,6 +214,11 @@ pub struct OperatorSection {
     /// `engine admin` sends. The node holds no operator secret. A standby names its own key:
     /// the promotion that names it records the pending rotation to it.
     pub public_key: String,
+    /// The operator's ML-DSA-65 public key, standard base64 of its 1,952 bytes, the second half of the pair
+    /// that signs from protocol `V108`, which the log records by its id. Without it the node activates no
+    /// version from `V108` on and the operator signs with ECDSA alone.
+    #[serde(default)]
+    pub pq_public_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -387,14 +393,26 @@ impl NodeConfig {
     }
 
     /// The operator this config asks the log to record: the address of `operator.public_key`, signing
-    /// under the domain of `custody.vault` on `custody.chain_id`.
+    /// under the domain of `custody.vault` on `custody.chain_id`, with the id of `operator.pq_public_key`
+    /// when it names one.
     /// Error cases:
     /// - `operator.public_key` is not a SEC1-encoded secp256k1 public key in hex
+    /// - `operator.pq_public_key` is not base64 of an ML-DSA-65 public key
     /// - `custody.vault` is not an address
     pub fn operator(&self) -> anyhow::Result<Operator> {
         let address = public_key_address(&self.operator.public_key).context("operator.public_key")?;
         let vault: AccountId = self.custody.vault.parse().context("custody.vault")?;
-        Ok(Operator { address, chain_id: self.custody.chain_id, vault })
+        let pq_key_id = self.operator_pq_key()?.map(|key| key.key_id());
+        Ok(Operator { address, chain_id: self.custody.chain_id, vault, pq_key_id })
+    }
+
+    /// `operator.pq_public_key`, if the config names one.
+    /// Error cases:
+    /// - it is not standard base64 of 1,952 bytes
+    pub fn operator_pq_key(&self) -> anyhow::Result<Option<PqPublicKey>> {
+        let Some(text) = &self.operator.pq_public_key else { return Ok(None) };
+        let bytes = STANDARD.decode(text.trim()).ok().and_then(|bytes| PqPublicKey::from_bytes(&bytes));
+        bytes.map(Some).context("operator.pq_public_key: not standard base64 of a 1952-byte ML-DSA-65 public key")
     }
 }
 

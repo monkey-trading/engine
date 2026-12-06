@@ -44,7 +44,7 @@ pub(in crate::api::access_tests) fn multi_until(
     let account = eip712::address(account.verifying_key());
     let mut request = MultiOrderRequest { account, legs, reduce_only, max_slippage_bps: None, auth: None };
     let hash = eip712::multi_order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash), pq: None });
     json!(request)
 }
 

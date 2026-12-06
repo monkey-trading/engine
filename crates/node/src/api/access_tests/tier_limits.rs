@@ -154,7 +154,7 @@ async fn bid(node: &Node, client: &SigningKey) -> (StatusCode, Value) {
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     node.post("/v1/orders", json!(request)).await
 }
 

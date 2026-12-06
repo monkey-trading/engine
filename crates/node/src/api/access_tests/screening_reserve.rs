@@ -246,6 +246,6 @@ async fn fill_outside_the_reserve(
 fn withdrawal_of(key: &SigningKey, nonce: u64, amount: Fixed) -> Value {
     let account = address(key);
     let hash = eip712::withdrawal_hash(&eip712::domain(31_337, VAULT), account, amount, nonce, NOW + 60_000);
-    let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) };
+    let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash), pq: None };
     json!(WithdrawalRequest { account, amount, auth: Some(auth) })
 }

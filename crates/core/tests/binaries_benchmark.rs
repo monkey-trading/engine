@@ -116,7 +116,7 @@ fn buy(book: &Book, index: usize, market: MarketId, qty: &str) -> Command {
     let nonce = book.h.engine.next_request_nonce(client.account);
     let expires_at = book.h.ts + 60_000;
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let ev = evidence(&book.h, hash, Some(client.account), None);
     Command::AccessOrder { request, evidence: ev }
 }

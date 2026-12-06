@@ -22,9 +22,14 @@ closeout-oracle = []
 [dependencies]
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
+# The ML-DSA-65 half of the operator's signature travels as base64 (`hybrid`).
+base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 k256.workspace = true
+# From `V108`, the check of the ML-DSA-65 half of the operator's signature (`hybrid`): verification only,
+# deterministic and with no IO.
+ml-dsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha3.workspace = true
@@ -35,6 +40,7 @@ engine-core = { workspace = true, features = ["closeout-oracle"] }
 alloy-dyn-abi.workspace = true
 anyhow.workspace = true
 hex.workspace = true
+libcrux-ml-dsa.workspace = true
 proptest.workspace = true
 toml.workspace = true
 

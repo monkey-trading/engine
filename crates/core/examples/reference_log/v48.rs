@@ -51,7 +51,7 @@ pub(crate) fn session(h: &mut Harness) {
     );
     // Until its time the key in effect signs; a rotation it signs cannot replace the installed
     // handover; the installed key waits no finalised frontier.
-    let rotation = AdminCommand::RotateOperator { address: Client::new(0x59).account };
+    let rotation = AdminCommand::RotateOperator { address: Client::new(0x59).account, pq_key_id: None };
     let rejected = h.operate_as(ELECTED_SEED, rotation);
     assert!(
         matches!(rejected.last(), Some(Event::AdminRejected { reason }) if reason == "while an installed handover waits, only it moves the operator key"),

@@ -53,7 +53,7 @@ async fn a_fresh_wallet_declares_then_registers_and_stays_out_of_trading_until_c
     // Everything else stays refused, whichever key signs it, and uses neither sequence.
     let cancel = |signer: &SigningKey, nonce| {
         let hash = eip712::cancel_hash(&eip712::domain(31_337, VAULT), account, 1, nonce, NOW + 60_000);
-        let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) };
+        let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None };
         json!({ "account": account, "order_id": 1, "auth": auth })
     };
     for (signer, nonce) in [(&wallet, 2), (&session, 0)] {
@@ -401,5 +401,5 @@ pub(super) fn revocation_hash(account: &SigningKey, session: &SigningKey, nonce:
 
 /// `signer`'s signature over `hash` with `nonce`, as a JSON auth expiring at the usual minute.
 pub(super) fn key_management_auth(signer: &SigningKey, hash: eip712::B256, nonce: u64) -> Value {
-    json!(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) })
+    json!(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None })
 }

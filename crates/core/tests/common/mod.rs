@@ -166,7 +166,7 @@ impl Harness {
         let auth = |account: AccountId, hash: &dyn Fn(u64) -> B256| {
             let key = self.signers.get(&account)?;
             let nonce = self.engine.next_request_nonce(account);
-            Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash(nonce)) })
+            Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash(nonce)), pq: None })
         };
         match cmd {
             Command::PlaceOrder(mut req) if req.auth.is_none() => {
@@ -323,7 +323,7 @@ impl Harness {
 
 /// The operator the `V8` harness records: `Client::operator`'s key under `CHAIN_ID` and `VAULT`.
 pub fn operator() -> Operator {
-    Operator { address: Client::operator().account, chain_id: CHAIN_ID, vault: VAULT }
+    Operator { address: Client::operator().account, chain_id: CHAIN_ID, vault: VAULT, pq_key_id: None }
 }
 
 /// Parses a decimal.

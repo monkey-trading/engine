@@ -115,7 +115,7 @@ pub(super) fn generate(
                 guaranteed_stop: false,
             };
             let signature = eip712::sign(&key, &eip712::order_hash(&domain, &order, nonce, expires_at));
-            order.auth = Some(RequestAuth { nonce, expires_at, signature });
+            order.auth = Some(RequestAuth { nonce, expires_at, signature, pq: None });
             let events = post(&api, "/v1/orders", &order).await;
             let accepted = events.iter().find_map(|event| match event {
                 Event::OrderAccepted { order_id, .. } => Some(*order_id),
@@ -128,7 +128,7 @@ pub(super) fn generate(
             counted.placed.fetch_add(1, Ordering::Relaxed);
             let Some(nonce) = next_nonce(&tx, account).await else { continue };
             let signature = eip712::sign(&key, &eip712::cancel_hash(&domain, account, order_id, nonce, expires_at));
-            let auth = Some(RequestAuth { nonce, expires_at, signature });
+            let auth = Some(RequestAuth { nonce, expires_at, signature, pq: None });
             let cancelled = post(&api, "/v1/orders/cancel", &CancelRequest { account, order_id, auth }).await;
             if cancelled.iter().any(|event| matches!(event, Event::OrderCancelled { .. })) {
                 counted.cancelled.fetch_add(1, Ordering::Relaxed);

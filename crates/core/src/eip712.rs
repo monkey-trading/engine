@@ -316,11 +316,27 @@ pub fn notes_redemption_hash(domain: &Eip712Domain, req: &NotesRequest, nonce: u
 
 /// The digest the operator signs to apply `command` with `nonce`, until `expires_at`.
 pub fn admin_hash(domain: &Eip712Domain, command: &AdminCommand, nonce: u64, expires_at: Millis) -> B256 {
+    admin_request(command, nonce, expires_at).eip712_signing_hash(domain)
+}
+
+/// The two hashes `admin_hash` combines, as a hardware wallet signs typed data from them: the domain's separator
+/// and the admin request's struct hash.
+pub fn admin_typed_hashes(
+    domain: &Eip712Domain,
+    command: &AdminCommand,
+    nonce: u64,
+    expires_at: Millis,
+) -> (B256, B256) {
+    (domain.separator(), admin_request(command, nonce, expires_at).eip712_hash_struct())
+}
+
+/// The typed admin request the operator signs for `command`, with `nonce`, until `expires_at`.
+fn admin_request(command: &AdminCommand, nonce: u64, expires_at: Millis) -> typed::AdminRequest {
     // The engine's own encoding is the canonical form: the signer and every replay encode the same
     // command with this code. Every field is a string, integer, list, or map, all of which
     // serde_json encodes.
     let command = serde_json::to_string(command).expect("admin commands serialise");
-    typed::AdminRequest { nonce, expiresAt: expires_at, command }.eip712_signing_hash(domain)
+    typed::AdminRequest { nonce, expiresAt: expires_at, command }
 }
 
 /// The digest an account signs to register `session_key` for itself until `session_expires_at`,

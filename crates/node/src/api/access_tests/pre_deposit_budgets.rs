@@ -35,7 +35,7 @@ async fn a_stale_expired_or_too_far_request_spends_no_nonce_and_no_budget() {
         let request = EligibilityRequest {
             account,
             class: EligibilityClass::Professional,
-            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&wallet, &hash) },
+            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&wallet, &hash), pq: None },
         };
         let (got, body, _) = send(&node, client, Method::POST, "/v1/eligibility", json!(request)).await;
         assert_eq!((got, body["error"].as_str()), (status, Some(message.as_str())));

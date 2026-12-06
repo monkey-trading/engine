@@ -170,7 +170,7 @@ impl Trader {
             nonce,
             expires_at,
         );
-        let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, &hash) };
+        let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, &hash), pq: None };
         let body =
             json!({ "account": self.account, "session_key": session, "expires_at": session_expires_at, "auth": auth });
         let (status, reply) = http.send(Method::POST, "/v1/session-keys", body.to_string()).await?;
@@ -194,7 +194,7 @@ impl Trader {
     /// The path and body of `job`, signed by the session key at its next nonce.
     fn request(&mut self, job: &Job, units: &BTreeMap<MarketId, Fixed>) -> (&'static str, String) {
         let (nonce, expires_at) = (self.nonce, now_ms() + REQUEST_LIFE_MS);
-        let sign = |hash| RequestAuth { nonce, expires_at, signature: eip712::sign(&self.session, &hash) };
+        let sign = |hash| RequestAuth { nonce, expires_at, signature: eip712::sign(&self.session, &hash), pq: None };
         let account = self.account;
         self.cancelling = None;
         let holding = self.holding.lock().expect("a holding");

@@ -386,7 +386,7 @@ async fn cancel_all(node: &Node, client: &SigningKey) -> (StatusCode, Value) {
     let nonce = node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap();
     let expires_at = node.clock.now_ms() + 60_000;
     let hash = eip712::cancel_all_hash(&eip712::domain(31_337, VAULT), account, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None };
     node.post("/v1/orders/cancel-all", json!(CancelAllRequest { account, auth: Some(auth) })).await
 }
 

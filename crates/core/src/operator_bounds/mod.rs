@@ -32,6 +32,7 @@ use crate::merkle::state::is_zero;
 use crate::options::OptionConfig;
 
 use crate::corporate::{CappedDividend, CorporateBounds};
+use crate::eip712::B256;
 use crate::engine::Engine;
 use crate::holding_fee::{CurvePoint, spend_curve_notice};
 use crate::house_loss::LossTrigger;
@@ -123,12 +124,16 @@ impl StressSettings {
     }
 }
 
-/// A rotation waiting out its notice.
+/// A rotation waiting out its notice, with the pair it hands over to: from `V108` a signed rotation names the new
+/// key's ML-DSA-65 key id too, which elections, installations and turns do not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingRotation {
     pub address: AccountId,
     pub effective_at: Millis,
+    /// From `V108`, the id of the new key's ML-DSA-65 key; left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_key_id: Option<B256>,
 }
 
 /// What the bounds keep in state, left out of the encoding while empty.

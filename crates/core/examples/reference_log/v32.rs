@@ -98,7 +98,8 @@ fn declare(h: &mut Harness, source: &SigningKey, trader: AccountId) {
     let nonce = h.engine.next_request_nonce(trader);
     let class = EligibilityClass::Professional;
     let hash = eip712::eligibility_hash(&client.domain, trader, class, nonce, client.expires_at);
-    let auth = RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&client.key, &hash) };
+    let auth =
+        RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&client.key, &hash), pq: None };
     let evidence = evidence(h, source, hash, Some(trader), None);
     let request = EligibilityRequest { account: trader, class, auth };
     let events = h.cmd(Command::AttestEligibility { request, evidence });

@@ -169,7 +169,7 @@ async fn withdraw(node: &Node, client: &SigningKey, amount: i64) -> Value {
     let nonce = node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap();
     let (amount, expires_at) = (Fixed::from_int(amount), node.clock.now_ms() + 60_000);
     let hash = eip712::withdrawal_hash(&eip712::domain(31_337, VAULT), account, amount, nonce, expires_at);
-    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     let (status, events) = node.post("/v1/withdrawals", json!(WithdrawalRequest { account, amount, auth })).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     events

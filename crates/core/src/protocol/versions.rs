@@ -626,4 +626,10 @@ pub enum ProtocolVersion {
     /// holders' count, their total and the root over their payouts (`binary::payouts`); each holder's payout is a
     /// derived row (`Engine::take_derived`).
     V107,
+    /// The operator's hybrid key (`hybrid`): the log records the id of the operator's ML-DSA-65 key, which must be
+    /// recorded before the activation, and every admin command carries, beside its ECDSA signature, an ML-DSA-65
+    /// signature over the same digest under that key. `RotateOperator` names the pair. Once the id is recorded, an
+    /// election, installation or turn naming an admin address alone is refused, and so is a handover to one still
+    /// pending from before, so no change clears the id.
+    V108,
 }

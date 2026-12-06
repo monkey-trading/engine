@@ -154,7 +154,7 @@ pub(crate) fn session(h: &mut Harness) {
         0,
         key.expires_at,
     );
-    let auth = RequestAuth { nonce: 0, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) };
+    let auth = RequestAuth { nonce: 0, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash), pq: None };
     let refused = h.cmd(Command::RegisterSessionKey {
         account: account.account,
         session_key: stranger.account,
@@ -257,7 +257,7 @@ fn declare(h: &mut Harness, client: &Client) {
     let request = EligibilityRequest {
         account: client.account,
         class: EligibilityClass::Professional,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
     };
     let evidence = screened(h, hash, Some(client.account), None);
     let events = h.cmd(Command::AttestEligibility { request, evidence });
@@ -315,7 +315,8 @@ fn order(
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&key.domain, &request, nonce, key.expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) });
+    request.auth =
+        Some(RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash), pq: None });
     let evidence = screened(h, hash, Some(request.account), None);
     h.cmd(Command::AccessOrder { request, evidence })
 }
@@ -346,7 +347,7 @@ fn order_at(
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&key.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash), pq: None });
     let evidence = screened(h, hash, Some(request.account), None);
     h.cmd(Command::AccessOrder { request, evidence })
 }
@@ -366,21 +367,21 @@ fn register_at(h: &Harness, account: &Client, key: &Client, session_expires_at: 
         account: account.account,
         session_key: key.account,
         expires_at: session_expires_at,
-        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&account.key, &hash) }),
+        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&account.key, &hash), pq: None }),
     }
 }
 
 /// The key's signed cancel of `order_id` on the account's behalf, as the node sequences cancels.
 fn cancel(h: &mut Harness, account: &Client, key: &Client, nonce: u64, order_id: u64) -> Vec<Event> {
     let hash = eip712::cancel_hash(&key.domain, account.account, order_id, nonce, key.expires_at);
-    let auth = RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) };
+    let auth = RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash), pq: None };
     h.cmd(Command::CancelOrder { account: account.account, order_id, auth: Some(auth) })
 }
 
 /// The key's signed withdrawal on the account's behalf, as the client posts it.
 fn withdraw(h: &mut Harness, account: &Client, key: &Client, nonce: u64, amount: &str) -> Vec<Event> {
     let hash = eip712::withdrawal_hash(&key.domain, account.account, f(amount), nonce, key.expires_at);
-    let auth = RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) };
+    let auth = RequestAuth { nonce, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash), pq: None };
     h.cmd(Command::Withdraw { account: account.account, amount: f(amount), auth: Some(auth) })
 }
 

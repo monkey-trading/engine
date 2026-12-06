@@ -293,7 +293,7 @@ async fn order(
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     let (status, events) = node.post("/v1/orders", json!(request)).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     events
@@ -317,7 +317,7 @@ async fn close_all(node: &Node, client: &SigningKey, nonce: u64, quotes: &[(Mark
     let mut request = CloseAllRequest { account, closes: closes.collect(), max_slippage_bps: Some(10_000), auth: None };
     let expires_at = node.clock.now_ms() + 60_000;
     let hash = eip712::close_all_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     let (status, events) = node.post("/v1/positions/close-all", json!(request)).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     serde_json::from_value(events).unwrap()

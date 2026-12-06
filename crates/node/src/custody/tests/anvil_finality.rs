@@ -96,6 +96,7 @@ async fn anvil_confirmation_finality_scenario() {
         nonce,
         expires_at,
         signature: eip712::sign(&client.key, &eip712::order_hash(&client.domain, &order, nonce, expires_at)),
+        pq: None,
     });
     let fills = node.submit(Command::PlaceOrder(order)).await;
     assert!(
@@ -204,7 +205,7 @@ impl Trader {
         Command::Withdraw {
             account,
             amount,
-            auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, &hash) }),
+            auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&self.key, &hash), pq: None }),
         }
     }
 }

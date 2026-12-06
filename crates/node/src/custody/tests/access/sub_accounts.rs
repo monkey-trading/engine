@@ -28,7 +28,7 @@ async fn open(node: &Node, owner: AccountId, index: u8) -> Vec<Event> {
     let request = OpenSubAccountRequest {
         account: owner,
         index,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client_key(), &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client_key(), &hash), pq: None },
     };
     let query = serde_json::json!({ "request_hash": hash, "account": owner, "payer": null });
     let screening = Screening { jurisdiction: Jurisdiction::Allowed, ..signed_answer(&query, SanctionsStatus::Clear) };

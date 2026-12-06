@@ -24,7 +24,7 @@ async fn attest_key(node: &Node, key: &SigningKey) -> AccountId {
     let request = EligibilityRequest {
         account,
         class: EligibilityClass::Professional,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None },
     };
     let query = serde_json::json!({ "request_hash": hash, "account": account, "payer": null });
     let screening = Screening { jurisdiction: Jurisdiction::Allowed, ..signed_answer(&query, SanctionsStatus::Clear) };

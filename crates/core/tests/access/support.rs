@@ -45,7 +45,7 @@ pub fn declaration(h: &Harness, client: &Client, class: EligibilityClass) -> Eli
     EligibilityRequest {
         account: client.account,
         class,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
     }
 }
 

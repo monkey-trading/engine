@@ -158,5 +158,5 @@ fn nonce_account(h: &Harness, signer: &Client, account: AccountId) -> AccountId 
 
 /// `signer`'s signature over `hash` with `nonce` and `expires_at`.
 fn auth(signer: &Client, hash: B256, nonce: u64, expires_at: i64) -> RequestAuth {
-    RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) }
+    RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash), pq: None }
 }

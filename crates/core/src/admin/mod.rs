@@ -214,8 +214,12 @@ impl Engine {
                 if self.operator.is_some() {
                     return Err("the operator is already recorded".into());
                 }
+                if operator.pq_key_id.is_some() {
+                    return Err("the operator's ML-DSA-65 key id is recorded by SetOperatorPqKey".into());
+                }
                 self.operator = Some(*operator);
             }
+            AdminCommand::SetOperatorPqKey { pq_key_id } => self.set_operator_pq_key(*pq_key_id)?,
             AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
                 let starts_finality = version.supports_deposit_finality() && !self.deposit_finality_enabled();
                 let migration = matches!(cmd, AdminCommand::ActivateCustodyFinality { .. });
@@ -231,6 +235,11 @@ impl Engine {
                 }
                 if *version >= ProtocolVersion::V8 && self.operator.is_none() {
                     return Err(format!("protocol {version:?} needs the operator recorded first"));
+                }
+                if *version >= ProtocolVersion::V108
+                    && self.operator.is_some_and(|operator| operator.pq_key_id.is_none())
+                {
+                    return Err(format!("protocol {version:?} needs the operator's ML-DSA-65 key id recorded first"));
                 }
                 self.check_activation_closing_spread(*version)?;
                 if *version >= ProtocolVersion::V11
@@ -373,7 +382,7 @@ impl Engine {
                 self.announce_markup(*market, *markup_bps, *effective_at)?
             }
             AdminCommand::AnnounceListing { market, notice } => self.announce_listing(*market, notice)?,
-            AdminCommand::RotateOperator { address } => self.rotate_operator(*address)?,
+            AdminCommand::RotateOperator { address, pq_key_id } => self.rotate_operator(*address, *pq_key_id)?,
             AdminCommand::SetCloseSpreadCeilings { ceilings } => self.install_close_spread_ceilings(ceilings)?,
             AdminCommand::AdoptCloseSpreadCeiling { market, max_close_spread_bps, effective_at, listing } => {
                 self.adopt_close_spread_ceiling(*market, *max_close_spread_bps, *effective_at, listing.as_ref(), voted)?

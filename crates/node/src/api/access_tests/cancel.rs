@@ -21,7 +21,12 @@ async fn a_client_can_cancel_its_resting_order_while_geo_access_is_excluded() {
     let request = engine_core::command::CancelRequest {
         account,
         order_id,
-        auth: Some(RequestAuth { nonce: 2, expires_at: NOW + 60_000, signature: eip712::sign(&client, &hash) }),
+        auth: Some(RequestAuth {
+            nonce: 2,
+            expires_at: NOW + 60_000,
+            signature: eip712::sign(&client, &hash),
+            pq: None,
+        }),
     };
     let (status, events) = node.post("/v1/orders/cancel", json!(request)).await;
     assert_eq!(status, StatusCode::OK);

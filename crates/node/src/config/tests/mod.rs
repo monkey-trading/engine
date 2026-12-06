@@ -167,7 +167,7 @@ fn the_operator_is_its_public_keys_address_under_the_custody_chain_and_vault() {
     let operator = toml::from_str::<NodeConfig>(&dev).unwrap().operator().unwrap();
     // The address of the local test key 0x4242…42.
     let address: AccountId = "0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025".parse().unwrap();
-    assert_eq!(operator, Operator { address, chain_id: 31_337, vault: AccountId([0; 20]) });
+    assert_eq!(operator, Operator { address, chain_id: 31_337, vault: AccountId([0; 20]), pq_key_id: None });
     let uncompressed = dev.split("public_key = \"0x04").nth(1).unwrap().split('"').next().unwrap();
     let compressed = format!("0x03{}", &uncompressed[..64]);
     let text = dev.replace(&format!("0x04{uncompressed}"), &compressed);

@@ -35,7 +35,7 @@ pub fn declaration(engine: &Engine, seed: u8) -> Command {
     let request = EligibilityRequest {
         account,
         class,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash), pq: None },
     };
     Command::AttestEligibility { request, evidence: proof(engine, hash, Some(account), None) }
 }
@@ -57,7 +57,7 @@ pub fn order(engine: &Engine, seed: u8, mut request: OrderRequest) -> Command {
     let nonce = engine.next_request_nonce(request.account);
     let expires_at = engine.now() + 60_000;
     let hash = eip712::order_hash(&engine.access_domain().unwrap(), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash), pq: None });
     let evidence = proof(engine, hash, Some(request.account), None);
     Command::AccessOrder { request, evidence }
 }
@@ -70,7 +70,7 @@ pub fn withdrawal(engine: &Engine, seed: u8, amount: Fixed, payout_available: bo
     let request = WithdrawalRequest {
         account,
         amount,
-        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash) }),
+        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key(seed), &hash), pq: None }),
     };
     let evidence = proof(engine, hash, Some(account), None);
     Command::AccessWithdraw { request, evidence, payout_available }

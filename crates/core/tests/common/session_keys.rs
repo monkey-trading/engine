@@ -64,7 +64,7 @@ pub fn register_expiring(
         account: client.account,
         session_key: key.account,
         expires_at: session_expires_at,
-        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) }),
+        auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None }),
     }
 }
 
@@ -139,7 +139,7 @@ pub fn trade_cmd(h: &Harness, key: &Client, nonce: u64, req: OrderRequest) -> Co
 /// `trade_cmd` with an explicit request expiry.
 pub fn trade_cmd_expiring(h: &Harness, key: &Client, nonce: u64, mut req: OrderRequest, expires_at: Millis) -> Command {
     let hash = eip712::order_hash(&key.domain, &req, nonce, expires_at);
-    req.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash) });
+    req.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash), pq: None });
     let hash = eip712::order_hash(&key.domain, &req, nonce, expires_at);
     let ev = evidence(h, hash, Some(req.account), None);
     Command::AccessOrder { request: req, evidence: ev }
@@ -157,7 +157,7 @@ pub fn expiring_trade_for(
 ) -> Vec<Event> {
     req.account = account;
     let hash = eip712::order_hash(&key.domain, &req, nonce, expires_at);
-    req.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash) });
+    req.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key.key, &hash), pq: None });
     let hash = eip712::order_hash(&key.domain, &req, nonce, expires_at);
     let ev = evidence(h, hash, Some(req.account), None);
     h.cmd(Command::AccessOrder { request: req, evidence: ev })

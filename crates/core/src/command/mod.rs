@@ -333,6 +333,12 @@ pub enum AdminCommand {
     SetClientAuth(ClientAuth),
     /// Records the operator whose signed admin commands apply from `V8`. A log records it once.
     SetOperator(Operator),
+    /// Records the id of the operator's ML-DSA-65 key, the second half of the pair that signs every admin command
+    /// from then on, which `V108`'s activation needs first. The node alone sequences it, from its config, beside
+    /// that activation. A log records it once; later the id moves only with the key, by `RotateOperator`.
+    SetOperatorPqKey {
+        pq_key_id: B256,
+    },
     /// Gives parameters set before `V11`, which do not weigh markouts by notional, the node's
     /// weighting, so that `V11` can activate over them.
     SetToxicityNotional(NotionalWeighting),
@@ -366,9 +372,13 @@ pub enum AdminCommand {
         notice: ListingNotice,
     },
     /// From `V35`, signed rotation of the operator key to `address`, in effect seven days after it is logged. Replaces
-    /// a pending rotation. From `V37`, refused while the operator registry has rotation on.
+    /// a pending rotation. From `V37`, refused while the operator registry has rotation on. From `V108` it names the
+    /// pair: the new key's address and its ML-DSA-65 key's id, either of which may be the one in effect.
     RotateOperator {
         address: AccountId,
+        /// From `V108`, the id of the new key's ML-DSA-65 key; left out of the encoding while absent, as before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq_key_id: Option<B256>,
     },
     /// From `V40`, installs the close-spread ceiling registry: one entry per listed market, kept apart from
     /// `MarketSpec` so a listing can neither replace nor raise one. The node alone sequences it, at genesis or carrying

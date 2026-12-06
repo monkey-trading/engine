@@ -134,7 +134,7 @@ impl AdminAction {
                 };
                 AdminCommand::AnnounceListing { market, notice }
             }
-            AdminAction::RotateOperator { address } => AdminCommand::RotateOperator { address },
+            AdminAction::RotateOperator { address } => AdminCommand::RotateOperator { address, pq_key_id: None },
             AdminAction::InitEmissions { start, period_budget } => {
                 AdminCommand::InitEmissions(EmissionSchedule { start_ms: start.timestamp_millis(), period_budget })
             }

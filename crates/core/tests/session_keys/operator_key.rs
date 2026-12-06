@@ -25,7 +25,7 @@ const NEXT_OPERATOR: u8 = 0x78;
 /// hour before the rotation takes effect, and sequences the first command after it does.
 fn rotate_onto_a_registered_session_key(h: &mut Harness, client: &Client) {
     let next = Client::new(NEXT_OPERATOR);
-    h.operator_admin(AdminCommand::RotateOperator { address: next.account });
+    h.operator_admin(AdminCommand::RotateOperator { address: next.account, pq_key_id: None });
     let effective_at = h.ts + NOTICE_MS;
     idle_until(h, effective_at - HOUR_MS);
     assert_ne!(h.engine.operator().unwrap().address, next.account, "the rotation is still pending");
@@ -77,7 +77,7 @@ fn a_session_key_that_became_the_operators_key_signs_nothing_for_the_account() {
 fn the_operator_key_signs_no_client_request_for_its_own_address() {
     for version in [ProtocolVersion::V87, ProtocolVersion::V88] {
         let (mut h, client, _) = funded_at(version);
-        h.operator_admin(AdminCommand::RotateOperator { address: client.account });
+        h.operator_admin(AdminCommand::RotateOperator { address: client.account, pq_key_id: None });
         let effective = h.ts + NOTICE_MS + 60_000;
         idle_until(&mut h, effective);
         assert_eq!(h.engine.operator().unwrap().address, client.account, "the rotation took effect");
@@ -107,7 +107,7 @@ fn the_operator_key_declares_nothing_for_its_own_address() {
     for version in [ProtocolVersion::V87, ProtocolVersion::V88] {
         let (mut h, _, _) = funded_at(version);
         let next = Client::new(NEXT_OPERATOR);
-        h.operator_admin(AdminCommand::RotateOperator { address: next.account });
+        h.operator_admin(AdminCommand::RotateOperator { address: next.account, pq_key_id: None });
         let effective = h.ts + NOTICE_MS + 60_000;
         idle_until(&mut h, effective);
         assert_eq!(h.engine.operator().unwrap().address, next.account, "the rotation took effect");
@@ -117,7 +117,7 @@ fn the_operator_key_declares_nothing_for_its_own_address() {
             .admin(nonce, AdminCommand::SetStressFloor { market: None, level: 0 });
         let class = EligibilityClass::Professional;
         let hash = eip712::eligibility_hash(&next.domain, next.account, class, nonce, expires_at);
-        let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&next.key, &hash) };
+        let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&next.key, &hash), pq: None };
         let request = EligibilityRequest { account: next.account, class, auth };
         let declared =
             h.cmd(Command::AttestEligibility { request, evidence: evidence(&h, hash, Some(next.account), None) });

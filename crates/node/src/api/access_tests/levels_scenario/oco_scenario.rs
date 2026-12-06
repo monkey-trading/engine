@@ -59,7 +59,7 @@ pub(in crate::api::access_tests) fn oco_body(
 ) -> Value {
     let mut request = OcoRequest { account: id(client), legs, auth: None };
     let hash = eip712::oco_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash), pq: None });
     json!(request)
 }
 
@@ -113,7 +113,7 @@ async fn cancel(node: &Node, client: &SigningKey, order_id: u64) -> Value {
     let nonce = node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap();
     let expires_at = node.clock.now_ms() + 60_000;
     let hash = eip712::cancel_hash(&eip712::domain(31_337, VAULT), account, order_id, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None };
     let body = json!({ "account": account, "order_id": order_id, "auth": auth });
     accepted(node.post("/v1/orders/cancel", body).await)
 }

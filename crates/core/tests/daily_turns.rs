@@ -307,7 +307,7 @@ fn rotate_operator_stays_refused_while_turns_run() {
     let (mut h, turn) = with_set();
     assign(&mut h, turn, 0, 0, TurnReason::Draw);
     h.advance_to(boundary(turn).unwrap());
-    let events = h.operate_as(SEEDS[0], AdminCommand::RotateOperator { address: key(2) });
+    let events = h.operate_as(SEEDS[0], AdminCommand::RotateOperator { address: key(2), pq_key_id: None });
     assert_eq!(
         events.last(),
         Some(&Event::AdminRejected { reason: "while rotation is on, only an election moves the operator key".into() })
@@ -323,7 +323,7 @@ fn drawn_turns_stand_after_rotation_turns_off_until_an_installation_ends_them() 
     let (block, chain_ref) = (h.log.len() as u64, "0xoff".to_owned());
     h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref });
     // The drawn turns still name the operator: no signed rotation, and the next turn's key applies.
-    let events = h.operate_as(SEEDS[0], AdminCommand::RotateOperator { address: key(2) });
+    let events = h.operate_as(SEEDS[0], AdminCommand::RotateOperator { address: key(2), pq_key_id: None });
     assert!(matches!(events.last(), Some(Event::AdminRejected { .. })), "{events:?}");
     h.advance_to(boundary(turn + 1).unwrap());
     assert_eq!(signed_by(&mut h, SEEDS[1], true), Some(Event::AdminApplied));

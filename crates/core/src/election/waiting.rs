@@ -20,10 +20,11 @@ impl Engine {
         let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
         let latest = elections.filter(|election| !election.cancelled).take_while(due).last()?;
         let operator = self.operator.map(|operator| operator.address);
-        Some(
-            (operator != Some(latest.admin_key))
-                .then_some(PendingRotation { address: latest.admin_key, effective_at: latest.effective_at }),
-        )
+        Some((operator != Some(latest.admin_key)).then_some(PendingRotation {
+            address: latest.admin_key,
+            effective_at: latest.effective_at,
+            pq_key_id: None,
+        }))
     }
 
     /// Seats each waiting election whose time has come by `ts`, in turn, once `apply_due_rotation` has
@@ -40,7 +41,7 @@ impl Engine {
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
         self.operator_bounds.rotation = next
             .filter(|next| !next.cancelled && next.admin_key != operator)
-            .map(|next| PendingRotation { address: next.admin_key, effective_at: next.effective_at });
+            .map(|next| PendingRotation { address: next.admin_key, effective_at: next.effective_at, pq_key_id: None });
     }
 
     /// Whether an election governs the operator key: one handing it over, as the pending rotation is

@@ -45,6 +45,7 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
             address: AccountId([8; 20]),
             chain_id: domain.chain_id,
             vault: domain.vault,
+            pq_key_id: None,
         })),
         Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V22 }),
         deposit(100, "replay-dispatch-deposit"),

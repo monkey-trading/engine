@@ -82,6 +82,6 @@ impl Client {
 
     /// This key's signature over `hash`, with `nonce` and this client's expiry.
     fn auth(&self, nonce: u64, hash: B256) -> RequestAuth {
-        RequestAuth { nonce, expires_at: self.expires_at, signature: eip712::sign(&self.key, &hash) }
+        RequestAuth { nonce, expires_at: self.expires_at, signature: eip712::sign(&self.key, &hash), pq: None }
     }
 }

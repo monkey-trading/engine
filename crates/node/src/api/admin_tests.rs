@@ -80,7 +80,7 @@ async fn a_rotated_key_reaches_the_log_only_once_its_notice_has_run_and_the_old_
     let mut node = Node::start_on("rotation", true).await;
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id: None }, NOW + 60_000);
     let (status, events) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!((status, events), (StatusCode::OK, serde_json::json!([{ "type": "admin_applied" }])));
 
@@ -121,7 +121,7 @@ async fn a_rotation_to_a_published_test_key_is_refused_before_the_log_under_real
     let mut node = Node::start_on("rotation-published", true).await;
     // The dev operator's key is one the repository publishes; rotating to it would hand a real enclave
     // an operator key anyone can read.
-    let published = AdminCommand::RotateOperator { address: node.state.operator.address };
+    let published = AdminCommand::RotateOperator { address: node.state.operator.address, pq_key_id: None };
     let logged = node.entries().len();
     let mut real = (*node.state.attestation).clone();
     real.provider = "tdx".into();

@@ -438,7 +438,7 @@ pub(crate) fn sign(
 ) -> AdminRequest {
     let domain = eip712::domain(operator.chain_id, operator.vault);
     let hash = eip712::admin_hash(&domain, &command, nonce, expires_at);
-    AdminRequest { command, auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) } }
+    AdminRequest { command, auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None } }
 }
 
 /// Posts a signed admin request to the node and returns the events it produced.

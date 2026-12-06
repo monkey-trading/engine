@@ -39,7 +39,7 @@ fn one_account_signature_registers_a_key_that_trades_without_the_wallet() {
         _ => panic!("expected acceptance, got {events:?}"),
     };
     let hash = eip712::cancel_hash(&key.domain, client.account, order_id, 2, key.expires_at);
-    let auth = RequestAuth { nonce: 2, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash) };
+    let auth = RequestAuth { nonce: 2, expires_at: key.expires_at, signature: eip712::sign(&key.key, &hash), pq: None };
     let events = h.cmd(Command::CancelOrder { account: client.account, order_id, auth: Some(auth) });
     assert_eq!(events, [Event::OrderCancelled { account: client.account, order_id, reason: CancelReason::Client }]);
     assert_eq!(h.engine.next_request_nonce(key.account), 3);
@@ -129,7 +129,7 @@ fn a_session_key_withdrawal_is_refused_distinctly_and_moves_nothing() {
     let (mut h, client, key) = funded();
     h.cmd(register(&h, &client, &key, h.ts + HOUR_MS));
     let hash = eip712::withdrawal_hash(&key.domain, client.account, f("100"), 0, h.ts + 60_000);
-    let auth = RequestAuth { nonce: 0, expires_at: h.ts + 60_000, signature: eip712::sign(&key.key, &hash) };
+    let auth = RequestAuth { nonce: 0, expires_at: h.ts + 60_000, signature: eip712::sign(&key.key, &hash), pq: None };
     let events = h.cmd(Command::Withdraw { account: client.account, amount: f("100"), auth: Some(auth) });
     assert!(matches!(&events[..], [Event::WithdrawalRejected { reason: Reject::SessionKeyScope, .. }]), "{events:?}");
     assert_eq!(h.balance(client.account), f("100000"));
@@ -326,6 +326,7 @@ fn only_the_account_key_registers_or_revokes() {
                 stranger.expires_at,
             ),
         ),
+        pq: None,
     };
     let events = h.cmd(Command::RegisterSessionKey { account, session_key, expires_at, auth: Some(auth) });
     assert_eq!(events, [Event::SessionKeyRejected { account, session_key, reason: Reject::InvalidSignature }]);
@@ -345,6 +346,7 @@ fn only_the_account_key_registers_or_revokes() {
             &key.key,
             &eip712::session_key_registration_hash(&key.domain, account, session_key, expires_at, 0, key.expires_at),
         ),
+        pq: None,
     };
     let events = h.cmd(Command::RegisterSessionKey { account, session_key, expires_at, auth: Some(auth) });
     assert_eq!(events, [Event::SessionKeyRejected { account, session_key, reason: Reject::InvalidSignature }]);
@@ -355,6 +357,7 @@ fn only_the_account_key_registers_or_revokes() {
             &key.key,
             &eip712::session_key_revocation_hash(&key.domain, account, key.account, 1, key.expires_at),
         ),
+        pq: None,
     };
     let events = h.cmd(Command::RevokeSessionKey { account, session_key: key.account, auth: Some(auth) });
     assert_eq!(

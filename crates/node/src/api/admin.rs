@@ -80,7 +80,7 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         return Err(ApiError::Unauthorized("signed by a published test key"));
     }
     // The vault's real attestation means a real enclave, whose operator key must not be a published one.
-    if let AdminCommand::RotateOperator { address } = &req.command
+    if let AdminCommand::RotateOperator { address, .. } = &req.command
         && s.attestation.provider != "mock"
         && is_published_operator(*address).map_err(|_| ApiError::Internal)?
     {

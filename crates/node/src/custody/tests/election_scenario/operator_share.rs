@@ -207,7 +207,7 @@ pub(super) async fn declare(node: &Node, key: &SigningKey) {
     let declaration = EligibilityRequest {
         account,
         class,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None },
     };
     let (status, events) = node.post("/v1/eligibility", serde_json::to_value(declaration).unwrap()).await;
     assert_eq!(status, StatusCode::OK, "{events}");
@@ -249,7 +249,7 @@ pub(super) async fn round_trip(node: &Node, key: &SigningKey, open: Side, qty: &
             nonce,
             expires_at,
         );
-        order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) });
+        order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None });
         let (status, events) = node.post("/v1/orders", serde_json::to_value(order).unwrap()).await;
         assert!(status == StatusCode::OK && events.to_string().contains("\"fill\""), "{events}");
     }

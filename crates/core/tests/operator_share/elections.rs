@@ -125,7 +125,7 @@ fn a_signed_rotation_hands_the_share_to_the_address_of_its_key() {
     // With rotation off the elected key signs a rotation to a key no election names; the candidate
     // in effect stops earning from the moment that key does.
     let signed = Client::new(0x68).account;
-    let events = h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed });
+    let events = h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None });
     assert_eq!(events.last(), Some(&Event::AdminApplied));
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
@@ -145,11 +145,11 @@ fn a_signed_rotation_back_to_the_elected_key_restores_its_candidate() {
     h.cmd(Command::Tick);
     switch(&mut h, false);
     let signed = Client::new(0x68).account;
-    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed });
+    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None });
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
     assert_eq!(h.engine.operator_candidate(), None);
-    h.operate_as(0x68, AdminCommand::RotateOperator { address: key() });
+    h.operate_as(0x68, AdminCommand::RotateOperator { address: key(), pq_key_id: None });
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
     assert_eq!(h.engine.operator_candidate(), Some(CANDIDATE));
@@ -169,11 +169,11 @@ fn a_candidate_earns_again_when_its_key_returns_after_a_cancelled_successor() {
 
     // The key leaves by a signed rotation, and comes back by another.
     let signed = Client::new(0x68).account;
-    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed });
+    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None });
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
     assert_eq!(h.engine.operator_candidate(), None);
-    h.operate_as(0x68, AdminCommand::RotateOperator { address: key() });
+    h.operate_as(0x68, AdminCommand::RotateOperator { address: key(), pq_key_id: None });
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
     assert_eq!(h.engine.operator_candidate(), Some(CANDIDATE));
@@ -279,7 +279,7 @@ fn a_successor_keeps_nothing_of_an_election_that_has_taken_effect() {
     h.cmd(Command::Tick);
     switch(&mut h, false);
     let signed = Client::new(0x68).account;
-    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed });
+    h.operate_as(KEY_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None });
     h.advance(NOTICE_MS);
     h.cmd(Command::Tick);
     switch(&mut h, true);

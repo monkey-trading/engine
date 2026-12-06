@@ -289,7 +289,7 @@ fn declaration(h: &Harness, client: &Client) -> (Signed, B256) {
     let (nonce, expires_at) = (h.engine.next_request_nonce(client.account), h.ts + 60_000);
     let class = EligibilityClass::Professional;
     let hash = eip712::eligibility_hash(&client.domain, client.account, class, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None };
     (Signed::Declaration(EligibilityRequest { account: client.account, class, auth }), hash)
 }
 
@@ -297,7 +297,7 @@ fn declaration(h: &Harness, client: &Client) -> (Signed, B256) {
 /// around 100000 on its BTC position, a close-all of BTC, or a withdrawal of 10.
 fn sign(h: &Harness, client: &Client, action: Action) -> (Signed, B256) {
     let (nonce, expires_at) = (h.engine.next_request_nonce(client.account), h.ts + 60_000);
-    let auth = |hash| Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    let auth = |hash| Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let account = client.account;
     match action {
         Action::Order => {

@@ -36,7 +36,8 @@ fn re_seating_the_recorded_key_supersedes_a_due_rotation_to_another_key() {
     let recorded = dev_config().operator().unwrap();
     let other = address(INSTALLED_SEED);
     let mut seq = recovered(&dir, &clock, None);
-    let rotation = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: other });
+    let rotation =
+        signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: other, pq_key_id: None });
     let events = seq.sequence(rotation).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     seq.flush().unwrap();
@@ -157,14 +158,18 @@ fn a_rotation_back_to_a_formerly_installed_key_keeps_the_hold() {
     // The installed key's notice runs out and it takes over; it rotates to the recorded key.
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let to_recorded =
-        signed_by(&seq, &clock, INSTALLED_SEED, AdminCommand::RotateOperator { address: recorded.address });
+    let to_recorded = signed_by(
+        &seq,
+        &clock,
+        INSTALLED_SEED,
+        AdminCommand::RotateOperator { address: recorded.address, pq_key_id: None },
+    );
     let events = seq.sequence(to_recorded).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(seq.engine.operator().map(|operator| operator.address), Some(key));
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let back = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: key });
+    let back = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: key, pq_key_id: None });
     let events = seq.sequence(back).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(seq.engine.operator().map(|operator| operator.address), Some(recorded.address));

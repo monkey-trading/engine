@@ -216,7 +216,7 @@ impl Engine {
         if election_cancelled {
             let last = self.operator_election.last.as_mut().expect("checked above");
             last.cancelled = true;
-            let elected = PendingRotation { address: last.admin_key, effective_at: last.effective_at };
+            let elected = PendingRotation { address: last.admin_key, effective_at: last.effective_at, pq_key_id: None };
             if self.operator_bounds.rotation == Some(elected) {
                 self.operator_bounds.rotation = None;
             }
@@ -225,8 +225,11 @@ impl Engine {
             if let Some(prior) = self.operator_election.prior.take() {
                 self.operator_election.last = Some(prior);
                 let operator = self.operator.expect("checked above").address;
-                self.operator_bounds.rotation = (prior.admin_key != operator)
-                    .then_some(PendingRotation { address: prior.admin_key, effective_at: prior.effective_at });
+                self.operator_bounds.rotation = (prior.admin_key != operator).then_some(PendingRotation {
+                    address: prior.admin_key,
+                    effective_at: prior.effective_at,
+                    pq_key_id: None,
+                });
             } else if let Some(waited) = self.operator_election.waiting.pop() {
                 // From `V88` the election the cancelled one waited behind is the last again; the
                 // pending handover stays the first waiting election's, or this one's if it was alone.
@@ -290,8 +293,11 @@ impl Engine {
             self.operator_election.prior = None;
         } else {
             self.operator_election.prior = predecessor;
-            self.operator_bounds.rotation =
-                (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at });
+            self.operator_bounds.rotation = (admin_key != operator).then_some(PendingRotation {
+                address: admin_key,
+                effective_at,
+                pq_key_id: None,
+            });
         }
         self.operator_election.last =
             Some(Election { epoch, candidate, admin_key, effective_at, registry_effective_at, cancelled: false });
@@ -342,7 +348,7 @@ impl Engine {
             self.end_turns();
         }
         self.operator_bounds.rotation =
-            (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at });
+            (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at, pq_key_id: None });
         events.push(Event::OperatorInstalled { candidate, admin_key, effective_at });
     }
 
@@ -364,8 +370,11 @@ impl Engine {
     /// The key that signs a command stamped `ts` when it is not the one recorded: from `V51` a due
     /// turn's, which hands over after any rotation, else a due rotation's (see `due_rotation`).
     pub fn due_key(&self, ts: Millis) -> Option<PendingRotation> {
-        let turn =
-            self.due_turn(ts).map(|turn| PendingRotation { address: turn.admin_key, effective_at: turn.applies_at });
+        let turn = self.due_turn(ts).map(|turn| PendingRotation {
+            address: turn.admin_key,
+            effective_at: turn.applies_at,
+            pq_key_id: None,
+        });
         turn.or_else(|| self.due_rotation(ts))
     }
 

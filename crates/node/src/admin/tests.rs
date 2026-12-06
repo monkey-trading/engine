@@ -159,7 +159,7 @@ fn each_action_builds_its_admin_command() {
         ),
         (
             vec!["rotate-operator", "0x5555555555555555555555555555555555555555"],
-            AdminCommand::RotateOperator { address: AccountId([0x55; 20]) },
+            AdminCommand::RotateOperator { address: AccountId([0x55; 20]), pq_key_id: None },
         ),
         (
             vec!["init-emissions", "--start", "2027-01-01T00:00:00Z", "--period-budget", "1000000000000000000000"],

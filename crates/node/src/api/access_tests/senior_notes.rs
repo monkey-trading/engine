@@ -276,7 +276,7 @@ async fn notes(node: &Node, client: &SigningKey, path: &str, amount: i64) -> Val
     } else {
         notes_redemption_hash(&domain, &request, nonce, expires_at)
     };
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     let (status, events) = node.post(path, json!(request)).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     events
@@ -336,7 +336,7 @@ async fn an_owner_subscribes_and_redeems_for_its_sub_account_through_the_routes_
         let expires_at = node.clock.now_ms() + 60_000;
         let hash = if whole { notes_redemption_hash } else { notes_subscription_hash };
         let digest = hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &digest) });
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &digest), pq: None });
         let (status, events) = node.post(path, json!(request)).await;
         assert_eq!((status, events[0]["type"].as_str()), (StatusCode::OK, Some(kind)), "{events}");
         let requests = node.source.lock().unwrap().requests.clone();
@@ -369,7 +369,7 @@ async fn a_subscription_naming_the_whole_claim_is_refused_before_it_spends_a_non
         let mut request = NotesRequest { account, amount: Fixed::from_int(1_000), whole, auth: None };
         let expires_at = node.clock.now_ms() + 60_000;
         let digest = notes_subscription_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client, &digest) });
+        request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client, &digest), pq: None });
         json!(request)
     };
     let (status, body) = node.post("/v1/notes/subscribe", signed(true)).await;

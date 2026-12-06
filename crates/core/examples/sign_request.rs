@@ -130,7 +130,8 @@ fn main() -> anyhow::Result<()> {
              session_key_revocation"
         ),
     };
-    body["auth"] = serde_json::to_value(RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash) })?;
+    body["auth"] =
+        serde_json::to_value(RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash), pq: None })?;
     println!("{body}");
     Ok(())
 }

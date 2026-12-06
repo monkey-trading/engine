@@ -209,7 +209,7 @@ async fn two_copies_of_a_withdrawal_that_both_pass_the_api_are_paid_once() {
     };
     let signature =
         eip712::sign(&client, &withdrawal_hash(&eip712::domain(CHAIN_ID, VAULT), account, amount, 0, expires_at));
-    let auth = RequestAuth { nonce: 0, expires_at, signature };
+    let auth = RequestAuth { nonce: 0, expires_at, signature, pq: None };
     // Both copies pass the API's checks before either is sequenced, as two racing requests can.
     let first = node.state.authorise(account, Some(auth.clone()), true, hash).await.expect("passes the API");
     let second = node.state.authorise(account, Some(auth), true, hash).await.expect("passes the API");
@@ -238,19 +238,19 @@ async fn signed_cancels_and_withdrawals_reach_the_engine_and_advance_the_nonce()
     limit.kind = OrderKind::Limit { price: "90000".parse().unwrap() };
     let expires_at = NOW + 60_000;
     let signature = eip712::sign(&client, &order_hash(&domain, &limit, 0, expires_at));
-    limit.auth = Some(RequestAuth { nonce: 0, expires_at, signature });
+    limit.auth = Some(RequestAuth { nonce: 0, expires_at, signature, pq: None });
     let (_, events) = node.post("/v1/orders", serde_json::to_value(&limit).unwrap()).await;
     let order_id = events[0]["order_id"].as_u64().unwrap();
 
     let signature = eip712::sign(&client, &cancel_hash(&domain, account, order_id, 1, expires_at));
-    let auth = RequestAuth { nonce: 1, expires_at, signature };
+    let auth = RequestAuth { nonce: 1, expires_at, signature, pq: None };
     let cancel = serde_json::json!({ "account": account, "order_id": order_id, "auth": auth });
     let (_, events) = node.post("/v1/orders/cancel", cancel).await;
     assert_eq!(events[0]["type"], "order_cancelled", "{events}");
 
     let amount: Fixed = "100".parse().unwrap();
     let signature = eip712::sign(&client, &withdrawal_hash(&domain, account, amount, 2, expires_at));
-    let auth = RequestAuth { nonce: 2, expires_at, signature };
+    let auth = RequestAuth { nonce: 2, expires_at, signature, pq: None };
     let withdrawal = serde_json::json!({ "account": account, "amount": amount, "auth": auth });
     let (_, events) = node.post("/v1/withdrawals", withdrawal).await;
     let kinds: Vec<_> = events.as_array().unwrap().iter().map(|event| event["type"].clone()).collect();
@@ -477,5 +477,6 @@ fn signed_order_until(key: &SigningKey, nonce: u64, qty: &str, expires_at: Milli
         guaranteed_stop: false,
     };
     let signature = eip712::sign(key, &order_hash(&eip712::domain(CHAIN_ID, VAULT), &req, nonce, expires_at));
-    serde_json::to_value(OrderRequest { auth: Some(RequestAuth { nonce, expires_at, signature }), ..req }).unwrap()
+    serde_json::to_value(OrderRequest { auth: Some(RequestAuth { nonce, expires_at, signature, pq: None }), ..req })
+        .unwrap()
 }

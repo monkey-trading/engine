@@ -184,7 +184,7 @@ impl Scenario {
         let declaration = EligibilityRequest {
             account,
             class,
-            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash) },
+            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash), pq: None },
         };
         let (status, events) = self.post("/v1/eligibility", json!(declaration)).await;
         assert_eq!(status, StatusCode::OK, "{events}");
@@ -259,7 +259,7 @@ impl Scenario {
                     nonce,
                     expires_at,
                 );
-                order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash) });
+                order.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&key, &hash), pq: None });
                 let (status, events) = self.post("/v1/orders", serde_json::to_value(order).unwrap()).await;
                 assert!(status == StatusCode::OK && events.to_string().contains("\"fill\""), "{events}");
             }

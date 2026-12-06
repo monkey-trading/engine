@@ -39,7 +39,7 @@ fn a_rotated_key_signs_once_its_notice_has_run_and_the_log_recovers_under_the_or
     };
 
     assert_eq!(
-        submit(&mut seq, OLD_SEED, AdminCommand::RotateOperator { address: new_address }),
+        submit(&mut seq, OLD_SEED, AdminCommand::RotateOperator { address: new_address, pq_key_id: None }),
         [Event::AdminApplied]
     );
     assert_eq!(

@@ -192,7 +192,7 @@ fn signed(h: &Harness, client: &Client, amount: &str, whole: bool, hash: Hash) -
     let mut request = NotesRequest { account: client.account, amount: f(amount), whole, auth: None };
     let (nonce, expires_at) = (h.engine.next_request_nonce(client.account), h.ts + 60_000);
     let signature = eip712::sign(&client.key, &hash(&client.domain, &request, nonce, expires_at));
-    request.auth = Some(RequestAuth { nonce, expires_at, signature });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature, pq: None });
     request
 }
 
