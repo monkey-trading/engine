@@ -46,6 +46,7 @@ pub(crate) use cut::{cut_marked, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
+#[cfg(test)]
 use follow::follow;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
