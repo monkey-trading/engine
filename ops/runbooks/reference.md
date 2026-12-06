@@ -396,15 +396,26 @@ block on, so the epoch's key must already be in the replacement's store then.
    The code is that of `src/PqVerifier.sol` at the release's commit, built as `forge build` builds it; the
    verifier is the one step 1 deployed or `$PQ_VERIFIER`'s, and the store is `$NEW_PQ_KEY_STORE`. Then check
    each key of step 2 as step 3 of [Install a signer's ML-DSA key](#install-a-signers-ml-dsa-key) checks it,
-   against `$NEW_PQ_KEY_STORE`. Last, run the replacement on the enclave's own signature from the last
-   checkpoint the vault accepted, `$TX`, the hash of that `postCheckpoint` transaction:
+   against `$NEW_PQ_KEY_STORE`. Last, run the replacement on a checkpoint signature by the key in force, which
+   the vault's last accepted checkpoint carries only if no `setSigner` or promotion has run since it:
+
+   ```shell
+   cast call $VAULT 'checkpointEpochAt(uint64)(uint64)' $(cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC) --rpc-url $RPC
+   cast call $VAULT 'signerEpoch()(uint64)' --rpc-url $RPC
+   ```
+
+   When the two commands print the same epoch, take the checkpoint from the last `postCheckpoint` transaction
+   the vault accepted, `$TX`:
 
    ```shell
    cast calldata-decode 'postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)' $(cast tx $TX input --rpc-url $RPC)
    ```
 
    The command prints the seq, the root, whether it has a parent, the parent's seq and root, and the two
-   signatures. With them as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false), `$PARENT_SEQ`,
+   signatures. When the epochs differ, no accepted checkpoint carries the key's signature: take the same fields
+   from the newest checkpoint entry in the trading server's public log, which holds each checkpoint it signed
+   with both signatures, as [Download the public log and verify it](#download-the-public-log-and-verify-it)
+   describes. With them as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false), `$PARENT_SEQ`,
    `$PARENT_ROOT` and `$PQ_SIGNATURE`:
 
    ```shell
