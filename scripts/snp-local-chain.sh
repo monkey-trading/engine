@@ -31,8 +31,9 @@ rpc="${RPC:-http://127.0.0.1:8545}"
 read -r -a rpc_ports <<< "${RPC_PORTS:-18545 18546 18547 18548}"
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
-# Anvil's account 0 deploys the token, the vault and the minter, 1 is the placeholder signer, guardian and the
-# timelock's proposer, and 2 deploys the timelock.
+# Anvil's account 0 deploys the token, the Keccak-f[1600] helper, the ML-DSA-65 verifier, the key store,
+# `PqVerifier`, the vault and the minter, and sends each guest's key blob; 1 is the placeholder signer, guardian
+# and the timelock's proposer, and 2 deploys the timelock.
 deployer_key="$(key 0)"
 proposer_key="$(key 1)"
 proposer="$(cast wallet address --private-key "$proposer_key")"
