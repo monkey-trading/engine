@@ -1,11 +1,10 @@
 use std::io::Write as _;
 
-use engine_core::command::{Command, Sequenced};
+use engine_core::command::Command;
 
 use super::*;
-use crate::log::CommandEntry;
 use crate::tee::EnclaveKey;
-use crate::test_support::{TestSequencer, log_entries, scratch_dir};
+use crate::test_support::{TestSequencer, forge_command, log_entries, scratch_dir};
 
 fn domain() -> CheckpointDomain {
     CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) }
@@ -32,29 +31,6 @@ async fn written(name: &str, ticks: usize) -> PathBuf {
 /// The newest segment of the log in `dir`.
 fn newest(dir: &Path) -> PathBuf {
     list_segments(dir).unwrap().pop().expect("a segment").1
-}
-
-/// Appends to the log in `dir` the next command, sealed by the enclave's key over the link the log's chain gives
-/// it, as a quantum forger of ECDSA would write it, with no MAC; returns its seq.
-fn forge_command(dir: &Path) -> u64 {
-    let entries = log_entries(dir);
-    let replayed = crate::sequencer::replay(&entries).expect("the log replays");
-    let last = entries.iter().rev().find_map(|entry| match entry {
-        LogEntry::Command(command) => Some(command.sequenced.clone()),
-        _ => None,
-    });
-    let last = last.expect("a command");
-    let mut forged = CommandEntry {
-        sequenced: Sequenced { seq: last.seq + 1, ts: last.ts + 1, cmd: Command::Tick },
-        events: Some(Vec::new()),
-        seal: None,
-    };
-    let link = command_link(replayed.origin.link, &forged).unwrap();
-    forged.seal = Some(EnclaveKey::test_key().seal_command(domain(), link));
-    let mut file = std::fs::OpenOptions::new().append(true).open(newest(dir)).unwrap();
-    let line = serde_json::to_string(&LogEntry::Command(forged)).unwrap();
-    writeln!(file, "{line}").unwrap();
-    last.seq + 1
 }
 
 /// The last command's seq the log in `dir` holds.
@@ -120,37 +96,41 @@ async fn another_enclaves_log_fails_closed() {
     assert!(refused.downcast::<TailUnauthenticated>().is_ok(), "a log this enclave wrote none of");
 }
 
-#[test]
-fn a_log_from_before_the_journal_fails_closed_unless_an_anchored_checkpoint_stands_in_it() {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_from_before_the_journal_fails_closed_unless_an_anchored_checkpoint_stands_in_it() {
     let dir = scratch_dir("frontier-legacy");
-    let (manifest, _) = tokio::sync::watch::channel(Default::default());
-    let mut seq = crate::sequencer::Sequencer::recover(
-        crate::test_support::sequencer_config(&dir, manifest),
-        std::sync::Arc::new(EnclaveKey::test_key()),
-        tokio::sync::broadcast::channel(16).0,
-        tokio::sync::mpsc::unbounded_channel().0,
-    )
-    .unwrap();
-    seq.write_no_journal();
-    seq.genesis(&crate::test_support::dev_config().genesis).unwrap();
-    seq.trust(crate::test_support::trusted_now()).unwrap();
-    drop(seq);
+    let node = TestSequencer::start_before_journal(&dir, 64);
+    node.submit(Command::Tick).await;
+    let (reply, stopped) = tokio::sync::oneshot::channel();
+    node.tx.send(crate::sequencer::Request::FinalCheckpoint(reply)).await.unwrap();
+    stopped.await.unwrap().unwrap();
+    node.stop().await;
     let entries = log_entries(&dir);
     assert!(!entries.iter().any(|entry| matches!(entry, LogEntry::Mac(_) | LogEntry::Pq(_))), "no journal");
+    let Some(LogEntry::Checkpoint(checkpoint)) = entries.last().cloned() else { panic!("a final checkpoint") };
+    forge_command(&dir);
     let refused = with_own(|own| recover_tail(&dir, own, &Anchors::default())).unwrap_err();
     assert!(refused.downcast::<TailUnauthenticated>().is_ok(), "a legacy log with no anchor");
-    let checkpoint = entries
-        .iter()
-        .rev()
-        .find_map(|entry| match entry {
-            LogEntry::Checkpoint(checkpoint) => Some(checkpoint.clone()),
-            _ => None,
-        })
-        .expect("genesis checkpoints");
-    let anchors = Anchors { checkpoints: vec![(checkpoint.seq, checkpoint.root.clone())], named: Some(checkpoint.seq) };
-    with_own(|own| recover_tail(&dir, own, &anchors)).expect("the anchored checkpoint is a place to start");
+    let anchors =
+        Anchors { checkpoints: vec![(checkpoint.seq, checkpoint.root.parse().unwrap())], named: Some(checkpoint.seq) };
+    let cut = with_own(|own| recover_tail(&dir, own, &anchors)).expect("the anchored checkpoint is a place to start");
+    assert_eq!(cut.map(|cut| cut.entries), Some(1), "the forged command after it");
     assert!(
         matches!(log_entries(&dir).last(), Some(LogEntry::Checkpoint(last)) if *last == checkpoint),
         "what follows the anchored checkpoint, which no MAC covers, is cut"
     );
+}
+
+/// A cut back to a checkpoint keeps the journal MACs right after it and drops a line a crash cut short past them, as
+/// the cut drops everything after it, rather than refusing the copy.
+#[tokio::test]
+async fn a_cut_to_a_checkpoint_drops_a_torn_line_after_it() {
+    let dir = written("truncate-torn", 2).await;
+    let entries = log_entries(&dir);
+    let checkpoint = crate::test_support::final_checkpoint(&entries).cloned().expect("the stop ends at a checkpoint");
+    let mut file = std::fs::OpenOptions::new().append(true).open(newest(&dir)).unwrap();
+    file.write_all(br#"{"entry":"mac","tag":"5fc2"#).unwrap();
+    drop(file);
+    crate::log::truncate_to_checkpoint(&dir, checkpoint.seq, &checkpoint.root).unwrap();
+    assert_eq!(crate::test_support::final_checkpoint(&log_entries(&dir)), Some(&checkpoint));
 }

@@ -274,8 +274,9 @@ impl Sequencer {
             self.retry_waiting_checkpoints()?;
             handover_stop = handover_stop.or_else(|| self.admitted_handover());
             batch.timing = sequenced.then_some(started);
-            let release = self.stage(std::mem::take(&mut batch))?;
-            self.submit(release)?;
+            if let Some(release) = self.stage_or_hold(std::mem::take(&mut batch))? {
+                self.submit(release)?;
+            }
             self.root_batch_end()?;
             queries.drain(..).for_each(|q| q(&self.engine));
             self.metrics.latency.busy(self.clock.instant().saturating_duration_since(started));

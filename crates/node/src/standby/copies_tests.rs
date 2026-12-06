@@ -25,7 +25,7 @@ use crate::standby::tests::{DOMAIN, copy_log, ticks};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
     SEGMENT_COMMANDS, TestSequencer, dev_config, drop_last_checkpoint, log_entries, rewrite_command,
-    rewrite_last_checkpoint_signer, sample_around, scratch_dir, unprefixed, upper_case, upper_case_seal,
+    rewrite_last_checkpoint_signer, sample_around, scratch_dir, strip_journal, unprefixed, upper_case, upper_case_seal,
 };
 
 /// A copy that spells a command's seal in upper case, or without its `0x`, at the log's first command
@@ -61,6 +61,8 @@ async fn a_copy_whose_seals_are_spelt_otherwise_holds_its_writers_head() {
 async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
     let operator = scratch_dir("copies-unsealed-operator");
     ticks(&operator, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     let other = EnclaveKey::generate();
     let between = SEGMENT_COMMANDS + 1;
     for (case, seq) in [("first", 0), ("between", between)] {
@@ -102,6 +104,8 @@ async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
 async fn a_replica_drops_an_unaccepted_tail_back_to_its_last_checkpoint() {
     let operator = scratch_dir("copies-tail-operator");
     ticks(&operator, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     // The copy's last checkpoints dropped, as an archive whose segments end between checkpoints lists.
     let uncut = scratch_dir("copies-tail-uncut");
     copy_log(&operator, &uncut);
@@ -167,6 +171,8 @@ async fn a_replica_cut_back_from_an_unaccepted_tail_folds_none_of_its_marks() {
         node.tx.send(crate::sequencer::Request::TimeSample(sample_around(clock.as_ref()))).await.unwrap();
     }
     node.stop().await;
+    // The command seals alone are under test: the journal's seals would refuse the resealed tail first.
+    strip_journal(&operator);
     let copy = scratch_dir("copies-marks-copy");
     copy_log(&operator, &copy);
     while uncovered(&copy).len() < 3 {
@@ -281,6 +287,8 @@ async fn a_restart_from_a_respelt_tail_signs_the_head_link_it_signed_before() {
 async fn a_handover_confirms_only_a_log_the_successor_starts_from() {
     let predecessor = scratch_dir("copies-handover-predecessor");
     ticks(&predecessor, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&predecessor);
     let (seq, link) = replica(&predecessor).unwrap().tip().expect("the predecessor's log holds commands");
     let posted = crate::log_heads::Head { seq, link };
     for (case, change) in [
@@ -311,6 +319,8 @@ async fn a_handover_confirms_only_a_log_the_successor_starts_from() {
 async fn a_takeover_refuses_a_copy_that_dropped_or_replaced_a_seal() {
     let operator = scratch_dir("copies-takeover-operator");
     ticks(&operator, 6).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     let other = EnclaveKey::generate();
     for how in ["dropped", "replaced"] {
         let dir = scratch_dir(&format!("copies-takeover-{how}"));
@@ -417,7 +427,7 @@ fn sealed_by(dir: &std::path::Path, seq: u64) -> String {
 /// What a member's replica of the copy in `dir` folds of its marks, with the seq it ends at.
 fn folded(dir: &std::path::Path) -> (Option<u64>, Option<(Vec<crate::history::marks::fold::Folded>, Millis)>) {
     let marks = Rc::new(RefCell::new(MarkFold::default()));
-    let kept = (None, Some(marks.clone()), None, None);
+    let kept = (None, Some(marks.clone()), None, None, None);
     let follower = Follower::open_pinned(
         dir,
         SEGMENT_COMMANDS,

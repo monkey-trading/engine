@@ -299,7 +299,13 @@ async fn serve(dir: &Path, app: Router) -> String {
 /// How many entries the completed segments the manifest in `dir` lists hold.
 fn completed(dir: &Path) -> usize {
     let listed = Manifest::load(dir).unwrap().segments.iter().map(|listed| listed.last_seq).max().unwrap();
-    log_entries(dir).iter().take_while(|entry| entry_seq(entry) <= listed).count()
+    let mut previous = None;
+    let mut at = |entry: &LogEntry| {
+        let offset = crate::log::offset_of(previous, entry).unwrap();
+        previous = Some(offset);
+        offset.seq
+    };
+    log_entries(dir).iter().take_while(|entry| at(entry) <= listed).count()
 }
 
 /// The seq of `entry`, the command's or the one it follows.

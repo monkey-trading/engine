@@ -29,11 +29,11 @@ fn an_existing_log_without_notional_weighting_is_refused_the_latest_version() {
         let floor = default_markout_floor_bps(market.spec.asset_class);
         assert_eq!(market.spec.markout_floor_bps, Some(floor), "{}", market.spec.symbol);
     }
-    let written = log_entries(&dir).len();
+    let written = without_journal(log_entries(&dir)).len();
     let mut seq = recover(&dir, &signed(31_337));
     seq.carry_toxicity_notional(weighting).unwrap();
     seq.activate_protocol().unwrap();
-    assert_eq!(log_entries(&dir).len(), written);
+    assert_eq!(without_journal(log_entries(&dir)).len(), written);
 }
 
 #[test]

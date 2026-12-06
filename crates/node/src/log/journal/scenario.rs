@@ -11,15 +11,14 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
-use engine_core::command::{Command, Sequenced};
+use engine_core::command::Command;
 use engine_core::types::AccountId;
 
 use super::frontier::{Anchors, Own, TailUnauthenticated, recover_tail};
-use crate::log::command_seal::command_link;
-use crate::log::{CheckpointDomain, CommandEntry, LogEntry, SealChecks};
+use crate::log::{CheckpointDomain, LogEntry, SealChecks};
 use crate::sequencer::{Expected, Identities, replay_path_expecting};
 use crate::tee::EnclaveKey;
-use crate::test_support::{TestSequencer, deposit, log_entries, scratch_dir};
+use crate::test_support::{TestSequencer, deposit, forge_command, log_entries, scratch_dir};
 
 const DOMAIN: CheckpointDomain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
 
@@ -49,6 +48,7 @@ fn last_command(entries: &[LogEntry]) -> u64 {
 
 /// `entries` written to one log file at `path`.
 fn write_file(path: &std::path::Path, entries: &[LogEntry]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut file = std::fs::File::create(path).unwrap();
     for entry in entries {
         writeln!(file, "{}", serde_json::to_string(entry).unwrap()).unwrap();
@@ -129,39 +129,16 @@ async fn dev_scenario_pq_covered_log() {
     let key = EnclaveKey::test_key();
     let journal = key.journal_mac_key();
     let own = Own { key: &journal, signer: signer(), pq: key.pq_public_key(), domain: DOMAIN };
-    let forged = forge(&dir);
+    let forged = forge_command(&dir);
     let cut = recover_tail(&dir, &own, &Anchors::default()).unwrap().expect("the forged tail is cut");
     assert_eq!((cut.through.seq, last_command(&log_entries(&dir))), (forged, last));
-    let forged = forge(&dir);
+    let forged = forge_command(&dir);
     let newest = crate::log::list_segments(&dir).unwrap().pop().unwrap().1;
     let before = std::fs::read(&newest).unwrap();
     let posted = Anchors { checkpoints: Vec::new(), named: Some(forged) };
     let refused = recover_tail(&dir, &own, &posted).unwrap_err();
     assert!(refused.is::<TailUnauthenticated>(), "{refused:#}");
     assert_eq!(std::fs::read(&newest).unwrap(), before, "the refused start changed the log");
-}
-
-/// Appends the next command, sealed by the test key over the link the log's chain gives it, with no MAC; returns
-/// its seq.
-fn forge(dir: &std::path::Path) -> u64 {
-    let entries = log_entries(dir);
-    let replayed = crate::sequencer::replay(&entries).unwrap();
-    let last = entries.iter().rev().find_map(|entry| match entry {
-        LogEntry::Command(command) => Some(command.sequenced.clone()),
-        _ => None,
-    });
-    let last = last.unwrap();
-    let mut forged = CommandEntry {
-        sequenced: Sequenced { seq: last.seq + 1, ts: last.ts + 1, cmd: Command::Tick },
-        events: Some(Vec::new()),
-        seal: None,
-    };
-    forged.seal =
-        Some(EnclaveKey::test_key().seal_command(DOMAIN, command_link(replayed.origin.link, &forged).unwrap()));
-    let newest = crate::log::list_segments(dir).unwrap().pop().unwrap().1;
-    let mut file = std::fs::OpenOptions::new().append(true).open(newest).unwrap();
-    writeln!(file, "{}", serde_json::to_string(&LogEntry::Command(forged)).unwrap()).unwrap();
-    last.seq + 1
 }
 
 #[tokio::test(flavor = "multi_thread")]

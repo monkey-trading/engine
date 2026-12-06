@@ -201,7 +201,8 @@ fn restart_resumes_exact_unmined_chain_and_original_checkpoint_accounting() {
     assert!(outstanding.len() >= 3);
     assert_ne!(outstanding.first().unwrap().liabilities, outstanding.last().unwrap().liabilities);
     let last = outstanding.last().unwrap().checkpoint.clone();
-    let bytes = log_entries(&dir).len();
+    let written = || crate::test_support::without_journal(log_entries(&dir)).len();
+    let bytes = written();
     drop(seq);
     let cfg = crate::sequencer::SequencerConfig {
         checkpoint_parent: crate::log::CheckpointParent {
@@ -224,7 +225,7 @@ fn restart_resumes_exact_unmined_chain_and_original_checkpoint_accounting() {
         assert_eq!(actual.liabilities, expected.liabilities);
         assert_eq!(actual.deposits, expected.deposits);
     }
-    assert_eq!(log_entries(&dir).len(), bytes, "restart must not sign a sibling");
+    assert_eq!(written(), bytes, "restart must not sign a sibling");
     recovered.trust(trusted_now()).unwrap();
     // Recovery revalidates collateral before signing: the worker's first reconciliation lifts
     // the hold, then the cadence resumes.

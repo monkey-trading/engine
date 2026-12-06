@@ -84,7 +84,10 @@ async fn a_takeover_finalizes_a_copy_from_a_snapshot_without_its_segments_before
     .unwrap_or_else(|e| panic!("the takeover did not finalize: {e:#}"));
     let mut ended = None;
     SegmentedLog::open_from(&dir, Offset::start_of(anchor.seq), |entry| {
-        ended = Some(entry);
+        // The journal MAC that ended the anchor's batch stays with it.
+        if !crate::test_support::is_journal(&entry) {
+            ended = Some(entry);
+        }
         Ok(())
     })
     .unwrap();

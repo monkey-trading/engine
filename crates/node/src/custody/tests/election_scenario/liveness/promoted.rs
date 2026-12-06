@@ -16,6 +16,7 @@
 mod nodes;
 #[cfg(feature = "short-turns")]
 mod short_turns;
+mod third;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -299,6 +300,7 @@ async fn run() -> anyhow::Result<()> {
     })
     .await?;
     println!("PASS: {}'s first checkpoint landed once the promotion was final, over the one it fixed", seats[p].name);
+    third::the_other_member_follows(&chain, log_heads, epoch, &mut seats, p).await?;
 
     // The promotion consumed its standby key: it vouches for the replacement with the signer key it
     // now holds, which a set of no other member needs, before asking another member.

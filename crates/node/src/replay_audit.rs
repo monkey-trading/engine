@@ -253,7 +253,7 @@ pub fn audit(
 }
 
 /// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s, none with `--classical-only`, or,
-/// with `--attestation`, the first attestation's, which the replay requires `--signer` to be.
+/// with `--attestation`, that of the attestation naming `--signer`'s enclave, else the first's.
 /// Error cases:
 /// - `--signer` with neither `--pq-key`, `--classical-only` nor `--attestation`, or a key file that is no ML-DSA-65 key
 pub fn replay_signer(
@@ -263,7 +263,8 @@ pub fn replay_signer(
 ) -> anyhow::Result<Option<(AccountId, crate::sequencer::Expected)>> {
     use crate::sequencer::Expected;
     let Some(signer) = signer else { return Ok(None) };
-    let expected = match (pq_key, classical_only, verified.first()) {
+    let named = verified.iter().find(|attested| attested.enclave_address == signer).or(verified.first());
+    let expected = match (pq_key, classical_only, named) {
         (_, _, Some(attested)) => attested.pq_public_key.clone().map_or(Expected::Classical, Expected::Key),
         (Some(file), false, None) => {
             let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;

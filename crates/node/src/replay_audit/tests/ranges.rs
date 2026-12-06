@@ -194,6 +194,7 @@ impl Ranged {
     fn history_through(&self, last: usize) -> (CheckpointParent, crate::checkpoints::SignerHistory) {
         let anchor = checkpoint_parent(&self.checkpoints[last]);
         let history = crate::checkpoints::SignerHistory {
+            own_pq: None,
             checkpoints: self.checkpoints[..=last].iter().map(|cp| accepted(cp, 1)).collect(),
             epochs: [(1, AccountId(self.key.address()))].into(),
         };

@@ -229,7 +229,9 @@ impl Replay {
             self.origin.drop_run();
             return Err(self.roots.check_due().err().unwrap_or(failed));
         }
-        self.apply_entry(entry).map_err(|failed| self.earlier_fault().unwrap_or(failed))
+        self.apply_entry(entry).map_err(|failed| self.earlier_fault().unwrap_or(failed))?;
+        self.origin.ended_with(entry, self.last_offset, self.engine.last_seq());
+        Ok(())
     }
 
     /// What `read`, this replay's read of a log, gives, with its roots and seals settled: an error the

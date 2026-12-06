@@ -1,11 +1,10 @@
-//! A member's wait for its turn: what it holds at trusted time, following the operator in effect
-//! between its holdings, and taking its turn with the tail past its copy's tip.
+//! A member's wait for its turn: what it holds at trusted time, following the operator in effect between its
+//! holdings, and taking its turn with the tail past its copy's tip.
 //!
-//! Each try at a turn logs under a `take` span naming the turn. A take that waits on an unfinal
-//! signer epoch or a latest block short of the boundary keeps following the incumbent through the
-//! wait, counting no failure; after any other failed take an undamaged replica follows the incumbent
-//! for a stint before the next try, and the tries that leave the turn to a whole-log start count per
-//! holding (`tries`).
+//! Each try at a turn logs under a `take` span naming the turn. A take that waits on an unfinal signer epoch or a
+//! latest block short of the boundary keeps following the incumbent through the wait, counting no failure; after any
+//! other failed take an undamaged replica follows the incumbent for a stint before the next try, and the tries that
+//! leave the turn to a whole-log start count per holding (`tries`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,28 +38,27 @@ const STINT: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration
 /// The shortest stint a member runs: a shorter one may end before the stream's first frame, which
 /// reads as a failed stint, so with less left before its own turn's boundary it waits instead.
 const LEAST_STINT: Duration = if cfg!(test) { Duration::from_millis(250) } else { Duration::from_secs(1) };
-/// How long after a turn's boundary its member may take to serve, during which a member following it
-/// expects failed stints and pages none: five minutes, or half a turn when that is shorter.
+/// How long after a turn's boundary its member may take to serve, during which a member following it expects failed
+/// stints and pages none: five minutes, or half a turn when that is shorter.
 pub(crate) const COMING_UP: Millis = if TURN_MS / 2 < 300_000 { TURN_MS / 2 } else { 300_000 };
-/// How long, connecting included, a take follows the incumbent to catch the copy up after the start's
-/// reads, a stint at a time, before it asks for the tail.
+/// How long, connecting included, a take follows the incumbent to catch the copy up after the start's reads, a stint
+/// at a time, before it asks for the tail.
 const CATCH_UP: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(1) };
 /// How long a trusted time sample bounds time from, before the member takes another.
 const SAMPLE_FOR: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(3600) };
-/// How many takes its sources refuse (a tip they will not tail, or a tail that changed the copy)
-/// before a member falls back to a whole-log take from the turn's sources, as a node with no copy
-/// does. An older predecessor is no reason to: it refuses any request carrying `reads`, the
-/// whole-log take's included.
+/// How many takes its sources refuse (a tip they will not tail, or a tail that changed the copy) before a member
+/// falls back to a whole-log take from the turn's sources, as a node with no copy does. An older predecessor is no
+/// reason to: it refuses any request carrying `reads`, the whole-log take's included.
 const TAIL_ATTEMPTS: usize = 3;
-/// How long a member retries takes that fail otherwise (the start's chain reads or time sample, or
-/// no source answering) before it falls back to the start, whose own reads then raise the start's
-/// alerts: a passing RPC or Roughtime outage does not discard the tail.
+/// How long a member retries takes that fail otherwise (the start's chain reads or time sample, or no source
+/// answering) before it falls back to the start, whose own reads then raise the start's alerts: a passing RPC or
+/// Roughtime outage does not discard the tail.
 const RETRY_FOR: Duration = if cfg!(test) { Duration::from_secs(6) } else { Duration::from_secs(300) };
 /// The least time between a member's tries at its turn.
 const RETRY_PAUSE: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(1) };
 
-/// A member's copy opened with its replica, and what was built beside it: the dashboard record, the
-/// history index's check, and the marks the replica folded.
+/// A member's copy opened with its replica, and what was built beside it: the dashboard record, the history index's
+/// check, and the marks the replica folded.
 pub(super) type Opened = (Follower, Stats, HistoryPlan, Rc<RefCell<MarkFold>>);
 
 /// What a member does now.
@@ -69,8 +67,7 @@ enum Holding {
     Hold,
     /// Take this turn's keys.
     Take(ScheduledTurn),
-    /// Follow the operator in effect, under the turn in effect, if any, until the boundary of this
-    /// member's own next turn, once drawn.
+    /// Follow the operator in effect, under the turn in effect, if any, until its own next turn's boundary, once drawn.
     Follow(Option<ScheduledTurn>, Option<Millis>),
 }
 
@@ -93,10 +90,9 @@ impl Holding {
 }
 
 impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
-    /// Follows the operator in effect until this member holds a turn: the keys for the turn in effect
-    /// are sealed here, or this member takes them with the tail past its copy's tip. With no turn in
-    /// effect while the vault names this release, the node starts as it always has.
-    /// After `TAIL_ATTEMPTS` failed tail handovers the start takes the turn as a node with no copy does.
+    /// Follows the operator in effect until this member holds a turn: the keys for the turn in effect are sealed here,
+    /// or it takes them with the tail past its copy's tip. With no turn in effect while the vault names this release,
+    /// the node starts as it always has; after `TAIL_ATTEMPTS` failed tail handovers, as a node with no copy does.
     /// Error cases:
     /// - none past a configuration error: failed reads, stints and handovers are retried
     pub(crate) async fn until_turn(&mut self) -> anyhow::Result<Turn> {
@@ -374,6 +370,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 Err(e) => {
                     let coming_up = self.coming_up(boundary).await;
                     match crate::standby::rollback_evidence(&e) {
+                        Some(evidence) if self.provisional(operator.enclave).is_some() => {
+                            follower = None;
+                            if !self.cut_provisional(operator.enclave) {
+                                self.episodes.rolled_back(&operator.origin, &evidence);
+                            }
+                        }
                         Some(_) if Box::pin(self.set_aside_tail(replica, operator.enclave)).await => follower = None,
                         Some(evidence) => self.episodes.rolled_back(&operator.origin, &evidence),
                         // The turn's member serves only once it has taken the keys: a failure within
@@ -395,12 +397,11 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         }
     }
 
-    /// Whether this member holds, takes, or follows: it holds once the keys are sealed for the turn in
-    /// effect at trusted time that names its release, and takes that turn while they are not; with no
-    /// turn in effect, or none drawn, it holds while the vault names its release, so the node starts as
-    /// it always has, opening its keys or taking them by an election's handover. Anything else it
-    /// follows, under the turn in effect, if any, until its own next turn's boundary when the latest
-    /// drawn turn is that one.
+    /// Whether this member holds, takes, or follows: it holds once the keys are sealed for the turn in effect at
+    /// trusted time that names its release, and takes that turn while they are not; with no turn in effect, or none
+    /// drawn, it holds while the vault names its release, so the node starts as it always has, opening its keys or
+    /// taking them by an election's handover. Anything else it follows, under the turn in effect, if any, until its
+    /// own next turn's boundary when the latest drawn turn is that one.
     /// Error cases:
     /// - the vault or the schedule cannot be read, or no trusted time sample can be taken
     async fn holding(&mut self) -> anyhow::Result<Holding> {
@@ -451,24 +452,24 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         }
     }
 
-    /// Whether trusted time is within `COMING_UP` of the `boundary` of the turn in effect, while its
-    /// member takes the keys and comes up; a time that cannot be read is not.
+    /// Whether trusted time is within `COMING_UP` of the `boundary` of the turn in effect, while its member takes the
+    /// keys and comes up; a time that cannot be read is not.
     async fn coming_up(&mut self, boundary: Option<Millis>) -> bool {
         let Some(boundary) = boundary else { return false };
         self.reached().await.is_ok_and(|reached| reached < boundary.saturating_add(COMING_UP))
     }
 
-    /// `wait`, cut short where trusted time reaches `own_next`, this member's own next turn's boundary,
-    /// first; all of `wait` without one, or when trusted time cannot be read.
+    /// `wait`, cut short where trusted time reaches `own_next`, this member's own next turn's boundary, first; all of
+    /// `wait` without one, or when trusted time cannot be read.
     async fn before_own_turn(&mut self, own_next: Option<Millis>, wait: Duration) -> Duration {
         let Some(boundary) = own_next else { return wait };
         let Ok(reached) = self.reached().await else { return wait };
         wait.min(Duration::from_millis(u64::try_from(boundary.saturating_sub(reached)).unwrap_or(0)))
     }
 
-    /// The time true time has certainly reached: a trusted time sample's earliest bound and the
-    /// monotonic time since it, sampling again once the last is `SAMPLE_FOR` old, and never below what
-    /// it had reached when it last handed its keys over.
+    /// The time true time has certainly reached: a trusted time sample's earliest bound and the monotonic time since
+    /// it, sampling again once the last is `SAMPLE_FOR` old, and never below what it had reached when it last handed
+    /// its keys over.
     /// Error cases:
     /// - no trusted time sample can be taken
     pub(super) async fn reached(&mut self) -> anyhow::Result<Millis> {

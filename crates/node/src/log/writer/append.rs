@@ -12,7 +12,9 @@ use crate::log::{Checkpoint, LogEntry, LogWriter, Offset};
 enum Appended<'a> {
     Command(u64),
     Checkpoint(&'a Checkpoint),
-    /// A withdrawal, seal, MAC or signer key: an entry the segment keeps no record of.
+    /// A journal MAC, which leaves the open segment's last checkpoint where a cache may stand.
+    Mac,
+    /// A withdrawal, seal or signer key: an entry the segment keeps no record of.
     Other,
 }
 
@@ -38,7 +40,8 @@ impl LogWriter {
         let appended = match entry {
             LogEntry::Command(command) => Appended::Command(command.sequenced.seq),
             LogEntry::Checkpoint(checkpoint) => Appended::Checkpoint(checkpoint),
-            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => Appended::Other,
+            LogEntry::Mac(_) => Appended::Mac,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => Appended::Other,
         };
         self.append_line(appended, &line)
     }
@@ -121,7 +124,14 @@ impl LogWriter {
                 _ => None,
             },
         );
+        let at_checkpoint = matches!(appended, Appended::Checkpoint(_))
+            .then(|| crate::log::ActivePrefix { info: segment.info(), last: offset });
         self.last = Some(offset);
+        match (at_checkpoint, appended) {
+            (Some(at), _) => self.at_checkpoint = Some(at),
+            (None, Appended::Mac) => {}
+            (None, _) => self.at_checkpoint = None,
+        }
         Ok(offset)
     }
 }

@@ -13,6 +13,10 @@ impl Replay {
         history: crate::checkpoints::SignerHistory,
     ) -> anyhow::Result<()> {
         self.signer_epochs = history.epochs;
+        // The enclave's own recovery holds its own seals to its key, as an audit holds a signer's to its identity.
+        if let (Some(key), Some(signer)) = (history.own_pq, self.trusted_signer) {
+            self.origin.expect(signer, crate::sequencer::Expected::Own(key));
+        }
         ensure!(
             self.signer_epochs.iter().all(|(epoch, signer)| *epoch > 0 && signer.0 != [0; 20]),
             "invalid historical signer epoch evidence"

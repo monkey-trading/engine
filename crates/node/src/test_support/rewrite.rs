@@ -108,6 +108,21 @@ pub fn drop_last_checkpoint(dir: &std::path::Path) {
     relist(dir, &file, &bytes);
 }
 
+/// Removes every journal entry from the log in `dir`, every other line keeping its bytes, and relists its segments:
+/// the log a release from before the journal writes, for a test of the command seals alone.
+pub fn strip_journal(dir: &std::path::Path) {
+    for (_, path) in crate::log::list_segments(dir).unwrap() {
+        let bytes: Vec<u8> = std::fs::read(&path)
+            .unwrap()
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter(|line| !serde_json::from_slice(line).is_ok_and(|entry| crate::test_support::is_journal(&entry)))
+            .flatten()
+            .copied()
+            .collect();
+        relist(dir, &path.file_name().unwrap().to_string_lossy(), &bytes);
+    }
+}
+
 /// Rewrites the first entry `edit` changes in the segment of the log in `dir` holding `seq`, every
 /// other line keeping its bytes, and relists the segment.
 fn rewrite(dir: &std::path::Path, seq: u64, edit: impl Fn(&mut LogEntry) -> bool) {

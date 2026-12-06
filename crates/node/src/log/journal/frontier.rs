@@ -22,6 +22,7 @@ use engine_wire::PqPublicKey;
 use crate::log::command_seal::{checkpoint_link, command_link};
 use crate::log::segments::list_segments;
 use crate::log::{CheckpointDomain, JournalKey, LogEntry, Offset, offset_of, parse_line, read_lines};
+use crate::sequencer::origin::tail::Tail;
 
 /// How many of the newest segments the walk reads for a place to start: a segment the enclave writes holds a seal a
 /// second, so the newest two hold one unless the log is from a release before the journal.
@@ -35,13 +36,27 @@ pub(crate) struct Own<'a> {
     pub domain: CheckpointDomain,
 }
 
+impl Own<'_> {
+    /// Whether `seal` is one of this enclave's, in its deployment, under its ML-DSA key.
+    pub(crate) fn seals(&self, seal: &crate::log::PqSeal) -> bool {
+        seal.signer == self.signer && seal.domain == self.domain && seal.verify(self.pq).is_ok()
+    }
+}
+
 /// What outside the log vouches for in it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Anchors {
-    /// Checkpoints, by seq and root as the log writes it: the vault's, and a handover's final one.
-    pub checkpoints: Vec<(u64, String)>,
+    /// Checkpoints, by seq and root: the vault's, and a handover's final one.
+    pub checkpoints: Vec<(u64, B256)>,
     /// The highest seq an anchor names: those checkpoints' and the posted log head's.
     pub named: Option<u64>,
+}
+
+impl Anchors {
+    /// Whether an anchor names the checkpoint at `seq` with `root`, however the log spells it.
+    fn names(&self, seq: u64, root: &str) -> bool {
+        root.parse::<B256>().is_ok_and(|root| self.checkpoints.contains(&(seq, root)))
+    }
 }
 
 /// The tail recovery cut: the entries after `after`, which recovery verified, through `through`.
@@ -80,6 +95,45 @@ impl std::fmt::Display for TailUnauthenticated {
 
 impl std::error::Error for TailUnauthenticated {}
 
+/// A replay's read of the log that ended where nothing this enclave holds authenticates it: the host wrote the log
+/// after the start cut its tail (`recover_tail`) and before the replay read it.
+#[derive(Debug)]
+pub(crate) struct EndUnauthenticated(Box<Tail>);
+
+impl std::fmt::Display for EndUnauthenticated {
+    /// What the read ended at.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ended = match self.0.as_ref() {
+            Tail::Mac { at, .. } => format!("a journal MAC at {at} that does not verify under this enclave's key"),
+            Tail::Checkpoint { seq, .. } => format!("the checkpoint at seq {seq}, which no anchor names"),
+            Tail::Seal(seal) => format!("a pq seal of seq {} that is not this enclave's", seal.seq),
+            Tail::Start | Tail::Other => "an entry no journal MAC or seal follows".to_owned(),
+        };
+        write!(f, "the replay's read of the log ended at {ended}: the log changed after its tail was checked")
+    }
+}
+
+impl std::error::Error for EndUnauthenticated {}
+
+/// Requires the end of a replay's read of the log, `tail`, to bind every entry the replay applied to what `own` or
+/// `anchors` authenticate, in the bytes the replay itself read: the log's start, or a snapshot's checkpoint, which
+/// its signature binds; a MAC of `own`'s at its offset over the replay's seal link; a checkpoint an anchor names
+/// with its root, which the replay's state matched; or a seal of `own`'s over the replay's last command, whose seal
+/// link and cumulative prefix the replay matched. The seal link chains every command since the last checkpoint,
+/// whose root binds the state before it, and the prefix every command.
+/// Error cases:
+/// - the read ended anywhere else (`EndUnauthenticated`)
+pub(crate) fn authenticate_end(tail: &Tail, own: &Own<'_>, anchors: &Anchors) -> Result<(), EndUnauthenticated> {
+    let authenticated = match tail {
+        Tail::Start => true,
+        Tail::Mac { at, mac, link } => own.key.verifies(mac, own.domain, *at, *link),
+        Tail::Checkpoint { seq, root } => anchors.names(*seq, root),
+        Tail::Seal(seal) => own.seals(seal),
+        Tail::Other => false,
+    };
+    if authenticated { Ok(()) } else { Err(EndUnauthenticated(Box::new(tail.clone()))) }
+}
+
 /// One complete line of the segments read: where it ends in its file, its offset and its entry.
 struct Line {
     file: usize,
@@ -102,14 +156,24 @@ struct Start {
 ///   segments (`TailUnauthenticated`), with nothing changed
 pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyhow::Result<Option<Cut>> {
     let files = list_segments(dir)?;
-    let first = files.len().saturating_sub(SEGMENTS);
-    let lines = read_window(&files[first..])?;
+    // The newest segments hold a place to start but for small segments, or a quiet log's: the window doubles back
+    // until one is found or it holds the whole log.
+    let mut window = SEGMENTS;
+    let (first, lines, start) = loop {
+        let first = files.len().saturating_sub(window);
+        let lines = read_window(&files[first..])?;
+        let whole = first == 0 && files.first().is_some_and(|(seq, _)| *seq == 0);
+        match start(&lines, own, anchors, whole) {
+            Some(start) => break (first, lines, Some(start)),
+            None if first > 0 => window = window.saturating_mul(2),
+            None => break (first, lines, None),
+        }
+    };
     let Some(last) = lines.last().map(|line| line.offset) else { return Ok(None) };
-    let whole = first == 0 && files.first().is_some_and(|(seq, _)| *seq == 0);
     let unauthenticated = |frontier| TailUnauthenticated { frontier, last, named: anchors.named };
-    // A log none of whose last entries this enclave wrote is no tail a crash left: one from a release before the
-    // journal, unless an anchored checkpoint stands among them.
-    let start = start(&lines, own, anchors, whole).ok_or_else(|| unauthenticated(None))?;
+    // A log none of whose entries this enclave wrote is no tail a crash left: one from a release before the journal,
+    // unless an anchored checkpoint stands in it.
+    let start = start.ok_or_else(|| unauthenticated(None))?;
     let frontier = walk(&lines, &start, own)?.ok_or_else(|| unauthenticated(None))?;
     let after = lines[frontier].offset;
     let entries = lines.len() - (frontier + 1);
@@ -152,37 +216,31 @@ fn read_window(window: &[(u64, PathBuf)]) -> anyhow::Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// The latest place the walk can start: a checkpoint an anchor names with its root, the command one of `own`'s seals
-/// names, or, for a window that is the `whole` log, its start.
+/// The latest place the walk can start, whose line and every line before it the log's hash chains bind to something
+/// outside the window's bytes: a checkpoint an anchor names with its root, or one of `own`'s seals that follows the
+/// command it names with no command between, whose link and cumulative prefix the replay holds every command before
+/// it to; or, for a window that is the `whole` log, its start. A seal another command separates from the one it names
+/// starts nothing: the commands between are covered by no seal.
 fn start(lines: &[Line], own: &Own<'_>, anchors: &Anchors, whole: bool) -> Option<Start> {
-    let mut best: Option<Start> = None;
     for (index, line) in lines.iter().enumerate().rev() {
-        if best.as_ref().is_some_and(|best| best.line.is_some_and(|start| index < start)) {
-            break;
-        }
         let found = match &line.entry {
-            LogEntry::Checkpoint(checkpoint)
-                if anchors.checkpoints.iter().any(|(seq, root)| *seq == checkpoint.seq && *root == checkpoint.root) =>
-            {
+            LogEntry::Checkpoint(checkpoint) if anchors.names(checkpoint.seq, &checkpoint.root) => {
                 checkpoint_link(checkpoint).ok().map(|link| Start { line: Some(index), link })
             }
-            LogEntry::Pq(seal)
-                if seal.signer == own.signer && seal.domain == own.domain && seal.verify(own.pq).is_ok() =>
-            {
-                let command = lines[..index]
-                    .iter()
-                    .rposition(|line| matches!(&line.entry, LogEntry::Command(c) if c.sequenced.seq == seal.seq));
-                command.map(|command| Start { line: Some(command), link: seal.link })
+            LogEntry::Pq(seal) if own.seals(seal) => {
+                let before = lines[..index].iter().rev().find_map(|line| match &line.entry {
+                    LogEntry::Command(command) => Some(command.sequenced.seq),
+                    _ => None,
+                });
+                (before == Some(seal.seq)).then_some(Start { line: Some(index), link: seal.link })
             }
             _ => None,
         };
-        if let Some(found) = found
-            && best.as_ref().is_none_or(|best| found.line > best.line)
-        {
-            best = Some(found);
+        if found.is_some() {
+            return found;
         }
     }
-    best.or_else(|| whole.then_some(Start { line: None, link: B256::ZERO }))
+    whole.then_some(Start { line: None, link: B256::ZERO })
 }
 
 /// The last line the walk from `start` verifies: `start`'s own, or a later MAC under `own`'s key over the link before

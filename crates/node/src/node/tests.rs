@@ -122,7 +122,14 @@ async fn a_genesis_cut_short_stops_the_node_before_it_writes_to_the_log() {
     let refused = timeout(Duration::from_secs(10), run(cfg, telemetry)).await.expect("the node stops in time");
     let err = refused.expect_err("genesis did not finish");
     assert!(format!("{err:#}").contains("did not reach the checkpoint after its house capital credit"), "{err:#}");
-    assert_eq!(files(&dir), before, "the log is as it was found");
+    // The start cuts only the genesis's last batch, which no journal MAC of its own covers, and writes nothing.
+    let changed: Vec<_> = files(&dir).into_iter().filter(|(name, bytes)| before.get(name) != Some(bytes)).collect();
+    let cut = |(name, bytes): &(String, Vec<u8>)| before.get(name).is_some_and(|was| was.starts_with(bytes));
+    assert!(
+        changed.iter().all(cut),
+        "the start wrote to the log: {:?}",
+        changed.iter().map(|c| &c.0).collect::<Vec<_>>()
+    );
 }
 
 /// A genesis the engine would reject, in a config that skipped validation, stops the node with a

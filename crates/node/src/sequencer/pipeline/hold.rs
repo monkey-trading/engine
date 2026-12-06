@@ -217,6 +217,7 @@ impl Sequencer {
     /// Error cases:
     /// - a sync in flight failed, or the log cannot be written or synced
     pub(in crate::sequencer) fn sync_log(&mut self, published: bool) -> anyhow::Result<()> {
+        self.settle_hold()?;
         self.settle()?;
         if published { self.log.sync() } else { self.log.sync_unpublished() }
     }

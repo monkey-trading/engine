@@ -109,8 +109,10 @@ async fn a_copy_that_followed_while_the_predecessor_stopped_takes_only_the_rest_
         }
     }
     let lines: Vec<&[u8]> = tail.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()).collect();
+    // Following took the tail's lines through its first command.
+    let first = lines.iter().position(|line| matches!(serde_json::from_slice(line), Ok(LogEntry::Command(_))));
     let mut followed = Vec::new();
-    for line in &lines[..3] {
+    for line in &lines[..=first.expect("a command in the tail")] {
         followed.extend_from_slice(line);
         followed.push(b'\n');
     }

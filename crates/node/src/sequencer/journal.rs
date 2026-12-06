@@ -7,6 +7,9 @@
 //! one it names; the sequencer's thread waits for one only at a checkpoint, whose seal is asked for beside its state
 //! root, and at the log's end. Nothing is sealed while sequencing is frozen or fenced (`Sequencer::stopped`).
 
+mod hold;
+#[cfg(test)]
+mod hold_tests;
 mod signer;
 
 pub(crate) use signer::Shared as SealsShared;
@@ -55,21 +58,35 @@ pub(super) struct Journal {
     segment: Option<u64>,
     /// The command the last seal appended right after it names: a log head names only such a command.
     sealed: Option<Sealable>,
+    /// The stamp of the first command logged after `sealed`'s.
+    after_sealed: Option<Millis>,
+    /// When the last clean seal was appended, on the sequencer's clock (`hold::CLEAN_INTERVAL`).
+    last_clean_at: Option<std::time::Instant>,
+    /// What the log takes while a clean seal is signed (`hold`).
+    hold: Option<hold::Hold>,
+    /// The interval between seals (`SEAL_INTERVAL`), which a test may shorten.
+    interval: Duration,
+    /// The interval between clean seals under flow (`hold::CLEAN_INTERVAL`), which a test may shorten.
+    clean_interval: Duration,
     /// How long checkpoints waited on their seals, for the wait benchmark.
     #[cfg(test)]
     pub(super) checkpoint_waits: Vec<Duration>,
+    /// How long each hold stood, for the wait benchmark.
+    #[cfg(test)]
+    pub(super) hold_waits: Vec<Duration>,
 }
 
 impl Journal {
     /// The journal of a sequencer whose log's last seal by this key names `previous`, and whose last command, when
-    /// the log ends on one, is `last`, starting the `pq-seal` thread. `sealed` is the last command a seal names.
+    /// the log ends on one, is `last`, starting the `pq-seal` thread. `sealed` is where a log head stands, and
+    /// `after_sealed` the stamp of the first command after it.
     /// Error cases:
     /// - the thread cannot start
     pub(super) fn recovered(
         key: &EnclaveKey,
         previous: Option<u64>,
         last: Option<Sealable>,
-        sealed: Option<Sealable>,
+        (sealed, after_sealed): (Option<Sealable>, Option<Millis>),
     ) -> anyhow::Result<Self> {
         Ok(Self {
             key: Some(key.journal_mac_key()),
@@ -83,8 +100,15 @@ impl Journal {
             asked: VecDeque::new(),
             segment: None,
             sealed,
+            after_sealed,
+            last_clean_at: None,
+            hold: None,
+            interval: SEAL_INTERVAL,
+            clean_interval: hold::CLEAN_INTERVAL,
             #[cfg(test)]
             checkpoint_waits: Vec::new(),
+            #[cfg(test)]
+            hold_waits: Vec::new(),
         })
     }
 
@@ -104,6 +128,21 @@ impl Journal {
         self.key.is_some()
     }
 
+    /// Whether a clean seal is being signed and the log's entries after its command are held (`hold`).
+    pub(super) fn holding(&self) -> bool {
+        self.hold.is_some()
+    }
+
+    /// Whether the hold holds a command (`hold::Hold::holds_command`).
+    pub(super) fn holds_command(&self) -> bool {
+        self.hold.as_ref().is_some_and(hold::Hold::holds_command)
+    }
+
+    /// The stamps of the first and last commands logged after the one a head stands at (`sealed`), if any.
+    pub(super) fn past(&self) -> Option<(Millis, Millis)> {
+        Some((self.after_sealed?, self.last?.ts))
+    }
+
     /// Whether a command no seal has been asked for is logged.
     fn uncovered(&self) -> bool {
         self.last.is_some_and(|last| self.previous.is_none_or(|previous| last.seq > previous))
@@ -117,10 +156,26 @@ impl Sequencer {
         (self.journal.key, self.journal.signer) = (None, None);
     }
 
+    /// Seals at every batch's end that a seal is due at, for a test's log of many seals.
+    #[cfg(test)]
+    pub(crate) fn seal_every_batch(&mut self) {
+        self.journal.interval = Duration::ZERO;
+    }
+
+    /// Holds a clean seal into place at every batch's end of the loop, for a benchmark of what a price waits behind
+    /// one (`hold`).
+    #[cfg(test)]
+    pub(crate) fn hold_every_batch(&mut self) {
+        self.journal.clean_interval = Duration::ZERO;
+    }
+
     /// Notes the command just logged, at `seq` with seal link `link`, cumulative prefix `prefix` and stamp `ts`.
     pub(super) fn journal_command(&mut self, seq: u64, link: B256, prefix: B256, ts: Millis) {
         self.journal.last = Some(Sealable { seq, link, prefix, ts });
         self.journal.unmacced = true;
+        if self.journal.after_sealed.is_none() && self.journal.sealed.is_some_and(|sealed| seq > sealed.seq) {
+            self.journal.after_sealed = Some(ts);
+        }
     }
 
     /// Notes an entry other than a command or a `mac` just appended.
@@ -136,15 +191,24 @@ impl Sequencer {
     }
 
     /// At a batch's end, before it is staged: appends the seals signed so far, asks for one when due, and ends the
-    /// batch with a `mac` when it wrote an entry.
+    /// batch with a `mac` when it wrote an entry. With `may_hold`, a clean seal due (`hold`) is asked for over the
+    /// batch's last command and what the log takes after it is held. Whether the batch's own entries are held, by a
+    /// hold that stood before its end and still does.
     /// Error cases:
     /// - a seal failed to sign, or the log cannot be written
-    pub(super) fn journal_batch_end(&mut self) -> anyhow::Result<()> {
+    pub(super) fn journal_batch_end(&mut self, may_hold: bool) -> anyhow::Result<bool> {
+        let held = self.journal.holding();
         self.take_seals()?;
-        if self.seal_due() {
+        let clean = may_hold && self.clean_due();
+        if clean || self.seal_due() {
             self.ask_seal()?;
         }
-        self.append_mac()
+        self.append_mac()?;
+        let held = held && self.journal.holding();
+        if clean {
+            self.start_hold();
+        }
+        Ok(held)
     }
 
     /// The loop's wake-up for the journal: appends the seals signed so far, and asks for one when due.
@@ -164,7 +228,7 @@ impl Sequencer {
         let journal = &self.journal;
         let idle = journal.signer.is_some() && journal.asked.is_empty() && journal.uncovered() && self.may_seal();
         let since = |at| self.clock.instant().saturating_duration_since(at);
-        let left = journal.asked_at.map_or(Duration::ZERO, |at| SEAL_INTERVAL.saturating_sub(since(at)));
+        let left = journal.asked_at.map_or(Duration::ZERO, |at| journal.interval.saturating_sub(since(at)));
         idle.then(|| TokioInstant::now() + left)
     }
 
@@ -173,6 +237,7 @@ impl Sequencer {
     /// Error cases:
     /// - the thread has ended
     pub(super) fn seal_before_confirmation(&mut self) -> anyhow::Result<()> {
+        self.settle_hold()?;
         if self.stopped() { Ok(()) } else { self.ask_checkpoint_seal().map(drop) }
     }
 
@@ -182,6 +247,7 @@ impl Sequencer {
     /// Error cases:
     /// - the root cannot be computed, a seal failed to sign, or the log cannot be written
     pub(super) fn sealed_root(&mut self, seq: u64) -> anyhow::Result<Option<[u8; 32]>> {
+        self.settle_hold()?;
         if !self.ask_checkpoint_seal()? {
             return Ok(None);
         }
@@ -231,6 +297,7 @@ impl Sequencer {
     /// Error cases:
     /// - a seal failed to sign, or the thread ended, or the log cannot be written
     pub(super) fn seal_log_end(&mut self) -> anyhow::Result<()> {
+        self.settle_hold()?;
         self.ask_checkpoint_seal()?;
         self.drain_seals()
     }
@@ -254,6 +321,10 @@ impl Sequencer {
         while let Some(seal) = self.journal.signer.as_ref().and_then(signer::Signer::try_take) {
             self.append_seal(seal?)?;
         }
+        // A thread that ended, as on a panic, with a seal asked for stops the sequencer at once: the commands after
+        // its last seal would otherwise be acknowledged under ECDSA alone until the next checkpoint's wait.
+        let ended = self.journal.signer.as_ref().is_some_and(signer::Signer::ended);
+        ensure!(!(ended && !self.journal.asked.is_empty()), "the pq-seal thread ended with a seal asked for");
         Ok(())
     }
 
@@ -264,7 +335,7 @@ impl Sequencer {
         journal.signer.is_some()
             && journal.asked.is_empty()
             && journal.uncovered()
-            && journal.asked_at.is_none_or(|at| self.clock.instant().saturating_duration_since(at) >= SEAL_INTERVAL)
+            && journal.asked_at.is_none_or(|at| self.clock.instant().saturating_duration_since(at) >= journal.interval)
             && self.may_seal()
     }
 
@@ -307,16 +378,26 @@ impl Sequencer {
         ensure!(asked.seq == seal.seq, "the pq-seal thread returned seq {} for seq {}", seal.seq, asked.seq);
         let segment = self.log.open_segment();
         if self.journal.segment != segment {
-            self.record(LogEntry::Signer(SignerKey::of(seal.signer, self.key.pq_public_key())))?;
+            self.record_direct(LogEntry::Signer(SignerKey::of(seal.signer, self.key.pq_public_key())))?;
             self.journal.segment = segment;
         }
-        self.record(LogEntry::Pq(seal))?;
+        self.record_direct(LogEntry::Pq(seal))?;
         // A head stands only where a seal follows its command with no command between, so a promotion that goes
-        // on from it keeps every run end sealed (`Cover::clean`).
-        if self.journal.last.is_some_and(|last| last.seq == asked.seq) {
-            self.journal.sealed = Some(asked);
+        // on from it keeps every run end sealed (`Cover::clean`): a held seal, which the held entries follow, or one
+        // over the last command.
+        let hold = self.journal.hold.take();
+        let released = hold.as_ref().is_some_and(|hold| hold.seq() == asked.seq);
+        if released || self.journal.last.is_some_and(|last| last.seq == asked.seq) {
+            (self.journal.sealed, self.journal.after_sealed) = (Some(asked), None);
+            self.journal.last_clean_at = Some(self.clock.instant());
         }
-        Ok(())
+        match hold {
+            Some(hold) if released => self.release_hold(hold),
+            hold => {
+                self.journal.hold = hold;
+                Ok(())
+            }
+        }
     }
 
     /// Ends what has been appended with a `mac` over the link after it, at the offset it takes, when an entry has been
@@ -324,9 +405,15 @@ impl Sequencer {
     /// Error cases:
     /// - the log cannot be written
     fn append_mac(&mut self) -> anyhow::Result<()> {
+        if self.journal.hold.as_ref().is_some_and(|hold| !hold.holds_command()) && self.journal.unmacced {
+            self.settle_hold()?;
+        }
         let Some(key) = self.journal.key.as_ref().filter(|_| self.journal.unmacced) else { return Ok(()) };
-        let Some(at) = self.log.last_offset().filter(|_| self.log.takes_non_command()).map(crate::log::Offset::next)
-        else {
+        let last = match &self.journal.hold {
+            Some(hold) => hold.last(),
+            None => self.log.last_offset().filter(|_| self.log.takes_non_command()),
+        };
+        let Some(at) = last.map(crate::log::Offset::next) else {
             return Ok(());
         };
         let mac = key.entry(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, at, self.command_link);

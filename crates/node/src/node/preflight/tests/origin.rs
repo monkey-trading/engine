@@ -28,6 +28,8 @@ async fn uncovered_ordinary_tail_preserves_missing_corrupt_and_wal_history() {
         writer.append(&LogEntry::Command(CommandEntry { sequenced, events: Some(events), seal: None })).unwrap();
         writer.sync().unwrap();
         drop(writer);
+        // The enclave's journal covers the unsealed command, so only its missing seal is in question.
+        crate::test_support::end_with_mac(&cfg.node.log_dir);
         let mut connection = None;
         if history_kind > 0 {
             std::fs::create_dir_all(&cfg.history.dir).unwrap();

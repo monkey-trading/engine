@@ -230,6 +230,12 @@ pub(crate) fn old_genesis_log(
 /// credit of 100 and a withdrawal of 30 by the access test account, each approval authorized as mock custody
 /// authorizes it once a checkpoint covers it, and four ticks and a checkpoint.
 pub(crate) fn write_funded_log(dir: &Path, rounds: usize) {
+    write_funded_log_sealing(dir, rounds, 0);
+}
+
+/// `write_funded_log`, then `sealed` ticks before its last checkpoint, each sealed as it is logged: a log holding
+/// more `pq` seals past its middle checkpoint than a node writes in `sealed` seconds of flow.
+pub(crate) fn write_funded_log_sealing(dir: &Path, rounds: usize, sealed: usize) {
     use crate::clock::{Clock, SystemClock};
     use crate::sequencer::margin_tests::prices;
     use crate::test_support::{access, empty_custody_frontier};
@@ -266,6 +272,10 @@ pub(crate) fn write_funded_log(dir: &Path, rounds: usize) {
             seq.sequence(Command::Tick).expect("logged");
         }
         seq.checkpoint().expect("a checkpoint");
+    }
+    for _ in 0..sealed {
+        seq.sequence(Command::Tick).expect("logged");
+        seq.seal_log_end().expect("the tick is sealed");
     }
     seq.checkpoint().expect("the last checkpoint");
     seq.flush().expect("the log syncs");

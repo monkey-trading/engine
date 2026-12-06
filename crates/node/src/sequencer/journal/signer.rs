@@ -82,6 +82,11 @@ impl Signer {
         }
     }
 
+    /// Whether the thread has ended: a seal still asked for then never comes.
+    pub(super) fn ended(&self) -> bool {
+        self.shared.closed.load(Ordering::Acquire)
+    }
+
     /// What the sequencer's loop waits on for a signed seal.
     pub(super) fn shared(&self) -> Arc<Shared> {
         self.shared.clone()

@@ -397,10 +397,13 @@ anyone can replay them.
 
    The command prints a line that begins `verified:` and names the number of instructions and
    checkpoints, the final root, the protocol versions, and the operator. A second line names the
-   checkpoint signers. Any other ending is a failure.
+   checkpoint signers, and the last says how far the signers' ML-DSA seals cover the log: `PQ-covered
+   through seq N; M commands after it`, or that the cover is unchecked when no identity was given. Any
+   other ending is a failure.
 
 `replay` verifies every checkpoint's root and signature. To pin the signer as well, add
-`--signer $SIGNER`. For a log whose signer has changed, give one `--attestation` and `--release`
+`--signer $SIGNER --pq-key pq-key`, with the key file step 2 of [The trading server's attested key and its
+pin](#the-trading-servers-attested-key-and-its-pin) writes; `--signer` alone is refused. For a log whose signer has changed, give one `--attestation` and `--release`
 pair for each signer, in order. For the alpha deployment, whose releases from before the hybrid
 identity attest v1 bundles, add `--classical-only`. Never add it for another deployment, whose
 attestations are v2 bundles: the flag lets a server drop its ML-DSA key by serving an earlier

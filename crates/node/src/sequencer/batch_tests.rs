@@ -187,7 +187,8 @@ fn frozen_checkpoint_entries_and_stamps_are_refused() {
     let mut seq = seq;
     assert!(seq.sequence(Command::Tick).unwrap().is_some(), "the command before the freeze stamps");
     seq.flush().unwrap();
-    let entries = || log_entries(&dir);
+    // A seal asked for before the freeze, over a command already logged, may still be appended with its MAC.
+    let entries = || crate::test_support::without_journal(log_entries(&dir));
     let before = entries().len();
     freeze.freeze();
     assert!(

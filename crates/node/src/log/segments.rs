@@ -133,6 +133,9 @@ pub struct LogWriter {
     /// A listing failed and the manifest could not be cut back to its durable length, so the
     /// listing may be on disk: nothing more is appended to the segment it lists.
     pub(super) listing_unsettled: bool,
+    /// The open segment as it stood right after its last checkpoint, while only journal MACs follow it: the batch
+    /// that wrote the checkpoint ends with its MAC, and a cache captured later stands at the checkpoint.
+    pub(super) at_checkpoint: Option<crate::log::ActivePrefix>,
     /// File syncs since the writer opened, for sync-budget assertions in tests.
     #[cfg(test)]
     pub(super) syncs: usize,
@@ -311,6 +314,7 @@ impl SegmentedLog {
             taken_seals: 0,
             handed: 0,
             listing_unsettled: false,
+            at_checkpoint: None,
             #[cfg(test)]
             syncs: 0,
             #[cfg(test)]

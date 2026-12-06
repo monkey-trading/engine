@@ -165,6 +165,10 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
         let mut end = 0u64;
         let mut n = 0usize;
         while reader.read_until(b'\n', &mut line).context("reading segment")? > 0 {
+            // A line a crash cut short past the checkpoint goes with the rest of what the cut drops.
+            if target.is_some() && !line.ends_with(b"\n") {
+                break;
+            }
             ensure!(line.ends_with(b"\n"), "{} ends mid-line", path.display());
             let entry = parse_line(n, &line)?;
             // The journal MACs right after the checkpoint stay with it: they cover nothing past it.

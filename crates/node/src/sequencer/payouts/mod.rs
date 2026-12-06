@@ -327,6 +327,7 @@ impl Sequencer {
         // get a signature when the batch is released, and the payouts read answers with it then too.
         // Otherwise one sync per released batch, not per authorization.
         if batch > 0 && self.pipeline.is_none() {
+            self.settle_hold()?;
             self.log.sync()?;
         }
         Ok(())

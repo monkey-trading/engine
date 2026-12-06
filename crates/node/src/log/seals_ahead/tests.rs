@@ -257,6 +257,50 @@ impl UnderDev {
     }
 }
 
+/// A replay that takes no `pq` pairing, as one that holds no ML-DSA key, or the log-head prefix pass, which reads no
+/// seals, never holds the reader up: past the pairing queue's bound the seals go unpaired, and every command seal's
+/// verdict still comes from the workers.
+#[test]
+fn seals_no_replay_takes_never_hold_the_reader_up() {
+    let path = log_file("seals-ahead-unpaired-pq");
+    let key = EnclaveKey::test_key();
+    let mut entries = Vec::new();
+    let mut previous = None;
+    for (index, entry) in sealed(&key, 0..200, 1_000).into_iter().enumerate() {
+        let LogEntry::Command(command) = &entry else { unreachable!() };
+        let seq = command.sequenced.seq;
+        entries.push(entry);
+        if index == 0 {
+            entries.push(LogEntry::Signer(crate::log::SignerKey::of(AccountId(key.address()), key.pq_public_key())));
+        }
+        let mut seal = PqSeal {
+            signer: AccountId(key.address()),
+            domain: DOMAIN,
+            seq,
+            link: B256::from([1; 32]),
+            prefix: B256::from([2; 32]),
+            previous,
+            signature: String::new(),
+        };
+        seal.signature = key.sign_pq(seal.digest()).unwrap();
+        entries.push(LogEntry::Pq(seal));
+        previous = Some(seq);
+    }
+    write_file(&path, &entries);
+    let (done, finished) = std::sync::mpsc::channel();
+    let commands = seals_with_links(&entries, B256::default());
+    std::thread::spawn(move || {
+        let mut ahead =
+            SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
+        for (seq, seal, link) in commands {
+            ahead.verify(seq, &seal, link).unwrap();
+        }
+        let _ = done.send(ahead.ahead);
+    });
+    let ahead = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
+    assert_eq!(ahead, 200, "every command seal's verdict came from the workers");
+}
+
 /// A log file in a new scratch directory named `name`.
 fn log_file(name: &str) -> PathBuf {
     let dir = scratch_dir(name);

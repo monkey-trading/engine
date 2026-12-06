@@ -278,9 +278,10 @@ impl Sequencer {
         // A recovery that went on from a snapshot past this key's last seal reads it from the log.
         let previous = match cover.last_seal(&AccountId(key.address())) {
             Some(previous) => Some(previous),
-            None => crate::log::journal::last_seal(cfg.log_dir, AccountId(key.address()))?,
+            None => crate::log::journal::last_seal(cfg.log_dir, AccountId(key.address()), key.pq_public_key())?,
         };
-        let journal = journal::Journal::recovered(&key, previous, cover.last_command(), cover.clean())?;
+        let journal =
+            journal::Journal::recovered(&key, previous, cover.last_command(), (cover.head(), cover.after_head()))?;
         let mut sequencer = Self {
             legacy_deposits,
             legacy_approvals,

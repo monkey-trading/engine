@@ -187,7 +187,7 @@ async fn a_confirmation_from_another_set_signs_no_head() {
     drive.clock.advance(Duration::from_secs(1));
     tokio::time::sleep(Duration::from_secs(30)).await;
     assert!(chain.posts_v2().is_empty(), "set 1's confirmation signed a head for a turn of set 2");
-    let released = Released { head: at(5), stamp: stamp(5) };
+    let released = Released { head: at(5), stamp: stamp(5), past: None };
     let confirmer = Address::repeat_byte(0xc2);
     drive.signing.send_replace(Signing::Confirmed(Signable {
         released,
@@ -226,7 +226,8 @@ async fn a_tip_from_another_set_signs_no_head() {
 #[tokio::test(start_paused = true)]
 async fn past_its_boundary_a_permission_signs_no_head_whatever_read_renewed_the_gate() {
     let confirmed = |seq, until| {
-        let (released, confirmer) = (Released { head: at(seq), stamp: stamp(seq) }, Address::repeat_byte(0xc1));
+        let (released, confirmer) =
+            (Released { head: at(seq), stamp: stamp(seq), past: None }, Address::repeat_byte(0xc1));
         Signing::Confirmed(Signable { released, confirmer, scope: Some((1, 1)), until })
     };
     let exempt = |_, until| Signing::Tip(Some((1, 1)), until);
@@ -371,13 +372,13 @@ async fn a_restored_copy_freezes_at_its_first_read_of_the_holders_conflicting_he
 impl Drive {
     /// Releases the log's tip at `seq`.
     fn release(&self, seq: u64) {
-        self.released.send_replace(Released { head: at(seq), stamp: stamp(seq) });
+        self.released.send_replace(Released { head: at(seq), stamp: stamp(seq), past: None });
         self.tip.send_replace(at(seq));
     }
 
     /// A member at `member` (its address bytes) confirmed `seq`.
     fn confirm(&self, seq: u64, member: u8) {
-        let released = Released { head: at(seq), stamp: stamp(seq) };
+        let released = Released { head: at(seq), stamp: stamp(seq), past: None };
         let confirmer = Address::repeat_byte(member);
         self.signing.send_replace(Signing::Confirmed(Signable {
             released,
