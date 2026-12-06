@@ -9,6 +9,7 @@ import {TimelockController} from "@openzeppelin-contracts/governance/TimelockCon
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// A contract under the timelock that is no vault: it answers `governance()` but not `checkpointSigner()`.
 contract GovernedOnly {
@@ -42,8 +43,17 @@ contract MonkeyMinterTest is GovernanceTest {
 
     function setUp() public {
         governance = _deployGovernance();
-        vault =
-            new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         minter = new MonkeyMinter(governance, BUDGET);
         monkey = minter.monkey();
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
@@ -94,8 +104,17 @@ contract MonkeyMinterTest is GovernanceTest {
         fresh.setVault(Vault(makeAddr("no code")));
         // A vault under another timelock, which this one could never move the minter off.
         TimelockController other = _deployGovernance();
-        Vault foreign =
-            new Vault(IERC20(address(1)), vm.addr(KEY), other, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault foreign = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            other,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         vm.expectRevert(MonkeyMinter.InvalidVault.selector);
         vm.prank(address(governance));
         fresh.setVault(foreign);
@@ -125,7 +144,15 @@ contract MonkeyMinterTest is GovernanceTest {
 
     function testTheVaultMovesOnlyOnceItsSignerIsRetired() public {
         Vault next = new Vault(
-            IERC20(address(1)), vm.addr(KEY + 1), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER
+            IERC20(address(1)),
+            vm.addr(KEY + 1),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
         );
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.SignerLive.selector, vm.addr(KEY)));
         vm.prank(address(governance));
@@ -133,7 +160,7 @@ contract MonkeyMinterTest is GovernanceTest {
 
         // A rotation leaves a live signer, which still refuses the move.
         vm.prank(address(governance));
-        vault.setSigner(vm.addr(KEY + 2));
+        vault.setSigner(vm.addr(KEY + 2), TEST_PQ_KEY);
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.SignerLive.selector, vm.addr(KEY + 2)));
         vm.prank(address(governance));
         minter.setVault(next);
@@ -305,6 +332,6 @@ contract MonkeyMinterTest is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 }

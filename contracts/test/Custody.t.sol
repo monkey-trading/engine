@@ -7,6 +7,7 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The registry's vault and schedule, named together by the timelock and moved to another pair only
 /// while rotation is off and no drawn turn of either schedule runs; the pair it leaves cannot act on the
@@ -168,7 +169,7 @@ contract CustodyTest is ScheduleTest {
         vm.prank(address(governance));
         registry.setCustody(address(next), nextSchedule);
         // A new signer is live too.
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(NEXT_KEY + 1))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(NEXT_KEY + 1), TEST_PQ_KEY)));
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.VaultSignerLive.selector, vm.addr(NEXT_KEY + 1)));
         vm.prank(address(governance));
         registry.setCustody(address(next), nextSchedule);
@@ -333,7 +334,17 @@ contract CustodyTest is ScheduleTest {
     }
 
     function _newVault(uint256 key) private returns (Vault) {
-        return new Vault(new MockUSDC(), vm.addr(key), governance, multisig, 7 days, 3 days, 1 days);
+        return new Vault(
+            new MockUSDC(),
+            vm.addr(key),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
     }
 
     /// @dev A schedule for this registry and the receiver, over `heads`, with the test heartbeat rule.

@@ -317,7 +317,7 @@ Use this procedure once, before the first deployment. **Changes the live system.
 approve each deployment. The constructor values are in
 [production-deployment.toml](production-deployment.toml).
 
-**Plan the addresses after step 1, before step 2.** Step 4 records the first release's configuration
+**Plan the addresses after step 2, before step 3.** Step 5 records the first release's configuration
 hash in the registry, and that configuration names the vault, the minter, the registry, its staking
 contract and the contracts that [Deploy the rotation contracts](#deploy-the-rotation-contracts)
 deploys. Deploy those eight contracts on Arbitrum from one deployer account that sends nothing else in
@@ -346,7 +346,7 @@ mirrors no turn.
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
 - `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
-- `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 6, beside the
+- `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 7, beside the
   code hashes the release configurations already pin.
 
 After each deployment, check that the address it printed is the planned one. **If one differs, stop:
@@ -361,31 +361,68 @@ again before the registry records it.**
    belong to the intended multisig, so verify both yourself.** Later changes to the delay or the
    roles go through the timelock's own governance. Keep the intended delay and proposer policy.
 
-2. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer, which
-   is a placeholder until [First deployment](#first-deployment) registers the enclave's address; the
-   timelock; the multisig as guardian; and the `[vault]` values `exit_period`, `claim_window` and
-   `stale_after`. **The placeholder must be an address whose private key nobody holds.** Until the
-   enclave's address replaces it, the placeholder is the only key whose checkpoints the vault accepts,
-   so a key for it could post a root of its own, pay itself any USDC deposited, and, once the minter
-   follows the vault, mint MONKEY up to the cap. Derive it from a public phrase, so that nobody can
-   have chosen it with a key:
+2. Deploy the vault's ML-DSA-65 verifier, from any account but the deployer, whose nonces the plan
+   above fixes. The vault checks each checkpoint's and withdrawal's ML-DSA signature through it. From
+   `contracts/` in a checkout of the release's commit, deploy four contracts in this order:
+
+   - the Keccak-f[1600] helper, as its runtime stands, which the verifier binds by code hash
+     (4,716,322 gas on Anvil):
+
+     ```shell
+     RUNTIME=$(tr -d '\n' < src/pq/f1600/f1600_170.hex)
+     cast send --rpc-url $RPC --account <account> --create 0x61$(printf '%04x' $(( ${#RUNTIME} / 2 )))8061000b5f395ff3$RUNTIME
+     cast keccak $(cast code <helper address> --rpc-url $RPC)
+     ```
+
+     The hash is `0x4afb4435879cdf8e50474c7aab2bc3a679caed432550ad6dba64f509309a817b`;
+   - the verifier, ZKNoxHQ/ETHDILITHIUM's ML-DSA-65 verifier at `4c370bb`, vendored in `src/pq/zknox/`
+     (5,242,460 gas):
+     `forge create src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args <helper address>`;
+   - the key store, which expands each key on chain into the blob the verifier reads (2,044,195 gas):
+     `forge create src/pq/PqKeyStore.sol:PqKeyStore --constructor-args <helper address>`;
+   - `PqVerifier` over the two (349,011 gas):
+     `forge create src/PqVerifier.sol:PqVerifier --constructor-args <verifier address> <key store address>`.
+
+   Each `forge create` takes `--rpc-url $RPC --account <account> --broadcast`. The verifier and the key
+   store revert with `BadHelper` when the helper's code is not the pinned one. Set `PQ_KEY_STORE` to the
+   key store's address and `PQ_VERIFIER` to `PqVerifier`'s, and check them before step 3:
+
+   ```shell
+   cast call $PQ_VERIFIER 'keyStore()(address)' --rpc-url $RPC
+   cast call $PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
+   ```
+
+   The commands print `$PQ_KEY_STORE` and the verifier's address.
+
+3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair, an
+   address and a PQ key id, which are placeholders until [First deployment](#first-deployment) registers
+   the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; and the `[vault]` values
+   `exit_period`, `claim_window` and `stale_after`. **The placeholders must be an address whose private
+   key nobody holds and a key id that no ML-DSA key hashes to.** Until the enclave's pair replaces it,
+   the placeholder pair is the only one whose checkpoints the vault accepts, so its keys could post a
+   root of their own, pay themselves any USDC deposited, and, once the minter follows the vault, mint
+   MONKEY up to the cap. Derive both from public phrases, so that nobody can have chosen them with a
+   key:
 
    ```shell
    PLACEHOLDER=$(cast to-check-sum-address 0x$(cast keccak 'vault placeholder signer' | cut -c 27-66))
+   PLACEHOLDER_PQ=$(cast keccak 'vault placeholder ML-DSA key')
    ```
 
-   Pass `$PLACEHOLDER` as the signer. The vault deploys its exit verifier itself. The constructor reverts with
+   Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault deploys its exit verifier
+   itself. The constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when
+   `$PQ_VERIFIER` has no code, and with
    `InvalidGovernance` when the timelock has no code or no delay. It reverts with `InvalidExitSchedule` when the exit period is no longer than the delay,
    when the claim window or the staleness limit is zero, or when the staleness limit is longer than
    the exit period. A new vault starts empty. No balance, accepted root or used nonce carries over
    from another vault, and the trading server reads the new vault's signer epoch and reconciles
    against it before it releases any withdrawal authorisation.
 
-3. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock and the `[minter]` value
+4. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock and the `[minter]` value
    `period_budget`. It deploys the MONKEY token, capped at `2 x 26,280 x period_budget`. The
    constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and with
    `InvalidPeriodBudget` for a budget of zero or one whose cap would not fit 128 bits. It mints
-   nothing until the timelock names the vault in step 5. From `contracts/` in a checkout of the
+   nothing until the timelock names the vault in step 6. From `contracts/` in a checkout of the
    release's commit:
 
    ```shell
@@ -394,9 +431,9 @@ again before the registry records it.**
 
    Set `MINTER` to the address that the command prints, which must be the planned one.
 
-4. Deploy `OperatorRegistry`, with these constructor arguments in this order:
+5. Deploy `OperatorRegistry`, with these constructor arguments in this order:
 
-   - the MONKEY token that the minter deployed in step 3, whose address
+   - the MONKEY token that the minter deployed in step 4, whose address
      `cast call $MINTER 'monkey()(address)' --rpc-url $RPC` prints;
    - the `[staking]` values `cooldown` and `epoch`, in seconds, as `cooldownSeconds_` and
      `epochSeconds_`, with which the registry deploys the `Staking` contract;
@@ -412,14 +449,14 @@ again before the registry records it.**
    with `ZeroAddress` when the initial admin key is zero. It reverts with `InvalidBounds` when the
    bounds are not valid, and with `ParameterOutOfBounds` when a parameter lies outside them.
 
-5. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
+6. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
    describes. The vault's registry can be set only once. The minter takes only a vault under the same
    timelock, and moves to another vault only once the guardian has retired the current vault's signer. The registry names the vault with the schedule,
    in step 4 of [Deploy the rotation contracts](#deploy-the-rotation-contracts).
 
-6. Deploy `SubAccountFactory` from any account but the deployer, whose nonces the plan above fixes. It
+7. Deploy `SubAccountFactory` from any account but the deployer, whose nonces the plan above fixes. It
    takes no constructor arguments and has no owner, and its sub-accounts' addresses depend only on its
    own address and the clone init-code hash it reports:
 
@@ -683,23 +720,21 @@ Before step 1, complete and check each of the following:
    member's file, such as `config staging.toml`, in staging. The configuration it names is the `[config_hashes]` entry
    whose hash is `$CONFIG_HASH`.
 
-5. **Register the signer.** The timelock calls `setSigner($SIGNER)`, with these values:
+5. **Register the signer.** Deploy the enclave's ML-DSA key blob, check it, and have the timelock call
+   `setSigner($SIGNER, $PQ_KEY_ID)`, as
+   [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
 
-   ```shell
-   TARGET=$VAULT
-   DATA=$(cast calldata 'setSigner(address)' $SIGNER)
-   ```
+   **Changes the live system.** The owner must approve the blob's deployment and this contract call,
+   and the multisig signs it. `setSigner` raises `signerEpoch`.
 
-   **Changes the live system.** The owner must approve this contract call, and the multisig signs
-   it. `setSigner` raises `signerEpoch`.
-
-   Confirm the signer:
+   Confirm the signer pair:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
+   cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC
    ```
 
-   The command prints `$SIGNER`. Once the block is `finalized`, the trading server starts by itself.
+   The commands print `$SIGNER` and `$PQ_KEY_ID`. Once the block is `finalized`, the trading server starts by itself.
    It reads the vault every `checkpoints.retry_interval`, so `signer_unregistered` resolves within
    seconds of finality, and `/v1/markets` answers once the trading server has recovered its log.
 
@@ -1116,11 +1151,11 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault takes its
    registry once, so a new registry needs a new vault and every contract that names the vault, the
    registry or the schedule. Keep the Safe, the timelock, the mock USDC, the seed relay and
-   receiver, and the sub-account factory. Deploy the rest from a deployer key that has sent nothing,
+   receiver, the sub-account factory, and the vault's ML-DSA-65 verifier and key store. Deploy the rest from a deployer key that has sent nothing,
    so that each address is known before its deployment, in this order: the vault, the minter, the
    registry, the log heads, the operator schedule, the parameter vote, the fault proof, and the
    registry lens, whose only constructor argument is the registry. Wire them in one timelock batch
-   with the calls in step 5 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
+   with the calls in step 6 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
    [Deploy the rotation contracts](#deploy-the-rotation-contracts). Name the new addresses in the
    three configurations, list the new vault, log heads, schedule and registry in the host's
    `relay.json` and the vault in `screen.json`, and run step 1 again with new data and log disks for

@@ -11,6 +11,7 @@ import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
 import {ExitVerifier, HELD_DEPOSIT_LEAF, PENDING_DEPOSIT_LEAF} from "./ExitVerifier.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
+import {PqVerifier} from "./PqVerifier.sol";
 
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits
@@ -34,11 +35,15 @@ import {OperatorRegistry} from "./OperatorRegistry.sol";
 /// refunds it owes and the held principal it keeps, and the timelock may release the rest. Deposits
 /// the root does not hold, or holds pending, are refunded to their payers. Neither pause nor the
 /// signer epoch applies to the exit.
+/// @notice Each signer epoch's signer is a pair: the enclave's address and the PQ key id of its ML-DSA-65
+/// key, keccak256 of the public key. A checkpoint or withdrawal carries both signatures over its digest,
+/// ECDSA's checked first and then the ML-DSA one through `pqVerifier`. An epoch a promotion began holds no
+/// PQ key and checks ECDSA alone; one that holds a key never accepts ECDSA alone.
 /// @dev The attested signer authorizes checkpoints, withdrawals, and distribution claims; the
 /// deployment's multisig controls signer rotation and pauses through its timelock, and as the
 /// guardian may pause withdrawals for a week or retire the signer without the timelock's delay;
-/// the timelock also names the enclave release that holds the signer's key. This contract is not
-/// upgradeable. Every entry point that moves tokens is non-reentrant.
+/// the timelock also names the enclave release that holds the signer's key, and the `PqVerifier`.
+/// This contract is not upgradeable. Every entry point that moves tokens is non-reentrant.
 contract Vault is ReentrancyGuardTransient, EIP712 {
     using SafeERC20 for IERC20;
 
@@ -116,6 +121,11 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     uint64 public signerEpoch = 1;
     /// @notice Historical signer identity for replay; custody still requires the current signer.
     mapping(uint64 epoch => address signer) public signerAtEpoch;
+    /// @notice Each epoch's PQ key id, keccak256 of its signer's ML-DSA-65 public key; zero for an epoch a
+    /// promotion began, which checks ECDSA alone.
+    mapping(uint64 epoch => bytes32 keyId) public signerPqAtEpoch;
+    /// @notice The ML-DSA-65 verifier, which only the timelock repoints.
+    PqVerifier public pqVerifier;
     /// @notice The block time of the last signer change: deployment, `setSigner` or `promoteSigner`.
     /// The schedule's count of missed heartbeats starts again at its slot.
     uint64 public signerSince;
@@ -224,7 +234,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     event CheckpointPosted(uint64 indexed seq, bytes32 root, bytes signature);
     /// @notice The approval's full identity, for the node's reconciliation.
     event WithdrawalPaid(address indexed account, uint256 amount, uint64 indexed nonce, uint64 approvedSeq);
-    event SignerChanged(address indexed previousSigner, address indexed signer, uint64 signerEpoch);
+    event SignerChanged(address indexed previousSigner, address indexed signer, bytes32 signerPq, uint64 signerEpoch);
+    /// @notice The timelock pointed the vault at another ML-DSA-65 verifier.
+    event PqVerifierChanged(address indexed previous, address indexed pqVerifier);
     event PausesChanged(bool depositsPaused, bool withdrawalsPaused);
     /// @notice The guardian paused withdrawals until `until`, its `pauses`-th pause.
     event GuardianPausedWithdrawals(uint256 until, uint256 pauses);
@@ -272,6 +284,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     error InvalidAmount(uint256 amount);
     error CheckpointNotExtended();
     error InvalidCheckpointSigner();
+    error InvalidPqSignature();
+    error NoPqKey();
     error CheckpointParentMismatch();
     error UnsupportedChain();
     error InvalidGovernance();
@@ -310,6 +324,10 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     error NotTheRegisteredEnclave(address signer, address enclave);
     error UnauthorizedSchedule();
 
+    /// @param checkpointSigner_ The first epoch's enclave address.
+    /// @param checkpointSignerPq_ The first epoch's PQ key id, whose blob the key store must hold before the
+    /// first checkpoint.
+    /// @param pqVerifier_ The ML-DSA-65 verifier.
     /// @param governance_ The deployment's timelock. It installs the signer (`setSigner`), which while
     /// rotation is on can only be the enclave the operator in effect registered; sets the release that
     /// holds the signer's key while rotation is off; and alone unpauses. The registry's schedule also
@@ -324,6 +342,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     constructor(
         IERC20 usdc_,
         address checkpointSigner_,
+        bytes32 checkpointSignerPq_,
+        PqVerifier pqVerifier_,
         TimelockController governance_,
         address guardian_,
         uint64 exitPeriod_,
@@ -333,6 +353,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         if (address(usdc_) == address(0) || checkpointSigner_ == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
         }
+        if (checkpointSignerPq_ == 0) revert NoPqKey();
+        if (address(pqVerifier_).code.length == 0) revert ZeroAddress();
         if (block.chainid > type(uint64).max) revert UnsupportedChain();
         if (address(governance_).code.length == 0 || governance_.getMinDelay() == 0) revert InvalidGovernance();
         if (
@@ -342,6 +364,8 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         usdc = usdc_;
         checkpointSigner = checkpointSigner_;
         signerAtEpoch[signerEpoch] = checkpointSigner_;
+        signerPqAtEpoch[signerEpoch] = checkpointSignerPq_;
+        pqVerifier = pqVerifier_;
         signerSince = uint64(block.timestamp);
         wasSigner[checkpointSigner_] = true;
         governance = governance_;
@@ -363,41 +387,57 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         _;
     }
 
-    /// @notice Retires existing withdrawal authorizations, including when reusing the signer address.
+    /// @notice Installs the pair `signer` and `signerPq`, the PQ key id whose blob the key store holds, in a
+    /// new signer epoch. Retires existing withdrawal authorizations, including when reusing the signer address.
     /// While the registry has rotation on, only the enclave address the operator in effect
     /// registered installs, so a promotion or election's standby is the only new signer.
-    function setSigner(address signer) external onlyGovernance {
+    function setSigner(address signer, bytes32 signerPq) external onlyGovernance {
         if (signer == address(0)) revert ZeroAddress();
+        if (signerPq == 0) revert NoPqKey();
         (bool rotation,,,) = _rotation();
         if (rotation) {
             address enclave = registry.operatorEnclave();
             if (signer != enclave) revert NotTheRegisteredEnclave(signer, enclave);
         }
-        _install(signer);
+        _install(signer, signerPq);
     }
 
     /// @notice Installs `signer`, the standby key of the member the registry's schedule promotes, in
     /// a new signer epoch, as `setSigner` does but with no timelock: only the schedule calls it, and
     /// only for a vouched standby key. Refused once the exit has started and while the guardian has
     /// retired the signer.
-    /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on.
+    /// @dev No registered-enclave check applies, as `setSigner`'s does while rotation is on. The epoch it
+    /// begins holds no PQ key and checks ECDSA alone, until standby keys carry their ML-DSA half (#1602).
     function promoteSigner(address signer) external {
         if (msg.sender != address(registry.schedule())) revert UnauthorizedSchedule();
         if (exitStartedAt != 0) revert ExitActive();
         if (checkpointSigner == address(0)) revert NoSigner();
         if (signer == address(0)) revert ZeroAddress();
-        _install(signer);
+        _install(signer, 0);
     }
 
-    /// @dev Makes `signer` the signer of the next epoch.
-    function _install(address signer) private {
+    /// @dev Makes `signer` and `signerPq` the signer pair of the next epoch.
+    function _install(address signer, bytes32 signerPq) private {
         address previous = checkpointSigner;
         checkpointSigner = signer;
         signerEpoch++;
         signerAtEpoch[signerEpoch] = signer;
+        signerPqAtEpoch[signerEpoch] = signerPq;
         signerSince = uint64(block.timestamp);
         wasSigner[signer] = true;
-        emit SignerChanged(previous, signer, signerEpoch);
+        emit SignerChanged(previous, signer, signerPq, signerEpoch);
+    }
+
+    /// @notice The PQ key id of the signer epoch in force; zero for an epoch a promotion began.
+    function checkpointSignerPq() external view returns (bytes32) {
+        return signerPqAtEpoch[signerEpoch];
+    }
+
+    /// @notice Points the vault at another ML-DSA-65 verifier, as after a flaw in the one in use.
+    function setPqVerifier(PqVerifier pqVerifier_) external onlyGovernance {
+        if (address(pqVerifier_).code.length == 0) revert ZeroAddress();
+        emit PqVerifierChanged(address(pqVerifier), address(pqVerifier_));
+        pqVerifier = pqVerifier_;
     }
 
     /// @notice Names the operator registry the vault follows while rotation is on. Set once, after
@@ -535,13 +575,17 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
 
     /// @notice Anyone may relay an enclave checkpoint. Only increasing seqs with the exact signed parent can
     /// commit, fencing concurrent instances and log rollback. A successful receipt must precede withdrawal signing.
+    /// @param signature The signer's ECDSA signature over the checkpoint's digest.
+    /// @param pqSignature Its ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, read only in an epoch with a
+    /// PQ key.
     function postCheckpoint(
         uint64 seq,
         bytes32 root,
         bool hasParent,
         uint64 parentSeq,
         bytes32 parentRoot,
-        bytes calldata signature
+        bytes calldata signature,
+        bytes calldata pqSignature
     ) external {
         if (exitStartedAt != 0) revert ExitActive();
         if (hasCheckpoint && seq <= latestSeq) revert CheckpointNotExtended();
@@ -561,6 +605,7 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
             )
         );
         if (ECDSA.recover(digest, signature) != checkpointSigner) revert InvalidCheckpointSigner();
+        _requirePq(digest, pqSignature);
         hasCheckpoint = true;
         latestSeq = seq;
         latestRoot = root;
@@ -580,12 +625,14 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
     /// amount, nonce and `approvedSeq` its leaf binds. `expiresAt` is exactly `WITHDRAWAL_LIFETIME`
     /// after `issuedAt`, which may not be in the future, and must be after the block's time.
     /// `checkpointSeq` must be accepted and at least `approvedSeq`. The nonce is spent before the
-    /// transfer, and an inexact transfer reverts both.
+    /// transfer, and an inexact transfer reverts both. `signature` and `pqSignature` are the signer's
+    /// over `withdrawalDigest`, as `postCheckpoint` takes them.
     function withdraw(
         Withdrawal calldata withdrawal,
         uint64 checkpointSeq,
         bytes32[] calldata siblings,
-        bytes calldata signature
+        bytes calldata signature,
+        bytes calldata pqSignature
     ) external nonReentrant {
         if (exitStartedAt != 0) revert ExitActive();
         if (withdrawalsPaused()) revert WithdrawalsPaused();
@@ -600,9 +647,9 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
         ) revert InvalidWithdrawalTime();
         if (!hasCheckpointAt[checkpointSeq] || checkpointSeq < withdrawal.approvedSeq) revert UnknownCheckpoint();
         if (!_verifyApproval(withdrawal, checkpointRoots[checkpointSeq], siblings)) revert InvalidApprovalProof();
-        if (ECDSA.recover(withdrawalDigest(withdrawal), signature) != checkpointSigner) {
-            revert InvalidWithdrawalSigner();
-        }
+        bytes32 digest = withdrawalDigest(withdrawal);
+        if (ECDSA.recover(digest, signature) != checkpointSigner) revert InvalidWithdrawalSigner();
+        _requirePq(digest, pqSignature);
         usedNonces[withdrawal.account][withdrawal.nonce] = true;
         totalWithdrawn += withdrawal.amount;
         _pay(withdrawal.account, withdrawal.amount);
@@ -625,6 +672,35 @@ contract Vault is ReentrancyGuardTransient, EIP712 {
                 )
             )
         );
+    }
+
+    /// @dev Reverts unless the epoch in force holds no PQ key or `pqSignature` is its key's over `digest`.
+    /// A call that fails, returns other than one word, or returns another word, an address with no code
+    /// included, is a refusal. The call takes all the gas left, so the only cap is the replaceable
+    /// `PqVerifier`'s; a call starved by a relayer's low gas limit is a refusal too.
+    function _requirePq(bytes32 digest, bytes calldata pqSignature) private view {
+        bytes32 keyId = signerPqAtEpoch[signerEpoch];
+        // An epoch a promotion began checks ECDSA alone, until standby keys carry their ML-DSA half (#1602).
+        if (keyId == 0) return;
+        PqVerifier verifier = pqVerifier;
+        bytes4 magic = PqVerifier.verify.selector;
+        bool valid;
+        // abi.encodeCall(PqVerifier.verify, (keyId, digest, pqSignature)), with the reply read into scratch space.
+        assembly ("memory-safe") {
+            let data := mload(0x40)
+            let length := pqSignature.length
+            let padded := and(add(length, 31), not(31))
+            mstore(add(add(data, 132), length), 0)
+            mstore(data, magic)
+            mstore(add(data, 4), keyId)
+            mstore(add(data, 36), digest)
+            mstore(add(data, 68), 0x60)
+            mstore(add(data, 100), length)
+            calldatacopy(add(data, 132), pqSignature.offset, length)
+            let ok := staticcall(gas(), verifier, data, add(132, padded), 0, 32)
+            valid := and(and(ok, eq(returndatasize(), 32)), eq(mload(0), magic))
+        }
+        if (!valid) revert InvalidPqSignature();
     }
 
     /// @dev Whether `siblings` prove `withdrawal`'s approval leaf, keyed by account and nonce, against

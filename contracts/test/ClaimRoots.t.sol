@@ -10,6 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// @notice A contract that relays a claim for someone else.
 contract ClaimRelayer {
@@ -94,7 +95,17 @@ contract ClaimRootsTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(usdc, vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         minter = new MonkeyMinter(governance, 1e27);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
         monkey = minter.monkey();
@@ -283,7 +294,17 @@ contract ClaimRootsTest is GovernanceTest {
 
     function test_ReenteringAClaimAtAnotherRootIsRefusedAfterTheAccountingMoved() public {
         ClaimReentrantToken token = new ClaimReentrantToken();
-        Vault target = new Vault(token, vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault target = new Vault(
+            token,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         token.mint(address(target), 1_000);
         bytes32 older = _singleLeaf(alice, 100);
         bytes32 newer = _singleLeaf(alice, 250);
@@ -379,11 +400,11 @@ contract ClaimRootsTest is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        target.postCheckpoint(seq, root, hasParent, parent, parentHash, abi.encodePacked(r, s, v));
+        target.postCheckpoint(seq, root, hasParent, parent, parentHash, abi.encodePacked(r, s, v), "");
     }
 
     function _install(uint256 key) private {
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(key))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(key), TEST_PQ_KEY)));
         signerKey = key;
     }
 
