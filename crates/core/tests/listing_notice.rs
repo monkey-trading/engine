@@ -251,6 +251,7 @@ fn from_v52_no_stress_level_waives_the_size_spread() {
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at: at,
         score_tiers: None,
     };

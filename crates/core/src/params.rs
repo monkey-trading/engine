@@ -99,6 +99,11 @@ pub struct ProtocolParams {
     /// Left out of the encoding while unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<crate::options::OptionConfig>,
+    /// From `V107`, the terms binary options are listed and priced under (`binary`): a ladder is listed only while
+    /// they exist, and they change after launch only by a seven-day notice or a vote, a cap lowered at any time.
+    /// Parameters set before `V107` may name them for its activation to take up. Left out of the encoding while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binaries: Option<crate::binary::BinaryParams>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,7 +280,8 @@ impl ProtocolParams {
         self.corporate_bounds.validate()?;
         self.check_guaranteed_cap()?;
         self.portfolio_grid.validate()?;
-        self.options.as_ref().map_or(Ok(()), crate::options::OptionConfig::validate)
+        self.options.as_ref().map_or(Ok(()), crate::options::OptionConfig::validate)?;
+        self.binaries.as_ref().map_or(Ok(()), crate::binary::BinaryParams::validate)
     }
 
     /// Checks a trade that only reduces a position can always fill: the widest stress spread plus

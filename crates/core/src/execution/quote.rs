@@ -325,7 +325,7 @@ impl Quoter<'_> {
             return Some(refused(None, Reject::BatchUnsupported, Vec::new()));
         }
         let markets: Vec<MarketId> = legs.iter().map(|(market, _, _)| *market).collect();
-        if let Err(reason) = check_shape(&markets).and_then(|()| engine.refuse_knock_out_markets(&markets)) {
+        if let Err(reason) = check_shape(&markets).and_then(|()| engine.refuse_single_order_markets(&markets)) {
             return Some(refused(None, reason, Vec::new()));
         }
         let (mut shown, mut priced_legs) = (Vec::new(), Vec::new());

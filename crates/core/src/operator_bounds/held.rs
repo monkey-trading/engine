@@ -16,6 +16,7 @@ impl Engine {
     /// Error cases:
     /// - tighter price rules that give no index, in a market that holds positions and accepts new
     ///   risk, or from `V88` holds positions at all, or that such markets convert at
+    /// - from `V107`, tighter price rules that give no index, in a market with binaries listed on it
     pub(crate) fn check_priceable(&self, spec: &MarketSpec) -> Result<(), String> {
         let Some(market) = self.markets.get(&spec.id) else { return Ok(()) };
         let (old, new) = (&market.spec.price_rules, &spec.price_rules);
@@ -41,10 +42,15 @@ impl Engine {
                 None => true,
                 Some(index) => converts && !affected.spec.quote_currency.converts_at(index.mid),
             };
-            let held = self.holds_positions(affected.spec.id);
+            // From `V107` bets on a market's binaries hold it as positions do.
+            let bets = own && self.lists_binaries(spec.id);
+            let held = self.holds_positions(affected.spec.id) || bets;
             let exempt = self.protocol_version < ProtocolVersion::V88 && self.is_reduce_only(affected);
             if !unpriced || !held || exempt {
                 continue;
+            }
+            if bets && self.protocol_version >= ProtocolVersion::V88 {
+                return Err(format!("market {} lists binaries and would have no price under its price rules", spec.id));
             }
             if self.protocol_version >= ProtocolVersion::V88 {
                 return Err(format!(

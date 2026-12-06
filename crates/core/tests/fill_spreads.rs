@@ -178,6 +178,7 @@ fn announce_and_apply(h: &mut common::Harness, params: engine_core::params::Prot
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at: due,
         score_tiers: None,
     };

@@ -26,9 +26,11 @@ use sha2::{Digest, Sha256};
 use crate::log::ReplayWorkers;
 
 mod benchmarks;
+mod binary_vol;
 mod carry;
 mod tee;
 pub use benchmarks::{BenchmarkSection, BenchmarkSource, Publisher};
+pub use binary_vol::{BinaryVolSection, BinaryVolUnderlying};
 pub use carry::CarrySection;
 pub use tee::TeeSection;
 mod access;
@@ -153,6 +155,9 @@ pub struct NodeConfig {
     pub alerts: AlertsSection,
     /// Enables startup synchronization with an external signed publisher worker.
     pub benchmarks: Option<BenchmarkSection>,
+    /// The source of the separate worker that keeps binary options' volatility levels (`engine admin
+    /// sync-binary-vol`); none when absent.
+    pub binary_vol: Option<BinaryVolSection>,
     pub access: Option<AccessSection>,
     /// Standby mode (`--standby`): follow the operator in effect's stream into a local copy of the
     /// published log, ready to take over from its last vault-accepted checkpoint.

@@ -1366,6 +1366,65 @@ Known limits:
   Reading every block's header, whose logs bloom flags any mirrored event, would catch this, at one
   header read per Arbitrum block.
 
+## Binary options
+
+From protocol V107 the engine lists yes/no bets on BTC-USD's and ETH-USD's index in daily and weekly ladders, and
+quotes and settles them itself. The operator's signed volatility level is the one input it supplies.
+
+What the engine guarantees:
+
+- Each ladder, its strikes, its prices, its caps and its settlement are computed from the index the price feeds
+  set, the sequenced time, the protocol parameters and the level in force, in integers. A replay of the log
+  reproduces every strike, fill and payout. Each settled strike logs the root over its holders' payouts, so a holder
+  checks its own payout against the log with the server's proof, without the other holders' rows.
+- The operator sets a level only inside the underlying's bounds, no further from the level in force when the
+  minute began than a per-minute step and no further from that when the hour began than a per-hour step, with the
+  steps read over any rolling minute and hour, at least 5 seconds after its last set, and a level prices only while
+  it is younger than the underlying's staleness. The operator can therefore move prices
+  only through the level, only that fast, and only to stop them by letting the level lapse or by not setting one.
+  It has no instruction that sets a price, lists or removes a strike, moves a strike's expiry, changes a settlement, or
+  touches a holding; its influence on a settlement is the host's and the noticed price-rule change the limits below state.
+- The bounds, steps, spreads, floors and caps move after a notice of seven days or a vote, and a cap or ceiling
+  lowered may take effect at once.
+- A fill pays the quote at the sequenced time or the order's own bound, and never turns a holding across zero. Its
+  cost leaves the trader's cash, so a holder cannot lose more than it paid. The house's loss on a strike and on an
+  expiry is bounded by the caps, checked after every fill, a sale back included: each strike's cap counts the winning
+  side's contracts less the premiums that side's holders paid, so a hedger leaving cannot raise it, and a fill passes
+  unless it raises a loss measure past its cap, which keeps every holder able to leave.
+- A series is quoted under the model it was listed with, so a later change of the terms moves no listed strike's
+  price. A close-out sells a holder's bets back at the quote before any bad debt is written off, and a bet in its
+  cut-off waits for settlement, whose payout pays the debt first. Reduce-only on an underlying stops new bets on all
+  its binaries while sales back go on.
+- A bet settles at the time-weighted average of the underlying's index over the last 30 minutes before expiry, each
+  interval counting at the index the market held and as missing from the moment its quotes stop being fresh enough
+  to price it. A window missing the index for more than a sixth of its length, or all of it, voids every strike of
+  the expiry and refunds each holder what it paid. After the cut-off, 45 minutes before expiry, nothing trades, so
+  the operator's level cannot move a price a trader can still deal at.
+
+Limits:
+
+- The level is the operator's. A separate worker holding the operator key reads the volatility index of a crypto
+  options venue and signs it, clamped to what a set may take now; a level set too low or too high prices bets cheaply
+  or dearly until it is corrected, within its step limits, and a stale or missing level stops trading in the
+  underlying's strikes. The node raises `binary_vol_stale` for it, whether or not strikes are listed. The house's loss from a mispricing is bounded by the caps, not eliminated.
+- Settlement depends on the price feeds, and the host that runs the system controls when its feeds reach it. It can
+  make the index missing for up to a sixth of the settlement window, which changes the average slightly, or for more
+  than a sixth, which voids the expiry and refunds each holder what it paid. Nothing the operator signs after the
+  cut-off changes a settlement unless a price-rule change it noticed seven days before takes effect after the
+  cut-off, in the 15 minutes before the window or inside it, which changes how the window counts its intervals from
+  then on (a change that would leave the
+  underlying with no price is refused while binaries are listed on it); a host that withholds feeds can change one,
+  within those two outcomes. An outage of the index
+  through more than a sixth of the window voids the expiry rather than settling it, and a feed that is wrong through
+  the window is wrong in the average. The security
+  model's [price feeds](#price-feeds) section states what bounds a price's age and source.
+- The caps are shares of the house's capital at the time of a fill, so a fall in capital does not shrink what is
+  already held.
+- The vault's exit and the house's net asset value value a held bet at the yes price's mid, not at the price it
+  would sell back at, because a holding's position leaf carries one mark and the vault's contract is unchanged. An
+  exit happens only after the system has stopped, so the half of the spread between the two cannot be traded
+  against, and the difference is at most that half spread on each contract held.
+
 ## Senior notes
 
 From protocol V95, outside USDC can enter the house as senior notes: a claim in USD that grows by a

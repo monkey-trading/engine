@@ -4,7 +4,7 @@
 //! margin each position needs, from `V79` each position's take profit and stop loss, from `V97` the premium each
 //! guaranteed stop would charge, from `V103` its knock-outs' levels, premiums and margin, with a bear knock-out's
 //! position as its holder sees it (`trader_view`), under a grid in force its portfolio requirement, from `V94` its owner, for a
-//! sub-account, or its sub-accounts, and from `V95` its senior notes.
+//! sub-account, or its sub-accounts, and from `V95` its senior notes, and from `V107` its binary options.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +21,7 @@ use serde::Serialize;
 use tracing::Span;
 use tracing::field::display;
 
+use crate::api::binaries;
 use crate::api::notes::{self, HoldingView};
 use crate::api::trader_view::Bears;
 use crate::api::{ApiError, ApiResult, ApiState};
@@ -83,6 +84,10 @@ pub(crate) struct AccountView {
     /// names. They are not margin collateral, so `equity` leaves them out.
     #[serde(skip_serializing_if = "Option::is_none")]
     notes: Option<HoldingView>,
+    /// From `V107`, the account's binary options by strike market: yes or no, its contracts, what it paid for each,
+    /// what selling back pays now and what it pays if it wins. Binary contracts are not margin and not positions.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    binaries: BTreeMap<MarketId, binaries::HoldingView>,
 }
 
 /// One of an owner's sub-accounts.
@@ -174,5 +179,6 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
             .map(|(index, account)| SubAccountEntry { index, account })
             .collect(),
         notes: notes::holding(e, id),
+        binaries: binaries::holdings(e, id),
     })
 }

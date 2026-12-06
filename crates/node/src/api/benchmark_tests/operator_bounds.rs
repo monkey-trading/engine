@@ -98,7 +98,7 @@ async fn stress(node: &Node) -> (usize, usize) {
 
 /// A node under the latest protocol at `at`, whose API reads `clock`.
 async fn start(dir: &Path, at: Millis, clock: Arc<TestClock>) -> Node {
-    Node::launch(dir, at, clock, std::convert::identity, ProtocolVersion::LATEST).await
+    Node::launch(dir, at, clock, std::convert::identity, ProtocolVersion::LATEST, &dev_config().genesis).await
 }
 
 /// The benchmarks whose `benchmark_rate_refused` episodes the lines received so far resolve, sorted.

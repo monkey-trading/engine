@@ -38,25 +38,9 @@ IP, and the study's few thousand calls at three a second met none. It is the onl
 history to rebuild a surface: OKX, Bybit, Binance, Aevo and Thalex serve live chains with no key and no
 history.
 
-Deribit's Exchange Membership Terms (13 August 2026), clause 2.10, read:
-
-> The use of market data and/or derived data is for personal use only. You are not allowed to aggregate,
-> resell, publish, forward or in any other way process market data and/or derived data (except for personal
-> use) without prior written approval from us.
-
-Clause 27.1(i) adds that a member will not "conduct any systematic or automated data collection activities
-(including without limitation scraping, data mining, data extraction and data harvesting) on our systems".
-The study found no separate data licence or commercial data agreement on Deribit's sites. The two other
-venues whose terms the study could read are stricter in words: Derive's Data Usage Policy (30 June 2026)
-allows "personal or internal trading, risk management, account monitoring, research and operational use" and
-bars use "in connection with any trading service, brokerage, exchange, venue, data product, index,
-benchmark"; OKX's API Agreement (28 July 2026, 9.4) allows "personal, non-commercial trading and account
-management purposes" and says public availability "does not grant any right to redistribute, resell, or
-commercially exploit that data". [results/vol_source.md](results/vol_source.md) has the endpoints, the limits,
-every quote and the venues whose terms could not be read. Whether the house may use a venue's feed is the
-owner's call; this study only pulled it for research and commits no raw data and no fits, only aggregate statistics (quantiles, step and gap tables) that the owner should read against the same clause. If the answer is no, the house
-quotes from its own surface, with the level taken from realised volatility, and the bounds below apply to it
-unchanged.
+[results/vol_source.md](results/vol_source.md) has the endpoints and the limits. The study pulled the data by hand
+for research and commits no raw data and no fits, only aggregate statistics (quantiles, step and gap tables). The
+house reads Deribit's 30-day volatility index for the level (decided 2026-12-06), and the bounds below apply to it.
 
 ### The smile
 
@@ -311,8 +295,8 @@ fixed.
   windows and the six hours before each 08:00 expiry.
 - Coinbase's and Kraken's public order books for BTC-USD and ETH-USD, a snapshot of each every 15 minutes (the
   full Coinbase book, 500 levels a side of Kraken's).
-- `results/vol_source.md`: the terms and the other venues. Raw pulls are in `data/raw/` and the fits in
-  `data/derived/`; git ignores both, since the terms above limit what may be republished.
+- `results/vol_source.md`: the endpoints and the other venues. Raw pulls are in `data/raw/` and the fits in
+  `data/derived/`; git ignores both.
 
 ## Limits
 

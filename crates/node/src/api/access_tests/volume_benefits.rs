@@ -94,7 +94,8 @@ async fn dev_scenario_a_higher_tier_pays_less_fee_and_financing_and_earns_more_e
     let events = tick_at(&node, rollover).await;
     assert!(events.iter().any(|event| matches!(event, Event::FinancingApplied { .. })), "{events:?}");
     let seq = node.state.query(|engine| engine.last_seq().expect("the rollover's command")).await.unwrap();
-    let rows = node.state.history.derived().borrow().get(seq).map(|derived| derived.rows.clone()).expect("kept");
+    let rows =
+        node.state.history.derived().borrow().get(seq).map(|derived| derived.rows.financing.clone()).expect("kept");
     let financing =
         |wallet: AccountId| rows.iter().find(|row| row.account == wallet && row.market == BTC).map(|row| row.amount);
     assert_eq!(financing(wallet_a), Some("2.328767124".parse().unwrap()), "{events:?}");

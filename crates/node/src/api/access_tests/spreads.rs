@@ -43,7 +43,7 @@ impl Operator {
     }
 
     /// `command`, signed with the dev operator key and its next nonce, through the admin route.
-    async fn send(&self, node: &Node, command: AdminCommand) -> anyhow::Result<Vec<Event>> {
+    pub(super) async fn send(&self, node: &Node, command: AdminCommand) -> anyhow::Result<Vec<Event>> {
         let address = node.state.operator.address;
         let nonce = node.state.query(move |engine| engine.next_request_nonce(address)).await.unwrap();
         let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
@@ -305,6 +305,7 @@ async fn dev_scenario_every_fill_pays_its_spread_and_curves_move_only_after_noti
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at: due,
         score_tiers: None,
     };
@@ -375,6 +376,7 @@ async fn dev_scenario_every_fill_pays_its_spread_and_curves_move_only_after_noti
             corporate_bounds: None,
             portfolio_grid: None,
             options: None,
+            binaries: None,
             effective_at,
             profit_fee_curve: None,
             volume_tiers: None,

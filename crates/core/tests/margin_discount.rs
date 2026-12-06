@@ -241,6 +241,7 @@ fn a_close_out_level_raised_over_a_discount_caps_it_where_it_is_read_and_lowerin
             corporate_bounds: None,
             portfolio_grid: None,
             options: None,
+            binaries: None,
             effective_at: due,
         };
         assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
@@ -361,4 +362,51 @@ fn mature(h: &mut Harness) {
 
 fn standing(h: &Harness, client: &Client) -> MarginStanding {
     h.engine.margin_standing(client.account).expect("credited")
+}
+
+#[test]
+fn a_bet_costs_the_same_at_every_tier_and_adds_nothing_to_the_requirement() {
+    use engine_core::binary::{BinaryParams, VolChange};
+    let (mut h, a) = genesis(ProtocolVersion::LATEST);
+    let b = common::weekend::client(&mut h, 2, "10000");
+    // The binary parameters, by notice as after launch, and BTC's level; BTC trades at 100000 as the harness has it.
+    let binaries: BinaryParams = common::binaries::params();
+    let due = h.ts + NOTICE_MS;
+    let notice =
+        ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: due, ..ParamsNotice::default() };
+    assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
+    h.advance_to(due);
+    let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    // Tier 3 for b alone: $600k of gold counted, and held long enough.
+    h.price(GOLD, "2000");
+    only_fill(&trade(&mut h, &b, GOLD, Side::Sell, "300", "2000"));
+    mature(&mut h);
+    assert_eq!((h.engine.volume_tier(a.account), h.engine.volume_tier(b.account)), (0, 3));
+    h.price(BTC, "100000");
+    let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4500 }));
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    let market = h
+        .engine
+        .markets()
+        .values()
+        .filter_map(|m| m.spec.binary.as_ref().map(|binary| (binary.expiry_ms, m.spec.id)))
+        .min()
+        .expect("a ladder lists")
+        .1;
+    let (before_a, before_b) = (standing(&h, &a).initial_margin, standing(&h, &b).initial_margin);
+    let ask = h.engine.binary_quote(market).unwrap().ask;
+    let cash = |h: &Harness, c: &Client| h.engine.accounts()[&c.account].balance;
+    let (cash_a, cash_b) = (cash(&h, &a), cash(&h, &b));
+    for c in [&a, &b] {
+        let events = trade(&mut h, c, market, Side::Buy, "10", &ask.to_string());
+        assert!(events.iter().any(|e| matches!(e, Event::BinaryFilled(fill) if fill.price == ask)), "{events:?}");
+    }
+    let cost = ask.mul(f("10"));
+    assert_eq!(
+        (cash(&h, &a), cash(&h, &b)),
+        (cash_a - cost, cash_b - cost),
+        "a tier's discount leaves a bet's price alone"
+    );
+    assert_eq!((standing(&h, &a).initial_margin, standing(&h, &b).initial_margin), (before_a, before_b));
 }

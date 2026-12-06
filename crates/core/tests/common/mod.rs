@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod batch;
+pub mod binaries;
 mod client;
 pub use client::*;
 pub mod close_spread;
@@ -380,6 +381,7 @@ pub fn params() -> ProtocolParams {
         portfolio_grid: Default::default(),
         guaranteed_stop_total_cap_bps: 0,
         options: None,
+        binaries: None,
     }
 }
 
@@ -411,6 +413,7 @@ pub fn market(id: MarketId, symbol: &str, class: AssetClass, schedule: Schedule,
         guaranteed_stop: None,
         knock_out: None,
         option: None,
+        binary: None,
     }
 }
 

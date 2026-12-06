@@ -180,6 +180,34 @@ an index: load only the rule whose hint matches the current action.
   venue quote or corporate action; a series is never a knock-out market or the underlying of one, offers no guaranteed stops, and is never on a knock-out market; `tests/option_knock_outs.rs`) and the sequenced time, recomputed each
   time the underlying is marked; its maths is `Fixed::exp`, `ln` and `norm_cdf` at 18 decimals in `fixed/maths.rs`, held to
   `tests/vectors/option_maths.json`, which `scripts/option-vectors.py` writes with mpmath; `tests/options.rs`),
+  from `V107` binary options (`binary/`: a market whose `MarketSpec.binary` names an underlying, a strike and an expiry is a
+  yes/no bet on whether the underlying's index settles at or above the strike; the engine lists each underlying's daily
+  (08:00 UTC) and weekly (Friday 08:00 UTC) ladders itself, on its own ids from `BINARY_ID_BASE`, once the underlying has an
+  index and the operator's signed `SetBinaryVol` has set a 30-day volatility level that still prices (`list.rs`, `vol.rs`:
+  inside the floor and ceiling, within a step a minute and an hour of every level in force over the last minute and hour, sets
+  five seconds apart, and a staleness after which all trading stops while marks follow the index and settlement goes on); a ladder's step and strikes come from `maths.rs` and `ladder.rs`, held to
+  `tests/vectors/binary_maths.json`, which `scripts/binary-vectors.py` writes with mpmath (`tests/binary_maths.rs`), the
+  weekly's grid a whole multiple of the daily step and shifted half a rung; the mark is the yes mid, recomputed whenever the
+  underlying is marked (`quote.rs`). An ordinary market order is the bet (`order.rs`): a buy takes yes up or no down at the
+  quote's ask, a sell the reverse at its bid, in whole contracts, never through zero, the price paid leaving cash at once
+  with no margin, close-out, financing, fee or MONKEY weight, kept in `Account.binaries` beside the CFD positions every
+  other rule reads; every fill is held to the strike's USDC ceiling, its share of house NAV and its expiry's worst settlement by each
+  side's own premiums, so a hedge unwound cannot raise a loss (`caps.rs`), and a daily and a weekly expiring together have caps
+  and windows of their own; nothing trades from the cut-off, a series is quoted under the model it was listed with
+  (`FrozenModel`), a close-out sells an account's bets back before it writes a debt off and a bet in its cut-off waits for its
+  settlement to pay the debt (`closeout.rs`), and the parameters (`ProtocolParams.binaries`) move by a
+  seven-day notice or a vote, a cap lowered at any time and raised to at most twice its launch value (`bounds.rs`). Each
+  expiry settles at the time-weighted mean of the index over its window, counted as each command passes, with the quotes'
+  freshness bounding what counts as present, voiding every strike and refunding what was paid when the index was missing
+  for more than a sixth of the window; the markets, holdings and windows are then removed (`settle.rs`), each strike settling under one
+  `binary_settled` event with its holders, their total and a keccak Merkle root over their payouts (`payouts.rs`, `BinaryPayoutProof`), each payout a
+  derived row (`DerivedOutput::binary_payouts` beside V80's financing rows, `derived.rs`, `Engine::take_derived`), which the history index keeps
+  as `binary_payout` entries stored as `<seq>.payouts` and `/v1/accounts/{address}/binary-payouts/{seq}` proves (`api/binary_payouts.rs`); the
+  holders of a market are an index rebuilt from the accounts' holdings with the resting orders (`Engine::rebuild_resting`), and a level in force
+  outside bounds that moved counts as the nearest bound; A holding is a
+  position leaf at its market, yes at entry 0 and no at entry 1, so the vault's exit values it at the yes mid, and a leaf
+  of kind 43 of its own binds its price (`merkle/binaries.rs`); `Engine::binary_quote`, `binary_capacity` and
+  `binary_standings` are the reads (`reads.rs`); `tests/binaries.rs` and `tests/binaries/`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V95` senior notes (`notes/`: outside USDC lent to the house for a coupon, accrued into each holding at the
   holder's volume tier's boost at every staking epoch's end, in the first command after it, before its close, senior to the junior equity, NAV less the notes'
@@ -675,7 +703,14 @@ an index: load only the rule whose hint matches the current action.
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
   maintenance requirement and each position's close-out price read from it, and from `V84` the initial requirement,
-  `/v1/orders/multi` (from `V101`, `api/multi.rs`), screened and admitted as close-all is but for its slot, the reserve's only
+  `GET /v1/binaries` (from `V107`, `api/binaries.rs`: each underlying's volatility level, the range a set may take now and each listed strike's yes and no
+  prices, whether it trades and why not, and the contracts each side still takes; the account read's `binaries` shows a holding
+  as yes or no; `/v1/markets` leaves strikes out and a binary's preview, quote ladder and position map refuse), Warning
+  `binary_vol_stale` while an underlying the parameters name has no level in force (`sequencer/alerts/binary_vol.rs`,
+  `ops/runbooks/binary-options.md`), the volatility worker `engine admin sync-binary-vol --watch` (`admin/binary_vol/`: reads
+  the source `[binary_vol]` names, clamps it to `vol_range`, signs `SetBinaryVol`, keeps no state of its own; Warnings
+  `binary_vol_sync_failed` and `binary_vol_source_implausible`; `[binary_vol]` in `config/benchmark-publishers.toml`, its source
+  reads Deribit's 30-day volatility index, the owner's decision, sets any underlying `/v1/binaries` shows a `vol_range` for, a dropped one while its strikes are listed, and shares the operator nonce with the benchmark worker, retrying on a conflict, `admin/nonce.rs`), `/v1/orders/multi` (from `V101`, `api/multi.rs`), screened and admitted as close-all is but for its slot, the reserve's only
   when it reduces and the account holds every leg's market, `/v1/accounts/{address}/preview/multi` (`api/preview.rs`), a multi-leg
   order's legs and the margin after them read on the API's engine copy,
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
@@ -966,7 +1001,9 @@ an index: load only the rule whose hint matches the current action.
   BTC-USD/ETH-USD fixture group and, from `V104`, a labelled fixture of option bounds (`[genesis.params.options]`; production's
   genesis names none until the owner confirms them) (a dev log started before it needs a fresh start, as its genesis
   parameters differ), and `production-genesis.toml` #914's fx, metals and US index groups, the launch
-  values the owner confirmed on #913.
+  values the owner confirmed on #913; from `V107` both name `[genesis.params.binaries]`, the calibration study's proposal
+  for BTC-USD and ETH-USD (#1487), which `production-genesis.toml` holds as the launch values pending the owner's
+  confirmation.
   The optional `[custody.evm.staking.registry.vote]` names the `ParameterVote` contract over the schedule
   and its `restriction_ttl` (at most seven days), which the node records in the log once V56 applies; a
   log recording another is refused.
@@ -1150,7 +1187,7 @@ an index: load only the rule whose hint matches the current action.
   under joint sampling, crisis days, lone-position leverage, outages of one member, and the proposal in genesis
   format. Its `README.md` gives the method, results, limits and how to re-run.
   `options-calibration/` (#640's groundwork) reports what a crypto options venue's public BTC and ETH data offers
-  and what its published terms say about using it (`results/vol_source.md`), and sets the options feature's inputs
+  and the endpoints and limits of its public data (`results/vol_source.md`), and sets the options feature's inputs
   from five years of expiry-level smiles rebuilt from that venue's trades: bounds on the three-parameter smile's
   level, step and staleness and how often history hit each, the house's net delta, gamma and vega caps and the vol
   spread that covers a hedging-free day's loss at them (a Monte Carlo of client flow on the cap study's hours,
@@ -1245,6 +1282,11 @@ an index: load only the rule whose hint matches the current action.
   `dev-option-marks.sh`, the V104 option marks on a node's sequencer under the dev genesis: a signed listing of a BTC
   call, a surface outside the bounds refused and one inside pricing it, its mark following the index and a day's time,
   restart and replay to the same root;
+  `dev-binary-options.sh`, the V107 binary options on a dev node: BTC-USD's level set lists a daily and a weekly ladder,
+  `GET /v1/binaries` shows each strike's prices and capacity, a signed order buys yes and opens no, a sale across zero and
+  an order past the capacity are refused, no preview, quote ladder or position map of a strike, a stale level and the
+  cut-off stop trading, the index priced each second through the window settles the strikes and pays, replay and restart, and
+  the volatility worker's pass against a loopback source clamped to the level's range;
   `option-vectors.py`, the known answers for the option maths from mpmath (a virtualenv outside the repo with mpmath
   1.3.0, `python -I scripts/option-vectors.py`);
   `dev-position-levels.sh`, the V79 take-profit and stop-loss levels on a dev node: a BTC long's levels set on
@@ -1569,7 +1611,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, binary options, multi-leg orders, guaranteed stops, knock-outs, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention and flow report), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -1694,7 +1736,10 @@ Run from the repo root:
   worker copy:
   `cargo test -p engine-node --lib stats::launch_bench -- --ignored --nocapture --test-threads=1`; the builder's own
   test: `cargo test -p engine-core --test launch_book`
-- Mass-event latency (#907: the weekend gap's start at `WEEKEND_MARGINS`, a crash, a stress level change, a split and
+- Binary options price benchmark: `cargo test -p engine-core --test binaries_benchmark --locked -- --ignored --nocapture
+  --test-threads=1` (the launch book with BTC-USD's and ETH-USD's ladders listed and 10,000 holders: a BTC price's p99 against
+  200 us and a state root against 25 ms, scaled to the runner; `dev-scenario-tests` runs it)
+- Mass-event latency (#907: a binary expiry's settlement at 100k holdings (`mass_events_benchmark/binaries.rs`), the weekend gap's start at `WEEKEND_MARGINS`, a crash, a stress level change, a split and
   a dividend, the MONKEY period close and the staking epoch close, the senior notes' accrual at an epoch's end and after a gap, an activation and V74's re-key, each on a launch-scale book of its own; an
   activation and the first price after a relisting are only reported against #904's 500 ms bar,
   and every case over it prints `OVER`): `cargo test -p engine-core --test
@@ -2032,6 +2077,9 @@ Run from the repo root:
   reduce-only close of the pair, on deterministic time, restart and public replay)
 - Knock-outs dev scenario: `./scripts/dev-knock-outs.sh` (runs the isolated access-screened BTC-USD bull and bear knock-out scenario through the signed order and levels routes, the preview, the account, market and house reads and the public log's replay, on deterministic time, with a restart)
 - Option repricing cost, a launch chain's 140 series on one price: `cargo test -p engine-core --lib options::tests::repricing_cost -- --ignored --nocapture`, and through the engine, `cargo test -p engine-core --test options -- --ignored --nocapture`
+- Binary options dev scenario: `./scripts/dev-binary-options.sh` (runs the isolated access-screened BTC-USD binary
+  scenario through the signed order route, `/v1/binaries`, the account read, a settlement window priced each second, the
+  public log's replay and a restart, on deterministic time, and the `binary_vol_stale` alert's test)
 - Option marks dev scenario: `./scripts/dev-option-marks.sh` (needs only Cargo; runs the sequencer test that lists a
   BTC-USD call under the dev genesis, sets its expiry's surface and follows its mark across a price, a day and a restart)
 - Position levels dev scenario: `./scripts/dev-position-levels.sh` (runs the isolated access-screened BTC, ETH and

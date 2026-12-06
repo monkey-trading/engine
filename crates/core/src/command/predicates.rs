@@ -34,6 +34,7 @@ impl AdminCommand {
             | AdminCommand::AdoptCloseSpreadCeiling { .. }
             | AdminCommand::SetNotice { .. }
             | AdminCommand::SetOptionSurface(_)
+            | AdminCommand::SetBinaryVol(_)
             | AdminCommand::ClearNotice
             | AdminCommand::RelistMarkets { .. } => true,
             AdminCommand::SetClientAuth(_)

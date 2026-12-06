@@ -52,12 +52,18 @@ impl Engine {
         }
     }
 
-    /// Writes off a flat account's negative balance against the house, and from `V19` records the
+    /// Writes off a flat account's negative balance against the house, once it holds no bet, and from `V19` records the
     /// write-off in the account's emission period result, and from `V83` counts it towards the account's
     /// reversed deposits (`deposits::write_offs`).
     pub(crate) fn settle_bad_debt(&mut self, account: AccountId, events: &mut Vec<Event>) {
         let Some(acct) = self.accounts.get(&account) else { return };
-        if acct.positions.is_empty() && acct.balance.is_negative() {
+        // From `V107` an account's bets pay its debt first: they are sold back at the quote, and any the quote cannot
+        // sell, past their cut-off, wait for their settlement, which pays the debt before anything else.
+        if acct.positions.is_empty() && acct.balance.is_negative() && !acct.binaries.is_empty() {
+            self.sell_back_binaries(account, events);
+        }
+        let Some(acct) = self.accounts.get(&account) else { return };
+        if acct.positions.is_empty() && acct.binaries.is_empty() && acct.balance.is_negative() {
             let amount = -acct.balance;
             self.accounts.get_mut(&account).expect("found above").balance = Fixed::ZERO;
             self.house_cash -= amount;

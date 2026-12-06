@@ -9,6 +9,7 @@ use crate::access::AccessPolicy;
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::AwardCap;
 use crate::benchmark::BenchmarkHistory;
+use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
 use crate::deposits::CustodyCheckpoint;
@@ -101,6 +102,9 @@ pub(super) struct Globals<'a> {
     /// From `V104`; omitted until a surface is set, so earlier roots stand.
     #[serde(skip_serializing_if = "Surfaces::is_default")]
     options: &'a Surfaces,
+    /// From `V107`; omitted until binaries hold state, so earlier roots stand.
+    #[serde(skip_serializing_if = "BinaryBook::is_default")]
+    binaries: &'a BinaryBook,
 }
 
 impl Engine {
@@ -161,6 +165,7 @@ impl Engine {
             operator_faults,
             notice,
             options,
+            binaries,
             // Each award has a leaf of its own (`merkle::award_key`).
             awards: _,
             award_cap,
@@ -228,6 +233,7 @@ impl Engine {
             carry,
             sub_account_factory,
             options,
+            binaries,
         }
     }
 }

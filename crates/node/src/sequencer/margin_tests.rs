@@ -62,7 +62,7 @@ fn dev_scenario_financing_closes_out_and_a_stale_market_counts_at_its_last_mark(
     // From `V80` the rollover logs its aggregate, and its row is the command's derived output.
     assert!(events.iter().any(|e| matches!(e, Event::FinancingApplied { positions: 1, .. })), "{events:?}");
     let at = seq.engine.last_seq().expect("the rollover's command");
-    let rows = seq.derived.borrow().get(at).map(|derived| derived.rows.to_vec());
+    let rows = seq.derived.borrow().get(at).map(|derived| derived.rows.financing.clone());
     let row = engine_core::financing::FinancingRow { account: access::account(1), market: BTC, amount: financing };
     assert_eq!(rows, Some(vec![row]));
     let equity = fixed("48") - financing;

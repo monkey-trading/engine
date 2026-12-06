@@ -397,6 +397,8 @@ pub enum AdminCommand {
     /// From `V104`, signed: sets an expiry's option volatility surface within the parameters' bounds and
     /// reprices its series (`options`).
     SetOptionSurface(crate::options::SurfaceChange),
+    /// From `V107`, sets the volatility level of an underlying's binaries (`binary`).
+    SetBinaryVol(crate::binary::VolChange),
     /// From `V78`, signed: shows `text` to clients as the operator's status notice, replacing the one in
     /// force (`notice`).
     SetNotice {

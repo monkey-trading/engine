@@ -70,6 +70,7 @@ fn rollover_notice(rollover: Rollover, effective_at: Millis) -> AdminCommand {
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at,
     })
 }

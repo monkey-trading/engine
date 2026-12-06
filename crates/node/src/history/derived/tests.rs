@@ -1,4 +1,5 @@
 use engine_core::Fixed;
+use engine_core::binary::BinarySettled;
 use engine_core::command::{Command, Sequenced};
 use engine_core::financing::ChargesTree;
 use engine_core::types::AccountId;
@@ -8,14 +9,15 @@ use super::*;
 #[test]
 fn a_commands_rows_must_be_the_ones_its_aggregates_cover() {
     let events = [aggregate(2), Event::AdminApplied, aggregate(1)];
-    let derived = Derived::of(7, &events, rows(3)).unwrap().expect("rows");
+    let derived = Derived::of(7, &events, rows(3).into()).unwrap().expect("rows");
     let at = |aggregate: &Aggregate| (aggregate.index, aggregate.first, aggregate.positions);
     assert_eq!(derived.aggregates.iter().map(at).collect::<Vec<_>>(), [(0, 0, 2), (2, 2, 1)]);
     assert_eq!(derived.rows_of(&derived.aggregates[1]), &rows(3)[2..]);
     for (events, rows) in [(vec![aggregate(2)], rows(3)), (vec![aggregate(2)], rows(1)), (Vec::new(), rows(1))] {
-        assert!(Derived::of(7, &events, rows).is_err(), "rows the aggregates do not cover are refused");
+        assert!(Derived::of(7, &events, rows.into()).is_err(), "rows the aggregates do not cover are refused");
     }
-    assert!(Derived::of(7, &[Event::AdminApplied], Vec::new()).unwrap().is_none(), "no rows, nothing kept");
+    let nothing = DerivedOutput::default();
+    assert!(Derived::of(7, &[Event::AdminApplied], nothing).unwrap().is_none(), "no rows, nothing kept");
 }
 
 #[test]
@@ -23,14 +25,14 @@ fn the_newest_commands_rows_are_kept_and_each_rollovers_tree_proves_its_rows() {
     let mut kept = DerivedRows::default();
     let seqs: Vec<u64> = (0..=RETAINED as u64).map(|n| 3 + 3 * n).collect();
     for &seq in &seqs {
-        kept.keep(seq, Derived::of(seq, &[aggregate(4)], rows(4)).unwrap().expect("rows"));
+        kept.keep(seq, Derived::of(seq, &[aggregate(4)], rows(4).into()).unwrap().expect("rows"));
     }
     assert!(kept.get(seqs[0]).is_none(), "the oldest past {RETAINED} goes");
     assert!(kept.get(seqs[1]).is_some(), "the next is kept");
     let derived = kept.get(seqs[RETAINED]).expect("the newest is kept");
-    assert_eq!(derived.rows.len(), 4);
+    assert_eq!(derived.rows.financing.len(), 4);
     let [tree] = derived.trees() else { panic!("one rollover's tree") };
-    let proof = tree.proof(&derived.rows, account(2)).expect("a charged account");
+    let proof = tree.proof(&derived.rows.financing, account(2)).expect("a charged account");
     assert!(proof.verify(ChargesTree::new(&rows(4)).root()));
     assert_eq!(proof.charges.len(), 2, "both of the account's charges");
     assert!(std::ptr::eq(derived.trees(), derived.trees()), "the trees are built once");
@@ -44,8 +46,8 @@ fn a_deriver_takes_kept_rows_and_none_for_a_command_that_derives_none() {
     let rollover = command(6, vec![aggregate(4)]);
     let err = deriver.rows(&rollover).expect_err("no rows kept and no log to replay");
     assert!(format!("{err:#}").contains("no rows kept for seq 6"), "{err:#}");
-    sender.send_modify(|kept| kept.keep(6, Derived::of(6, &[aggregate(4)], rows(4)).unwrap().expect("rows")));
-    assert_eq!(deriver.rows(&rollover).unwrap().as_deref(), Some(&rows(4)));
+    sender.send_modify(|kept| kept.keep(6, Derived::of(6, &[aggregate(4)], rows(4).into()).unwrap().expect("rows")));
+    assert_eq!(deriver.rows(&rollover).unwrap().as_deref(), Some(&rows(4).into()));
     let short = command(6, vec![aggregate(3)]);
     assert!(deriver.rows(&short).is_err(), "kept rows other than the aggregates cover are refused");
 }
@@ -56,7 +58,7 @@ async fn the_legacy_index_stores_derived_rows_after_the_logged_events() {
     let retention = crate::test_support::RETENTION.as_millis() as i64;
     let mut writer = crate::history::store::Writer::open(&path, retention).unwrap().0;
     let logged = command(6, vec![aggregate(4), Event::Deposited { account: account(2), amount: Fixed::ONE }]);
-    writer.write_derived(&[(&logged, Some(Arc::new(rows(4))))]).unwrap();
+    writer.write_derived(&[(&logged, Some(Arc::new(rows(4).into())))]).unwrap();
     let reader = crate::history::Reader::new(path, watch::channel(true).1);
     let query = |kind: Option<&str>| crate::history::PageQuery {
         account: account(2),
@@ -79,15 +81,15 @@ fn stored_rows_are_taken_only_once_they_give_the_logged_aggregates() {
     let rows = rows(4);
     let logged = command(6, vec![rooted(&rows)]);
     assert!(store.derived(&logged).unwrap().is_none(), "no file");
-    store.record(6, 0, &rows).unwrap();
-    assert_eq!(store.derived(&logged).unwrap().expect("stored").rows.as_slice(), rows);
+    store.record(6, 0, &rows.clone().into()).unwrap();
+    assert_eq!(store.derived(&logged).unwrap().expect("stored").rows.financing, rows);
     let mut changed = rows.clone();
     changed[1].amount = Fixed::ONE;
-    store.record(6, 0, &changed).unwrap();
+    store.record(6, 0, &changed.into()).unwrap();
     assert!(store.derived(&logged).is_err(), "rows the host changed miss the logged root");
-    store.record(6, 5, &rows).unwrap();
+    store.record(6, 5, &rows.clone().into()).unwrap();
     assert!(store.derived(&logged).is_err(), "another command's rows");
-    store.record(6, 0, &rows[..3]).unwrap();
+    store.record(6, 0, &rows[..3].to_vec().into()).unwrap();
     assert!(store.derived(&logged).is_err(), "another count of rows");
     assert!(store.derived(&command(7, vec![Event::AdminApplied])).unwrap().is_none(), "a command with no rows");
 }
@@ -96,16 +98,69 @@ fn stored_rows_are_taken_only_once_they_give_the_logged_aggregates() {
 fn the_store_keeps_rows_for_the_retention_and_drops_what_a_crash_or_the_host_left() {
     let dir = crate::test_support::scratch_dir("derived-store-prune");
     let (store, financing) = (RowsStore::new(&dir, 1_000), dir.join("financing"));
-    store.record(1, 0, &rows(2)).unwrap();
-    for (name, bytes) in [("7.partial", &b"crash"[..]), ("8.rows", b"not rows"), ("notes.txt", b"other")] {
+    let both = DerivedOutput { financing: rows(2), binary_payouts: payouts(5, 2) };
+    store.record(1, 0, &both).unwrap();
+    let left = [("7.partial", &b"crash"[..]), ("8.rows", b"not rows"), ("8.payouts", b"no"), ("notes.txt", b"other")];
+    for (name, bytes) in left {
         std::fs::write(financing.join(name), bytes).unwrap();
     }
-    store.record(2, 1_000, &rows(2)).unwrap();
-    assert!(financing.join("1.rows").exists(), "a command within the retention");
+    store.record(2, 1_000, &rows(2).into()).unwrap();
+    assert!(financing.join("1.rows").exists() && financing.join("1.payouts").exists(), "within the retention");
     assert!(!financing.join("7.partial").exists() && !financing.join("8.rows").exists());
-    store.record(3, 1_001, &rows(2)).unwrap();
-    assert!(!financing.join("1.rows").exists(), "a command past the retention");
+    assert!(!financing.join("8.payouts").exists());
+    store.record(3, 1_001, &rows(2).into()).unwrap();
+    assert!(!financing.join("1.rows").exists() && !financing.join("1.payouts").exists(), "past the retention");
     assert!(financing.join("2.rows").exists() && financing.join("notes.txt").exists());
+}
+
+#[test]
+fn a_commands_payout_rows_are_the_ones_its_settlements_cover_after_its_financing_rows() {
+    let (yes, no) = (payouts(7, 3), payouts(8, 2));
+    let events = [rooted(&rows(2)), settled(7, &yes), Event::AdminApplied, settled(8, &no), settled(9, &[])];
+    let output = DerivedOutput { financing: rows(2), binary_payouts: [yes.clone(), no.clone()].concat() };
+    let derived = Derived::checked(7, &events, output.clone()).unwrap().expect("rows");
+    let at = |settlement: &Settlement| (settlement.index, settlement.market, settlement.first, settlement.holders);
+    assert_eq!(derived.settlements.iter().map(at).collect::<Vec<_>>(), [(1, 7, 0, 3), (3, 8, 3, 2), (4, 9, 5, 0)]);
+    assert_eq!(derived.payouts_of(&derived.settlements[1]), no.as_slice());
+    let [first, second, none] = derived.payout_trees() else { panic!("a tree a strike") };
+    let proof = second.proof(&no, no[1].account).expect("a holder");
+    assert!(proof.verify(derived.settlements[1].root) && first.proof(&yes, yes[2].account).is_some());
+    assert!(second.proof(&no, yes[2].account).is_none(), "an account that held only the first strike");
+    assert_eq!(none.root(), B256::ZERO);
+    let short = DerivedOutput { binary_payouts: yes.clone(), ..output.clone() };
+    assert!(Derived::of(7, &events, short).is_err(), "rows the settlements do not cover are refused");
+    let mut altered = output.clone();
+    altered.binary_payouts[0].payout = Fixed::ZERO;
+    assert!(Derived::of(7, &events, altered.clone()).is_ok() && Derived::checked(7, &events, altered).is_err());
+    // The history lists the financing rows, then the payout rows, past the logged events.
+    let command = command(7, events.to_vec());
+    let listed: Vec<Event> = indexed(&command, Some(&Arc::new(output.clone()))).map(Cow::into_owned).collect();
+    let financing = output.financing.iter().map(FinancingRow::event);
+    let rows: Vec<Event> = financing.chain(output.binary_payouts.iter().map(BinaryPayoutRow::event)).collect();
+    assert_eq!(listed[..events.len()], events);
+    assert_eq!(listed[events.len()..], rows);
+}
+
+#[test]
+fn stored_payouts_are_taken_only_once_they_give_the_logged_roots_and_both_files_are_there() {
+    let dir = crate::test_support::scratch_dir("derived-store-payouts");
+    let store = RowsStore::new(&dir, 1_000);
+    let (charges, paid) = (rows(2), payouts(7, 3));
+    let logged = command(6, vec![rooted(&charges), settled(7, &paid)]);
+    let output = DerivedOutput { financing: charges.clone(), binary_payouts: paid.clone() };
+    store.record(6, 0, &output).unwrap();
+    assert!(store.holds(6, 0, &output));
+    assert_eq!(*store.derived(&logged).unwrap().expect("stored").rows, output);
+    let mut changed = output.clone();
+    changed.binary_payouts[2].qty = -changed.binary_payouts[2].qty;
+    store.record(6, 0, &changed).unwrap();
+    assert!(store.derived(&logged).is_err(), "payouts the host changed miss the logged root");
+    std::fs::remove_file(dir.join("financing/6.payouts")).unwrap();
+    store.record(6, 0, &charges.into()).unwrap();
+    assert!(store.derived(&logged).unwrap().is_none(), "the payouts' file is missing");
+    let alone = command(8, vec![settled(7, &paid)]);
+    store.record(8, 0, &DerivedOutput { financing: Vec::new(), binary_payouts: paid.clone() }).unwrap();
+    assert_eq!(store.derived(&alone).unwrap().expect("stored").rows.binary_payouts, paid);
 }
 
 // ── Helpers ──
@@ -134,6 +189,33 @@ fn rows(count: u32) -> Vec<FinancingRow> {
             amount: Fixed::from_int(i64::from(market) - 1),
         })
         .collect()
+}
+
+/// `count` payouts of `market`, to accounts 1, 2, ..., in a settlement's order.
+fn payouts(market: u32, count: u8) -> Vec<BinaryPayoutRow> {
+    (1..=count)
+        .map(|seed| BinaryPayoutRow {
+            account: account(seed),
+            market,
+            qty: Fixed::from_int(i64::from(seed) - 2),
+            payout: Fixed::from_int(i64::from(seed)),
+        })
+        .collect()
+}
+
+/// A strike's settlement over `rows`, with their root.
+fn settled(market: u32, rows: &[BinaryPayoutRow]) -> Event {
+    Event::BinarySettled(BinarySettled {
+        market,
+        strike: Fixed::ONE,
+        expiry_ms: 0,
+        average: None,
+        yes: false,
+        void: true,
+        holders: rows.len() as u64,
+        paid: rows.iter().map(|row| row.payout).sum(),
+        payouts_root: engine_core::binary::PayoutsTree::new(rows).root(),
+    })
 }
 
 fn command(seq: u64, events: Vec<Event>) -> CommandEntry {

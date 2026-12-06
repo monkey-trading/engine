@@ -15,6 +15,7 @@ use crate::alerts::{Severity, capture};
 use crate::clock::test_clock::TestClock;
 use crate::log::{Manifest, SegmentedLog};
 use crate::metrics::Metrics;
+use crate::sequencer::alerts::{BinaryVolAlert, Levels};
 use crate::test_support::{
     SEGMENT_COMMANDS, TRADER, TestSequencer, deposit, dev_config, sample_around, scratch_dir, sequencer_config,
 };
@@ -307,6 +308,66 @@ fn the_notes_redemption_alert_pages_once_per_held_ticket_and_resolves_when_it_is
     assert_eq!(capture(|| NotesAlert::after_start(true).note(held(4))).len(), 1);
     // On a log that never queued one, nothing is open.
     assert!(capture(|| NotesAlert::after_start(false).note(None)).is_empty());
+}
+
+#[test]
+fn the_binary_vol_alert_pages_once_per_stale_underlying_and_resolves_when_a_level_prices() {
+    use crate::sequencer::alerts::binary_vol::StaleLevel;
+    let stale = |markets: &[u32]| Levels {
+        stale: markets
+            .iter()
+            .map(|market| {
+                let level = StaleLevel { symbol: "BTC-USD".into(), set: Some((4500, 1)), staleness_ms: 600_000 };
+                (*market, level)
+            })
+            .collect(),
+        priced: [1, 2].into_iter().filter(|market| !markets.contains(market)).collect(),
+        retired: Default::default(),
+    };
+    let key = |market: u32, resolved: bool| (format!("binary_vol_stale{{market={market}}}"), resolved);
+    let mut alert = BinaryVolAlert::default();
+    let mut note = |levels: &Levels| -> Vec<(String, bool)> {
+        capture(|| alert.note(levels)).iter().map(|line| (line.key(), line.severity.is_none())).collect()
+    };
+    assert_eq!(note(&stale(&[1])), [key(1, false)], "a level that stops pricing pages");
+    assert!(note(&stale(&[1])).is_empty(), "every command that finds it stale pages nothing more");
+    assert_eq!(note(&stale(&[1, 2])), [key(2, false)], "another underlying is its own episode");
+    assert_eq!(note(&stale(&[2])), [key(1, true)], "a fresh level resolves its own episode only");
+    assert_eq!(note(&stale(&[])), [key(2, true)]);
+    assert!(note(&stale(&[])).is_empty(), "resolved once");
+    assert_eq!(note(&stale(&[1])), [key(1, false)], "a later lapse is a new episode");
+    let lines = capture(|| BinaryVolAlert::default().note(&stale(&[1])));
+    let [line] = lines.as_slice() else { panic!("{lines:?}") };
+    assert_eq!(line.severity, Some(Severity::Warning));
+    assert!(line.summary.contains("BTC-USD") && line.summary.contains("4500 bps"), "{}", line.summary);
+    // An underlying the parameters name with no level set pages as well, with no strike listed, and only a level that
+    // prices resolves it.
+    let unset = Levels {
+        stale: [(1, StaleLevel { symbol: "BTC-USD".into(), set: None, staleness_ms: 600_000 })].into(),
+        priced: Default::default(),
+        retired: Default::default(),
+    };
+    let mut alert = BinaryVolAlert::default();
+    let lines = capture(|| alert.note(&unset));
+    let [line] = lines.as_slice() else { panic!("{lines:?}") };
+    assert!(line.summary.contains("has none set"), "{}", line.summary);
+    assert!(capture(|| alert.note(&unset)).is_empty(), "a listing never appearing resolves nothing");
+    let lines =
+        capture(|| alert.note(&Levels { stale: Default::default(), priced: [1].into(), retired: Default::default() }));
+    assert_eq!(lines.iter().map(|line| line.key()).collect::<Vec<_>>(), [key(1, true).0]);
+    // After a start on a log that set a level, an episode from before it resolves for every underlying that prices.
+    let mut restarted = BinaryVolAlert::after_start(true);
+    let lines = capture(|| restarted.note(&stale(&[2])));
+    let keys: Vec<_> = lines.iter().map(|line| (line.key(), line.severity.is_none())).collect();
+    assert_eq!(keys, [key(2, false), key(1, true)], "{keys:?}");
+    assert!(capture(|| restarted.note(&stale(&[2]))).is_empty());
+    assert!(capture(|| BinaryVolAlert::after_start(false).note(&stale(&[]))).is_empty());
+    // An underlying the parameters dropped, whose last series settled while another process held the log, is in
+    // neither set, and the first command after a start still resolves its episode.
+    let retired = Levels { retired: [3].into(), ..Levels::default() };
+    assert!(!retired.none_set());
+    let lines = capture(|| BinaryVolAlert::after_start(!retired.none_set()).note(&retired));
+    assert_eq!(lines.iter().map(|line| (line.key(), line.severity.is_none())).collect::<Vec<_>>(), [key(3, true)]);
 }
 
 // ── Helpers ──

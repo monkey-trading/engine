@@ -20,6 +20,7 @@ pub use archive::ServedSnapshots;
 mod attestation;
 mod awards;
 mod benchmark_schedule;
+mod binary_payouts;
 mod distributions;
 mod exit;
 pub(crate) mod financing;
@@ -34,6 +35,7 @@ pub(crate) mod reissue;
 mod signing;
 mod standby;
 pub(crate) use signing::{FrameSignature, Signing};
+pub(crate) mod binaries;
 pub(crate) mod notes;
 mod notice;
 mod operating;
@@ -311,6 +313,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/access/pending/{chain_ref}", get(access::pending))
         .route("/v1/accounts/{address}/history", get(history::history))
         .route("/v1/accounts/{address}/financing/{seq}", get(financing::financing))
+        .route("/v1/accounts/{address}/binary-payouts/{seq}", get(binary_payouts::binary_payouts))
         .route("/v1/accounts/{address}/proof", get(proof))
         .route("/v1/accounts/{address}/emissions", get(emissions))
         .route("/v1/accounts/{address}/distributions", get(distributions::distributions))
@@ -325,6 +328,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/orders/cancel-all", post(cancel_all))
         .route("/v1/positions/close-all", post(close_all))
         .route("/v1/positions/levels", post(set_position_levels))
+        .route("/v1/binaries", get(binaries::binaries))
         .route("/v1/notes", get(notes::notes))
         .route("/v1/notes/subscribe", post(notes::subscribe))
         .route("/v1/notes/redeem", post(notes::redeem))

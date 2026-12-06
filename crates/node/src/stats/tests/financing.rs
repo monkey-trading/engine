@@ -64,7 +64,7 @@ fn a_rollover_sums_each_markets_charges_at_its_time() {
     let at = T0 + DAY;
     let rows = [row(1, BTC, "12.5"), row(2, BTC, "-4.25"), row(1, ETH, "3"), row(3, BTC, "0.000000001")];
     let events = [aggregate(at, &rows)];
-    let derived = Derived::of(1, &events, rows.to_vec()).unwrap().expect("rows");
+    let derived = Derived::of(1, &events, rows.to_vec().into()).unwrap().expect("rows");
     rig.stats.observe_derived(&rig.engine, T0 + DAY + 3_600_000, &events, Some(&derived));
 
     let btc = page(&rig, Some(BTC), "1d").unwrap();
@@ -82,7 +82,7 @@ fn a_catch_up_lands_each_rollover_at_its_own_time_and_rollovers_in_a_bucket_add(
     let first = [row(1, BTC, "10")];
     let second = [row(1, BTC, "-3"), row(2, BTC, "1")];
     let events = [aggregate(T0 + DAY, &first), Event::AdminApplied, aggregate(T0 + 2 * DAY, &second)];
-    let derived = Derived::of(1, &events, [first.to_vec(), second.to_vec()].concat()).unwrap().expect("rows");
+    let derived = Derived::of(1, &events, [first.to_vec(), second.to_vec()].concat().into()).unwrap().expect("rows");
     rig.stats.observe_derived(&rig.engine, T0 + 2 * DAY + 5, &events, Some(&derived));
     let hourly = values(&page(&rig, Some(BTC), "1h").unwrap());
     assert_eq!(hourly.len(), 2);
@@ -92,7 +92,7 @@ fn a_catch_up_lands_each_rollover_at_its_own_time_and_rollovers_in_a_bucket_add(
     // Two rollovers within one hour, as a later command's, are one bucket's sum.
     let (third, fourth) = ([row(1, BTC, "1.5")], [row(2, BTC, "0.25")]);
     let events = [aggregate(T0 + 3 * DAY, &third), aggregate(T0 + 3 * DAY + 60_000, &fourth)];
-    let derived = Derived::of(2, &events, [third.to_vec(), fourth.to_vec()].concat()).unwrap().expect("rows");
+    let derived = Derived::of(2, &events, [third.to_vec(), fourth.to_vec()].concat().into()).unwrap().expect("rows");
     rig.stats.observe_derived(&rig.engine, T0 + 3 * DAY + 60_000, &events, Some(&derived));
     let hourly = values(&page(&rig, Some(BTC), "1h").unwrap());
     assert_eq!(hourly.len(), 3);
@@ -126,7 +126,7 @@ fn a_restored_record_holds_the_series_and_where_it_began() {
     let rig = Rig::new();
     let rows = [row(1, BTC, "6")];
     let events = [aggregate(T0 + DAY, &rows)];
-    let derived = Derived::of(1, &events, rows.to_vec()).unwrap().expect("rows");
+    let derived = Derived::of(1, &events, rows.to_vec().into()).unwrap().expect("rows");
     rig.stats.observe_derived(&rig.engine, T0 + DAY, &events, Some(&derived));
     let record = rig.stats.capture().wait(LOADED_WAIT).expect("no scan is in flight");
     let restored = stats();

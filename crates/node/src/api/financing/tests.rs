@@ -13,7 +13,7 @@ use crate::test_support::scratch_dir;
 async fn an_accounts_charges_at_each_rollover_of_a_durable_command_prove_against_the_logged_roots() {
     let (first, second) = (rows(&[1, 2, 3]), rows(&[2, 3]));
     let events = [aggregate(&first), Event::AdminApplied, aggregate(&second)];
-    let derived = Derived::of(9, &events, [first.clone(), second.clone()].concat()).unwrap().expect("rows");
+    let derived = Derived::of(9, &events, [first.clone(), second.clone()].concat().into()).unwrap().expect("rows");
     let (state, kept, flushed) = state();
     kept.send_modify(|kept| kept.keep(9, derived));
     flushed.send_modify(|manifest| manifest.flushed = Some(Offset::start_of(9)));
@@ -37,7 +37,9 @@ async fn an_accounts_charges_at_each_rollover_of_a_durable_command_prove_against
 async fn a_command_not_yet_durable_or_whose_rows_are_not_kept_is_not_found() {
     let rows = rows(&[1]);
     let (state, kept, flushed) = state();
-    kept.send_modify(|kept| kept.keep(9, Derived::of(9, &[aggregate(&rows)], rows.clone()).unwrap().expect("rows")));
+    kept.send_modify(|kept| {
+        kept.keep(9, Derived::of(9, &[aggregate(&rows)], rows.clone().into()).unwrap().expect("rows"))
+    });
     flushed.send_modify(|manifest| manifest.flushed = Some(Offset::start_of(8)));
     assert!(matches!(read(&state, account(1), 9).await, Err(ApiError::NotFound)), "not durable yet");
     flushed.send_modify(|manifest| manifest.flushed = Some(Offset::start_of(10)));
@@ -49,7 +51,9 @@ async fn a_command_not_yet_durable_or_whose_rows_are_not_kept_is_not_found() {
 async fn a_read_waits_for_a_permit_the_logs_other_reads_share() {
     let rows = rows(&[1]);
     let (mut state, kept, flushed) = state();
-    kept.send_modify(|kept| kept.keep(9, Derived::of(9, &[aggregate(&rows)], rows.clone()).unwrap().expect("rows")));
+    kept.send_modify(|kept| {
+        kept.keep(9, Derived::of(9, &[aggregate(&rows)], rows.clone().into()).unwrap().expect("rows"))
+    });
     flushed.send_modify(|manifest| manifest.flushed = Some(Offset::start_of(9)));
     state.backfills = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
     let waiting = tokio::time::timeout(std::time::Duration::from_millis(100), read(&state, account(1), 9)).await;

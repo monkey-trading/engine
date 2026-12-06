@@ -109,8 +109,8 @@ impl Rollover {
                 let market = u32::try_from(n / 100_000).expect("a market") + 1;
                 FinancingRow { account: AccountId(account), market, amount: Fixed::from_int(-1) }
             })
-            .collect();
-        Self(Arc::new(rows))
+            .collect::<Vec<_>>();
+        Self(Arc::new(rows.into()))
     }
 
     /// The rows, for one command's derived rows.

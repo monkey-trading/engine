@@ -15,9 +15,9 @@ use engine_core::Engine;
 use engine_core::protocol::ProtocolVersion;
 use serde_json::Value;
 
-/// The shapes of the record fields the root binds from `V91`, `V96` and `V99`, which the states must hold and the check
+/// The shapes of the record fields the root binds from `V91`, `V96`, `V99` and `V107`, which the states must hold and the check
 /// reach.
-const RECORDS: [&str; 9] = [
+const RECORDS: [&str; 18] = [
     "pending_deposits/*/chain_ref",
     "held_deposits/*/deposit/chain_ref",
     "held_deposits/*/deposit/payer",
@@ -29,6 +29,17 @@ const RECORDS: [&str; 9] = [
     "accounts/*/orders/*/trail_bps",
     // From `V99`, the order id each leg of a one-cancels-other pair stores for the other.
     "accounts/*/orders/*/link",
+    // From `V107`, a holder's contracts and the yes price they were opened at, a market's premiums outstanding, a
+    // binary's strike, an underlying's volatility level and a settlement window's sum.
+    "accounts/*/binaries/*/qty",
+    "accounts/*/binaries/*/entry",
+    "markets/*/binary_yes_paid",
+    "markets/*/binary_no_paid",
+    "markets/*/spec/binary/strike",
+    "binaries/levels/*/level_bps",
+    "binaries/windows/*/*/daily/missing_ms",
+    "binaries/windows/*/*/weekly/missing_ms",
+    "binaries/models/*/price_tick_bps",
 ];
 
 /// The shapes of the sub-account state the root binds from `V94`: each link to its owner and the factory.

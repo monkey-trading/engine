@@ -1,8 +1,12 @@
-//! `engine admin set-option-surface`'s arguments.
+//! The series arguments of `engine admin`: `set-option-surface`, `set-binary-vol` and the notice files that name
+//! option bounds and binary parameters.
 
 use chrono::{DateTime, Utc};
+use std::path::PathBuf;
+
 use clap::Args;
 use engine_core::Fixed;
+use engine_core::binary::VolChange;
 use engine_core::options::SurfaceChange;
 use engine_core::types::MarketId;
 
@@ -31,6 +35,53 @@ impl From<SurfaceArgs> for SurfaceChange {
             skew: args.skew,
             curvature: args.curvature,
         }
+    }
+}
+
+/// The parameters files a notice names the series' terms from.
+#[derive(Args, Debug)]
+pub struct SeriesNotices {
+    /// From V104, a TOML parameters file whose option bounds a later `set-params` applies.
+    #[arg(long)]
+    pub options_from: Option<PathBuf>,
+    /// From V107, a TOML parameters file whose `[binaries]` a later `set-params` applies.
+    #[arg(long)]
+    pub binaries_from: Option<PathBuf>,
+}
+
+/// The 30-day volatility level of an underlying's binaries, in bps of one (4500 is 45 vol points).
+#[derive(Args, Debug)]
+pub struct VolArgs {
+    /// The market the binaries are on.
+    underlying: MarketId,
+    #[arg(long)]
+    level_bps: i64,
+}
+
+impl From<VolArgs> for VolChange {
+    fn from(args: VolArgs) -> Self {
+        VolChange { underlying: args.underlying, level_bps: args.level_bps }
+    }
+}
+
+#[cfg(test)]
+mod vol_tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct VolCli {
+        #[command(flatten)]
+        vol: VolArgs,
+    }
+
+    #[test]
+    fn a_level_names_its_underlying_and_its_bps() {
+        let change: VolChange =
+            VolCli::try_parse_from(["engine", "1", "--level-bps", "4500"]).expect("parses").vol.into();
+        assert_eq!(change, VolChange { underlying: 1, level_bps: 4500 });
+        assert!(VolCli::try_parse_from(["engine", "1"]).is_err(), "a level is required");
     }
 }
 

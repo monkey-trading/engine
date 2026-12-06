@@ -20,11 +20,15 @@ impl Engine {
         self.markets.get(&market)?.spec.knock_out.filter(|_| self.protocol_version >= ProtocolVersion::V103)
     }
 
-    /// Refuses `markets` any that is a knock-out market, which trades by single market orders alone: a multi-leg
-    /// order and a pair of resting orders bypass the order boundary that turns a knock-out order.
+    /// Refuses `markets` any that is a knock-out market or, from `V107`, a binary, which trade by single market
+    /// orders alone: a multi-leg order and a pair of resting orders bypass the order boundary that turns a knock-out
+    /// order or fills a bet.
     /// Error cases:
-    /// - a market that is a knock-out
-    pub(crate) fn refuse_knock_out_markets(&self, markets: &[MarketId]) -> Result<(), Reject> {
+    /// - a market that is a knock-out or a binary
+    pub(crate) fn refuse_single_order_markets(&self, markets: &[MarketId]) -> Result<(), Reject> {
+        if markets.iter().any(|market| self.binary_spec(*market).is_some()) {
+            return Err(Reject::BinaryUnavailable { reason: "a binary market takes single market orders only".into() });
+        }
         match markets.iter().any(|market| self.knock_out_spec(*market).is_some()) {
             true => Err(unavailable("a knock-out market takes single market orders only")),
             false => Ok(()),

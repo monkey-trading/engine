@@ -127,6 +127,11 @@ pub struct Account {
     /// encoding while empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub levels: BTreeMap<MarketId, PositionLevels>,
+    /// From `V107`, the contracts held in binary markets, by market: a positive quantity is yes, a negative one no,
+    /// at the yes price they were opened at (`binary`). Apart from `positions`, which every CFD rule reads. Left
+    /// out of the encoding while empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub binaries: BTreeMap<MarketId, Position>,
     /// EWMA of fill markouts in whole bps; see `ToxicityParams`. From `V11` it is the score rounded
     /// down, and `toxicity_fraction` holds the rest.
     pub toxicity_bps: i64,

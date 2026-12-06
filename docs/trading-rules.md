@@ -559,6 +559,59 @@ operator share what the awards leave. A day that distributes nothing pays no awa
 [security model](security-model.md#monkey-staking-and-distributions) sets out the awards and how they
 are approved.
 
+## Binary options
+
+A binary option is a yes or no bet on where BTC-USD or ETH-USD settles at a set time. A strike is a market
+named for its underlying, its expiry and its strike, such as `BTC-USD-20261021-D-100000`: yes pays 1 USD a contract
+if the average index at expiry is at or above the strike, and no pays 1 USD a contract if it is below. The most you
+can lose is the price you pay.
+
+- **Expiries.** The engine lists a daily ladder of strikes for 08:00 UTC each day and a weekly ladder for
+  08:00 UTC each Friday, from the underlying's index and a volatility level the operator sets. A ladder covers
+  two and a half standard deviations of the bet's life either side of the index, in strikes half a deviation
+  apart, rounded to the round numbers the market uses. A ladder is fixed once it is listed.
+- **Buying.** You buy a contract at the strike's ask with a market order of whole contracts, at least one. A buy
+  takes yes, or reduces a no holding you have. A sale takes no, at one less the yes bid, or reduces a yes holding. An
+  order never turns yes into no or no into yes: close what you hold first. The price you pay leaves your cash at
+  once. A binary needs no margin, charges no financing and no fee, and takes no stop or take profit. Its price and
+  its payout are the whole cost and the whole return.
+- **Prices.** A yes contract's price is the chance the index settles at or above the strike, from the index, the
+  volatility level and the time left, kept at least a floor away from 0 and from 1 that shrinks with the distance from the index. The ask
+  and the bid lie half the spread either side of it, in steps of 0.1 cent. The spread is at least 3.5 cents, and
+  twice the change in price that a small move in the index would make when that is more. A strike with a quote
+  that would need a spread over 20 cents takes no order. A no contract's bid is one less the yes ask and its ask one
+  less the yes bid. `GET /v1/binaries` shows every strike's prices.
+- **Selling back.** You can sell a contract back before the cut-off at the bid, or for a no contract at one less the
+  yes ask, whatever you paid, so a sale can pay less than you paid.
+- **The cut-off.** From 45 minutes before expiry nothing trades in the expiry's strikes, until they settle.
+- **Settlement.** A bet settles at the average of the underlying's index over the last 30 minutes before expiry,
+  each moment counting as long as the index held. Each winning contract pays 1 USD into your cash at once, and the
+  strike leaves the market list. If the index was missing for more than 5 of the 30 minutes, every bet on the expiry
+  is void and refunds what its holder paid. Settlement is a deterministic result of the log and of the index the
+  price feeds delivered. The host that runs the system controls when its feeds reach it, so it can leave the index
+  missing for part of the window: for up to a sixth of it, which changes the average slightly, or for more, which
+  voids the bets and refunds them.
+- **The volatility level.** The operator sets each underlying's 30-day volatility level. It is bounded to 10 to
+  175 volatility points for BTC-USD and 10 to 225 for ETH-USD, moves by at most 0.75 points over any minute and 6.5 points
+  over any hour for BTC-USD (7.5 for ETH-USD), at least 5 seconds apart, and prices for 10 minutes from when it is set for BTC-USD (15 for
+  ETH-USD). While it is older, every strike on the underlying takes no order, and a new level restarts them.
+  Settlement is not affected. No ladder is listed on an underlying with no level in force.
+- **Caps.** The most the house stands to lose is capped. A strike's loss is the larger of its yes contracts less the
+  premiums its yes holders paid and its no contracts less its no holders' premiums, so a holder who sells back cannot
+  raise it. It must stay within 1.536% of the house's capital for a daily BTC-USD
+  strike (1.526% for ETH-USD) and 2.255% for a weekly one (2.139%), and while a daily expiry's worst settlement
+  stays within 1.152% (1.144%) and a weekly's within 1.691% (1.604%). No strike takes more than 130,000 contracts of
+  one side for a daily, 740,000 for a weekly BTC-USD strike and 410,000 for a weekly ETH-USD strike. Every
+  fill is checked, a sale back included, and passes unless it raises one of these measures past its cap, so a holder
+  can always leave. `GET /v1/binaries` shows the contracts each side still takes. Only reducing is taken while the
+  market, the underlying or every market is reduce-only: new bets on an underlying stop with it, and sales back go on.
+- **Close-outs.** When an account is closed out, the bets it holds are sold back at the quote before any debt is
+  written off. A bet in its cut-off waits for settlement, whose payout pays the debt first.
+- **The exit.** If the vault's exit is ever started, a bet you hold is paid at the yes price's mid: the yes price for a
+  yes contract and one less it for a no contract. That is half the spread above what selling it back would pay.
+- **Terms.** The caps, spreads, ladders and bounds move only after a notice of at least seven days or a vote, and a
+  cap or a ceiling lowered may take effect at once. A change applies to ladders listed after it, and a ladder keeps the pricing model it was listed with.
+
 ## Senior notes
 
 Senior notes lend USDC to the house for a coupon. They are for anyone, trader or not, who wants a

@@ -183,6 +183,7 @@ impl Engine {
     /// effect from its time, or at once when that has come.
     /// Error cases:
     /// - before the registry is installed
+    /// - from `V107`, a binary the engine listed, or an unlisted id in the range the engine lists binaries at
     /// - a value outside 0..=9999 bps, or not strictly below an adopted entry's
     /// - unless `voted`, an effective time less than seven days after the sequenced time
     /// - an effective time past the latest stamp
@@ -204,6 +205,13 @@ impl Engine {
             self.close_spread_ceilings.as_ref().ok_or("the close-spread ceiling registry is not installed")?;
         if !(0..=MAX_CLOSE_SPREAD_BPS).contains(&max_close_spread_bps) {
             return Err(format!("max_close_spread_bps must be in 0..={MAX_CLOSE_SPREAD_BPS}"));
+        }
+        // From `V107` no ceiling is adopted for a binary the engine listed, nor for an id it may list at.
+        if self.protocol_version >= ProtocolVersion::V107 {
+            let held = self.markets.get(&market);
+            if held.is_some_and(|m| m.spec.binary.is_some()) || (held.is_none() && self.in_binary_range(market)) {
+                return Err(format!("market {market} is in the range the engine lists binaries at"));
+            }
         }
         if let Some(&current) = ceilings.get(&market)
             && max_close_spread_bps >= current
@@ -330,7 +338,7 @@ impl Engine {
         let missing: Vec<_> = self
             .markets
             .iter()
-            .filter(|(_, market)| market.spec.option.is_none())
+            .filter(|(_, market)| !market.spec.derived_mark())
             .map(|(id, _)| id)
             .filter(|id| !self.close_spread_ceilings.as_ref().is_some_and(|ceilings| ceilings.contains_key(*id)))
             .collect();

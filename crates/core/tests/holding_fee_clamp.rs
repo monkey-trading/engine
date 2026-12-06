@@ -113,6 +113,7 @@ fn notice_curve(h: &mut Harness, curve: Vec<CurvePoint>) {
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at,
     };
     assert!(applied(&h.operate(AdminCommand::AnnounceParams(notice))));
