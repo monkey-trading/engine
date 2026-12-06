@@ -263,8 +263,8 @@ impl Writer {
             return Ok(None);
         };
         let deadline = Instant::now() + self.write_wait;
-        // Each attempt waits `BUSY_TIMEOUT` inside SQLite; a lock held longer is retried until the
-        // deadline, so one stalled disk does not end the writer for good.
+        // Each attempt waits `WRITE_ATTEMPT` inside SQLite and a held lock is retried until the
+        // deadline, so a stalled disk does not end the writer for good.
         let mut last_warned: Option<Instant> = None;
         let tx = loop {
             match self.conn.transaction_with_behavior(TransactionBehavior::Immediate) {
