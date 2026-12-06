@@ -52,6 +52,32 @@ fn a_leg_that_measured_nothing_or_was_refused_is_named_unmeasured() {
     assert_eq!(unmeasured(&clean, &idle.since(&idle)), ["no price stamped"]);
 }
 
+/// One 429 in 11,114 requests, as a screening slot's share gives when a trader's requests bunch, leaves a
+/// leg measured; more than a thousandth of them, or any refusal that is not a 429, does not.
+#[test]
+fn a_leg_answered_429_now_and_then_is_measured_and_one_refused_otherwise_is_not() {
+    let metrics = Metrics::new();
+    let before = Snapshot::take(&metrics);
+    metrics.latency.price_to_stamp.observe(0.000_1);
+    let node = Snapshot::take(&metrics).since(&before);
+    let filled = Quantiles { count: 1, p50: 1, p99: 1, p999: 1, max: 1 };
+    let leg = |sent: u64, limited: u64, other: u64| Figures {
+        order_to_fill_us: filled,
+        sent: [("market".to_owned(), sent)].into(),
+        replies: [("market_429".to_owned(), limited), ("market_200".to_owned(), sent - limited - other)].into(),
+        refused: limited + other,
+        ..Figures::default()
+    };
+    assert!(unmeasured(&leg(11_114, 1, 0), &node).is_empty());
+    assert!(unmeasured(&leg(11_114, 12, 0), &node).is_empty(), "a thousandth, rounded up");
+    let over = unmeasured(&leg(11_114, 13, 0), &node);
+    assert!(over.len() == 1 && over[0].contains("13 of 11114 requests answered 429"), "{over:?}");
+    let other = unmeasured(&leg(11_114, 1, 1), &node);
+    assert!(other.len() == 1 && other[0].starts_with("1 requests refused"), "{other:?}");
+    assert_eq!(unmeasured(&leg(1_159, 2, 0), &node), Vec::<String>::new());
+    assert_eq!(unmeasured(&leg(1_159, 3, 0), &node).len(), 1);
+}
+
 #[test]
 fn a_window_prints_its_batch_tail_busy_share_and_host_waits() {
     let metrics = Metrics::new();

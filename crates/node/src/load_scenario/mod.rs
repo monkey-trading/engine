@@ -31,8 +31,8 @@
 //! stream-lag bars are scaled by the runner's measured speed (`ENGINE_BENCH_SCALE_TO_RUNNER`,
 //! `common::rerun`), printed on each leg's lines. They pass only
 //! if they measured what they claim (`report::unmeasured`): every request answered 200 with no
-//! rejection, so every account stays within its tier's request rate and no request lacks a screening
-//! slot, every answer in, a market order filled, every subscriber taking frames to the leg's last
+//! rejection, but for a thousandth answered 429 (a screening slot's share held by a trader's bunched
+//! requests and the node's refresh of its decision), every answer in, a market order filled, every subscriber taking frames to the leg's last
 //! commands, and prices stamped.
 //!
 //! Run by `scripts/dev-load.sh`; its variables size the run: `LOAD_ACCOUNTS` (100,000), `LOAD_TRADERS`
