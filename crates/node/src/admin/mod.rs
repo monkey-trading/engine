@@ -10,13 +10,18 @@
 mod admission;
 mod benchmark_feed;
 mod benchmark_watch;
+mod binary_vol;
 mod command;
 mod input;
+mod nonce;
 mod option_surface;
 use input::signing_operator;
+pub(crate) use nonce::retry_nonce_conflict;
 mod secrets;
 mod staking;
 mod tls;
+mod worker_routing;
+use worker_routing::worker_routing;
 
 pub use input::{HexKey, KeyEnv};
 
@@ -41,7 +46,6 @@ use k256::ecdsa::SigningKey;
 use serde::de::DeserializeOwned;
 use tokio::time::timeout;
 
-use crate::alerts::{Router, Routing};
 use crate::clock::now_ms;
 use crate::config::NodeConfig;
 use crate::telemetry::{Telemetry, init_telemetry};
@@ -108,6 +112,13 @@ pub enum AdminAction {
         #[arg(long)]
         watch: bool,
     },
+    /// From V107, keep binary options' volatility levels set from the source `[binary_vol]` names: each level the
+    /// source reads, clamped to what a set may take now, signed with the operator key.
+    SyncBinaryVol {
+        /// Repeat at binary_vol.interval; run as a separate operator service.
+        #[arg(long)]
+        watch: bool,
+    },
     /// Set the operator's stress floor for one market, or for every market without `--market`.
     /// A market's level never falls below what its automatic triggers set. From protocol V46 the
     /// floor is at most level 1 and lapses 72 hours after it is set, unless it is set again.
@@ -124,14 +135,13 @@ pub enum AdminAction {
         #[arg(short, long)]
         market: Option<MarketId>,
     },
-    /// Give notice of a new profit fee and/or close-out level (from V35), of new stress parameters
-    /// (from V49), of new toxicity score tiers (from V54), of a new profit fee curve (from V55), and of a
-    /// new volume tier table (from V59), and of a new portfolio grid (from V81): a `set-params` carrying them applies only from
-    /// `--effective-at`, at least seven days after the notice is logged, and the fee, the level and each
-    /// tier's score and add-on must each stay within 50% of their launch values, from V55 with the fee
-    /// at or above its launch value and the curve at or above its launch curve at every hold, and from
-    /// V59 with the volume tiers no more generous than at launch, and from V76 with the corporate bounds
-    /// no looser than at launch. It replaces a pending notice, whatever that names.
+    /// Give notice of a new profit fee and/or close-out level (from V35), of new stress parameters (from V49), of new
+    /// toxicity score tiers (from V54), of a new profit fee curve (from V55), and of a new volume tier table (from
+    /// V59), and of a new portfolio grid (from V81): a `set-params` carrying them applies only from `--effective-at`,
+    /// at least seven days after the notice is logged, and the fee, the level and each tier's score and add-on must
+    /// each stay within 50% of their launch values, from V55 with the fee at or above its launch value and the curve at
+    /// or above its launch curve at every hold, and from V59 with the volume tiers no more generous than at launch, and
+    /// from V76 with the corporate bounds no looser than at launch. It replaces a pending notice, whatever that names.
     AnnounceParams {
         #[arg(long)]
         profit_fee_bps: Option<i64>,
@@ -161,9 +171,8 @@ pub enum AdminAction {
         /// its launch value up to its bound.
         #[arg(long)]
         portfolio_grid: Option<PathBuf>,
-        /// From V104, a TOML parameters file whose option bounds a later `set-params` applies.
-        #[arg(long)]
-        options_from: Option<PathBuf>,
+        #[command(flatten)]
+        series: option_surface::SeriesNotices,
         /// When the new values may apply from, in RFC 3339 (`2027-01-01T00:00:00Z`).
         #[arg(long)]
         effective_at: DateTime<Utc>,
@@ -283,6 +292,8 @@ pub enum AdminAction {
     ClearNotice,
     /// Set an expiry's option volatility surface (from V104), within the option bounds, and reprice its series.
     SetOptionSurface(option_surface::SurfaceArgs),
+    /// From V107, set the volatility level of an underlying's binaries.
+    SetBinaryVol(option_surface::VolArgs),
     /// Encrypt a secrets bundle to a node's attested one-time key, after checking its quote against
     /// the release manifest, sign it, and deliver it to `[tee.sealing.secrets]`'s listener. Secrets
     /// come from a file, never the command line.
@@ -340,39 +351,25 @@ pub async fn dispatch(args: AdminArgs, env: KeyEnv) -> anyhow::Result<()> {
 /// - for the publisher worker, its alert routes or outbox cannot start, or stop
 pub async fn run(args: AdminArgs, env: KeyEnv) -> anyhow::Result<AdminRequest> {
     let cfg = NodeConfig::load(&args.config)?;
-    if !matches!(args.action, AdminAction::SyncBenchmarks { .. }) {
+    let worker = match args.action {
+        AdminAction::SyncBenchmarks { .. } => Some("benchmark-worker"),
+        AdminAction::SyncBinaryVol { .. } => Some("binary-vol-worker"),
+        _ => None,
+    };
+    let Some(worker) = worker else {
         crate::init_logging(&cfg.logging.level)?;
         return run_configured(args, env, now_ms, cfg).await;
-    }
-    // The publisher worker is a process of its own, so its alerts need routing of their own, and an
-    // outbox beside the node's rather than the node's.
+    };
+    // A worker is a process of its own, so its alerts need routing of their own, and an outbox beside
+    // the node's rather than the node's.
     let Telemetry { alerts, .. } = init_telemetry(&cfg, |var| std::env::var(var).ok())?;
-    let mut routing = worker_routing(alerts, &cfg).await?;
+    let mut routing = worker_routing(alerts, &cfg, worker).await?;
     let outcome = tokio::select! {
         result = run_configured(args, env, now_ms, cfg) => result,
         stopped = routing.stopped() => Err(stopped),
     };
     routing.drain(ALERT_DRAIN_GRACE).await;
     outcome
-}
-
-/// Starts the publisher worker's alert routing, with an outbox in the node's outbox directory's name
-/// with `-benchmark-worker` added, which has to exist or be creatable on the worker's own host.
-/// Error cases:
-/// - `alerts.outbox.dir` names no directory
-/// - routing cannot start; the durable outbox at the named path must be creatable and writable,
-///   though a failure naming the path can also come from deeper routing setup
-async fn worker_routing(alerts: Router, cfg: &NodeConfig) -> anyhow::Result<Routing> {
-    let mut outbox = cfg.alerts.outbox.clone();
-    let name = outbox.dir.file_name().context("alerts.outbox.dir names no directory")?.to_string_lossy();
-    outbox.dir = outbox.dir.with_file_name(format!("{name}-benchmark-worker"));
-    alerts.spawn(cfg.alerts.episode_quiet, &outbox).await.with_context(|| {
-        format!(
-            "starting the benchmark worker's alert routing; its durable outbox at {} must be creatable \
-             and writable",
-            outbox.dir.display()
-        )
-    })
 }
 
 /// `run`, with expiries counted from `clock`.
@@ -405,6 +402,9 @@ async fn run_configured(
     let node = NodeApi { url: args.node, pin: args.pin.context("--pin is required for this command")? };
     if let AdminAction::SyncBenchmarks { watch } = args.action {
         return benchmark_feed::run(&cfg, &node, &key, &operator, clock, watch).await;
+    }
+    if let AdminAction::SyncBinaryVol { watch } = args.action {
+        return binary_vol::run(&cfg, &node, &key, &operator, clock, watch).await;
     }
     let secrets_file = match &args.action {
         AdminAction::InitStaking { secrets_file, .. } => secrets_file.clone(),

@@ -619,4 +619,11 @@ pub enum ProtocolVersion {
     /// each rounded up to the bp, a price close-out the market's bands and a weekend gap's start the discount of the tier then. The discounts move only with the table, never
     /// above launch's or falling with the tier. The account read and the preview state the discounted leverage.
     V106,
+    /// Binary options (`binary`): yes/no bets on where a market's index settles, listed by the engine in daily and
+    /// weekly ladders of strikes. A bet is bought and sold back at a live quote from the operator's volatility
+    /// level, settles on the average of the index over a window before its expiry, and is paid or voided in full,
+    /// its price paid up front and counting nothing in CFD margin. A settled strike logs one `BinarySettled` with its
+    /// holders' count, their total and the root over their payouts (`binary::payouts`); each holder's payout is a
+    /// derived row (`Engine::take_derived`).
+    V107,
 }

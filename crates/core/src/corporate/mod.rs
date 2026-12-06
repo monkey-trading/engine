@@ -125,10 +125,9 @@ impl Engine {
             return Err("duplicate corporate action id".into());
         }
         let market = self.markets.get(&action.market).ok_or("unknown corporate action market")?;
-        if market.spec.option.is_some() {
-            return Err(
-                "an option series takes no corporate action, which would move its mark and not its strike".into()
-            );
+        if market.spec.derived_mark() {
+            let kind = if market.spec.option.is_some() { "an option series" } else { "a binary" };
+            return Err(format!("{kind} takes no corporate action, which would move its mark and not its strike"));
         }
         let supported = match action.adjustment {
             Adjustment::Dividend { .. } => matches!(market.spec.asset_class, AssetClass::Equity | AssetClass::Index),

@@ -1,12 +1,13 @@
 //! The rows a command derives and the log does not carry (`Engine::take_derived`): from `V80` a
-//! rollover's `financing` row per position, which its logged `financing_applied` covers. The newest
+//! rollover's `financing` row per position, which its logged `financing_applied` covers, and from `V107` a
+//! settled strike's `binary_payout` row per holder, which its logged `binary_settled` covers. The newest
 //! commands' rows stay in memory (`DerivedRows`): the sequencer keeps each command's as it applies it,
-//! recovery's replay seeds them, the history index takes a command's rows from them, and the financing
-//! read proves an account's charges against the logged root from them. They are kept for a week of
-//! rollovers, so an index that falls behind by up to that, as a rotation member's does between its
+//! recovery's replay seeds them, the history index takes a command's rows from them, and the financing and
+//! payout reads prove an account's rows against the logged roots from them. They are kept for a week of
+//! rollovers and settlements, so an index that falls behind by up to that, as a rotation member's does between its
 //! turns, or one that restarts, finds them in memory. The history writes each command's rows to disk as
-//! it takes them (`RowsStore`), for its retention, as does a member's replica as it follows, so the financing
-//! read proves an older row from there and an index resuming from an older turn finds its rows there.
+//! it takes them (`RowsStore`), for its retention, as does a member's replica as it follows, so the reads prove
+//! an older row from there and an index resuming from an older turn finds its rows there.
 //! A command the index reads back from the log once its rows are gone takes them from that store, or
 //! else from a replay of the log of its own (`Deriver`), from the newest daily snapshot before it the node
 //! holds, or from genesis, which a stop ends and which pages a Warning.
@@ -18,11 +19,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, bail, ensure};
-use engine_core::Engine;
+use engine_core::binary::{BinaryPayoutRow, PayoutsTree};
 use engine_core::eip712::B256;
 use engine_core::event::Event;
 use engine_core::financing::{ChargesTree, FinancingRow};
-use engine_core::types::Millis;
+use engine_core::types::{MarketId, Millis};
+use engine_core::{DerivedOutput, Engine};
 use prometheus_client::metrics::counter::Counter;
 use tokio::sync::watch;
 use tracing::warn;
@@ -34,12 +36,12 @@ pub(crate) use start::{apply_logged, engine_from, goes_on};
 mod store;
 pub(crate) use store::RowsStore;
 
-/// How many commands' derived rows stay in memory: a week of daily rollovers, about 21 MB each at the
-/// launch book's 440k positions.
-pub(crate) const RETAINED: usize = 8;
+/// How many commands' derived rows stay in memory: a week of daily rollovers and daily settlements, about 21 MB a
+/// rollover at the launch book's 440k positions and 6 MB a settlement at 100k holdings.
+pub(crate) const RETAINED: usize = 16;
 
 /// One command's derived rows, shared without a copy.
-pub(crate) type Rows = Arc<Vec<FinancingRow>>;
+pub(crate) type Rows = Arc<DerivedOutput>;
 
 /// One rollover's `financing_applied` in its command's logged events, and where its rows sit among the
 /// command's derived rows.
@@ -54,13 +56,29 @@ pub(crate) struct Aggregate {
     pub positions: usize,
 }
 
-/// One command's derived rows, and the aggregates that cover them, in turn.
+/// One strike's `binary_settled` in its command's logged events, and where its rows sit among the command's
+/// derived payout rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Settlement {
+    /// The event's index among the command's logged events.
+    pub index: u32,
+    pub market: MarketId,
+    pub root: B256,
+    /// Its rows: those from `first`, `holders` of them.
+    pub first: usize,
+    pub holders: usize,
+}
+
+/// One command's derived rows, and the aggregates and settlements that cover them, in turn.
 #[derive(Clone, Debug)]
 pub(crate) struct Derived {
     pub aggregates: Vec<Aggregate>,
+    pub settlements: Vec<Settlement>,
     pub rows: Rows,
     /// Each aggregate's tree over its rows, built by the first read that needs them.
     trees: Arc<OnceLock<Vec<ChargesTree>>>,
+    /// Each settlement's tree over its rows, likewise.
+    payout_trees: Arc<OnceLock<Vec<PayoutsTree>>>,
 }
 
 /// The newest `RETAINED` commands' derived rows, by seq.
@@ -115,27 +133,43 @@ impl Derived {
     /// `rows`, the derived rows of the command at `seq`, whose logged `events` cover them; none when
     /// there are none.
     /// Error cases:
-    /// - the rows are not those the events' aggregates cover, which means the engine broke its contract
-    pub(crate) fn of(seq: u64, events: &[Event], rows: Vec<FinancingRow>) -> anyhow::Result<Option<Self>> {
-        let aggregates = aggregates(events)?;
-        let covered: usize = aggregates.iter().map(|aggregate| aggregate.positions).sum();
-        ensure!(covered == rows.len(), "seq {seq} derived {} rows, not the {covered} its aggregates cover", rows.len());
-        Ok((!rows.is_empty()).then(|| Self { aggregates, rows: Arc::new(rows), trees: Arc::default() }))
+    /// - the rows are not those the events' aggregates and settlements cover, which means the engine broke its
+    ///   contract
+    pub(crate) fn of(seq: u64, events: &[Event], rows: DerivedOutput) -> anyhow::Result<Option<Self>> {
+        let (aggregates, settlements) = (aggregates(events)?, settlements(events)?);
+        let covered = counts(&aggregates, &settlements);
+        let derived = (rows.financing.len(), rows.binary_payouts.len());
+        ensure!(covered == derived, "seq {seq} derived {derived:?} rows, not the {covered:?} its events cover");
+        Ok((!rows.is_empty()).then(|| Self {
+            aggregates,
+            settlements,
+            rows: Arc::new(rows),
+            trees: Arc::default(),
+            payout_trees: Arc::default(),
+        }))
     }
 
     /// The rows `aggregate`, one of these, covers.
     pub(crate) fn rows_of(&self, aggregate: &Aggregate) -> &[FinancingRow] {
-        &self.rows[aggregate.first..aggregate.first + aggregate.positions]
+        &self.rows.financing[aggregate.first..aggregate.first + aggregate.positions]
     }
 
-    /// `of`, for rows from where the host can change them: each aggregate's tree over its rows gives
-    /// the root it logs.
+    /// The rows `settlement`, one of these, covers.
+    pub(crate) fn payouts_of(&self, settlement: &Settlement) -> &[BinaryPayoutRow] {
+        &self.rows.binary_payouts[settlement.first..settlement.first + settlement.holders]
+    }
+
+    /// `of`, for rows from where the host can change them: each aggregate's and settlement's tree over its
+    /// rows gives the root it logs.
     /// Error cases:
-    /// - as for `of`, or a tree's root is not its aggregate's
-    pub(crate) fn checked(seq: u64, events: &[Event], rows: Vec<FinancingRow>) -> anyhow::Result<Option<Self>> {
+    /// - as for `of`, or a tree's root is not its event's
+    pub(crate) fn checked(seq: u64, events: &[Event], rows: DerivedOutput) -> anyhow::Result<Option<Self>> {
         let Some(derived) = Self::of(seq, events, rows)? else { return Ok(None) };
         for (aggregate, tree) in derived.aggregates.iter().zip(derived.trees()) {
             ensure!(tree.root() == aggregate.root, "seq {seq}'s stored rows miss the root at {}", aggregate.index);
+        }
+        for (settlement, tree) in derived.settlements.iter().zip(derived.payout_trees()) {
+            ensure!(tree.root() == settlement.root, "seq {seq}'s stored rows miss the root at {}", settlement.index);
         }
         Ok(Some(derived))
     }
@@ -144,6 +178,13 @@ impl Derived {
     pub(crate) fn trees(&self) -> &[ChargesTree] {
         self.trees
             .get_or_init(|| self.aggregates.iter().map(|aggregate| ChargesTree::new(self.rows_of(aggregate))).collect())
+    }
+
+    /// Each settlement's tree over its rows, in turn, built on the first call.
+    pub(crate) fn payout_trees(&self) -> &[PayoutsTree] {
+        self.payout_trees.get_or_init(|| {
+            self.settlements.iter().map(|settlement| PayoutsTree::new(self.payouts_of(settlement))).collect()
+        })
     }
 }
 
@@ -220,10 +261,8 @@ impl Deriver {
             // Every later command's rows are in memory, unless the index falls behind again.
             self.replay = None;
         }
-        let events = command.events.as_deref().unwrap_or_default();
-        let aggregates = aggregates(events)?;
-        let expected: usize = aggregates.iter().map(|aggregate| aggregate.positions).sum();
-        if expected == 0 {
+        let expected = covered(command.events.as_deref().unwrap_or_default())?;
+        if expected == (0, 0) {
             return Ok(None);
         }
         let rows = match kept {
@@ -233,15 +272,15 @@ impl Deriver {
                 None => Arc::new(self.replayed(command)?),
             },
         };
-        ensure!(
-            rows.len() == expected,
-            "seq {seq} has {} derived rows, not the {expected} its aggregates cover",
-            rows.len()
-        );
+        let derived = (rows.financing.len(), rows.binary_payouts.len());
+        ensure!(derived == expected, "seq {seq} has {derived:?} derived rows, not the {expected:?} its events cover");
         if let Some(store) = &self.store
             && let Err(e) = store.record(seq, command.sequenced.ts, &rows)
         {
-            warn!(alert = "financing_rows_unstored", seq, "the financing read cannot prove these rows: {e:#}");
+            warn!(
+                alert = "financing_rows_unstored",
+                seq, "the financing and payout reads cannot prove these rows: {e:#}"
+            );
         }
         Ok(Some(rows))
     }
@@ -275,7 +314,7 @@ impl Deriver {
     /// Error cases:
     /// - there is no log to replay, or the replay fails or is stopped (`Replay::rows`), as when it starts before
     ///   the first segment on this host (`log::NotLocal`)
-    fn replayed(&mut self, command: &CommandEntry) -> anyhow::Result<Vec<FinancingRow>> {
+    fn replayed(&mut self, command: &CommandEntry) -> anyhow::Result<DerivedOutput> {
         let seq = command.sequenced.seq;
         let (dir, manifest) = self.log.as_ref().with_context(|| format!("no rows kept for seq {seq}"))?;
         let snapshots = self.snapshots.as_deref();
@@ -314,7 +353,7 @@ impl Replay {
     /// - a command does not apply, or its logged events differ from what the engine gives (`apply_logged`)
     /// - the log holds another command at `command`'s seq
     /// - `stop` is set
-    fn rows(&mut self, command: &CommandEntry, stop: &AtomicBool) -> anyhow::Result<Vec<FinancingRow>> {
+    fn rows(&mut self, command: &CommandEntry, stop: &AtomicBool) -> anyhow::Result<DerivedOutput> {
         let seq = command.sequenced.seq;
         while let Some((_, entry)) = self.reader.next_entry()? {
             ensure!(!stop.load(Ordering::Acquire), "history stopped while re-deriving the rows of seq {seq}");
@@ -331,14 +370,46 @@ impl Replay {
 }
 
 /// The events the history index stores for `command`, in order: its logged events, then its derived
-/// rows as the `financing` events they stand for, so a derived row's index among them is past every
-/// logged event's.
+/// rows as the `financing` and then the `binary_payout` events they stand for, so a derived row's index
+/// among them is past every logged event's.
 pub(crate) fn indexed<'a>(
     command: &'a CommandEntry,
     derived: Option<&'a Rows>,
 ) -> impl Iterator<Item = Cow<'a, Event>> {
-    let rows = derived.into_iter().flat_map(|rows| rows.iter().map(|row| Cow::Owned(row.event())));
+    let rows = derived.into_iter().flat_map(|rows| {
+        let financing = rows.financing.iter().map(|row| Cow::Owned(row.event()));
+        financing.chain(rows.binary_payouts.iter().map(|row| Cow::Owned(row.event())))
+    });
     command.events.iter().flatten().map(Cow::Borrowed).chain(rows)
+}
+
+/// The rows `events`, one command's logged events, cover: financing rows, then payout rows.
+/// Error cases:
+/// - a count does not fit this machine's words
+pub(crate) fn covered(events: &[Event]) -> anyhow::Result<(usize, usize)> {
+    Ok(counts(&aggregates(events)?, &settlements(events)?))
+}
+
+/// The rows `aggregates` and `settlements` cover.
+fn counts(aggregates: &[Aggregate], settlements: &[Settlement]) -> (usize, usize) {
+    let financing = aggregates.iter().map(|aggregate| aggregate.positions).sum();
+    (financing, settlements.iter().map(|settlement| settlement.holders).sum())
+}
+
+/// The settlements among `events`, one command's logged events, with where their rows sit.
+/// Error cases:
+/// - a count does not fit this machine's words
+fn settlements(events: &[Event]) -> anyhow::Result<Vec<Settlement>> {
+    let mut first = 0;
+    let mut out = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        let Event::BinarySettled(settled) = event else { continue };
+        let holders = usize::try_from(settled.holders).context("settlement holders")?;
+        let index = u32::try_from(index).context("settlement index")?;
+        out.push(Settlement { index, market: settled.market, root: settled.payouts_root, first, holders });
+        first += holders;
+    }
+    Ok(out)
 }
 
 /// The aggregates among `events`, one command's logged events, with where their rows sit.

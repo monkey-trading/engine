@@ -20,6 +20,7 @@ variables and the checks that the other runbooks use.
 | Set the configurations a release ships | [config/release/](../../config/release), which start from [production-node.toml](production-node.toml) |
 | Move from the alpha's vault to the launch vault, carrying MONKEY, its stakes and the awards into the launch log | [Move to a new vault](vault-move.md) |
 | Stop new positions in one market or in all of them | [Make markets reduce-only](reduce-only.md) |
+| Run the worker that sets the volatility level binary options are priced from, or act when `binary_vol_stale` fires | [Binary options](binary-options.md) |
 | Bring a stopped or crashed trading server back | [Restart and recovery](restart-and-recovery.md) |
 | Act when `daily_snapshot_failed` or `daily_snapshot_unreadable` fires | [Daily snapshots](restart-and-recovery.md#daily-snapshots) |
 | Replace, rotate or recover a key, or deliver the trading server's secrets | [Key recovery](key-recovery.md) |

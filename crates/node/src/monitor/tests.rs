@@ -16,6 +16,7 @@ use crate::alerts::{Routes, Severity, capture, channel, is_alert_callsite};
 use crate::feeds::configured_sources;
 use crate::sequencer::genesis_commands;
 
+mod binary;
 mod futures;
 mod trusted_time;
 
@@ -36,7 +37,7 @@ fn a_sample_reads_house_markets_and_each_venues_newest_quote() {
 
     let metrics = Metrics::new();
     let fed = BTreeMap::from([(BTC, BTreeSet::from(["venue-a".to_owned(), "venue-b".to_owned()]))]);
-    sample.record(&metrics, &fed, T0);
+    sample.record(&metrics, &fed, T0, &mut BTreeSet::new());
     let text = metrics.encode();
     assert!(text.contains("engine_house_nav 10000000.0\n"), "{text}");
     assert!(text.contains("engine_market_priced{market=\"1\"} 1\n"), "{text}");
@@ -57,7 +58,7 @@ fn a_client_long_shows_as_house_short_net_and_positive_gross_exposure() {
     sequence(&mut engine, T0, deposit);
     sequence(&mut engine, T0, buy_btc("0.5"));
     let metrics = Metrics::new();
-    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0);
+    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut BTreeSet::new());
     let text = metrics.encode();
     assert!(text.contains("engine_house_net_exposure{market=\"1\"} -50000.0\n"), "{text}");
     assert!(text.contains("engine_house_net_exposure{market=\"2\"} 0.0\n"), "{text}");
@@ -76,7 +77,7 @@ fn net_exposure_in_a_market_quoted_in_another_currency_is_in_usd() {
     let filled = sequence(&mut engine, T0, buy(DE40, "1", Fixed::from_int(23_500)));
     assert!(filled.iter().any(|e| matches!(e, Event::Fill(_))), "{filled:?}");
     let metrics = Metrics::new();
-    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0);
+    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut BTreeSet::new());
     let text = metrics.encode();
     assert!(text.contains("engine_house_net_exposure{market=\"23\"} -25380.0\n"), "{text}");
     assert!(text.contains("engine_house_gross_exposure 25380.0\n"), "{text}");
@@ -169,7 +170,7 @@ fn every_fed_venue_has_a_quote_time_from_the_start_and_no_retired_one_has_any() 
 
         // Before genesis lists a market, every pair the config feeds reads as stale from the start.
         let metrics = Metrics::new();
-        Sample::of(&Engine::new()).record(&metrics, &sources, started);
+        Sample::of(&Engine::new()).record(&metrics, &sources, started, &mut BTreeSet::new());
         let text = metrics.encode();
         for (market, venue) in sources.iter().flat_map(|(market, venues)| venues.iter().map(|venue| (*market, venue))) {
             assert!(text.contains(&row(market, venue, started)), "{text}");
@@ -181,7 +182,7 @@ fn every_fed_venue_has_a_quote_time_from_the_start_and_no_retired_one_has_any() 
         let quotes: Vec<_> = quoting.iter().map(|venue| (*venue, T0)).chain([(retired, T0 - 86_400_000)]).collect();
         sequence(&mut engine, T0, prices(BTC, &quotes));
         let metrics = Metrics::new();
-        Sample::of(&engine).record(&metrics, &sources, started);
+        Sample::of(&engine).record(&metrics, &sources, started, &mut BTreeSet::new());
         let text = metrics.encode();
         for venue in quoting {
             assert!(text.contains(&row(BTC, venue, T0)), "{text}");
@@ -467,6 +468,7 @@ fn market_sample(id: MarketId, open: bool, price: Result<(), PriceError>) -> Mar
         symbol: format!("M{id}"),
         open,
         underlying: None,
+        binary: false,
         price,
         house_net_exposure: Fixed::ZERO,
         quotes: Vec::new(),

@@ -486,7 +486,7 @@ async fn a_worker_outbox_that_cannot_be_created_names_its_path() {
     cfg.alerts.outbox.dir = blocker.join("alerts");
     let alerts = crate::alerts::channel(Default::default(), Arc::new(Metrics::new())).1;
 
-    let err = worker_routing(alerts, &cfg).await.err().expect("the outbox cannot be created");
+    let err = worker_routing(alerts, &cfg, "benchmark-worker").await.err().expect("the outbox cannot be created");
 
     let worker = blocker.join("alerts-benchmark-worker");
     assert!(format!("{err:#}").contains(&worker.display().to_string()), "{err:#}");

@@ -30,6 +30,7 @@ use crate::admin::{admin_event, push_admin_event};
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::{Award, AwardCap};
 use crate::benchmark::BenchmarkHistory;
+use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
 use crate::command::{Command, Sequenced};
@@ -187,6 +188,9 @@ pub struct Engine {
     /// From `V104`, the volatility surface of each option expiry (`options`).
     #[serde(default, skip_serializing_if = "Surfaces::is_default")]
     pub(crate) options: Surfaces,
+    /// From `V107`, the binaries' volatility levels, settlement windows and ladders (`binary`).
+    #[serde(default, skip_serializing_if = "BinaryBook::is_default")]
+    pub(crate) binaries: BinaryBook,
     /// From `V89`, every award a vote approved, by id in the order approved, with what the closes have paid
     /// of it (`awards`).
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
@@ -270,7 +274,7 @@ pub struct Engine {
     pub(crate) command_ms: Millis,
     /// The last command's derived output, which the log does not carry (`Engine::take_derived`).
     #[serde(skip)]
-    pub(crate) derived: Vec<crate::financing::FinancingRow>,
+    pub(crate) derived: crate::derived::DerivedOutput,
     /// The time each `Event::Fill` of the last command was booked at, in the events' order, which the log does not
     /// carry (`Engine::fill_times`).
     #[serde(skip)]
@@ -304,7 +308,7 @@ impl Engine {
         }
         debug_assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
         self.ensure_hot_indexes();
-        self.derived = Vec::new();
+        self.derived = crate::derived::DerivedOutput::default();
         self.fill_times.clear();
         self.last_seq = Some(sequenced.seq);
         let last_now = self.now;
@@ -323,6 +327,7 @@ impl Engine {
         self.apply_due_ceiling(sequenced.ts);
         // From `V54` each market's index is sampled at the grid points since the last command.
         self.sample_markout_spreads(last_now);
+        self.count_binary_windows();
 
         let mut events = Vec::new();
         // From `V21`, a quote held across a closure could never count under the hours rules, so it
@@ -487,6 +492,9 @@ impl Engine {
             self.process_withdrawal_queue(&mut events);
         }
         self.process_notes(&mut events);
+        // From `V107` the binaries past their expiry settle, then the next ladders list.
+        self.settle_binaries(&mut events);
+        self.list_binaries(&mut events);
         Ok(events)
     }
 }

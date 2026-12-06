@@ -175,6 +175,7 @@ impl AccountLeaf {
             opened_at: _,
             orders: _,
             levels: _,
+            binaries,
             toxicity_bps,
             toxicity_fraction,
             toxicity_history,
@@ -186,7 +187,7 @@ impl AccountLeaf {
             withdrawal_nonce: *withdrawal_nonce,
             toxicity_bps: *toxicity_bps,
             // Positions are keyed by `u32` market ids, so their count fits a `u32`.
-            open_positions: u32::try_from(positions.len()).expect("one position per market id"),
+            open_positions: u32::try_from(positions.len() + binaries.len()).expect("one position per market id"),
             toxicity_fraction: *toxicity_fraction,
             toxicity_history: *toxicity_history,
         }

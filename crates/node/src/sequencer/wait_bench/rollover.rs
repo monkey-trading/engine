@@ -138,7 +138,7 @@ fn rollover_parts() {
         let sequenced = Sequenced { seq, ts: due, cmd: Command::Tick };
         let (apply_us, events) = time(|| book.h.engine.apply(&sequenced).expect("in sequence"));
         let (derive_us, derived) = time(|| Derived::of(seq, &events, book.h.engine.take_derived()).expect("rows"));
-        let rows = derived.as_ref().map_or(0, |derived| derived.rows.len());
+        let rows = derived.as_ref().map_or(0, |derived| derived.rows.financing.len());
         let (encode_us, raw) = time(|| encode_events(&events).expect("encodes"));
         let mut encoded = EncodedCommand { sequenced: &sequenced, events: &raw, seal: None };
         let (link_us, link) = time(|| encoded.link(B256::ZERO).expect("links"));
@@ -199,6 +199,6 @@ fn replica_rows() {
     let (empty_us, held_us) = (pass(), pass());
     println!(
         "REPLICA rows rollovers={ROLLOVERS} positions={} none_present_us={empty_us} all_present_us={held_us}",
-        rows.len()
+        rows.financing.len()
     );
 }

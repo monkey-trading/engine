@@ -30,7 +30,7 @@ pub struct MarginStanding {
     pub maintenance_margin: Fixed,
     /// The cash a withdrawal may take now (`Engine::withdrawable`).
     pub withdrawable: Fixed,
-    /// The most leverage a position opened now can take or approach in each listed market, its margin
+    /// The most leverage a position opened now can take or approach in each listed market but a binary strike or an option series, its margin
     /// bands charged as `initial_margin` charges them (`MarketSpec::max_leverage`).
     pub max_leverage: BTreeMap<MarketId, Fixed>,
 }
@@ -123,7 +123,7 @@ impl Engine {
     }
 
     /// `account`'s initial and maintenance requirements, the cash it may withdraw, and the most
-    /// leverage it opens at in each listed market, at marks now; `None` for an account never credited.
+    /// leverage it opens at in each listed market but a binary strike or an option series, at marks now; `None` for an account never credited.
     pub fn margin_standing(&self, account: AccountId) -> Option<MarginStanding> {
         let acct = self.accounts.get(&account)?;
         let (_, initial_margin) = self.equity_and_initial_margin_now(account, acct);
@@ -133,9 +133,11 @@ impl Engine {
             None => margin,
         };
         let tier_margin = self.tier_margin(account);
+        // A binary strike, like any market with a derived mark, takes no leverage.
         let max_leverage = self
             .markets
             .iter()
+            .filter(|(_, market)| !market.spec.derived_mark())
             .map(|(id, market)| {
                 let weekend = if market.weekend_margin_applies(self.now) { market.spec.weekend_margin_bps } else { 0 };
                 let reach = self.knock_out_max_leverage(*id, market, tier_margin.floor_bps);

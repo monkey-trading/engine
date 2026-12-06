@@ -76,7 +76,7 @@ impl Engine {
     /// - fewer than two slots free, naming the second leg
     fn check_pair(&self, legs: &[OrderRequest; 2]) -> Result<(), (u64, Reject)> {
         let invalid = |client_id, reason: &str| Err((client_id, Reject::InvalidOrder { reason: reason.into() }));
-        self.refuse_knock_out_markets(&[legs[0].market, legs[1].market])
+        self.refuse_single_order_markets(&[legs[0].market, legs[1].market])
             .map_err(|reason| (legs[0].client_id, reason))?;
         for leg in legs {
             if matches!(leg.kind, OrderKind::Market { .. }) {

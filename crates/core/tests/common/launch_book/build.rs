@@ -17,7 +17,7 @@ use serde_json::json;
 use crate::common::close_spread::{attest, fund, rest, source_key, trade};
 use crate::common::launch_book::counts::{Counts, check, weak_cash};
 use crate::common::launch_book::encode::{entry, key_of, note_holding, notes_state};
-use crate::common::launch_book::genesis::{price_market, production_harness_at, publish_benchmarks};
+use crate::common::launch_book::genesis::{price_market, production_harness_for, publish_benchmarks};
 use crate::common::launch_book::mix::{Mix, NEAR_LEVEL_DRAWS, Rng, WeakKind, market_weights, near_level_cash};
 use crate::common::session_keys::{HOUR_MS, register};
 use crate::common::{CHAIN_ID, Client, Harness, VAULT, f};
@@ -126,7 +126,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
     let began = Instant::now();
     let named_total = counts.adders + counts.openers + counts.closeouts;
     assert!(mix.accounts >= named_total, "the named accounts are part of the book");
-    let mut h = production_harness_at(mix.version, mix.origin, mix.at, mix.always_open, &mix.weekend_margins);
+    let mut h = production_harness_for(mix);
     publish_benchmarks(&mut h);
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 10 * HOUR_MS }));
     let ids: Vec<MarketId> = h.engine.markets().keys().copied().collect();

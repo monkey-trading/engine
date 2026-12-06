@@ -15,6 +15,9 @@ use tracing::field::display;
 
 use crate::api::{ApiError, ApiResult, ApiState};
 
+/// Why a binary strike's order has no preview: its prices and what it takes are `GET /v1/binaries`'s.
+const BINARY_PREVIEW: &str = "a binary option has no preview: read its prices and capacity at /v1/binaries";
+
 /// The order to preview: a market order of `qty` on `side` in `market`, reduce-only when `reduce_only`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +54,7 @@ pub(super) struct PreviewView {
 /// side is the trader's in every market (`trader_view`).
 /// Error cases:
 /// - the address or a parameter is malformed
+/// - the market is a binary option's strike
 /// - the account has never been credited
 /// - the sequencer has stopped
 pub(super) async fn preview(
@@ -63,9 +67,13 @@ pub(super) async fn preview(
     let PreviewParams { market, side, qty, reduce_only, level } = params;
     let read = s
         .read(move |e| {
-            e.quoter().preview_at(account, market, side, qty, reduce_only, level).map(|preview| (preview, e.last_seq()))
+            if e.markets().get(&market).is_some_and(|m| m.spec.binary.is_some()) {
+                return Err(ApiError::BadRequest(BINARY_PREVIEW.into()));
+            }
+            let preview = e.quoter().preview_at(account, market, side, qty, reduce_only, level);
+            Ok(preview.map(|preview| (preview, e.last_seq())))
         })
-        .await?;
+        .await??;
     let (preview, seq) = read.ok_or(ApiError::NotFound)?;
     Ok(Json(PreviewView { seq, account, market, side, qty, reduce_only, level, preview }))
 }

@@ -16,6 +16,11 @@ impl Engine {
     /// Error cases:
     /// - as `Engine::knock_out_order` and `Engine::validate_order`
     pub(super) fn validate_turned(&self, req: &OrderRequest) -> Result<Option<OrderRequest>, Reject> {
+        // From `V107` an order in a binary market is checked and filled by its own rules (`binary`).
+        if self.binary_spec(req.market).is_some() {
+            self.check_binary_order(req)?;
+            return Ok(None);
+        }
         let turned = self.knock_out_order(req)?;
         self.validate_order(turned.as_ref().unwrap_or(req))?;
         Ok(turned)
@@ -100,8 +105,8 @@ impl Engine {
         if market.spec.knock_out.is_some() && self.protocol_version < ProtocolVersion::V103 {
             return invalid("a knock-out market trades from V103");
         }
-        // An option series takes no order of any kind yet, a resting one included.
-        if market.spec.option.is_some() {
+        // An option series takes no order of any kind yet, a resting one included, and a binary none but its own.
+        if market.spec.derived_mark() {
             return Err(Reject::MarketClosed);
         }
         if !qty.is_valid_input() {

@@ -62,6 +62,8 @@ pub struct Mix {
     pub at: Millis,
     /// Every market trades around the clock, so a node priced at any hour prices them all.
     pub always_open: bool,
+    /// Whether the genesis's binary options parameters stay, which need a volatility level set to trade.
+    pub binaries: bool,
     /// Markets listed with a weekend margin, which the production genesis gives none (`WEEKEND_MARGINS`).
     pub weekend_margins: Vec<(MarketId, i64)>,
 }
@@ -117,6 +119,7 @@ impl Mix {
             near_level: 0,
             at: BOOK_TIME,
             always_open: false,
+            binaries: false,
             weekend_margins: Vec::new(),
         }
     }

@@ -210,6 +210,7 @@ impl Engine {
             return Err(format!("a listing notice needs protocol {:?}", ProtocolVersion::V52));
         }
         let listed = self.markets.get(&market).ok_or_else(|| format!("market {market} is not listed"))?;
+        self.refuse_binary_notice(market)?;
         if notice.names_nothing() {
             return Err("a listing notice names nothing".into());
         }

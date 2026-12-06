@@ -20,6 +20,23 @@ use crate::sequencer::genesis_commands;
 use crate::test_support::every_event;
 
 #[test]
+fn a_binary_fill_counts_in_its_market_as_a_fill_does() {
+    let metrics = Metrics::new();
+    let fill = engine_core::binary::BinaryFilled {
+        account: ACCOUNT,
+        market: 1_073_741_824,
+        side: engine_core::types::Side::Buy,
+        qty: Fixed::ONE,
+        price: Fixed::ONE,
+        cash: Fixed::ONE,
+        held: Fixed::ONE,
+    };
+    metrics.record(&Event::BinaryFilled(fill.clone()));
+    metrics.record(&Event::BinaryFilled(fill));
+    assert!(metrics.encode().contains("engine_fills_total{market=\"1073741824\"} 2\n"));
+}
+
+#[test]
 fn fills_count_by_market_and_rejections_by_event_and_reason() {
     let metrics = Metrics::new();
     metrics.record(&Event::Fill(fill(1)));

@@ -199,7 +199,9 @@ impl crate::engine::Engine {
             changed: Changed {
                 markouts: (self.markout_base..).take(self.markouts.len()).collect(),
                 positions: accounts()
-                    .flat_map(|(id, acct)| acct.positions.keys().map(|market| (*id, *market)))
+                    .flat_map(|(id, acct)| {
+                        acct.positions.keys().chain(acct.binaries.keys()).map(|market| (*id, *market))
+                    })
                     .collect(),
                 orders: accounts().flat_map(|(id, acct)| acct.orders.keys().map(|order_id| (*id, *order_id))).collect(),
             },

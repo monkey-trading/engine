@@ -289,6 +289,7 @@ fn params_notice(effective_at: Millis) -> ParamsNotice {
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at,
     }
 }

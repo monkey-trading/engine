@@ -101,16 +101,32 @@ impl Engine {
     /// - from `V13`, a divergence bound no divergence share in force can be reached at
     /// - from `V14`, once any benchmark has a rate, a listing that names a benchmark with none
     /// - from `V95`, the senior notes' market id (`notes::NOTES_MARKET`)
+    /// - from `V107`, a spec that names a binary, an id that holds a binary the engine listed, or a new market in the
+    ///   range the engine lists binaries at
     pub(super) fn check_listing(&self, spec: &MarketSpec, voted: bool) -> Result<CheckedListing, String> {
         spec.validate()?;
         if spec.id == NOTES_MARKET && self.protocol_version >= ProtocolVersion::V95 {
             return Err(format!("market id {} is the senior notes' own", spec.id));
         }
+        // From `V107` the engine's own binary listings take the ids from `BINARY_ID_BASE` up: a market the engine
+        // listed there stays as it listed it, and no other is listed there but one an operator listed before.
+        if self.protocol_version >= ProtocolVersion::V107 {
+            let held = self.markets.get(&spec.id);
+            if held.is_some_and(|market| market.spec.binary.is_some()) {
+                return Err(format!("market {} is a binary the engine listed, which stays as it is", spec.id));
+            }
+            if spec.binary.is_none() && held.is_none() && self.in_binary_range(spec.id) {
+                return Err(format!("market id {} is in the range the engine lists binaries at", spec.id));
+            }
+        }
+        if spec.binary.is_some() {
+            return Err("the engine lists binaries itself".into());
+        }
         self.check_corporate_listing(spec)?;
         self.check_option_listing(spec)?;
-        // An option series prices nothing and closes nothing yet, so the ceiling, markout floor and minimum
-        // level distance that a fill's pricing reads are not asked of it.
-        if spec.option.is_none() {
+        // An option series or binary prices no CFD fill and closes nothing, so the ceiling, markout floor and
+        // minimum level distance that a fill's pricing reads are not asked of it.
+        if !spec.derived_mark() {
             self.check_listing_ceilings(spec)?;
             self.check_markout_floor(spec)?;
             self.check_level_distance_listing(spec)?;

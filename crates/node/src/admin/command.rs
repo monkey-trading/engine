@@ -38,7 +38,9 @@ impl AdminAction {
             AdminAction::SetBenchmarkRate { benchmark, annual_bps } => {
                 AdminCommand::SetBenchmarkRate { benchmark, annual_bps }
             }
-            AdminAction::SyncBenchmarks { .. } => bail!("publisher sync is asynchronous"),
+            AdminAction::SyncBenchmarks { .. } | AdminAction::SyncBinaryVol { .. } => {
+                bail!("publisher sync is asynchronous")
+            }
             AdminAction::DeliverSecrets(_) | AdminAction::SecretsStatus(_) | AdminAction::SignAdmission(_) => {
                 bail!("secrets and admissions take no admin command")
             }
@@ -48,6 +50,7 @@ impl AdminAction {
             }
             AdminAction::ClearNotice => AdminCommand::ClearNotice,
             AdminAction::SetOptionSurface(args) => AdminCommand::SetOptionSurface(args.into()),
+            AdminAction::SetBinaryVol(args) => AdminCommand::SetBinaryVol(args.into()),
             AdminAction::SetStressFloor { level, market } => AdminCommand::SetStressFloor { market, level },
             AdminAction::SetReduceOnly { reduce_only, market } => AdminCommand::SetReduceOnly { market, reduce_only },
             AdminAction::AnnounceParams {
@@ -60,7 +63,7 @@ impl AdminAction {
                 rollover_from,
                 corporate_bounds_from,
                 portfolio_grid,
-                options_from,
+                series,
                 effective_at,
             } => {
                 let stress = stress_from.map(|file| read_params(&file).map(|params| StressSettings::of(&params)));
@@ -70,8 +73,11 @@ impl AdminAction {
                 let rollover = rollover_from.map(|file| read_params(&file).map(|params| params.rollover));
                 let bounds = corporate_bounds_from.map(|file| read_params(&file).map(|params| params.corporate_bounds));
                 let grid = portfolio_grid.map(|file| read_grid(&file));
-                let options = options_from.map(|file| {
+                let options = series.options_from.map(|file| {
                     read_params(&file)?.options.with_context(|| format!("{} names no [options]", file.display()))
+                });
+                let binaries = series.binaries_from.map(|file| {
+                    read_params(&file)?.binaries.with_context(|| format!("{} names no [binaries]", file.display()))
                 });
                 AdminCommand::AnnounceParams(ParamsNotice {
                     profit_fee_bps,
@@ -84,6 +90,7 @@ impl AdminAction {
                     corporate_bounds: bounds.transpose()?,
                     portfolio_grid: grid.transpose()?,
                     options: options.transpose()?,
+                    binaries: binaries.transpose()?.map(Box::new),
                     effective_at: effective_at.timestamp_millis(),
                 })
             }

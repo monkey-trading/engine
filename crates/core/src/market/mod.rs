@@ -95,6 +95,10 @@ pub struct MarketSpec {
     /// it is never open. Left out of the encoding for any other market.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<crate::options::OptionSpec>,
+    /// From protocol `V107`, what makes the market a binary (`binary`): its mark is the yes price, derived, and it
+    /// is never open to CFD trading. Left out of the encoding for any other market.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<crate::binary::BinarySpec>,
 }
 
 /// The currency a market's prices are quoted in. Any other than USD names the FX market whose index
@@ -154,6 +158,19 @@ impl PriceRules {
 }
 
 impl MarketSpec {
+    /// Whether the market's mark is derived, not quoted by a venue: an option series or a binary. Such a market is
+    /// never open to CFD trading, takes no venue quote, corporate action or listing-time ceiling, and is
+    /// exempt from every check that reads a market's session or its venue prices.
+    pub fn derived_mark(&self) -> bool {
+        self.option.is_some() || self.binary.is_some()
+    }
+
+    /// Whether the market is of none of the kinds a listing may name: no option series, knock-out or binary. Only
+    /// such a market underlies any of them.
+    pub fn is_plain(&self) -> bool {
+        !self.derived_mark() && self.knock_out.is_none()
+    }
+
     /// Checks the listing is internally consistent and every rate is in range.
     /// Error cases:
     /// - an empty symbol, or a schedule that can never open
@@ -169,8 +186,9 @@ impl MarketSpec {
     /// - a weekend margin outside 0..=10000 bps, or other than zero on a market that is always open
     /// - a minimum level distance outside 1..=10000 bps
     /// - a guaranteed-stop spec `GuaranteedStopSpec::validate` refuses
-    /// - an option part `OptionSpec::validate` refuses
-    /// - an option series that is also a knock-out market, or that names a guaranteed-stop spec
+    /// - an option part `OptionSpec::validate` refuses, or a binary part `BinarySpec::validate` refuses
+    /// - an option series or binary that is also a knock-out market, or names a guaranteed-stop spec, or a market
+    ///   that is both an option series and a binary
     pub fn validate(&self) -> Result<(), String> {
         if self.symbol.is_empty() {
             return Err("symbol is empty".into());
@@ -210,11 +228,18 @@ impl MarketSpec {
         }
         if let Some(option) = &self.option {
             option.validate()?;
-            if self.knock_out.is_some() || self.guaranteed_stop.is_some() {
-                return Err(
-                    "an option series is neither a knock-out market nor one that offers guaranteed stops".into()
-                );
-            }
+        }
+        if let Some(binary) = &self.binary {
+            binary.validate()?;
+        }
+        if self.option.is_some() && (self.knock_out.is_some() || self.guaranteed_stop.is_some()) {
+            return Err("an option series is neither a knock-out market nor one that offers guaranteed stops".into());
+        }
+        if self.binary.is_some() && (self.knock_out.is_some() || self.guaranteed_stop.is_some()) {
+            return Err("a binary is neither a knock-out market nor one that offers guaranteed stops".into());
+        }
+        if self.option.is_some() && self.binary.is_some() {
+            return Err("a market is not both an option series and a binary".into());
         }
         if self.weekend_margin_bps != 0 && self.schedule == Schedule::AlwaysOpen {
             return Err("weekend_margin_bps needs a weekly schedule".into());

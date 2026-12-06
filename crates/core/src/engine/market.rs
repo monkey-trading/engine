@@ -67,6 +67,18 @@ pub struct MarketState {
     /// out of the encoding while zero.
     #[serde(default, skip_serializing_if = "Fixed::is_zero")]
     pub guaranteed_notional: Fixed,
+    /// From `V107`, what the holders of yes contracts in a binary market have paid in for the contracts they hold,
+    /// less what has come back, and the same for no contracts: the premiums the house keeps against its payout.
+    /// Left out of the encoding while zero.
+    #[serde(default, skip_serializing_if = "Fixed::is_zero")]
+    pub binary_yes_paid: Fixed,
+    #[serde(default, skip_serializing_if = "Fixed::is_zero")]
+    pub binary_no_paid: Fixed,
+    /// From `V107`, the accounts holding contracts of a binary market, so that its settlement reads only them: an
+    /// index the account leaves hold, which `Engine::rebuild_resting` rebuilds from the accounts' holdings, as it does
+    /// the resting orders. Left out of the encoding while empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub binary_holders: std::collections::BTreeSet<crate::types::AccountId>,
 }
 
 impl MarketState {
@@ -90,6 +102,9 @@ impl MarketState {
             weekend: None,
             trail_peaks: TrailPeaks::default(),
             guaranteed_notional: Fixed::ZERO,
+            binary_yes_paid: Fixed::ZERO,
+            binary_no_paid: Fixed::ZERO,
+            binary_holders: std::collections::BTreeSet::new(),
         }
     }
 
@@ -114,15 +129,23 @@ impl Engine {
         }
     }
 
-    /// Rebuilds each market's index of resting orders, `MarketState::resting`, from its accounts' orders,
+    /// Rebuilds each market's index of resting orders, `MarketState::resting`, from its accounts' orders, and its
+    /// holders of binary contracts from their holdings,
     /// which the state root holds as order leaves while the market leaf leaves the index out. A state the
     /// root alone vouches for, such as a daily snapshot's, takes its index from here, so a source that
     /// dropped an order from the index, or added one, cannot change what the state does. Call it before
     /// `restore_indexes`, whose trigger index reads it.
     pub fn rebuild_resting(&mut self) {
         let mut rebuilt = self.orders_by_market();
+        let mut holders: BTreeMap<MarketId, std::collections::BTreeSet<AccountId>> = BTreeMap::new();
+        for (account, held) in self.accounts.iter() {
+            for market in held.binaries.keys() {
+                holders.entry(*market).or_default().insert(*account);
+            }
+        }
         for (id, market) in self.markets.iter_mut() {
             market.resting = rebuilt.remove(id).unwrap_or_default();
+            market.binary_holders = holders.remove(id).unwrap_or_default();
         }
     }
 
@@ -165,8 +188,7 @@ impl Engine {
     pub(crate) fn refresh_session(&mut self, market_id: MarketId, events: &mut Vec<Event>) {
         let now = self.now;
         let Some(market) = self.markets.get(&market_id) else { return };
-        let open =
-            market.spec.option.is_none() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
+        let open = !market.spec.derived_mark() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
         if open == market.open {
             return;
         }

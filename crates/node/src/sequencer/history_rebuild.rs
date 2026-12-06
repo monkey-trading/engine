@@ -1,18 +1,17 @@
 //! A damaged derived history is rebuilt through an in-memory trusted complete command prefix. A rebuild reads
-//! every command, which the trusted prefix binds, and derives no engine state but the rows of the rollovers the
-//! history's store does not hold, from the newest daily snapshot before each (`Rederive`).
+//! every command, which the trusted prefix binds, and derives no engine state but the rows of the rollovers and
+//! settlements the history's store does not hold, from the newest daily snapshot before each (`Rederive`).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, ensure};
 use engine_core::Engine;
-use engine_core::event::Event;
 use engine_core::types::Millis;
 use tracing::warn;
 
 use crate::history::authenticated::Index;
-use crate::history::derived::{Derived, Rows, RowsStore, Taken, apply_logged, engine_from, goes_on};
+use crate::history::derived::{Derived, Rows, RowsStore, Taken, apply_logged, covered, engine_from, goes_on};
 use crate::history::rebuild::{Fingerprinter, ReplayFingerprint};
 use crate::log::{CommandEntry, LogEntry, LogReader, Offset, SegmentedLog, Stop};
 use crate::sequencer::ReplayedLog;
@@ -71,17 +70,17 @@ impl<'a> Rederive<'a> {
     }
 
     /// The derived rows of `command`, which the log holds and a repair takes next: none when its logged events
-    /// cover none; from the store when its file gives the logged aggregates; otherwise from this replay, which
+    /// cover none; from the store when its files give the logged roots; otherwise from this replay, which
     /// goes on when its engine stands before `command` and not before the newest daily snapshot before it, and
     /// otherwise starts again there, or at genesis (`engine_from`), and are stored (`RowsStore::keep`).
     /// Error cases:
     /// - the log cannot be read from where the replay stands (`log::NotLocal` before the first segment on this
     ///   host), or ends before `command`, or holds another command at its seq
     /// - a command does not apply, or its logged events differ from the engine's (`apply_logged`)
-    /// - the rows are not those `command`'s aggregates cover, or `stop` is set
+    /// - the rows are not those `command`'s events cover, or `stop` is set
     pub(super) fn rows(&mut self, command: &CommandEntry, stop: &AtomicBool) -> Result<Option<Rows>> {
         let (seq, events) = (command.sequenced.seq, command.events.as_deref().unwrap_or_default());
-        if !events.iter().any(|event| matches!(event, Event::FinancingApplied { positions, .. } if *positions > 0)) {
+        if covered(events)? == (0, 0) {
             return Ok(None);
         }
         match self.store.derived(command) {
@@ -119,7 +118,7 @@ impl<'a> Rederive<'a> {
         ensure!(reached, "the log ends before seq {seq}, whose rows the repair takes");
         let derived = Derived::of(seq, events, engine.take_derived())?;
         self.engine = Some(engine);
-        let rows = derived.map(|derived| derived.rows).context("the rollover derived no rows")?;
+        let rows = derived.map(|derived| derived.rows).context("the command derived no rows")?;
         self.store.keep(seq, command.sequenced.ts, &rows);
         Ok(Some(rows))
     }

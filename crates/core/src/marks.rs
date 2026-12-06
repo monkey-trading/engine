@@ -58,11 +58,9 @@ impl Engine {
             });
             return false;
         }
-        if market.spec.option.is_some() {
-            events.push(Event::PricesRejected {
-                market: market_id,
-                reason: "an option series takes no venue quotes".into(),
-            });
+        if market.spec.derived_mark() {
+            let kind = if market.spec.option.is_some() { "an option series" } else { "a binary" };
+            events.push(Event::PricesRejected { market: market_id, reason: format!("{kind} takes no venue quotes") });
             return false;
         }
         for quote in quotes {
@@ -234,6 +232,11 @@ impl Engine {
         if self.protocol_version >= ProtocolVersion::V104 {
             for (id, index) in &marked {
                 self.mark_options(*id, index.mid, None);
+            }
+        }
+        if self.protocol_version >= ProtocolVersion::V107 {
+            for (id, _) in &marked {
+                self.mark_binaries(*id);
             }
         }
         for (id, _) in &marked {

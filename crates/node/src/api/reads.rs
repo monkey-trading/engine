@@ -1,5 +1,5 @@
-//! `GET /v1/markets`: every market with its live state, and from `V60` when its weekend margin
-//! applies.
+//! `GET /v1/markets`: every market but a binary option's strike with its live state, and from `V60` when its
+//! weekend margin applies.
 
 use axum::Json;
 use axum::extract::State;
@@ -40,6 +40,8 @@ pub(super) async fn markets(State(s): State<ApiState>) -> ApiResult<Vec<MarketVi
         .read(move |e| {
             e.markets()
                 .values()
+                // A binary strike has its own read, `GET /v1/binaries`.
+                .filter(|m| m.spec.binary.is_none())
                 .map(|m| MarketView {
                     spec: m.spec.clone(),
                     open: m.open,

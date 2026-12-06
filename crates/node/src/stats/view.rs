@@ -262,6 +262,9 @@ impl Stats {
     /// `Ok(None)` when no scan has run yet.
     pub(crate) fn positions(&self, engine: &Engine, market: MarketId) -> Result<Option<PositionsView>, String> {
         let state = engine.markets().get(&market).ok_or_else(|| format!("market {market} is not listed"))?;
+        if state.spec.binary.is_some() {
+            return Err(format!("market {market} is a binary option, whose book is not a CFD position map"));
+        }
         let inner = self.lock();
         let Some(snapshot) = &inner.full else { return Ok(None) };
         let Some(book) = snapshot.markets.get(&market) else { return Ok(None) };

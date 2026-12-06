@@ -308,7 +308,7 @@ pub fn rollover(book: &mut Book, bar: Bar, root: Bar) {
         assert!(total(book) < before, "the rollover charges financing: {events:?}");
         times.push(us);
         // From `V80` the rows are derived output; before it, the events.
-        let derived = book.h.engine.take_derived();
+        let derived = book.h.engine.take_derived().financing;
         let rows: Vec<Event> = events.iter().cloned().chain(derived.iter().map(|row| row.event())).collect();
         let charged: Vec<AccountId> = rows
             .iter()

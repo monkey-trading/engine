@@ -307,6 +307,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::PositionLevelsSet { .. } => "position_levels_set",
         Event::PositionLevelTriggered { .. } => "position_level_triggered",
         Event::GuaranteedStopFilled(_) => "guaranteed_stop_filled",
+        Event::BinaryFilled(_) => "binary_filled",
+        Event::BinaryPayout(_) => "binary_payout",
         Event::PositionLevelsRemoved { .. } => "position_levels_removed",
         Event::AwardApproved(_) => "award_approved",
         Event::AwardPaid(_) => "award_paid",
@@ -321,6 +323,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::NotesRejected { .. } => "notes_rejected",
         // Listed, not matched by a wildcard, so a new event does not compile until it is classified.
         Event::HouseCapitalMoved { .. }
+        | Event::BinaryListed(_)
+        | Event::BinarySettled(_)
         | Event::CorporateActionScheduled { .. }
         | Event::CorporateEntitlementsCaptured { .. }
         | Event::CorporateSplit { .. }

@@ -108,6 +108,7 @@ pub(crate) fn session(h: &mut Harness) {
         corporate_bounds: None,
         portfolio_grid: None,
         options: None,
+        binaries: None,
         effective_at,
         profit_fee_curve: None,
         volume_tiers: None,

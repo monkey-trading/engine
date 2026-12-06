@@ -38,6 +38,7 @@ pub(crate) fn params() -> ProtocolParams {
         portfolio_grid: Default::default(),
         guaranteed_stop_total_cap_bps: 0,
         options: None,
+        binaries: None,
     }
 }
 

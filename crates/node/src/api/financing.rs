@@ -50,6 +50,23 @@ pub async fn financing(
 ) -> ApiResult<FinancingView> {
     let account: AccountId = address.parse().map_err(|e| ApiError::BadRequest(format!("{e}")))?;
     Span::current().record("id", display(account));
+    let view =
+        derived_view(&s, seq, move |derived| (!derived.aggregates.is_empty()).then(|| view(seq, derived, account)))
+            .await?;
+    Ok(Json(view.ok_or(ApiError::NotFound)?))
+}
+
+/// `view` of the derived rows of the command at `seq`, once it is durable, from the rows kept in memory or, for an
+/// older command, those the history stored once they give the roots the log holds; none when neither holds them.
+/// The first read of a command's rows builds a tree over every row of each event, and a stored one reads the log
+/// and the rows' files, so `view` runs on a blocking thread, admitted by a permit the log's other reads share.
+/// Error cases:
+/// - the command is not durable
+pub(super) async fn derived_view<T: Send + 'static>(
+    s: &ApiState,
+    seq: u64,
+    view: impl FnOnce(&Derived) -> Option<T> + Send + 'static,
+) -> Result<Option<T>, ApiError> {
     // The sequencer keeps a command's rows from its stamp: only a durable one's are answered.
     let durable = s.manifest.borrow().flushed.is_some_and(|flushed| flushed.seq >= seq);
     if !durable {
@@ -62,8 +79,6 @@ pub async fn financing(
         (None, Some(store)) => Some(store.turn().await),
         _ => None,
     };
-    // The first read of a rollover builds its tree over every row, and a stored one reads the log and
-    // the rows' file, so it runs on a blocking thread, admitted by a permit the log's other reads share.
     let permit = s.backfills.clone().acquire_owned().await.map_err(|_| ApiError::Internal)?;
     let span = Span::current();
     let answer = spawn_blocking(move || {
@@ -72,22 +87,21 @@ pub async fn financing(
             stored?.derived_at(&dir, manifest, seq).unwrap_or_else(|e| {
                 // A command before the first this node's start verified answers no rows, as one not on this host does.
                 match e.is::<crate::log::NotLocal>() || e.is::<crate::log::NotVerified>() {
-                    true => debug!(seq, "the financing read is before what this node serves: {e:#}"),
+                    true => debug!(seq, "the derived rows read is before what this node serves: {e:#}"),
                     false => warn!(
                         alert = "financing_rows_rejected",
-                        seq, "the financing read cannot prove the stored rows: {e:#}"
+                        seq, "the financing and payout reads cannot prove the stored rows: {e:#}"
                     ),
                 }
                 None
             })
         });
-        found.map(|derived| view(seq, &derived, account))
+        found.and_then(|derived| view(&derived))
     });
-    let view = answer.await.map_err(|e| {
-        error!("the financing read's task failed: {e:#}");
+    answer.await.map_err(|e| {
+        error!("the derived rows read's task failed: {e:#}");
         ApiError::Internal
-    })?;
-    Ok(Json(view.ok_or(ApiError::NotFound)?))
+    })
 }
 
 /// `account`'s financing at each rollover of `derived`, the command at `seq`'s rows.
