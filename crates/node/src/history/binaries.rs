@@ -5,8 +5,12 @@
 //! takes (`Deriver::rows`) and, where it lacks the commands before, from the log on the host after the newest daily
 //! snapshot's live strikes, so it holds a strike that settled before this start.
 //!
-//! TODO: the file is the host's, so a rewritten one changes the question a row names; each listing names its place in
-//! the log, `listed`, where anyone can check it, as every event the history serves does.
+//! The file is the host's, and the answers the node signs vouch for what it serves, so each line carries a tag: the
+//! first half of an HMAC, under a key derived from the enclave's marks key, of the line's text and the tag of the line
+//! before it. A line the host changed, removed, reordered or added fails its tag, and `open` drops it and every line
+//! after it, rewrites the file to the lines that verify and leaves the rest to the log (`Deriver::observe_terms`
+//! reads it again from the last verified command). The host can still roll the file back to an earlier prefix of
+//! itself, which only loses the tail the same way.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -14,7 +18,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine_core::binary::{BinaryListed, ExpiryKind};
+use hmac::digest::KeyInit;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+use engine_core::binary::{BinaryListed, BinarySpec, ExpiryKind};
 use engine_core::event::Event;
 use engine_core::types::{MarketId, Millis};
 use engine_core::{Engine, Fixed};
@@ -30,6 +38,10 @@ const MARK_EVERY: u64 = 10_000;
 /// How long after its expiry a strike's terms are kept beyond the history's retention: a week, the longest a strike
 /// is listed before its expiry.
 const LISTED_AHEAD_MS: Millis = 7 * 24 * 3_600_000;
+/// A tag's length in bytes, and the text it takes as hex.
+const TAG: usize = 16;
+/// The domain of the file's key, derived from the enclave's marks key.
+const KEY_DOMAIN: &[u8] = b"engine.history.binaries.v1";
 
 /// A strike's question: the underlying's index at its expiry, at or above the strike for yes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,38 +72,54 @@ struct Inner {
     /// The seq of the last marker the file holds.
     marked: Option<u64>,
     file: Option<File>,
+    /// The tag of the last line the file holds, which the next line binds.
+    last: [u8; TAG],
 }
 
 /// Every live or settled strike's question the history can still name a row of.
 pub struct BinaryTerms {
     path: PathBuf,
     retention_ms: Millis,
+    mac: Hmac<Sha256>,
     inner: Mutex<Inner>,
 }
 
 impl BinaryTerms {
-    /// The store in `history_dir`, read from its file; a line that does not parse is dropped, and the terms of a
-    /// strike that expired more than `retention_ms` and a listing's lead before the newest are forgotten.
-    pub fn open(history_dir: &Path, retention_ms: Millis) -> Self {
+    /// The store in `history_dir`, read from its file under `marks_key`, the enclave's key for the marks cache: the
+    /// first line whose tag fails, and every line after it, is dropped and the file rewritten without them. The
+    /// terms of a strike that expired more than `retention_ms` and a listing's lead before the newest are forgotten.
+    pub fn open(history_dir: &Path, retention_ms: Millis, marks_key: &[u8; 32]) -> Self {
         let path = history_dir.join(FILE);
-        let mut inner = Inner::default();
+        let mac = file_mac(marks_key);
+        let mut inner = Inner { last: genesis(&mac), ..Inner::default() };
+        let mut dropped = false;
         if let Ok(text) = fs::read_to_string(&path) {
-            for line in text.lines() {
-                match serde_json::from_str(line) {
-                    Ok(Line::Listed(question)) => {
+            for (n, text) in text.lines().enumerate() {
+                match verified(&mac, &inner.last, text) {
+                    Some((tag, Line::Listed(question))) => {
                         inner.through = inner.through.max(question.listed.map(|at| at.seq));
                         inner.questions.insert(question.market, question);
+                        inner.last = tag;
                     }
-                    Ok(Line::Through { seq }) => {
+                    Some((tag, Line::Through { seq })) => {
                         inner.through = inner.through.max(Some(seq));
                         inner.marked = inner.marked.max(Some(seq));
+                        inner.last = tag;
                     }
-                    Err(e) => warn!("a line of {} is dropped: {e}", path.display()),
+                    None => {
+                        warn!(
+                            "line {} of {} fails its tag, so it and the lines after it are read from the log",
+                            n + 1,
+                            path.display()
+                        );
+                        dropped = true;
+                        break;
+                    }
                 }
             }
         }
-        let this = Self { path, retention_ms, inner: Mutex::new(inner) };
-        this.forget_old();
+        let this = Self { path, retention_ms, mac, inner: Mutex::new(inner) };
+        this.forget_old(dropped);
         this
     }
 
@@ -107,20 +135,27 @@ impl BinaryTerms {
 
     /// Takes the strikes `engine` lists, those the store lacks.
     pub(crate) fn seed(&self, engine: &Engine) {
+        self.seed_from(
+            engine.markets().values().filter_map(|market| Some((market.spec.id, market.spec.binary.as_ref()?))),
+        );
+    }
+
+    /// Takes `strikes`, each a market and its terms, those the store lacks: the live strikes of a state the log
+    /// before it is not read for.
+    fn seed_from<'a>(&self, strikes: impl Iterator<Item = (MarketId, &'a BinarySpec)>) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
-        for market in engine.markets().values() {
-            let Some(binary) = &market.spec.binary else { continue };
+        for (market, binary) in strikes {
             let question = Question {
-                market: market.spec.id,
+                market,
                 underlying: binary.underlying,
                 kind: binary.kind,
                 strike: binary.strike,
                 expiry_ms: binary.expiry_ms,
                 listed: None,
             };
-            if !inner.questions.contains_key(&question.market) {
+            if !inner.questions.contains_key(&market) {
                 self.append(&mut inner, &Line::Listed(question.clone()));
-                inner.questions.insert(question.market, question);
+                inner.questions.insert(market, question);
             }
         }
     }
@@ -152,22 +187,27 @@ impl BinaryTerms {
 
     /// Drops the questions of strikes that expired before the newest one's expiry less the retention and the lead,
     /// and rewrites the file when any went.
-    fn forget_old(&self) {
+    fn forget_old(&self, rewrite: bool) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
-        let Some(newest) = inner.questions.values().map(|question| question.expiry_ms).max() else { return };
-        let before = newest.saturating_sub(self.retention_ms).saturating_sub(LISTED_AHEAD_MS);
         let kept = inner.questions.len();
-        inner.questions.retain(|_, question| question.expiry_ms >= before);
-        if inner.questions.len() == kept {
+        if let Some(newest) = inner.questions.values().map(|question| question.expiry_ms).max() {
+            let before = newest.saturating_sub(self.retention_ms).saturating_sub(LISTED_AHEAD_MS);
+            inner.questions.retain(|_, question| question.expiry_ms >= before);
+        }
+        if inner.questions.len() == kept && !rewrite {
             return;
         }
         let mut text = String::new();
-        for question in inner.questions.values() {
-            text.push_str(&line(&Line::Listed(question.clone())));
+        let mut last = genesis(&self.mac);
+        let marker = inner.through.map(|seq| Line::Through { seq });
+        let questions = inner.questions.values().cloned().map(Line::Listed);
+        for entry in questions.chain(marker) {
+            let (tagged, tag) = tagged(&self.mac, &last, &entry);
+            text.push_str(&tagged);
+            last = tag;
         }
-        if let Some(seq) = inner.through {
-            text.push_str(&line(&Line::Through { seq }));
-        }
+        inner.last = last;
+        inner.marked = inner.through;
         let temp = self.path.with_extension("jsonl.new");
         if let Err(e) = fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.path)) {
             warn!("{} cannot be rewritten: {e}", self.path.display());
@@ -187,20 +227,56 @@ impl BinaryTerms {
                 Err(e) => return warn!("{} cannot be opened: {e}", self.path.display()),
             }
         }
-        if let Some(file) = inner.file.as_mut()
-            && let Err(e) = file.write_all(line(entry).as_bytes())
-        {
-            warn!("{} cannot be written: {e}", self.path.display());
-            inner.file = None;
+        let (text, tag) = tagged(&self.mac, &inner.last, entry);
+        if let Some(file) = inner.file.as_mut() {
+            match file.write_all(text.as_bytes()) {
+                Ok(()) => inner.last = tag,
+                Err(e) => {
+                    warn!("{} cannot be written: {e}", self.path.display());
+                    inner.file = None;
+                }
+            }
         }
     }
 }
 
-/// `entry` as a line of the file.
-fn line(entry: &Line) -> String {
-    let mut text = serde_json::to_string(entry).expect("a line is plain data");
-    text.push('\n');
-    text
+/// The HMAC every line's tag is made with.
+fn file_mac(marks_key: &[u8; 32]) -> Hmac<Sha256> {
+    let mut derive = Hmac::<Sha256>::new_from_slice(marks_key).expect("HMAC takes a key of any length");
+    derive.update(KEY_DOMAIN);
+    let key: [u8; 32] = derive.finalize().into_bytes().into();
+    Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes a key of any length")
+}
+
+/// The tag the first line binds: nothing before it.
+fn genesis(mac: &Hmac<Sha256>) -> [u8; TAG] {
+    tag_of(mac, &[0; TAG], "")
+}
+
+/// The tag of `text` after the line tagged `last`.
+fn tag_of(mac: &Hmac<Sha256>, last: &[u8; TAG], text: &str) -> [u8; TAG] {
+    let mut mac = mac.clone();
+    mac.update(last);
+    mac.update(text.as_bytes());
+    mac.finalize().into_bytes()[..TAG].try_into().expect("16 bytes from a 32-byte digest")
+}
+
+/// `entry` as a line of the file, `<tag in hex> <json>` and a line break, and its tag.
+fn tagged(mac: &Hmac<Sha256>, last: &[u8; TAG], entry: &Line) -> (String, [u8; TAG]) {
+    let json = serde_json::to_string(entry).expect("a line is plain data");
+    let tag = tag_of(mac, last, &json);
+    (format!("{} {json}\n", hex::encode(tag)), tag)
+}
+
+/// The line `text` holds and its tag, when the tag is the one the line after `last` must carry.
+fn verified(mac: &Hmac<Sha256>, last: &[u8; TAG], text: &str) -> Option<([u8; TAG], Line)> {
+    let (tag, json) = text.split_once(' ')?;
+    let tag: [u8; TAG] = hex::decode(tag).ok()?.try_into().ok()?;
+    let mut expected = mac.clone();
+    expected.update(last);
+    expected.update(json.as_bytes());
+    expected.verify_truncated_left(&tag).ok()?;
+    Some((tag, serde_json::from_str(json).ok()?))
 }
 
 #[cfg(test)]

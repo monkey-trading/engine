@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use tracing::{error, info, warn};
 
 use crate::alerts::Routing;
-use crate::api::{ApiState, Feed, MAX_BACKFILLS, ServedSnapshots, Signing, router};
+use crate::api::{ApiState, MAX_BACKFILLS, ServedSnapshots, Signing, router};
 use crate::clock::Clock;
 use crate::config::{AuthMode, CustodyProvider, NodeConfig};
 mod shutdown;
@@ -49,8 +49,7 @@ use recovery::Recovered;
 use recovery::read_log_and_history_authorities;
 mod registration;
 mod signer_history;
-use crate::history::binaries::BinaryTerms;
-use crate::history::derived::{Deriver, RowsStore};
+mod wiring;
 use crate::limits::{ApiLimits, run_retain};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
@@ -393,19 +392,8 @@ async fn serve_node(
     tasks.spawn(async move { ("custody", custody.run(withdrawals_rx, custody_tx).await) });
 
     let backfills = Arc::new(Semaphore::new(MAX_BACKFILLS));
-    let daily = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
-    let rows = Arc::new(RowsStore::new(&cfg.history.dir, cfg.history.retention_ms()?).with_snapshots(daily.clone()));
-    let terms = Arc::new(BinaryTerms::open(&cfg.history.dir, cfg.history.retention_ms()?));
-    let history_reader = history.reader().with_derived(derived.clone(), Some(rows.clone())).with_terms(terms.clone());
-    let history_feed = Feed::new(
-        stream_tx.subscribe(),
-        cfg.node.log_dir.clone(),
-        manifest_rx.clone(),
-        backfills.clone(),
-        Some(history.resume_at()),
-    );
-    let deriver = Deriver::new(derived.clone(), Some((cfg.node.log_dir.clone(), manifest_rx.clone())));
-    let deriver = deriver.storing(rows, metrics.full_replays.clone()).with_snapshots(daily).with_terms(terms);
+    let wired = wiring::Wiring { cfg, key: &key, derived: &derived, stream: &stream_tx, manifest: &manifest_rx };
+    let (history_reader, history_feed, deriver) = wired.history(&history, &backfills, metrics.full_replays.clone())?;
     let (history_task, history_stopper) = shutdown::spawn_history(history, history_feed, deriver);
     let (history_finished, handing_over) = (false, None);
 

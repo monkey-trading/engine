@@ -447,8 +447,9 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/financing/{seq}` read of an account's charges and their path to the logged root
   (`api/financing.rs`),
   each binary history row's `question`, the strike's underlying, strike and expiry from its logged `binary_listed`,
-  kept in a file beside the index from each command it takes and read again from the log where the file lags, so a
-  settled strike keeps it (`history/binaries.rs`, joined in `api/history.rs`),
+  kept in a file beside the index, each line tagged under a key from the enclave's marks key and chained to the line
+  before, so a line the host changed is dropped and read again from the log with those after it, filled from each
+  command the index takes, so a settled strike keeps it (`history/binaries.rs`, joined in `api/history.rs`),
   the derived marks cache (SQLite beside the index, `history/marks/`: per-resolution OHLC buckets of each
   market's index-mark history served signed and paged at `/v1/markets/{id}/marks` with per-entry
   `log_derived`/`seeded_from_provider` provenance; recovery seeds it from the log's replay through a sink

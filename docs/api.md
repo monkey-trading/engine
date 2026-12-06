@@ -992,6 +992,8 @@ its `binary_listed` event, for a strike that settled before it started as for on
 | `listed` | Where the strike's `binary_listed` sits in the log, written `<seq>:<index>`, absent for a strike the server took from a snapshot's state. |
 | `market` | The strike's market, as in the event. |
 
+The server keeps the terms in a file whose every line carries an HMAC tag under a key the enclave holds, chained to the line before it, so a line the host changed is never served: it is dropped, with the lines after it, and read again from the log.
+
 The question reads "does `underlying`'s index settle at or above `strike` at `expiry_ms`". The side the row is on is
 in the row: `binary_payout`'s `qty` is positive for yes and negative for no, and `binary_filled`'s `held` is the contracts
 held after the fill on the same sign, with `side` the order's side. `question` is `null` when the server holds no terms for

@@ -30,7 +30,7 @@ async fn each_binary_row_names_its_strikes_question_and_a_strike_the_node_lacks_
     // The rows are stored as the events they stand for, past the logged ones.
     crate::history::index_with_rows(&dir.join(INDEX_FILE), retention, &logged, derived);
 
-    let terms = Arc::new(BinaryTerms::open(&dir, 1_000));
+    let terms = Arc::new(BinaryTerms::open(&dir, 1_000, &[3; 32]));
     terms.fold(
         1,
         &[Event::BinaryListed(BinaryListed {
