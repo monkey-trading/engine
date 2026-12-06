@@ -25,13 +25,14 @@ pub(in crate::sequencer) struct Levels {
     pub(in crate::sequencer) stale: BTreeMap<MarketId, StaleLevel>,
     /// The underlyings the parameters or a listed series name whose level prices.
     pub(in crate::sequencer) priced: BTreeSet<MarketId>,
-    /// The underlyings an operator once set a level for that neither the parameters nor a listed series name any
-    /// more, whose episode a process that did not see it end may still hold open.
+    /// Every other listed market that is not a strike or an option series, whose episode a process that did not see
+    /// it end may still hold open: one an operator once set a level for, or one the parameters named with none set,
+    /// that neither the parameters nor a listed series name any more.
     pub(in crate::sequencer) retired: BTreeSet<MarketId>,
 }
 
 impl Levels {
-    /// Whether no underlying has a level that prices or one set once, so no episode of this alert can be open.
+    /// Whether no underlying is named, levelled or listed, so no episode of this alert can be open.
     pub(in crate::sequencer) fn none_set(&self) -> bool {
         self.priced.is_empty() && self.retired.is_empty()
     }
@@ -52,7 +53,14 @@ impl Levels {
             let least = watched.entry(terms.market).or_insert(terms.staleness_ms);
             *least = (*least).min(terms.staleness_ms);
         }
-        levels.retired = engine.binary_vol_markets().filter(|market| !watched.contains_key(market)).collect();
+        levels.retired = engine
+            .markets()
+            .iter()
+            .filter(|(market, state)| {
+                state.spec.binary.is_none() && state.spec.option.is_none() && !watched.contains_key(market)
+            })
+            .map(|(market, _)| *market)
+            .collect();
         for (market, staleness_ms) in watched {
             let level = engine.binary_vol(market);
             if level.is_some_and(|level| engine.now() - level.set_at_ms <= staleness_ms) {
@@ -72,6 +80,14 @@ impl Levels {
 pub(crate) fn watched(engine: &Engine) -> (BTreeSet<MarketId>, BTreeSet<MarketId>) {
     let levels = Levels::read(engine);
     (levels.stale.keys().copied().collect(), levels.priced)
+}
+
+/// The underlyings a start on `engine` resolves, as the log lines of the first command's note show them.
+#[cfg(test)]
+pub(crate) fn resolved_at_start(engine: &Engine) -> BTreeSet<String> {
+    let levels = Levels::read(engine);
+    let lines = crate::alerts::capture(|| BinaryVolAlert::after_start(!levels.none_set()).note(&levels));
+    lines.iter().filter(|line| line.severity.is_none()).map(|line| line.key()).collect()
 }
 
 /// The alert's state: the underlyings with an episode open, and whether episodes from before this process started
