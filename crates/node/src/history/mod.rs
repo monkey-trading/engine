@@ -20,6 +20,7 @@
 mod preflight;
 pub(crate) use preflight::HistoryPlan;
 pub(crate) mod authenticated;
+pub(crate) mod binaries;
 pub(crate) mod derived;
 mod reader;
 mod store;
@@ -463,6 +464,18 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::NoteTermsSet(_)
         | Event::CatchUpDeferred { .. } => None,
     }
+}
+
+/// A legacy index at `path` holding `command`, with `rows` as the rows it derived, for a read's test.
+#[cfg(test)]
+pub(crate) fn index_with_rows(
+    path: &std::path::Path,
+    retention_ms: Millis,
+    command: &CommandEntry,
+    rows: engine_core::DerivedOutput,
+) {
+    let mut writer = Writer::open(path, retention_ms).expect("an index").0;
+    writer.write_derived(&[(command, Some(std::sync::Arc::new(rows)))]).expect("written");
 }
 
 #[cfg(test)]

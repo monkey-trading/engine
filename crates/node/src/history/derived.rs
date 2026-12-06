@@ -29,7 +29,8 @@ use prometheus_client::metrics::counter::Counter;
 use tokio::sync::watch;
 use tracing::warn;
 
-use crate::log::{CommandEntry, LogEntry, LogReader, Manifest, Offset};
+use crate::history::binaries::BinaryTerms;
+use crate::log::{CommandEntry, LogEntry, LogReader, Manifest, Offset, Stop};
 
 mod start;
 pub(crate) use start::{apply_logged, engine_from, goes_on};
@@ -110,6 +111,8 @@ pub(crate) struct Deriver {
     store: Option<Arc<RowsStore>>,
     /// Counts each replay from the log's start, not a snapshot's (`full_replays`).
     replays: Counter,
+    /// The strikes' questions, taken from each command the index takes.
+    terms: Option<Arc<BinaryTerms>>,
 }
 
 /// Sets its flag when dropped: a history task that ends, or is aborted, stops its deriver's replay.
@@ -214,7 +217,53 @@ impl Deriver {
             stop: Arc::default(),
             store: None,
             replays: Counter::default(),
+            terms: None,
         }
+    }
+
+    /// This deriver, taking each command's strike listings into `terms`.
+    pub(crate) fn with_terms(self, terms: Arc<BinaryTerms>) -> Self {
+        Self { terms: Some(terms), ..self }
+    }
+
+    /// Folds `command`, which the index takes next, into the strikes' terms. Where the terms stop short of the
+    /// command before it, the log on the host from there is read for the listings between, from the live strikes of
+    /// the newest daily snapshot before it when the terms hold no command yet. A listing that cannot be read is a
+    /// Warning, and leaves the rows it would have named to go without a question.
+    fn observe_terms(&self, command: &CommandEntry) {
+        let Some(terms) = &self.terms else { return };
+        let seq = command.sequenced.seq;
+        let from = match terms.through() {
+            Some(through) if seq <= through => return,
+            Some(through) => through + 1,
+            None => {
+                let engine = engine_from(self.snapshots.as_deref(), |listing| listing.seq < seq);
+                terms.seed(&engine);
+                engine.last_seq().map_or(0, |last| last + 1)
+            }
+        };
+        if from < seq
+            && let Some((dir, _)) = &self.log
+        {
+            let read = crate::log::read_from(dir, from, |entry| {
+                let LogEntry::Command(logged) = entry else { return Ok(()) };
+                let at = logged.sequenced.seq;
+                if at < from {
+                    return Ok(());
+                }
+                if at >= seq {
+                    return Err(Stop.into());
+                }
+                terms.fold(at, logged.events.as_deref().unwrap_or_default());
+                Ok(())
+            });
+            if let Err(e) = read
+                && !e.is::<Stop>()
+            {
+                warn!(seq, "the strikes listed before this command cannot be read from the log: {e:#}");
+            }
+        }
+        terms.fold(seq, command.events.as_deref().unwrap_or_default());
     }
 
     /// This deriver, its replays starting from the daily snapshots in `dir`, when given.
@@ -252,6 +301,7 @@ impl Deriver {
     ///   or is stopped (`Replay::rows`)
     /// - the rows found are not those its logged aggregates cover
     pub(crate) fn rows(&mut self, command: &CommandEntry) -> anyhow::Result<Option<Rows>> {
+        self.observe_terms(command);
         let seq = command.sequenced.seq;
         let (kept, oldest) = {
             let kept = self.kept.borrow();

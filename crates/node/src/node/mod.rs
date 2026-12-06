@@ -49,6 +49,7 @@ use recovery::Recovered;
 use recovery::read_log_and_history_authorities;
 mod registration;
 mod signer_history;
+use crate::history::binaries::BinaryTerms;
 use crate::history::derived::{Deriver, RowsStore};
 use crate::limits::{ApiLimits, run_retain};
 use crate::log::Manifest;
@@ -394,7 +395,8 @@ async fn serve_node(
     let backfills = Arc::new(Semaphore::new(MAX_BACKFILLS));
     let daily = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
     let rows = Arc::new(RowsStore::new(&cfg.history.dir, cfg.history.retention_ms()?).with_snapshots(daily.clone()));
-    let history_reader = history.reader().with_derived(derived.clone(), Some(rows.clone()));
+    let terms = Arc::new(BinaryTerms::open(&cfg.history.dir, cfg.history.retention_ms()?));
+    let history_reader = history.reader().with_derived(derived.clone(), Some(rows.clone())).with_terms(terms.clone());
     let history_feed = Feed::new(
         stream_tx.subscribe(),
         cfg.node.log_dir.clone(),
@@ -403,7 +405,7 @@ async fn serve_node(
         Some(history.resume_at()),
     );
     let deriver = Deriver::new(derived.clone(), Some((cfg.node.log_dir.clone(), manifest_rx.clone())));
-    let deriver = deriver.storing(rows, metrics.full_replays.clone()).with_snapshots(daily);
+    let deriver = deriver.storing(rows, metrics.full_replays.clone()).with_snapshots(daily).with_terms(terms);
     let (history_task, history_stopper) = shutdown::spawn_history(history, history_feed, deriver);
     let (history_finished, handing_over) = (false, None);
 
