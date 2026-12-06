@@ -418,8 +418,9 @@ async fn run_configured(
     cfg: NodeConfig,
 ) -> anyhow::Result<AdminRequest> {
     let (signer, operator) = args.signer(&cfg, env).await?;
-    if let AdminAction::RotateOperator { address, .. } = &args.action {
-        cfg.refuse_rotation_to_test_key(*address)?;
+    if let AdminAction::RotateOperator { address, pq_public_key } = &args.action {
+        let pq_key_id = pq_public_key.as_deref().map(pq_file::read_public_key).transpose()?.map(|key| key.key_id());
+        cfg.refuse_rotation_to_test_key(*address, pq_key_id)?;
     }
     let node = NodeApi { url: args.node, pin: args.pin.context("--pin is required for this command")? };
     if let AdminAction::SyncBenchmarks { watch } = args.action {

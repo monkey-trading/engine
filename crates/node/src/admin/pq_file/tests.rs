@@ -96,11 +96,14 @@ fn a_public_key_reads_from_a_key_file_or_base64() {
     assert!(read_public_key(&text).is_err());
 }
 
+/// The published dev key file opens under its published passphrase to the ML-DSA-65 key whose seed is 32 bytes of
+/// 0x42, the key `config/dev.toml` names, and the twin of the dev operator's ECDSA key.
 #[test]
-#[ignore]
-fn write_the_dev_key_file_once() {
-    let key = PqKey::from_seed(&[0x42; 32]).unwrap();
-    let text = encrypt(&[0x42; 32], key.public_key(), &Passphrase::new("published dev passphrase".into()), (14, 8, 1))
-        .unwrap();
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/dev-operator-pq.json"), text).unwrap();
+fn the_published_dev_key_file_holds_the_dev_configs_ml_dsa_key() {
+    let env = crate::test_support::dev_operator_env();
+    let passphrase = env.pq_passphrase.expect("the published passphrase");
+    let key = read(&env.pq_key_file.expect("the published file"), &passphrase).unwrap();
+    assert_eq!(key.public_key(), PqKey::from_seed(&[0x42; 32]).unwrap().public_key());
+    let configured = crate::test_support::dev_config().operator_pq_key().unwrap().expect("dev.toml names the key");
+    assert_eq!(*key.public_key(), configured);
 }

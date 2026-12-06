@@ -1023,7 +1023,12 @@ rates. A start with every rollover paid, such as a turn's handover, sequences at
 if its next rollover comes before the snapshot does. The benchmark worker fetches and signs those
 snapshots.
 
-1. On a host of its own, with `OPERATOR_KEY_FILE` set for this process alone, start the worker:
+1. On a host of its own, with `OPERATOR_KEY_FILE` set for this process alone, start the worker.
+   Once the configuration names `operator.pq_public_key`, also set `OPERATOR_PQ_KEY_FILE` to the
+   operator's ML-DSA-65 key file, and `OPERATOR_PQ_PASSPHRASE_FILE` to a file whose first line is
+   its passphrase, or `OPERATOR_PQ_PASSPHRASE` to the passphrase. The worker runs unattended, so it
+   cannot ask for the passphrase, and without the key file it signs nothing.
+   [Run the workers](operator-pq-key.md#run-the-workers) says how to keep these files.
 
    **Changes the live system.** The worker signs benchmark rates with the operator's key and
    sequences them into the live engine, so the owner must approve starting it and the key that it
@@ -1071,8 +1076,9 @@ From protocol V107 binary options trade only while their underlyings' volatility
 worker of the same kind does: `engine admin sync-binary-vol --watch`, with `[binary_vol]` in the configuration, which
 `config/benchmark-publishers.toml` carries. Deploy it as the benchmark worker is deployed: a service of its own with
 `OPERATOR_KEY_FILE`, the trading server's pin, and its own alert outbox in a directory named after the outbox
-directory with `-binary-vol-worker` added. The owner approves the worker once, and not each level it signs.
-[Binary options](binary-options.md) gives what it does, its alerts and what to do when its source fails.
+directory with `-binary-vol-worker` added. Once the configuration names `operator.pq_public_key`, it takes the
+ML-DSA-65 key file and its passphrase as the benchmark worker does. The owner approves the worker once, and not each
+level it signs. [Binary options](binary-options.md) gives what it does, its alerts and what to do when its source fails.
 
 ### The Certificate Transparency watcher
 

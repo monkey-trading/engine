@@ -50,12 +50,15 @@ fn a_waiting_election_and_the_one_behind_it_are_each_refused_at_their_time() {
     // frontier, which waits behind it (`V88`).
     let first_at = h.ts + REGISTRY_NOTICE_MS;
     elect(&mut h, 1, FIRST_SEED, first_at);
-    finalised(&mut h, h.ts);
+    let now = h.ts;
+    finalised(&mut h, now);
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
     h.advance_to(first_at + 60_000);
     let second_at = first_at + REGISTRY_NOTICE_MS;
     elect(&mut h, 2, SECOND_SEED, second_at);
-    let events = finalised(&mut h, first_at + 60_000);
+    finalised(&mut h, first_at + 60_000);
+    // The mirror's frontier reached the first's time, so it is due before the next command.
+    let events = h.cmd(Command::Tick);
     let refused = Event::ElectionRefused {
         epoch: 1,
         candidate: candidate(FIRST_SEED),
@@ -67,7 +70,8 @@ fn a_waiting_election_and_the_one_behind_it_are_each_refused_at_their_time() {
     assert_eq!(signed_by(&mut h, FIRST_SEED), Some(Event::AdminRejected { reason: "invalid signature".into() }));
 
     h.advance_to(second_at);
-    let events = finalised(&mut h, second_at);
+    finalised(&mut h, second_at);
+    let events = h.cmd(Command::Tick);
     let refused = Event::ElectionRefused {
         epoch: 2,
         candidate: candidate(SECOND_SEED),

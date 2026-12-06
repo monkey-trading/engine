@@ -1,5 +1,6 @@
 //! A client key that signs requests and operator commands under the harness's domain.
 
+use engine_core::Engine;
 use engine_core::auth::RequestAuth;
 use engine_core::command::{AdminCommand, AdminRequest, Command, OrderRequest};
 use engine_core::eip712::{self, B256, Eip712Domain, admin_hash, cancel_hash, order_hash, withdrawal_hash};
@@ -44,6 +45,15 @@ impl Client {
     pub fn admin(&self, nonce: u64, command: AdminCommand) -> Command {
         let hash = admin_hash(&self.domain, &command, nonce, self.expires_at);
         Command::SignedAdmin(Box::new(AdminRequest { command, auth: self.auth(nonce, hash) }))
+    }
+
+    /// `command` signed for `engine`: with the harness's ML-DSA-65 key's signature too once `engine` records the
+    /// operator's ML-DSA-65 key id (`admin_hybrid`), with this key's alone before (`admin`).
+    pub fn admin_for(&self, engine: &Engine, nonce: u64, command: AdminCommand) -> Command {
+        match engine.operator().and_then(|operator| operator.pq_key_id) {
+            Some(_) => self.admin_hybrid(nonce, command),
+            None => self.admin(nonce, command),
+        }
     }
 
     /// `admin`, with the harness's ML-DSA-65 key's signature beside this key's, as an operator whose ML-DSA-65 key

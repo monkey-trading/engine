@@ -266,7 +266,10 @@ fn a_listing_before_any_parameters_is_applied_without_a_close_out_check() {
     btc.convert_spread_tiers();
     let cmds = [
         AdminCommand::SetClientAuth(ClientAuth::Unsigned),
-        AdminCommand::SetOperator(operator()),
+        AdminCommand::SetOperator(engine_core::auth::Operator {
+            pq_key_id: Some(common::harness_pq_public().key_id()),
+            ..operator()
+        }),
         AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST },
         AdminCommand::UpsertMarket(btc),
     ];

@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use crate::admin::{self, AdminArgs, HexKey, KeyEnv, NodeApi, sign};
+use crate::admin::{self, AdminArgs, NodeApi, sign};
 use crate::clock::test_clock::TestClock;
 use crate::config::RateLimit;
 use crate::history::Reader;
@@ -440,7 +440,7 @@ fn btc_order(side: &str) -> Value {
 /// Posts `command` signed by the dev operator's ECDSA key alone, and then with an ML-DSA-65 key the log does not
 /// record, on the operator's next nonce, and checks the route refuses each as an invalid signature and the nonce
 /// stays unspent, while the log records the operator's ML-DSA-65 key's id.
-pub(super) async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
+async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
     let operator = node.state.operator;
     let recorded = node.state.query(|engine| engine.operator().copied()).await.unwrap();
     assert!(recorded.is_some_and(|recorded| recorded.pq_key_id.is_some() && recorded == operator), "{recorded:?}");

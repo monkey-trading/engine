@@ -17,7 +17,7 @@ a node.
 | Enclave signing key | The enclave only, sealed to the release on the data disk | Signs checkpoints and withdrawal authorisations. It is the vault's signer. | [New keys](#new-keys) |
 | API TLS key and ACME account | The enclave, sealed in the same file as the signing key | The API's identity, and the account under which its certificates are ordered | [New keys](#new-keys) |
 | API certificate | The enclave, sealed apart from the keys in the member's own file, which no handover moves | Names the member's API hostname and the TLS key. It is public. | The trading server orders another, as [Certificate renewal failure](certificate-renewal-failure.md) describes. |
-| Operator admin key | The operator, offline. The trading server holds only the public key. | Signs `engine admin` instructions | [Operator key](#operator-key) |
+| Operator admin key | The operator, offline: the secp256k1 key, on a Ledger, and once the configuration names it, the ML-DSA-65 key in a passphrase-encrypted file. The trading server holds only the public keys. | Signs `engine admin` instructions | [Operator key](#operator-key) |
 | Checkpoint relayer | The checkpoint RPC endpoint, as `checkpoints.relayer` | Pays the gas for checkpoint posts. It has no authority over funds. | [Relayer](#relayer) |
 | Governance multisig and guardian | The owner | Timelock proposals, and the guardian's pause and signer retirement | Outside these runbooks |
 | Webhook URLs, vendor API keys and RPC credentials | The operator | Alerts, prices and chain reads | [Secrets](#secrets) |
@@ -224,16 +224,19 @@ the new keys are sealed for it.
 
 The operator key signs administrative instructions. The trading server knows only its public key,
 `operator.public_key`. The log records that key, and the trading server refuses a configuration that
-changes it for a log that has already begun.
+changes it for a log that has already begun. A configuration that also names
+`operator.pq_public_key` makes the key a pair, whose ML-DSA-65 half signs every instruction beside
+the secp256k1 half once the log records its id. [The operator's ML-DSA-65 key](operator-pq-key.md)
+covers that half: making it, signing with it on a Ledger, and backing it up.
 
 ### Rotate the operator key
 
 Use this procedure to replace the operator key while you still hold it, with operator rotation off.
 
-While rotation is on, the engine refuses `rotate-operator`, and the registry has no function that
-changes an operator's admin key. The key then changes only through an election, as
-[Standing as an operator candidate](operator-candidate.md) describes. With rotation off, and with no
-election waiting to take effect, the old key signs the rotation.
+While rotation is on, or while daily turns name the operator, the engine refuses `rotate-operator`,
+and the registry has no function that changes an operator's admin key. The key then changes only
+through an election, as [Standing as an operator candidate](operator-candidate.md) describes. With
+rotation off, and with no election waiting to take effect, the old key signs the rotation.
 
 1. Sign the rotation with the old key, where `<new address>` is the new key's address.
 
@@ -244,14 +247,21 @@ election waiting to take effect, the old key signs the rotation.
    $ENGINE admin --config $CONFIG --node $API --pin $PIN rotate-operator 0x<new address>
    ```
 
+   Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, and the engine
+   refuses one that names an address alone. Add `--pq-public-key <new key file>` after the address,
+   where `<new key file>` is the ML-DSA-65 key file that `pq-keygen` wrote for the new pair, and
+   sign with both halves of the pair in effect. To replace only the ML-DSA-65 key, keep the address
+   in effect, as [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key)
+   describes.
+
 2. Confirm the pending rotation:
 
    ```shell
    curl -sf $API/v1/operator | jq .pending_rotation
    ```
 
-   The output shows the new address and an `effective_at` seven days later. The old key keeps
-   working until then.
+   The output shows the new address and an `effective_at` seven days later, and for a pair, the new
+   ML-DSA-65 key's id in `pq_key_id`. The old key keeps working until then.
 
 3. From `effective_at`, sign with the new key and add `--rotated`, for example:
 
@@ -260,15 +270,22 @@ election waiting to take effect, the old key signs the rotation.
      set-reduce-only false
    ```
 
-`operator.public_key` in the configuration can stay as it is, because the trading server accepts the
-key that a logged rotation names. No new release is needed.
+   For a pair, add `--pq-key-file <new key file>` as well.
+
+`operator.public_key` and `operator.pq_public_key` in the configuration can stay as they are,
+because the trading server starts on a log under the key that a logged rotation names. Until it has
+read the log, though, a restarted enclave takes a secrets bundle only from the key that its
+configuration names, as [The operator key is exposed](#the-operator-key-is-exposed) describes. Keep
+the old key until a release whose configuration names the new one runs.
 
 ### The operator key is exposed
 
 Use this procedure when the operator key may be known to someone else.
 
 With rotation off, the rotation above is the only fix, and the exposed key keeps signing for seven
-days. With rotation on, only an election replaces the key. Every administrative instruction is
+days. With rotation on, only an election replaces the key. Once the log records the operator's
+ML-DSA-65 key id, an instruction and a secrets bundle each need both halves of the pair, so one
+exposed half alone signs neither. Rotate it all the same. Every administrative instruction is
 public, and the protocol bounds what the operator can do. A profit fee or close-out level can move
 only within 50% of its launch value, after a seven-day notice, and the profit fee and its holding
 curve can only rise from their launch values.
@@ -316,7 +333,19 @@ you did not send.
 ### The operator key is lost
 
 Use this section when no copy of the operator key remains. Keep two copies of the key, in separate
-places, so that this does not happen.
+places, so that this does not happen. For a pair, that holds for each half, and for the ML-DSA-65
+key file's passphrase.
+
+Once the log records the operator's ML-DSA-65 key id, neither path below can seat a new key. The
+engine refuses an installation or an election that names an admin key without an ML-DSA-65 key id,
+under `installation_refused` or `election_refused`, and on V108 every installation and election
+names none. Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then leaves the
+log with no key that can sign an administrative instruction. The recovery is a backup, as
+[Restore the key](operator-pq-key.md#restore-the-key) describes.
+[If the key or its passphrase is lost](operator-pq-key.md#if-the-key-or-its-passphrase-is-lost)
+describes what follows without one. Call the owner at once.
+
+On a log that records no ML-DSA-65 key id, the following paths apply.
 
 While rotation is off, no other key can sign an administrative instruction or a rotation. The
 governance fallback in [When no standby qualifies](standby.md#when-no-standby-qualifies) restores
@@ -389,6 +418,9 @@ rotation is refused there, and the operator delivers again. A fallback trading s
 configuration names the key that the registry installed also accepts only that key, even before the
 log mirrors the installation.
 
+When the operator that the enclave expects has an ML-DSA-65 key id, the bundle needs the signatures
+of both halves of its pair, and the enclave refuses a bundle signed with the secp256k1 key alone.
+
 ### See what an enclave holds
 
 Use this command to read the versions that an enclave holds. It changes nothing.
@@ -415,6 +447,11 @@ Use this procedure to deliver a bundle, for example when `secret_missing` fires.
      deliver-secrets --to $SECRETS --release release.toml --secrets-file secrets.toml
    ```
 
+   With the operator's key on a Ledger, replace `--key-file operator.key` with `--ledger`. Once the
+   configuration names `operator.pq_public_key`, also add `--pq-key-file <key file>` before
+   `deliver-secrets`, or set `OPERATOR_PQ_KEY_FILE`, where `<key file>` is the operator's ML-DSA-65
+   key file. The command asks for its passphrase, and signs the bundle with both halves.
+
    The command prints `sealed: version <n>`. It refuses a bundle that lacks a chain or screening key
    unless you add `--partial`, and it names any integration that stays off. A retry is safe. The
    same version with the same secrets is accepted as already sealed. A lower version, or the same
@@ -427,6 +464,8 @@ Use this procedure to deliver a bundle, for example when `secret_missing` fires.
    $ENGINE admin --config node.toml --key-file operator.key --rotated \
      deliver-secrets --to $SECRETS --release release.toml --secrets-file secrets.toml
    ```
+
+   After a rotation to a pair, give the new ML-DSA-65 key file with `--pq-key-file` as well.
 
 ### Rotate a secret
 

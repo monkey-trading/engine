@@ -245,10 +245,7 @@ impl Harness {
     /// `command` signed by `signer` with `nonce`: with `harness_pq`'s signature too once the log records the
     /// operator's ML-DSA-65 key id.
     pub fn admin_by(&self, signer: &Client, nonce: u64, command: AdminCommand) -> Command {
-        match self.engine.operator().and_then(|operator| operator.pq_key_id) {
-            Some(_) => signer.admin_hybrid(nonce, command),
-            None => signer.admin(nonce, command),
-        }
+        signer.admin_for(&self.engine, nonce, command)
     }
 
     /// `operate` for a command that must apply.

@@ -449,6 +449,7 @@ fn start_over_a_rollover(
 mod faults;
 mod governance;
 mod hold;
+mod pq_key;
 mod queued;
 mod sub_accounts;
 mod turn_log;

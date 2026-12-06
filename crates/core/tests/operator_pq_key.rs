@@ -161,11 +161,11 @@ fn before_the_id_a_rotation_names_an_address_alone() {
 #[test]
 fn a_snapshot_across_the_activation_restores_the_pair_and_replays_to_the_same_roots() {
     let mut h = at_v107();
-    let before: Engine = restore(&h.engine);
+    let mut before: Engine = restore(&h.engine);
     assert_eq!(before.state_root(), h.engine.state_root());
     assert_eq!(before.operator().and_then(|operator| operator.pq_key_id), None);
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
-    let after = restore(&h.engine);
+    let mut after = restore(&h.engine);
     assert_eq!(after.state_root(), h.engine.state_root());
     assert_eq!(after.operator(), h.engine.operator());
     assert_eq!(after.operator().and_then(|operator| operator.pq_key_id), Some(harness_pq_public().key_id()));
@@ -182,6 +182,7 @@ fn a_snapshot_across_the_activation_restores_the_pair_and_replays_to_the_same_ro
 /// A signed harness at `V107`, with the markets listed and the house funded, rotation off.
 pub(crate) fn at_v107() -> Harness {
     let mut h = common::genesis::node_genesis(ProtocolVersion::V107, common::start());
+    common::close_spread::install_expect(&mut h, common::close_spread::ceilings());
     h.cmd(Command::HouseCapital { amount: f("100000000"), chain_ref: "genesis".into() });
     h
 }

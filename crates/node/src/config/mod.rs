@@ -452,7 +452,7 @@ mod request_bursts;
 pub use request_bursts::RequestBursts;
 mod origins;
 mod test_keys;
-pub(crate) use test_keys::is_published_operator;
+pub(crate) use test_keys::{is_published_operator, is_published_pq_key};
 mod sub_accounts;
 pub use sub_accounts::SubAccountsSection;
 mod validation;

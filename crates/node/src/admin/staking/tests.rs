@@ -7,7 +7,7 @@ use std::fs;
 use alloy::primitives::Address;
 use clap::Parser;
 
-use crate::admin::{AdminArgs, HexKey, KeyEnv, run_with_clock};
+use crate::admin::{AdminArgs, run_with_clock};
 use crate::config::NodeConfig;
 use crate::test_support::{ANVIL_CONFIG, scratch_dir, staking_rpc};
 use engine_core::Fixed;
@@ -19,7 +19,6 @@ struct Cli {
     args: AdminArgs,
 }
 
-const DEV_KEY: &str = "0x4242424242424242424242424242424242424242424242424242424242424242";
 const ZERO_PIN: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
 const USDC: Address = Address::repeat_byte(0x55);
 /// The staking contract `config_for` names, which its registry deployed.

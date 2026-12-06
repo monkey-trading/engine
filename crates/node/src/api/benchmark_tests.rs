@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::admin::{self, AdminArgs, HexKey, KeyEnv};
+use crate::admin::{self, AdminArgs};
 use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
 use crate::history::Reader;

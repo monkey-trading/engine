@@ -70,6 +70,13 @@ impl NodeConfig {
     }
 }
 
+/// Whether `pq_key_id` is the id of a published test ML-DSA-65 key.
+/// Error cases:
+/// - `config/test-keys.toml` does not parse
+pub(crate) fn is_published_pq_key(pq_key_id: B256) -> anyhow::Result<bool> {
+    Ok(TestKeys::published()?.operator_pq_key_ids.contains(&pq_key_id))
+}
+
 /// Whether `address` is the address of a published test key.
 /// Error cases:
 /// - a key `config/test-keys.toml` lists does not parse
@@ -86,11 +93,19 @@ impl NodeConfig {
     /// Refuses an operator rotation to a published test key unless the TEE is the mock, as
     /// `refuse_test_keys` does for `operator.public_key`.
     /// Error cases:
-    /// - `tee.provider` is not `mock` and `address` is the address of a published test key
+    /// - `tee.provider` is not `mock` and `address` is the address of a published test key, or `pq_key_id` the id of
+    ///   a published ML-DSA-65 key
     /// - a key `config/test-keys.toml` lists does not parse
-    pub(crate) fn refuse_rotation_to_test_key(&self, address: AccountId) -> anyhow::Result<()> {
+    pub(crate) fn refuse_rotation_to_test_key(
+        &self,
+        address: AccountId,
+        pq_key_id: Option<B256>,
+    ) -> anyhow::Result<()> {
         if self.tee.provider != TeeProvider::Mock && is_published_operator(address)? {
             bail!("{address} is a published test key (config/test-keys.toml) whose private key anyone can read");
+        }
+        if self.tee.provider != TeeProvider::Mock && pq_key_id.map(is_published_pq_key).transpose()? == Some(true) {
+            bail!("ML-DSA-65 key {pq_key_id:?} is a published test key (config/test-keys.toml) anyone can sign with");
         }
         Ok(())
     }
@@ -103,7 +118,7 @@ mod tests {
 
     use k256::ecdsa::{SigningKey, VerifyingKey};
 
-    use crate::test_support::{DEV_CONFIG, own_operator_key};
+    use crate::test_support::{DEV_CONFIG, dev_config, own_operator_key};
 
     #[test]
     fn every_published_test_key_is_refused_with_real_attestation_in_either_encoding() {
@@ -142,10 +157,10 @@ mod tests {
     fn real_attestation_refuses_a_rotation_to_a_published_key_and_the_mock_tee_allows_it() {
         let published = public_key_address(&TestKeys::published().unwrap().operator_public_keys[0]).unwrap();
         let own = public_key_address(&own_operator_key()).unwrap();
-        let err = attested_dev().refuse_rotation_to_test_key(published).unwrap_err();
+        let err = attested_dev().refuse_rotation_to_test_key(published, None).unwrap_err();
         assert!(format!("{err:#}").contains("is a published test key"), "{err:#}");
-        attested(&own_operator_key()).refuse_rotation_to_test_key(own).unwrap();
-        NodeConfig::load(Path::new(DEV_CONFIG)).unwrap().refuse_rotation_to_test_key(published).unwrap();
+        attested(&own_operator_key()).refuse_rotation_to_test_key(own, None).unwrap();
+        NodeConfig::load(Path::new(DEV_CONFIG)).unwrap().refuse_rotation_to_test_key(published, None).unwrap();
     }
 
     #[test]

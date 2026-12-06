@@ -79,7 +79,7 @@ async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
     let api = NodeApi { url: node.url.parse().unwrap(), pin: hex::decode(&node.pin).unwrap().try_into().unwrap() };
     for (what, pq) in [("ECDSA alone", None), ("another ML-DSA-65 key", Some(stranger))] {
         let auth = engine_core::auth::RequestAuth { pq, ..request.auth.clone() };
-        let forged = AdminRequest { command: request.command.clone(), auth };
+        let forged = engine_core::command::AdminRequest { command: request.command.clone(), auth };
         let err = format!("{:#}", admin::submit(&api, &forged).await.unwrap_err());
         assert!(err.contains("401") && err.contains("invalid signature"), "{what}: {err}");
     }

@@ -467,9 +467,10 @@ fn activation_commands_for(
     if engine.operator().is_none() {
         cmds.push(Command::Admin(AdminCommand::SetOperator(operator)));
     }
-    // The ML-DSA-65 key's id goes in with the activation that needs it, so the log records it from then on.
-    let recorded = engine.operator().and_then(|operator| operator.pq_key_id);
-    if let (None, Some(pq_key_id), true) = (recorded, operator.pq_key_id, version >= HYBRID_OPERATOR_FROM) {
+    // A log that recorded the operator without its ML-DSA-65 key's id records it with the activation that needs it;
+    // a new log records it with the operator.
+    let unrecorded = engine.operator().is_some_and(|recorded| recorded.pq_key_id.is_none());
+    if let (true, Some(pq_key_id), true) = (unrecorded, operator.pq_key_id, version >= HYBRID_OPERATOR_FROM) {
         cmds.push(Command::Admin(AdminCommand::SetOperatorPqKey { pq_key_id }));
     }
     if engine.protocol_version() < version {

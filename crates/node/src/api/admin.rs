@@ -3,7 +3,6 @@
 
 use axum::Json;
 use axum::extract::State;
-use engine_core::auth::Operator;
 use engine_core::command::{AdminCommand, AdminRequest, Command};
 use engine_core::event::Event;
 use tracing::field::display;
@@ -11,7 +10,7 @@ use tracing::{Span, debug, info, warn};
 
 use crate::api::{ApiError, ApiResult, ApiState};
 use crate::checkpoints::emission_budget::check_budget;
-use crate::config::is_published_operator;
+use crate::config::{is_published_operator, is_published_pq_key};
 use crate::custody::StakingTermsRefused;
 
 /// Sequences an admin command the operator signed and returns the events it produced, ending in
@@ -80,9 +79,10 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         return Err(ApiError::Unauthorized("signed by a published test key"));
     }
     // The vault's real attestation means a real enclave, whose operator key must not be a published one.
-    if let AdminCommand::RotateOperator { address, .. } = &req.command
+    if let AdminCommand::RotateOperator { address, pq_key_id } = &req.command
         && s.attestation.provider != "mock"
-        && is_published_operator(*address).map_err(|_| ApiError::Internal)?
+        && (is_published_operator(*address).map_err(|_| ApiError::Internal)?
+            || pq_key_id.map(is_published_pq_key).transpose().map_err(|_| ApiError::Internal)? == Some(true))
     {
         debug!("admin request refused: rotation to a published test key");
         return Err(ApiError::BadRequest("the operator may not rotate to a published test key".into()));
