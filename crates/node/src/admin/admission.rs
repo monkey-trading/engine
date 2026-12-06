@@ -1,5 +1,6 @@
-//! `engine admin sign-admission`: the admission of a successor enclave's standby key, for its release,
-//! signed by the key that answers for it (`handover::admission`), written to the file its node reads.
+//! `engine admin sign-admission`: the admission of a successor enclave's standby key and its ML-DSA-65 key's
+//! id, for its release, signed by the key that answers for it (`handover::admission`), written to the file its
+//! node reads.
 //! The key signs as itself; the release that holds the keys decides whether it answers for the
 //! successor.
 
@@ -24,6 +25,10 @@ pub struct SignArgs {
     /// The successor enclave's standby key, in hex, as its node logs it.
     #[arg(long)]
     key: String,
+    /// The id of the standby key's ML-DSA-65 key, the keccak-256 of its public key, in hex, as its node logs it
+    /// (`pq_key_id`).
+    #[arg(long)]
+    pq_key_id: String,
     /// Where to write the admission: `handover-admission.json` in the successor's sealing directory.
     #[arg(long)]
     out: PathBuf,
@@ -32,24 +37,34 @@ pub struct SignArgs {
 /// Signs the admission `args` names with `key` for `cfg`'s custody chain and vault, and writes it to
 /// `args.out`.
 /// Error cases:
-/// - the config's vault is not an address, the release is not 32 bytes of hex, or the key not an address
+/// - the config's vault is not an address, the release or the ML-DSA-65 key's id is not 32 bytes of hex, or the
+///   key not an address
 /// - the file cannot be written
 pub(super) fn sign(cfg: &NodeConfig, key: &SigningKey, args: &SignArgs) -> anyhow::Result<()> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
-    let release = hex::decode(args.release.trim_start_matches("0x")).context("--release is not hex")?;
-    ensure!(release.len() == 32, "--release is {} bytes, not the 32 of a release's keccak", release.len());
-    let release: [u8; 32] = release.try_into().expect("checked to be 32 bytes");
+    let release = bytes32(&args.release, "--release", "a release's keccak")?;
+    let pq_key_id = bytes32(&args.pq_key_id, "--pq-key-id", "an ML-DSA-65 key's keccak")?;
     let standby: AccountId = args.key.parse().map_err(|e| anyhow::anyhow!("--key is not an address: {e}"))?;
-    let admission = Admission::sign(key, domain, standby, release);
+    let admission = Admission::sign(key, domain, (standby, pq_key_id), release);
     let json = serde_json::to_string_pretty(&admission).context("encoding the admission")?;
     std::fs::write(&args.out, format!("{json}\n")).with_context(|| format!("writing {}", args.out.display()))?;
     println!(
-        "{} admitted standby key {standby} for release 0x{}, in {}",
+        "{} admitted standby key {standby} with ML-DSA-65 key 0x{} for release 0x{}, in {}",
         eip712::address(key.verifying_key()),
+        hex::encode(pq_key_id),
         hex::encode(release),
         args.out.display()
     );
     Ok(())
+}
+
+/// The 32 bytes `text` holds in hex, `0x` or not, named `flag` and `what` in a refusal.
+/// Error cases:
+/// - `text` is not hex of 32 bytes
+fn bytes32(text: &str, flag: &str, what: &str) -> anyhow::Result<[u8; 32]> {
+    let bytes = hex::decode(text.trim_start_matches("0x")).with_context(|| format!("{flag} is not hex"))?;
+    ensure!(bytes.len() == 32, "{flag} is {} bytes, not the 32 of {what}", bytes.len());
+    Ok(bytes.try_into().expect("checked to be 32 bytes"))
 }
 
 #[cfg(test)]

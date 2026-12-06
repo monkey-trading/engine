@@ -97,6 +97,34 @@ async fn a_failed_recheck_warns_once_per_episode() {
     rig.task.abort();
 }
 
+/// A key this enclave verified while it was the member's attested key keeps both halves once its registration
+/// lands, whether or not its attestation still answers: the registration never takes the statuses back to the
+/// ECDSA key the schedule lists, and no `standby_key_unattested` names the key.
+#[tokio::test(start_paused = true)]
+async fn a_key_verified_before_its_registration_landed_keeps_both_halves_after_it() {
+    let (_guard, mut alerts, _resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let (rig, key) = attested_keyed("attested-registered", AccountId([MEMBER; 20]), |_, _| {}, |_| {}, 14).await;
+    assert_eq!(rig.gate.confirmed(), 10, "the attested key's status confirmed nothing");
+    // The registration lands as the link stops answering its attestation, and a status carries another key's
+    // ML-DSA-65 half.
+    rig.chain.set(|chain| chain.members[1].2 = key);
+    rig.members.2.lock().unwrap().clear();
+    rig.members.3.lock().unwrap().insert("member:1".into());
+    tokio::time::sleep(MEMBERS_EVERY).await;
+    settle().await;
+    rig.answer(Some(12));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 10, "a status with another key's ML-DSA-65 half confirmed the log");
+    rig.members.3.lock().unwrap().clear();
+    rig.answer(Some(14));
+    settle().await;
+    assert_eq!(rig.gate.confirmed(), 14, "both halves confirmed nothing");
+    let warned = std::iter::from_fn(|| alerts.try_recv().ok())
+        .filter(|alert| alert.get("alert").is_some_and(|name| name == "standby_key_unattested"));
+    assert_eq!(warned.count(), 0, "a verified key raised the Warning");
+    rig.task.abort();
+}
+
 /// A kept key that its candidate's registered release no longer stands for, or that lost its approval,
 /// is dropped by a failed re-check, as one the schedule took is, and a re-check that itself finds the
 /// release moved drops it too.

@@ -63,6 +63,15 @@ impl Evidence {
     pub(crate) fn served(provider: String, quote: String, collateral: Option<String>) -> Self {
         Self { provider, quote, collateral, mock_launch_digest: None }
     }
+
+    /// The Unix seconds at which the collateral's revocation list lapses, past which a verifier refuses the
+    /// quote: `None` for a mock quote, which carries none, or a list that names no `nextUpdate`.
+    /// Error cases:
+    /// - the collateral or its revocation list does not parse
+    pub(crate) fn lapses_at(&self) -> anyhow::Result<Option<i64>> {
+        let Some(collateral) = &self.collateral else { return Ok(None) };
+        RelayedCollateral::from_json(collateral.as_bytes())?.crl_next_update()
+    }
 }
 
 /// The collateral fetched for one chip and TCB, kept for a while so each answer to a question does not

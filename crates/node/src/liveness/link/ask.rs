@@ -1,9 +1,10 @@
 //! How a node asks a member on the member link (`liveness::link`), and what it checks in a status
 //! answer.
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::Address;
 use anyhow::{Context, bail};
 use engine_core::types::AccountId;
+use engine_wire::{Signer, verify_hybrid};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -35,26 +36,28 @@ impl Asking for Tcp {
     }
 }
 
-/// The status `reply` carries, once it recovers to `member`'s standby key `key` over the digest for
-/// `nonce` in the deployment `vault` on `chain_id`.
+/// The status `reply` carries, once it is signed by `member`'s standby key `key` over the digest for
+/// `nonce` in the deployment `vault` on `chain_id`: on both halves when the asker holds the key's
+/// ML-DSA-65 key, on ECDSA alone only while it holds none for it (`engine_wire::verify_hybrid`).
 /// Error cases:
-/// - the reply is no status, names another member, or does not recover to the key
+/// - the reply is no status, or names another member
+/// - the ECDSA half is not the key's, or the asker holds the ML-DSA key and the ML-DSA half is missing or
+///   not that key's
 pub(crate) fn verified_status(
     reply: Reply,
     (chain_id, vault): (u64, Address),
     member: AccountId,
-    key: AccountId,
+    key: &Signer,
     nonce: &[u8; 32],
 ) -> anyhow::Result<Status> {
-    let Reply::Status { member: named, status, signature } = reply else {
+    let Reply::Status { member: named, status, signature, pq_signature } = reply else {
         bail!("the member answered no status: {}", describe(&reply));
     };
     anyhow::ensure!(named == member, "asked {member}, answered as {named}");
-    let digest = B256::from(status.digest(chain_id, vault, member, nonce));
-    anyhow::ensure!(
-        engine_core::eip712::recover(&digest, &signature) == Some(key),
-        "the status does not recover to {member}'s standby key {key}"
-    );
+    let digest = status.digest(chain_id, vault, member, nonce);
+    verify_hybrid(key, &digest, &signature.to_string(), pq_signature.as_deref()).map_err(|e| {
+        anyhow::anyhow!("the status is not signed by {member}'s standby key {}: {e}", AccountId(key.address()))
+    })?;
     Ok(status)
 }
 

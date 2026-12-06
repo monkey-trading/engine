@@ -7,9 +7,9 @@ use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, bail, ensure};
-use engine_core::eip712::{self, B256, Signature};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
+use engine_wire::{Signer, verify_hybrid};
 use sha2::Digest as _;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -20,11 +20,12 @@ use crate::config::NodeConfig;
 use crate::handover::admission::Requester;
 use crate::handover::assigned::{Binding, Bound};
 use crate::handover::evidence::{self, CollateralCache, Peer, Quoting};
+use crate::handover::signatures::{Signed, signed};
 use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data_in, version_name};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply,
-    Request, bound_report_data, confirmed_digest, keys_report_data_in, open_keys, receive, receive_bytes,
-    request_report_data_in, requested_key_set, send, sign_confirm,
+    Request, Signatures, bound_report_data, confirmed_digest, keys_report_data_in, open_keys, receive, receive_bytes,
+    request_report_data_in, requested_key_set, send, sign_confirm, sign_confirm_classical,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -92,7 +93,7 @@ pub(crate) async fn take_with(
     let bound = Bound::read(assignments, &release).await?;
     let collateral = CollateralCache::new(evidence::PREFETCH_REUSE);
     let signing = (bound.binding.as_ref(), requester);
-    let Answered { mut stream, request, mut keys, peer } =
+    let Answered { mut stream, request, mut keys, peer, signatures } =
         ask(cfg, address, attestor, &platform, (log_tip, None), signing, &collateral).await?;
     let head = keys.predecessor_head.clone().context("the keys carry no final checkpoint")?;
     let tails = std::mem::take(&mut keys.handover_tails);
@@ -127,7 +128,7 @@ pub(crate) async fn take_with(
         head_seq = head.seq,
         "sealed the keys the predecessor handed over"
     );
-    confirm(&mut stream, domain, &request, &enclave, address).await?;
+    confirm(&mut stream, domain, (&request, signatures), &enclave, address).await?;
     Ok(store)
 }
 
@@ -138,6 +139,8 @@ pub(super) struct Answered {
     pub request: [u8; 64],
     pub keys: KeySet,
     pub peer: Peer,
+    /// The signatures the holder takes, which the confirmation and its acknowledgement are in.
+    pub signatures: Signatures,
 }
 
 /// Connects to the predecessor at `address`, binds a request to its challenge — naming `tip` for a
@@ -179,6 +182,7 @@ pub(super) async fn ask(
         .context("the predecessor sent no challenge in time")??;
     let format = Format::of_holder(challenge.kem)?;
     let key_set = requested_key_set(challenge.key_set)?;
+    let signatures = Signatures::of_holder(challenge.signatures)?;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -197,8 +201,7 @@ pub(super) async fn ask(
         Some(binding) => bound_report_data(domain, &request, binding),
         None => request,
     };
-    let standby_signature = requester.map(|requester| requester.sign_request(domain, &request).to_string());
-    let admission = requester.and_then(|requester| requester.admission.clone());
+    let Signed { request, standby, standby_signature, admission } = signed(domain, request, requester, signatures)?;
     let evidence = evidence::produce_with(&quoting, attestor, platform, request, Some(&collateral)).await?;
     let config_sha256 = hex::encode(cfg.file_sha256);
     let request_message = Request {
@@ -211,6 +214,8 @@ pub(super) async fn ask(
         reads,
         secrets_only: false,
         binding: binding.copied(),
+        signatures: signatures.named(),
+        standby,
         standby_signature,
         admission,
         evidence,
@@ -224,7 +229,10 @@ pub(super) async fn ask(
             hex::decode(ciphertext).context("ciphertext")?,
             evidence,
         ),
-        Reply::Refused { reason } => return Err(format.refused(refused(cfg, "keys", &reason, requester))),
+        Reply::Refused { reason } => {
+            let refusal = super::admission::refused(cfg, ("keys", &reason), requester, signatures);
+            return Err(signatures.refused(format.refused(refusal)));
+        }
         Reply::Missed { reason, miss } => return Err(TailRefused { miss, reason }.into()),
         Reply::Confirmed { .. } => bail!("the predecessor confirmed a handover it never made"),
         Reply::Secrets { .. } => bail!("the predecessor answered a request for the keys with secrets"),
@@ -241,23 +249,8 @@ pub(super) async fn ask(
     )?;
     let keys = open_keys(domain, &secret, &request, &encapped_key, &ciphertext)?;
     format.warn_if_classical("keys");
-    Ok(Answered { stream, request, keys, peer })
-}
-
-/// The predecessor's refusal to send its `what` for `reason`, which names, for a request no admission
-/// came with, the key this enclave signed it with and how an operator admits that key.
-pub(super) fn refused(cfg: &NodeConfig, what: &str, reason: &str, requester: Option<&Requester>) -> anyhow::Error {
-    let unadmitted = requester.filter(|requester| requester.admission.is_none());
-    let Some(requester) = unadmitted else { return anyhow::anyhow!("the predecessor keeps its {what}: {reason}") };
-    let dir = cfg.tee.sealing.as_ref().map(|sealing| sealing.dir.join(crate::handover::admission::ADMISSION_FILE));
-    anyhow::anyhow!(
-        "the predecessor keeps its {what}: {reason}. This enclave signed with its standby key {} for release 0x{}: \
-         the key that answers for this release signs an admission naming it, `engine admin sign-admission`, into \
-         {}, or, for a turn's member, the candidate registers it as its standby key",
-        requester.key.address(),
-        hex::encode(requester.key.release().id()),
-        dir.map_or_else(|| "the sealing directory".into(), |dir| dir.display().to_string())
-    )
+    signatures.warn_if_classical("keys");
+    Ok(Answered { stream, request, keys, peer, signatures })
 }
 
 /// Takes the whole segments the keys name (`tails`) past the copy's listed tip `log_tip` into the
@@ -312,29 +305,37 @@ pub(super) async fn take_segments(
 }
 
 /// Confirms the handover by signing the request with the handed-over key, and requires the
-/// predecessor's acknowledgement, signed with the same key. Without it the keys stay sealed here
-/// but the start fails under `handover_unconfirmed`: the predecessor may still run.
+/// predecessor's acknowledgement, signed with the same key: on both halves, or, to a holder from before hybrid
+/// signatures (`signatures`), on ECDSA alone. Without it the keys stay sealed here but the start fails under
+/// `handover_unconfirmed`: the predecessor may still run.
 /// Error cases:
-/// - the exchange fails, or the acknowledgement is missing or not the key's
+/// - the confirmation cannot be signed, the exchange fails, or the acknowledgement is missing or a half of it is
+///   not the key's
 pub(super) async fn confirm(
     stream: &mut TcpStream,
     domain: CheckpointDomain,
-    request: &[u8; 64],
+    (request, signatures): (&[u8; 64], Signatures),
     enclave: &EnclaveKey,
     address: &str,
 ) -> anyhow::Result<()> {
-    let confirm = Confirm { signature: sign_confirm(enclave, domain, request) };
     let confirmed = async {
+        let (confirm, identity) = match signatures {
+            Signatures::Hybrid => {
+                let signed = sign_confirm(enclave, domain, request)?;
+                let identity = Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
+                (Confirm { signature: signed.ecdsa, pq_signature: Some(signed.pq) }, identity)
+            }
+            Signatures::Classical => {
+                let signature = sign_confirm_classical(enclave, domain, request);
+                (Confirm { signature, pq_signature: None }, Signer::classical_only(enclave.address()))
+            }
+        };
         send(stream, &confirm).await?;
         match timeout(MESSAGE_TIMEOUT, receive(stream)).await?? {
-            Reply::Confirmed { signature } => {
-                let signature: Signature = signature.parse().context("the acknowledgement is not a signature")?;
-                let digest = B256::from(confirmed_digest(domain, request));
-                ensure!(
-                    eip712::recover(&digest, &signature) == Some(AccountId(enclave.address())),
-                    "the acknowledgement is not the signing key's"
-                );
-                Ok(())
+            Reply::Confirmed { signature, pq_signature } => {
+                let digest = confirmed_digest(domain, request);
+                verify_hybrid(&identity, &digest, &signature, pq_signature.as_deref())
+                    .map_err(|e| anyhow::anyhow!("the acknowledgement is not the signing key's: {e}"))
             }
             Reply::Keys { .. } | Reply::Secrets { .. } => bail!("the predecessor answered the confirmation with keys"),
             Reply::Refused { reason } | Reply::Missed { reason, .. } => {

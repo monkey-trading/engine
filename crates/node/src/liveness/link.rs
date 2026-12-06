@@ -2,15 +2,16 @@
 //! while it follows the operator, and how another member's node asks. Each request is one handover
 //! frame (`handover::send`), answered by one:
 //! - `Status`: the seq and cumulative prefix its copy durably holds, and the newest head of the asked
-//!   signer epoch it has seen, signed by its standby key over the asker's fresh nonce. The operator
+//!   signer epoch it has seen, signed by its standby key, hybrid, over the asker's fresh nonce. The operator
 //!   asks for it as a member's confirmation, and any node asks for it before it sequences;
 //! - `Entries`: the copy's entries after an entry, or from its first, from the ring of its latest or else
 //!   its log on disk, which a promoted member fetches a gap with, checking every one against its own copy's
 //!   seal chain;
 //! - `Vouch`: a vouch for a candidate's standby key (`standby_key::vouch::answer`), signed with this
 //!   member's standby key while the schedule lists it as promotable;
-//! - `Attestation`: the latest vouch request quoted for its standby key, whose `engine.standby.v1`
-//!   quote the operator checks (`vouch::admit`) to take the member's statuses before it is registered;
+//! - `Attestation`: the latest vouch request quoted for its standby key, whose `engine.standby.v2`
+//!   quote, binding the key's ML-DSA-65 id, the operator checks (`vouch::admit`) to take the member's
+//!   statuses on both halves of the key, registered or not;
 //! - the operator's log check (`log_check::Ask`), which carries no tag, answered as a following member
 //!   answers it on the same endpoint (`log_check::answer`).
 //!
@@ -96,11 +97,14 @@ pub(crate) enum Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
-    /// Its status, signed by its standby key.
+    /// Its status, signed by its standby key: the ECDSA half, and the ML-DSA-65 half in base64, which a
+    /// member from before hybrid member messages sends none of.
     Status {
         member: AccountId,
         status: Status,
         signature: Signature,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq_signature: Option<String>,
     },
     /// Its copy's entries after the asked offset, oldest first, as many as fit one answer.
     Entries {
@@ -430,7 +434,7 @@ impl<C: StandbyChain + Send + 'static> Server<C> {
         let request = match question {
             Question::Member(request) => request,
             Question::LogCheck(ask) => match &self.answering {
-                Some(answering) => return answering.respond(&mut stream, &ask).await,
+                Some(answering) => return answering.respond(&mut stream, &ask, &self.standby).await,
                 None => bail!("a log check on an endpoint that answers none"),
             },
         };
@@ -459,8 +463,9 @@ impl<C: StandbyChain + Send + 'static> Server<C> {
             Request::Status { epoch, nonce } => {
                 let status = self.copy.status(*epoch)?;
                 let (chain_id, vault) = self.deployment;
-                let signature = self.standby.sign_status(&status, (chain_id, vault), self.member, &nonce.0);
-                Ok(Reply::Status { member: self.member, status, signature })
+                let signed = self.standby.sign_status(&status, (chain_id, vault), self.member, &nonce.0)?;
+                let signature = signed.ecdsa.parse().context("the status's ECDSA half")?;
+                Ok(Reply::Status { member: self.member, status, signature, pq_signature: Some(signed.pq) })
             }
             Request::Entries { after } => Ok(Reply::Entries { entries: self.copy.entries(*after).await? }),
             Request::Attestation => Ok(Reply::Attestation { request: self.copy.attestation(self.standby.address())? }),

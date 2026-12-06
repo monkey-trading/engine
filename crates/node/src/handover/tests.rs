@@ -116,7 +116,7 @@ fn each_step_binds_its_deployment_and_what_it_answers() {
 #[tokio::test]
 async fn a_message_over_the_limit_or_cut_short_is_refused() {
     let (mut client, mut server) = tokio::io::duplex(64);
-    send(&mut client, &Confirm { signature: "0xab".into() }).await.unwrap();
+    send(&mut client, &Confirm { signature: "0xab".into(), pq_signature: None }).await.unwrap();
     assert_eq!(receive::<Confirm>(&mut server).await.unwrap().signature, "0xab");
 
     let (mut client, mut server) = tokio::io::duplex(64);
@@ -464,13 +464,7 @@ async fn challenging(
         let (mut stream, _) = predecessor.accept().await.unwrap();
         tokio::time::sleep(delay).await;
         let before = fetches.load(std::sync::atomic::Ordering::SeqCst);
-        let message = Challenge {
-            nonce: hex::encode(CHALLENGE),
-            standby: true,
-            kem: Some(KEM_ID),
-            key_set: Some(KEY_SET_FORMAT),
-        };
-        send(&mut stream, &message).await.unwrap();
+        send(&mut stream, &Challenge::of_this_release(CHALLENGE)).await.unwrap();
         let request: Request = receive(&mut stream).await.unwrap();
         (before, fetches.load(std::sync::atomic::Ordering::SeqCst), request)
     });

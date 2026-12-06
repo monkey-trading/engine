@@ -1,8 +1,10 @@
 //! A following member's side of the log check: the checkpoints its replica verified, and
 //! the answers it gives on its registered handover endpoint while it follows, which the handover
-//! listener takes over while it holds a turn. It attests a statement only when the question is signed
-//! by the enclave that signed the checkpoint, and its replica verified that checkpoint at the
-//! statement's seq with the same link and root, in the turn assignment taken there. It quotes once
+//! listener takes over while it holds a turn. It attests a statement only when the question is signed,
+//! on both halves, by the enclave that signed the checkpoint, under the ML-DSA-65 key its own followers
+//! checked for that enclave (`standby::operator_key::held_key`), and its replica verified that checkpoint at
+//! the statement's seq with the same link and root, in the turn assignment taken there. Beside its quote,
+//! which binds its standby key, the standby key signs the answer, hybrid. It quotes once
 //! per question, answering a replay with the evidence it already produced, and at most
 //! `QUOTES_PER_MINUTE` times a minute. It serves a few connections at once, each with a short deadline
 //! for its question, so an idle connection holds up no other, and a full address share or a full table
@@ -15,8 +17,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use engine_core::eip712::{self, B256, Signature};
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
+use engine_wire::{Signer, verify_hybrid};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use tokio::net::{TcpListener, TcpStream};
@@ -25,12 +28,14 @@ use tokio::time::timeout;
 use tracing::{Instrument, debug, info, info_span, warn};
 
 use crate::config::{NodeConfig, TeeProvider};
-use crate::handover::Evidence;
 use crate::handover::evidence::{self, CollateralCache, Quoting};
-use crate::handover::{receive, send};
+use crate::handover::{Evidence, StandbySignature, receive, send};
 use crate::liveness::link::slots::{PeerSlot, Silent, SilentPlace, peer_key};
 use crate::log::CheckpointDomain;
-use crate::log_check::{Answer, Ask, Statement, VerifiedHead, ask_digest, report_data};
+use crate::log_check::{Answer, Ask, Statement, VerifiedHead, answer_digest, ask_digest, report_data};
+use crate::standby::HeldKeys;
+use crate::standby::operator_key::held_key;
+use crate::standby_key::StandbyKeys;
 use crate::tee::Attestor;
 use crate::tee::sealing::Platform;
 
@@ -110,16 +115,19 @@ pub(crate) struct Answering {
     platform: Platform,
     config_sha256: [u8; 32],
     checked: CheckedHeads,
+    /// The ML-DSA-65 key the member's followers checked for the operator, which the questions verify under.
+    operator_keys: HeldKeys,
     quoted: AsyncMutex<Quoted>,
     collateral: CollateralCache,
     connections: usize,
     per_peer: usize,
 }
 
-/// The evidence a member produced for each recent challenge, and when it last quoted.
+/// The evidence a member produced for each recent challenge, with the question and the standby key it
+/// bound, and when it last quoted.
 #[derive(Default)]
 struct Quoted {
-    by_nonce: BTreeMap<[u8; 32], (B256, Evidence)>,
+    by_nonce: BTreeMap<[u8; 32], (B256, AccountId, Evidence)>,
     order: VecDeque<[u8; 32]>,
     recent: VecDeque<Instant>,
 }
@@ -140,8 +148,8 @@ impl Quoted {
         Ok(())
     }
 
-    fn remember(&mut self, nonce: [u8; 32], digest: B256, evidence: Evidence) {
-        self.by_nonce.insert(nonce, (digest, evidence));
+    fn remember(&mut self, nonce: [u8; 32], (digest, standby): (B256, AccountId), evidence: Evidence) {
+        self.by_nonce.insert(nonce, (digest, standby, evidence));
         self.order.push_back(nonce);
         if self.order.len() > REPLAYS
             && let Some(oldest) = self.order.pop_front()
@@ -152,15 +160,16 @@ impl Quoted {
 }
 
 impl Answering {
-    /// The answers `cfg`'s member gives from `checked`, quoting with `attestor` on `platform`; `None`
-    /// without `[tee.sealing.handover]`, where no operator asks.
+    /// The answers `cfg`'s member gives from `checked`, quoting with `attestor` on `platform`, to questions
+    /// signed under the key its followers hold in `operator_keys`; `None` without `[tee.sealing.handover]`,
+    /// where no operator asks.
     /// Error cases:
     /// - the vault address does not parse
     pub(crate) fn new(
         cfg: &NodeConfig,
         attestor: Box<dyn Attestor>,
         platform: Platform,
-        checked: CheckedHeads,
+        (checked, operator_keys): (CheckedHeads, HeldKeys),
     ) -> anyhow::Result<Option<Self>> {
         let Some(handover) = cfg.tee.sealing.as_ref().and_then(|sealing| sealing.handover.as_ref()) else {
             return Ok(None);
@@ -176,6 +185,7 @@ impl Answering {
             platform,
             config_sha256: cfg.file_sha256,
             checked,
+            operator_keys,
             quoted: AsyncMutex::default(),
             collateral: CollateralCache::new(COLLATERAL_REUSE),
             connections: CONNECTIONS,
@@ -184,9 +194,10 @@ impl Answering {
     }
 
     /// Answers each operator that connects, up to `CONNECTIONS` at once and `PER_PEER` from one
-    /// address, for as long as it runs: a member runs it beside its following, and drops it, freeing
-    /// the endpoint and every connection, before it takes a turn. A bind that fails is tried again.
-    pub(crate) async fn run(&self) -> Infallible {
+    /// address, signing with `standby`, for as long as it runs: a member runs it beside its following, and
+    /// drops it, freeing the endpoint and every connection, before it takes a turn. A bind that fails is
+    /// tried again.
+    pub(crate) async fn run(&self, standby: &StandbyKeys) -> Infallible {
         let mut failed = false;
         let listener = loop {
             match TcpListener::bind(self.listen).await {
@@ -230,7 +241,7 @@ impl Answering {
                     let place = silent.enter(connection, key);
                     serving.push(async move {
                         let _held = slot;
-                        if let Err(e) = self.serve(stream, place).await {
+                        if let Err(e) = self.serve(stream, place, standby).await {
                             warn!("a log check connection failed: {e:#}");
                         }
                     }.instrument(span));
@@ -244,13 +255,13 @@ impl Answering {
     /// question, so those endings are logged quietly.
     /// Error cases:
     /// - the answer cannot be sent
-    async fn serve(&self, mut stream: TcpStream, place: SilentPlace) -> anyhow::Result<()> {
+    async fn serve(&self, mut stream: TcpStream, place: SilentPlace, standby: &StandbyKeys) -> anyhow::Result<()> {
         let asked = tokio::select! {
             asked = timeout(QUESTION_TIMEOUT, receive::<Ask>(&mut stream)) => Some(asked),
             () = place.evicted() => None,
         };
         match asked.filter(|_| place.leave()) {
-            Some(Ok(Ok(ask))) => return self.respond(&mut stream, &ask).await,
+            Some(Ok(Ok(ask))) => return self.respond(&mut stream, &ask, standby).await,
             Some(Ok(Err(e))) => debug!("the connection sent no question: {e:#}"),
             Some(Err(_)) => debug!("no question in time"),
             None => debug!("a newer connection took this silent one's place"),
@@ -258,12 +269,12 @@ impl Answering {
         Ok(())
     }
 
-    /// Sends this member's answer to `ask`, read from `stream`: here, or by the member link, which
-    /// answers on the same endpoint when the liveness rule runs (`liveness::link`).
+    /// Sends this member's answer to `ask`, read from `stream`, signed with `standby`: here, or by the member
+    /// link, which answers on the same endpoint when the liveness rule runs (`liveness::link`).
     /// Error cases:
     /// - the answer cannot be sent
-    pub(crate) async fn respond(&self, stream: &mut TcpStream, ask: &Ask) -> anyhow::Result<()> {
-        let answer = self.answer(ask).await;
+    pub(crate) async fn respond(&self, stream: &mut TcpStream, ask: &Ask, standby: &StandbyKeys) -> anyhow::Result<()> {
+        let answer = self.answer(ask, standby).await;
         match &answer {
             Answer::Verified { .. } => {
                 info!(seq = ask.statement.head.seq, turn = ask.statement.turn, "verified the log for the operator")
@@ -273,56 +284,61 @@ impl Answering {
         send(stream, &answer).await
     }
 
-    /// This member's answer to `ask`: its quote over the statement once the question is signed by the
-    /// checkpoint's signer and its replica verified that checkpoint in that turn assignment, at that
-    /// turn's boundary; otherwise why not.
-    pub(crate) async fn answer(&self, ask: &Ask) -> Answer {
-        match self.attest(ask).await {
-            Ok(evidence) => Answer::Verified { config_sha256: hex::encode(self.config_sha256), evidence },
-            Err(e) => Answer::Refused { reason: format!("{e:#}") },
-        }
+    /// This member's answer to `ask`: its quote over the statement and its `standby` key, with that key's
+    /// hybrid signature over the same, once the question is signed by the checkpoint's signer and its replica
+    /// verified that checkpoint in that turn assignment, at that turn's boundary; otherwise why not.
+    pub(crate) async fn answer(&self, ask: &Ask, standby: &StandbyKeys) -> Answer {
+        let answered = async {
+            let (bound, evidence) = self.attest(ask, standby).await?;
+            verified(standby, &bound, &self.config_sha256, evidence)
+        };
+        answered.await.unwrap_or_else(|e| Answer::Refused { reason: format!("{e:#}") })
     }
 
-    /// The quote over `ask`'s statement, produced only once the question is authenticated, and once
-    /// per challenge: a replay of the same question gets the evidence already produced.
+    /// The quote over `ask`'s statement and `standby`'s key, and the report data it binds, produced only once
+    /// the question is authenticated, and once per challenge: a replay of the same question gets the evidence
+    /// already produced.
     /// Error cases:
     /// - the challenge is not 32 bytes of hex, the replica has not verified that checkpoint or holds
-    ///   another, the boundary is not the turn's, the question is not signed by the checkpoint's
-    ///   signer, the challenge was answered for another question, `QUOTES_PER_MINUTE` were produced in
-    ///   the last minute, or the quote cannot be produced
-    async fn attest(&self, ask: &Ask) -> anyhow::Result<Evidence> {
+    ///   another, the boundary is not the turn's, the question is not signed on both halves by the
+    ///   checkpoint's signer under the ML-DSA-65 key the member holds for it, or none is held, the challenge
+    ///   was answered for another question or standby key, `QUOTES_PER_MINUTE` were produced in the last
+    ///   minute, or the quote cannot be produced
+    async fn attest(&self, ask: &Ask, standby: &StandbyKeys) -> anyhow::Result<([u8; 64], Evidence)> {
         let nonce: [u8; 32] = hex::decode(&ask.nonce)
             .ok()
             .and_then(|nonce| nonce.try_into().ok())
             .context("the challenge is not 32 bytes")?;
         let checked = self.verifies(&ask.statement)?;
-        let signature: [u8; 65] = hex::decode(ask.signature.trim_start_matches("0x"))
-            .ok()
-            .and_then(|signature| signature.try_into().ok())
-            .context("the question's signature is not 65 bytes of hex")?;
+        let (signer, seq) = (checked.signer, ask.statement.head.seq);
+        let pq = held_key(&self.operator_keys, signer).with_context(|| {
+            format!("this member holds no ML-DSA-65 key checked for {signer}, which signed the checkpoint at seq {seq}")
+        })?;
         let digest = ask_digest(self.domain, &nonce, &ask.statement);
-        let signer = eip712::recover(&digest, &Signature::from(signature));
-        anyhow::ensure!(
-            signer == Some(checked.signer),
-            "the question is not signed by {}, which signed the checkpoint at seq {}",
-            checked.signer,
-            ask.statement.head.seq
-        );
+        verify_hybrid(&Signer::hybrid(signer.0, pq), &digest.0, &ask.signature, ask.pq_signature.as_deref()).map_err(
+            |e| {
+                anyhow::anyhow!("the question is not signed by {signer}, which signed the checkpoint at seq {seq}: {e}")
+            },
+        )?;
+        let key = (standby.address(), standby.pq_public_key().key_id());
+        let bound = report_data(self.domain, &nonce, &ask.statement, &self.config_sha256, key);
         // Held across the quote, so replays sent in parallel wait for it and find its evidence.
         let mut quoted = self.quoted.lock().await;
-        if let Some((asked, evidence)) = quoted.by_nonce.get(&nonce) {
-            anyhow::ensure!(*asked == digest, "this challenge was answered for another question");
-            return Ok(evidence.clone());
+        if let Some((asked, answered_by, evidence)) = quoted.by_nonce.get(&nonce) {
+            anyhow::ensure!(
+                (*asked, *answered_by) == (digest, key.0),
+                "this challenge was answered for another question or standby key"
+            );
+            return Ok((bound, evidence.clone()));
         }
         quoted.admit(Instant::now())?;
         let quoting =
             Quoting { provider: self.provider, processor: self.processor.as_deref(), kds_base: &self.kds_base };
-        let bound = report_data(self.domain, &nonce, &ask.statement, &self.config_sha256);
         let evidence =
             evidence::produce_with(&quoting, self.attestor.as_ref(), &self.platform, bound, Some(&self.collateral))
                 .await?;
-        quoted.remember(nonce, digest, evidence.clone());
-        Ok(evidence)
+        quoted.remember(nonce, (digest, key.0), evidence.clone());
+        Ok((bound, evidence))
     }
 
     /// The checkpoint this member's replica verified for `statement`, in its turn assignment, having applied every
@@ -368,6 +384,26 @@ impl Answering {
         );
         Ok(checked)
     }
+}
+
+/// The verification of the member running the config of `config_sha256` whose `evidence` binds `bound`, the
+/// report data naming `standby`'s key, signed by that key, hybrid, beside the quote (`answer_digest`).
+/// Error cases:
+/// - AWS-LC fails to sign
+pub(crate) fn verified(
+    standby: &StandbyKeys,
+    bound: &[u8; 64],
+    config_sha256: &[u8; 32],
+    evidence: Evidence,
+) -> anyhow::Result<Answer> {
+    let signed = standby.sign_hybrid(answer_digest(bound))?;
+    let standby = StandbySignature {
+        key: standby.address(),
+        pq_public_key: standby.pq_public_key().to_base64(),
+        signature: signed.ecdsa,
+        pq_signature: signed.pq,
+    };
+    Ok(Answer::Verified { config_sha256: hex::encode(config_sha256), evidence, standby: Some(standby) })
 }
 
 #[cfg(test)]

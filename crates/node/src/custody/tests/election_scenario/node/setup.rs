@@ -56,11 +56,12 @@ pub(super) fn poster(
     }
 }
 
-/// A seat's asking for the log check: the vault read at the chain's release tag, questions
+/// A seat's asking for the log check: the vault read at the chain's release tag, and the members' promotable
+/// standby keys through `custody`'s quorum, questions
 /// signed with `key`, quotes verified against the mock TEE's platform `store` seals under, at
 /// `trusted` time.
 pub(super) fn asker(
-    chain: &Chain,
+    (chain, custody): (&Chain, &crate::config::CustodySection),
     sequencer: &mpsc::Sender<Request>,
     due: watch::Receiver<Option<Due>>,
     (store, key): (&KeyStore, Arc<EnclaveKey>),
@@ -73,7 +74,9 @@ pub(super) fn asker(
     .unwrap();
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
     let vault = CheckpointRpc::read_only(&section, domain, chain.usdc, chain.release_tag, 0).unwrap();
-    Asker::new(vault, sequencer, due, (domain, TeeProvider::Mock, Vec::new(), store.platform()), key, trusted)
+    let quorum = Arc::new(crate::custody::ReleaseReader::connect_log_check(custody).unwrap());
+    let platform = (domain, TeeProvider::Mock, Vec::new(), store.platform());
+    Asker::new((vault, quorum), sequencer, due, platform, key, trusted)
 }
 
 /// The governance the chain's vote contract runs, when it has one.

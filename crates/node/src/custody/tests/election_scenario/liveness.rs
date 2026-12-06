@@ -143,7 +143,8 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
                 admin: k256::ecdsa::SigningKey::from_slice(&KEYS[i]).unwrap(),
                 digest: [DIGEST_A, DIGEST_B, DIGEST_C][i],
                 endpoint: free.to_string(),
-                standby: Arc::new(StandbyKeys::for_test(&dir)),
+                // Sealed for the member's own release, which its attestation proves to the operator's rule.
+                standby: Arc::new(StandbyKeys::sealed_for_test(&dir, [DIGEST_A, DIGEST_B, DIGEST_C][i], CONFIG_HASH)),
                 copy: Copy::default(),
             }
         })

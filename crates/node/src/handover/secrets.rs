@@ -22,9 +22,10 @@ use tracing::info;
 
 use crate::config::{NamedSecret, NodeConfig};
 use crate::handover::evidence::{self, CollateralCache, Quoting};
+use crate::handover::signatures::{Signed, signed};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply, Request, Requester,
-    padded, receive, requested_key_set, send,
+    Signatures, padded, receive, requested_key_set, send,
 };
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
@@ -99,7 +100,8 @@ pub(super) fn hpke_info_in(format: Format, domain: CheckpointDomain) -> Vec<u8> 
 
 /// This release's secrets, from the release whose handover listener is at `address`: the bundle the
 /// operator signed, whole, which may hold more than this config reads. The request is signed with the
-/// standby key of `requester`, with its admission, which the running release requires (`admit`).
+/// standby key of `requester`, hybrid, with its admission, which the running release requires (`admit`), or
+/// with its ECDSA half alone to a release from before hybrid signatures (`signatures`).
 /// Error cases:
 /// - the predecessor cannot be reached in time or refuses, or its quote does not bind what it sent
 /// - what it sent does not decrypt, is not signed by `operator`, or fails `Bundle::check_values`
@@ -124,6 +126,7 @@ pub(crate) async fn fetch_secrets(
         .context("the predecessor sent no challenge in time")??;
     let format = Format::of_holder(challenge.kem)?;
     let key_set = requested_key_set(challenge.key_set)?;
+    let signatures = Signatures::of_holder(challenge.signatures)?;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -132,6 +135,7 @@ pub(crate) async fn fetch_secrets(
         .and_then(|nonce| nonce.try_into().ok())
         .context("the predecessor's challenge is not 32 bytes of hex")?;
     let request = request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256);
+    let Signed { request, standby, standby_signature, admission } = signed(domain, request, requester, signatures)?;
     let evidence = evidence::produce_with(&quoting, attestor, &platform, request, Some(&collateral)).await?;
     let message = Request {
         public_key: hex::encode(&public),
@@ -143,8 +147,10 @@ pub(crate) async fn fetch_secrets(
         reads: String::new(),
         secrets_only: true,
         binding: None,
-        standby_signature: requester.map(|requester| requester.sign_request(domain, &request).to_string()),
-        admission: requester.and_then(|requester| requester.admission.clone()),
+        signatures: signatures.named(),
+        standby,
+        standby_signature,
+        admission,
         evidence,
     };
     send(&mut stream, &message).await?;
@@ -157,7 +163,8 @@ pub(crate) async fn fetch_secrets(
             evidence,
         ),
         Reply::Refused { reason } | Reply::Missed { reason, .. } => {
-            return Err(format.refused(super::successor::refused(cfg, "secrets", &reason, requester)));
+            let refusal = super::admission::refused(cfg, ("secrets", &reason), requester, signatures);
+            return Err(signatures.refused(format.refused(refusal)));
         }
         Reply::Keys { .. } | Reply::Confirmed { .. } => {
             bail!("the predecessor answered a request for secrets with keys")
@@ -176,5 +183,6 @@ pub(crate) async fn fetch_secrets(
     signed.bundle.check_values(named)?;
     info!(version = signed.bundle.version, "took the delivered secrets from the running release");
     format.warn_if_classical("secrets");
+    signatures.warn_if_classical("secrets");
     Ok(signed)
 }

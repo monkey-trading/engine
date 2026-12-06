@@ -21,7 +21,7 @@ use tracing::{Instrument, debug, error, info_span, warn};
 use crate::checkpoints::CheckpointChain;
 use crate::handover::assigned::Assigned;
 use crate::handover::predecessor::{Predecessor, Served};
-use crate::handover::{Challenge, KEM_ID, KEY_SET_FORMAT, Request, receive, send};
+use crate::handover::{Challenge, Request, receive, send};
 use crate::liveness::link::slots::{PeerSlot, Silent, SilentPlace, peer_key};
 use crate::tee::keys::Head;
 
@@ -146,8 +146,6 @@ impl<C: CheckpointChain> Predecessor<C> {
 /// Error cases:
 /// - the challenge cannot be sent, or the request is unreadable
 async fn greet(stream: &mut TcpStream, challenge: [u8; 32]) -> anyhow::Result<Request> {
-    let challenge =
-        Challenge { nonce: hex::encode(challenge), standby: true, kem: Some(KEM_ID), key_set: Some(KEY_SET_FORMAT) };
-    send(stream, &challenge).await.context("sending the challenge failed")?;
+    send(stream, &Challenge::of_this_release(challenge)).await.context("sending the challenge failed")?;
     receive(stream).await.context("an unreadable request")
 }

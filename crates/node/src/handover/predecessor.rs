@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow, ensure};
-use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
 use engine_verify::CpuModel;
+use engine_wire::{Signer, verify_hybrid};
 use hpke::{Deserializable, Kem};
 use sha2::Digest as _;
 use tokio::net::{TcpListener, TcpStream};
@@ -22,11 +22,12 @@ use crate::config::{NodeConfig, TeeProvider};
 use crate::handover::assigned::{Assigned, Assignments};
 use crate::handover::evidence::{self, Quoting, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
+use crate::handover::signatures::requested_report_data;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
     Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, ensure_requested_kem,
-    ensure_requested_key_set, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes,
-    sign_confirmed, vault_reader,
+    ensure_requested_key_set, ensure_requested_signatures, keys_report_data, receive, request_report_data, seal_keys,
+    send, send_bytes, sign_confirmed, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -174,6 +175,10 @@ impl<C: CheckpointChain> Predecessor<C> {
         if let Err(e) = ensure_requested_kem(request.kem) {
             return Ok(refuse(stream, e).await);
         }
+        // A request its standby key signed with ECDSA alone is refused, secrets and keys alike.
+        if let Err(e) = ensure_requested_signatures(request.signatures) {
+            return Ok(refuse(stream, e).await);
+        }
         let parsed = hex::decode(&request.public_key)
             .ok()
             .filter(|key| <Kx as Kem>::PublicKey::from_bytes(key).is_ok())
@@ -202,6 +207,10 @@ impl<C: CheckpointChain> Predecessor<C> {
         let report_data = match &request.binding {
             Some(binding) => bound_report_data(self.domain, &report_data, binding),
             None => report_data,
+        };
+        let report_data = match requested_report_data(self.domain, &report_data, &request) {
+            Ok(report_data) => report_data,
+            Err(e) => return Ok(refuse(stream, e).await),
         };
         let release = match self.admit(&request, &report_data, config_sha256).await {
             Ok(release) => release,
@@ -380,10 +389,11 @@ impl<C: CheckpointChain> Predecessor<C> {
     /// the segments past the successor's tip named inside the ciphertext, and each segment's bytes
     /// behind them as one raw frame per listing — or, with `after`, the entries the log holds past
     /// that seq, listed inside the ciphertext and sent as raw frames — and waits for the successor to
-    /// sign `report_data`'s confirmation with the signing key.
+    /// sign `report_data`'s confirmation with the signing key, on both halves, and acknowledges it the same way.
     /// Error cases:
     /// - the tail cannot be read (see `tail::read_tail`)
-    /// - encryption, quoting, or the exchange fails, or the confirmation is missing or not the key's
+    /// - encryption, quoting, or the exchange fails, or the confirmation is missing or either half is not the
+    ///   key's
     async fn hand_over(
         &self,
         stream: &mut TcpStream,
@@ -428,11 +438,15 @@ impl<C: CheckpointChain> Predecessor<C> {
         // The successor replays the whole restored log before it seals and confirms, so the wait
         // covers a replay, not one message.
         let confirm: Confirm = timeout(REPLY_TIMEOUT, receive(stream)).await.context("no confirmation in time")??;
-        let signature: Signature = confirm.signature.parse().context("the confirmation is not a signature")?;
-        let digest = B256::from(confirm_digest(self.domain, report_data));
-        ensure!(eip712::recover(&digest, &signature) == Some(self.signer), "the confirmation is not the signing key's");
         let key = self.store.keys().enclave_key()?;
-        send(stream, &Reply::Confirmed { signature: sign_confirmed(&key, self.domain, report_data) }).await
+        ensure!(AccountId(key.address()) == self.signer, "the keys no longer hold the signing key");
+        let identity = Signer::hybrid(key.address(), key.pq_public_key().clone());
+        let digest = confirm_digest(self.domain, report_data);
+        verify_hybrid(&identity, &digest, &confirm.signature, confirm.pq_signature.as_deref())
+            .map_err(|e| anyhow!("the confirmation is not the signing key's: {e}"))?;
+        let acknowledged = sign_confirmed(&key, self.domain, report_data)?;
+        let reply = Reply::Confirmed { signature: acknowledged.ecdsa, pq_signature: Some(acknowledged.pq) };
+        send(stream, &reply).await
     }
 }
 

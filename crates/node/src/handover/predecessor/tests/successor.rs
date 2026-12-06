@@ -1,7 +1,7 @@
 //! The successor's side over loopback: the final log segment rides with the keys into the
 //! successor's log, a segment that differs from its listing, and a log whose carried genesis the
-//! config does not name, are refused before the confirmation goes out, and without the signed
-//! acknowledgement the keys stay sealed but the start fails.
+//! config does not name, are refused before the confirmation goes out, and without the acknowledgement
+//! the handed-over key signed on both halves the keys stay sealed but the start fails.
 
 use super::*;
 
@@ -93,6 +93,7 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
                 standby: true,
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
+                signatures: Some(crate::handover::SIGNATURES),
             },
         )
         .await
@@ -100,6 +101,7 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
         let request: Request = receive(&mut stream).await.unwrap();
         let public_key = hex::decode(&request.public_key).unwrap();
         let report_data = request_report_data(domain, &challenge, &public_key, &config, &request.reads);
+        let report_data = requested_report_data(domain, &report_data, &request).unwrap();
         let platform = Platform { launch_digest: RELEASE, policy: 0, tcb: 0 };
         let quoting = Quoting { provider: TeeProvider::Mock, processor: None, kds_base: "https://kds.test" };
         // The real segment, whose listing travels inside the keys, attested; the host swaps the
@@ -140,8 +142,36 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
     predecessor.await.unwrap();
 }
 
+/// How the host forges the predecessor's acknowledgement of `digest`, given the handed-over enclave key.
+type Forge = fn(&EnclaveKey, [u8; 32]) -> Reply;
+
+/// An acknowledgement the handed-over key did not sign on both halves is refused, the keys staying sealed: one
+/// another key signed, and one whose ECDSA half the handed-over key signed beside no ML-DSA-65 half, a malformed
+/// one or another key's.
 #[tokio::test]
 async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_but_does_not_start() {
+    /// The handed-over key's ECDSA half of `digest` beside `pq_signature`.
+    fn pq_half(handed: &EnclaveKey, digest: [u8; 32], pq_signature: Option<String>) -> Reply {
+        Reply::Confirmed { signature: handed.sign_hybrid(digest).unwrap().ecdsa, pq_signature }
+    }
+    let forgeries: [(&str, Forge); 4] = [
+        ("another key's", |_, digest| {
+            let forged = EnclaveKey::generate().sign_hybrid(digest).unwrap();
+            Reply::Confirmed { signature: forged.ecdsa, pq_signature: Some(forged.pq) }
+        }),
+        ("no ML-DSA-65 half", |handed, digest| pq_half(handed, digest, None)),
+        ("a malformed ML-DSA-65 half", |handed, digest| pq_half(handed, digest, Some("AAAA".into()))),
+        ("another key's ML-DSA-65 half", |handed, digest| {
+            pq_half(handed, digest, Some(EnclaveKey::generate().sign_hybrid(digest).unwrap().pq))
+        }),
+    ];
+    for (what, forge) in forgeries {
+        unacknowledged(what, forge).await;
+    }
+}
+
+/// A handover whose predecessor's acknowledgement `forge` makes fails to start, keeping the keys sealed.
+async fn unacknowledged(what: &str, forge: Forge) {
     let (successor, successor_dir) = successor_config("handover-forged-ack");
     let old = KeySet::generate().unwrap();
     let head = write_log_tail(&successor.node.log_dir, 3, &old.enclave_key().unwrap());
@@ -161,6 +191,7 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
                 standby: true,
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
+                signatures: Some(crate::handover::SIGNATURES),
             },
         )
         .await
@@ -168,6 +199,7 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
         let request: Request = receive(&mut stream).await.unwrap();
         let public_key = hex::decode(&request.public_key).unwrap();
         let report_data = request_report_data(domain, &challenge, &public_key, &config, &request.reads);
+        let report_data = requested_report_data(domain, &report_data, &request).unwrap();
         let (encapped_key, ciphertext) = seal_keys(domain, &public_key, &report_data, &handed).unwrap();
         let bound = keys_report_data(domain, &report_data, &encapped_key, &ciphertext);
         let platform = Platform { launch_digest: RELEASE, policy: 0, tcb: 0 };
@@ -177,8 +209,8 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
             Reply::Keys { encapped_key: hex::encode(encapped_key), ciphertext: hex::encode(ciphertext), evidence };
         send(&mut stream, &keys).await.unwrap();
         let _: Confirm = receive(&mut stream).await.unwrap();
-        let forged = EnclaveKey::generate().sign_digest(confirmed_digest(domain, &report_data));
-        send(&mut stream, &Reply::Confirmed { signature: forged }).await.unwrap();
+        let forged = forge(&handed.enclave_key().unwrap(), confirmed_digest(domain, &report_data));
+        send(&mut stream, &forged).await.unwrap();
     });
     let named = CurrentRelease { id: Release { launch_digest: UPGRADE, config_sha256: config }.id(), generation: 2 };
     let vault = Vault {
@@ -194,13 +226,13 @@ async fn a_successor_without_the_signed_acknowledgement_keeps_the_keys_sealed_bu
         .await
         .err()
         .expect("started unacknowledged");
-    assert!(format!("{err:#}").contains("did not acknowledge"), "{err:#}");
-    assert!(err.downcast_ref::<crate::handover::tail::Unacknowledged>().is_some(), "{err:#}");
+    assert!(format!("{err:#}").contains("did not acknowledge"), "{what}: {err:#}");
+    assert!(err.downcast_ref::<crate::handover::tail::Unacknowledged>().is_some(), "{what}: {err:#}");
     predecessor.await.unwrap();
 
     // The keys stay sealed here, so a later start opens them without a flag.
     let reopened = KeyStore::open(&successor_dir, &sealer, config, 2).unwrap().expect("the keys were not sealed");
-    assert_eq!(reopened.keys().enclave_key().unwrap().address(), old.enclave_key().unwrap().address());
+    assert_eq!(reopened.keys().enclave_key().unwrap().address(), old.enclave_key().unwrap().address(), "{what}");
 }
 
 #[test]

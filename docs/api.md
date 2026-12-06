@@ -2245,3 +2245,6 @@ reducing or closing a position in a market that is open and has a price.
 standby key, which the member then registers with the operator schedule. The request carries the
 member's quote, and the answer is the vouch, signed by the enclave's key. The route answers 404 on a
 server that does not vouch, and 400 naming the cause when it refuses. Trading clients never call it.
+The request also names the standby key's ML-DSA-65 public key in `pq_public_key`, standard base64, whose
+keccak-256 the quote binds with the key. A request that names none, as a member from before hybrid member
+messages sends, does not parse.

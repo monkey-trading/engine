@@ -12,7 +12,11 @@
 //!   holds on through, and then of the latest checkpoint once one covers the earliest approval waiting
 //!   past the verified head, reusing the checkpoints the node writes anyway: the operator's
 //!   node asks the members of the turn's order, first to last (`ask`), and a member answers from the
-//!   checkpoints its replica verified (`answer`). A quiet turn asks for none past its boundary's.
+//!   checkpoints its replica verified (`answer`). A quiet turn asks for none past its boundary's. The
+//!   question is hybrid, by the operator's enclave key, and the answer carries, beside its quote, a hybrid
+//!   signature by the member's standby key, which the operator holds to the member's promotable standby key
+//!   where the schedule lists one, so a verification rests on AMD's signature alone only for a member with
+//!   none.
 //!
 //! A check counts only from a release that sequenced none of the covered range, the commands after
 //! the last verified head, as the log's `TurnTaken` commands and mirrored promotions record
@@ -40,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::checkpoints::Assigned;
-use crate::handover::Evidence;
+use crate::handover::{Evidence, StandbySignature};
 use crate::log::CheckpointDomain;
 use crate::tee::keys::KeySet;
 
@@ -190,38 +194,58 @@ pub(crate) struct Statement {
     pub from: u64,
 }
 
-/// The operator's question to a member: a fresh challenge, hex, the statement to verify, and the
-/// operator enclave's signature over both (`ask_digest`), which the member checks against the signer
-/// of the checkpoint it verified before it quotes anything.
+/// The operator's question to a member, `ask.v3`: a fresh challenge, hex, the statement to verify, and the
+/// operator enclave's hybrid signature over both (`ask_digest`), the ECDSA half `0x` hex and the ML-DSA-65
+/// half base64, which the member checks against the signer of the checkpoint it verified, under the
+/// ML-DSA-65 key its own enclave checked for that signer, before it quotes anything. A question from before
+/// hybrid member messages carries no ML-DSA half, and is refused.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Ask {
     pub nonce: String,
     pub statement: Statement,
     pub signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<String>,
 }
 
 /// A member's answer.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Answer {
-    /// Its quote over the statement, the challenge and its config hash (`report_data`).
-    Verified { config_sha256: String, evidence: Evidence },
+    /// Its quote over the statement, the challenge, its config hash and its standby key (`report_data`), and
+    /// its standby key's hybrid signature over the same (`answer_digest`), which an answer from before hybrid
+    /// member messages carries none of.
+    Verified {
+        config_sha256: String,
+        evidence: Evidence,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standby: Option<StandbySignature>,
+    },
     /// Why its replica does not verify the statement.
     Refused { reason: String },
 }
 
-/// The report data a member's quote binds: the statement, the operator's challenge, and the config it
-/// runs with, for this deployment.
+/// The report data a member's quote binds: the statement, the operator's challenge, the config it runs
+/// with, and its standby key with its ML-DSA-65 key's id, for this deployment.
 pub(crate) fn report_data(
     domain: CheckpointDomain,
     nonce: &[u8; 32],
     statement: &Statement,
     config_sha256: &[u8; 32],
+    (standby, pq_key_id): (AccountId, [u8; 32]),
 ) -> [u8; 64] {
-    let mut hash = statement_hash(b"engine.log-check.v2", domain, nonce, statement);
+    let mut hash = statement_hash(b"engine.log-check.v3", domain, nonce, statement);
     hash.update(config_sha256);
+    hash.update(standby.0);
+    hash.update(pq_key_id);
     crate::handover::padded(hash.finalize().into())
+}
+
+/// The digest the answering member's standby key signs, hybrid, beside its quote: the report data its quote
+/// binds, which names the key itself.
+pub(crate) fn answer_digest(report_data: &[u8; 64]) -> [u8; 32] {
+    alloy::primitives::keccak256([b"engine.log-check-answer.v1".as_slice(), report_data].concat()).0
 }
 
 /// The digest the operator's enclave key signs over its question: the challenge and the statement,

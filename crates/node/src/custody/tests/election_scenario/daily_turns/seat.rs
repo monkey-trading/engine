@@ -138,8 +138,8 @@ impl Member {
         let standby = crate::standby_key::StandbyKeys::open_or_seal(&self.keys, sealer, CONFIG_HASH).unwrap();
         let domain =
             crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse().unwrap() };
-        let admission =
-            crate::handover::admission::Admission::sign(&self.key, domain, standby.address(), self.release().id());
+        let key = (standby.address(), standby.pq_public_key().key_id());
+        let admission = crate::handover::admission::Admission::sign(&self.key, domain, key, self.release().id());
         let file = self.keys.join(crate::handover::admission::ADMISSION_FILE);
         std::fs::write(file, serde_json::to_vec(&admission).unwrap()).unwrap();
     }

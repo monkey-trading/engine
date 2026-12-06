@@ -55,6 +55,7 @@ async fn the_gap_fetch_asks_every_member_at_once_and_stops_at_its_deadline() {
         candidate: AccountId([byte; 20]),
         endpoint: endpoint.into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([byte; 20]),
         held: false,
     };
@@ -100,6 +101,7 @@ async fn a_member_whose_entries_the_copy_refuses_is_named_and_passed_over() {
         candidate: AccountId([byte; 20]),
         endpoint: endpoint.into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([byte; 20]),
         held: false,
     };
@@ -136,6 +138,7 @@ async fn a_gap_given_one_entry_a_page_is_taken_page_by_page() {
         candidate: AccountId([1; 20]),
         endpoint: "paging:1".into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([1; 20]),
         held: false,
     };
@@ -171,6 +174,7 @@ async fn a_member_gives_an_empty_copy_and_a_trailing_one_the_gap_from_its_log() 
         candidate: AccountId([1; 20]),
         endpoint: "link:1".into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([1; 20]),
         held: false,
     };
@@ -253,6 +257,7 @@ async fn a_gap_of_more_than_sixty_four_pages_is_taken_whole() {
         candidate: AccountId([1; 20]),
         endpoint: "paging:1".into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([1; 20]),
         held: false,
     };
@@ -291,6 +296,7 @@ fn one_member() -> SetMember {
         candidate: AccountId([1; 20]),
         endpoint: "busy:1".into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([1; 20]),
         held: false,
     }
@@ -396,6 +402,7 @@ async fn a_silent_member_does_not_delay_the_pages_another_gives() {
         candidate: AccountId([byte; 20]),
         endpoint: endpoint.into(),
         standby: None,
+        standby_pq: None,
         admin_key: AccountId([byte; 20]),
         held: false,
     };
