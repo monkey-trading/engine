@@ -375,7 +375,9 @@ again before the registry records it.**
    cast call $PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
    ```
 
-   The commands print `$PQ_KEY_STORE` and the verifier's address.
+   The commands print `$PQ_KEY_STORE` and the verifier's address. Record each of the four parts' address and
+   the commit you built it from in `[pq_stack]` of [production-deployment.toml](production-deployment.toml): a
+   repoint's reviewer builds each part it keeps at that commit.
 
 3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair, an
    address and a PQ key id, which are placeholders until [First deployment](#first-deployment) registers
