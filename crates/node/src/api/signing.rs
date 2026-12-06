@@ -1,6 +1,8 @@
-//! Signed answers: the enclave key signs every `/v1` response a client relies on, over the request
+//! Signed answers: the enclave's keys sign every `/v1` response a client relies on, over the request
 //! it answers with its body, the client's challenge, the node's time, the log head, and the status
-//! and body as sent (`engine_wire::response_digest`). Health, the attestation and its collateral,
+//! and body as sent (`engine_wire::response_digest`), with both halves of the hybrid signature:
+//! ECDSA in `X-Engine-Signature` and ML-DSA-65 in `X-Engine-Signature-PQ`. A stream frame carries
+//! ECDSA alone until hybrid frames (#1596). Health, the attestation and its collateral,
 //! and the archive stay unsigned: the attestation and the archive's catalog authenticate
 //! themselves, and health carries nothing to rely on. This layer sits inside the browser origin
 //! check, the per-client rate limit, and the body read, so a refused request (a 403 stream upgrade
@@ -25,13 +27,13 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use engine_core::types::AccountId;
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, SEQ_HEADER, SIGNATURE_HEADER, TIME_HEADER, frame_digest_of_hash,
-    parse_challenge, response_digest,
+    CHALLENGE_HEADER, Connection, Deployment, PQ_SIGNATURE_HEADER, SEQ_HEADER, SIGNATURE_HEADER, TIME_HEADER,
+    frame_digest_of_hash, parse_challenge, response_digest,
 };
 use tracing::{debug, error};
 
 use crate::api::{ApiError, ApiState};
-use crate::tee::EnclaveKey;
+use crate::tee::{EnclaveKey, HybridSignature};
 use crate::trusted_time::TrustedClock;
 
 /// Routes whose responses go unsigned; `/v1/archive/` and everything under it is unsigned too.
@@ -117,9 +119,11 @@ impl Signing {
         self.time.now_ms().and_then(|ms| u64::try_from(ms).ok())
     }
 
-    /// The enclave key's signature over `response`.
-    pub(crate) fn sign_response(&self, response: &engine_wire::Response<'_>) -> String {
-        self.key.sign_digest(response_digest(&self.deployment, response))
+    /// The enclave's hybrid signature over `response`.
+    /// Error cases:
+    /// - the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)
+    pub(crate) fn sign_response(&self, response: &engine_wire::Response<'_>) -> anyhow::Result<HybridSignature> {
+        self.key.sign_hybrid(response_digest(&self.deployment, response))
     }
 
     /// The digest of frame `n` of `connection`, chained to `previous`, and the enclave key's
@@ -138,6 +142,7 @@ impl Signing {
     }
 
     /// `sign_frame` for a message whose SHA-256 is already known.
+    #[expect(clippy::disallowed_methods, reason = "frames carry ECDSA alone until hybrid frames (#1596)")]
     pub(crate) fn sign_frame_of_hash(
         &self,
         connection: &Connection,
@@ -152,8 +157,8 @@ impl Signing {
 }
 
 /// Signs the response to a `/v1` request outside `UNSIGNED_ROUTES` and the archive, and adds the
-/// signature, the time, the log head's seq, and the challenge it covers as `X-Engine-*` headers, and
-/// marks every answer `Cache-Control: no-store`. A
+/// two signatures, the time, the log head's seq, and the challenge they cover as `X-Engine-*` headers,
+/// and marks every answer `Cache-Control: no-store`. A
 /// request without `X-Engine-Challenge` is answered under 32 zero bytes; one with a challenge that
 /// is not 64 hex characters gets an unsigned 400, since there is no challenge to sign it under. While
 /// trusted time does not bound the host clock, the response goes out as it is, unsigned.
@@ -206,9 +211,16 @@ pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next
         // The router drops a HEAD response's body after this layer, so none is sent.
         body: if method == Method::HEAD { &[] } else { &body },
     };
-    let signature = s.signing.sign_response(&response);
+    let signature = match s.signing.sign_response(&response) {
+        Ok(signature) => signature,
+        Err(e) => {
+            error!(alert = "response_signing_failed", "signing an answer: {e:#}");
+            return ApiError::Internal.into_response();
+        }
+    };
     let headers = &mut parts.headers;
-    headers.insert(SIGNATURE_HEADER, HeaderValue::from_str(&signature).expect("0x hex is a header value"));
+    headers.insert(SIGNATURE_HEADER, HeaderValue::from_str(&signature.ecdsa).expect("0x hex is a header value"));
+    headers.insert(PQ_SIGNATURE_HEADER, HeaderValue::from_str(&signature.pq).expect("base64 is a header value"));
     headers.insert(TIME_HEADER, HeaderValue::from(time_ms));
     headers.insert(SEQ_HEADER, HeaderValue::from(head_seq));
     headers.insert(CHALLENGE_HEADER, HeaderValue::from_str(&hex::encode(challenge)).expect("hex is a header value"));

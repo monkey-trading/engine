@@ -157,6 +157,7 @@ mod tests {
             enclave_address: key.address(),
             config_sha256: [1; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            pq_public_key: None,
         };
         let attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
         let named = Arc::new(AtomicBool::new(false));
@@ -224,6 +225,7 @@ mod tests {
             enclave_address: [1; 20],
             config_sha256: [1; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            pq_public_key: None,
         };
         let attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
         let superseded =
@@ -248,6 +250,7 @@ mod tests {
                     enclave_address: [1; 20],
                     config_sha256: [1; 32],
                     tls_public_key_sha256: tls.public_key_sha256,
+                    pq_public_key: None,
                 },
             )
             .unwrap(),

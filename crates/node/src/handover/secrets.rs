@@ -24,7 +24,7 @@ use crate::config::{NamedSecret, NodeConfig};
 use crate::handover::evidence::{self, CollateralCache, Quoting};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply, Request, Requester,
-    member_digest, padded, receive, send,
+    padded, receive, requested_key_set, send,
 };
 use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
@@ -123,6 +123,7 @@ pub(crate) async fn fetch_secrets(
         .await
         .context("the predecessor sent no challenge in time")??;
     let format = Format::of_holder(challenge.kem)?;
+    let key_set = requested_key_set(challenge.key_set)?;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -135,13 +136,14 @@ pub(crate) async fn fetch_secrets(
     let message = Request {
         public_key: hex::encode(&public),
         kem: format.kem(),
+        key_set,
         config_sha256: hex::encode(cfg.file_sha256),
         log_tip: None,
         tail: None,
         reads: String::new(),
         secrets_only: true,
         binding: None,
-        standby_signature: requester.map(|requester| requester.key.sign(member_digest(domain, &request)).to_string()),
+        standby_signature: requester.map(|requester| requester.sign_request(domain, &request).to_string()),
         admission: requester.and_then(|requester| requester.admission.clone()),
         evidence,
     };

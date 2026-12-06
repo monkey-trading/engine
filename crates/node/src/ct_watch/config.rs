@@ -73,6 +73,10 @@ pub struct WatchedNode {
     /// An extra root certificate, ASCII PEM, pinning the quote's chain in addition to the vendor
     /// roots; test and private chains verify against it.
     pub root: Option<PathBuf>,
+    /// Take an attestation's v1 bundle, which binds no ML-DSA key: true only for the alpha
+    /// deployment, whose releases attest one. Every other deployment's attestation must be v2.
+    #[serde(default)]
+    pub alpha_classical: bool,
 }
 
 /// One RFC 6962 log to follow.

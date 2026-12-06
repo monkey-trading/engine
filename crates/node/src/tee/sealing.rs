@@ -30,10 +30,11 @@ use sha3::{Digest as _, Keccak256};
 
 use crate::tee::keys::{AccountSeal, AcmeAccount, KeySet};
 
-/// The sealed file layout this build writes and reads.
-const FORMAT: u32 = 1;
+/// The sealed file layout this build writes and reads: from 2, the keys hold the hybrid identity's
+/// ML-DSA-65 seed and journal key.
+const FORMAT: u32 = 2;
 /// Prefixes the authenticated data, so no other ciphertext under the platform's key opens as keys.
-const AAD_TAG: &[u8] = b"engine.sealed-keys.v1";
+const AAD_TAG: &[u8] = b"engine.sealed-keys.v2";
 
 /// What the platform reports about the running release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

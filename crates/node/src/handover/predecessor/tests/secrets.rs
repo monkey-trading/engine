@@ -244,6 +244,7 @@ async fn a_host_cannot_turn_a_request_for_the_keys_into_one_for_the_secrets_or_b
     let flipped = Request {
         public_key: hex::encode(&public),
         kem: Some(KEM_ID),
+        key_set: Some(crate::handover::KEY_SET_FORMAT),
         config_sha256: hex::encode(config),
         log_tip: None,
         tail: None,

@@ -7,15 +7,20 @@
 //! root, the launch measurement and guest policy against a release that launches with Secure TSC,
 //! the chip's CPU model, named alike by its report, its VCEK and its chain, against the models the
 //! release lists, the reported TCB against that model's minimum, and the report data's binding of
-//! the enclave address and a configuration the release lists. A mock quote never verifies;
+//! the enclave's identity and a configuration the release lists. The identity is the enclave address
+//! and, in a v2 bundle, its ML-DSA-65 key, which signed answers then require; a v1 bundle, from a
+//! release before the hybrid identity, binds the address alone. A mock quote never verifies;
 //! `verify_mock_attestation` reads one for development.
 
 use anyhow::{Context, bail, ensure};
+use engine_wire::PqPublicKey;
 use sha2::Digest as _;
 use x509_parser::time::ASN1Time;
 
 mod attestation;
-pub use attestation::{Attestation, AttestationBundle, MOCK_QUOTE_MARKER};
+pub use attestation::{
+    Attestation, AttestationBundle, Bundles, ClassicalBundle, MOCK_QUOTE_MARKER, naming_alpha_setting,
+};
 mod chain;
 use chain::{QuoteChain, Roots};
 pub use chain::{Window, pem_certificates};
@@ -46,6 +51,9 @@ pub struct VerifiedAttestation {
     /// The enclave address the report data binds, which signs checkpoints, withdrawals, and API
     /// answers.
     pub enclave_address: [u8; 20],
+    /// The enclave's ML-DSA-65 key, whose id a v2 bundle binds and whose signature every answer
+    /// then carries; `None` for a v1 bundle, whose enclave signs with ECDSA alone.
+    pub pq_public_key: Option<PqPublicKey>,
     /// The published configuration the enclave's config file hash matches.
     pub config_name: String,
     /// SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS key, which the report data binds.
@@ -60,13 +68,15 @@ pub struct VerifiedAttestation {
 }
 
 /// Verifies `attestation` against `releases` (see the crate docs), with the vendor `collateral`
-/// for its quote, the compiled-in vendor roots plus `root_pem` when given, and every date checked
-/// at `now` in Unix seconds. On success the quote proved the enclave address runs the named release
-/// with a listed configuration; the first release that admits the quote is named.
+/// for its quote, the compiled-in vendor roots plus `root_pem` when given, every date checked at
+/// `now` in Unix seconds, and the bundle held to `bundles`, which the caller's deployment sets. On
+/// success the quote proved the enclave identity runs the named release with a listed configuration;
+/// the first release that admits the quote is named.
 /// Error cases:
 /// - `now` is out of the certificate time range
 /// - the quote is not an SEV-SNP attestation report, its chain does not verify to a pinned root,
 ///   its signature does not verify, or its report data does not bind the served bundle
+/// - the bundle is v1 and `bundles` is `Hybrid` (`ClassicalBundle`)
 /// - the report is of version 2, or its CPUID, its VCEK's product name and its chain do not name one
 ///   product line (see `QuoteChain::product_name`)
 /// - no release admits the quote: with one release, the first of its guest feature, measurement,
@@ -77,17 +87,22 @@ pub fn verify_attestation(
     collateral: &RelayedCollateral,
     root_pem: Option<&str>,
     now: i64,
+    bundles: Bundles,
 ) -> anyhow::Result<VerifiedAttestation> {
     let quote = unhex(&attestation.quote).context("decoding the quote")?;
     let (report, chip, validity) = signed_report(&quote, collateral, root_pem, now)?;
 
     let (bundle, report_data) = served_bundle(attestation)?;
+    if bundle.pq_public_key.is_none() && bundles == Bundles::Hybrid {
+        return Err(ClassicalBundle.into());
+    }
     ensure!(report.report_data[..] == report_data[..], "the quote's report data differs from the served one");
 
     let (release_name, config_name) = match_release(&report, &chip, &bundle, releases)?;
     Ok(VerifiedAttestation {
         release_name,
         enclave_address: bundle.enclave_address,
+        pq_public_key: bundle.pq_public_key,
         config_name,
         tls_public_key_sha256: bundle.tls_public_key_sha256,
         product_name: chip.product_name,
@@ -184,13 +199,21 @@ pub fn verify_mock_attestation(attestation: &Attestation) -> anyhow::Result<Atte
 }
 
 /// The bundle `attestation` serves and the report data that binds it, after checking that the
-/// report data is the bundle's SHA-256 and that the served fields are the bundle's. The caller
-/// still checks that a quote vouches for the report data.
+/// report data is the bundle's SHA-256, that the served fields are the bundle's, and that a v2
+/// bundle's PQ key id is the served ML-DSA key's. The caller still checks that a quote vouches for
+/// the report data.
 /// Error cases:
-/// - the bundle does not decode, the report data is not the bundle's hash padded with zeros, or a
-///   served field differs from the bundle's
+/// - the served ML-DSA key is not base64 of 1,952 bytes
+/// - the bundle does not decode with the served key (see `AttestationBundle::decode`), the report
+///   data is not the bundle's hash padded with zeros, or a served field differs from the bundle's
 fn served_bundle(attestation: &Attestation) -> anyhow::Result<(AttestationBundle, Vec<u8>)> {
-    let bundle = AttestationBundle::decode(&unhex(&attestation.bundle)?)
+    let pq_public_key = attestation
+        .pq_public_key
+        .as_deref()
+        .map(PqPublicKey::from_base64)
+        .transpose()
+        .context("the served ML-DSA key")?;
+    let bundle = AttestationBundle::decode(&unhex(&attestation.bundle)?, pq_public_key)
         .context("the served bundle is not an attestation bundle")?;
     let report_data = unhex(&attestation.report_data)?;
     ensure!(report_data.len() == 64, "the served report data is not 64 bytes");

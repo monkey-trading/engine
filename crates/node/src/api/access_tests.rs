@@ -64,7 +64,7 @@ use crate::history::{INDEX_FILE, Reader};
 use crate::limits::ApiLimits;
 use crate::log::{LogEntry, Manifest};
 use crate::sequencer::{self, Sequencer, SignedWithdrawal, replay, replay_with_signer};
-use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
+use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
 use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
 
 use bodies::{declaration, key, order, withdrawal};
@@ -350,17 +350,7 @@ impl Node {
             access: Some(client),
             tx,
             stream,
-            attestation: Arc::new(
-                attest_bundle(
-                    &MockAttestor,
-                    &AttestationBundle {
-                        enclave_address: enclave.address(),
-                        config_sha256: [0; 32],
-                        tls_public_key_sha256: [0; 32],
-                    },
-                )
-                .unwrap(),
-            ),
+            attestation: Arc::new(attest_bundle(&MockAttestor, &enclave.attestation_bundle([0; 32], [0; 32])).unwrap()),
             auth: ClientAuth::Unsigned,
             operator,
             mock_custody,

@@ -160,7 +160,9 @@ pub(super) async fn hold(
     match handed {
         Handed::Keys(keys, confirms) => {
             let info = [b"engine.handover.v1".as_slice(), &deployment].concat();
-            let (encapped, ciphertext) = seal(&info, &public_key, &requested, &serde_json::to_vec(&keys).unwrap());
+            // A release from before X-Wing holds keys from before the ML-DSA seed, which its schema has no field for.
+            let sent_keys = serde_json::to_vec(&KeySet::clone(&keys).without_post_quantum()).unwrap();
+            let (encapped, ciphertext) = seal(&info, &public_key, &requested, &sent_keys);
             let sent = Sha256::digest([encapped.as_slice(), &ciphertext].concat());
             let bound = report_data(b"engine.handover.keys.v1", domain, &[&requested, &sent]);
             let evidence = evidence::produce(&quoting, &MockAttestor, &platform, bound).await.unwrap();

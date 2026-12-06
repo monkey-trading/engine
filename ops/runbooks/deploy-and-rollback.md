@@ -107,6 +107,28 @@ needs its own approval, and an approval for one step does not cover the next.
     from before it, and a tool from before it cannot read an enclave's offer that names X-Wing.
   - A rollback to a release from before X-Wing goes through [New keys](key-recovery.md#new-keys), never a
     `predecessor` file.
+- **The release that brings in the hybrid identity changes what its attestation and its keys hold.**
+  Its attestation is a v2 bundle, which binds the enclave's ML-DSA-65 key, and its keys carry that
+  key's seed.
+  - An earlier `engine verify-attestation`, `engine ct-watch` or browser verifier refuses a v2 bundle
+    outright. Before the operator in effect upgrades, move `engine ct-watch` to the new release and ship
+    a console build that carries this release's browser verifier. Both read v2, and, configured for the
+    alpha deployment alone, v1.
+  - When one release brings in both hybrid TLS and the hybrid identity, neither order of `engine ct-watch`
+    and the operator works: a new watcher cannot reach an earlier server, and an earlier watcher refuses
+    the new attestation. Upgrade the operator in effect first, then move `engine ct-watch` immediately
+    after. Expect the earlier watcher to raise Critical `attestation_unverified` in that window, and keep
+    the window short.
+  - Outside the alpha deployment, a verifier never takes a v1 bundle: pin only manifests of releases
+    with the hybrid identity, and set no alpha flag (`node.alpha_classical` in `engine ct-watch`,
+    `alphaClassical` in the console). A server then cannot drop the ML-DSA half by serving an earlier
+    attestation of the same address.
+  - A release from before the hybrid identity cannot take keys that carry an ML-DSA seed. As a successor
+    it cannot read the holder's challenge, which names the keys' format: it sends no request, its log
+    reports the unknown `key_set` field, and the holder keeps serving. **A rollback to a release from
+    before the hybrid identity therefore goes through [New keys](key-recovery.md#new-keys), never a
+    `predecessor` file.** With rotation on, every member upgrades before the next turn boundary, as for
+    hybrid TLS.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -265,7 +287,8 @@ touches a live system, but a tag and a published release need the owner's approv
 
 8. Before the new release goes live, ship a console build that pins the new `release.toml` beside
    the previous release's. The attestation binds the configuration, so a console that does not pin
-   the new manifest refuses the new trading server.
+   the new manifest refuses the new trading server. Outside the alpha deployment, pin a previous
+   release's manifest only if that release has the hybrid identity.
 
 9. If a previous release is running, copy its log off it now, as
    [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
@@ -639,8 +662,8 @@ Before step 1, complete and check each of the following:
    `release-staging.toml`, and take `$SIGNER` and `$PIN` from it, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
    describes. `verify-attestation` exits 0 and prints
-   `verified: release <name>, enclave 0x…, config production.toml`, or the member's file, such as
-   `config staging.toml`, in staging. The configuration it names is the `[config_hashes]` entry
+   `verified: release <name>, enclave 0x… and ML-DSA key 0x…, config production.toml`, or the
+   member's file, such as `config staging.toml`, in staging. The configuration it names is the `[config_hashes]` entry
    whose hash is `$CONFIG_HASH`.
 
 5. **Register the signer.** The timelock calls `setSigner($SIGNER)`, with these values:

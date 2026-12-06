@@ -32,7 +32,7 @@ fn the_vouch_digest_matches_the_schedule_byte_for_byte() {
     // Signed raw by key 0x1234, as `cast wallet sign --no-hash` signs it.
     let mut secret = [0u8; 32];
     secret[30..].copy_from_slice(&0x1234u16.to_be_bytes());
-    let key = EnclaveKey::from_secret(&secret).unwrap();
+    let key = EnclaveKey::from_secret(&secret);
     assert_eq!(
         key.sign_digest(digest),
         "0xf50ce82781cd59b0f26c8b85508ed9ced83b344221fc6ae51a48de888f6c930364197b9c71527d3f6313e821c26f777232bb\

@@ -28,10 +28,10 @@ use crate::node::keys::{Keys, attestor_for};
 use crate::node::member::Replica;
 use crate::node::preflight::{emission_preflight, governance_preflight};
 use crate::sequencer::replay::LiveReplay;
+use crate::tee::attest_bundle;
 use crate::tee::certificates::CertificateStore;
 use crate::tee::clock::GuestClock;
 use crate::tee::sealing::KeyStore;
-use crate::tee::{AttestationBundle, attest_bundle};
 use crate::tls::TlsIdentity;
 use crate::trusted_time::Sample;
 
@@ -251,11 +251,7 @@ pub(super) fn keys(cfg: &NodeConfig, store: KeyStore) -> anyhow::Result<Keys> {
         .inspect_err(|e| error!(alert = "clocksource_unprotected", "refusing to serve: {e:#}"))?;
     let held = store.keys();
     let (enclave, tls) = (held.enclave_key()?, TlsIdentity::new(held.tls_key()?)?);
-    let bundle = AttestationBundle {
-        enclave_address: enclave.address(),
-        config_sha256: cfg.file_sha256,
-        tls_public_key_sha256: tls.public_key_sha256,
-    };
+    let bundle = enclave.attestation_bundle(cfg.file_sha256, tls.public_key_sha256);
     let attestation = Arc::new(attest_bundle(attestor.as_ref(), &bundle).context("attesting the enclave")?);
     info!(enclave = %enclave.address_hex(), generation = store.generation(), "the keys the tail handover sealed, attested");
     Ok(Keys { enclave: Arc::new(enclave), tls, store: Some(Arc::new(store)), attestor, attestation })

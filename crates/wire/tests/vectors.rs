@@ -1,12 +1,14 @@
 //! Replays `vectors.json`, the known answers a browser verifier replays too: each digest is
 //! recomputed from its inputs, each verification ends as recorded, and each signature is
-//! re-derived from how the vector says it was made, so no vector can pass by accident.
+//! re-derived from how the vector says it was made, so no vector can pass by accident. A response's
+//! ML-DSA half is FIPS 204's deterministic signature, so it is re-derived as the ECDSA half is.
 
 use engine_wire::{
-    Connection, Deployment, Error, FrameVerifier, Response, SignedFrame, frame_digest, parse_challenge,
-    response_digest, verify_response,
+    Connection, Deployment, Error, FrameVerifier, PQ_SIGNATURE_BYTES, PqPublicKey, Response, SignedFrame, Signer,
+    encode_pq_signature, frame_digest, parse_challenge, pq_message, response_digest, verify_response,
 };
 use k256::ecdsa::SigningKey;
+use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed};
 use serde::Deserialize;
 
 const VECTORS: &str = include_str!("vectors.json");
@@ -18,6 +20,11 @@ struct Vectors {
     private_key: String,
     other_private_key: String,
     signer: String,
+    /// The ML-DSA-65 seed of the signer's key, and of the other key.
+    pq_seed: String,
+    other_pq_seed: String,
+    /// The signer's ML-DSA-65 public key, in base64.
+    pq_public_key: String,
     responses: Vec<ResponseVector>,
     connections: Vec<ConnectionVector>,
 }
@@ -38,13 +45,24 @@ struct ResponseVector {
     body: String,
     digest: String,
     signature: String,
+    /// The ML-DSA half, in base64; absent from a vector that tests its absence.
+    pq_signature: Option<String>,
     error: Option<String>,
-    /// The valid vector whose signature this one reuses.
+    /// The valid vector whose signatures this one reuses.
     #[serde(default)]
     base: Option<String>,
     /// Signed by the other key over this vector's own digest.
     #[serde(default)]
     other_key: bool,
+    /// The valid vector whose ML-DSA half this one reuses, in place of its base's.
+    #[serde(default)]
+    pq_base: Option<String>,
+    /// Its ML-DSA half is the other key's over this vector's own digest.
+    #[serde(default)]
+    pq_other_key: bool,
+    /// Its ML-DSA half has its first byte flipped.
+    #[serde(default)]
+    pq_altered: bool,
 }
 
 #[derive(Deserialize)]
@@ -73,7 +91,10 @@ struct ConnectionVector {
 fn every_response_vector_digests_verifies_and_was_signed_as_it_says() {
     let vectors = vectors();
     let (key, other) = (key(&vectors.private_key), key(&vectors.other_private_key));
-    let signer = bytes::<20>(&vectors.signer);
+    let (pq_key, other_pq) = (pq_key(&vectors.pq_seed), pq_key(&vectors.other_pq_seed));
+    let pq_public = PqPublicKey::from_base64(&vectors.pq_public_key).expect("a base64 ML-DSA-65 key");
+    assert_eq!(pq_public.as_bytes(), &pq_key.verifying_key().encode()[..], "the public key is the seed's");
+    let signer = Signer::hybrid(bytes::<20>(&vectors.signer), pq_public);
     assert!(!vectors.about.is_empty());
     for v in &vectors.responses {
         let (deployment, body) = (deployment(v.chain_id, &v.vault), v.body.as_bytes());
@@ -89,22 +110,52 @@ fn every_response_vector_digests_verifies_and_was_signed_as_it_says() {
         };
         let digest = response_digest(&deployment, &response);
         assert_eq!(hex0x(&digest), v.digest, "{}: digest", v.name);
-        let result = verify_response(&signer, &deployment, &response, &v.signature);
+        let result = verify_response(&signer, &deployment, &response, &v.signature, v.pq_signature.as_deref());
         assert_eq!(result.err().map(kind), v.error, "{}: verification", v.name);
+        let valid = |name: &String| vectors.responses.iter().find(|b| &b.name == name && b.error.is_none());
+        let pq = v.pq_signature.as_ref();
         match (&v.base, v.other_key, &v.error) {
-            (None, false, None) => assert_eq!(sign(&key, digest), v.signature, "{}: signature", v.name),
-            (None, true, Some(_)) => assert_eq!(sign(&other, digest), v.signature, "{}: other key", v.name),
-            (Some(base), false, Some(_)) => {
-                let base = vectors.responses.iter().find(|b| &b.name == base && b.error.is_none());
-                assert_eq!(base.map(|b| &b.signature), Some(&v.signature), "{}: base signature", v.name);
+            (None, false, None) => {
+                assert_eq!(sign(&key, digest), v.signature, "{}: signature", v.name);
+                assert_eq!(pq, Some(&sign_pq(&pq_key, digest)), "{}: ML-DSA signature", v.name);
             }
-            // A refusal of the signature's own shape, which no key produced.
-            (None, false, Some(error)) => assert_eq!(error, "malformed_signature", "{}", v.name),
+            (None, true, Some(_)) => {
+                assert_eq!(sign(&other, digest), v.signature, "{}: other key", v.name);
+                assert_eq!(pq, Some(&sign_pq(&other_pq, digest)), "{}: other ML-DSA key", v.name);
+            }
+            (Some(base), false, Some(error)) => {
+                let base = valid(base).unwrap_or_else(|| panic!("{}: no valid base", v.name));
+                assert_eq!(base.signature, v.signature, "{}: base signature", v.name);
+                let reused = match (&v.pq_base, v.pq_other_key) {
+                    (None, false) => base.pq_signature.clone(),
+                    (Some(name), false) => valid(name).and_then(|b| b.pq_signature.clone()),
+                    (None, true) => Some(sign_pq(&other_pq, digest)),
+                    (Some(_), true) => panic!("{}: an ML-DSA half reuses one vector or is the other key's", v.name),
+                };
+                match error.as_str() {
+                    "missing_pq_signature" => assert_eq!(pq, None, "{}: no ML-DSA half", v.name),
+                    // A refusal of the ML-DSA half's own shape, which no key produced.
+                    "malformed_pq_signature" => assert!(
+                        pq.and_then(|pq| decoded(pq)).is_none_or(|bytes| bytes.len() != PQ_SIGNATURE_BYTES),
+                        "{}: a malformed ML-DSA half",
+                        v.name
+                    ),
+                    _ => assert_eq!(pq, altered(reused, v.pq_altered).as_ref(), "{}: reused ML-DSA half", v.name),
+                }
+            }
+            // A refusal of the ECDSA signature's own shape, which no key produced.
+            (None, false, Some(error)) => {
+                assert_eq!(error, "malformed_signature", "{}", v.name);
+                assert_eq!(pq, Some(&sign_pq(&pq_key, digest)), "{}: ML-DSA signature", v.name);
+            }
             _ => panic!("{}: a vector is valid, reuses a base, or is the other key's", v.name),
         }
     }
     let valid = vectors.responses.iter().filter(|v| v.error.is_none()).count();
     assert!(valid >= 3 && vectors.responses.len() > valid, "valid and refused responses");
+    for error in ["missing_pq_signature", "malformed_pq_signature", "wrong_pq_signer"] {
+        assert!(vectors.responses.iter().any(|v| v.error.as_deref() == Some(error)), "no {error} vector");
+    }
 }
 
 #[test]
@@ -168,6 +219,10 @@ fn key(hex: &str) -> SigningKey {
     SigningKey::from_slice(&bytes::<32>(hex)).unwrap()
 }
 
+fn pq_key(seed: &str) -> ExpandedSigningKey<MlDsa65> {
+    ExpandedSigningKey::from_seed(&Seed::from(bytes::<32>(seed)))
+}
+
 fn deployment(chain_id: u64, vault: &str) -> Deployment {
     Deployment { chain_id, vault: bytes(vault) }
 }
@@ -188,6 +243,24 @@ fn sign(key: &SigningKey, digest: [u8; 32]) -> String {
     format!("0x{}{:02x}", hex::encode(signature.to_bytes()), 27 + recovery_id.to_byte())
 }
 
+/// `key`'s deterministic ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, in base64.
+fn sign_pq(key: &ExpandedSigningKey<MlDsa65>, digest: [u8; 32]) -> String {
+    encode_pq_signature(&key.sign_deterministic(&pq_message(&digest), &[]).unwrap().encode())
+}
+
+/// `pq` with its first byte flipped when `altered`.
+fn altered(pq: Option<String>, altered: bool) -> Option<String> {
+    let mut bytes = decoded(&pq?)?;
+    bytes[0] ^= u8::from(altered);
+    Some(encode_pq_signature(&bytes))
+}
+
+/// The bytes standard base64 `text` holds.
+fn decoded(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
 /// The vectors' name for an error.
 fn kind(error: Error) -> String {
     match error {
@@ -196,6 +269,10 @@ fn kind(error: Error) -> String {
         Error::UnsupportedVersion(_) => "unsupported_version",
         Error::OutOfSequence { .. } => "out_of_sequence",
         Error::ConnectionFailed => "connection_failed",
+        Error::MissingPqSignature => "missing_pq_signature",
+        Error::MalformedPqSignature => "malformed_pq_signature",
+        Error::WrongPqSigner => "wrong_pq_signer",
+        Error::MalformedPqKey => "malformed_pq_key",
     }
     .to_owned()
 }

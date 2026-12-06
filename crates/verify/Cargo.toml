@@ -15,6 +15,7 @@ test-fixtures = ["dep:base64", "dep:rcgen", "p384/pkcs8"]
 # WebAssembly.
 [dependencies]
 anyhow.workspace = true
+engine-wire.workspace = true
 hex.workspace = true
 p384.workspace = true
 rsa.workspace = true

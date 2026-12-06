@@ -63,6 +63,7 @@ use tokio::time::timeout;
 use crate::checkpoints::{CheckpointChain, CheckpointRpc, CurrentRelease, Observation, View};
 use crate::config::NodeConfig;
 use crate::log::CheckpointDomain;
+use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::Release;
 
@@ -78,6 +79,8 @@ pub(crate) mod hostname;
 pub(crate) use hostname::check_operator_hostname;
 pub(crate) mod kem;
 pub(crate) use kem::{Format, KEM_ID, Kx, OneTimeKey, ensure_kem, ensure_requested_kem};
+pub(crate) mod key_set;
+pub(crate) use key_set::{KEY_SET_FORMAT, ensure_requested_key_set, requested_key_set};
 mod predecessor;
 #[cfg(test)]
 pub(crate) use predecessor::checks::{tail_over, tail_room};
@@ -169,7 +172,8 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_SIGNER_EPOCHS: u64 = 1 << 16;
 
 /// The report data a successor's quote binds: the connection's challenge, its public key, its
-/// config's hash and the newest protocol version its build `reads`, for this deployment.
+/// config's hash and the newest protocol version its build `reads`, for this deployment, as this
+/// release's holder takes it: under X-Wing, naming `KEY_SET_FORMAT`.
 fn request_report_data(
     domain: CheckpointDomain,
     challenge: &[u8; 32],
@@ -177,12 +181,27 @@ fn request_report_data(
     config_sha256: &[u8; 32],
     reads: &str,
 ) -> [u8; 64] {
-    request_report_data_in(Format::XWing, domain, challenge, public_key, config_sha256, reads)
+    request_report_data_tagged(kem::HYBRID_REQUEST_TAG, domain, challenge, public_key, config_sha256, reads)
 }
 
-/// `request_report_data` in `format`, under its tag.
+/// `request_report_data` in a KEM's format, for a request naming a key-set format, under their tag.
+/// Error cases:
+/// - no tag binds the key-set format in that KEM's format (see `Format::request_tag`)
 fn request_report_data_in(
-    format: Format,
+    (format, key_set): (Format, Option<u32>),
+    domain: CheckpointDomain,
+    challenge: &[u8; 32],
+    public_key: &[u8],
+    config_sha256: &[u8; 32],
+    reads: &str,
+) -> anyhow::Result<[u8; 64]> {
+    let tag = format.request_tag(key_set)?;
+    Ok(request_report_data_tagged(tag, domain, challenge, public_key, config_sha256, reads))
+}
+
+/// `request_report_data` under `tag`.
+fn request_report_data_tagged(
+    tag: &[u8],
     domain: CheckpointDomain,
     challenge: &[u8; 32],
     public_key: &[u8],
@@ -190,7 +209,7 @@ fn request_report_data_in(
     reads: &str,
 ) -> [u8; 64] {
     let mut hash = Sha256::new();
-    hash.update(format.request_tag());
+    hash.update(tag);
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
     hash.update(challenge);
@@ -241,6 +260,18 @@ fn keys_report_data_in(
     hash.update(request);
     hash.update(Sha256::digest([encapped_key, ciphertext].concat()));
     padded(hash.finalize().into())
+}
+
+/// The successor's enclave key's confirmation of its handover request (`confirm_digest`).
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
+fn sign_confirm(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
+    key.sign_digest(confirm_digest(domain, request))
+}
+
+/// The holder's enclave key's acknowledgement of a successor's confirmation (`confirmed_digest`).
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
+fn sign_confirmed(key: &EnclaveKey, domain: CheckpointDomain, request: &[u8; 64]) -> String {
+    key.sign_digest(confirmed_digest(domain, request))
 }
 
 /// What the successor signs with the handed-over key to confirm the request it made.
@@ -316,7 +347,8 @@ fn open_keys(
     let plaintext = key
         .open(&hpke_info(key.format(), domain), request, encapped_key, ciphertext)
         .context("the keys do not decrypt")?;
-    serde_json::from_slice(&plaintext).context("the decrypted keys do not parse")
+    let keys: KeySet = serde_json::from_slice(&plaintext).context("the decrypted keys do not parse")?;
+    key_set::received(keys, key.format())
 }
 
 /// Writes `message` as a 4-byte big-endian length and its JSON, within `MESSAGE_TIMEOUT`, so a

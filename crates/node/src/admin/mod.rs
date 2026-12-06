@@ -63,10 +63,9 @@ pub struct AdminArgs {
     /// The node's API, as `https://host:port`.
     #[arg(short, long, default_value = "https://127.0.0.1:8080")]
     node: Uri,
-    /// The node's attested TLS key hash, in hex: the last 32 bytes of the `bundle` its
-    /// `/v1/attestation` serves, once the bundle is checked against the quote's report data. The
-    /// connection is refused for any other key. Required by every command but `deliver-secrets` and
-    /// `secrets-status`, which check a quote instead and do not use the API, and `sign-admission`.
+    /// The node's attested TLS key hash, in hex: `/v1/attestation`'s `tls_public_key_sha256`, once its bundle is
+    /// checked against the quote. The connection is refused for any other key. Required by every command but
+    /// `deliver-secrets` and `secrets-status`, which check a quote instead and do not use the API, and `sign-admission`.
     #[arg(short, long, value_parser = tls::parse_pin)]
     pin: Option<[u8; 32]>,
     /// A file holding the operator's private key in hex. Without it, `OPERATOR_KEY_FILE` names the
@@ -429,6 +428,7 @@ async fn run_configured(
 }
 
 /// `command` signed by `key` for `operator`'s domain, with `nonce`, to expire at `expires_at`.
+#[expect(clippy::disallowed_methods, reason = "the operator's admin key signs with ECDSA until its hybrid key (#1599)")]
 pub(crate) fn sign(
     key: &SigningKey,
     operator: &Operator,

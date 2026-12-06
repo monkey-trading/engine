@@ -204,7 +204,7 @@ impl<C: CheckpointChain> Asker<C> {
     async fn ask(&self, member: &HandoverSource, statement: &Statement, excluded: &Sequencers) -> anyhow::Result<B256> {
         let mut nonce = [0u8; 32];
         SystemRandom::new().fill(&mut nonce).map_err(|_| anyhow!("the RNG failed"))?;
-        let signature = self.key.sign_digest(ask_digest(self.domain, &nonce, statement).0);
+        let signature = sign_ask(&self.key, self.domain, &nonce, statement);
         let mut stream = timeout(MESSAGE_TIMEOUT, TcpStream::connect(&member.handover_endpoint))
             .await
             .context("connecting timed out")?
@@ -300,6 +300,12 @@ pub(crate) fn admit(
         member.candidate
     );
     Ok(release)
+}
+
+/// The asker's enclave key's signature over a log-check question: `statement` under `nonce`.
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid member messages (#1598)")]
+fn sign_ask(key: &EnclaveKey, domain: CheckpointDomain, nonce: &[u8; 32], statement: &Statement) -> String {
+    key.sign_digest(ask_digest(domain, nonce, statement).0)
 }
 
 #[cfg(test)]

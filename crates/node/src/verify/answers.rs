@@ -1,32 +1,101 @@
 //! Checking a node's signed answers offline, as `engine verify-response` and `engine verify-frames`
 //! do: a response saved with `curl -D <headers> -o <body>`, against the request the client sent, or
 //! a signed stream connection's frames saved one per line from its first, against the request that
-//! opened it; both against the attested enclave address, the deployment, and the client's
-//! challenge. The digests and checks are `engine_wire`'s, which a browser runs too.
+//! opened it; both against the attested enclave identity, the deployment, and the client's
+//! challenge. A response verifies only with both halves of its hybrid signature, under the enclave's
+//! address and the ML-DSA key the verifier names (`PqKeyArgs`); frames carry ECDSA alone until hybrid
+//! frames (#1596). The digests and checks are `engine_wire`'s, which a browser runs too.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
+use clap::Args;
 use engine_core::types::AccountId;
+use engine_verify::AttestationBundle;
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, FrameVerifier, Received, SEQ_HEADER, SIGNATURE_HEADER, TIME_HEADER,
-    verify_received,
+    CHALLENGE_HEADER, Connection, Deployment, FrameVerifier, PQ_SIGNATURE_HEADER, PqPublicKey, Received, SEQ_HEADER,
+    SIGNATURE_HEADER, Signer, TIME_HEADER, verify_received,
 };
 pub use engine_wire::{SentRequest, VerifiedResponse};
 
 /// Who must have signed an answer, for which deployment, and under the challenge the client sent.
 pub struct Expected {
-    /// The enclave address a verified attestation names.
-    pub signer: AccountId,
+    /// The enclave identity a verified attestation names; a frame checks its address alone.
+    pub signer: Signer,
     pub chain_id: u64,
     pub vault: AccountId,
     pub challenge: [u8; 32],
 }
 
+/// Who must have signed an answer, for which deployment, and under which challenge, as
+/// `engine verify-response` and `engine verify-frames` take them.
+#[derive(Args)]
+pub struct AnswerArgs {
+    /// The enclave address the node's verified attestation names.
+    #[arg(long)]
+    pub signer: AccountId,
+    /// The custody chain id of the deployment the node serves.
+    #[arg(long)]
+    pub chain_id: u64,
+    /// The custody vault of the deployment the node serves.
+    #[arg(long)]
+    pub vault: AccountId,
+    /// The 64 hex characters the client sent as its challenge; 64 zeros when it sent none.
+    #[arg(long, value_parser = parse_challenge_arg)]
+    pub challenge: [u8; 32],
+}
+
+/// The enclave's ML-DSA-65 key, which a response's second signature must verify under: exactly one
+/// of a key file, the attestation that serves it, or, for the alpha deployment alone, ECDSA alone.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+pub struct PqKeyArgs {
+    /// A file holding the enclave's ML-DSA-65 public key in base64, as `/v1/attestation` serves it in
+    /// `pq_public_key`.
+    #[arg(long)]
+    pub pq_key: Option<PathBuf>,
+    /// The attestation `/v1/attestation` served, as `engine verify-attestation` verified it: the key
+    /// its v2 bundle binds, for the address `--signer` names.
+    #[arg(long)]
+    pub attestation: Option<PathBuf>,
+    /// Check the ECDSA signature alone: only for the alpha deployment, whose releases attest a v1
+    /// bundle. Every other deployment's answers carry an ML-DSA signature to check.
+    #[arg(long)]
+    pub classical_only: bool,
+}
+
 impl Expected {
     fn deployment(&self) -> Deployment {
         Deployment { chain_id: self.chain_id, vault: self.vault.0 }
+    }
+}
+
+impl AnswerArgs {
+    /// The deployment and challenge to verify against, for `signer`.
+    pub fn expected(&self, signer: Signer) -> Expected {
+        Expected { signer, chain_id: self.chain_id, vault: self.vault, challenge: self.challenge }
+    }
+}
+
+impl PqKeyArgs {
+    /// The identity a response by `address` must be signed by.
+    /// Error cases:
+    /// - the key file cannot be read or is not base64 of an ML-DSA-65 key
+    /// - the attestation cannot be read, serves another address, or its bundle binds no ML-DSA key or
+    ///   another than the one it serves
+    pub fn signer(&self, address: AccountId) -> anyhow::Result<Signer> {
+        let pq = match (&self.pq_key, &self.attestation, self.classical_only) {
+            (Some(file), None, false) => {
+                let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+                PqPublicKey::from_base64(&text)
+                    .with_context(|| format!("{} is not an ML-DSA-65 key", file.display()))?
+            }
+            (None, Some(file), false) => attested_key(file, address)?,
+            (None, None, true) => return Ok(Signer::classical_only(address.0)),
+            _ => bail!("name exactly one of --pq-key, --attestation and --classical-only"),
+        };
+        Ok(Signer::hybrid(address.0, pq))
     }
 }
 
@@ -79,12 +148,13 @@ fn verify_saved_response(
     let received = Received {
         status,
         signature: header(SIGNATURE_HEADER),
+        pq_signature: header(PQ_SIGNATURE_HEADER),
         time: header(TIME_HEADER),
         seq: header(SEQ_HEADER),
         challenge: header(CHALLENGE_HEADER),
         body,
     };
-    Ok(verify_received(&expected.signer.0, &expected.deployment(), &expected.challenge, request, &received)?)
+    Ok(verify_received(&expected.signer, &expected.deployment(), &expected.challenge, request, &received)?)
 }
 
 /// Verifies the frames, one a line, of the connection `GET` of `path_and_query` opened, and returns
@@ -94,7 +164,7 @@ fn verify_saved_response(
 /// - a line is not a signed frame, or its frame fails (see `FrameVerifier::verify_text`)
 fn verify_saved_frames(expected: &Expected, path_and_query: &str, text: &str) -> anyhow::Result<u64> {
     let connection = Connection::new(expected.challenge, path_and_query);
-    let mut verifier = FrameVerifier::new(expected.signer.0, expected.deployment(), connection);
+    let mut verifier = FrameVerifier::new(expected.signer.address(), expected.deployment(), connection);
     let mut count = 0;
     for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
         verifier.verify_text(line).with_context(|| format!("line {}", index + 1))?;
@@ -117,7 +187,8 @@ fn parse_headers(text: &str) -> anyhow::Result<(u16, BTreeMap<String, String>)> 
             parsed = Some((status.with_context(|| format!("status line {line:?}"))?, BTreeMap::new()));
         } else if let (Some((_, headers)), Some((name, value))) = (parsed.as_mut(), line.split_once(':')) {
             let name = name.trim().to_ascii_lowercase();
-            if [SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER].contains(&name.as_str())
+            if [SIGNATURE_HEADER, PQ_SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER]
+                .contains(&name.as_str())
                 && headers.insert(name.clone(), value.trim().to_owned()).is_some()
             {
                 bail!("{name} appears twice");
@@ -125,6 +196,30 @@ fn parse_headers(text: &str) -> anyhow::Result<(u16, BTreeMap<String, String>)> 
         }
     }
     parsed.context("no status line: not the headers curl -D writes")
+}
+
+/// The ML-DSA-65 key the attestation in `file` serves for `address`, once its v2 bundle names that
+/// address and binds that key. Whether a quote vouches for the bundle is `engine verify-attestation`'s
+/// to check, on the same file.
+/// Error cases:
+/// - the file cannot be read or is not an attestation
+/// - the served key is not base64 of an ML-DSA-65 key, or the bundle does not decode with it
+/// - the bundle names another address, or is a v1 bundle, which binds no ML-DSA key
+fn attested_key(file: &Path, address: AccountId) -> anyhow::Result<PqPublicKey> {
+    let attestation = crate::verify::load_attestation(file)?;
+    let served = attestation.pq_public_key.as_deref().map(PqPublicKey::from_base64).transpose();
+    let served = served.context("the attestation's ML-DSA key")?;
+    let bundle = hex::decode(attestation.bundle.trim_start_matches("0x")).context("the attestation's bundle")?;
+    let bundle = AttestationBundle::decode(&bundle, served).context("the attestation's bundle")?;
+    ensure!(
+        bundle.enclave_address == address.0,
+        "the attestation names the enclave 0x{}, not --signer {address}",
+        hex::encode(bundle.enclave_address)
+    );
+    bundle.pq_public_key.context(
+        "the attestation's v1 bundle binds no ML-DSA key; only the alpha deployment's answers verify without one, \
+         with --classical-only",
+    )
 }
 
 #[cfg(test)]

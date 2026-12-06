@@ -1,5 +1,5 @@
 use super::*;
-use k256::ecdsa::SigningKey;
+use crate::test_keys::TestKey;
 
 const DEPLOYMENT: Deployment = Deployment { chain_id: 31337, vault: [0x5f; 20] };
 const CHALLENGE: [u8; 32] = [0xc4; 32];
@@ -9,8 +9,8 @@ const STREAM: &str = "/v1/stream?after=1200:3&signed=1&challenge=c4";
 fn a_response_verifies_only_under_every_field_it_was_signed_over() {
     let key = key(0x43);
     let base = response(br#"[{"id":1}]"#);
-    let signature = sign(&key, response_digest(&DEPLOYMENT, &base));
-    assert_eq!(verify_response(&signer(&key), &DEPLOYMENT, &base, &signature), Ok(()));
+    let (signature, pq) = sign_both(&key, response_digest(&DEPLOYMENT, &base));
+    assert_eq!(verify_response(&key.signer(), &DEPLOYMENT, &base, &signature, Some(&pq)), Ok(()));
 
     let other_chain = Deployment { chain_id: 1, ..DEPLOYMENT };
     let other_vault = Deployment { vault: [0x60; 20], ..DEPLOYMENT };
@@ -30,9 +30,17 @@ fn a_response_verifies_only_under_every_field_it_was_signed_over() {
     ];
     for (what, deployment, response) in changed {
         assert_eq!(
-            verify_response(&signer(&key), &deployment, &response, &signature),
+            verify_response(&key.signer(), &deployment, &response, &signature, Some(&pq)),
             Err(Error::WrongSigner),
             "a changed {what} still verified"
+        );
+        // The ML-DSA half binds the field on its own: with the ECDSA half signed again over the
+        // changed response, the original ML-DSA half is refused.
+        let resigned = sign(&key, response_digest(&deployment, &response));
+        assert_eq!(
+            verify_response(&key.signer(), &deployment, &response, &resigned, Some(&pq)),
+            Err(Error::WrongPqSigner),
+            "a changed {what} kept the ML-DSA half"
         );
     }
 }
@@ -40,14 +48,17 @@ fn a_response_verifies_only_under_every_field_it_was_signed_over() {
 #[test]
 fn a_response_signed_by_another_key_fails() {
     let response = response(b"[]");
-    let signature = sign(&key(0x44), response_digest(&DEPLOYMENT, &response));
-    assert_eq!(verify_response(&signer(&key(0x43)), &DEPLOYMENT, &response, &signature), Err(Error::WrongSigner));
+    let (signature, pq) = sign_both(&key(0x44), response_digest(&DEPLOYMENT, &response));
+    assert_eq!(
+        verify_response(&key(0x43).signer(), &DEPLOYMENT, &response, &signature, Some(&pq)),
+        Err(Error::WrongSigner)
+    );
 }
 
 #[test]
 fn a_malformed_signature_is_refused() {
     let response = response(b"[]");
-    let good = sign(&key(0x43), response_digest(&DEPLOYMENT, &response));
+    let (good, pq) = sign_both(&key(0x43), response_digest(&DEPLOYMENT, &response));
     let with_v = |v: &str| format!("{}{v}", &good[..good.len() - 2]);
     for bad in [
         good.trim_start_matches("0x").to_owned(),
@@ -59,11 +70,38 @@ fn a_malformed_signature_is_refused() {
         format!("0x{}1b", "00".repeat(64)),
     ] {
         assert_eq!(
-            verify_response(&signer(&key(0x43)), &DEPLOYMENT, &response, &bad),
+            verify_response(&key(0x43).signer(), &DEPLOYMENT, &response, &bad, Some(&pq)),
             Err(Error::MalformedSignature),
             "{bad}"
         );
     }
+}
+
+#[test]
+fn a_received_response_needs_the_ml_dsa_header_its_signer_names() {
+    let key = key(0x43);
+    let request = SentRequest { method: "POST", path_and_query: "/v1/orders", body: br#"{"nonce":7}"# };
+    let body = b"[]";
+    let (signature, pq) = sign_both(&key, response_digest(&DEPLOYMENT, &response(body)));
+    let (time, seq) = ("1792540800000".to_owned(), "42".to_owned());
+    let received = |pq_signature| Received {
+        status: 409,
+        signature: Some(&signature),
+        pq_signature,
+        time: Some(&time),
+        seq: Some(&seq),
+        challenge: None,
+        body,
+    };
+    let verified = VerifiedResponse { status: 409, time_ms: 1_792_540_800_000, head_seq: 42 };
+    let check = |signer: &Signer, pq_signature| {
+        verify_received(signer, &DEPLOYMENT, &CHALLENGE, &request, &received(pq_signature))
+    };
+    assert_eq!(check(&key.signer(), Some(&pq)), Ok(verified));
+    assert_eq!(check(&key.signer(), None), Err(ReceivedError::Signature(Error::MissingPqSignature)));
+    // Only a caller that names the legacy path reads the ECDSA half alone.
+    let classical = Signer::classical_only(key.address());
+    assert_eq!(check(&classical, None), Ok(VerifiedResponse { status: 409, time_ms: 1_792_540_800_000, head_seq: 42 }));
 }
 
 #[test]
@@ -176,18 +214,23 @@ fn the_two_tags_are_distinct_and_neither_prefixes_the_other() {
 
 // ── Helpers ──
 
-fn key(byte: u8) -> SigningKey {
-    SigningKey::from_slice(&[byte; 32]).unwrap()
+fn key(byte: u8) -> TestKey {
+    TestKey::new(byte)
 }
 
-fn signer(key: &SigningKey) -> [u8; 20] {
-    address(key.verifying_key())
+/// The address a frame verifier expects for `key`.
+fn signer(key: &TestKey) -> [u8; 20] {
+    key.address()
 }
 
-/// `key`'s recoverable signature over `digest`, as the node writes it.
-fn sign(key: &SigningKey, digest: [u8; 32]) -> String {
-    let (signature, recovery_id) = key.sign_prehash_recoverable(&digest);
-    format!("0x{}{:02x}", hex::encode(signature.to_bytes()), 27 + recovery_id.to_byte())
+/// `key`'s recoverable ECDSA signature over `digest`, as the node writes it.
+fn sign(key: &TestKey, digest: [u8; 32]) -> String {
+    key.sign_ecdsa(digest)
+}
+
+/// `key`'s ECDSA and ML-DSA signatures over `digest`.
+fn sign_both(key: &TestKey, digest: [u8; 32]) -> (String, String) {
+    (key.sign_ecdsa(digest), key.sign_pq(digest))
 }
 
 /// A POST answer: a nonce conflict for an order body.
@@ -211,13 +254,7 @@ fn connection() -> Connection {
 
 /// The first `count` frames of `connection` that `key` signs for `deployment`, `shift` milliseconds
 /// later than a connection with no shift.
-fn frames(
-    key: &SigningKey,
-    deployment: Deployment,
-    connection: Connection,
-    count: u64,
-    shift: u64,
-) -> Vec<SignedFrame> {
+fn frames(key: &TestKey, deployment: Deployment, connection: Connection, count: u64, shift: u64) -> Vec<SignedFrame> {
     let mut previous = [0; 32];
     (0..count)
         .map(|n| {

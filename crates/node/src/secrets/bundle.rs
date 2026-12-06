@@ -83,6 +83,7 @@ impl Bundle {
     }
 
     /// This bundle under `key`'s signature.
+    #[expect(clippy::disallowed_methods, reason = "the operator's key signs with ECDSA until its hybrid key (#1599)")]
     pub fn sign(self, domain: CheckpointDomain, key: &SigningKey) -> SignedBundle {
         let signature = format!("0x{}", hex::encode(eip712::sign(key, &self.digest(domain))));
         SignedBundle { bundle: self, signature }

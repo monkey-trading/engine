@@ -19,7 +19,9 @@ use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 
 use crate::ct_watch::config::WatchedNode;
 use crate::tee::Attestation;
-use crate::verify::{CollateralUnavailable, Options, ReleaseManifest, load_release, verify_attestation};
+use crate::verify::{
+    Bundles, CollateralUnavailable, Options, ReleaseManifest, load_release, naming_alpha_setting, verify_attestation,
+};
 
 /// An attestation is a few KiB of hex.
 const MAX_ATTESTATION_BYTES: usize = 1024 * 1024;
@@ -48,6 +50,8 @@ pub(super) struct AttestationSource {
     root_pem: Option<String>,
     enclaves: BTreeSet<AccountId>,
     allow_mock: bool,
+    /// Whether a v1 bundle is taken: `node.alpha_classical`, never the attestation's say.
+    bundles: Bundles,
 }
 
 /// Accepts any server certificate, checking only its handshake signatures. The attestation, not
@@ -137,6 +141,7 @@ impl AttestationSource {
             root_pem,
             enclaves: node.enclaves.iter().copied().collect(),
             allow_mock,
+            bundles: if node.alpha_classical { Bundles::AlphaClassical } else { Bundles::Hybrid },
         })
     }
 
@@ -184,8 +189,11 @@ impl AttestationSource {
                 kds_base: &self.kds,
                 root_pem: self.root_pem.as_deref(),
                 collateral: None,
+                bundles: self.bundles,
             };
-            let verified = verify_attestation(attestation, &self.release, &options).await?;
+            let verified = verify_attestation(attestation, &self.release, &options)
+                .await
+                .map_err(|e| naming_alpha_setting(e, "node.alpha_classical"))?;
             (verified.enclave_address, verified.tls_public_key_sha256)
         };
         ensure!(

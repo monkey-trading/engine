@@ -204,7 +204,10 @@ fn a_secrets_file_does_not_open_as_keys_nor_keys_as_secrets() {
 
     // Each file, with its fields made to match the other's layout, under the other's name.
     let mut as_keys: serde_json::Value = serde_json::from_slice(&std::fs::read(&secrets_file).unwrap()).unwrap();
-    as_keys["generation"] = 1.into();
+    let keys_format =
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&keys_file).unwrap()).unwrap()["format"].clone();
+    let secrets_format = as_keys["format"].clone();
+    (as_keys["generation"], as_keys["format"]) = (1.into(), keys_format);
     std::fs::write(&keys_file, as_keys.to_string()).unwrap();
     assert!(KeyStore::open(&dir, &keys_sealer, CONFIG, 1).is_err(), "secrets opened as keys");
 
@@ -214,6 +217,7 @@ fn a_secrets_file_does_not_open_as_keys_nor_keys_as_secrets() {
         serde_json::from_slice(&std::fs::read(crate::tee::sealing::file_for(&key_store_dir, &release, 1)).unwrap())
             .unwrap();
     real_keys.as_object_mut().unwrap().remove("generation");
+    real_keys["format"] = secrets_format;
     std::fs::write(&secrets_file, real_keys.to_string()).unwrap();
     let opened = store(&dir);
     assert_eq!(opened.current(), None, "keys opened as secrets");

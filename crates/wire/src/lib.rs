@@ -11,8 +11,12 @@
 //! the chain id, the vault, the connection's challenge, the request hash of the `GET` that opened
 //! the connection, the previous frame's digest (32 zero bytes for the first), the frame's place `n`
 //! on its connection (u64 BE), the node's time (u64 BE), and SHA-256 of the message. No other digest
-//! the enclave key signs starts with either tag. A signature is 65-byte recoverable secp256k1 ECDSA,
+//! the enclave key signs starts with either tag. An ECDSA signature is 65-byte recoverable secp256k1,
 //! `r ‖ s ‖ v` with `v` in {27, 28}, written as `0x` hex.
+//!
+//! A response carries a hybrid signature (`hybrid`): ECDSA in `X-Engine-Signature`, and ML-DSA-65 over
+//! `engine.hybrid.v1 ‖ digest` in `X-Engine-Signature-PQ`, and verifies only with both under the
+//! enclave's attested address and ML-DSA key. Frames carry ECDSA alone.
 //!
 //! A client binds an answer to its own request with a fresh random challenge: the
 //! `X-Engine-Challenge` header of a request, or the `challenge` parameter of a stream connection.
@@ -28,11 +32,16 @@
 //! confirms it with a signed read of the account, under a fresh challenge, before showing it. The
 //! node signs the host's clock only while it is within its drift bound of trusted time.
 
-use k256::ecdsa::signature::hazmat::PrehashVerifier;
-use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
+
+mod hybrid;
+use hybrid::check_ecdsa;
+pub use hybrid::{
+    HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, encode_pq_signature, pq_message,
+    verify_hybrid,
+};
 
 /// The response digest's domain tag.
 pub const RESPONSE_TAG: &[u8] = b"engine.response.v1";
@@ -42,8 +51,10 @@ pub const FRAME_TAG: &[u8] = b"engine.frame.v1";
 pub const FRAME_VERSION: u8 = 1;
 /// The request header that carries the client's challenge, which the signed response echoes.
 pub const CHALLENGE_HEADER: &str = "x-engine-challenge";
-/// The response header that carries the enclave key's signature.
+/// The response header that carries the enclave key's ECDSA signature.
 pub const SIGNATURE_HEADER: &str = "x-engine-signature";
+/// The response header that carries the enclave key's ML-DSA-65 signature, in base64.
+pub const PQ_SIGNATURE_HEADER: &str = "x-engine-signature-pq";
 /// The response header that carries the node's time, in milliseconds since the Unix epoch.
 pub const TIME_HEADER: &str = "x-engine-time";
 /// The response header that carries the log head's seq when the response was made.
@@ -87,6 +98,7 @@ pub struct SentRequest<'a> {
 pub struct Received<'a> {
     pub status: u16,
     pub signature: Option<&'a str>,
+    pub pq_signature: Option<&'a str>,
     pub time: Option<&'a str>,
     pub seq: Option<&'a str>,
     /// The challenge the response echoes.
@@ -149,6 +161,14 @@ pub enum Error {
     OutOfSequence { expected: u64, got: u64 },
     #[error("an earlier frame on this connection failed")]
     ConnectionFailed,
+    #[error("no ML-DSA signature, which the attested identity requires")]
+    MissingPqSignature,
+    #[error("the ML-DSA signature is not 3309 bytes of standard base64")]
+    MalformedPqSignature,
+    #[error("the ML-DSA signature is not the attested key's over these bytes")]
+    WrongPqSigner,
+    #[error("the ML-DSA public key is not 1952 bytes of standard base64")]
+    MalformedPqKey,
 }
 
 /// Why a received frame's text does not verify.
@@ -206,7 +226,7 @@ impl FrameVerifier {
             return Err(Error::OutOfSequence { expected, got: frame.n });
         }
         let digest = frame_digest(&self.deployment, &self.connection, &self.previous, frame.n, frame.time, &frame.msg);
-        check(&self.signer, &digest, &frame.sig)?;
+        check_ecdsa(&self.signer, &digest, &frame.sig)?;
         self.previous = digest;
         self.next = expected.checked_add(1);
         Ok(())
@@ -296,18 +316,20 @@ fn request_hash(method: &str, path_and_query: &str) -> [u8; 32] {
     Sha256::digest([method.as_bytes(), &[0], path_and_query.as_bytes()].concat()).into()
 }
 
-/// Checks that `signature`, from `X-Engine-Signature`, is `signer`'s over `response` for
-/// `deployment`.
+/// Checks that `signature`, from `X-Engine-Signature`, and `pq_signature`, from
+/// `X-Engine-Signature-PQ`, are `signer`'s over `response` for `deployment` (`verify_hybrid`).
 /// Error cases:
-/// - the signature is malformed
-/// - it is not the signer's over this deployment and response
+/// - the ECDSA signature is malformed, or not the signer's over this deployment and response
+/// - the signer carries an ML-DSA key and the ML-DSA signature is absent, malformed, or not that
+///   key's over this deployment and response
 pub fn verify_response(
-    signer: &[u8; 20],
+    signer: &Signer,
     deployment: &Deployment,
     response: &Response<'_>,
     signature: &str,
+    pq_signature: Option<&str>,
 ) -> Result<(), Error> {
-    check(signer, &response_digest(deployment, response), signature)
+    verify_hybrid(signer, &response_digest(deployment, response), signature, pq_signature)
 }
 
 /// Checks a received response as `signer`'s answer to `request`, sent with `challenge`, for
@@ -317,10 +339,9 @@ pub fn verify_response(
 /// - it echoes another challenge than `challenge`
 /// - it carries no `X-Engine-Time`, `X-Engine-Seq`, or `X-Engine-Signature`, or a time or seq that
 ///   is not a decimal number
-/// - its signature is malformed, or not the signer's over this deployment, challenge, request, and
-///   response
+/// - its signatures fail as `verify_response` says
 pub fn verify_received(
-    signer: &[u8; 20],
+    signer: &Signer,
     deployment: &Deployment,
     challenge: &[u8; 32],
     request: &SentRequest<'_>,
@@ -347,38 +368,11 @@ pub fn verify_received(
         request_body: request.body,
         body: received.body,
     };
-    verify_response(signer, deployment, &response, signature)?;
+    verify_response(signer, deployment, &response, signature, received.pq_signature)?;
     Ok(VerifiedResponse { status: received.status, time_ms, head_seq })
 }
 
-/// Checks that `signature` is `signer`'s over `digest`.
-/// Error cases:
-/// - the signature is not `0x` and 65 bytes of hex, `v` is not 27 or 28, or `r` or `s` is out of
-///   range
-/// - it recovers no key, or another key than the signer's
-fn check(signer: &[u8; 20], digest: &[u8; 32], signature: &str) -> Result<(), Error> {
-    let mut bytes = [0u8; 65];
-    let hex = signature.strip_prefix("0x").ok_or(Error::MalformedSignature)?;
-    hex::decode_to_slice(hex, &mut bytes).map_err(|_| Error::MalformedSignature)?;
-    let recovery_id = match bytes[64] {
-        v @ (27 | 28) => RecoveryId::from_byte(v - 27).ok_or(Error::MalformedSignature)?,
-        _ => return Err(Error::MalformedSignature),
-    };
-    let ecdsa = Signature::from_slice(&bytes[..64]).map_err(|_| Error::MalformedSignature)?;
-    let key = VerifyingKey::recover_from_prehash(digest, &ecdsa, recovery_id).map_err(|_| Error::WrongSigner)?;
-    key.verify_prehash(digest, &ecdsa).map_err(|_| Error::WrongSigner)?;
-    if address(&key) != *signer {
-        return Err(Error::WrongSigner);
-    }
-    Ok(())
-}
-
-/// The EVM address of `key`: the last 20 bytes of keccak-256 over the uncompressed point.
-fn address(key: &VerifyingKey) -> [u8; 20] {
-    let point = key.to_sec1_point(false);
-    let hash = Keccak256::digest(&point.as_bytes()[1..]);
-    hash[12..].try_into().expect("keccak-256 has 32 bytes")
-}
-
+#[cfg(test)]
+mod test_keys;
 #[cfg(test)]
 mod tests;

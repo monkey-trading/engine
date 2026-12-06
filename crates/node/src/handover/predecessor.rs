@@ -24,8 +24,9 @@ use crate::handover::evidence::{self, Quoting, same_policy};
 use crate::handover::quorum::ReleaseQuorum;
 use crate::handover::tail::{TailMiss, read_tail, send_tail, tail_report_data};
 use crate::handover::{
-    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, confirmed_digest,
-    ensure_requested_kem, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes, vault_reader,
+    Confirm, Kx, REPLY_TIMEOUT, Reply, Request, bound_report_data, confirm_digest, ensure_requested_kem,
+    ensure_requested_key_set, keys_report_data, receive, request_report_data, seal_keys, send, send_bytes,
+    sign_confirmed, vault_reader,
 };
 use crate::log::{CheckpointDomain, Manifest, SegmentInfo};
 use crate::tee::keys::Head;
@@ -188,6 +189,11 @@ impl<C: CheckpointChain> Predecessor<C> {
             self.serve_secrets(stream, &request, &challenge, &public_key, config_sha256).await;
             return Ok(Served::Unconfirmed);
         }
+        // A successor that cannot read these keys, with their ML-DSA seed, is refused before the stop.
+        if let Err(e) = ensure_requested_key_set(request.key_set) {
+            return Ok(refuse(stream, e).await);
+        }
+        // Derived under the format's tag: a quote over a request that named no format fails the admission below.
         let reads = &request.reads;
         let report_data = match &request.tail {
             Some(tip) => tail_report_data(self.domain, &challenge, &public_key, &config_sha256, reads, tip),
@@ -426,7 +432,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         let digest = B256::from(confirm_digest(self.domain, report_data));
         ensure!(eip712::recover(&digest, &signature) == Some(self.signer), "the confirmation is not the signing key's");
         let key = self.store.keys().enclave_key()?;
-        send(stream, &Reply::Confirmed { signature: key.sign_digest(confirmed_digest(self.domain, report_data)) }).await
+        send(stream, &Reply::Confirmed { signature: sign_confirmed(&key, self.domain, report_data) }).await
     }
 }
 

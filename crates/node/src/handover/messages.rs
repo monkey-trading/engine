@@ -22,6 +22,10 @@ pub(super) struct Challenge {
     /// before X-Wing names none, and a successor from before it refuses a challenge that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) kem: Option<u16>,
+    /// The format of the key set the holder hands over, `KEY_SET_FORMAT`, whose keys carry an ML-DSA-65 seed. A holder
+    /// from before the hybrid identity names none, and a successor from before it refuses a challenge that names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) key_set: Option<u32>,
 }
 
 /// The successor's request: a one-time public key, the config it runs with and, for the keys, the
@@ -37,6 +41,10 @@ pub(super) struct Request {
     /// names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) kem: Option<u16>,
+    /// The key-set format the successor reads, the challenge's, which a holder with the hybrid identity requires for
+    /// the keys (`ensure_requested_key_set`); none to a holder from before it, which refuses the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) key_set: Option<u32>,
     /// The SHA-256 of the successor's config file, hex: with the quote's measurement, its release.
     pub(super) config_sha256: String,
     /// The last seq of the log copy the successor restored from the published archive, if any: the

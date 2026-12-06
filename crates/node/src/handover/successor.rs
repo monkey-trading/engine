@@ -23,8 +23,8 @@ use crate::handover::evidence::{self, CollateralCache, Peer, Quoting};
 use crate::handover::tail::{TailRefused, Tip, Unacknowledged, tail_report_data_in, version_name};
 use crate::handover::{
     CHALLENGE_TIMEOUT, Challenge, Confirm, Finalized, Format, MESSAGE_TIMEOUT, OneTimeKey, REPLY_TIMEOUT, Reply,
-    Request, bound_report_data, confirm_digest, confirmed_digest, keys_report_data_in, member_digest, open_keys,
-    receive, receive_bytes, request_report_data_in, send,
+    Request, bound_report_data, confirmed_digest, keys_report_data_in, open_keys, receive, receive_bytes,
+    request_report_data_in, requested_key_set, send, sign_confirm,
 };
 use crate::log::{CheckpointDomain, LogEntry, Manifest, SegmentInfo, segment_seq};
 use crate::metrics::Metrics;
@@ -178,6 +178,7 @@ pub(super) async fn ask(
         .await
         .context("the predecessor sent no challenge in time")??;
     let format = Format::of_holder(challenge.kem)?;
+    let key_set = requested_key_set(challenge.key_set)?;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -187,20 +188,23 @@ pub(super) async fn ask(
         .context("the predecessor's challenge is not 32 bytes of hex")?;
     let reads = version_name(ProtocolVersion::LATEST);
     let request = match tip {
-        Some(tip) => tail_report_data_in(format, domain, &challenge, &public, (&cfg.file_sha256, &reads), tip),
-        None => request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256, &reads),
+        Some(tip) => {
+            tail_report_data_in((format, key_set), domain, &challenge, &public, (&cfg.file_sha256, &reads), tip)?
+        }
+        None => request_report_data_in((format, key_set), domain, &challenge, &public, &cfg.file_sha256, &reads)?,
     };
     let request = match binding {
         Some(binding) => bound_report_data(domain, &request, binding),
         None => request,
     };
-    let standby_signature = requester.map(|requester| requester.key.sign(member_digest(domain, &request)).to_string());
+    let standby_signature = requester.map(|requester| requester.sign_request(domain, &request).to_string());
     let admission = requester.and_then(|requester| requester.admission.clone());
     let evidence = evidence::produce_with(&quoting, attestor, platform, request, Some(&collateral)).await?;
     let config_sha256 = hex::encode(cfg.file_sha256);
     let request_message = Request {
         public_key: hex::encode(&public),
         kem: format.kem(),
+        key_set,
         config_sha256,
         log_tip,
         tail: tip.cloned(),
@@ -319,7 +323,7 @@ pub(super) async fn confirm(
     enclave: &EnclaveKey,
     address: &str,
 ) -> anyhow::Result<()> {
-    let confirm = Confirm { signature: enclave.sign_digest(confirm_digest(domain, request)) };
+    let confirm = Confirm { signature: sign_confirm(enclave, domain, request) };
     let confirmed = async {
         send(stream, &confirm).await?;
         match timeout(MESSAGE_TIMEOUT, receive(stream)).await?? {

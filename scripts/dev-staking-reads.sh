@@ -21,7 +21,7 @@ engine="${CARGO_TARGET_DIR:-$root/target}/debug/engine"
 read -r signer chain_id vault < "$answers/deployment"
 count=0
 while IFS=$'\t' read -r n challenge path; do
-  "$engine" verify-response --signer "$signer" --chain-id "$chain_id" --vault "$vault" \
+  "$engine" verify-response --signer "$signer" --pq-key "$answers/pq_key" --chain-id "$chain_id" --vault "$vault" \
     --challenge "$challenge" --path "$path" --headers "$answers/$n.headers" --body "$answers/$n.body"
   count=$((count + 1))
 done < "$answers/answers"

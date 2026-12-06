@@ -13,6 +13,7 @@ use alloy::primitives::{Address, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, bail, ensure};
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 use sha2::{Digest as _, Sha256};
 use tokio::time::{sleep, timeout};
 
@@ -92,7 +93,8 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     // A first boot seals new keys the vault does not name: the node serves only its attestation
     // until the timelock registers them.
     old.spawn(Keys::New)?;
-    let signer = old.attested_signer().await?;
+    let identity = old.attested_identity().await?;
+    let signer = identity.0;
     ensure!(signer != chain.signer, "new keys reused the published development key");
     let attestation_only = Client::new(old.logged_port(&[ATTESTATION_UP])?.context("attestation port")?, chain.vault)?;
     ensure!(attestation_only.get("/v1/markets").await.is_err(), "a node the vault does not name served its API");
@@ -123,7 +125,7 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     old.stop().await?;
     old.spawn(Keys::Sealed)?;
     old.ready().await?;
-    ensure!(old.attested_signer().await? == signer, "a restart changed the attested signer");
+    ensure!(old.attested_identity().await? == identity, "a restart changed the attested address or ML-DSA key");
     old.wait_withdrawals_enabled(0).await?;
     let signed = entries(&data.join("log"))?
         .into_iter()
@@ -180,7 +182,7 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     new.spawn(Keys::From(old.handover_port()?))?;
     ensure!(old.exited().await?.success(), "the old release did not exit cleanly once it handed over");
     new.ready().await?;
-    ensure!(new.attested_signer().await? == signer, "the upgrade attests another signer");
+    ensure!(new.attested_identity().await? == identity, "the upgrade attests another address or ML-DSA key");
     ensure!(new.logged("took the delivered secrets from the running release")?, "the secrets did not move");
     let status = new.secrets_status().await?;
     ensure!((status.sealed_version, status.running_version) == (Some(1), Some(1)), "after the upgrade: {status:?}");
@@ -206,7 +208,7 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     old.spawn(Keys::From(new.handover_port()?))?;
     ensure!(new.exited().await?.success(), "the upgrade did not exit cleanly once it handed the keys back");
     old.ready().await?;
-    ensure!(old.attested_signer().await? == signer, "the release named again attests another signer");
+    ensure!(old.attested_identity().await? == identity, "the release named again attests another identity");
     let resealed = file_for(&data.join("keys"), &old.release, again);
     ensure!(!sealed.exists() && resealed.exists(), "the keys were not sealed afresh in the new generation alone");
 
@@ -223,7 +225,7 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     copy.spawn(Keys::Sealed)?;
     old.ready().await?;
     copy.ready().await?;
-    ensure!(copy.attested_signer().await? == signer, "the copy attests another signer");
+    ensure!(copy.attested_identity().await? == identity, "the copy attests another identity");
     old.wait_withdrawals_enabled(0).await?;
     copy.wait_withdrawals_enabled(0).await?;
     let (old_request, copy_request) =
@@ -281,7 +283,8 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
          refuses without --new-key; a config governance has not named opens nothing; an upgrade it names takes \
          the keys, the outstanding withdrawal pays, and the superseded release no longer opens its own, nor does \
          it once named again, when it takes the keys afresh; a second copy stops on the checkpoint conflict; \
-         the delivered secrets survive the restart and move first with the upgrade"
+         the delivered secrets survive the restart and move first with the upgrade; the attested ML-DSA key \
+         stays with the address throughout"
     );
     Ok(())
 }
@@ -393,18 +396,22 @@ impl ReleaseNode {
         self.child.as_mut().is_some_and(|child| child.check().is_ok())
     }
 
-    /// The address the node's attestation names, once it serves one.
+    /// The identity the node's attestation names, once it serves one: the address, and the ML-DSA-65
+    /// key whose id its v2 bundle binds.
     /// Error cases:
     /// - the process exits, or serves no attestation in time
-    async fn attested_signer(&mut self) -> anyhow::Result<AccountId> {
+    /// - the attestation is not a v2 bundle of an address and an ML-DSA key
+    async fn attested_identity(&mut self) -> anyhow::Result<(AccountId, PqPublicKey)> {
         timeout(LOADED_WAIT, async {
             loop {
                 self.child.as_mut().context("no running process")?.check()?;
                 if let Some(port) = self.logged_port(&[API_UP, ATTESTATION_UP])?
                     && let Ok(attestation) = Client::new(port, self.vault)?.get("/v1/attestation").await
                 {
-                    let address = attestation["enclave_address"].as_str().context("attested address")?;
-                    return Ok(address.parse::<AccountId>()?);
+                    let attestation: engine_verify::Attestation = serde_json::from_value(attestation)?;
+                    let bundle = engine_verify::verify_mock_attestation(&attestation)?;
+                    let pq = bundle.pq_public_key.context("the attestation binds no ML-DSA key")?;
+                    return Ok((AccountId(bundle.enclave_address), pq));
                 }
                 sleep(Duration::from_millis(100)).await;
             }

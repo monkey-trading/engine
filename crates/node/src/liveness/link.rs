@@ -459,7 +459,7 @@ impl<C: StandbyChain + Send + 'static> Server<C> {
             Request::Status { epoch, nonce } => {
                 let status = self.copy.status(*epoch)?;
                 let (chain_id, vault) = self.deployment;
-                let signature = self.standby.sign(status.digest(chain_id, vault, self.member, &nonce.0));
+                let signature = self.standby.sign_status(&status, (chain_id, vault), self.member, &nonce.0);
                 Ok(Reply::Status { member: self.member, status, signature })
             }
             Request::Entries { after } => Ok(Reply::Entries { entries: self.copy.entries(*after).await? }),

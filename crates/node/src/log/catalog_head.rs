@@ -163,11 +163,8 @@ impl CatalogHeadAuthority {
         }
         let body =
             CatalogHeadBody { format: HEAD_FORMAT, codec: CODEC, domain: self.trust.domain.clone(), nonce, catalog };
-        let certificate = CatalogHeadCertificate {
-            signer: self.key.address(),
-            signature: self.key.sign_digest(head_digest(&body)?),
-            body,
-        };
+        let certificate =
+            CatalogHeadCertificate { signer: self.key.address(), signature: sign_head(&self.key, &body)?, body };
         let verified = certificate.verify(&self.trust)?;
         self.publication.publish(self.stable.as_ref().map(|h| &h.0), &certificate)?;
         self.stable = Some(verified.clone());
@@ -185,6 +182,14 @@ pub fn read_catalog_head(
     let bytes = source.read()?.context("catalog head unavailable")?;
     ensure!(bytes.len() <= MAX_HEAD_BYTES, "catalog head too large");
     serde_json::from_slice::<CatalogHeadCertificate>(&bytes)?.verify(trust)
+}
+
+/// The enclave key's signature over a catalog head's body.
+/// Error cases:
+/// - the body does not encode (see `head_digest`)
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
+fn sign_head(key: &EnclaveKey, body: &CatalogHeadBody) -> anyhow::Result<String> {
+    Ok(key.sign_digest(head_digest(body)?))
 }
 
 /// Hashes the canonical typed payload with a distinct catalog-head signature domain.

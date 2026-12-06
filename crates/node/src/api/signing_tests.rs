@@ -1,5 +1,6 @@
-//! Signed answers: what the response signature covers, which responses carry one, the time they
-//! carry, and that the node's signatures are the published vectors' byte for byte.
+//! Signed answers: what the response signatures cover, which responses carry them, the time they
+//! carry, that a response verifies only with its ML-DSA half, and that the node's ECDSA signatures
+//! are the published vectors' byte for byte, and its ML-DSA ones verify under the vectors' key.
 
 use super::*;
 use std::net::SocketAddr;
@@ -11,8 +12,8 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL, ORIGIN};
 use axum::http::{HeaderMap, Request as HttpRequest};
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, Error, SEQ_HEADER, SIGNATURE_HEADER, SignedFrame, TIME_HEADER,
-    verify_response,
+    CHALLENGE_HEADER, Connection, Deployment, Error, PQ_SIGNATURE_HEADER, SEQ_HEADER, SIGNATURE_HEADER, SignedFrame,
+    Signer, TIME_HEADER, verify_response,
 };
 use governor::Quota;
 use governor::clock::DefaultClock;
@@ -123,7 +124,40 @@ async fn a_malformed_challenge_gets_an_unsigned_400() {
     for bad in [&CHALLENGE[1..], &format!("{CHALLENGE}0"), &format!("0x{}", &CHALLENGE[2..]), &"zz".repeat(32), ""] {
         let (status, headers, _) = call(&app, "GET", "/v1/markets", Some(bad), Body::empty()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
-        assert!(!headers.contains_key(SIGNATURE_HEADER), "{bad:?}");
+        assert!(!headers.contains_key(SIGNATURE_HEADER) && !headers.contains_key(PQ_SIGNATURE_HEADER), "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_verifies_only_with_the_ml_dsa_half_its_identity_names() {
+    let (_node, app) = node("hybrid", &dev_config().api);
+    let (status, headers, body) = call(&app, "GET", "/v1/markets", Some(CHALLENGE), Body::empty()).await;
+    let (_, other_headers, _) = call(&app, "GET", "/v1/house", Some(CHALLENGE), Body::empty()).await;
+    let sent = ("GET", "/v1/markets", &b""[..]);
+    assert_eq!(verify(sent, parse(CHALLENGE), status, &headers, &body), Ok(()));
+    let pq = headers[PQ_SIGNATURE_HEADER].to_str().unwrap().to_owned();
+    assert_eq!(pq.len(), 4412);
+    let mut altered = pq.clone().into_bytes();
+    altered[0] = if altered[0] == b'A' { b'B' } else { b'A' };
+    let with_pq = |pq: Option<&str>| {
+        let mut changed = headers.clone();
+        changed.remove(PQ_SIGNATURE_HEADER);
+        if let Some(pq) = pq {
+            changed.insert(PQ_SIGNATURE_HEADER, pq.parse().unwrap());
+        }
+        changed
+    };
+    for (what, changed, error) in [
+        ("stripped", with_pq(None), Error::MissingPqSignature),
+        ("altered", with_pq(Some(std::str::from_utf8(&altered).unwrap())), Error::WrongPqSigner),
+        (
+            "swapped from another answer",
+            with_pq(other_headers[PQ_SIGNATURE_HEADER].to_str().ok()),
+            Error::WrongPqSigner,
+        ),
+        ("truncated", with_pq(Some(&pq[4..])), Error::MalformedPqSignature),
+    ] {
+        assert_eq!(verify(sent, parse(CHALLENGE), status, &changed, &body), Err(error), "an ML-DSA half {what}");
     }
 }
 
@@ -152,7 +186,7 @@ async fn self_authenticating_routes_and_refusals_outside_the_signer_carry_no_sig
     let (_node, app) = node("unsigned", &api);
     for target in ["/v1/health", "/v1/attestation", "/v1/attestation/collateral", "/v1/archive/manifest.json"] {
         let (_, headers, _) = call(&app, "GET", target, Some(CHALLENGE), Body::empty()).await;
-        assert!(!headers.contains_key(SIGNATURE_HEADER), "{target}");
+        assert!(!headers.contains_key(SIGNATURE_HEADER) && !headers.contains_key(PQ_SIGNATURE_HEADER), "{target}");
     }
     // The body read refuses an oversized body before the signer sees the request.
     let too_large = Body::from(vec![b' '; api.max_body_bytes.get() + 1]);
@@ -198,7 +232,7 @@ async fn a_listed_origin_can_read_a_signed_answer_and_gets_its_preflight_unsigne
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], origin);
     let exposed = headers[ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap().to_ascii_lowercase();
-    for name in [SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER] {
+    for name in [SIGNATURE_HEADER, PQ_SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER] {
         assert!(exposed.split(", ").any(|exposed| exposed == name), "{name} is not exposed: {exposed}");
     }
     assert_eq!(verify(("GET", "/v1/markets", b""), parse(CHALLENGE), status, &headers, &body), Ok(()));
@@ -224,7 +258,7 @@ async fn an_answer_is_signed_at_the_host_clock_only_while_trusted_time_bounds_it
         for (target, expected) in [("/v1/markets", StatusCode::OK), ("/v1/no-such-route", StatusCode::NOT_FOUND)] {
             let (status, headers, _) = call(&app, "GET", target, Some(CHALLENGE), Body::empty()).await;
             assert_eq!(status, expected, "{when}: {target}");
-            for name in [SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER] {
+            for name in [SIGNATURE_HEADER, PQ_SIGNATURE_HEADER, TIME_HEADER, SEQ_HEADER, CHALLENGE_HEADER] {
                 assert!(!headers.contains_key(name), "{when}: {target} carries {name}");
             }
             assert_eq!(headers[CACHE_CONTROL], "no-store", "{when}: {target}");
@@ -255,7 +289,10 @@ async fn an_answer_is_signed_at_the_host_clock_only_while_trusted_time_bounds_it
 #[test]
 fn the_node_signs_the_published_vectors_byte_for_byte() {
     let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
-    assert_eq!(vectors["signer"].as_str(), Some(EnclaveKey::test_key().address_hex().as_str()));
+    let key = EnclaveKey::test_key();
+    assert_eq!(vectors["signer"].as_str(), Some(key.address_hex().as_str()));
+    assert_eq!(vectors["pq_public_key"].as_str(), Some(&key.pq_public_key().to_base64()[..]));
+    let signer = Signer::hybrid(key.address(), key.pq_public_key().clone());
     let signing_for = |v: &serde_json::Value| {
         let vault: AccountId = v["vault"].as_str().unwrap().parse().unwrap();
         let chain_id = v["chain_id"].as_u64().unwrap();
@@ -275,7 +312,17 @@ fn the_node_signs_the_published_vectors_byte_for_byte() {
             request_body: v["request_body"].as_str().unwrap().as_bytes(),
             body: v["body"].as_str().unwrap().as_bytes(),
         };
-        assert_eq!(signing_for(v).sign_response(&response), v["signature"].as_str().unwrap(), "{}", v["name"]);
+        let signed = signing_for(v).sign_response(&response).unwrap();
+        assert_eq!(signed.ecdsa, v["signature"].as_str().unwrap(), "{}", v["name"]);
+        // The ML-DSA half is hedged, so it verifies rather than repeats the vector's bytes.
+        let vault: AccountId = v["vault"].as_str().unwrap().parse().unwrap();
+        let deployment = Deployment { chain_id: v["chain_id"].as_u64().unwrap(), vault: vault.0 };
+        assert_eq!(
+            verify_response(&signer, &deployment, &response, &signed.ecdsa, Some(&signed.pq)),
+            Ok(()),
+            "{}",
+            v["name"]
+        );
     }
     let connections = vectors["connections"].as_array().unwrap();
     let mut frames = 0;
@@ -309,6 +356,7 @@ pub(super) fn state(node: &TestSequencer, dir: &Path, api: &crate::config::ApiSe
         enclave_address: EnclaveKey::test_key().address(),
         config_sha256: [0; 32],
         tls_public_key_sha256: [0; 32],
+        pq_public_key: None,
     };
     ApiState {
         protocol: engine_core::protocol::ProtocolVersion::V23,
@@ -384,7 +432,10 @@ pub(super) fn verify(
     let cfg = dev_config();
     let deployment =
         Deployment { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse::<AccountId>().unwrap().0 };
-    verify_response(&EnclaveKey::test_key().address(), &deployment, &response, &header(SIGNATURE_HEADER))
+    let key = EnclaveKey::test_key();
+    let signer = Signer::hybrid(key.address(), key.pq_public_key().clone());
+    let pq = headers.get(PQ_SIGNATURE_HEADER).map(|value| value.to_str().unwrap().to_owned());
+    verify_response(&signer, &deployment, &response, &header(SIGNATURE_HEADER), pq.as_deref())
 }
 
 fn hourly(rate: RateLimit) -> Quota {

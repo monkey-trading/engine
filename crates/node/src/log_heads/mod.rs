@@ -422,8 +422,7 @@ impl<R: HeadsChain> Poster<R> {
                 }
                 let Some(next) = v2::next(&turn, bound, keys, inputs) else { continue };
                 anchors.record(next.head.seq, next.head.link);
-                let digest = next.digest(self.domain.chain_id, Address::from(self.domain.vault.0), epoch);
-                let signature = self.key.sign_digest(digest);
+                let signature = sign_v2(&self.key, &next, self.domain, epoch);
                 last_signed = last_signed.max(next.signed_at);
                 let (paced_v2, first_head) = (posted_v2_at, first_head_due);
                 (posted_at, posted_v2_at, first_head_due) = (Some(tick), Some(tick), false);
@@ -486,4 +485,10 @@ impl<R: HeadsChain> Poster<R> {
             }
         }
     }
+}
+
+/// The enclave key's signature over `head`, a v2 log head, for `domain` under signer `epoch`.
+#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid log heads (#1601)")]
+fn sign_v2(key: &EnclaveKey, head: &HeadV2, domain: CheckpointDomain, epoch: u64) -> String {
+    key.sign_digest(head.digest(domain.chain_id, Address::from(domain.vault.0), epoch))
 }

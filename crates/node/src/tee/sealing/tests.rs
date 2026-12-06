@@ -109,7 +109,7 @@ fn any_altered_field_of_the_file_refuses_to_open() {
         let mut sealed: serde_json::Value = serde_json::from_slice(&original).unwrap();
         sealed[field] = match field {
             "tcb" | "generation" => (sealed[field].as_u64().unwrap() + 1).into(),
-            "format" => 2.into(),
+            "format" => 3.into(),
             _ => flip_hex(sealed[field].as_str().unwrap()),
         };
         std::fs::write(&path, serde_json::to_vec(&sealed).unwrap()).unwrap();
@@ -117,6 +117,20 @@ fn any_altered_field_of_the_file_refuses_to_open() {
     }
     std::fs::write(&path, b"{\"format\":1}").unwrap();
     assert!(KeyStore::open(&dir, &sealer, CONFIG, GEN).is_err(), "a truncated file opened");
+}
+
+#[test]
+fn a_file_of_the_format_before_the_hybrid_identity_is_refused_by_its_format() {
+    let dir = scratch_dir("sealing-format-1");
+    let sealer = MockSealer { launch_digest: RELEASE };
+    KeyStore::create(&dir, &sealer, CONFIG, GEN, KeySet::generate().unwrap()).unwrap();
+    let path = file_for(&dir, &Release { launch_digest: RELEASE, config_sha256: CONFIG }, GEN);
+    let mut sealed: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(sealed["format"], 2);
+    sealed["format"] = 1.into();
+    std::fs::write(&path, serde_json::to_vec(&sealed).unwrap()).unwrap();
+    let err = KeyStore::open(&dir, &sealer, CONFIG, GEN).err().expect("a format 1 file opened");
+    assert!(format!("{err:#}").ends_with("has format 1, not 2"), "{err:#}");
 }
 
 #[test]

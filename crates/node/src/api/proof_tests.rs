@@ -306,6 +306,7 @@ impl Node {
             enclave_address: key.address(),
             config_sha256: [0; 32],
             tls_public_key_sha256: [0; 32],
+            pq_public_key: None,
         };
         let state = ApiState {
             protocol: engine_core::protocol::ProtocolVersion::V23,

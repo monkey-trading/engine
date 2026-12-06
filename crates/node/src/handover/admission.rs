@@ -55,8 +55,17 @@ pub(crate) struct Requester {
     pub admission: Option<Admission>,
 }
 
+impl Requester {
+    /// The standby key's signature over a handover or secrets request's report data (`member_digest`).
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
+    pub(crate) fn sign_request(&self, domain: CheckpointDomain, request: &[u8; 64]) -> Signature {
+        self.key.sign(super::member_digest(domain, request))
+    }
+}
+
 impl Admission {
     /// `key`, of an enclave running `release`, admitted by `signer` for `domain`.
+    #[expect(clippy::disallowed_methods, reason = "an admin key signs with ECDSA until the hybrid admin key (#1599)")]
     pub(crate) fn sign(signer: &SigningKey, domain: CheckpointDomain, key: AccountId, release: [u8; 32]) -> Self {
         let release = B256::from(release);
         Self { key, release, signature: eip712::sign(signer, &digest(domain, key, release)) }

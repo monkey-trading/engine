@@ -1,6 +1,7 @@
 //! Verification with no IO: the fixture chain and report build complete quotes, the collateral is
 //! passed in as a node would relay it, and every date is checked at the `now` each test chooses.
 
+mod bundles;
 mod chain;
 mod cpu_models;
 mod releases;
@@ -9,7 +10,8 @@ mod versions;
 
 use crate::fixtures::*;
 use crate::{
-    Attestation, RelayedCollateral, ReleaseManifest, SnpReport, VerifiedAttestation, verify_attestation, verify_quote,
+    Attestation, Bundles, RelayedCollateral, ReleaseManifest, SnpReport, VerifiedAttestation, verify_attestation,
+    verify_quote,
 };
 
 #[test]
@@ -116,7 +118,7 @@ fn a_mock_quote_never_verifies_and_reads_only_on_the_mock_path() {
     assert!(crate::verify_mock_attestation(&real).is_err());
     let mut other = crate::MOCK_QUOTE_MARKER.to_vec();
     other.extend_from_slice(&[0u8; 64]);
-    let err = crate::verify_mock_attestation(&attestation(&enclave.bundle, &other)).err().expect("other report data");
+    let err = crate::verify_mock_attestation(&attestation(&enclave.bundle, &other)).expect_err("other report data");
     assert_eq!(err.to_string(), "the quote is not a mock quote for the report data");
 }
 
@@ -157,7 +159,19 @@ fn verify(
     collateral: &RelayedCollateral,
     now: i64,
 ) -> anyhow::Result<VerifiedAttestation> {
-    verify_attestation(attestation, releases, collateral, Some(&pem_wrap(&collateral.root, "CERTIFICATE")), now)
+    verify_as(attestation, releases, collateral, now, Bundles::Hybrid)
+}
+
+/// `verify` with the bundles a deployment takes.
+fn verify_as(
+    attestation: &Attestation,
+    releases: &[ReleaseManifest],
+    collateral: &RelayedCollateral,
+    now: i64,
+    bundles: Bundles,
+) -> anyhow::Result<VerifiedAttestation> {
+    let root = pem_wrap(&collateral.root, "CERTIFICATE");
+    verify_attestation(attestation, releases, collateral, Some(&root), now, bundles)
 }
 
 /// A fixed time inside every fixture's window: 2027-01-01.

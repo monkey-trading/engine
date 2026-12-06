@@ -48,7 +48,7 @@ async fn dev_scenario_the_operator_list_and_distribution_history_are_signed_read
     let enclave = Arc::new(EnclaveKey::generate());
     let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
     chain.deploy_lens().await;
-    let signer = AccountId(enclave.address());
+    let signer = engine_wire::Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;
     let mut answers = Answers::new(signer, AccountId(chain.vault.into()));
 
@@ -192,13 +192,13 @@ async fn dev_scenario_the_operator_list_and_distribution_history_are_signed_read
 struct Answers {
     n: u32,
     dir: Option<PathBuf>,
-    /// The deployment the node signs for: its enclave address, and the vault on the scenario's chain.
-    signer: AccountId,
+    /// The deployment the node signs for: its enclave identity, and the vault on the scenario's chain.
+    signer: engine_wire::Signer,
     vault: AccountId,
 }
 
 impl Answers {
-    fn new(signer: AccountId, vault: AccountId) -> Self {
+    fn new(signer: engine_wire::Signer, vault: AccountId) -> Self {
         let dir = std::env::var_os("STAKING_READS_ANSWERS").map(PathBuf::from);
         if let Some(dir) = &dir {
             std::fs::create_dir_all(dir).unwrap();
@@ -206,10 +206,14 @@ impl Answers {
         Self { n: 0, dir, signer, vault }
     }
 
-    /// Writes what `engine verify-response` needs about the deployment.
+    /// Writes what `engine verify-response` needs about the deployment: the enclave's address, the
+    /// chain and vault, and beside them its ML-DSA-65 key.
     fn finish(&self) {
         let Some(dir) = &self.dir else { return };
-        std::fs::write(dir.join("deployment"), format!("{} {CHAIN_ID} {}\n", self.signer, self.vault)).unwrap();
+        let address = AccountId(self.signer.address());
+        std::fs::write(dir.join("deployment"), format!("{address} {CHAIN_ID} {}\n", self.vault)).unwrap();
+        let pq = self.signer.pq_key().expect("the scenario's enclave is hybrid");
+        std::fs::write(dir.join("pq_key"), pq.to_base64()).unwrap();
     }
 }
 
@@ -232,7 +236,7 @@ impl Node {
         std::fs::write(&header_file, saved).unwrap();
         std::fs::write(&body_file, &body).unwrap();
         let expected = Expected {
-            signer: answers.signer,
+            signer: answers.signer.clone(),
             chain_id: CHAIN_ID,
             vault: answers.vault,
             challenge: crate::verify::parse_challenge_arg(&challenge).unwrap(),

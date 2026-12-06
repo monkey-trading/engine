@@ -1,5 +1,8 @@
 //! Explicit signed inputs for current-protocol financial scenarios.
 
+// Clients and the screening source sign with ECDSA; the crate's rule covers the enclave's signatures.
+#![allow(clippy::disallowed_methods, reason = "a test signs as wallets and the screening source do")]
+
 use engine_core::access::{
     AccessDeposit, AccessEvidence, AccessPolicy, EligibilityClass, EligibilityRequest, Jurisdiction, SanctionsStatus,
     Screening,

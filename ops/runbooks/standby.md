@@ -110,8 +110,11 @@ trading server or with the operator.
    Bergamo or Siena host, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin) describes.
    `verify-attestation` exits with status 0, and the last command prints the enclave address to put
-   in `enclave`. **Keep `op.json` and the release manifest.** A replay across a change of signer
-   needs one attestation per signer.
+   in `enclave`. For the alpha deployment, whose releases from before the hybrid identity attest v1
+   bundles, add `--classical-only`. Never add it for another deployment, whose attestations are v2
+   bundles: the flag lets a server drop its ML-DSA key by serving an earlier attestation of the same
+   address. **Keep `op.json` and the release manifest.** A replay across a change of signer needs one
+   attestation per signer.
 
 3. Start the standby. On this ordinary host, the webhook URLs come from the environment.
 
@@ -293,10 +296,12 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
       --attestation new.json --release release.toml --processor <name>
     ```
 
-    `new.json` is the new enclave's attestation, `release.toml` is your release's manifest, and
-    `<name>` is the product under which AMD's key distribution service issues the host's
-    certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. The replay ends with
-    `verified:`.
+    `new.json` is the new enclave's attestation, `release.toml` is your release's manifest, and `<name>`
+    is the product under which AMD's key distribution service issues the host's certificates: `Milan`, or
+    `Genoa` for a Genoa, Bergamo or Siena host. The replay ends with `verified:`. For the alpha
+    deployment, whose releases from before the hybrid identity attest v1 bundles, add `--classical-only`.
+    Never add it for another deployment, whose attestations are v2 bundles: the flag lets a server drop
+    its ML-DSA key by serving an earlier attestation of the same address.
 
 11. Take over the admin key. From the promotion's effective time, the seven-day notice plus the
     finality margin, your admin key is the operator's. Until then, administrative instructions stay

@@ -201,8 +201,22 @@ impl StandbyKeys {
     }
 
     /// Signs `digest` as it is, with no message prefix: 65-byte `r || s || v`, `v` in {27, 28}.
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
     pub(crate) fn sign(&self, digest: [u8; 32]) -> Signature {
         self.signing.sign_digest(digest).parse().expect("sign_digest writes 65 bytes of 0x hex")
+    }
+
+    /// The signature over a member's copy's `status` for the deployment of `chain_id` and `vault`, in
+    /// answer to `nonce`, which the operator's liveness rule asks for.
+    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid standby keys (#1598)")]
+    pub(crate) fn sign_status(
+        &self,
+        status: &crate::liveness::Status,
+        (chain_id, vault): (u64, alloy::primitives::Address),
+        member: AccountId,
+        nonce: &[u8; 32],
+    ) -> Signature {
+        self.sign(status.digest(chain_id, vault, member, nonce))
     }
 
     /// The TLS key the member would serve with once promoted, which its standby certificate is for.

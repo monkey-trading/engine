@@ -66,16 +66,21 @@ keeps the host from altering the rate of its clock.
 
 ## Attestation
 
-`GET /v1/attestation` returns the attestation report, its 64 bytes of report data, and the bundle
-that the report data commits to. Bytes 0 to 32 of the report data are the SHA-256 of the bundle,
-and bytes 32 to 64 are zero. The bundle is 105 bytes long:
+`GET /v1/attestation` returns the attestation report, its 64 bytes of report data, the bundle that
+the report data commits to, and the enclave's ML-DSA-65 public key in base64. Bytes 0 to 32 of the
+report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bundle is 137 bytes long:
 
 | Bytes | Content |
 | --- | --- |
-| 0..21 | The ASCII domain tag `engine.attestation.v1`, which names this layout |
+| 0..21 | The ASCII domain tag `engine.attestation.v2`, which names this layout |
 | 21..41 | The enclave address that signs checkpoints and withdrawals |
 | 41..73 | The SHA-256 of the configuration file, as `sha256sum config.toml` prints it |
 | 73..105 | The SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS certificate, which clients pin |
+| 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
+
+A release from before ML-DSA keys attests the first four rows alone, 105 bytes under the tag
+`engine.attestation.v1`. `engine verify-attestation` accepts it only with `--classical-only`, which is
+for the alpha deployment alone, and refuses it for every other deployment.
 
 `engine verify-attestation` accepts a report only when all of the following hold:
 

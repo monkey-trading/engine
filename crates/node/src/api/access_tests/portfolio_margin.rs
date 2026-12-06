@@ -107,8 +107,9 @@ async fn verified(node: &Node, answers: &mut u8, account: AccountId) -> Value {
     std::fs::write(&header_file, format!("HTTP/1.1 {status}\r\n{saved}\r\n")).unwrap();
     std::fs::write(&body_file, &body).unwrap();
     let cfg = dev_config();
+    let key = EnclaveKey::test_key();
     let expected = Expected {
-        signer: AccountId(EnclaveKey::test_key().address()),
+        signer: engine_wire::Signer::hybrid(key.address(), key.pq_public_key().clone()),
         chain_id: cfg.custody.chain_id,
         vault: cfg.custody.vault.parse().unwrap(),
         challenge: parse_challenge_arg(&challenge).unwrap(),
