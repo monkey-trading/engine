@@ -304,7 +304,7 @@ async fn a_failed_index_write_stops_the_history_task() {
 fn a_write_outlasts_a_lock_held_past_one_busy_wait() {
     let path = file(&index_dir("busy-retry"));
     let mut writer = Writer::open(&path, ms(RETENTION)).unwrap().0;
-    writer.wait_for_locks(Duration::from_millis(20), Duration::from_secs(30));
+    writer.wait_for_locks(Duration::from_secs(30), Arc::default());
     let lock = Connection::open(&path).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     // Many busy waits long, so a writer that gave up after one would fail.
@@ -320,9 +320,30 @@ fn a_write_outlasts_a_lock_held_past_one_busy_wait() {
 fn a_write_still_fails_once_a_lock_outlasts_its_whole_wait() {
     let path = file(&index_dir("busy-fails"));
     let mut writer = Writer::open(&path, ms(RETENTION)).unwrap().0;
-    writer.wait_for_locks(Duration::from_millis(20), Duration::from_millis(200));
+    writer.wait_for_locks(Duration::from_millis(200), Arc::default());
     let lock = Connection::open(&path).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     let error = writer.write(&sample_log()).unwrap_err();
     assert!(transient(&error), "{error:#}");
+}
+
+#[test]
+fn a_stop_ends_the_wait_for_a_held_lock_at_once() {
+    let path = file(&index_dir("busy-stop"));
+    let mut writer = Writer::open(&path, ms(RETENTION)).unwrap().0;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    writer.wait_for_locks(Duration::from_secs(300), stop.clone());
+    let lock = Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        stop.store(true, std::sync::atomic::Ordering::Release);
+    });
+    let started = std::time::Instant::now();
+    assert_eq!(writer.write(&sample_log()).unwrap(), None, "nothing is written");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    stopper.join().unwrap();
+    lock.execute_batch("ROLLBACK").unwrap();
+    drop(writer);
+    assert!(Writer::open(&path, ms(RETENTION)).unwrap().1.is_none(), "the stopped write left the index as it was");
 }

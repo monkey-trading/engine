@@ -9,6 +9,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
@@ -60,9 +61,10 @@ const PAGE_OF_KIND: &str = "SELECT seq, idx, ts, event FROM events INDEXED BY ev
 const WRITE_BATCH: usize = 1024;
 /// How long a connection waits on another's lock before it fails.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a write keeps retrying its transaction's start while another connection holds the file's
-/// write lock. Past it the write fails, and the history owner stops, so it outlasts a stalled disk
-/// by minutes rather than seconds.
+/// How long one attempt to start a write waits on the lock, which bounds how soon a stop is seen.
+const WRITE_ATTEMPT: Duration = Duration::from_millis(250);
+/// How long a write retries its start while another connection holds the write lock, past which the
+/// write fails and the history owner stops.
 const WRITE_WAIT: Duration = Duration::from_secs(300);
 /// Pages read at once, each on its own connection.
 const MAX_READS: usize = 16;
@@ -88,6 +90,8 @@ pub(super) struct Writer {
     schema: Vec<SchemaRow>,
     /// How long `write_derived` retries on a lock before it fails.
     write_wait: Duration,
+    /// Set when the history stops, which ends the wait for a lock.
+    stop: Arc<AtomicBool>,
 }
 
 /// What the index has taken: the last command, and the retention its rows were pruned under.
@@ -171,14 +175,19 @@ impl Writer {
             })
             .transpose()?;
         tx.commit().context("committing the history schema")?;
-        Ok((Self { conn, path: path.to_owned(), retention_ms, schema, write_wait: WRITE_WAIT }, progress))
+        // Writes poll for the lock in short waits (`write_derived`), so a stop is seen within one.
+        conn.busy_timeout(WRITE_ATTEMPT).context("setting the write attempt")?;
+        Ok((
+            Self { conn, path: path.to_owned(), retention_ms, schema, write_wait: WRITE_WAIT, stop: Arc::default() },
+            progress,
+        ))
     }
 
-    /// Sets how long a lock is waited on in one attempt and in all, for tests.
+    /// Sets how long a lock is waited on in all, and the flag that ends the wait, for tests.
     #[cfg(test)]
-    pub(super) fn wait_for_locks(&mut self, attempt: Duration, total: Duration) {
-        self.conn.busy_timeout(attempt).unwrap();
+    pub(super) fn wait_for_locks(&mut self, total: Duration, stop: Arc<AtomicBool>) {
         self.write_wait = total;
+        self.stop = stop;
     }
 
     /// Takes commands from `rx` until every sender is gone, with the rows each derived from
@@ -194,6 +203,7 @@ impl Writer {
         ready: watch::Sender<bool>,
         ready_at: Option<u64>,
     ) -> anyhow::Result<()> {
+        self.stop = deriver.stop_flag();
         let mut batch = Vec::new();
         while let Some(msg) = rx.blocking_recv() {
             batch.push(msg);
@@ -216,6 +226,9 @@ impl Writer {
                 && !ready.send_replace(true)
             {
                 info!(seq, "history index caught up with the log");
+            }
+            if self.stop.load(Ordering::Acquire) {
+                break;
             }
             batch.clear();
         }
@@ -252,11 +265,20 @@ impl Writer {
         let deadline = Instant::now() + self.write_wait;
         // Each attempt waits `BUSY_TIMEOUT` inside SQLite; a lock held longer is retried until the
         // deadline, so one stalled disk does not end the writer for good.
+        let mut last_warned: Option<Instant> = None;
         let tx = loop {
             match self.conn.transaction_with_behavior(TransactionBehavior::Immediate) {
                 Ok(tx) => break tx,
+                Err(error) if is_busy(&error) && self.stop.load(Ordering::Acquire) => {
+                    // Left for the next start, which indexes it again from the log, as after a crash.
+                    debug!("history stopped while waiting for the index's write lock");
+                    return Ok(None);
+                }
                 Err(error) if is_busy(&error) && Instant::now() < deadline => {
-                    warn!("the history index's write lock is held; retrying");
+                    if last_warned.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(5)) {
+                        warn!("the history index's write lock is held; retrying");
+                        last_warned = Some(Instant::now());
+                    }
                 }
                 Err(error) => return Err(error).context("starting a history write"),
             }
