@@ -350,3 +350,5 @@ pub(crate) fn random_secret() -> [u8; 32] {
 mod ml_dsa_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_vector_tests;
