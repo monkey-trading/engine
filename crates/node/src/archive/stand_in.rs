@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -143,6 +144,8 @@ pub(crate) struct StandIn {
     /// That client as the archive's reads take it.
     pub archive: crate::standby::archive::ArchiveClient,
     bucket: Arc<Mutex<Bucket>>,
+    /// Requests the server has taken and not yet answered.
+    in_flight: Arc<AtomicUsize>,
     tasks: [AbortHandle; 2],
 }
 
@@ -194,8 +197,12 @@ impl StandIn {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
         let address = listener.local_addr().expect("local addr");
         let plain = format!("ws://{address}");
-        let app =
-            Router::new().fallback(answer).layer(axum::extract::DefaultBodyLimit::disable()).with_state(bucket.clone());
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .fallback(answer)
+            .layer(axum::extract::DefaultBodyLimit::disable())
+            .with_state(bucket.clone())
+            .layer(axum::middleware::from_fn_with_state(in_flight.clone(), count_in_flight));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.expect("the stand-in serves") });
         let front = TlsFront::new();
         let (tls, relay) = front.relay(&plain).await;
@@ -207,7 +214,7 @@ impl StandIn {
             .expect("a client of the stand-in");
         let plain_url = Url::parse(&format!("http://{address}/")).expect("the stand-in's plain URL");
         let archive = crate::standby::archive::ArchiveClient::of(client.clone());
-        Self { url, plain: plain_url, client, archive, bucket, tasks: [server.abort_handle(), relay] }
+        Self { url, plain: plain_url, client, archive, bucket, in_flight, tasks: [server.abort_handle(), relay] }
     }
 
     /// The `[archive]` section that reaches the stand-in, warning after `lag_alert`.
@@ -241,10 +248,39 @@ impl StandIn {
         Handle(self.bucket.clone())
     }
 
+    /// Waits until the server has answered every request it has taken, as after the client that sent them was
+    /// aborted, so what it holds no longer changes. A request still crossing the TLS relay is not counted, so the
+    /// count must read zero again after a pause longer than the relay's hop.
+    pub(crate) async fn quiesce(&self) {
+        let started = tokio::time::Instant::now();
+        loop {
+            while self.in_flight.load(Ordering::SeqCst) > 0 {
+                assert!(started.elapsed() < std::time::Duration::from_secs(30), "the stand-in's requests did not end");
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if self.in_flight.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+        }
+    }
+
     /// Runs `change` on what the stand-in holds.
     pub(crate) fn with<T>(&self, change: impl FnOnce(&mut Bucket) -> T) -> T {
         change(&mut self.bucket.lock().expect("the stand-in's bucket"))
     }
+}
+
+/// Counts a request from its arrival to its answer.
+async fn count_in_flight(
+    State(count): State<Arc<AtomicUsize>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    count.fetch_add(1, Ordering::SeqCst);
+    let answer = next.run(request).await;
+    count.fetch_sub(1, Ordering::SeqCst);
+    answer
 }
 
 /// Answers one request: an upload to `/<bucket>/<key>`, or a read of `/<key>` from the public origin.
