@@ -41,36 +41,46 @@ async fn a_rollback_resolves_only_once_a_stint_repeats_the_copys_tail() {
 /// A stand-in operator whose first connection sends a signed heartbeat naming a head behind the
 /// copy, and whose later ones send one naming the copy's head, then the log's entries from the
 /// copy's last command when `repeats`, and hold the connection open to the end of the stint.
-async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
+pub(super) async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let connected = Arc::new(AtomicUsize::new(0));
     let (counted, log) = (connected.clone(), log.to_owned());
     let enclave = Arc::new(Mutex::new(EnclaveKey::test_key().address()));
+    let signer = Arc::new(Mutex::new([0x43; 32]));
+    let signing = signer.clone();
     let app = Router::new()
         .route(
             "/v1/stream",
             get(move |ws: WebSocketUpgrade, uri: Uri| {
                 let (n, log) = (counted.fetch_add(1, Ordering::SeqCst), log.clone());
-                async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats)) }
+                let secret = *signing.lock().unwrap();
+                async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats, secret)) }
             }),
         )
         .route("/v1/attestation", attestation(enclave.clone()));
     let api = dev_config().api;
     let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
     tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-    Operator { host, connected, enclave }
+    Operator { host, connected, enclave, signer }
 }
 
 /// Serves connection `n` of `rolled_back_then`.
-async fn held(mut socket: axum::extract::ws::WebSocket, uri: Uri, log: std::path::PathBuf, n: usize, repeats: bool) {
+async fn held(
+    mut socket: axum::extract::ws::WebSocket,
+    uri: Uri,
+    log: std::path::PathBuf,
+    n: usize,
+    repeats: bool,
+    secret: [u8; 32],
+) {
     let path = uri.path_and_query().map(|query| query.as_str().to_owned()).unwrap_or_default();
     let field = |name: &str| path.split(['?', '&']).find_map(|part| part.strip_prefix(name)).map(str::to_owned);
     let challenge = engine_wire::parse_challenge(&field("challenge=").unwrap()).unwrap();
     let from: u64 = field("from=").unwrap().parse().unwrap();
     let connection = Connection::new(challenge, &path);
     let deployment = Deployment { chain_id: 31_337, vault: [0; 20] };
-    let key = EnclaveKey::test_key();
+    let key = EnclaveKey::from_secret(&secret);
     let all = log_messages(&log, Offset::start_of(0));
     let head = serde_json::from_str::<serde_json::Value>(all.last().unwrap()).unwrap()["offset"].clone();
     let heartbeat = |head: &serde_json::Value| serde_json::json!({"type": "heartbeat", "head": head}).to_string();

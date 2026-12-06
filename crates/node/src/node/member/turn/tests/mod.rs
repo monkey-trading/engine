@@ -302,6 +302,9 @@ struct Operator {
     connected: Arc<AtomicUsize>,
     /// The enclave address the stand-in's attestation names.
     enclave: Arc<Mutex<[u8; 20]>>,
+    /// The secret of the key the stand-in signs its frames with, the published mock key's unless a test
+    /// names another.
+    signer: Arc<Mutex<[u8; 32]>>,
 }
 
 impl Operator {
@@ -324,20 +327,30 @@ impl Operator {
         let connected = Arc::new(AtomicUsize::new(0));
         let (counted, from_start) = (connected.clone(), Arc::new(AtomicBool::new(from_start)));
         let enclave = Arc::new(Mutex::new(EnclaveKey::test_key().address()));
+        let signer = Arc::new(Mutex::new([0x43; 32]));
+        let signing = signer.clone();
         let app = Router::new()
             .route(
                 "/v1/stream",
                 get(move |ws: WebSocketUpgrade, uri: Uri| {
                     counted.fetch_add(1, Ordering::SeqCst);
                     let (log, from_start) = (log.clone(), from_start.load(Ordering::SeqCst));
-                    async move { ws.on_upgrade(move |socket| stream(socket, uri, log, from_start, held)) }
+                    let key = *signing.lock().unwrap();
+                    async move { ws.on_upgrade(move |socket| stream(socket, uri, log, from_start, held, key)) }
                 }),
             )
             .route("/v1/attestation", attestation(enclave.clone()));
         let api = dev_config().api;
         let (tls, limits) = (crate::tls::TlsIdentity::generate().unwrap(), Arc::new(ApiLimits::new(&api)));
         tokio::spawn(async move { crate::tls::serve(listener, tls.acceptors, app, limits, api).await });
-        Self { host, connected, enclave }
+        Self { host, connected, enclave, signer }
+    }
+
+    /// Signs its frames with the key holding `secret`, as an enclave under that key does, and returns its
+    /// address, which the stand-in's attestation names only when the test sets it so.
+    fn sign_as(&self, secret: [u8; 32]) -> [u8; 20] {
+        *self.signer.lock().unwrap() = secret;
+        EnclaveKey::from_secret(&secret).address()
     }
 
     fn connections(&self) -> usize {
@@ -355,7 +368,7 @@ impl Operator {
     }
 }
 
-/// Sends the log's entries from the seq the request names, each frame signed by the test key and
+/// Sends the log's entries from the seq the request names, each frame signed by the key holding `secret` and
 /// bound to the request, then closes, or, when `held`, waits for the member to.
 async fn stream(
     mut socket: axum::extract::ws::WebSocket,
@@ -363,6 +376,7 @@ async fn stream(
     log: std::path::PathBuf,
     from_start: bool,
     held: bool,
+    secret: [u8; 32],
 ) {
     let path = uri.path_and_query().map(|query| query.as_str().to_owned()).unwrap_or_default();
     let field = |name: &str| path.split(['?', '&']).find_map(|part| part.strip_prefix(name)).map(str::to_owned);
@@ -370,7 +384,7 @@ async fn stream(
     let from: u64 = field("from=").unwrap().parse().unwrap();
     let connection = Connection::new(challenge, &path);
     let deployment = Deployment { chain_id: 31_337, vault: [0; 20] };
-    let key = EnclaveKey::test_key();
+    let key = EnclaveKey::from_secret(&secret);
     let messages = if from > 0 || from_start { log_messages(&log, Offset::start_of(from)) } else { Vec::new() };
     let mut previous = [0u8; 32];
     for (n, msg) in messages.into_iter().enumerate() {
