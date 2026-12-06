@@ -95,8 +95,7 @@ impl Book {
     /// `command` signed by the operator with its next nonce, applied as `apply` does.
     pub fn operate(&mut self, command: AdminCommand) -> Vec<Event> {
         let operator = Client { expires_at: self.h.ts + 60_000, ..Client::operator() };
-        let nonce = self.h.engine.next_request_nonce(operator.account);
-        let signed = operator.admin_for(&self.h.engine, nonce, command);
+        let signed = operator.admin_for(&self.h.engine, self.h.engine.next_request_nonce(operator.account), command);
         self.apply(signed)
     }
 

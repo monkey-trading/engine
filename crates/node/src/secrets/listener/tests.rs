@@ -255,3 +255,12 @@ impl Attestor for Arc<Gated> {
         MockAttestor.attest(report_data)
     }
 }
+
+impl Authority {
+    /// Whether `signer` may deliver now (see `admitted`).
+    /// Error cases:
+    /// - the sequencer has stopped
+    pub(crate) async fn admits(&self, signer: AccountId) -> anyhow::Result<bool> {
+        Ok(self.admitted(signer).await?.is_some())
+    }
+}

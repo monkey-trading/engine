@@ -106,17 +106,9 @@ struct Deliveries {
 }
 
 impl Authority {
-    /// Whether `signer` may deliver now (see `admitted`).
-    /// Error cases:
-    /// - the sequencer has stopped
-    #[cfg(test)]
-    pub(crate) async fn admits(&self, signer: AccountId) -> anyhow::Result<bool> {
-        Ok(self.admitted(signer).await?.is_some())
-    }
-
-    /// The operator whose address `signer` is, if it may deliver now: with its ML-DSA-65 key's id when it has
-    /// one, which the bundle's second signature must verify under. An untrusted clock leaves a pending rotation
-    /// not yet due: the host's clock must not bring a key in early, and the recorded key still delivers.
+    /// The operator, with any ML-DSA-65 key id the bundle must verify under too, whose address `signer` is, if it
+    /// may deliver now. An untrusted clock leaves a pending rotation not yet due: the host's clock must not bring a
+    /// key in early, and the recorded key still delivers.
     /// Error cases:
     /// - the sequencer has stopped
     pub(crate) async fn admitted(&self, signer: AccountId) -> anyhow::Result<Option<Operator>> {
@@ -458,8 +450,8 @@ impl Deliveries {
     }
 }
 
-/// The operator, whose address `signer` is, that may deliver to a node whose config names `configured`, by
-/// `engine`'s log at trusted time `now` (`Authority::Log`), if one may.
+/// The operator whose address `signer` is that may deliver to a node whose config names `configured`, by `engine`'s
+/// log at trusted time `now` (`Authority::Log`), if one may.
 fn log_admits(
     engine: &Engine,
     signer: AccountId,
@@ -468,8 +460,7 @@ fn log_admits(
     now: Option<Millis>,
 ) -> Option<Operator> {
     let recorded = engine.operator().copied().unwrap_or(configured);
-    let configured_pair = configured;
-    let configured = configured.address;
+    let (configured_pair, configured) = (configured, configured.address);
     // Under elections each operator's secrets are its own, so a key the registry
     // elects reaches into no other operator's enclave. That narrowing holds only
     // while an election that governs the key is in force: one still handing the
@@ -495,11 +486,8 @@ fn log_admits(
         || engine.awaited_election_keys().any(|key| key == configured)
         || installed.and_then(|seated| seated.unscanned(engine)) == Some(configured);
     let due = now.and_then(|now| engine.due_operator(now)).filter(|due| due.address == signer);
-    if own_key_only {
-        (signer == configured).then_some(configured_pair)
-    } else {
-        (signer == recorded.address).then_some(recorded).or(due)
-    }
+    let admitted = if own_key_only { configured_pair } else { recorded };
+    (signer == admitted.address).then_some(admitted).or(due.filter(|_| !own_key_only))
 }
 
 #[cfg(test)]

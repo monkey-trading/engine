@@ -1,0 +1,49 @@
+//! Why a turn is refused: at its mirror, a key no set gave notice of or a turn already over; and when it comes due,
+//! once the log records the operator's ML-DSA-65 key id (`V108`), a turn naming another admin key, which carries no
+//! ML-DSA-65 key id, which keeps the key in effect and its id.
+
+use crate::engine::Engine;
+use crate::event::Event;
+use crate::protocol::ProtocolVersion;
+use crate::turns::{TurnAssignment, TurnReason, turn_end};
+use crate::types::{AccountId, Millis};
+
+impl Engine {
+    /// Refuses `due`, the turn whose time has come, as `TurnRefused`: it and the assignments before it are dropped,
+    /// the turn in effect stays, and from `V72` its set is kept for the turn's promotion, as at a mirror's refusal.
+    pub(super) fn refuse_due_turn(&mut self, due: TurnAssignment, events: &mut Vec<Event>) {
+        self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
+        // The schedule can promote a turn no later turn in effect superseded, from the set that drew it.
+        let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= due.turn);
+        if self.protocol_version >= ProtocolVersion::V72 && promotable {
+            self.daily_turns.refused.entry(due.turn).or_insert(due.set);
+        }
+        let reason = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded".to_owned();
+        let TurnAssignment { turn, position, reason: cause, candidate, admin_key, .. } = due;
+        events.push(Event::TurnRefused { turn, position, cause, candidate, admin_key, reason });
+    }
+
+    /// Why a credited assignment cannot apply its key at `applies_at`, if it cannot. From `V71` a
+    /// promotion applies after its turn's end while no later turn is in effect: the schedule keeps the
+    /// last drawn turn naming its member past its day, and finalises a promotion in it, or in the
+    /// turn's last minutes, only then.
+    pub(super) fn turn_refusal(
+        &self,
+        turn: u64,
+        set: u32,
+        reason: TurnReason,
+        candidate: AccountId,
+        admin_key: AccountId,
+        applies_at: Millis,
+    ) -> Option<String> {
+        // A turn before the one in effect has ended too: the one in effect started at its end or later.
+        let promoted = self.protocol_version >= ProtocolVersion::V71
+            && reason == TurnReason::Promotion
+            && self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= turn);
+        if turn_end(turn) <= self.now && !promoted {
+            Some(format!("turn {turn} ended before its assignment was mirrored"))
+        } else {
+            self.daily_turns.set_refusal(set, candidate, admin_key, applies_at)
+        }
+    }
+}
