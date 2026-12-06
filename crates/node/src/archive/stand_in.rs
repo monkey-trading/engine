@@ -277,10 +277,16 @@ async fn count_in_flight(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
+    /// Counts the request out when its future ends, or is dropped because its client went away.
+    struct Taken(Arc<AtomicUsize>);
+    impl Drop for Taken {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     count.fetch_add(1, Ordering::SeqCst);
-    let answer = next.run(request).await;
-    count.fetch_sub(1, Ordering::SeqCst);
-    answer
+    let _taken = Taken(count);
+    next.run(request).await
 }
 
 /// Answers one request: an upload to `/<bucket>/<key>`, or a read of `/<key>` from the public origin.
