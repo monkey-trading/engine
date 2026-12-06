@@ -24,14 +24,17 @@ fn a_copy_without_its_segments_before_a_snapshot_replays_from_it_to_the_whole_co
     let (log, snapshots, listed) = logged("paths-copy-from");
     let copy = trimmed(&log, &listed, "paths-copy-from-copy");
 
-    let whole = replay_copy(&log, DOMAIN, signers(), workers()).unwrap();
-    let (from, seq) = replay_copy_from(Some(signed(&snapshots, &listed)), &copy, DOMAIN, signers(), workers()).unwrap();
+    let whole = replay_copy(&log, DOMAIN, signers(), (workers(), &Default::default())).unwrap();
+    let (from, seq) =
+        replay_copy_from(Some(signed(&snapshots, &listed)), &copy, DOMAIN, signers(), (workers(), &Default::default()))
+            .unwrap();
     assert_eq!(seq, Some(listed.seq), "the replay did not go on from the snapshot");
     assert_eq!(facts(&from), facts(&whole));
-    let refused = replay_copy(&copy, DOMAIN, signers(), workers()).err().expect("the whole copy replayed");
+    let refused =
+        replay_copy(&copy, DOMAIN, signers(), (workers(), &Default::default())).err().expect("the whole copy replayed");
     assert!(format!("{refused:#}").contains("public archive"), "{refused:#}");
 
-    let (none, seq) = replay_copy_from(None, &log, DOMAIN, signers(), workers()).unwrap();
+    let (none, seq) = replay_copy_from(None, &log, DOMAIN, signers(), (workers(), &Default::default())).unwrap();
     assert_eq!((seq, facts(&none)), (None, facts(&whole)), "with no snapshot the whole copy replays");
 }
 
@@ -43,10 +46,13 @@ fn a_copy_the_whole_replay_refuses_after_the_snapshot_is_refused_from_it() {
     let altered = poison_after(&log, listed.seq);
     let copy = trimmed(&log, &listed, "paths-copy-refused-copy");
 
-    let whole = replay_copy(&log, DOMAIN, signers(), workers()).err().expect("the altered copy replayed whole");
-    let from = replay_copy_from(Some(signed(&snapshots, &listed)), &copy, DOMAIN, signers(), workers())
+    let whole = replay_copy(&log, DOMAIN, signers(), (workers(), &Default::default()))
         .err()
-        .expect("the altered copy replayed from the snapshot");
+        .expect("the altered copy replayed whole");
+    let from =
+        replay_copy_from(Some(signed(&snapshots, &listed)), &copy, DOMAIN, signers(), (workers(), &Default::default()))
+            .err()
+            .expect("the altered copy replayed from the snapshot");
     assert_eq!(from.root_cause().to_string(), whole.root_cause().to_string(), "{from:#}");
     assert!(format!("{whole:#}").contains(&altered), "{whole:#}");
     assert!(format!("{from:#}").contains(&altered), "{from:#}");
@@ -58,7 +64,7 @@ fn a_copy_the_whole_replay_refuses_after_the_snapshot_is_refused_from_it() {
 fn a_snapshot_the_replay_cannot_go_on_from_gives_way_to_the_whole_copy() {
     let (log, snapshots, listed) = logged("paths-copy-fallback");
     let copy = trimmed(&log, &listed, "paths-copy-fallback-copy");
-    let whole = replay_copy(&log, DOMAIN, signers(), workers()).unwrap();
+    let whole = replay_copy(&log, DOMAIN, signers(), (workers(), &Default::default())).unwrap();
     let unfit = || {
         let mut start = signed(&snapshots, &listed);
         start.snapshot.carried.as_mut().unwrap().checkpoint_roots.clear();
@@ -66,12 +72,14 @@ fn a_snapshot_the_replay_cannot_go_on_from_gives_way_to_the_whole_copy() {
     };
     let (_guard, mut alerts) = capture_alerts();
 
-    let (replayed, seq) = replay_copy_from(unfit(), &log, DOMAIN, signers(), workers()).unwrap();
+    let (replayed, seq) = replay_copy_from(unfit(), &log, DOMAIN, signers(), (workers(), &Default::default())).unwrap();
     assert_eq!((seq, facts(&replayed)), (None, facts(&whole)), "the whole copy did not replay");
     let alert = alerts.try_recv().expect("the refusal is paged");
     assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
     assert!(alert["message"].contains("lacks its checkpoint's root"), "{alert:?}");
-    let refused = replay_copy_from(unfit(), &copy, DOMAIN, signers(), workers()).err().expect("the copy replayed");
+    let refused = replay_copy_from(unfit(), &copy, DOMAIN, signers(), (workers(), &Default::default()))
+        .err()
+        .expect("the copy replayed");
     assert!(format!("{refused:#}").contains("public archive"), "{refused:#}");
 }
 

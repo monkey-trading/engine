@@ -76,6 +76,8 @@ struct Live {
     next: Option<Found>,
     /// Verdicts that came before the replay reached their commands, by job.
     arrived: BTreeMap<u64, Verdict>,
+    /// The jobs below this one are retired: their verdicts were taken or dropped, so none is waited for.
+    retired: u64,
     /// Tells the reader to stop at its next line.
     stop: Arc<AtomicBool>,
     /// The threads, joined after the channels above close, which ends them.
@@ -212,6 +214,7 @@ impl SealsAhead {
             verdicts,
             next: None,
             arrived: BTreeMap::new(),
+            retired: 0,
             stop: stop.clone(),
             threads: Joined(Vec::new()),
         };
@@ -344,8 +347,13 @@ impl Live {
     }
 
     /// Job `job`'s verdict, waited for while the workers may still give it. Jobs are taken in the order the reader
-    /// found them, so the verdicts of earlier jobs the replay passed over are dropped.
+    /// found them, so the verdicts of earlier jobs the replay passed over are dropped; a job already retired, as a
+    /// `pq` seal the replay's read finds after a command the reader found it before, is checked in place.
     fn verdict(&mut self, job: u64) -> Option<Verdict> {
+        if job < self.retired {
+            return None;
+        }
+        self.retired = job + 1;
         loop {
             if let Some(verdict) = self.arrived.remove(&job) {
                 self.arrived = self.arrived.split_off(&job);

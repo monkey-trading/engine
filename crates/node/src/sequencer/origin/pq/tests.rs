@@ -222,3 +222,73 @@ fn a_floating_seal_covers_the_command_it_names_and_counts_those_after_it() {
     assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true, classical: false });
     assert_eq!(log.cover.last_command().map(|command| command.seq), Some(2));
 }
+
+/// A key the cover took from the log's own `signer` entry is provisional: an expectation of that key leaves what the
+/// cover took standing, while one of another key, or of a key after seals taken under none, stands nowhere and is left
+/// unset, for the caller to replay expecting it from the start.
+#[test]
+fn an_expectation_stands_only_on_what_the_cover_took_under_its_key() {
+    let other = EnclaveKey::generate().pq_public_key().clone();
+    let mut log = Log::new(None);
+    log.signer_entry().unwrap();
+    log.command().unwrap();
+    log.seal().unwrap();
+    let own = log.key.pq_public_key().clone();
+    assert!(!log.cover.expect(log.signer(), Expected::Key(other.clone())), "another key stood");
+    assert_eq!(log.cover.expected(&log.signer()), None, "a key that stands nowhere was set");
+    assert!(!log.cover.expect(log.signer(), Expected::Classical), "a classical identity stood over seals");
+    assert!(log.cover.expect(log.signer(), Expected::Key(own.clone())), "the entry's own key did not stand");
+    // Seals taken with no key to verify them under stand under none.
+    let mut log = Log::new(None);
+    log.command().unwrap();
+    log.seal().unwrap();
+    assert!(!log.cover.expect(log.signer(), Expected::Key(own)), "a key stood over unchecked seals");
+    // Before any seal, an expectation stands whatever it names.
+    assert!(Log::new(None).cover.expect(log.signer(), Expected::Key(other)));
+}
+
+fn own() -> Option<Expected> {
+    Some(Expected::Own(EnclaveKey::test_key().pq_public_key().clone()))
+}
+
+/// The enclave's own recovery: its runs before its first seal, a release from before the seals', need no seal to come,
+/// and from its first seal on each of its runs must end on one.
+#[test]
+fn the_enclaves_own_runs_end_on_seals_from_its_first_seal_on() {
+    let mut log = Log::new(own());
+    // A release from before the seals wrote a checkpoint interval, and no seal of this key ever covers it.
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.cover.finish().unwrap();
+    // A run end after the first seal whose seal was stripped is refused.
+    log.command().unwrap();
+    let refused = log.cover.checkpoint().unwrap_err();
+    assert!(format!("{refused:#}").contains("ends before the log does with no pq seal"), "{refused:#}");
+}
+
+/// A replay that goes on from a snapshot takes each signer's last seal from it: the enclave's own run ends after it
+/// must carry seals, and its next seal must name that one; a snapshot from before the seals names none, and the
+/// runs after it pass as a release from before the seals wrote them.
+#[test]
+fn a_resumed_replay_holds_the_enclaves_runs_to_the_seals_its_snapshot_carries() {
+    let mut log = Log::new(own());
+    log.seq = 10;
+    log.cover.resume(9, None, [(log.signer(), 9)].into());
+    log.command().unwrap();
+    let refused = log.cover.checkpoint().unwrap_err();
+    assert!(format!("{refused:#}").contains("ends before the log does with no pq seal"), "{refused:#}");
+    let mut log = Log::new(own());
+    (log.seq, log.previous) = (10, None);
+    log.cover.resume(9, None, [(log.signer(), 9)].into());
+    log.command().unwrap();
+    let refused = log.seal().unwrap_err();
+    assert!(format!("{refused:#}").contains("a seal was removed or added"), "{refused:#}");
+    let mut log = Log::new(own());
+    log.seq = 10;
+    log.cover.resume(9, None, Default::default());
+    log.command().unwrap();
+    log.cover.checkpoint().expect("a run after a snapshot from before the seals passes");
+}

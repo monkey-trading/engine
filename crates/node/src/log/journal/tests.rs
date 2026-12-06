@@ -94,3 +94,24 @@ fn a_signer_entry_gives_its_key_only_under_the_expected_id() {
     let garbled = SignerKey { pq_public_key: "AAAA".into(), ..entry };
     assert!(garbled.key().is_err(), "a key that is not 1,952 bytes");
 }
+
+/// A restart finds its last seal however the host spells the seal's JSON, as the replay reads it.
+#[test]
+fn the_last_seal_is_found_whatever_its_lines_spelling() {
+    let key = EnclaveKey::test_key();
+    let dir = crate::test_support::scratch_dir("journal-last-seal-spelling");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut earlier = PqSeal { seq: 40, previous: None, ..seal(&key) };
+    earlier.signature = key.sign_pq(earlier.digest()).unwrap();
+    let earlier = serde_json::to_string(&crate::log::LogEntry::Pq(earlier));
+    let last = serde_json::to_value(crate::log::LogEntry::Pq(seal(&key))).unwrap();
+    // Reordered fields and spaces: the same entry to the replay's parser.
+    let fields: Vec<_> =
+        last.as_object().unwrap().iter().rev().map(|(name, value)| format!("{name:?} : {value}")).collect();
+    let respelled = format!("{{ {} }}", fields.join(" , "));
+    let segment = format!("{}\n{respelled}\n", earlier.unwrap());
+    std::fs::write(dir.join(crate::log::segments::segment_name(0)), segment).unwrap();
+    assert_eq!(last_seal(&dir, AccountId(key.address()), key.pq_public_key(), |_| true).unwrap(), Some(41));
+    // A seal the replay does not vouch for is passed over.
+    assert_eq!(last_seal(&dir, AccountId(key.address()), key.pq_public_key(), |seal| seal.seq < 41).unwrap(), Some(40));
+}

@@ -126,3 +126,44 @@ async fn a_directory_of_both_formats_splits_at_the_snapshots_that_carry_the_repl
     assert_eq!((in_ranges.ranges, in_ranges.skipped.len()), (2, 0), "the older snapshot splits nothing");
     agree(&logged.whole(), &in_ranges);
 }
+
+/// A log whose first part a release from before the seals wrote and whose rest its successor sealed: the snapshots
+/// of the first part carry no seals and encode their replay state as that release did, with no field for them, those
+/// of the rest carry each signer's last seal, and every boundary of a replay in ranges agrees with the log's fold.
+#[tokio::test]
+async fn snapshots_before_and_after_the_seals_split_the_log_as_one_history() {
+    use engine_core::command::Command;
+    let run = scratch_dir("ranges-before-and-after-seals");
+    let (log, snapshots) = (run.join("log"), run.join("snapshots"));
+    let before = crate::test_support::TestSequencer::start_before_journal(&log, 1024);
+    for _ in 0..6 {
+        before.submit(Command::Tick).await;
+    }
+    before.stop().await;
+    let after = crate::test_support::TestSequencer::start(&log, 1024);
+    for _ in 0..6 {
+        after.submit(Command::Tick).await;
+    }
+    after.stop().await;
+    let signing = Signing::for_tests();
+    let trusting = Replay::with_trust(Some(DOMAIN), Some(AccountId(EnclaveKey::test_key().address())));
+    // Every checkpoint but genesis's.
+    let mut seen = 0;
+    let due = |_: &crate::log::Checkpoint, _| {
+        seen += 1;
+        seen > 1
+    };
+    snapshot_log_under(trusting, engine_core::Engine::default(), &log, (&snapshots, &signing), due)
+        .expect("the snapshots publish");
+    let logged = Logged { log, snapshots };
+    let carries = |file: &PathBuf| {
+        let snapshot: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        snapshot["carried"].get("sealed_by").is_some()
+    };
+    let carried: Vec<bool> = logged.files().iter().map(carries).collect();
+    assert!(carried.first() == Some(&false) && carried.last() == Some(&true), "{carried:?}");
+    assert!(carried.windows(2).all(|pair| pair[0] <= pair[1]), "a snapshot before the seals carries them: {carried:?}");
+    let in_ranges = logged.ranges().expect("every boundary agrees with the log's fold");
+    assert!(in_ranges.ranges > 2 && in_ranges.skipped.is_empty(), "{} ranges", in_ranges.ranges);
+    agree(&logged.whole(), &in_ranges);
+}

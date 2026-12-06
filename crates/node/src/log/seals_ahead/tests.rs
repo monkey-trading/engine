@@ -264,9 +264,60 @@ impl UnderDev {
 fn seals_no_replay_takes_never_hold_the_reader_up() {
     let path = log_file("seals-ahead-unpaired-pq");
     let key = EnclaveKey::test_key();
+    let entries = with_pq_seals(&key, 200);
+    write_file(&path, &entries);
+    let (done, finished) = std::sync::mpsc::channel();
+    let commands = seals_with_links(&entries, B256::default());
+    std::thread::spawn(move || {
+        let mut ahead =
+            SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
+        for (seq, seal, link) in commands {
+            ahead.verify(seq, &seal, link).unwrap();
+        }
+        let _ = done.send(ahead.ahead);
+    });
+    let ahead = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
+    assert_eq!(ahead, 200, "every command seal's verdict came from the workers");
+}
+
+/// A `pq` seal the replay's read finds after the next command, where the reader found it before, as a host that moves
+/// its line between the two reads leaves it, is checked in place, never waited for.
+#[test]
+fn a_seal_the_two_reads_find_in_another_order_is_checked_in_place() {
+    let path = log_file("seals-ahead-moved-pq");
+    let key = EnclaveKey::test_key();
+    let entries = with_pq_seals(&key, 200);
+    write_file(&path, &entries);
+    let (done, finished) = std::sync::mpsc::channel();
+    let commands = seals_with_links(&entries, B256::default());
+    let seals: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| if let LogEntry::Pq(seal) = entry { Some(seal.clone()) } else { None })
+        .collect();
+    let pq = key.pq_public_key().clone();
+    std::thread::spawn(move || {
+        let mut ahead =
+            SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
+        let mut moved: Option<PqSeal> = None;
+        for ((seq, seal, link), next) in commands.into_iter().zip(seals) {
+            ahead.verify(seq, &seal, link).unwrap();
+            if let Some(moved) = moved.replace(next) {
+                ahead.verify_pq(&moved, &pq).unwrap();
+            }
+        }
+        ahead.verify_pq(&moved.expect("a last seal"), &pq).unwrap();
+        let _ = done.send(ahead.in_place);
+    });
+    let in_place = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
+    // The last seal follows its command in both reads, so its verdict is the workers'.
+    assert_eq!(in_place, 199, "each seal moved past a command was checked in place");
+}
+
+/// `count` sealed commands, each followed by its signer's `pq` seal, the first by its `signer` entry.
+fn with_pq_seals(key: &EnclaveKey, count: u64) -> Vec<LogEntry> {
     let mut entries = Vec::new();
     let mut previous = None;
-    for (index, entry) in sealed(&key, 0..200, 1_000).into_iter().enumerate() {
+    for (index, entry) in sealed(key, 0..count, 1_000).into_iter().enumerate() {
         let LogEntry::Command(command) = &entry else { unreachable!() };
         let seq = command.sequenced.seq;
         entries.push(entry);
@@ -286,19 +337,7 @@ fn seals_no_replay_takes_never_hold_the_reader_up() {
         entries.push(LogEntry::Pq(seal));
         previous = Some(seq);
     }
-    write_file(&path, &entries);
-    let (done, finished) = std::sync::mpsc::channel();
-    let commands = seals_with_links(&entries, B256::default());
-    std::thread::spawn(move || {
-        let mut ahead =
-            SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
-        for (seq, seal, link) in commands {
-            ahead.verify(seq, &seal, link).unwrap();
-        }
-        let _ = done.send(ahead.ahead);
-    });
-    let ahead = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
-    assert_eq!(ahead, 200, "every command seal's verdict came from the workers");
+    entries
 }
 
 /// A log file in a new scratch directory named `name`.

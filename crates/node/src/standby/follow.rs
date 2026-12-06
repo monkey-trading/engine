@@ -93,6 +93,16 @@ pub(super) async fn follow_until(
     if let Some(link) = link {
         link.follows(followed.enclave);
     }
+    // The replica requires the followed signer's seals under the key the frames verify under, the follower's own,
+    // before anything reaches it, a catch-up from the archive included. A replica that took another key from the
+    // copy's own entries, or seals under none, is built again expecting it.
+    if let Some(replica) = replica.as_deref_mut()
+        && !replica.expect(followed.enclave, signer.pq_key().cloned())
+    {
+        let enclave = followed.enclave;
+        return Err(anyhow::anyhow!("the copy holds seals of {enclave} under a key the follower did not check")
+            .context(ReplicaRefused));
+    }
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill(&mut challenge);
     let path_and_query =
@@ -149,10 +159,6 @@ pub(super) async fn follow_until(
     let elapsed = move || u64::try_from(opened.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut deadlines = interval(DEADLINE_CHECK);
     deadlines.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    // The replica requires the followed signer's seals under the key the frames verify under, the follower's own.
-    if let Some(replica) = replica.as_deref_mut() {
-        replica.expect(followed.enclave, signer.pq_key().cloned());
-    }
     copied.begin();
     // The last final head the copy appended in this stint (`final_head`), with the cumulative prefix after it: what a
     // sync makes durable, never what the replica applied before an append that failed.

@@ -99,8 +99,11 @@ fn sign(queue: &Receiver<(Arc<EnclaveKey>, PqSeal)>, shared: &Shared) {
     struct Close<'a>(&'a Shared);
     impl Drop for Close<'_> {
         fn drop(&mut self) {
+            // Under the queue's lock, so a `wait` that found the thread open is asleep before the wake-up comes.
+            let done = self.0.done.lock().unwrap_or_else(PoisonError::into_inner);
             self.0.closed.store(true, Ordering::Release);
             self.0.ready.notify_all();
+            drop(done);
             self.0.woken.notify_one();
         }
     }

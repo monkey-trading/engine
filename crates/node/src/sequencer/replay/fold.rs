@@ -72,6 +72,7 @@ impl Fold {
             deferred: replay.deferred.clone(),
             requires_checkpoint_gate: replay.requires_checkpoint_gate,
             access_failed_since: None,
+            sealed_by: replay.origin.cover().sealed_by().clone(),
         };
         let (links, approved, access) = (replay.recent.clone(), replay.approved.clone(), replay.access_alerts.clone());
         Ok(Self { state, links, authorized, approved, access, at_checkpoint })
@@ -152,6 +153,23 @@ impl Fold {
         }
         self.at_checkpoint = None;
         Ok(())
+    }
+
+    /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, or a
+    /// `pq` seal, its signer's last seal then being the command it names; a MAC or a `signer` entry folds nothing.
+    /// Error cases:
+    /// - as `withdrawal` and `checkpoint`
+    pub(crate) fn entry(&mut self, entry: &crate::log::LogEntry) -> anyhow::Result<()> {
+        use crate::log::LogEntry;
+        match entry {
+            LogEntry::Withdrawal(withdrawal) => self.withdrawal(withdrawal),
+            LogEntry::Checkpoint(checkpoint) => self.checkpoint(checkpoint),
+            LogEntry::Pq(seal) => {
+                self.state.sealed_by.insert(seal.signer, seal.seq);
+                Ok(())
+            }
+            LogEntry::Command(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => Ok(()),
+        }
     }
 
     /// Folds a withdrawal entry, as a replay folds the one it accepts.

@@ -125,10 +125,17 @@ impl std::fmt::Display for Coverage {
 
 impl Cover {
     /// Goes on from the checkpoint at `seq`, a snapshot's, with no seal before it read; `base`, when known, is its
-    /// command.
-    pub(crate) fn resume(&mut self, seq: u64, base: Option<Sealable>) {
+    /// command, and `sealed_by` each signer's last seal through it, as the snapshot carries them: such a signer's run
+    /// ends after it need seals and its next seal names that one as its previous.
+    pub(crate) fn resume(&mut self, seq: u64, base: Option<Sealable>, sealed_by: BTreeMap<AccountId, u64>) {
         self.resumed_at = Some(seq);
         self.base = base;
+        self.sealed_by = sealed_by;
+    }
+
+    /// Each signer's last seal, by the seq it names.
+    pub(crate) fn sealed_by(&self) -> &BTreeMap<AccountId, u64> {
+        &self.sealed_by
     }
 
     /// Where a log head stands: the last clean seal's command, else the last checkpoint's.
@@ -141,9 +148,21 @@ impl Cover {
         self.after_head
     }
 
-    /// Expects `signer`'s ML-DSA key as `expected`.
-    pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) {
-        self.expected.insert(signer, expected);
+    /// Expects `signer`'s ML-DSA key as `expected`, and whether what the replay already took of `signer` stands under
+    /// it. A key the replay took from the log's own `signer` entries is provisional and stands only if it is the
+    /// expected one, and a seal it took with no key to verify it under stands under none. One that does not stand
+    /// leaves the expectation unset, for the caller to replay again expecting it from the start.
+    pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) -> bool {
+        let under = self.key(&signer);
+        let stands = match &expected {
+            Expected::Key(key) | Expected::Own(key) => under.is_none_or(|under| under == key),
+            Expected::KeyId(id) => under.is_none_or(|under| under.key_id() == *id),
+            Expected::Classical => under.is_none(),
+        } && (under.is_some() || !self.sealed_by.contains_key(&signer));
+        if stands {
+            self.expected.insert(signer, expected);
+        }
+        stands
     }
 
     /// The ML-DSA keys the replay was given in full, for the checks ahead of it.
@@ -316,7 +335,8 @@ impl Cover {
     }
 
     /// Ends the open run before the log's end: its last command must carry its signer's seal from that signer's first
-    /// seal on, and before it, that first seal must come.
+    /// seal on, a first seal before the snapshot a replay went on from included (`resume`), and before it, that first
+    /// seal must come, but for the enclave's own runs, which need none to come.
     /// Error cases:
     /// - the signer requires its seals, has sealed before, and no seal names the run's last command
     fn end_run(&mut self) -> anyhow::Result<()> {

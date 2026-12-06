@@ -228,8 +228,9 @@ pub(super) async fn read_log_and_history_authorities(
         if prefix_pass && let Some(start) = start.take() {
             chosen = start.await;
         }
+        let trust = (signer, Some(key.pq_public_key().clone()));
         let cached =
-            Sequencer::read_paired_cache(cfg, signer, parent, Some(stats), capture, chosen.as_ref(), &mut observe)
+            Sequencer::read_paired_cache(cfg, trust, parent, Some(stats), capture, chosen.as_ref(), &mut observe)
                 .inspect_err(recovery_failed)?;
         let (log, plan) = match cached {
             Some(recovered) => recovered,
@@ -269,8 +270,8 @@ pub(super) async fn read_log_and_history_authorities(
     Ok((log, check, pending))
 }
 
-/// What outside the log vouches for in it at a start: the vault's finalized checkpoint `parent`, the handover's
-/// final checkpoint `handed` the sealed keys carry, and the posted log head `posted`.
+/// What outside the log vouches for in it at a start: the vault's checkpoint `parent`, the checkpoint `handed` that the
+/// sealed keys carry as a handover's final one or that a promotion fixed, and the posted log head `posted`.
 pub(super) type Anchored =
     (Option<crate::log::CheckpointParent>, Option<crate::tee::keys::Head>, Option<crate::log_heads::Head>);
 
@@ -454,6 +455,8 @@ mod snapshot;
 
 #[cfg(test)]
 pub(crate) mod history_tests;
+#[cfg(test)]
+mod own_seal_tests;
 #[cfg(test)]
 mod tail_tests;
 #[cfg(test)]

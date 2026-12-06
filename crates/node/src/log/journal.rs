@@ -173,12 +173,18 @@ pub(crate) mod frontier;
 #[cfg(test)]
 mod scenario;
 
-/// The seq the last `pq` seal by `signer` under `key` in the newest segments of the log in `dir` names, which a
-/// sequencer's next seal names as its previous when its recovery went on from a snapshot past it. A seal that does
-/// not verify under `key` is not the signer's, whoever wrote it.
+/// The seq the last `pq` seal by `signer` under `key` that `vouched` accepts, in the newest segments of the log in
+/// `dir`, names: what a sequencer's next seal names as its previous when its recovery went on from a snapshot that
+/// carries no seals, each line read by the parser the replay reads it with, however its JSON is spelled. A seal that
+/// does not verify under `key` is not the signer's, whoever wrote it.
 /// Error cases:
 /// - a segment cannot be read, or a seal's line is no entry
-pub(crate) fn last_seal(dir: &std::path::Path, signer: AccountId, key: &PqPublicKey) -> anyhow::Result<Option<u64>> {
+pub(crate) fn last_seal(
+    dir: &std::path::Path,
+    signer: AccountId,
+    key: &PqPublicKey,
+    vouched: impl Fn(&PqSeal) -> bool,
+) -> anyhow::Result<Option<u64>> {
     let files = crate::log::segments::list_segments(dir)?;
     let newest = files.iter().rev().take(frontier::SEGMENTS);
     for (_, path) in newest {
@@ -186,8 +192,7 @@ pub(crate) fn last_seal(dir: &std::path::Path, signer: AccountId, key: &PqPublic
             std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?);
         let mut seals = Vec::new();
         crate::log::read_lines(input, |n, line| {
-            if line.starts_with(br#"{"entry":"pq","#)
-                && line.ends_with(b"\n")
+            if line.ends_with(b"\n")
                 && let Some(crate::log::LogEntry::Pq(seal)) = crate::log::parse_line(n, line)?
                 && seal.signer == signer
             {
@@ -196,7 +201,7 @@ pub(crate) fn last_seal(dir: &std::path::Path, signer: AccountId, key: &PqPublic
             Ok(())
         })
         .with_context(|| format!("segment {}", path.display()))?;
-        if let Some(seal) = seals.into_iter().rev().find(|seal| seal.verify(key).is_ok()) {
+        if let Some(seal) = seals.into_iter().rev().find(|seal| vouched(seal) && seal.verify(key).is_ok()) {
             return Ok(Some(seal.seq));
         }
     }

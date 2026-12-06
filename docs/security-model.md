@@ -541,7 +541,9 @@ what a replay of the log holds after that checkpoint and folds from every entry 
 instruction count, the running digest of every instruction and the latest instructions' digests,
 the checkpoint accounting, the genesis progress, the protocol activations, the sequence number of the
 latest parameters, every checkpoint's signer and root, the turn takings, the withdrawal approvals in
-payout order with their latest authorizations, and the approvals a checkpoint deferred. It also
+payout order with their latest authorizations, the approvals a checkpoint deferred, and each signer's last `pq`
+seal through the checkpoint, which the encoding leaves out while no signer has sealed, so a state from
+before the seals encodes as it did. It also
 carries the dashboard record at the checkpoint and the chain anchors of the trading server's chart
 history there. The trading server's enclave key signs each snapshot over the deployment, the offset
 of the snapshot's checkpoint in the log, that checkpoint's root, and the SHA-256 of the state's
@@ -2050,18 +2052,21 @@ pair holds while either half holds.
   when it was given no identity, and checks only each signer's last seal in full unless `--every-seal` checks each,
   since the last covers every command before it.
 - **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, HMAC-SHA256 truncated to
-  128 bits under a key derived from the journal key, over the text `engine.journal.v1`, the chain id, the vault,
-  the entry's own place in the log and the seal chain's link before it. Before it replays its log, a start finds the
+  128 bits under a key derived from the journal key, over the text `engine.journal.v1`, the chain id, the vault, the
+  entry's own place in the log and the seal chain's link before it. Before it replays its log, a start finds the
   last of its own MACs in the newest segments and cuts the complete entries after it, a batch a crash cut short or a
   tail the host appended, unless the posted log head, the vault's checkpoint or a handover's final checkpoint names
   a later seq. Then it changes nothing and refuses under Critical `log_tail_unauthenticated`, as it does on a log
-  that holds no MAC of its own. The walk to that MAC starts only where the log's hash chains bind every entry before
-  it: the log's start, an anchored checkpoint, or one of the enclave's own seals over the command right before it,
-  which the replay then holds every command before it to. The replay requires, in the bytes it reads itself, that the
-  log end at one of the enclave's MACs, at one of its seals over the last command, at an anchored checkpoint or at the
-  log's start, so a tail the host writes between the cut and the replay is refused too; and it holds the enclave's
-  own seals to its key, each of its runs ending on one from its first seal on. A promoted member's restart checks its
-  copy the same way.
+  that holds no MAC of its own and no anchored checkpoint in its newest segments. A log with no MAC of its own but
+  such a checkpoint, as an earlier release's whose checkpoint the vault holds, is cut back to that checkpoint, with
+  a warning and no alert, unless the posted log head names a later seq. The walk to that MAC starts only where the
+  log's hash chains bind every entry before it: the log's start, an anchored checkpoint, or one of the enclave's own
+  seals over the command right before it, which the replay then holds every command before it to. The replay
+  requires, in the bytes it reads itself, that the log end at one of the enclave's MACs, at one of its seals over
+  the last command, at an anchored checkpoint or at the log's start, so a tail the host writes between the cut and
+  the replay is refused too; and it holds the enclave's own seals to its key, each of its runs ending on one from
+  its first seal on, a start from a snapshot taking each signer's last seal before it from the snapshot's
+  replay state. A promoted member's restart checks its copy the same way.
 - **Log heads, confirmations and promotions.** A posted log head, the liveness rule's tip and a member's
   confirmation name only a command that a `pq` seal follows with no command between, once the signer seals. A
   promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log sealed: the

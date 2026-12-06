@@ -20,7 +20,7 @@ async fn a_failed_takeover_leaves_the_copy_marked_as_it_was() {
         let copied = crate::standby::chain::Chain::new(DOMAIN, signer);
         crate::standby::finalize(
             &archive_client(false).unwrap(),
-            (DOMAIN, signers, Default::default()),
+            (DOMAIN, (signers, Default::default()), Default::default()),
             &origins,
             (&dir, None),
             (&unheld, Default::default()),
@@ -59,7 +59,7 @@ async fn a_refresh_the_takeover_never_committed_is_dropped() {
         poison_segment(&dir, &last.file);
         match crashed {
             true => start(&followed(&served, &served), &dir, signers()).await.unwrap(),
-            false => replay_refreshed(&dir, (DOMAIN, Default::default()), signers(), None)
+            false => replay_refreshed(&dir, (DOMAIN, Default::default()), (signers(), &Default::default()), None)
                 .unwrap_or_else(|e| panic!("{case}: the copy the stream gave does not replay: {e:#}")),
         }
         assert_eq!(std::fs::read_to_string(dir.join(MANIFEST)).unwrap(), before, "{case}: the copy's listings");
@@ -87,8 +87,8 @@ async fn a_refresh_whose_drop_fails_keeps_the_refusal_and_its_record() {
     // A directory under a segment's name, which no removal of a file takes away.
     let stuck = dir.join(format!("{:020}.jsonl", last.last_seq + 1_000));
     std::fs::create_dir_all(stuck.join("held")).unwrap();
-    let refused =
-        replay_refreshed(&dir, (DOMAIN, Default::default()), signers(), None).expect_err("the refreshed copy replayed");
+    let refused = replay_refreshed(&dir, (DOMAIN, Default::default()), (signers(), &Default::default()), None)
+        .expect_err("the refreshed copy replayed");
     let message = format!("{refused:#}");
     // The refusal, the replay's own: the segment the refresh added does not open beside the stuck one.
     assert!(message.contains("is followed by another segment"), "the refusal was lost: {message}");
@@ -120,7 +120,7 @@ async fn a_takeover_drops_a_refreshed_segment_its_replay_refuses() {
     let origins = [serve(&mirror).await];
     let refused = crate::standby::finalize(
         &archive_client(false).unwrap(),
-        (DOMAIN, signers(), Default::default()),
+        (DOMAIN, (signers(), Default::default()), Default::default()),
         &origins,
         (&dir, None),
         (&unheld, Default::default()),
@@ -166,7 +166,7 @@ async fn a_takeover_refused_a_refreshed_segment_goes_on_from_the_copy_the_stream
         drop(writer);
         crate::standby::finalize(
             &archive_client(false).unwrap(),
-            (DOMAIN, signers(), Default::default()),
+            (DOMAIN, (signers(), Default::default()), Default::default()),
             origins,
             (&dir, None),
             (&takeover, Default::default()),

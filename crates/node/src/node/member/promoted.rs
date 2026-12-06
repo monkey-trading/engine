@@ -80,6 +80,25 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             (follower, stats, history, marks) =
                 Box::pin(self.open_admitting(None, (None, expect.clone()), &keep)).await?;
         }
+        // A clean head stands only under the outgoing signer's key as a follower of this member checked it: a replica
+        // that took the key from the copy's own entries is built again expecting it, or the promotion is refused.
+        match confirm_outgoing(follower.replica(), &self.operator_keys) {
+            Ok(None) => {}
+            Ok(Some(confirmed)) => {
+                (follower, stats, history, marks) =
+                    Box::pin(self.open_admitting(None, (None, Some(confirmed)), &keep)).await?;
+            }
+            Err(e) => {
+                error!(
+                    alert = "promotion_start_refused",
+                    turn = promotion.turn,
+                    position = promotion.position,
+                    "the promoted member cannot start: {e:#}; the next promotion passes it"
+                );
+                standby.stop().await;
+                return Err(e);
+            }
+        }
         // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
         // so every run end in the log stays sealed. A signer that wrote no seal, a release from before them, keeps
         // the copy's tip.
@@ -200,17 +219,35 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // The promotion's fixed head and checkpoint stay checkable however far the copy has run past.
         let keep = [promotion.head_seq, promotion.checkpoint_seq];
         // The copy is this enclave's own log since the promotion: its journal binds its tail, as a start's does, and
-        // the replica built from it holds its own seals to its key.
-        let posted = match &self.heads {
-            Some(heads) => heads.posted_head().await.ok().flatten(),
+        // the replica built from it holds its own seals to its key. The anchors outside it are read before anything is
+        // cut, and a read that fails stops the start: the vault's latest checkpoint, which this key posts, the posted
+        // log head or the outgoing epoch's head the promotion fixed, whichever is later, and the checkpoint the
+        // promotion fixed, from which the walk starts on a copy built from a snapshot or trimmed by the local window
+        // before this key's first seal.
+        let latest = self.vault.observe(crate::checkpoints::View::Latest, &[]).await?;
+        let parent = match &latest.state.checkpoint {
+            Some((seq, root)) => {
+                Some(crate::log::CheckpointParent { has_checkpoint: true, seq: *seq, root: root.parse()? })
+            }
             None => None,
         };
+        let posted = match &self.heads {
+            Some(heads) => heads.posted_head().await?,
+            None => None,
+        };
+        let head = crate::log_heads::Head { seq: promotion.head_seq, link: promotion.head_link };
+        let posted = posted.into_iter().chain([head]).max_by_key(|head| head.seq);
+        let fixed = (promotion.checkpoint_seq > 0).then(|| crate::tee::keys::Head {
+            seq: promotion.checkpoint_seq,
+            root: promotion.checkpoint_root.to_string(),
+        });
+        let anchored = (parent, fixed, posted);
         // The key is opened again after the open's wait, so no future holds it across one.
-        crate::node::recovery::recover_tail(self.cfg, &store.keys().enclave_key()?, (None, None, posted))?;
+        crate::node::recovery::recover_tail(self.cfg, &store.keys().enclave_key()?, anchored.clone())?;
         let own = Some((record.key, Some(store.keys().enclave_key()?.pq_public_key().clone())));
         let opened = Box::pin(self.open_admitting(None, (Some(record.key), own), &keep)).await?;
         let (key, tail) = (store.keys().enclave_key()?, opened.0.replica().tail());
-        crate::node::recovery::authenticate_tail(self.cfg, &key, (None, None, posted), tail)?;
+        crate::node::recovery::authenticate_tail(self.cfg, &key, anchored, tail)?;
         if let Some(missing) = missing(opened.0.replica(), &promotion) {
             anyhow::bail!("the promoted copy lacks {missing}");
         }
@@ -325,6 +362,25 @@ fn provisional(replica: &LiveReplay) -> Option<crate::sequencer::journal::Sealab
     let sealer = replica.tip_sealer()?;
     let clean = replica.clean().filter(|_| replica.seals(&sealer))?;
     (Some(clean.seq) < replica.last_seq()).then_some(clean)
+}
+
+/// What a promotion holds the outgoing signer's seals to before it trusts the copy's clean head: `None` when that signer
+/// wrote no seal or an expectation confirmed its key, else the key a follower of this member checked (`held`), for the
+/// replica to be built again expecting it from the start.
+/// Error cases:
+/// - the signer seals, and neither an expectation nor a key this member checked confirms its key
+fn confirm_outgoing(
+    replica: &LiveReplay,
+    held: &crate::standby::HeldKeys,
+) -> anyhow::Result<Option<crate::standby::Expect>> {
+    let Some(sealer) = replica.tip_sealer().filter(|sealer| replica.seals(sealer)) else { return Ok(None) };
+    if matches!(replica.expected(&sealer), Some(Some(_))) {
+        return Ok(None);
+    }
+    let key = crate::standby::operator_key::held_key(held, sealer).with_context(|| {
+        format!("no follower of this member checked the ML-DSA key of {sealer}, the copy's last signer")
+    })?;
+    Ok(Some((sealer, Some(key))))
 }
 
 /// The copy's last signer and the ML-DSA key the replica holds its seals to, if it was given one.

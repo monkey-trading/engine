@@ -1315,10 +1315,13 @@ other member and standby that holds them cuts its copy back to the same seal onc
 log does not hold them, and follows on without paging `operator_log_rollback`. A copy that holds a later
 seal the promoted server's log contradicts still pages it.
 
-A promoted trading server's restart checks its copy's tail as any start does: it cuts what its own journal
-MACs do not cover, unless the posted log head names it, and then refuses under Critical
-`log_tail_unauthenticated`. A crash between the promotion's cut and the server's first MAC leaves a copy
-it cannot authenticate: the next promotion then passes it.
+A promoted trading server's restart checks its copy's tail as any start does, from the checkpoint the
+promotion fixed, the vault's latest checkpoint or its own seals, whichever is latest in its copy. It cuts what
+its own journal MACs do not cover, unless the vault's checkpoint, the posted log head or the head the promotion
+fixed names it. Then it refuses under Critical `log_tail_unauthenticated` and stops. A crash between the
+promotion's cut and the server's first MAC leaves the outgoing operator's commands past that checkpoint, which
+the promotion's head names and the server's journal does not yet bind: the restart stops, and the next
+promotion passes it. From its first MAC on, a restart goes on from the copy.
 
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy

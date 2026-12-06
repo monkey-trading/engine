@@ -216,8 +216,11 @@ needs its own approval, and an approval for one step does not cover the next.
   - Staging and the launch log start fresh on one release that carries both, so this order binds only later
     upgrades. Do not plan a wave that crosses both by handover.
   - Never start a release with the PQ-covered log directly on a log an earlier release wrote. With no journal MAC of
-    its own in the log, the start refuses under Critical `log_tail_unauthenticated` and changes nothing. A log
-    reaches it only through a handover, whose sealed keys name the final checkpoint the earlier release handed over.
+    its own in the log, the start refuses under Critical `log_tail_unauthenticated` and changes nothing, unless a
+    checkpoint the vault holds stands in the log's newest segments: then it silently cuts every entry after that
+    checkpoint, the earlier release's acknowledged commands included, unless the posted log head names a later seq.
+    A log reaches it only through a handover, whose sealed keys name the final checkpoint the earlier release handed
+    over.
   - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
     relaunch, as a protocol version rollback does.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before

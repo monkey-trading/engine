@@ -68,8 +68,12 @@ async fn a_restore_refuses_from_a_snapshot_a_copy_the_whole_replay_refuses_after
             command.events.get_or_insert_with(Vec::new).push(rejected);
         });
     }
-    let whole =
-        crate::sequencer::replay::replay_copy(&mirror, exchange.domain(), signers(&exchange), Default::default());
+    let whole = crate::sequencer::replay::replay_copy(
+        &mirror,
+        exchange.domain(),
+        signers(&exchange),
+        (Default::default(), &Default::default()),
+    );
     let said = whole.err().expect("the whole copy replayed").root_cause().to_string();
 
     let refused = sync_predecessor_log(

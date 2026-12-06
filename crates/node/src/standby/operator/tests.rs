@@ -143,7 +143,7 @@ async fn a_takeover_replays_the_copy_against_the_vaults_signers_whatever_the_swi
         let copy = (dir, None);
         super::super::finalize(
             &archive,
-            (domain, signers, Default::default()),
+            (domain, (signers, Default::default()), Default::default()),
             &origins,
             copy,
             (&takeover, Default::default()),

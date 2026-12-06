@@ -396,7 +396,7 @@ fn replay_span(
                 // A snapshot's commands all carry their events (`daily_snapshots::load` requires V27).
                 replay.logs_events = true;
                 replay.range = Some(Refs { start: Some(offset.seq), ..Refs::default() });
-                replay.origin.resume_cover(offset.seq, None);
+                replay.origin.resume_cover(offset.seq, None, Default::default());
             }
             from = offset.seq;
             first = Some((*offset, snapshot.checkpoint, file.clone()));

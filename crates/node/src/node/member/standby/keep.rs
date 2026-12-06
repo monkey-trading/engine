@@ -38,6 +38,14 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 Ok(Resumed::Wait) => return Ok(Kept::Wait),
                 Ok(Resumed::None) => {}
                 Err(e) if e.downcast_ref::<Stopping>().is_some() => return Err(e),
+                // A copy whose tail an anchor names and this enclave's journal does not bind stays refused however
+                // often it is read: the start stops under the Critical `log_tail_unauthenticated` it paged.
+                Err(e)
+                    if e.is::<crate::log::journal::frontier::TailUnauthenticated>()
+                        || e.is::<crate::log::journal::frontier::EndUnauthenticated>() =>
+                {
+                    return Err(e);
+                }
                 Err(e) => {
                     // A record that stands unread must not let the member take a turn past it.
                     warn!("checking the promotion record failed, trying again: {e:#}");
