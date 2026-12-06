@@ -59,10 +59,10 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
     // no request the engine cannot yet authorise enters the log, where it could be copied and sent
     // again after the handover.
     let now = s.clock.now_ms();
-    let (recorded, due, last_seq) = s.query(move |e| (e.operator().copied(), e.due_key(now), e.last_seq())).await?;
+    let (recorded, next, last_seq) =
+        s.query(move |e| (e.operator().copied(), e.due_operator(now), e.last_seq())).await?;
     *seen = last_seq;
     let current = recorded.unwrap_or(s.operator);
-    let next = due.map(|rotation| Operator { address: rotation.address, ..current });
     let Some(operator) =
         [Some(current), next].into_iter().flatten().find(|signer| signer.check(&req.command, &req.auth).is_ok())
     else {

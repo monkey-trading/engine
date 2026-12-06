@@ -214,8 +214,8 @@ impl Engine {
                 if self.operator.is_some() {
                     return Err("the operator is already recorded".into());
                 }
-                if operator.pq_key_id.is_some() {
-                    return Err("the operator's ML-DSA-65 key id is recorded by SetOperatorPqKey".into());
+                if operator.pq_key_id == Some(crate::eip712::B256::ZERO) {
+                    return Err("an ML-DSA-65 key id is nonzero".into());
                 }
                 self.operator = Some(*operator);
             }

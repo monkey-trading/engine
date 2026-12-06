@@ -24,6 +24,7 @@ variables and the checks that the other runbooks use.
 | Bring a stopped or crashed trading server back | [Restart and recovery](restart-and-recovery.md) |
 | Act when `daily_snapshot_failed` or `daily_snapshot_unreadable` fires | [Daily snapshots](restart-and-recovery.md#daily-snapshots) |
 | Replace, rotate or recover a key, or deliver the trading server's secrets | [Key recovery](key-recovery.md) |
+| Create, name, back up, restore or replace the operator's ML-DSA-65 key, or sign as the operator on a Ledger | [The operator's ML-DSA-65 key](operator-pq-key.md) |
 | Schedule a dividend or a split | [Corporate actions](corporate-actions.md) |
 | Respond to an unfamiliar alert, or to anything that looks like an attack | [Incident response](incident-response.md) |
 | Act when withdrawals stop being authorised, or when `checkpoint_backlog` fires | [Withdrawal stalls](withdrawal-stalls.md) |

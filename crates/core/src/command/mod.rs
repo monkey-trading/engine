@@ -331,7 +331,8 @@ pub enum AdminCommand {
     },
     /// Records how client requests are authorised from `V3`. A log records it once.
     SetClientAuth(ClientAuth),
-    /// Records the operator whose signed admin commands apply from `V8`. A log records it once.
+    /// Records the operator whose signed admin commands apply from `V8`, with its ML-DSA-65 key's id when it names
+    /// one. A log records it once.
     SetOperator(Operator),
     /// Records the id of the operator's ML-DSA-65 key, the second half of the pair that signs every admin command
     /// from then on, which `V108`'s activation needs first. The node alone sequences it, from its config, beside

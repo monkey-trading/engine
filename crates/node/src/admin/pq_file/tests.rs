@@ -95,3 +95,12 @@ fn a_public_key_reads_from_a_key_file_or_base64() {
     std::fs::write(&text, "not a key").unwrap();
     assert!(read_public_key(&text).is_err());
 }
+
+#[test]
+#[ignore]
+fn write_the_dev_key_file_once() {
+    let key = PqKey::from_seed(&[0x42; 32]).unwrap();
+    let text = encrypt(&[0x42; 32], key.public_key(), &Passphrase::new("published dev passphrase".into()), (14, 8, 1))
+        .unwrap();
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/dev-operator-pq.json"), text).unwrap();
+}

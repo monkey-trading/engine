@@ -228,6 +228,7 @@ Every signed request body, except a withdrawal reissue, carries an `auth` object
 | `nonce` | The signing key's next nonce. |
 | `expires_at` | The latest time at which the server may process the request, in milliseconds since the Unix epoch. |
 | `signature` | The 65-byte secp256k1 signature `r ‖ s ‖ v`, with `v` equal to 27 or 28, as wallets return it. |
+| `pq` | Taken only by `POST /v1/admin`, as [Operator routes](#operator-routes) describes. No account key has an ML-DSA-65 half, so a client request that carries `pq` is refused with 401 `invalid signature`, and its nonce is not used. |
 
 ### Nonces
 
@@ -1975,7 +1976,7 @@ that the engine enforces.
 | Field | Meaning |
 | --- | --- |
 | `operator` | The key whose signed administrative commands apply now. |
-| `pending_rotation` | A key that takes over at its `effective_at`, or `null`. |
+| `pending_rotation` | A key that takes over at its `effective_at`, with its ML-DSA-65 key's id in `pq_key_id` when the rotation names one, or `null`. |
 | `rotation_enabled` | Whether the operator registry's elections and daily turns choose the operator. |
 | `last_election` | The registry's last election, or `null`. |
 | `waiting_elections` | The elections that take effect, each at its own time, before the last one, oldest first; `pending_rotation` is the first one's. Left out while none waits. |
@@ -2324,6 +2325,32 @@ its expiry. The answer is the command's events, ending in `admin_applied` or `ad
 the reason. The server refuses a command that only it may issue with 400, a signature that is not
 the operator's with 401, an expired request with 400, and a nonce other than the operator's next
 with 409. None of these reaches the log. Browsers can never call the route.
+
+The operator's key is a pair once the log records the id of its ML-DSA-65 key (FIPS 204), the
+keccak-256 hash of the key's 1,952-byte public key. The server records the id from
+`operator.pq_public_key` in its configuration. From then on, `auth` must also carry `pq`, the
+signature of the operator's ML-DSA-65 key:
+
+```json
+"auth": {
+  "nonce": 7,
+  "expires_at": 1792540800000,
+  "signature": "0x…",
+  "pq": { "public_key": "…", "signature": "…" }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `pq.public_key` | The operator's ML-DSA-65 public key: its 1,952 bytes in standard base64 with padding, as `operator.pq_public_key` holds them. |
+| `pq.signature` | The ML-DSA-65 signature, in the pure variant with an empty context, over the 16 bytes of the text `engine.hybrid.v1` followed by the 32-byte EIP-712 digest that `signature` signs: its 3,309 bytes in standard base64 with padding. |
+
+The server checks `signature` first, and then `pq` under the key whose id the log records. It
+refuses with 401 `invalid signature` a request that carries no `pq`, a `pq` that is not a valid
+signature by that key, or any `pq` while the log records no id. A `pq` whose values are not base64
+of those lengths does not match the request, and is refused with 422. The engine checks both signatures again when it applies the
+command, so a replay of the log refuses the same requests. `rotate_operator` names the new key's
+`address` and, once the log records the id, the new ML-DSA-65 key's `pq_key_id`.
 
 The operator may list a market or change its specification, change the trading settings after
 notice, publish benchmark rates, raise a market's stress level, make one market or every market

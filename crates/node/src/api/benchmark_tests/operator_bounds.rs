@@ -2,7 +2,8 @@
 //! log, on deterministic time: a rate outside the cap is refused while one inside applies, the
 //! worker leaves out what the cap refuses and signs the rest, a stress floor above level 1 is
 //! refused while one at level 1 lapses after 72 hours, and a restart and a public replay reach the
-//! same state.
+//! same state. The worker and the operator sign with both halves of the operator's hybrid key, and a command with
+//! the ECDSA half alone, or with an ML-DSA-65 key the log does not record, is refused as an invalid signature.
 
 use super::*;
 
@@ -62,6 +63,27 @@ async fn signed(node: &Node, command: AdminCommand) -> Vec<Event> {
     let request = admin::sign(&key, &operator, command, nonce, node.clock.now_ms() + 150_000);
     let api = NodeApi { url: node.url.parse().unwrap(), pin: hex::decode(&node.pin).unwrap().try_into().unwrap() };
     admin::submit(&api, &request).await.unwrap()
+}
+
+/// Submits `command` signed by the dev operator's ECDSA key alone, and then with an ML-DSA-65 key the log does not
+/// record, on the operator's next nonce, and checks the node refuses each as an invalid signature, spending no nonce.
+async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
+    let operator = dev_config().operator().unwrap();
+    assert_eq!(query(node, |engine| engine.operator().copied()).await, Some(operator), "the log records the pair");
+    let nonce = query(node, move |engine| engine.next_request_nonce(operator.address)).await;
+    let expires_at = node.clock.now_ms() + 150_000;
+    let request = admin::sign(&SigningKey::from_slice(&[0x42; 32]).unwrap(), &operator, command, nonce, expires_at);
+    let domain = engine_core::eip712::domain(operator.chain_id, operator.vault);
+    let digest = engine_core::eip712::admin_hash(&domain, &request.command, nonce, expires_at);
+    let stranger = crate::admin::PqKey::from_seed(&[0x99; 32]).unwrap().sign(digest).unwrap();
+    let api = NodeApi { url: node.url.parse().unwrap(), pin: hex::decode(&node.pin).unwrap().try_into().unwrap() };
+    for (what, pq) in [("ECDSA alone", None), ("another ML-DSA-65 key", Some(stranger))] {
+        let auth = engine_core::auth::RequestAuth { pq, ..request.auth.clone() };
+        let forged = AdminRequest { command: request.command.clone(), auth };
+        let err = format!("{:#}", admin::submit(&api, &forged).await.unwrap_err());
+        assert!(err.contains("401") && err.contains("invalid signature"), "{what}: {err}");
+    }
+    assert_eq!(query(node, move |engine| engine.next_request_nonce(operator.address)).await, nonce);
 }
 
 async fn query<T: Send + 'static>(node: &Node, read: impl FnOnce(&Engine) -> T + Send + 'static) -> T {
@@ -194,8 +216,10 @@ endpoint = "{publisher}/estr"
     assert!(alerts.try_recv().is_err(), "nothing is refused any more");
     published.store(1, Ordering::SeqCst);
 
-    // 4. A floor at level 2 is refused, for a market and for all of them; one at level 1 applies.
+    // 4. A floor at level 2 is refused, for a market and for all of them; one at level 1 applies, signed with both
+    //    halves, and with one half alone it is an invalid signature.
     let floor = |market, level| AdminCommand::SetStressFloor { market, level };
+    refused_unless_hybrid(&node, floor(Some(1), 1)).await;
     let top = dev_config().genesis.params.stress_levels.len() - 1;
     assert!(top >= 2, "the dev config has a level above the operator's");
     for market in [Some(1), None] {
@@ -239,7 +263,17 @@ endpoint = "{publisher}/estr"
     assert_eq!(query(&node, |engine| engine.benchmark_history().clone()).await, history);
     assert_eq!(query(&node, |engine| serde_json::to_value(&engine.markets()[&1].stress).unwrap()).await, market);
     node.stop().await;
-    let replayed = replay(&log_entries(&dir)).unwrap();
+    let entries = log_entries(&dir);
+    let signed_admin = entries.iter().filter_map(|entry| match entry {
+        crate::log::LogEntry::Command(command) => match &command.sequenced.cmd {
+            Command::SignedAdmin(request) => Some(request.auth.pq.is_some()),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert!(signed_admin.into_iter().all(|hybrid| hybrid), "every signed command carries both halves");
+    let replayed = replay(&entries).unwrap();
+    assert_eq!(replayed.engine.operator().copied(), Some(dev_config().operator().unwrap()));
     assert_eq!(*replayed.engine.benchmark_history(), history);
     assert_eq!(serde_json::to_value(&replayed.engine.markets()[&1].stress).unwrap(), market);
 }
@@ -253,18 +287,7 @@ async fn the_workers_refused_rate_alert_reaches_its_webhook() {
     if let Some(args) = std::env::var_os(CHILD) {
         let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
         let args = Cli::try_parse_from(args).unwrap().args;
-        admin::run(
-            args,
-            KeyEnv {
-                key_file: None,
-                key: Some(HexKey("42".repeat(32))),
-                pq_key_file: None,
-                pq_passphrase: None,
-                pq_passphrase_file: None,
-            },
-        )
-        .await
-        .unwrap();
+        admin::run(args, crate::test_support::dev_operator_env()).await.unwrap();
         return;
     }
     let dir = scratch_dir("operator-bounds-worker-alert");

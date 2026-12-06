@@ -254,13 +254,7 @@ async fn run_watch_cases(cases: &[WatchCase], interrupt: bool) {
         ])
         .unwrap()
         .args;
-        let env = KeyEnv {
-            key_file: None,
-            key: Some(HexKey("42".repeat(32))),
-            pq_key_file: None,
-            pq_passphrase: None,
-            pq_passphrase_file: None,
-        };
+        let env = crate::test_support::dev_operator_env();
         let mut worker = tokio::spawn(admin::run_with_clock(args, env, clock));
         let observed = tokio::time::timeout(Duration::from_secs(10), async {
             let mut seen = Vec::new();
@@ -440,13 +434,7 @@ impl Node {
         ])
         .unwrap()
         .args;
-        let env = KeyEnv {
-            key_file: None,
-            key: Some(HexKey("42".repeat(32))),
-            pq_key_file: None,
-            pq_passphrase: None,
-            pq_passphrase_file: None,
-        };
+        let env = crate::test_support::dev_operator_env();
         admin::run_with_clock(args, env, clock).await.unwrap()
     }
 

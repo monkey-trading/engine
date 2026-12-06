@@ -1,6 +1,8 @@
 //! The `V49` dev scenario: the stress parameters and a listed market's financing markup move only
 //! after a seven-day notice, through `engine admin`, the signed admin route and TLS, on deterministic
-//! time, and the public log replays to the same state.
+//! time, and the public log replays to the same state. From `V108` each command carries both halves of the
+//! operator's hybrid key, and one with the ECDSA half alone, or with an ML-DSA-65 key the log does not record, is
+//! refused as an invalid signature.
 
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -19,13 +21,7 @@ impl Node {
     /// `engine admin` with `rest` against this node at `url`, signing with the dev operator key at
     /// the node's time.
     pub(super) async fn admin_at(&self, url: &str, rest: &[&str]) -> anyhow::Result<AdminRequest> {
-        let key = KeyEnv {
-            key_file: None,
-            key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
-            pq_key_file: None,
-            pq_passphrase: None,
-            pq_passphrase_file: None,
-        };
+        let key = crate::test_support::dev_operator_env();
         let stamps = self.stamps.clone();
         admin::run_with_clock(self.args(url, rest), key, move || stamps.now_ms()).await
     }
@@ -62,6 +58,10 @@ async fn dev_scenario_stress_parameters_and_a_markup_move_only_after_a_seven_day
     let reason = format!("market 1's markup change to {markup} {no_notice}");
     refused(node.admin_at(&url, &["upsert-market", market]).await, &reason);
 
+    // 1b. The log records the operator's ML-DSA-65 key from the config, and a command with the ECDSA half alone, or
+    // with another ML-DSA-65 key's signature, is refused at the route as an invalid signature, entering no log.
+    refused_unless_hybrid(&node, AdminCommand::ClearNotice).await;
+
     // 2. The operator announces both for seven days on.
     let due = NOW + NOTICE_MS;
     let at = DateTime::<Utc>::from_timestamp_millis(due).unwrap().to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -90,7 +90,10 @@ async fn dev_scenario_stress_parameters_and_a_markup_move_only_after_a_seven_day
     let logged = admin_entries(&entries);
     let applied = logged.iter().filter(|(_, events)| events.last() == Some(&Event::AdminApplied)).count();
     assert_eq!((logged.len(), applied), (8, 4), "{logged:?}");
+    assert!(logged.iter().all(|(request, _)| request.auth.pq.is_some()), "every command carries both halves");
     let replayed = replay(&entries).unwrap().engine;
+    assert_eq!(replayed.protocol_version(), engine_core::protocol::ProtocolVersion::V108);
+    assert_eq!(replayed.operator().copied(), Some(node.state.operator));
     assert_eq!(StressSettings::of(replayed.params().unwrap()), StressSettings::of(&wider));
     assert_eq!(replayed.markets()[&1].spec.financing.markup_bps.to_string(), markup);
     let bounds = replayed.operator_bounds();

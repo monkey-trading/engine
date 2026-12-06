@@ -17,13 +17,7 @@ async fn dev_scenario_list_a_market_once_then_every_market_reduce_only_refuses_o
     let spec =
         toml::to_string(&MarketSpec { id: 3, symbol: "SOL-USD".into(), ..dev_config().genesis.markets[0].clone() });
     fs::write(&sol, spec.unwrap()).unwrap();
-    let key = || KeyEnv {
-        key_file: None,
-        key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
-        pq_key_file: None,
-        pq_passphrase: None,
-        pq_passphrase_file: None,
-    };
+    let key = || crate::test_support::dev_operator_env();
 
     let listing =
         admin::run_with_clock(node.args(&url, &["upsert-market", sol.to_str().unwrap()]), key(), || NOW).await.unwrap();

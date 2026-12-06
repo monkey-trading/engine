@@ -71,10 +71,25 @@ impl ReplayedLog {
         // So does the key the finalised registry installed while rotation is off, before the log's
         // scan has passed the installation: the fallback for a failed operator boots under its config.
         let installed = cfg.registry_operator.and_then(|seated| seated.unscanned(engine)) == Some(cfg.operator.address);
+        // The log records the ML-DSA-65 key's id only with the activation that needs it, so a config may name one the
+        // log has yet to record; one the log records, the config names too, as it names the address.
+        let same_key = |recorded: &Operator| {
+            Operator { pq_key_id: None, ..*recorded } == Operator { pq_key_id: None, ..cfg.operator }
+                && recorded.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
+        };
         if let Some(recorded) = engine.operator().filter(|recorded| {
-            **recorded != cfg.operator && !named_successor && !((rotated || installed) && same_domain(recorded))
+            !same_key(recorded) && !named_successor && !((rotated || installed) && same_domain(recorded))
         }) {
             bail!("the log records operator {recorded:?}, but the config gives {:?}", cfg.operator);
+        }
+        // A log past the version the config's operator activates was signed with an ML-DSA-65 key this config does
+        // not name.
+        if engine.protocol_version() > crate::sequencer::required::latest_for(cfg.operator) {
+            bail!(
+                "the log runs protocol {:?}, which signs with the operator's ML-DSA-65 key, but the config names no \
+                 operator.pq_public_key",
+                engine.protocol_version()
+            );
         }
         if let Some(recorded) = engine.access_policy()
             && cfg.access_policy.as_ref() != Some(recorded)

@@ -9,7 +9,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::Request as HttpRequest;
 use clap::Parser;
-use engine_core::auth::MAX_EXPIRY_AHEAD_MS;
+use engine_core::auth::{MAX_EXPIRY_AHEAD_MS, RequestAuth};
 use engine_core::command::{AdminCommand, AdminRequest, Command};
 use engine_core::event::Event;
 use engine_core::price::SourceQuote;
@@ -259,13 +259,7 @@ async fn the_market_view_shows_every_market_reduce_only() {
 async fn engine_admin_fails_when_the_engine_rejects_the_command() {
     let node = Node::start("cli-rejected").await;
     let url = format!("https://{}", node.serve().await);
-    let key = || KeyEnv {
-        key_file: None,
-        key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))),
-        pq_key_file: None,
-        pq_passphrase: None,
-        pq_passphrase_file: None,
-    };
+    let key = || crate::test_support::dev_operator_env();
     // The dev parameters have three stress levels, so level 9 does not exist.
     let err = admin::run_with_clock(node.args(&url, &["set-stress-floor", "9"]), key(), || NOW).await.unwrap_err();
     assert!(err.to_string().contains("rejected the command: stress level 9 does not exist"), "{err:#}");
@@ -443,6 +437,29 @@ fn btc_order(side: &str) -> Value {
 }
 
 /// Each signed admin command among `entries`, with the events logged with it.
+/// Posts `command` signed by the dev operator's ECDSA key alone, and then with an ML-DSA-65 key the log does not
+/// record, on the operator's next nonce, and checks the route refuses each as an invalid signature and the nonce
+/// stays unspent, while the log records the operator's ML-DSA-65 key's id.
+pub(super) async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
+    let operator = node.state.operator;
+    let recorded = node.state.query(|engine| engine.operator().copied()).await.unwrap();
+    assert!(recorded.is_some_and(|recorded| recorded.pq_key_id.is_some() && recorded == operator), "{recorded:?}");
+    let next = || node.state.query(move |engine| engine.next_request_nonce(operator.address));
+    let nonce = next().await.unwrap();
+    let expires_at = node.stamps.now_ms() + 60_000;
+    let request = node.sign(nonce, command, expires_at);
+    let domain = engine_core::eip712::domain(operator.chain_id, operator.vault);
+    let digest = engine_core::eip712::admin_hash(&domain, &request.command, nonce, expires_at);
+    let stranger = crate::admin::PqKey::from_seed(&[0x99; 32]).unwrap().sign(digest).unwrap();
+    for (what, pq) in [("ECDSA alone", None), ("another ML-DSA-65 key", Some(stranger))] {
+        let forged =
+            AdminRequest { auth: RequestAuth { pq, ..request.auth.clone() }, command: request.command.clone() };
+        let (status, body) = node.post("/v1/admin", serde_json::to_value(&forged).unwrap()).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")), "{what}");
+    }
+    assert_eq!(next().await.unwrap(), nonce, "a refused request spends no nonce");
+}
+
 fn admin_entries(entries: &[LogEntry]) -> Vec<(AdminRequest, Vec<Event>)> {
     entries
         .iter()

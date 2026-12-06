@@ -3,8 +3,10 @@
 use engine_core::auth::RequestAuth;
 use engine_core::command::{AdminCommand, AdminRequest, Command, OrderRequest};
 use engine_core::eip712::{self, B256, Eip712Domain, admin_hash, cancel_hash, order_hash, withdrawal_hash};
+use engine_core::hybrid::{PqAuth, PqPublicKey, PqSignature, pq_message};
 use engine_core::types::{AccountId, Millis, OrderId};
 use k256::ecdsa::SigningKey;
+use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed};
 
 use crate::common::{CHAIN_ID, OPERATOR_SEED, VAULT, f, start};
 
@@ -44,6 +46,14 @@ impl Client {
         Command::SignedAdmin(Box::new(AdminRequest { command, auth: self.auth(nonce, hash) }))
     }
 
+    /// `admin`, with the harness's ML-DSA-65 key's signature beside this key's, as an operator whose ML-DSA-65 key
+    /// id the log records sends it (`harness_pq`).
+    pub fn admin_hybrid(&self, nonce: u64, command: AdminCommand) -> Command {
+        let hash = admin_hash(&self.domain, &command, nonce, self.expires_at);
+        let auth = RequestAuth { pq: Some(harness_pq_auth(hash)), ..self.auth(nonce, hash) };
+        Command::SignedAdmin(Box::new(AdminRequest { command, auth }))
+    }
+
     /// A signed cancel of `order_id` for this account.
     pub fn cancel(&self, nonce: u64, order_id: OrderId) -> Command {
         let hash = cancel_hash(&self.domain, self.account, order_id, nonce, self.expires_at);
@@ -80,8 +90,29 @@ impl Client {
         Command::RevokeSessionKey { account: self.account, session_key, auth: Some(self.auth(nonce, hash)) }
     }
 
-    /// This key's signature over `hash`, with `nonce` and this client's expiry.
+    /// This key's signature over `hash`, with `nonce` and this client's expiry, ECDSA alone.
     fn auth(&self, nonce: u64, hash: B256) -> RequestAuth {
         RequestAuth { nonce, expires_at: self.expires_at, signature: eip712::sign(&self.key, &hash), pq: None }
+    }
+}
+
+/// The ML-DSA-65 key whose id the harness records for its operator before `V108`, whose seed is 32 bytes of
+/// `OPERATOR_SEED`: the second half of every admin command the harness signs once an id is recorded, whichever
+/// ECDSA key signs the first.
+pub fn harness_pq() -> ExpandedSigningKey<MlDsa65> {
+    ExpandedSigningKey::from_seed(&Seed::from([OPERATOR_SEED; 32]))
+}
+
+/// `harness_pq`'s public key.
+pub fn harness_pq_public() -> PqPublicKey {
+    PqPublicKey::from_bytes(&harness_pq().verifying_key().encode()).expect("an encoded key")
+}
+
+/// `harness_pq`'s signature over `engine.hybrid.v1 ‖ digest`, beside its key.
+pub fn harness_pq_auth(digest: B256) -> PqAuth {
+    let signature = harness_pq().sign_deterministic(&pq_message(digest), &[]).expect("an empty context");
+    PqAuth {
+        public_key: harness_pq_public(),
+        signature: PqSignature::from_bytes(&signature.encode()).expect("3309 bytes"),
     }
 }

@@ -93,7 +93,7 @@ candidate account's key.
 | A seed relayer | Ethereum providers, a beacon node, and a funded relayer key that is separate from the checkpoint relayer's, as [Seed relay](seed-relay.md) describes. |
 | The log archive's keys | The deployment's bucket keys, `archive_access_key_id` and `archive_secret_access_key`, delivered with the candidate's other secrets. Every member uploads to the deployment's one bucket, as [Log archive](log-archive.md) describes. |
 | An alert receiver | `[alerts.critical]` is required with real attestation. |
-| An admin key | Made and kept offline, ideally on a hardware wallet. The admin key signs `engine admin` commands and the candidate's registration. |
+| An admin key | Made and kept offline, ideally on a hardware wallet. The admin key signs `engine admin` commands and the candidate's registration, and `engine admin --ledger` signs with it on a Ledger. Once the log records the operator's ML-DSA-65 key id, the operator in effect also signs every instruction with that key, which it keeps in a passphrase-encrypted file of its own, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. |
 | A candidate account | An Arbitrum account that holds the self-bond in staked MONKEY, and ETH for gas. It may differ from the admin key. While its candidate is the operator in effect, the candidate account can also move the vault's release to any release that the timelock approved for it, and the operator in effect cannot deregister to revoke that power. Keep the candidate account like the admin key: offline, on a hardware wallet or behind a multisig. |
 | A Certificate Transparency watcher | Run on a host that is independent of the trading server's, and started before the first certificate is issued. |
 | An archive mirror | At least one store that does not share a failure with the trading server. A successor reads the log from the mirrors when the trading server is dead. |
@@ -674,14 +674,23 @@ another host holds another key, so it takes nothing.
      --release <release> --key <standby key> --pq-key-id <pq_key_id> --out handover-admission.json
    ```
 
-   The command prints the address that signed and the ML-DSA-65 key it names. Confirm that the
-   address is your admin key's.
+   With the admin key on a Ledger, replace `--key-file <admin key file>` with `--ledger`. The
+   command prints the address that signed and the ML-DSA-65 key it names. Confirm that the address
+   is your admin key's.
 
    The admission names both halves of the standby key, so a holder takes it only with that ML-DSA-65
    key. The one exception is the upgrade into the release that brings in hybrid member messages, whose
    holder still runs the earlier release and reads only an admission without `pq_key_id`. For that take
    alone, sign the admission with the earlier release's `engine admin`, which writes that form, as
    [Know before you start](deploy-and-rollback.md#know-before-you-start) describes.
+
+   The holder also requires your own ML-DSA-65 signature on the admission when your admin key is
+   the operator key that its log records, and the log records your ML-DSA-65 key's id. That is the
+   case in an upgrade while rotation is off. For it, add `--pq-key-file <your ML-DSA-65 key file>`
+   before `sign-admission`, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. The
+   command then signs with both halves, and prints your ML-DSA-65 key's id after the address. The
+   admin key of a turn, or of the operator that the registry names, carries no ML-DSA-65 key id, so
+   an admission by it carries the ECDSA signature alone.
 
 3. Copy `handover-admission.json` into the trading server's `[tee.sealing]` directory.
 

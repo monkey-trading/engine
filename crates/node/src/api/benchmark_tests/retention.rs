@@ -257,18 +257,7 @@ async fn run_admin(node: &Node, config: &Path, action: &[&str], clock: fn() -> M
     let mut args =
         vec!["engine", "--config", config.to_str().context("config path")?, "--node", &node.url, "--pin", &node.pin];
     args.extend_from_slice(action);
-    admin::run_with_clock(
-        Cli::try_parse_from(args)?.args,
-        KeyEnv {
-            key_file: None,
-            key: Some(HexKey("42".repeat(32))),
-            pq_key_file: None,
-            pq_passphrase: None,
-            pq_passphrase_file: None,
-        },
-        clock,
-    )
-    .await
+    admin::run_with_clock(Cli::try_parse_from(args)?.args, crate::test_support::dev_operator_env(), clock).await
 }
 
 async fn retention_state(node: &Node) -> anyhow::Result<(Option<Millis>, Fixed, Option<u64>, BenchmarkHistory)> {
