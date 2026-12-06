@@ -3,7 +3,9 @@ pragma solidity 0.8.36;
 
 import {LogHeads} from "../../src/LogHeads.sol";
 import {OperatorSchedule} from "../../src/OperatorSchedule.sol";
+import {PqVerifier} from "../../src/PqVerifier.sol";
 import {MockArbSys} from "../mocks/MockArbSys.sol";
+import {encodingPqVerifier, pqSign} from "../mocks/MockPqVerifier.sol";
 import {ScheduleTest} from "./ScheduleTest.sol";
 
 /// @notice A daily turn naming the operator, drawn from a set of four members with standby keys, with
@@ -13,6 +15,8 @@ abstract contract LivenessTest is ScheduleTest {
     MockArbSys internal constant ARB = MockArbSys(address(0x64));
     uint64 internal constant INTERVAL = 60;
     uint64 internal constant MISSES = 5;
+    /// @dev An ML-DSA-65 half for the tests that keep the vault's accepting verifier, which takes anything.
+    bytes internal constant UNCHECKED_PQ = "unchecked ML-DSA-65 half";
 
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
@@ -196,13 +200,18 @@ abstract contract LivenessTest is ScheduleTest {
     /// @dev The `engine.log-head.v2` digest for the vault's current epoch, built by hand as the node
     /// builds it.
     function _digestV2(LogHeads.HeadV2 memory head) internal view returns (bytes32) {
+        return _digestAt(head, vault.signerEpoch());
+    }
+
+    /// @dev The `engine.log-head.v2` digest for the vault's signer epoch `epoch`.
+    function _digestAt(LogHeads.HeadV2 memory head, uint64 epoch) internal view returns (bytes32) {
         return keccak256(
             bytes.concat(
                 abi.encodePacked(
                     "engine.log-head.v2",
                     uint64(block.chainid),
                     address(vault),
-                    vault.signerEpoch(),
+                    epoch,
                     head.seq,
                     head.link,
                     head.parentSeq,
@@ -229,9 +238,39 @@ abstract contract LivenessTest is ScheduleTest {
         return abi.encodePacked(r, s, v);
     }
 
-    /// @dev Posts `head` signed by the vault's current signer.
+    /// @dev `head`'s ML-DSA-65 half under the vault's current epoch's PQ key, as `EncodingPqVerifier` takes it.
+    function _pqSign(LogHeads.HeadV2 memory head) internal view returns (bytes memory) {
+        return _pqSignAt(head, vault.signerEpoch());
+    }
+
+    /// @dev `head`'s ML-DSA-65 half under signer epoch `epoch`'s PQ key, over its digest under that epoch.
+    function _pqSignAt(LogHeads.HeadV2 memory head, uint64 epoch) internal view returns (bytes memory) {
+        return pqSign(vault.signerPqAtEpoch(epoch), _digestAt(head, epoch));
+    }
+
+    /// @dev Asserts that `head` is the vault's current signer epoch's verified head.
+    function _assertVerified(LogHeads.HeadV2 memory head) internal view {
+        (uint64 seq, bytes32 link, uint64 signedAt,,) = logHeads.verifiedHeads(vault.signerEpoch());
+        assertEq(seq, head.seq, "the verified head's seq");
+        assertEq(link, head.link, "the verified head's link");
+        assertEq(signedAt, head.signedAt, "the verified head's signing time");
+    }
+
+    /// @dev Points the vault at `EncodingPqVerifier`, which refuses every ML-DSA half but `pqSign`'s, as the timelock
+    /// would, without its delay, so the turn in effect stays.
+    function _checkPq() internal {
+        _setPqVerifier(encodingPqVerifier());
+    }
+
+    /// @dev Points the vault at `verifier` as the timelock would, without its delay.
+    function _setPqVerifier(PqVerifier verifier) internal {
+        vm.prank(address(governance));
+        vault.setPqVerifier(verifier);
+    }
+
+    /// @dev Posts `head` signed by the vault's current signer's pair.
     function _post(LogHeads.HeadV2 memory head) internal {
-        logHeads.postV2(head, _sign(head, _signerKey()));
+        logHeads.postV2(head, _sign(head, _signerKey()), _pqSign(head));
     }
 
     /// @dev Posts the next live head.

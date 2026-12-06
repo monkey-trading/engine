@@ -48,7 +48,7 @@ import {Vault} from "./Vault.sol";
 /// the window of any skip, however late, so that skip's member has its take too.
 /// @notice The key holder is the candidate whose enclave holds the signer epoch's keys, as
 /// `LogHeads.keyHolder` names it from this schedule's turns: the candidate the registry binds the release
-/// that signed the epoch's newest head to (`OperatorRegistry.releaseOwner`), when that head was signed since
+/// that signed the epoch's newest verified head to (`OperatorRegistry.releaseOwner`), when that head was signed since
 /// `registryTurn` began, which no release move changes. Otherwise no member has taken the keys in the epoch
 /// since then, so they are where it found them: walking back from the turn in effect over turns that no head
 /// took and no promotion reached, the member of the latest turn one did; in a turn the epoch began in, the
@@ -293,7 +293,7 @@ contract OperatorSchedule is SeedSchedule {
     event TakeWindowChanged(uint16 slots);
     event SlotWitnessed(uint64 indexed slot, uint64 blockNumber);
     /// @notice The vault's signer moved to `candidate`'s `standbyKey` in `signerEpoch`, as turn
-    /// `turn`'s assignment at `position`, fixing the outgoing epoch's latest head and the vault's
+    /// `turn`'s assignment at `position`, fixing the outgoing epoch's latest verified head and the vault's
     /// latest accepted checkpoint.
     event Promoted(
         uint64 indexed turn,
@@ -548,7 +548,8 @@ contract OperatorSchedule is SeedSchedule {
     /// own standby key fences its old key out only when no other member qualifies.
     /// The promotion records the key holder and the member it names as having held the turn's keys
     /// (`heldKeys`), becomes the turn's assignment in a new generation, fixing the outgoing epoch's
-    /// latest head and the vault's latest accepted checkpoint, and consumes the standby record.
+    /// latest verified head (`LogHeads.verifiedHeads`, which a caller moves to the latest head by
+    /// `LogHeads.verifyHead` first) and the vault's latest accepted checkpoint, and consumes the standby record.
     /// Refused while no turn names the operator
     /// (`NoTurn`), before `promotionDueAt` (`PromotionNotDue`), while the key holder is unknown
     /// (`KeyHolderUnknown`), when no position qualifies (`NoQualifiedPosition`), and by the vault once its
@@ -980,7 +981,7 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @dev The key holder and the signer epoch, as `LogHeads.keyHolder` names them. Reverts
-    /// `KeyHolderUnknown` when it names none: the epoch's newest head names a release that belongs to no
+    /// `KeyHolderUnknown` when it names none: the epoch's newest verified head names a release that belongs to no
     /// candidate, so no member can be ranked as the key holder.
     function _keyHolder() private view returns (address holder, uint64 epoch) {
         (holder, epoch) = logHeads.keyHolder();
@@ -1010,7 +1011,7 @@ contract OperatorSchedule is SeedSchedule {
     }
 
     /// @dev A promotion's assignment of `member` from set `setId` to `key`, in the epoch after
-    /// `epoch`, fixing `epoch`'s latest head and the vault's latest accepted checkpoint.
+    /// `epoch`, fixing `epoch`'s latest verified head and the vault's latest accepted checkpoint.
     function _promoted(Vault vault, uint64 epoch, Member memory member, uint32 setId, address key)
         private
         view
@@ -1018,7 +1019,7 @@ contract OperatorSchedule is SeedSchedule {
     {
         promoted = _drawn(member, setId);
         (promoted.reason, promoted.standbyKey, promoted.signerEpoch) = (PROMOTED, key, epoch + 1);
-        (promoted.headSeq, promoted.headLink,,,) = logHeads.heads(epoch);
+        (promoted.headSeq, promoted.headLink,,,) = logHeads.verifiedHeads(epoch);
         (promoted.checkpointSeq, promoted.checkpointRoot) = (vault.latestSeq(), vault.latestRoot());
     }
 

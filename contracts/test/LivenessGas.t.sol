@@ -8,7 +8,8 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 
 /// Reports, before refunds and with cold storage as in their own transactions, a live and a held
-/// heartbeat in steady state (the epoch already holding a head and the turn latched), a witness of a
+/// heartbeat in steady state (the epoch already holding a head and the turn latched), each carrying an
+/// ML-DSA-65 signature's 3,309 bytes that it stores the hash of and does not verify, a witness of a
 /// new slot after an earlier one, a promotion past one member of four, and a standby key
 /// registration.
 contract LivenessGasTest is LivenessTest {
@@ -30,8 +31,13 @@ contract LivenessGasTest is LivenessTest {
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory live = _nextHead();
         bytes memory liveSignature = _sign(live, _signerKey());
+        // A real signature's bytes are uniformly distributed, so its calldata is priced as nonzero.
+        bytes memory pq = new bytes(3309);
+        for (uint256 i = 0; i < pq.length; ++i) {
+            pq[i] = 0xab;
+        }
         _cool();
-        logHeads.postV2(live, liveSignature);
+        logHeads.postV2(live, liveSignature, pq);
         uint256 liveGas = vm.lastCallGas().gasTotalUsed;
 
         vm.warp(block.timestamp + 30);
@@ -39,7 +45,7 @@ contract LivenessGasTest is LivenessTest {
         LogHeads.HeadV2 memory held = _held(_nextHead(), 1, uint64(ARB.arbBlockNumber() - 1));
         bytes memory heldSignature = _sign(held, _signerKey());
         _cool();
-        logHeads.postV2(held, heldSignature);
+        logHeads.postV2(held, heldSignature, pq);
         uint256 heldGas = vm.lastCallGas().gasTotalUsed;
 
         _nextSlot(10, 240);
@@ -69,8 +75,11 @@ contract LivenessGasTest is LivenessTest {
         console.log("witness, gas:", witnessGas);
         console.log("promotion, gas:", promoteGas);
         console.log("standby registration, gas:", registerGas);
-        assertLt(liveGas, 110_000);
-        assertLt(heldGas, 125_000);
+        // The ML-DSA signature adds about 75,000 to each heartbeat it does not verify: about 53,000 of calldata,
+        // and about 21,000 to store its hash and the head's digest and to read the epoch's PQ key, release and
+        // verified head, which decide whether it is verified as it posts.
+        assertLt(liveGas, 190_000);
+        assertLt(heldGas, 200_000);
         assertLt(witnessGas, 95_000);
         assertLt(promoteGas, 550_000);
         assertLt(registerGas, 115_000);

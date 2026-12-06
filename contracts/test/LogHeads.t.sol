@@ -13,6 +13,8 @@ contract LogHeadsTest is GovernanceTest {
     Vault private vault;
     LogHeads private heads;
     uint256 private constant KEY = 0x1234;
+    /// @dev The ML-DSA-65 half, which the vault's accepting verifier takes whatever it is.
+    bytes private constant PQ = "unchecked ML-DSA-65 half";
 
     function setUp() public {
         governance = _deployGovernance();
@@ -79,7 +81,7 @@ contract LogHeadsTest is GovernanceTest {
     function testFirstPostOfTheEpochNeedsNoParent() public {
         // The empty epoch head accepts any parent fields on its first post.
         vm.warp(1_800_000_000);
-        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY));
+        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY), PQ);
         (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt) =
             heads.heads(vault.signerEpoch());
         assertEq(seq, 10);
@@ -93,17 +95,18 @@ contract LogHeadsTest is GovernanceTest {
         LogHeads.HeadV2 memory head;
         (head.seq, head.link, head.signedAt) = (10, bytes32(uint256(10)), uint64(block.timestamp * 1000));
         vm.expectRevert(LogHeads.UseV1.selector);
-        heads.postV2(head, new bytes(65));
+        heads.postV2(head, new bytes(65), PQ);
     }
 
     function testPostsExtendTheStoredHeadAsAParentChain() public {
-        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY));
+        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY), PQ);
         heads.post(
             12,
             bytes32(uint256(12)),
             10,
             bytes32(uint256(10)),
-            sign(12, bytes32(uint256(12)), 10, bytes32(uint256(10)), KEY)
+            sign(12, bytes32(uint256(12)), 10, bytes32(uint256(10)), KEY),
+            PQ
         );
         (uint64 seq, bytes32 link,,,) = heads.heads(vault.signerEpoch());
         assertEq(seq, 12);
@@ -111,7 +114,7 @@ contract LogHeadsTest is GovernanceTest {
     }
 
     function testRefusesAPostThatDoesNotExtendTheStoredHead() public {
-        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY));
+        heads.post(10, bytes32(uint256(10)), 0, bytes32(0), sign(10, bytes32(uint256(10)), 0, bytes32(0), KEY), PQ);
         // A longer divergent copy cannot overwrite the anchor: the parent must be the stored head.
         bytes memory wrongParentLink = sign(12, bytes32(uint256(12)), 10, bytes32(uint256(11)), KEY);
         vm.expectRevert(
@@ -119,7 +122,7 @@ contract LogHeadsTest is GovernanceTest {
                 LogHeads.NotParent.selector, vault.signerEpoch(), 10, bytes32(uint256(11)), 10, bytes32(uint256(10))
             )
         );
-        heads.post(12, bytes32(uint256(12)), 10, bytes32(uint256(11)), wrongParentLink);
+        heads.post(12, bytes32(uint256(12)), 10, bytes32(uint256(11)), wrongParentLink, PQ);
         // Neither can it claim a nonexistent parent.
         bytes memory absentParent = sign(12, bytes32(uint256(12)), 11, bytes32(uint256(11)), KEY);
         vm.expectRevert(
@@ -127,26 +130,27 @@ contract LogHeadsTest is GovernanceTest {
                 LogHeads.NotParent.selector, vault.signerEpoch(), 11, bytes32(uint256(11)), 10, bytes32(uint256(10))
             )
         );
-        heads.post(12, bytes32(uint256(12)), 11, bytes32(uint256(11)), absentParent);
+        heads.post(12, bytes32(uint256(12)), 11, bytes32(uint256(11)), absentParent, PQ);
         // The extending post still lands.
         heads.post(
             12,
             bytes32(uint256(12)),
             10,
             bytes32(uint256(10)),
-            sign(12, bytes32(uint256(12)), 10, bytes32(uint256(10)), KEY)
+            sign(12, bytes32(uint256(12)), 10, bytes32(uint256(10)), KEY),
+            PQ
         );
     }
 
     function testFuzzRefusesStaleOrReplayedSeq(uint64 first, uint64 second, bytes32 link) public {
         vm.assume(first > 0); // seq 0 is the unattested empty log: nothing ever posts it
-        heads.post(first, link, 0, bytes32(0), sign(first, link, 0, bytes32(0), KEY));
+        heads.post(first, link, 0, bytes32(0), sign(first, link, 0, bytes32(0), KEY), PQ);
         bytes memory again = sign(second, link, first, link, KEY);
         if (second <= first) {
             vm.expectRevert(abi.encodeWithSelector(LogHeads.NotNewer.selector, vault.signerEpoch(), second, first));
-            heads.post(second, link, first, link, again);
+            heads.post(second, link, first, link, again, PQ);
         } else {
-            heads.post(second, link, first, link, again);
+            heads.post(second, link, first, link, again, PQ);
         }
         (uint64 seq,,,,) = heads.heads(vault.signerEpoch());
         assertEq(seq, second <= first ? first : second);
@@ -159,15 +163,15 @@ contract LogHeadsTest is GovernanceTest {
         bytes memory forged3 = sign(3, bytes32(uint256(7)), 0, bytes32(0), KEY + 1);
         bytes memory forged2 = sign(2, bytes32(uint256(7)), 0, bytes32(0), KEY + 1);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(3, bytes32(uint256(7)), 0, bytes32(0), forged3);
+        heads.post(3, bytes32(uint256(7)), 0, bytes32(0), forged3, PQ);
         // The signature for link 7 presented against link 8, and the forged key.
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(2, bytes32(uint256(8)), 0, bytes32(0), signature);
+        heads.post(2, bytes32(uint256(8)), 0, bytes32(0), signature, PQ);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), forged2);
+        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), forged2, PQ);
         (uint64 seq,,,,) = heads.heads(vault.signerEpoch());
         assertEq(seq, 0);
-        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature);
+        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature, PQ);
     }
 
     function testRefusesAnotherVaultOrChain() public {
@@ -185,20 +189,20 @@ contract LogHeadsTest is GovernanceTest {
         );
         LogHeads otherHeads = new LogHeads(other);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        otherHeads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature);
+        otherHeads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature, PQ);
         vm.chainId(block.chainid + 1);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature);
+        heads.post(2, bytes32(uint256(7)), 0, bytes32(0), signature, PQ);
     }
 
     function testRotationMovesPostsToANewEpoch() public {
-        heads.post(5, bytes32(uint256(5)), 0, bytes32(0), sign(5, bytes32(uint256(5)), 0, bytes32(0), KEY));
+        heads.post(5, bytes32(uint256(5)), 0, bytes32(0), sign(5, bytes32(uint256(5)), 0, bytes32(0), KEY), PQ);
         uint64 firstEpoch = vault.signerEpoch();
         _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 7), TEST_PQ_KEY)));
         // A stale-seq post under the new signer lands in the new epoch: epochs isolate histories,
         // and the new epoch's first post needs no parent.
         bytes memory rotated = sign(3, bytes32(uint256(3)), 0, bytes32(0), KEY + 7);
-        heads.post(3, bytes32(uint256(3)), 0, bytes32(0), rotated);
+        heads.post(3, bytes32(uint256(3)), 0, bytes32(0), rotated, PQ);
         (uint64 oldSeq,,,,) = heads.heads(firstEpoch);
         (uint64 newSeq,,,,) = heads.heads(vault.signerEpoch());
         assertEq(oldSeq, 5);
@@ -206,6 +210,6 @@ contract LogHeadsTest is GovernanceTest {
         // The old key no longer posts at all.
         bytes memory stale = sign(9, bytes32(uint256(9)), 5, bytes32(uint256(5)), KEY);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(9, bytes32(uint256(9)), 5, bytes32(uint256(5)), stale);
+        heads.post(9, bytes32(uint256(9)), 5, bytes32(uint256(5)), stale, PQ);
     }
 }

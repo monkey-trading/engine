@@ -380,6 +380,6 @@ contract CustodyTest is ScheduleTest {
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         vm.expectRevert(LogHeads.InvalidSigner.selector);
-        heads.post(1, link, 0, bytes32(0), abi.encodePacked(r, s, v));
+        heads.post(1, link, 0, bytes32(0), abi.encodePacked(r, s, v), "unchecked ML-DSA-65 half");
     }
 }

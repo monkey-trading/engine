@@ -6,6 +6,7 @@ import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {ARB_SYS} from "./ArbSys.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
+import {PqCheck} from "./PqVerifier.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title The engine's on-chain log heads (monkey-trading/engine#541, #595).
@@ -26,9 +27,23 @@ import {Vault} from "./Vault.sol";
 /// @notice The first head binding a turn's current assignment latches it: once, immutably, the
 /// block time, signer epoch, member, release and generation. Each signer epoch whose head binds it
 /// while it is current records that the assignment held office under that epoch (`boundUnder`), the
-/// only epochs `FaultProof` takes a fault of the assignment in. Each epoch's newest v2 head's release
-/// names the enclave holding the keys, whichever assignment it binds, and `keyHolder` names that
-/// enclave's candidate for the schedule's skips and promotions.
+/// only epochs `FaultProof` takes a fault of the assignment in. Each epoch's newest verified v2 head's
+/// release names the enclave holding the keys, whichever assignment it binds, and `keyHolder` names
+/// that enclave's candidate for the schedule's skips and promotions.
+/// @notice Every head carries the enclave's ML-DSA-65 signature over its digest beside the ECDSA one,
+/// and the contract stores and emits the signature's keccak-256 (`pqCommitments`). The ECDSA half is
+/// checked on every head, and is all an ordinary head needs: it moves the heartbeat clock (`postedAt`)
+/// and the chain of heads, and nothing else. The ML-DSA half is checked here, through the vault's
+/// `pqVerifier` against the epoch's PQ key, only for a head that binds an epoch or latches an
+/// assignment, names a release other than the epoch's verified one (`headRelease`), or is signed since
+/// the schedule's `registryTurn` began while the verified head was not, as each changes what
+/// `keyHolder` reads; such a head reverts unless both halves verify. Any other head becomes the
+/// epoch's verified head only once a caller relying on it submits its ML-DSA signature against the
+/// stored hash (`verifyHead`), as before a promotion fixes the epoch's head. Release, key holder and
+/// promotion read only the verified head (`verifiedHeads`), so a head whose ML-DSA half fails is
+/// passed over and the last verified head stands. Off-chain checkers verify every head's ML-DSA half
+/// from its posting transaction. An epoch a promotion began holds no PQ key and checks ECDSA alone, so
+/// its every head is verified as it posts (#1602).
 /// Trust: the same single accepted operator dependency as the vault's checkpoints — the attested
 /// enclave key the vault names. There is no admin: the vault reference is immutable, and a new
 /// vault deployment pairs with a new LogHeads.
@@ -71,6 +86,13 @@ contract LogHeads {
         bytes32 blockHash;
     }
 
+    /// @notice What `verifyHead` checks an epoch's newest posted head against: its digest, and the
+    /// keccak-256 of the ML-DSA-65 signature its post carried.
+    struct PqCommitment {
+        bytes32 digest;
+        bytes32 pqHash;
+    }
+
     /// @notice The first head binding an assignment of a turn, while it was the turn's current one.
     struct Latch {
         uint64 at;
@@ -86,8 +108,17 @@ contract LogHeads {
     /// @dev `OperatorSchedule.Turn.reason` for a promotion, as the schedule numbers it.
     uint8 private constant REASON_PROMOTED = 2;
 
-    /// The newest posted head per signer epoch; empty until the first post of that epoch.
+    /// The newest posted head per signer epoch; empty until the first post of that epoch. Its ECDSA half
+    /// alone is checked: it moves the heartbeat clock and the chain of heads, and nothing else.
     mapping(uint64 epoch => Head) public heads;
+
+    /// The newest head per signer epoch whose ML-DSA half verified, when it posted or since (`verifyHead`):
+    /// the head `keyHolder` and a promotion read. Empty until the epoch's first.
+    mapping(uint64 epoch => Head) public verifiedHeads;
+
+    /// The digest of each epoch's newest posted head and the keccak-256 of the ML-DSA-65 signature it
+    /// carried, which off-chain checkers find its posting transaction by.
+    mapping(uint64 epoch => PqCommitment) public pqCommitments;
 
     /// The latch of each turn's assignment, by its position; empty until the first head binding it.
     mapping(uint64 turn => mapping(uint16 position => Latch)) public latches;
@@ -96,12 +127,14 @@ contract LogHeads {
     /// the turn in effect's current one, as a latch requires: the epochs the assignment held office under.
     mapping(uint64 turn => mapping(uint16 position => mapping(uint64 epoch => bool))) public boundUnder;
 
-    /// The release of each signer epoch's newest v2 head: the enclave that signed it, which holds the
-    /// keys whatever assignment it binds, so a member taking a turn asks it first (#596).
+    /// The release of each signer epoch's newest verified v2 head: the enclave that signed it, which holds
+    /// the keys whatever assignment it binds, so a member taking a turn asks it first (#596).
     mapping(uint64 epoch => bytes32 release) public headRelease;
 
-    event HeadPosted(uint64 indexed epoch, uint64 indexed seq, bytes32 link);
-    /// @notice A v2 heartbeat was recorded as the epoch's newest head.
+    /// @notice A v1 head was recorded as the epoch's newest head; `pqHash` is the keccak-256 of the ML-DSA-65
+    /// signature its post carried.
+    event HeadPosted(uint64 indexed epoch, uint64 indexed seq, bytes32 link, bytes32 pqHash);
+    /// @notice A v2 heartbeat was recorded as the epoch's newest head, `pqHash` as `HeadPosted`'s.
     event HeadPostedV2(
         uint64 indexed epoch,
         uint64 indexed seq,
@@ -109,8 +142,11 @@ contract LogHeads {
         uint64 turn,
         uint16 position,
         uint8 hold,
-        uint64 signedAt
+        uint64 signedAt,
+        bytes32 pqHash
     );
+    /// @notice The epoch's newest head became its verified head: both its halves verified.
+    event HeadVerified(uint64 indexed epoch, uint64 indexed seq, bytes32 link);
     /// @notice A head latched turn `turn`'s assignment at `position`, as `latches` records it.
     event TurnLatched(
         uint64 indexed turn,
@@ -124,6 +160,8 @@ contract LogHeads {
     error NotNewer(uint64 epoch, uint64 posted, uint64 held);
     error NotParent(uint64 epoch, uint64 parentSeq, bytes32 parentLink, uint64 heldSeq, bytes32 heldLink);
     error InvalidSigner();
+    error InvalidPqSignature();
+    error PqSignatureNotPosted(uint64 epoch);
     error UseV1();
     error UseV2();
     error InvalidHold(uint8 hold);
@@ -140,12 +178,22 @@ contract LogHeads {
 
     /// @notice Records the engine's newest released head for the current signer epoch, extending
     /// the head the contract already holds, while no turn names the operator (`UseV2` otherwise).
+    /// `signature` is the signer's ECDSA signature over the head's digest, the only half checked here,
+    /// and `pqSignature` its ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, whose keccak-256 the
+    /// contract stores for `verifyHead` and off-chain checkers.
     /// @dev Anyone may relay the call; the signature, not the caller, is the authority. Gas is the
     /// relay incentive: a truncated log is the engine's and its clients' problem, and the post is
     /// what lets a restarted node refuse it. The parent requirement chains posts atomically: the
     /// signer rotation starts a fresh chain, so no parent is required while the epoch's head is
     /// empty.
-    function post(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes calldata signature) external {
+    function post(
+        uint64 seq,
+        bytes32 link,
+        uint64 parentSeq,
+        bytes32 parentLink,
+        bytes calldata signature,
+        bytes calldata pqSignature
+    ) external {
         (,, uint64 generation) = _rotation();
         if (generation != 0) revert UseV2();
         uint64 epoch = vault.signerEpoch();
@@ -157,7 +205,9 @@ contract LogHeads {
         _checkSigner(digest, signature);
         _extend(epoch, seq, link, parentSeq, parentLink, false);
         heads[epoch] = Head(seq, link, 0, 0, uint64(block.timestamp));
-        emit HeadPosted(epoch, seq, link);
+        emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqSignature));
+        // An epoch with no PQ key checks ECDSA alone, so its every head is verified as it posts (#1602).
+        if (vault.signerPqAtEpoch(epoch) == 0) _verified(epoch);
     }
 
     /// @notice Records a v2 heartbeat for the current signer epoch while a turn names the operator
@@ -167,18 +217,95 @@ contract LogHeads {
     /// among the last `headBlocks`, newer than the one the held head bound and no older than the block
     /// that marked the schedule's latest marked slot, so a cached held head cannot reset a count that
     /// witnesses are advancing. The head counts for the enclave that signed it, whoever relays it.
-    function postV2(HeadV2 calldata head, bytes calldata signature) external {
+    /// `signature` and `pqSignature` are as `post` takes them. The ML-DSA half is checked here only for a
+    /// head that binds the epoch or latches its assignment, names a release other than `headRelease`, or
+    /// is signed since `registryTurn` began while the epoch's verified head was not: such a head reverts
+    /// `InvalidPqSignature` unless it verifies, and becomes the epoch's verified head.
+    function postV2(HeadV2 calldata head, bytes calldata signature, bytes calldata pqSignature) external {
         (OperatorRegistry registry, bytes32 release, uint64 generation) = _rotation();
         if (generation == 0) revert UseV1();
         uint64 epoch = vault.signerEpoch();
-        _checkSigner(_digestV2(epoch, head), signature);
-        _extend(epoch, head.seq, head.link, head.parentSeq, head.parentLink, head.hold != LIVE);
+        bytes32 digest = _digestV2(epoch, head);
+        _checkSigner(digest, signature);
         OperatorSchedule schedule = registry.schedule();
+        _recordV2(schedule, epoch, head, _commit(epoch, digest, pqSignature));
+        bool binds = _latch(schedule, epoch, release, head);
+        _verifyAnchor(schedule, epoch, head, binds, digest, pqSignature);
+    }
+
+    /// @dev Records `head`, whose ML-DSA signature hashes to `pqHash`, as `epoch`'s newest head once it
+    /// extends the held head and is fresh against `schedule`'s rule.
+    function _recordV2(OperatorSchedule schedule, uint64 epoch, HeadV2 calldata head, bytes32 pqHash) private {
+        _extend(epoch, head.seq, head.link, head.parentSeq, head.parentLink, head.hold != LIVE);
         uint64 bound = _checkFresh(schedule, heads[epoch], head);
         heads[epoch] = Head(head.seq, head.link, head.signedAt, bound, uint64(block.timestamp));
+        emit HeadPostedV2(epoch, head.seq, head.link, head.turn, head.position, head.hold, head.signedAt, pqHash);
+    }
+
+    /// @dev Makes `head`, `epoch`'s newest head, its verified head once its ML-DSA half verifies over
+    /// `digest`, when it `binds` the epoch or latches, or anchors what `keyHolder` reads (`_anchors`);
+    /// leaves an ordinary head unverified. An epoch with no PQ key checks ECDSA alone, so its every head is
+    /// verified as it posts (#1602).
+    function _verifyAnchor(
+        OperatorSchedule schedule,
+        uint64 epoch,
+        HeadV2 calldata head,
+        bool binds,
+        bytes32 digest,
+        bytes calldata pqSignature
+    ) private {
+        bytes32 keyId = vault.signerPqAtEpoch(epoch);
+        if (keyId != 0) {
+            if (!binds && !_anchors(schedule, epoch, head)) return;
+            _requirePq(keyId, digest, pqSignature);
+        }
         headRelease[epoch] = head.release;
-        emit HeadPostedV2(epoch, head.seq, head.link, head.turn, head.position, head.hold, head.signedAt);
-        _latch(schedule, epoch, release, head);
+        _verified(epoch);
+    }
+
+    /// @notice Makes signer epoch `epoch`'s newest posted head its verified head once `pqSignature`, the
+    /// ML-DSA-65 signature that head's post carried, verifies over its digest against the epoch's PQ key:
+    /// what a caller relying on the head submits, as before a promotion fixes the epoch's latest head. A
+    /// signature other than the one posted reverts `PqSignatureNotPosted`, and one that does not verify
+    /// `InvalidPqSignature`, so a head whose ML-DSA half fails is passed over and the verified head stands.
+    /// Anyone may call. The epoch's `headRelease` stays: a v2 head that named another release, or freshened
+    /// a stale one, was verified as it posted.
+    function verifyHead(uint64 epoch, bytes calldata pqSignature) external {
+        PqCommitment storage commitment = pqCommitments[epoch];
+        if (keccak256(pqSignature) != commitment.pqHash) revert PqSignatureNotPosted(epoch);
+        bytes32 keyId = vault.signerPqAtEpoch(epoch);
+        // An epoch with no PQ key checks ECDSA alone (#1602): its newest head verified as it posted.
+        if (keyId != 0) _requirePq(keyId, commitment.digest, pqSignature);
+        _verified(epoch);
+    }
+
+    /// @dev Stores `epoch`'s newest posted head's `digest` and the keccak-256 of its ML-DSA signature,
+    /// and returns the hash.
+    function _commit(uint64 epoch, bytes32 digest, bytes calldata pqSignature) private returns (bytes32 pqHash) {
+        pqHash = keccak256(pqSignature);
+        pqCommitments[epoch] = PqCommitment(digest, pqHash);
+    }
+
+    /// @dev Makes `epoch`'s newest posted head its verified head.
+    function _verified(uint64 epoch) private {
+        Head memory head = heads[epoch];
+        verifiedHeads[epoch] = head;
+        emit HeadVerified(epoch, head.seq, head.link);
+    }
+
+    /// @dev Whether `head` changes what `keyHolder` reads of `epoch`'s verified head: it names another
+    /// release than `headRelease`, or the verified head was signed before `registryTurn` began and it
+    /// was not.
+    function _anchors(OperatorSchedule schedule, uint64 epoch, HeadV2 calldata head) private view returns (bool) {
+        if (head.release != headRelease[epoch]) return true;
+        uint256 since = uint256(schedule.boundary(schedule.registryTurn())) * 1000;
+        return verifiedHeads[epoch].signedAt < since && head.signedAt >= since;
+    }
+
+    /// @dev Reverts `InvalidPqSignature` unless the vault's `pqVerifier` accepts `pqSignature` as key
+    /// `keyId`'s over `digest`.
+    function _requirePq(bytes32 keyId, bytes32 digest, bytes calldata pqSignature) private view {
+        if (!PqCheck.accepts(vault.pqVerifier(), keyId, digest, pqSignature)) revert InvalidPqSignature();
     }
 
     /// @dev Reverts unless a live head's signing time, or a held head's block, is fresh against the
@@ -218,7 +345,7 @@ contract LogHeads {
     }
 
     /// @notice The candidate whose enclave holds the vault's signer epoch's keys while a turn of the registry's
-    /// schedule names the operator, zero when nothing says. While the epoch's newest head is a v2 head its
+    /// schedule names the operator, zero when nothing says. While the epoch's verified head is a v2 head its
     /// enclave signed since the schedule's `registryTurn` began, however late it was relayed, it is the
     /// candidate the registry binds the head's release to for good (`OperatorRegistry.releaseOwner`), so a
     /// release its candidate moved off still names it; zero for a release the registry binds to none, which
@@ -251,19 +378,19 @@ contract LogHeads {
         return (named.candidate, epoch);
     }
 
-    /// @notice The release of the vault's signer epoch's newest head while it is a v2 head its enclave signed
+    /// @notice The release of the vault's signer epoch's verified head while it is a v2 head its enclave signed
     /// since the schedule's `registryTurn` began, however late it was relayed: the release whose enclave
-    /// holds the keys, as `keyHolder` reads it. Zero otherwise, as after a v1 head, or for a head signed
-    /// before that turn began, whose enclave an installation since has replaced.
+    /// holds the keys, as `keyHolder` reads it. Zero otherwise, as after a verified v1 head, or for a head
+    /// signed before that turn began, whose enclave an installation since has replaced.
     function freshRelease() external view returns (bytes32) {
         OperatorSchedule schedule = vault.registry().schedule();
         return _freshRelease(vault.signerEpoch(), schedule.boundary(schedule.registryTurn()));
     }
 
-    /// @dev `epoch`'s `headRelease` while its newest head is a v2 head signed at or after `since`, in
+    /// @dev `epoch`'s `headRelease` while its verified head is a v2 head signed at or after `since`, in
     /// seconds; zero otherwise.
     function _freshRelease(uint64 epoch, uint64 since) private view returns (bytes32) {
-        return heads[epoch].signedAt >= uint256(since) * 1000 ? headRelease[epoch] : bytes32(0);
+        return verifiedHeads[epoch].signedAt >= uint256(since) * 1000 ? headRelease[epoch] : bytes32(0);
     }
 
     /// @dev Reverts unless the head extends the epoch's held head: its parent is the held head, and
@@ -307,23 +434,27 @@ contract LogHeads {
     }
 
     /// @dev When the head's assignment is the turn in effect's current one, on the release the registry
-    /// names for its member, records that it held office under `epoch` and latches it if nothing has. A
-    /// head live or held may; one binding a superseded assignment still counts as a heartbeat but records
-    /// nothing.
-    function _latch(OperatorSchedule schedule, uint64 epoch, bytes32 release, HeadV2 calldata head) private {
+    /// names for its member, records that it held office under `epoch` and latches it if nothing has, and
+    /// returns whether it recorded either. A head live or held may; one binding a superseded assignment
+    /// still counts as a heartbeat but records nothing.
+    function _latch(OperatorSchedule schedule, uint64 epoch, bytes32 release, HeadV2 calldata head)
+        private
+        returns (bool binds)
+    {
         mapping(uint64 => bool) storage bound = boundUnder[head.turn][head.position];
         bool latched = latches[head.turn][head.position].at != 0;
-        if (latched && bound[epoch]) return;
+        if (latched && bound[epoch]) return false;
         (uint64 turn, OperatorSchedule.Turn memory current) = schedule.turnAt(uint64(block.timestamp));
         if (
             head.turn != turn || head.position != current.position || head.generation != current.generation
                 || head.release != release
-        ) return;
+        ) return false;
         bound[epoch] = true;
-        if (latched) return;
+        if (latched) return true;
         latches[turn][head.position] =
             Latch(uint64(block.timestamp), epoch, current.candidate, release, current.generation);
         emit TurnLatched(turn, head.position, current.candidate, epoch, release, current.generation);
+        return true;
     }
 
     /// @dev The `engine.log-head.v2` digest: every field packed after the domain, the chain, the vault
