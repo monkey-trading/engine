@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
@@ -378,7 +378,7 @@ contract CustodyTest is ScheduleTest {
                 bytes32(0)
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hybridHeadDigest(digest, keccak256("unchecked ML-DSA-65 half")));
         vm.expectRevert(LogHeads.InvalidSigner.selector);
         heads.post(1, link, 0, bytes32(0), abi.encodePacked(r, s, v), "unchecked ML-DSA-65 half");
     }

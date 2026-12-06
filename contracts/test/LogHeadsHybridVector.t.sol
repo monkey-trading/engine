@@ -2,7 +2,7 @@
 pragma solidity 0.8.36;
 
 import {FaultProof} from "../src/FaultProof.sol";
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {IPqKeyStore, PqVerifier} from "../src/PqVerifier.sol";
 import {Vault} from "../src/Vault.sol";
@@ -70,10 +70,15 @@ contract VectorRegistry {
 /// a v2 head latching a turn's assignment, an ordinary v2 head after it, and a v2 head naming another link at the
 /// latching head's seq, each signed with both halves by `hybrid.json`'s pair
 /// (`crates/node/src/log_heads/tests/vector.rs` writes and checks it). This posts, verifies and proves them through
-/// `LogHeads`, `FaultProof`, the pinned ML-DSA-65 verifier and the key store, behind a stand-in registry and schedule,
-/// refuses a half altered, missing or swapped where the ML-DSA half is checked, and records the gas of each from a
-/// cold start in `snapshots/LogHeads.json`.
+/// `LogHeads`, `FaultProof`, the pinned ML-DSA-65 verifier and the key store, behind a stand-in registry and schedule.
+/// A head paired with another half than the one its ECDSA half binds is refused at its ECDSA half; a half altered,
+/// missing or swapped that a forger of the ECDSA key (the vector's key, 0x1234) binds is refused by the pinned
+/// verifier wherever the ML-DSA half is checked. It records the gas of each from a cold start in
+/// `snapshots/LogHeads.json`.
 contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
+    /// @dev The vector's ECDSA key, which the tests also sign with as a forger of it alone would.
+    uint256 internal constant KEY = 0x1234;
+
     struct Signed {
         bytes32 digest;
         bytes signature;
@@ -116,13 +121,17 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         faults = new FaultProof(target);
     }
 
-    function test_aV1HeadVerifiesOnlyWithItsOwnMlDsaHalf() public {
+    function test_aV1HeadsMlDsaHalfIsBoundAndVerifiesOnlyAsSigned() public {
         Signed memory v1 = signed(".v1");
         (uint64 seq, bytes32 link) =
             (uint64(vm.parseJsonUint(vector, ".v1.seq")), vm.parseJsonBytes32(vector, ".v1.link"));
-        // An altered half lands with its head, which moves only the heartbeat, and never verifies.
         bytes memory altered = flipped(v1.pqSignature);
+        // The enclave's ECDSA half binds its own half: with another, the head is refused.
+        vm.expectRevert(LogHeads.InvalidSigner.selector);
         heads.post(seq, link, 0, 0, v1.signature, altered);
+        // A forger of the ECDSA key binds the altered half itself: the head lands, which moves only the heartbeat,
+        // and the pinned verifier never verifies it.
+        heads.post(seq, link, 0, 0, forged(v1.digest, altered), altered);
         (bytes32 digest,) = heads.pqCommitments(1);
         assertEq(digest, v1.digest, "the contract's digest is the node's");
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
@@ -148,8 +157,12 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         vm.warp(head.signedAt / 1000);
         bytes[3] memory refused = [flipped(latching.pqSignature), bytes(""), signed(".ordinary").pqSignature];
         for (uint256 i = 0; i < refused.length; i++) {
-            vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+            // The enclave's ECDSA half binds its own half; a forger's binds the refused one, which fails the verifier.
+            vm.expectRevert(LogHeads.InvalidSigner.selector);
             heads.postV2(head, latching.signature, refused[i]);
+            bytes memory bound = forged(latching.digest, refused[i]);
+            vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+            heads.postV2(head, bound, refused[i]);
         }
         coolStack();
         uint256 before = gasleft();
@@ -203,15 +216,15 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         bytes[3] memory refused = [flipped(conflicting.pqSignature), bytes(""), latching.pqSignature];
         a.pqSignature = latching.pqSignature;
         for (uint256 i = 0; i < refused.length; i++) {
-            b.pqSignature = refused[i];
+            (b.signature, b.pqSignature) = (conflicting.signature, refused[i]);
+            vm.expectRevert(FaultProof.InvalidSigner.selector);
+            faults.prove(1, a, b);
+            b.signature = forged(conflicting.digest, refused[i]);
             vm.expectRevert(FaultProof.InvalidPqSignature.selector);
             faults.prove(1, a, b);
         }
-        b.pqSignature = conflicting.pqSignature;
+        (b.signature, b.pqSignature) = (conflicting.signature, conflicting.pqSignature);
         coolStack();
-        vm.cool(address(faults));
-        vm.cool(address(registry));
-        vm.cool(address(schedule));
         uint256 before = gasleft();
         address member = faults.prove(1, a, b);
         vm.snapshotValue("LogHeads", "proveHybridCold", before - gasleft());
@@ -266,16 +279,26 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         head.blockHash = vm.parseJsonBytes32(vector, string.concat(entry, ".blockHash"));
     }
 
+    /// @notice The vector key's ECDSA half over `digest` bound to `pq`, as a forger of that key alone would sign it.
+    function forged(bytes32 digest, bytes memory pq) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, hybridHeadDigest(digest, keccak256(pq)));
+        return abi.encodePacked(r, s, v);
+    }
+
     function flipped(bytes memory signature) internal pure returns (bytes memory altered) {
         altered = bytes.concat(signature);
         altered[1000] ^= 0x01;
     }
 
-    /// @notice Every account a post or a verification reads, cold, as in a fresh transaction.
+    /// @notice Every account a post, a verification or a proof reads, cold, as in a fresh transaction: the log heads,
+    ///         the fault proofs, the vault, its registry and schedule, the verifier and the key's blob.
     function coolStack() internal {
         (address half0, address half1) = keyStore.halves(target.checkpointSignerPq());
         vm.cool(address(heads));
+        vm.cool(address(faults));
         vm.cool(address(target));
+        vm.cool(address(registry));
+        vm.cool(address(schedule));
         vm.cool(address(pq));
         vm.cool(address(keyStore));
         vm.cool(address(verifier));

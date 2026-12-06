@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {encodingPqVerifier} from "./mocks/MockPqVerifier.sol";
@@ -55,7 +55,7 @@ contract LeaveAfterInstallationTest is LivenessTest {
                 heldLink
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), hybridHeadDigest(digest, keccak256(UNCHECKED_PQ)));
         logHeads.post(seq, link, heldSeq, heldLink, abi.encodePacked(r, s, v), UNCHECKED_PQ);
     }
 
@@ -91,9 +91,11 @@ contract LeaveAfterInstallationTest is LivenessTest {
         LogHeads.HeadV2 memory head = _nextHead();
         (head.turn, head.position, head.release, head.generation) = (turn, 0, registry.candidateOf(alice).release, 1);
         assertEq(logHeads.headRelease(vault.signerEpoch()), head.release, "the release the verified head names");
-        bytes memory signature = _sign(head, _signerKey());
+        // A forger of the ECDSA key alone signs the head bound to a half it made up.
+        bytes memory forged = "not an ML-DSA-65 signature";
+        bytes memory signature = _signWith(head, _signerKey(), forged);
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
-        logHeads.postV2(head, signature, "not an ML-DSA-65 signature");
+        logHeads.postV2(head, signature, forged);
         assertEq(logHeads.freshRelease(), bytes32(0));
         assertFalse(registry.holdsTurn(alice));
         _post(head);

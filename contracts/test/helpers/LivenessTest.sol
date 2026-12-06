@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../../src/LogHeads.sol";
 import {OperatorSchedule} from "../../src/OperatorSchedule.sol";
 import {PqVerifier} from "../../src/PqVerifier.sol";
 import {MockArbSys} from "../mocks/MockArbSys.sol";
@@ -233,8 +233,15 @@ abstract contract LivenessTest is ScheduleTest {
         );
     }
 
+    /// @dev `key`'s ECDSA half for `head` posted with `UNCHECKED_PQ`, as the suites that keep the vault's accepting
+    /// verifier post it.
     function _sign(LogHeads.HeadV2 memory head, uint256 key) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, _digestV2(head));
+        return _signWith(head, key, UNCHECKED_PQ);
+    }
+
+    /// @dev `key`'s ECDSA half for `head` posted with the ML-DSA half `pq`: over the head's digest bound to `pq`.
+    function _signWith(LogHeads.HeadV2 memory head, uint256 key, bytes memory pq) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hybridHeadDigest(_digestV2(head), keccak256(pq)));
         return abi.encodePacked(r, s, v);
     }
 
@@ -270,7 +277,8 @@ abstract contract LivenessTest is ScheduleTest {
 
     /// @dev Posts `head` signed by the vault's current signer's pair.
     function _post(LogHeads.HeadV2 memory head) internal {
-        logHeads.postV2(head, _sign(head, _signerKey()), _pqSign(head));
+        bytes memory pq = _pqSign(head);
+        logHeads.postV2(head, _signWith(head, _signerKey(), pq), pq);
     }
 
     /// @dev Posts the next live head.

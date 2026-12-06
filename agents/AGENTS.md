@@ -893,8 +893,9 @@ an index: load only the rule whose hint matches the current action.
   `headTolerance` of the block's, or for a held head a recent block (`ArbSys`, `src/ArbSys.sol`) newer
   than the bound one and no older than the latest witnessed slot's, and latches each assignment's first
   head once (`latches`), recording each signer epoch whose head binds an assignment while it is current
-  (`boundUnder`). From #1601 every head takes the enclave's ML-DSA-65 signature beside the ECDSA one and
-  stores its keccak-256 with the head's digest (`pqCommitments`, and in `HeadPosted`/`HeadPostedV2`); the
+  (`boundUnder`). From #1601 every head takes the enclave's ML-DSA-65 signature beside the ECDSA one, which signs
+  the head's digest bound to the ML-DSA half's keccak-256 (`hybridHeadDigest`), so no relayer pairs a head with
+  another half, and stores that hash with the head's digest (`pqCommitments`, and in `HeadPosted`/`HeadPostedV2`); the
   ML-DSA half is checked through `vault.pqVerifier()` against `signerPqAtEpoch`, by `PqCheck` in
   `src/PqVerifier.sol`, only for a v2 head that binds an epoch, latches, names another release than
   `headRelease` or is signed since `registryTurn` began while the verified head was not, which reverts unless
@@ -925,11 +926,12 @@ an index: load only the rule whose hint matches the current action.
   member that held the keys under an assignment of the turn (`heldKeys`) is never named again in it
   (`test/KeyHolder.t.sol`, `test/FirstTurnHolder.t.sol`, `test/PromotionOrder.t.sol`).
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
-  position and release that name different links at one seq, checks both heads' ECDSA and then ML-DSA-65
-  halves against that epoch's pair (`signerAtEpoch`, `signerPqAtEpoch` through `vault.pqVerifier()`, from #1601;
-  ECDSA alone in an epoch a promotion began, #1602, `test/FaultProofPq.t.sol`) and the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
+  position and release that name different links at one seq, checks both heads' ECDSA halves, each over the
+  head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
   per head), requires the assignment to have held office under the epoch (`LogHeads.boundUnder`, of
-  the schedule's log heads over the same vault), and emits `FaultProven` naming the member once per
+  the schedule's log heads over the same vault), then both ML-DSA-65 halves against the epoch's PQ key
+  (`signerPqAtEpoch` through `vault.pqVerifier()`, from #1601; ECDSA alone in an epoch a promotion began, #1602,
+  `test/FaultProofPq.t.sol`), and emits `FaultProven` naming the member once per
   assignment, so a promotion's new epoch pairs with nothing before it and no other epoch's key names
   the member.
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day

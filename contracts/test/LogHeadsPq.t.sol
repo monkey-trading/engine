@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
@@ -12,8 +12,10 @@ import {MalformedPqVerifier, MockPqVerifier, pqSign, storePqVerifier} from "./mo
 /// head carries the half and stores its hash; only a head that binds an epoch, latches an assignment, names another
 /// release or freshens a stale one has it verified as it posts, and reverts unless it verifies. Any other head moves
 /// only the heartbeat clock and the chain of heads: the release, the key holder and a promotion read the verified
-/// head, which a caller moves to the newest by submitting its posted signature. An epoch a promotion began checks
-/// ECDSA alone (#1602).
+/// head, which a caller moves to the newest by submitting its posted signature. The ECDSA half signs the head bound to
+/// its ML-DSA half, so a relayer cannot pair a real head with another half: a forged half needs a forged ECDSA half
+/// too, which the tests sign as a forger of the ECDSA key alone would. An epoch a promotion began checks ECDSA alone
+/// (#1602).
 contract LogHeadsPqTest is LivenessTest {
     bytes internal constant FORGED = "not an ML-DSA-65 signature";
 
@@ -23,9 +25,9 @@ contract LogHeadsPqTest is LivenessTest {
         _checkPq();
     }
 
-    /// @dev `head` as a forger of the ECDSA key alone would post it: the right ECDSA half and `FORGED`.
+    /// @dev `head` as a forger of the ECDSA key alone would post it: `FORGED`, and the ECDSA half bound to it.
     function _postForged(LogHeads.HeadV2 memory head) internal {
-        logHeads.postV2(head, _sign(head, _signerKey()), FORGED);
+        logHeads.postV2(head, _signWith(head, _signerKey(), FORGED), FORGED);
     }
 
     function test_anOrdinaryHeadWithAForgedMlDsaHalfMovesOnlyTheHeartbeat() public {
@@ -34,7 +36,7 @@ contract LogHeadsPqTest is LivenessTest {
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory forged = _nextHead();
         forged.link = keccak256("a history no member holds");
-        bytes memory signature = _sign(forged, _signerKey());
+        bytes memory signature = _signWith(forged, _signerKey(), FORGED);
         bytes32 digest = _digestV2(forged);
         bytes memory honest = _pqSign(forged);
 
@@ -61,16 +63,40 @@ contract LogHeadsPqTest is LivenessTest {
         _assertVerified(first);
     }
 
+    /// The ECDSA half signs the head bound to its ML-DSA half, so anyone who holds a signed head, as the signed stream
+    /// hands it out, cannot post it first with another half: the post reverts and records nothing, and the enclave's
+    /// own post lands and verifies when submitted.
+    function test_aRealHeadPostedWithAnotherHalfIsRefused() public {
+        LogHeads.HeadV2 memory first = _beat();
+        vm.warp(block.timestamp + 30);
+        LogHeads.HeadV2 memory head = _nextHead();
+        LogHeads.HeadV2 memory other = _nextHead();
+        other.link = keccak256("another head's link");
+        bytes memory pq = _pqSign(head);
+        bytes memory signature = _signWith(head, _signerKey(), pq);
+        bytes[3] memory swapped = [FORGED, bytes(""), _pqSign(other)];
+        for (uint256 i = 0; i < swapped.length; ++i) {
+            vm.expectRevert(LogHeads.InvalidSigner.selector);
+            logHeads.postV2(head, signature, swapped[i]);
+        }
+        assertEq(_heldHead().seq, first.seq, "nothing recorded");
+        (, bytes32 pqHash) = logHeads.pqCommitments(1);
+        assertEq(pqHash, keccak256(_pqSignAt(first, 1)), "the stored hash is still the latching head's");
+        logHeads.postV2(head, signature, pq);
+        logHeads.verifyHead(1, pq);
+        _assertVerified(head);
+    }
+
     function test_aLatchingHeadWithABadMlDsaHalfReverts() public {
         LogHeads.HeadV2 memory head = _nextHead();
         LogHeads.HeadV2 memory other = _nextHead();
         other.link = keccak256("another head's link");
-        bytes memory signature = _sign(head, _signerKey());
-        // Junk, nothing, and a valid half over another head's digest.
+        // Junk, nothing, and a valid half over another head's digest, each with an ECDSA half a forger bound to it.
         bytes[3] memory refused = [FORGED, bytes(""), _pqSign(other)];
         for (uint256 i = 0; i < refused.length; ++i) {
+            bytes memory forged = _signWith(head, _signerKey(), refused[i]);
             vm.expectRevert(LogHeads.InvalidPqSignature.selector);
-            logHeads.postV2(head, signature, refused[i]);
+            logHeads.postV2(head, forged, refused[i]);
         }
         (uint64 latchedAt,,,,) = logHeads.latches(turn, 0);
         assertEq(latchedAt, 0, "nothing latched");
@@ -78,6 +104,7 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(_heldHead().seq, 0, "nothing posted");
 
         bytes memory pq = _pqSign(head);
+        bytes memory signature = _signWith(head, _signerKey(), pq);
         vm.expectEmit(address(logHeads));
         emit LogHeads.HeadVerified(1, head.seq, head.link);
         logHeads.postV2(head, signature, pq);
@@ -96,7 +123,7 @@ contract LogHeadsPqTest is LivenessTest {
         LogHeads.HeadV2 memory head = _nextHead();
         assertEq(head.turn, turn + 1);
         assertEq(head.release, first.release, "the same release");
-        bytes memory signature = _sign(head, _signerKey());
+        bytes memory signature = _signWith(head, _signerKey(), FORGED);
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
         logHeads.postV2(head, signature, FORGED);
         (uint64 latchedAt,,,,) = logHeads.latches(turn + 1, 0);
@@ -122,13 +149,14 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(vault.signerEpoch(), 2);
 
         LogHeads.HeadV2 memory head = _nextHead();
-        bytes memory signature = _sign(head, enclaveKey);
         bytes memory underEpochOne = pqSign(vault.signerPqAtEpoch(1), _digestV2(head));
+        bytes memory signature = _signWith(head, enclaveKey, underEpochOne);
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
         logHeads.postV2(head, signature, underEpochOne);
         assertFalse(logHeads.boundUnder(turn, 0, 2));
 
-        logHeads.postV2(head, signature, pqSign(nextKey, _digestV2(head)));
+        bytes memory pq = pqSign(nextKey, _digestV2(head));
+        logHeads.postV2(head, _signWith(head, enclaveKey, pq), pq);
         assertTrue(logHeads.boundUnder(turn, 0, 2));
         _assertVerified(head);
     }
@@ -141,7 +169,7 @@ contract LogHeadsPqTest is LivenessTest {
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory unowned = _nextHead();
         unowned.release = keccak256("a release no candidate owns");
-        bytes memory signature = _sign(unowned, _signerKey());
+        bytes memory signature = _signWith(unowned, _signerKey(), FORGED);
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
         logHeads.postV2(unowned, signature, FORGED);
         assertEq(logHeads.headRelease(1), first.release);
@@ -153,7 +181,7 @@ contract LogHeadsPqTest is LivenessTest {
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory moved = _nextHead();
         assertTrue(moved.release != first.release);
-        signature = _sign(moved, _signerKey());
+        signature = _signWith(moved, _signerKey(), FORGED);
         vm.expectRevert(LogHeads.InvalidPqSignature.selector);
         logHeads.postV2(moved, signature, FORGED);
         _post(moved);
@@ -201,8 +229,11 @@ contract LogHeadsPqTest is LivenessTest {
                 bytes32(0)
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
         bytes memory pq = pqSign(vault.checkpointSignerPq(), digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), hybridHeadDigest(digest, keccak256(pq)));
+        // Its ECDSA half binds its ML-DSA half: posted with another, the head is refused.
+        vm.expectRevert(LogHeads.InvalidSigner.selector);
+        logHeads.post(10, link, 0, bytes32(0), abi.encodePacked(r, s, v), FORGED);
         vm.expectEmit(address(logHeads));
         emit LogHeads.HeadPosted(1, 10, link, keccak256(pq));
         logHeads.post(10, link, 0, bytes32(0), abi.encodePacked(r, s, v), pq);
@@ -252,12 +283,12 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(vault.checkpointSignerPq(), bytes32(0));
         LogHeads.HeadV2 memory first = _nextHead();
         assertEq(first.position, position);
-        logHeads.postV2(first, _sign(first, _signerKey()), FORGED);
+        logHeads.postV2(first, _signWith(first, _signerKey(), FORGED), FORGED);
         assertTrue(logHeads.boundUnder(promotedTurn, position, 2));
         _assertVerified(first);
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory next = _nextHead();
-        logHeads.postV2(next, _sign(next, _signerKey()), "");
+        logHeads.postV2(next, _signWith(next, _signerKey(), ""), "");
         _assertVerified(next);
         assertEq(logHeads.headRelease(2), next.release);
         logHeads.verifyHead(2, "");
@@ -292,6 +323,29 @@ contract LogHeadsPqTest is LivenessTest {
         assertEq(holder, deployerKey, "the installed operator, as the walk names it");
     }
 
+    /// A v1 head of an epoch a promotion began, posted once an installation has ended the turns while the promoted
+    /// key stays the vault's signer, is verified on ECDSA alone as it posts (#1602): the epoch's verified head, signed
+    /// at no time, so it names no fresh release.
+    function test_aV1HeadOfAPromotedEpochIsVerifiedAsItPosts() public {
+        _beat();
+        _lapse();
+        schedule.promote();
+        assertEq(vault.checkpointSignerPq(), bytes32(0));
+        _setRotation(false);
+        vm.warp(schedule.turnsRunUntil() + 1);
+        (address[] memory targets, bytes[] memory payloads) = _fallbackBatch(carol, 9, false);
+        bytes32 salt = _scheduleBatch(targets, payloads);
+        vm.warp(block.timestamp + GOVERNANCE_DELAY);
+        _executeBatch(targets, payloads, salt);
+        assertEq(vault.signerEpoch(), 2, "the promoted key stays the signer");
+        _postV1(5, keccak256("the promoted key's v1 head"), 0, bytes32(0), false);
+        (uint64 seq, bytes32 link, uint64 signedAt,,) = logHeads.verifiedHeads(2);
+        assertEq(seq, 5);
+        assertEq(link, keccak256("the promoted key's v1 head"));
+        assertEq(signedAt, 0);
+        assertEq(logHeads.freshRelease(), bytes32(0));
+    }
+
     /// Only one word holding the magic value lets a latching head through: an address with no code at the vault's
     /// slot, a revert, no data, the value in four bytes, followed by more, with other bits set, a call that runs out
     /// of gas, and the refusal word each revert it.
@@ -307,8 +361,8 @@ contract LogHeadsPqTest is LivenessTest {
             address(new MockPqVerifier(0xffffffff))
         ];
         LogHeads.HeadV2 memory head = _nextHead();
-        bytes memory signature = _sign(head, _signerKey());
         bytes memory pq = _pqSign(head);
+        bytes memory signature = _signWith(head, _signerKey(), pq);
         for (uint256 i = 0; i < slots.length; i++) {
             storePqVerifier(vault, slots[i]);
             vm.expectRevert(LogHeads.InvalidPqSignature.selector);
@@ -321,8 +375,8 @@ contract LogHeadsPqTest is LivenessTest {
     /// The ECDSA half is checked first: under a verifier that refuses everything, another key's head fails on it.
     function test_ecdsaIsCheckedBeforeMlDsa() public {
         LogHeads.HeadV2 memory head = _nextHead();
-        bytes memory wrong = _sign(head, uint256(keccak256("not the enclave")));
         bytes memory pq = _pqSign(head);
+        bytes memory wrong = _signWith(head, uint256(keccak256("not the enclave")), pq);
         _setPqVerifier(PqVerifier(address(new MockPqVerifier(0xffffffff))));
         vm.expectRevert(LogHeads.InvalidSigner.selector);
         logHeads.postV2(head, wrong, pq);
@@ -342,8 +396,8 @@ contract LogHeadsPqTest is LivenessTest {
         LogHeads.HeadV2 memory honest = _nextHead();
         (honest.seq, honest.link, honest.parentSeq, honest.parentLink) =
         (first.seq + 1, keccak256("the history the members hold"), first.seq, first.link);
-        bytes memory signature = _sign(honest, _signerKey());
         bytes memory pq = _pqSign(honest);
+        bytes memory signature = _signWith(honest, _signerKey(), pq);
         vm.expectRevert(
             abi.encodeWithSelector(LogHeads.NotParent.selector, 1, first.seq, first.link, forged.seq, forged.link)
         );
@@ -380,13 +434,15 @@ contract LogHeadsPqTest is LivenessTest {
 
     // ── Helpers ──
 
-    /// @dev The vault's current signer's ECDSA signature over a v1 head of its current epoch.
-    function _v1Signature(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink)
+    /// @dev The vault's current signer's ECDSA half for a v1 head of its current epoch posted with the ML-DSA half
+    /// `pq`: over the head's digest bound to `pq`.
+    function _v1Signature(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes memory pq)
         internal
         view
         returns (bytes memory)
     {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), _v1Digest(seq, link, parentSeq, parentLink));
+        bytes32 digest = hybridHeadDigest(_v1Digest(seq, link, parentSeq, parentLink), keccak256(pq));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
         return abi.encodePacked(r, s, v);
     }
 
@@ -410,6 +466,6 @@ contract LogHeadsPqTest is LivenessTest {
     function _postV1(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bool honest) internal {
         bytes memory pq =
             honest ? pqSign(vault.checkpointSignerPq(), _v1Digest(seq, link, parentSeq, parentLink)) : FORGED;
-        logHeads.post(seq, link, parentSeq, parentLink, _v1Signature(seq, link, parentSeq, parentLink), pq);
+        logHeads.post(seq, link, parentSeq, parentLink, _v1Signature(seq, link, parentSeq, parentLink, pq), pq);
     }
 }
