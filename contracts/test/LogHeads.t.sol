@@ -2,7 +2,7 @@
 pragma solidity 0.8.36;
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vault} from "../src/Vault.sol";
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
@@ -50,7 +50,7 @@ contract LogHeadsTest is GovernanceTest {
                 parentLink
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hybridHeadDigest(digest, keccak256(PQ)));
         return abi.encodePacked(r, s, v);
     }
 

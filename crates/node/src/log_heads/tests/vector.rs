@@ -1,12 +1,13 @@
 //! The hybrid log-head vector, `contracts/test/fixtures/log-heads-hybrid.json`, which Foundry's
 //! `LogHeadsHybridVector.t.sol` posts, verifies and proves through `LogHeads`, `FaultProof` and the pinned
 //! ML-DSA-65 verifier: a v1 head, a v2 head that latches a turn's assignment, an ordinary v2 head after it, and a v2
-//! head naming another link at the latching head's seq, each signed by `sign_hybrid` under the test key 0x1234 with
-//! the published development ML-DSA seed, `hybrid.json`'s pair. ML-DSA signs hedged, so the vector is written once
-//! (`write_the_hybrid_log_head_vector`, ignored) and checked here: its digests are the ones the node signs, and both
-//! halves verify under the pair it names.
+//! head naming another link at the latching head's seq, each signed with both halves under the test key 0x1234 with
+//! the published development ML-DSA seed, `hybrid.json`'s pair: ML-DSA-65 over `engine.hybrid.v1 ‖ digest`, then
+//! ECDSA over the digest bound to the ML-DSA half's keccak-256 (`hybrid_head_digest`, `LogHeads.hybridHeadDigest`).
+//! ML-DSA signs hedged, so the vector is written once (`write_the_hybrid_log_head_vector`, ignored) and checked here:
+//! its digests are the ones the node signs, and both halves verify under the pair it names.
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, B256, U256, keccak256};
 use engine_wire::{PqPublicKey, Signer};
 use serde_json::{Value, json};
 
@@ -30,18 +31,15 @@ fn the_vectors_digests_are_the_ones_the_node_signs_and_both_halves_verify() {
     for (name, digest) in digests() {
         let entry = &vector[name];
         assert_eq!(bytes(&entry["digest"]), digest, "{name}'s digest");
+        let pq = bytes(&entry["pqSignature"]);
         let ecdsa = text(&entry["signature"]);
-        assert_eq!(ecdsa, key.sign_digest(digest), "ECDSA signs deterministically");
-        let pq = engine_wire::encode_pq_signature(&bytes(&entry["pqSignature"]));
-        engine_wire::verify_hybrid(&signer, &digest, &ecdsa, Some(&pq)).unwrap();
+        let bound = hybrid_head_digest(digest, keccak256(&pq).0);
+        assert_eq!(ecdsa, key.sign_digest(bound), "ECDSA signs the digest bound to the ML-DSA half, deterministically");
+        assert!(ml_dsa_verifies(&signer, digest, &pq), "{name}'s ML-DSA half verifies over its digest");
     }
-    let latching_pq = engine_wire::encode_pq_signature(&bytes(&vector["latching"]["pqSignature"]));
+    let latching_pq = bytes(&vector["latching"]["pqSignature"]);
     let (_, conflicting) = digests()[3];
-    let ecdsa = text(&vector["conflicting"]["signature"]);
-    assert!(
-        engine_wire::verify_hybrid(&signer, &conflicting, &ecdsa, Some(&latching_pq)).is_err(),
-        "one head's ML-DSA signature is not another's"
-    );
+    assert!(!ml_dsa_verifies(&signer, conflicting, &latching_pq), "one head's ML-DSA signature is not another's");
 }
 
 #[test]
@@ -49,11 +47,12 @@ fn the_vectors_digests_are_the_ones_the_node_signs_and_both_halves_verify() {
 fn write_the_hybrid_log_head_vector() {
     let key = key();
     let signed = |digest: [u8; 32]| {
-        let signature = key.sign_hybrid(digest).unwrap();
+        let pq = decoded(&key.sign_hybrid(digest).unwrap().pq);
+        let ecdsa = key.sign_digest(hybrid_head_digest(digest, keccak256(&pq).0));
         json!({
             "digest": hex32(digest),
-            "signature": signature.ecdsa,
-            "pqSignature": format!("0x{}", hex::encode(decoded(&signature.pq))),
+            "signature": ecdsa,
+            "pqSignature": format!("0x{}", hex::encode(pq)),
         })
     };
     let mut entries = serde_json::Map::new();
@@ -89,6 +88,18 @@ fn path() -> std::path::PathBuf {
 }
 
 // ── Helpers ──
+
+/// `LogHeads.hybridHeadDigest`: the digest a head's ECDSA half signs, `digest` bound to its ML-DSA half's keccak-256.
+fn hybrid_head_digest(digest: [u8; 32], pq_hash: [u8; 32]) -> [u8; 32] {
+    keccak256([&b"engine.log-head.hybrid.v1"[..], &digest, &pq_hash].concat()).0
+}
+
+/// Whether `pq` is `signer`'s ML-DSA-65 half over `digest`: checked as `verify_hybrid` checks a pair whose ECDSA half
+/// the test key signs over `digest` itself, so only the ML-DSA half decides.
+fn ml_dsa_verifies(signer: &Signer, digest: [u8; 32], pq: &[u8]) -> bool {
+    let ecdsa = key().sign_digest(digest);
+    engine_wire::verify_hybrid(signer, &digest, &ecdsa, Some(&engine_wire::encode_pq_signature(pq))).is_ok()
+}
 
 /// The vector's key: test scalar 0x1234, with the published development ML-DSA seed.
 fn key() -> EnclaveKey {

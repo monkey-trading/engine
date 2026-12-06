@@ -9,6 +9,12 @@ import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {PqCheck} from "./PqVerifier.sol";
 import {Vault} from "./Vault.sol";
 
+/// @notice The digest a log head's ECDSA half signs: the head's digest bound to the keccak-256 of its ML-DSA-65 half,
+/// which signs the head's digest alone, so no one without the ECDSA key can pair a head with another ML-DSA half.
+function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32) {
+    return keccak256(abi.encodePacked("engine.log-head.hybrid.v1", digest, pqHash));
+}
+
 /// @title The engine's on-chain log heads (monkey-trading/engine#541, #595).
 /// @notice The enclave posts its newest released `(seq, link)`, signed off the sequencer. `link` is
 /// the cumulative command-prefix digest: a running hash over every command's sealed bytes that
@@ -31,7 +37,9 @@ import {Vault} from "./Vault.sol";
 /// release names the enclave holding the keys, whichever assignment it binds, and `keyHolder` names
 /// that enclave's candidate for the schedule's skips and promotions.
 /// @notice Every head carries the enclave's ML-DSA-65 signature over its digest beside the ECDSA one,
-/// and the contract stores and emits the signature's keccak-256 (`pqCommitments`). The ECDSA half is
+/// which signs the digest bound to the ML-DSA half's keccak-256 (`hybridHeadDigest`), so the pair is the
+/// signer's as a whole and a relayer cannot swap in another half; the contract stores and emits that
+/// hash (`pqCommitments`). The ECDSA half is
 /// checked on every head, and is all an ordinary head needs: it moves the heartbeat clock (`postedAt`)
 /// and the chain of heads, and nothing else. The ML-DSA half is checked here, through the vault's
 /// `pqVerifier` against the epoch's PQ key, only for a head that binds an epoch or latches an
@@ -178,9 +186,9 @@ contract LogHeads {
 
     /// @notice Records the engine's newest released head for the current signer epoch, extending
     /// the head the contract already holds, while no turn names the operator (`UseV2` otherwise).
-    /// `signature` is the signer's ECDSA signature over the head's digest, the only half checked here,
-    /// and `pqSignature` its ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, whose keccak-256 the
-    /// contract stores for `verifyHead` and off-chain checkers.
+    /// `pqSignature` is the signer's ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, and `signature`
+    /// its ECDSA signature over `hybridHeadDigest(digest, keccak256(pqSignature))`, the only half checked
+    /// here; the contract stores the hash for `verifyHead` and off-chain checkers.
     /// @dev Anyone may relay the call; the signature, not the caller, is the authority. Gas is the
     /// relay incentive: a truncated log is the engine's and its clients' problem, and the post is
     /// what lets a restarted node refuse it. The parent requirement chains posts atomically: the
@@ -202,10 +210,10 @@ contract LogHeads {
                 "engine.log-head.v1", uint64(block.chainid), address(vault), epoch, seq, link, parentSeq, parentLink
             )
         );
-        _checkSigner(digest, signature);
+        bytes32 pqHash = _checkSigner(digest, signature, pqSignature);
         _extend(epoch, seq, link, parentSeq, parentLink, false);
         heads[epoch] = Head(seq, link, 0, 0, uint64(block.timestamp));
-        emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqSignature));
+        emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqHash));
         // An epoch with no PQ key checks ECDSA alone, so its every head is verified as it posts (#1602).
         if (vault.signerPqAtEpoch(epoch) == 0) _verified(epoch);
     }
@@ -225,17 +233,23 @@ contract LogHeads {
         (OperatorRegistry registry, bytes32 release, uint64 generation) = _rotation();
         if (generation == 0) revert UseV1();
         uint64 epoch = vault.signerEpoch();
-        bytes32 digest = _digestV2(epoch, head);
-        _checkSigner(digest, signature);
         OperatorSchedule schedule = registry.schedule();
-        _recordV2(schedule, epoch, head, _commit(epoch, digest, pqSignature));
+        bytes32 digest = _recordV2(schedule, epoch, head, signature, pqSignature);
         bool binds = _latch(schedule, epoch, release, head);
         _verifyAnchor(schedule, epoch, head, binds, digest, pqSignature);
     }
 
-    /// @dev Records `head`, whose ML-DSA signature hashes to `pqHash`, as `epoch`'s newest head once it
-    /// extends the held head and is fresh against `schedule`'s rule.
-    function _recordV2(OperatorSchedule schedule, uint64 epoch, HeadV2 calldata head, bytes32 pqHash) private {
+    /// @dev Records `head` as `epoch`'s newest head, and returns its digest, once `signature` is the signer's
+    /// over it bound to `pqSignature`, and it extends the held head and is fresh against `schedule`'s rule.
+    function _recordV2(
+        OperatorSchedule schedule,
+        uint64 epoch,
+        HeadV2 calldata head,
+        bytes calldata signature,
+        bytes calldata pqSignature
+    ) private returns (bytes32 digest) {
+        digest = _digestV2(epoch, head);
+        bytes32 pqHash = _commit(epoch, digest, _checkSigner(digest, signature, pqSignature));
         _extend(epoch, head.seq, head.link, head.parentSeq, head.parentLink, head.hold != LIVE);
         uint64 bound = _checkFresh(schedule, heads[epoch], head);
         heads[epoch] = Head(head.seq, head.link, head.signedAt, bound, uint64(block.timestamp));
@@ -279,11 +293,11 @@ contract LogHeads {
         _verified(epoch);
     }
 
-    /// @dev Stores `epoch`'s newest posted head's `digest` and the keccak-256 of its ML-DSA signature,
-    /// and returns the hash.
-    function _commit(uint64 epoch, bytes32 digest, bytes calldata pqSignature) private returns (bytes32 pqHash) {
-        pqHash = keccak256(pqSignature);
+    /// @dev Stores `epoch`'s newest posted head's `digest` and `pqHash`, the keccak-256 of its ML-DSA
+    /// signature, and returns the hash.
+    function _commit(uint64 epoch, bytes32 digest, bytes32 pqHash) private returns (bytes32) {
         pqCommitments[epoch] = PqCommitment(digest, pqHash);
+        return pqHash;
     }
 
     /// @dev Makes `epoch`'s newest posted head its verified head.
@@ -334,8 +348,17 @@ contract LogHeads {
         if (address(registry) != address(0)) (, release, generation,) = registry.rotationState();
     }
 
-    function _checkSigner(bytes32 digest, bytes calldata signature) private view {
-        if (ECDSA.recover(digest, signature) != vault.checkpointSigner()) revert InvalidSigner();
+    /// @dev Reverts `InvalidSigner` unless `signature` is the vault's current signer's over `digest` bound to
+    /// `pqSignature`'s keccak-256, which it returns.
+    function _checkSigner(bytes32 digest, bytes calldata signature, bytes calldata pqSignature)
+        private
+        view
+        returns (bytes32 pqHash)
+    {
+        pqHash = keccak256(pqSignature);
+        if (ECDSA.recover(hybridHeadDigest(digest, pqHash), signature) != vault.checkpointSigner()) {
+            revert InvalidSigner();
+        }
     }
 
     /// @notice The address whose key signed `digest` with `signature`, with no message prefix; zero for a

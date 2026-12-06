@@ -30,12 +30,12 @@ contract LivenessGasTest is LivenessTest {
         _beat();
         vm.warp(block.timestamp + 30);
         LogHeads.HeadV2 memory live = _nextHead();
-        bytes memory liveSignature = _sign(live, _signerKey());
         // A real signature's bytes are uniformly distributed, so its calldata is priced as nonzero.
         bytes memory pq = new bytes(3309);
         for (uint256 i = 0; i < pq.length; ++i) {
             pq[i] = 0xab;
         }
+        bytes memory liveSignature = _signWith(live, _signerKey(), pq);
         _cool();
         logHeads.postV2(live, liveSignature, pq);
         uint256 liveGas = vm.lastCallGas().gasTotalUsed;
@@ -43,7 +43,7 @@ contract LivenessGasTest is LivenessTest {
         vm.warp(block.timestamp + 30);
         ARB.setBlockNumber(ARB.arbBlockNumber() + 120);
         LogHeads.HeadV2 memory held = _held(_nextHead(), 1, uint64(ARB.arbBlockNumber() - 1));
-        bytes memory heldSignature = _sign(held, _signerKey());
+        bytes memory heldSignature = _signWith(held, _signerKey(), pq);
         _cool();
         logHeads.postV2(held, heldSignature, pq);
         uint256 heldGas = vm.lastCallGas().gasTotalUsed;
@@ -75,14 +75,36 @@ contract LivenessGasTest is LivenessTest {
         console.log("witness, gas:", witnessGas);
         console.log("promotion, gas:", promoteGas);
         console.log("standby registration, gas:", registerGas);
-        // The ML-DSA signature adds about 75,000 to each heartbeat it does not verify: about 53,000 of calldata,
-        // and about 21,000 to store its hash and the head's digest and to read the epoch's PQ key, release and
-        // verified head, which decide whether it is verified as it posts.
-        assertLt(liveGas, 190_000);
-        assertLt(heldGas, 200_000);
+        // `lastCallGas` meters a top-level call as a transaction: 21,000, its calldata at 16 gas a nonzero byte and 4 a
+        // zero byte, and the call itself (`_pricedCalldata` checks it). So the ML-DSA half's 3,309 bytes add 52,944 to
+        // each heartbeat it does not verify; the bounds take that out and hold the rest, which now also stores the
+        // half's hash and the head's digest and reads the epoch's PQ key, release and verified head, about 22,000 more.
+        uint256 pqCalldata = _pricedCalldata(pq);
+        assertEq(pqCalldata, 16 * pq.length, "every byte of the half priced as calldata");
+        assertLt(liveGas - pqCalldata, 130_000);
+        assertLt(heldGas - pqCalldata, 140_000);
         assertLt(witnessGas, 95_000);
         assertLt(promoteGas, 550_000);
         assertLt(registerGas, 115_000);
+    }
+
+    /// @dev `data`'s calldata gas, all nonzero bytes, once a probe shows `lastCallGas` meters it: a call carrying it
+    /// costs 12 gas a byte more than one carrying as many zero bytes.
+    function _pricedCalldata(bytes memory data) internal returns (uint256) {
+        this.takeCalldata(new bytes(data.length));
+        uint256 zeros = vm.lastCallGas().gasTotalUsed;
+        this.takeCalldata(data);
+        uint256 extra = vm.lastCallGas().gasTotalUsed - zeros;
+        assertEq(extra, 12 * data.length, "lastCallGas prices calldata");
+        return 16 * data.length;
+    }
+
+    event CalldataTaken(uint256 length);
+
+    /// @dev Takes `data` in a call metered as a transaction, as a heartbeat's is (a view call is not): what
+    /// `_pricedCalldata` measures.
+    function takeCalldata(bytes calldata data) external {
+        emit CalldataTaken(data.length);
     }
 
     /// A member's own moves to the release it holds add revisions to its assignment. `assignmentHeadOf`

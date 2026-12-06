@@ -3,7 +3,7 @@ pragma solidity 0.8.36;
 
 import {Vm} from "forge-std/Test.sol";
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 
 /// `engine.log-head.v2` heartbeats while a turn names the operator: the version switch, live heads'
@@ -38,7 +38,7 @@ contract LogHeadsV2Test is LivenessTest {
                 parentLink
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), hybridHeadDigest(digest, keccak256(UNCHECKED_PQ)));
         return abi.encodePacked(r, s, v);
     }
 

@@ -4,7 +4,7 @@ pragma solidity 0.8.36;
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {FaultProof} from "../src/FaultProof.sol";
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
@@ -420,7 +420,7 @@ contract FaultProofTest is LivenessTest {
                 )
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hybridHeadDigest(digest, keccak256(UNCHECKED_PQ)));
         return abi.encodePacked(r, s, v);
     }
 }
