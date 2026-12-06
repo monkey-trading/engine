@@ -2220,6 +2220,8 @@ dependencies = [
 name = "engine-wire"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "hex",
  "k256 0.14.0",
