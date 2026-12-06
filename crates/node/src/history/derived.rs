@@ -181,6 +181,11 @@ impl Deriver {
         Self { snapshots: dir, ..self }
     }
 
+    /// The flag whose setting stops this deriver's replay and the writer's wait for the index's lock.
+    pub(super) fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
     /// This deriver, its replay ended once `stop` is set.
     pub(crate) fn stopped_by(self, stop: Arc<AtomicBool>) -> Self {
         Self { stop, ..self }
