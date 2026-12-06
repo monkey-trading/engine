@@ -116,7 +116,9 @@ fn late_sequencer(delay: Duration) -> (mpsc::Sender<Request>, mpsc::UnboundedRec
                 | Request::DistributionClaim { .. } => {
                     unreachable!("only the API asks for payouts, proofs and claims")
                 }
-                Request::RootWake => unreachable!("only the sequencer makes a root wake-up"),
+                Request::RootWake | Request::JournalWake => {
+                    unreachable!("only the sequencer makes a root or journal wake-up")
+                }
                 Request::FinalCheckpoint(_) | Request::PrefixAt { .. } => {
                     unreachable!("only a handover asks for the final checkpoint or a tip")
                 }

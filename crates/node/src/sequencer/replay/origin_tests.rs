@@ -205,6 +205,7 @@ fn legacy_staking_references_need_genuine_seals_before_writable_recovery() {
                     link = crate::log::command_seal::checkpoint_link(checkpoint).unwrap();
                 }
                 LogEntry::Withdrawal(_) => {}
+                LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
             }
         }
         // V25 roots authenticate balances but omit these references, so read-only root audit passes.

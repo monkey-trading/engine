@@ -87,6 +87,7 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
                 let folded = fold.carried(checkpoint.seq).unwrap();
                 assert_eq!(digest(&folded), digest(&carried[&index]), "the fold at entry {index}");
             }
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
     }
     let first = *snapshot_starts(&entries).first().unwrap();

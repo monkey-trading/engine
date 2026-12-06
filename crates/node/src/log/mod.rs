@@ -1,8 +1,9 @@
 //! The public event log: one JSON object per line, split into segment files. Command entries are
 //! the engine's entire input, with the events each produced. Withdrawal entries carry the enclave's
 //! signature on each approved withdrawal. Checkpoint entries carry the state root after a given seq,
-//! signed by the enclave key. The same entries stream live over `/v1/stream`, each at an
-//! [`Offset`].
+//! signed by the enclave key. `pq`, `mac` and `signer` entries cover the commands with ML-DSA seals and
+//! the enclave's journal MACs, outside the command prefix (`journal`). The same entries stream live over
+//! `/v1/stream`, each at an [`Offset`].
 //!
 //! Every segment is kept on the host, unless `[archive] local_window` lets a segment the archive holds leave it
 //! (`archive::window`). A log written as one file before segments existed continues as the first segment once
@@ -19,7 +20,10 @@ mod commitment;
 pub(crate) use commitment::{PrefixRing, command_digest, extend_command_prefix, same_command};
 mod encoded;
 pub(crate) use encoded::{EncodedCommand, encode_events};
-mod truncate;
+pub(crate) mod journal;
+pub(crate) use journal::JournalKey;
+pub use journal::{JournalMac, PqSeal, SignerKey};
+pub(crate) mod truncate;
 pub(crate) use truncate::{last_checkpoint, truncate_to_checkpoint};
 mod archive;
 pub(crate) use archive::{ArchiveReader, open_active_archive, open_segment_archive};
@@ -75,6 +79,12 @@ pub enum LogEntry {
     Command(CommandEntry),
     Checkpoint(Checkpoint),
     Withdrawal(SignedWithdrawal),
+    /// A signer's ML-DSA-65 seal over the commands before it (`journal`).
+    Pq(PqSeal),
+    /// The enclave's journal MAC at the end of a batch (`journal`).
+    Mac(JournalMac),
+    /// A signer's ML-DSA-65 public key (`journal`).
+    Signer(SignerKey),
 }
 
 /// A sequenced command and the events applying it produced.
@@ -127,7 +137,8 @@ pub struct CheckpointDomain {
 }
 
 /// Where a message sits in the log: its seq, and its index among that seq's entries (the command
-/// is 0, then any checkpoint and withdrawals in the order they were written). Written `<seq>:<index>`.
+/// is 0, then any checkpoint, withdrawals, seals, MACs and signer keys in the order they were written).
+/// Written `<seq>:<index>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Offset {
     pub seq: u64,

@@ -165,6 +165,7 @@ impl Replay {
     ) -> anyhow::Result<Self> {
         carried.check(&engine, &checkpoint)?;
         self.origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
+        self.origin.resume_cover(checkpoint.seq);
         let mut takings = carried.takings;
         // The replay verifies no range before the commands after the snapshot's.
         takings.set_applied_from(checkpoint.seq.saturating_add(1));

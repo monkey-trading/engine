@@ -77,6 +77,16 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             (follower, stats, history, marks) =
                 self.open_admitting(None, None, &[promotion.head_seq, promotion.checkpoint_seq]).await?;
         }
+        // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
+        // so every run end in the log stays sealed. A signer that wrote no seal, a release from before them, keeps
+        // the copy's tip.
+        if let Some(to) = provisional(follower.replica()) {
+            warn!(to, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
+            drop((follower, stats, history, marks));
+            crate::standby::cut_to_seal(&self.cfg.node.log_dir, to)?;
+            (follower, stats, history, marks) =
+                self.open_admitting(None, None, &[promotion.head_seq, promotion.checkpoint_seq]).await?;
+        }
         // The vault's checkpoint at the copy's tip may be one no member received: the copy's state
         // there anchors the start when its root is the vault's.
         if follower.replica().last_seq() == Some(promotion.checkpoint_seq) {
@@ -288,6 +298,14 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
 
 /// What the replica lacks of `promotion`'s prefixes, if anything: the outgoing epoch's latest head,
 /// matched by link, and the vault's latest accepted checkpoint, matched by root.
+/// The seq a promotion cuts the copy back to: the last command its signer's seal names with no command between
+/// them, while commands follow it and the signer seals; `None` to go on from the copy's tip.
+fn provisional(replica: &LiveReplay) -> Option<u64> {
+    let sealer = replica.tip_sealer()?;
+    let clean = replica.clean().filter(|_| replica.seals(&sealer))?;
+    (Some(clean.seq) < replica.last_seq()).then_some(clean.seq)
+}
+
 pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<String> {
     let last = replica.last_seq().unwrap_or(0);
     if promotion.head_seq > 0 {

@@ -333,6 +333,7 @@ fn sealed(entries: impl IntoIterator<Item = LogEntry>, mut change: impl FnMut(&m
                     withdrawal.nonce,
                 );
             }
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         entry
     };

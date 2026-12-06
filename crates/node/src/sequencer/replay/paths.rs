@@ -12,7 +12,7 @@ use engine_core::types::AccountId;
 use crate::daily_snapshots::Signed;
 use crate::log::{self, CheckpointDomain, LogEntry, ReplayWorkers, SealChecks, SegmentedLog};
 use crate::sequencer::replay::resumed::SnapshotRefused;
-use crate::sequencer::replay::{Replay, Replayed};
+use crate::sequencer::replay::{Identities, Replay, Replayed};
 
 #[cfg(test)]
 impl Replay {
@@ -80,8 +80,21 @@ pub fn replay_path_with_trust(
     signer: Option<AccountId>,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
+    replay_path_expecting(path, domain, signer, seals, &Identities::new())
+}
+
+/// `replay_path_with_trust`, requiring the ML-DSA seals of each signer `identities` names a key for (`origin::pq`).
+/// Error cases:
+/// - as `replay_path_with_trust`, or the log's seals do not cover it
+pub fn replay_path_expecting(
+    path: &Path,
+    domain: Option<CheckpointDomain>,
+    signer: Option<AccountId>,
+    seals: SealChecks,
+    identities: &Identities,
+) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
-    let mut replay = Replay::with_trust(domain, signer);
+    let mut replay = Replay::with_trust(domain, signer).expecting(identities);
     replay.check_ahead(path, seals);
     let read = if found.is_dir() {
         SegmentedLog::open_ahead(path, |entry| replay.apply(&entry)).map(drop)
@@ -205,7 +218,21 @@ pub fn replay_path_with_attested(
     attested: BTreeSet<AccountId>,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
-    replay_attested(path, Replay::with_attested(domain, attested.clone()), attested, seals)
+    replay_path_with_attested_expecting(path, domain, attested, seals, &Identities::new())
+}
+
+/// `replay_path_with_attested`, requiring the ML-DSA seals of each signer `identities` names a key for.
+/// Error cases:
+/// - as `replay_path_with_attested`, or the log's seals do not cover it
+pub(crate) fn replay_path_with_attested_expecting(
+    path: &Path,
+    domain: Option<CheckpointDomain>,
+    attested: BTreeSet<AccountId>,
+    seals: SealChecks,
+    identities: &Identities,
+) -> anyhow::Result<Replayed> {
+    let replay = Replay::with_attested(domain, attested.clone()).expecting(identities);
+    replay_attested(path, replay, attested, seals)
 }
 
 /// Replays a copy of another node's log, which an archive or a predecessor supplied, as
@@ -301,13 +328,13 @@ fn attested_end(replayed: Replayed, path: &Path, attested: &BTreeSet<AccountId>)
 pub(crate) fn replay_path_with_authorities(
     path: &Path,
     domain: CheckpointDomain,
-    signer: AccountId,
+    (signer, identities): (AccountId, &Identities),
     parent: crate::log::CheckpointParent,
     authorities: crate::checkpoints::SignerHistory,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
-    let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent);
+    let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent).expecting(identities);
     replay.set_authorities(authorities)?;
     replay.check_ahead(path, seals);
     let mut anchored = !parent.has_checkpoint;

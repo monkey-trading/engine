@@ -303,7 +303,7 @@ pub(crate) async fn read_log_and_history_recording(
     let scratch = marks_store(cfg)?;
     let (log, plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        key,
+        (key, None),
         (parent, std::future::ready(None)),
         async |_| Ok(Default::default()),
         &scratch,
@@ -328,7 +328,7 @@ pub(crate) async fn read_log_and_history_observe(
     let key = Arc::new(crate::tee::EnclaveKey::test_key());
     let (log, plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        &key,
+        (&key, None),
         (parent, std::future::ready(None)),
         async |_| Ok(Default::default()),
         &scratch,
@@ -348,7 +348,7 @@ async fn read_refusing_signer_history(cfg: &NodeConfig) -> anyhow::Result<Replay
     let stats = crate::test_support::stats();
     let (log, _plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        &key,
+        (&key, None),
         (None, std::future::ready(None)),
         refused,
         &marks,

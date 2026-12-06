@@ -81,10 +81,14 @@ impl Sequencer {
         let link = encoded.link(self.command_link)?;
         let seal = self.key.seal_command(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, link);
         encoded.seal = Some(&seal);
+        let line = encoded.line()?;
+        // A command that starts the next segment follows the open one's last MAC.
+        self.journal_before_command(line.len() as u64)?;
         self.command_prefix = extend_command_prefix(self.command_prefix, encoded.digest()?);
         self.prefixes.record(sequenced.seq, B256::from(self.command_prefix));
-        let offset = self.log.append_command(&encoded)?;
+        let offset = self.log.append_command_line(sequenced.seq, &line)?;
         self.command_link = link;
+        self.journal_command(sequenced.seq, link, B256::from(self.command_prefix), sequenced.ts);
         let entry = CommandEntry { sequenced, events: Some(events), seal: Some(seal) };
         let message = Arc::new(StreamMsg::new(offset, LogEntry::Command(entry)).stamped_at(self.time.stamped_at()));
         self.outbox.push(message.clone());
@@ -114,6 +118,7 @@ impl Sequencer {
         }
         let offset = self.log.append(&entry)?;
         self.outbox.push(Arc::new(StreamMsg::new(offset, entry)));
+        self.journal_entry();
         Ok(offset)
     }
 

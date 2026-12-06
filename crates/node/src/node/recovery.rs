@@ -41,7 +41,7 @@ pub(super) struct Recovered {
 /// - see `from_replica` and `read_log_and_history_authorities`, or the dashboard record cannot be read
 pub(super) async fn recover(
     cfg: &NodeConfig,
-    key: &Arc<EnclaveKey>,
+    (key, handed): (&Arc<EnclaveKey>, Option<crate::tee::keys::Head>),
     setup: Option<&Setup>,
     marks: &marks::MarksStartup,
     replica: Option<(Replica, &Ready)>,
@@ -103,7 +103,8 @@ pub(super) async fn recover(
     };
     let parent = setup.map(|setup| setup.parent);
     let (log, history, pending) =
-        read_log_and_history_authorities(cfg, key, (parent, start), authorities, marks, &stats, observe).await?;
+        read_log_and_history_authorities(cfg, (key, handed), (parent, start), authorities, marks, &stats, observe)
+            .await?;
     // Counted once it has run, as every full replay is: a snapshot's start replays only the suffix
     // past it, and one that fell back replayed the whole log.
     if log.snapshot_seq.is_none() {
@@ -196,7 +197,7 @@ fn from_replica(
 /// - history, log, authenticated signer history, the posted-head read or its binding, or the marks cache fails
 pub(super) async fn read_log_and_history_authorities(
     cfg: &NodeConfig,
-    key: &Arc<EnclaveKey>,
+    (key, handed): (&Arc<EnclaveKey>, Option<crate::tee::keys::Head>),
     (parent, start): (
         Option<crate::log::CheckpointParent>,
         impl Future<Output = Option<crate::daily_snapshots::Signed>>,
@@ -213,6 +214,7 @@ pub(super) async fn read_log_and_history_authorities(
         .await
         .inspect_err(|e| error!(alert = "log_heads_startup_failed", "refusing to serve: {e:#}"))?;
     let capture = pending.as_ref().and_then(crate::log_heads::setup::Pending::posted);
+    recover_tail(cfg, key, (parent, handed, capture))?;
     if cfg.snapshots.is_some() {
         // Snapshot recovery replays the authenticated suffix only and attaches no marks sink, so the
         // cache keeps the rows it imported and the provider backfill gives the depth they lack.
@@ -261,6 +263,50 @@ pub(super) async fn read_log_and_history_authorities(
         read => read?,
     };
     Ok((log, check, pending))
+}
+
+/// Cuts the log's tail past the last entry this enclave wrote and verifies (`log::journal::frontier`), before anything
+/// replays it, unless an anchor outside the log names a later seq: the vault's finalized checkpoint `parent`, the
+/// handover's final checkpoint `handed` the sealed keys carry, or the posted log head `posted`. Then it changes
+/// nothing and refuses to serve under Critical `log_tail_unauthenticated`.
+/// Error cases:
+/// - the log cannot be read or cut, or its unauthenticated tail is anchored (`TailUnauthenticated`)
+fn recover_tail(
+    cfg: &NodeConfig,
+    key: &EnclaveKey,
+    (parent, handed, posted): (
+        Option<crate::log::CheckpointParent>,
+        Option<crate::tee::keys::Head>,
+        Option<crate::log_heads::Head>,
+    ),
+) -> anyhow::Result<()> {
+    use crate::log::journal::frontier::{Anchors, Own, TailUnauthenticated};
+    let vault = parent.filter(|parent| parent.has_checkpoint).map(|parent| (parent.seq, parent.root.to_string()));
+    let checkpoints: Vec<_> = vault.into_iter().chain(handed.map(|head| (head.seq, head.root))).collect();
+    let named = checkpoints.iter().map(|(seq, _)| *seq).chain(posted.map(|head| head.seq)).max();
+    let journal = key.journal_mac_key();
+    let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
+    let own = Own { key: &journal, signer: AccountId(key.address()), pq: key.pq_public_key(), domain };
+    match crate::log::journal::frontier::recover_tail(&cfg.node.log_dir, &own, &Anchors { checkpoints, named }) {
+        Ok(None) => Ok(()),
+        Ok(Some(cut)) => {
+            warn!(
+                after = ?cut.after,
+                through = %cut.through,
+                entries = cut.entries,
+                "cut the log's tail this enclave did not write or never made durable"
+            );
+            Ok(())
+        }
+        Err(e) if e.is::<TailUnauthenticated>() => {
+            error!(alert = "log_tail_unauthenticated", "refusing to serve: {e:#}");
+            Err(e)
+        }
+        Err(e) => {
+            error!(alert = "log_recovery_failed", "refusing to serve: {e:#}");
+            Err(e)
+        }
+    }
 }
 
 /// The log replayed without `[snapshots]`, from the daily snapshot `start` when one is given or else from its start,

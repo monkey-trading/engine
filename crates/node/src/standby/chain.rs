@@ -91,7 +91,7 @@ impl Chain {
                 }
                 checkpoint_link(checkpoint)?
             }
-            LogEntry::Withdrawal(_) => self.link,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => self.link,
         };
         self.extend(offset, entry, link);
         Ok(())
@@ -236,7 +236,10 @@ impl Chain {
                 self.signers.insert(signer);
                 Ok(Step::Extends(link))
             }
-            LogEntry::Withdrawal(_) => Ok(Step::Extends(self.link)),
+            // A seal, MAC or signer key chains nothing: the replica checks a seal under the followed signer's key.
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {
+                Ok(Step::Extends(self.link))
+            }
         }
     }
 
@@ -300,6 +303,7 @@ pub(crate) fn spelt(entry: &LogEntry) -> LogEntry {
             checkpoint.domain = None;
         }
         LogEntry::Withdrawal(withdrawal) => withdrawal.signature = respelt(&withdrawal.signature),
+        LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
     }
     entry
 }

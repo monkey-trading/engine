@@ -264,6 +264,7 @@ impl<'a> Window<'a> {
                     "the withdrawal entry at seq {seq} names a checkpoint at {named} the log does not hold before it"
                 );
             }
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     }

@@ -278,10 +278,14 @@ pub(crate) fn startup(pending: Option<Pending>, log: &crate::sequencer::Replayed
     // The watch starts at the recovered head: for a snapshot with an empty suffix that is the
     // certified cumulative prefix at the base (the value `prefix::since` binds the posted head
     // to, and what a sync-only release republishes) — never the checkpoint link, which restarts
-    // only the internal seal chain.
-    let head = Head { seq: log.last_seq().unwrap_or(0), link: log.head_link() };
+    // only the internal seal chain. With the log's `pq` seals, the last command one names: a head names only a
+    // command its signer's ML-DSA seal covers (`Sequencer::released_head`).
+    let (head, stamp) = match log.replayed.origin.cover().clean() {
+        Some(sealed) => (Head { seq: sealed.seq, link: sealed.prefix }, sealed.ts),
+        None => (Head { seq: log.last_seq().unwrap_or(0), link: log.head_link() }, log.replayed.engine.now()),
+    };
     let (tx, rx) = watch::channel(head);
-    let stamp = u64::try_from(log.replayed.engine.now()).unwrap_or(0);
+    let stamp = u64::try_from(stamp).unwrap_or(0);
     let (released, _) = watch::channel(crate::liveness::Released { head, stamp });
     let (hold, _) = watch::channel(super::Hold::Live);
     Ok(Some(Setup { poster, tx, rx, freeze, released, hold, gate: Default::default(), liveness: None }))

@@ -21,7 +21,8 @@ fn every_verdict_is_the_seals_own_check_taken_ahead() {
     let mut entries = sealed(&EnclaveKey::test_key(), 0..60, 7);
     spoil(&mut entries);
     write_file(&path, &entries);
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(3)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(3), Default::default()).expect("the threads start");
     let (mut failed, mut sealed_commands) = (0, 0u64);
     for (seq, seal, link) in seals_with_links(&entries, B256::default()) {
         let taken = ahead.verify(seq, &seal, link);
@@ -40,7 +41,8 @@ fn a_seal_or_link_the_reader_did_not_find_is_checked_in_place() {
     let path = log_file("seals-ahead-mismatch");
     let entries = sealed(&EnclaveKey::test_key(), 0..4, 100);
     write_file(&path, &entries);
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(2)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
     let mut seals = seals_with_links(&entries, B256::default()).into_iter();
     let (seq, seal, _) = seals.next().unwrap();
     let elsewhere = B256::from([9; 32]);
@@ -71,7 +73,7 @@ fn a_reader_starts_at_its_command_in_a_segment_directory() {
         .unwrap();
     assert_eq!(checkpoint.seq + 1, from, "the reader starts after a checkpoint");
     let link = checkpoint_link(checkpoint).unwrap();
-    let mut ahead = SealsAhead::start(&dir, from, link, workers(2)).expect("the threads start");
+    let mut ahead = SealsAhead::start(&dir, from, link, workers(2), Default::default()).expect("the threads start");
     let after: Vec<_> = entries.iter().skip_while(|entry| !is_command_at(entry, from)).cloned().collect();
     let checked = seals_with_links(&after, link);
     for (seq, seal, link) in &checked {
@@ -91,7 +93,8 @@ fn what_the_reader_cannot_read_is_checked_in_place() {
     let sixth = text.match_indices('\n').nth(5).unwrap().0 + 1;
     text.insert_str(sixth, "not an entry\n");
     fs::write(&path, text).unwrap();
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(2)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
     for (seq, seal, link) in seals_with_links(&entries, B256::default()) {
         ahead.verify(seq, &seal, link).unwrap();
     }
@@ -116,7 +119,11 @@ fn a_log_that_cannot_be_read_twice_starts_no_checks() {
     let refused =
         [Some(pipe.as_path()), under_dev.as_ref().map(|found| found.0.as_path()), Some(Path::new("/dev/null"))];
     for path in refused.into_iter().flatten().chain([missing.as_path()]) {
-        assert!(SealsAhead::start(path, 0, B256::default(), workers(1)).is_none(), "{}", path.display());
+        assert!(
+            SealsAhead::start(path, 0, B256::default(), workers(1), Default::default()).is_none(),
+            "{}",
+            path.display()
+        );
     }
 }
 
@@ -127,7 +134,7 @@ fn a_directory_under_dev_is_read_twice_and_a_refusal_is_logged() {
     assert!(readable_twice(Path::new("/dev")), "a directory under /dev");
     let (logs, _guard) = crate::trusted_time::tests::logs::Logs::capture();
     let missing = scratch_dir("seals-ahead-refused").join("missing");
-    assert!(SealsAhead::start(&missing, 0, B256::default(), workers(1)).is_none());
+    assert!(SealsAhead::start(&missing, 0, B256::default(), workers(1), Default::default()).is_none());
     assert_eq!(logs.count(&missing.display().to_string()), 1, "the refusal names the path");
 }
 
@@ -160,7 +167,8 @@ fn a_repeated_seq_takes_the_verdict_on_its_own_seal() {
     let repeated = entries[5].clone();
     entries.insert(6, repeated);
     write_file(&path, &entries);
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(3)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(3), Default::default()).expect("the threads start");
     let checked = seals_with_links(&entries, B256::default());
     let failed: Vec<_> = checked
         .iter()
@@ -184,7 +192,8 @@ fn reads_that_part_stop_the_checks_ahead() {
     let path = log_file("seals-ahead-parted");
     let entries = sealed(&EnclaveKey::test_key(), 0..20, 100);
     write_file(&path, &entries);
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(2)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
     let seals = seals_with_links(&entries, B256::default());
     let (seq, seal, link) = &seals[0];
     ahead.verify(*seq, seal, *link).unwrap();
@@ -204,7 +213,8 @@ fn dropping_mid_log_stops_and_joins_the_threads() {
     let count = u64::try_from(AHEAD).unwrap() * 2;
     let entries = sealed(&EnclaveKey::test_key(), 0..count, 1000);
     write_file(&path, &entries);
-    let mut ahead = SealsAhead::start(&path, 0, B256::default(), workers(2)).expect("the threads start");
+    let mut ahead =
+        SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
     let (seq, seal, link) = seals_with_links(&entries, B256::default()).remove(0);
     ahead.verify(seq, &seal, link).unwrap();
     assert_eq!(ahead.ahead, 1);
@@ -318,7 +328,7 @@ fn seals_with_links(entries: &[LogEntry], mut link: B256) -> Vec<(u64, CommandSe
                 }
             }
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
     }
     seals

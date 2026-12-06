@@ -22,7 +22,7 @@ const V1_DEV: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/v1-dev
 const V3_REFERENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/v3.jsonl");
 
 #[tokio::test]
-async fn one_withdrawal_puts_command_withdrawal_and_checkpoint_at_one_seq() {
+async fn one_withdrawal_puts_command_seal_checkpoint_and_withdrawal_at_one_seq() {
     let dir = scratch_dir("seq-offsets");
     let node = TestSequencer::start_legacy(&dir, 1024);
     let mut live = node.stream.subscribe();
@@ -33,18 +33,22 @@ async fn one_withdrawal_puts_command_withdrawal_and_checkpoint_at_one_seq() {
     let at_seq: Vec<_> = std::iter::from_fn(|| live.try_recv().ok()).filter(|m| m.offset.seq == seq).collect();
     let kinds: Vec<_> = at_seq
         .iter()
-        .map(|m| match &m.body {
-            StreamBody::Command(_) => (m.offset.index, "command"),
-            StreamBody::Withdrawal(_) => (m.offset.index, "withdrawal"),
-            StreamBody::Checkpoint(_) => (m.offset.index, "checkpoint"),
+        .filter_map(|m| match &m.body {
+            StreamBody::Command(_) => Some("command"),
+            StreamBody::Withdrawal(_) => Some("withdrawal"),
+            StreamBody::Checkpoint(_) => Some("checkpoint"),
+            StreamBody::Pq(_) => Some("pq"),
+            StreamBody::Mac(_) | StreamBody::Signer(_) => None,
         })
         .collect();
-    assert_eq!(kinds, [(0, "command"), (1, "checkpoint"), (2, "withdrawal")]);
+    // The checkpoint's seal goes before it, and the journal's MACs and keys between them.
+    assert_eq!(kinds, ["command", "pq", "checkpoint", "withdrawal"]);
+    assert!(at_seq.iter().enumerate().all(|(index, m)| m.offset.index as usize == index), "offsets in order");
     // The stream and the log carry the same messages at the same offsets.
     let published: Vec<_> = at_seq.iter().map(|m| serde_json::to_string(&**m).unwrap()).collect();
     let logged = log_messages(&dir, Offset::start_of(0));
     let start = logged.iter().position(|m| *m == published[0]).expect("command on disk");
-    assert_eq!(logged[start..start + 3], published);
+    assert_eq!(logged[start..start + published.len()], published);
 }
 
 #[test]

@@ -145,8 +145,8 @@ fn manifest_tail(dir: &Path, window: u64) -> anyhow::Result<(Vec<SegmentInfo>, b
     Ok((listings.into_iter().rev().collect(), start == 0))
 }
 
-/// Truncates the log in `dir` so its last entry is the checkpoint at `seq` with `root`, dropping
-/// every later entry. The checkpoint's segment keeps its name and, when the checkpoint ends it,
+/// Truncates the log in `dir` so its last entry is the checkpoint at `seq` with `root`, or a journal MAC
+/// right after it, dropping every later entry. The checkpoint's segment keeps its name and, when the checkpoint ends it,
 /// its listing; otherwise the segment loses its listing and stands as the open one, exactly as if
 /// its writer had stopped there. Later segment files and their listings are removed. The caller
 /// must hold no open handles on the log: it drops its writer first. Only the segment holding the
@@ -166,13 +166,16 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
         let mut n = 0usize;
         while reader.read_until(b'\n', &mut line).context("reading segment")? > 0 {
             ensure!(line.ends_with(b"\n"), "{} ends mid-line", path.display());
+            let entry = parse_line(n, &line)?;
+            // The journal MACs right after the checkpoint stay with it: they cover nothing past it.
+            if target.is_some() && !matches!(entry, Some(LogEntry::Mac(_))) {
+                break;
+            }
             end += line.len() as u64;
-            if let Some(LogEntry::Checkpoint(checkpoint)) = parse_line(n, &line)?
-                && checkpoint.seq == seq
-                && checkpoint.root == root
+            if target.is_some()
+                || matches!(&entry, Some(LogEntry::Checkpoint(checkpoint)) if checkpoint.seq == seq && checkpoint.root == root)
             {
                 target = Some((index, end));
-                break;
             }
             n += 1;
             line.clear();
@@ -184,6 +187,52 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
     let Some((index, end)) = target else {
         bail!("the log in {} holds no checkpoint at seq {seq} with root {root}", dir.display());
     };
+    cut_after(dir, &files, index, end)
+}
+
+/// Truncates the log in `dir` before its first command after the one at `seq`, keeping every entry at `seq`: a
+/// promotion's cut back to its predecessor's last seal (`standby::cut_to_seal`), which is idempotent, so a restart
+/// can run it again after a crash. A log whose last command is at `seq` is left as it is.
+/// Error cases:
+/// - the log cannot be read, or holds no command at `seq`
+/// - a segment or the manifest cannot be rewritten
+pub(crate) fn truncate_after_command(dir: &Path, seq: u64) -> anyhow::Result<()> {
+    let files = list_segments(dir)?;
+    let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
+    let mut found = false;
+    for (index, (_, path)) in files.iter().enumerate().skip(first) {
+        let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let mut reader = BufReader::new(file);
+        let (mut line, mut end, mut n) = (Vec::new(), 0u64, 0usize);
+        while reader.read_until(b'\n', &mut line).context("reading segment")? > 0 {
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            if let Some(LogEntry::Command(command)) = parse_line(n, &line)? {
+                if found && command.sequenced.seq > seq {
+                    return cut_after(dir, &files, index, end);
+                }
+                found |= command.sequenced.seq == seq;
+            }
+            end += line.len() as u64;
+            n += 1;
+            line.clear();
+        }
+        // The next command starts the next segment: this one ends the log.
+        if found && index + 1 < files.len() {
+            let len = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.len();
+            return cut_after(dir, &files, index, len.min(end));
+        }
+    }
+    ensure!(found, "the log in {} holds no command at seq {seq}", dir.display());
+    Ok(())
+}
+
+/// Truncates the log in `dir`, whose segments are `files`, after the first `end` bytes of the segment at `index`,
+/// dropping every later entry, as `truncate_to_checkpoint` describes. The caller holds no open handles on the log.
+/// Error cases:
+/// - a segment or the manifest cannot be read or rewritten
+pub(crate) fn cut_after(dir: &Path, files: &[(u64, std::path::PathBuf)], index: usize, end: u64) -> anyhow::Result<()> {
     let (target_first, target_path) = &files[index];
     let file_len = fs::metadata(target_path).with_context(|| format!("reading {}", target_path.display()))?.len();
     let trimmed = end != file_len;

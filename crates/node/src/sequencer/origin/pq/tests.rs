@@ -1,0 +1,224 @@
+use super::*;
+use crate::tee::EnclaveKey;
+
+fn domain() -> CheckpointDomain {
+    CheckpointDomain { chain_id: 31_337, vault: AccountId([7; 20]) }
+}
+
+/// A log of commands, seals and checkpoints by one key, fed to a cover as a replay feeds it.
+struct Log {
+    key: EnclaveKey,
+    cover: Cover,
+    seq: u64,
+    previous: Option<u64>,
+}
+
+impl Log {
+    fn new(expected: Option<Expected>) -> Self {
+        let key = EnclaveKey::test_key();
+        let mut cover = Cover::default();
+        if let Some(expected) = expected {
+            cover.expect(AccountId(key.address()), expected);
+        }
+        Self { key, cover, seq: 0, previous: None }
+    }
+
+    fn signer(&self) -> AccountId {
+        AccountId(self.key.address())
+    }
+
+    fn link(seq: u64) -> B256 {
+        B256::from([seq as u8; 32])
+    }
+
+    fn prefix(seq: u64) -> B256 {
+        B256::from([seq as u8 ^ 0xff; 32])
+    }
+
+    /// The next command, sealed by the log's key.
+    fn command(&mut self) -> anyhow::Result<()> {
+        let seq = self.seq;
+        self.seq += 1;
+        self.cover.command(seq, Some((self.signer(), domain())), Self::link(seq), seq as i64)?;
+        self.cover.prefix(Self::prefix(seq));
+        Ok(())
+    }
+
+    /// The seal of `seq`, signed by the log's key and naming the last seal as its previous.
+    fn sealed(&self, seq: u64) -> PqSeal {
+        let mut seal = PqSeal {
+            signer: self.signer(),
+            domain: domain(),
+            seq,
+            link: Self::link(seq),
+            prefix: Self::prefix(seq),
+            previous: self.previous,
+            signature: String::new(),
+        };
+        seal.signature = self.key.sign_pq(seal.digest()).unwrap();
+        seal
+    }
+
+    /// Takes `seal`, verified under the log's key as a replay with its identity would.
+    fn take(&mut self, seal: &PqSeal) -> anyhow::Result<()> {
+        let verified = self.cover.key_for(seal).map(|key| seal.verify(&key));
+        self.cover.seal(seal, Some(domain()), verified)?;
+        self.previous = Some(seal.seq);
+        Ok(())
+    }
+
+    /// Seals the last command.
+    fn seal(&mut self) -> anyhow::Result<()> {
+        let seal = self.sealed(self.seq - 1);
+        self.take(&seal)
+    }
+
+    fn signer_entry(&mut self) -> anyhow::Result<()> {
+        let entry = SignerKey::of(self.signer(), self.key.pq_public_key());
+        self.cover.signer(&entry)
+    }
+}
+
+fn required() -> Option<Expected> {
+    Some(Expected::Key(EnclaveKey::test_key().pq_public_key().clone()))
+}
+
+#[test]
+fn a_log_whose_every_run_ends_on_a_seal_is_covered_through_its_last_seal() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    log.command().unwrap();
+    log.cover.finish().unwrap();
+    let coverage = log.cover.coverage();
+    assert_eq!(coverage, Coverage { through: Some(2), after: 2, checked: true, classical: false });
+    assert_eq!(coverage.to_string(), "PQ-covered through seq 2; 2 commands after it");
+}
+
+#[test]
+fn a_run_that_ends_at_a_checkpoint_with_its_seal_removed_is_refused() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.command().unwrap();
+    // The seal before the checkpoint is gone.
+    let refused = log.cover.checkpoint().unwrap_err();
+    assert!(format!("{refused:#}").contains("ends before the log does with no pq seal"), "{refused:#}");
+}
+
+#[test]
+fn a_seal_whose_previous_was_removed_is_refused() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.command().unwrap();
+    // The seal of seq 1 was written, and the host removed it.
+    log.previous = Some(1);
+    log.command().unwrap();
+    let refused = log.seal().unwrap_err();
+    assert!(format!("{refused:#}").contains("a seal was removed or added"), "{refused:#}");
+}
+
+#[test]
+fn runs_before_a_signers_first_seal_are_covered_by_it_through_the_prefix() {
+    let mut log = Log::new(required());
+    // A release from before the seals wrote two checkpoint intervals.
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    // Its successor seals.
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.cover.finish().unwrap();
+    assert_eq!(log.cover.coverage().through, Some(2));
+}
+
+#[test]
+fn runs_no_seal_of_their_signer_ever_covers_are_refused_given_its_identity() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    let refused = log.cover.finish().unwrap_err();
+    assert!(format!("{refused:#}").contains("no pq seal of"), "{refused:#}");
+}
+
+#[test]
+fn a_replay_with_no_identity_requires_nothing_and_reports_its_cover_unchecked() {
+    let mut log = Log::new(None);
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    log.cover.finish().unwrap();
+    // A seal with no signer entry to verify under is taken unchecked.
+    log.seal().unwrap();
+    let coverage = log.cover.finish().unwrap();
+    assert!(!coverage.checked);
+    assert_eq!(coverage.to_string(), "PQ cover unchecked: no expected ML-DSA key for the log's signers");
+}
+
+#[test]
+fn a_classical_identity_requires_no_seal() {
+    let mut log = Log::new(Some(Expected::Classical));
+    log.command().unwrap();
+    log.cover.checkpoint().unwrap();
+    log.command().unwrap();
+    let coverage = log.cover.finish().unwrap();
+    assert_eq!(coverage.to_string(), "PQ cover not required: the identities given name no ML-DSA key");
+    let refused = log.signer_entry().unwrap_err();
+    assert!(format!("{refused:#}").contains("names none of"), "{refused:#}");
+}
+
+#[test]
+fn an_expected_id_takes_the_key_from_the_signer_entry_and_requires_it() {
+    let id = EnclaveKey::test_key().pq_public_key().key_id();
+    let mut log = Log::new(Some(Expected::KeyId(id)));
+    log.command().unwrap();
+    let seal = log.sealed(0);
+    let refused = log.cover.seal(&seal, Some(domain()), None).unwrap_err();
+    assert!(format!("{refused:#}").contains("no ML-DSA key to verify under"), "{refused:#}");
+    log.signer_entry().unwrap();
+    log.take(&seal).unwrap();
+    assert!(log.cover.coverage().checked);
+    let mut other = Log::new(Some(Expected::KeyId([1; 32])));
+    let refused = other.signer_entry().unwrap_err();
+    assert!(format!("{refused:#}").contains("not the expected"), "{refused:#}");
+}
+
+#[test]
+fn a_seal_that_names_another_link_prefix_or_signature_is_refused() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    let good = log.sealed(0);
+    let mut link = good.clone();
+    link.link = B256::from([9; 32]);
+    assert!(format!("{:#}", log.cover.seal(&link, Some(domain()), Some(Ok(()))).unwrap_err()).contains("seal link"));
+    let mut prefix = good.clone();
+    prefix.prefix = B256::from([9; 32]);
+    assert!(format!("{:#}", log.cover.seal(&prefix, Some(domain()), Some(Ok(()))).unwrap_err()).contains("prefix"));
+    let mut forged = good.clone();
+    forged.signature = EnclaveKey::generate().sign_pq(good.digest()).unwrap();
+    assert!(log.take(&forged).is_err(), "another key's signature");
+    let mut unknown = good;
+    unknown.seq = 7;
+    assert!(format!("{:#}", log.take(&unknown).unwrap_err()).contains("names no command"));
+}
+
+#[test]
+fn a_floating_seal_covers_the_command_it_names_and_counts_those_after_it() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.command().unwrap();
+    log.command().unwrap();
+    // The seal over seq 0 comes after seqs 1 and 2.
+    let seal = log.sealed(0);
+    log.take(&seal).unwrap();
+    assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true, classical: false });
+    assert_eq!(log.cover.last_command().map(|command| command.seq), Some(2));
+}

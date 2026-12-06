@@ -72,11 +72,10 @@ pub(super) struct Release {
     staged: tokio::time::Instant,
     /// What the batch counts against `MAX_IN_FLIGHT_BYTES`.
     charge: u64,
-    /// The log head this batch made durable, captured at stage: the sync thread may finish an
-    /// earlier batch after a later one is staged, so the link at finish is not this batch's.
-    head: crate::log_heads::Head,
-    /// The stamp of the command at `head`.
-    stamp: engine_core::types::Millis,
+    /// The log head this batch made durable, with the stamp of its command, captured at stage: the sync
+    /// thread may finish an earlier batch after a later one is staged, so the link at finish is not this
+    /// batch's. With the journal, the last command a seal names (`released_head`).
+    head: Option<(crate::log_heads::Head, engine_core::types::Millis)>,
     outbox: Vec<Arc<StreamMsg>>,
     marks: Vec<Report>,
     house: Option<(Vec<oneshot::Sender<HouseState>>, HouseState)>,
@@ -313,6 +312,7 @@ impl Sequencer {
     /// Error cases:
     /// - the buffered write fails, or a file handle cannot be duplicated
     pub(super) fn stage(&mut self, batch: Batch) -> anyhow::Result<Release> {
+        self.journal_batch_end()?;
         let withdrawals = self.outbox.iter().any(|msg| matches!(msg.body, StreamBody::Withdrawal(_)));
         let directory = withdrawals || !batch.syncs.is_empty() || !self.after_sync.is_empty();
         let job = Arc::new(self.log.begin_sync(directory)?);
@@ -325,8 +325,7 @@ impl Sequencer {
             last_seq: self.engine.last_seq(),
             staged: tokio::time::Instant::now(),
             charge,
-            head: crate::log_heads::Head { seq: self.engine.last_seq().unwrap_or(0), link: self.command_prefix.into() },
-            stamp: self.engine.now(),
+            head: self.released_head(),
             outbox: std::mem::take(&mut self.outbox),
             marks: self.marks.take_pending(),
             house: self.house.take_answer(&self.engine, self.progress.params_seq),
@@ -335,6 +334,20 @@ impl Sequencer {
             after: std::mem::take(&mut self.after_sync),
             roots: std::mem::take(&mut self.roots.releases),
         })
+    }
+
+    /// The log head a batch staged now makes durable, with the stamp of its command: the last command a `pq` seal
+    /// names, so a posted head, the liveness rule's tip and a member's confirmation all stand where the log is
+    /// covered by ML-DSA, or `None` before the first seal. A sequencer that writes no journal, a release from before
+    /// it, stands at its last command.
+    fn released_head(&self) -> Option<(crate::log_heads::Head, engine_core::types::Millis)> {
+        if !self.journal.writes() {
+            let head =
+                crate::log_heads::Head { seq: self.engine.last_seq().unwrap_or(0), link: self.command_prefix.into() };
+            return Some((head, self.engine.now()));
+        }
+        let sealed = self.journal.sealed()?;
+        Some((crate::log_heads::Head { seq: sealed.seq, link: sealed.prefix }, sealed.ts))
     }
 
     /// Releases a batch whose entries are durable: hands the stats worker the batch's commands,
@@ -350,7 +363,6 @@ impl Sequencer {
             staged: _,
             charge: _,
             head,
-            stamp,
             outbox,
             marks,
             house,
@@ -364,12 +376,12 @@ impl Sequencer {
         for (seq, root) in roots {
             self.roots.worker.release(seq, root)?;
         }
-        if let Some(publisher) = &self.log_heads
+        if let (Some(publisher), Some((head, _))) = (&self.log_heads, head)
             && *publisher.tx.borrow() != head
         {
             publisher.tx.send_replace(head);
         }
-        if let Some(publisher) = &self.log_heads {
+        if let (Some(publisher), Some((head, stamp))) = (&self.log_heads, head) {
             let released = crate::liveness::Released { head, stamp: u64::try_from(stamp).unwrap_or(0) };
             publisher.released.send_if_modified(|was| std::mem::replace(was, released) != released);
         }

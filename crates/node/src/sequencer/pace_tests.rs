@@ -295,8 +295,8 @@ fn a_checkpoint_waits_for_the_segment_a_crash_in_rotation_left_empty() {
     };
     let listed = |dir: &Path| Manifest::load(dir).unwrap().segments.len();
     let rotated = listed(&dir);
-    // The first rotation after which the log's last entry before the new segment is a command, so no
-    // checkpoint covers it.
+    // The first rotation after which the log's last entry before the new segment, past its journal entries, is a
+    // command, so no checkpoint covers it.
     let segment = loop {
         seq.sequence(Command::Tick).unwrap().expect("admitted");
         seq.flush().unwrap();
@@ -305,7 +305,9 @@ fn a_checkpoint_waits_for_the_segment_a_crash_in_rotation_left_empty() {
         }
         let segment = newest(&dir);
         let before = log_entries(&dir).len() - crate::test_support::file_entries(&segment).len();
-        if matches!(log_entries(&dir)[before - 1], LogEntry::Command(_)) {
+        let journal = |entry: &&LogEntry| matches!(entry, LogEntry::Mac(_) | LogEntry::Pq(_) | LogEntry::Signer(_));
+        if matches!(log_entries(&dir)[..before].iter().rev().find(|entry| !journal(entry)), Some(LogEntry::Command(_)))
+        {
             break segment;
         }
         assert!(listed(&dir) < rotated + 8, "no rotation ends on a command");
@@ -324,8 +326,11 @@ fn a_checkpoint_waits_for_the_segment_a_crash_in_rotation_left_empty() {
     seq.flush().unwrap();
     drop(seq);
     let log = log_entries(&dir);
-    assert_eq!(log.len(), entries + 2, "the command, then its checkpoint");
-    assert!(matches!(log.last(), Some(LogEntry::Checkpoint(_))));
+    let written: Vec<_> = log[entries..].iter().filter(|entry| !matches!(entry, LogEntry::Mac(_))).collect();
+    assert!(
+        matches!(written[..], [LogEntry::Command(_), LogEntry::Signer(_), LogEntry::Pq(_), LogEntry::Checkpoint(_)]),
+        "the command, then its seal and its checkpoint: {written:?}"
+    );
 }
 
 /// A sequencer over the log in `dir`, with `clock`.

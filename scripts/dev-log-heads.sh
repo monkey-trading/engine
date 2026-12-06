@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Dev scenario for on-chain log heads (#541), on a local Anvil chain with a node on a config
 # derived from config/anvil.toml:
-#   1. posts: with [log_heads] configured, the node's poster releases its newest log head on chain;
+#   1. posts: with [log_heads] configured, the node's poster releases its newest log head on chain, at a
+#      command the enclave's `pq` seal follows with no command between them;
 #   2. clean restart: a node recovering a log that holds the posted head starts normally;
 #   3. truncation refused: a log cut below the posted head is refused at startup with Critical
 #      `log_rollback`, naming the missing range;
@@ -312,6 +313,22 @@ done
 # read without advancing the chain.
 echo "PASS: leg 1 (posts): the poster released log head seq $posted on chain at $logheads"
 leg1_head="$posted"
+# A head names only a command the enclave's ML-DSA seal follows with no command between them.
+python3 - "$posted" "$work"/log/[0-9]*.jsonl <<'PY_SEALED' || fail "the posted head seq $posted is no sealed command"
+import json, sys
+posted, last, sealed = int(sys.argv[1]), None, False
+for path in sys.argv[2:]:
+    for line in open(path):
+        if not line.endswith("\n"):
+            continue
+        entry = json.loads(line)
+        if entry["entry"] == "command":
+            last = entry["seq"]
+        elif entry["entry"] == "pq" and entry["seq"] == posted == last:
+            sealed = True
+sys.exit(0 if sealed else 1)
+PY_SEALED
+echo "PASS: leg 1 (posts): the posted head seq $posted is a command a pq seal follows directly"
 
 step "Leg 2 (clean restart accepts): a node recovering a log that holds the posted head starts"
 stop_node

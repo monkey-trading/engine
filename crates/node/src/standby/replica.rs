@@ -317,10 +317,23 @@ impl Follower {
         for retained in self.replica.retained_links() {
             link.linked(retained.seq, retained.link, retained.sealer);
         }
-        if let Some((seq, head)) = self.tip() {
-            link.durable(crate::log_heads::Head { seq, link: head }, self.replica.tip_sealer());
+        if let Some((head, sealer)) = self.final_tip() {
+            link.durable(head, sealer);
         }
         self.link = Some(link);
+    }
+
+    /// The copy's last command a member may confirm, with its sealer: its tip while its signer has written no seal,
+    /// as a release from before the seals, and from its first seal on the last command a seal names with no command
+    /// between them, the entries after it provisional.
+    fn final_tip(&self) -> Option<(crate::log_heads::Head, Option<AccountId>)> {
+        let sealer = self.replica.tip_sealer();
+        if sealer.is_some_and(|sealer| self.replica.seals(&sealer)) {
+            let clean = self.replica.clean()?;
+            return Some((crate::log_heads::Head { seq: clean.seq, link: clean.prefix }, sealer));
+        }
+        let (seq, head) = self.tip()?;
+        Some((crate::log_heads::Head { seq, link: head }, sealer))
     }
 
     /// Takes a tail: the JSON lines in `bytes`, the entries another log holds after the entry at
