@@ -152,6 +152,15 @@ impl Signing {
         self.sign_frame_of_hash(connection, previous, (n, time_ms), &Sha256::digest(msg.as_bytes()).into(), point)
     }
 
+    /// The enclave's ML-DSA signature over `digest`, a frame already sent, as a bare chain point: signed
+    /// whatever trusted time shows, since the frame's own time was bounded when it was signed, but
+    /// `None` while the liveness rule's fence stops the enclave.
+    /// Error cases:
+    /// - the ML-DSA half cannot be signed (see `EnclaveKey::sign_pq`)
+    pub(crate) fn sign_point(&self, digest: [u8; 32]) -> Option<anyhow::Result<String>> {
+        self.gate.signs().then(|| self.key.sign_pq(digest))
+    }
+
     /// `sign_frame` for a message whose SHA-256 is already known.
     /// Error cases:
     /// - at a chain point, the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)

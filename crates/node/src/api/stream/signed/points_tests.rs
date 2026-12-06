@@ -7,7 +7,8 @@ use engine_wire::{FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS, PQ_POINT_FRAMES, PQ_
 
 use super::tests::signer;
 use super::*;
-use crate::test_support::{dev_config, signing};
+use crate::clock::test_clock::TestClock;
+use crate::test_support::{dev_config, signing, signing_with, trusted};
 
 #[tokio::test(start_paused = true)]
 async fn a_data_frame_is_a_point_once_a_second_or_the_point_frames_have_passed() {
@@ -46,6 +47,28 @@ async fn every_heartbeat_and_the_close_is_a_point() {
     assert_eq!(close.msg, r#"{"type":"close","reason":"the server stopped"}"#);
     assert!(close.pq.is_some());
     assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(close.n), None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_halt_sends_a_bare_point_over_the_last_frame_and_none_after_it() {
+    let clock = std::sync::Arc::new(TestClock::default());
+    let (_, manifest) = watch::channel(crate::log::Manifest::default());
+    let mut framing = Framing::new(signing_with(trusted(clock.clone())), opened(), manifest, false);
+    let mut verifier = verifier();
+    for point in [true, false] {
+        let frame = verifier.verify_text(&framing.frame("{}".into()).unwrap(), 0).unwrap();
+        assert_eq!(frame.pq.is_some(), point);
+    }
+    assert_eq!(verifier.unconfirmed(), Some((1, 1)));
+    // Trusted time no longer bounds the host clock: no frame is signed, but the last one is confirmed.
+    clock.skew(3_600_000);
+    assert_eq!(framing.frame("{}".into()), Err(Unsigned::Time));
+    let mut sent: Vec<axum::extract::ws::Message> = Vec::new();
+    halted(&mut sent, &mut framing, (Unsigned::Time, None), Duration::from_secs(1)).await;
+    let [axum::extract::ws::Message::Text(text)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(verifier.confirm_text(text, 0).unwrap().n, 1);
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(1), None));
+    assert_eq!(framing.bare_point(), None, "the last frame is a point already");
 }
 
 // ── Helpers ──

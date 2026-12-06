@@ -129,6 +129,23 @@ needs its own approval, and an approval for one step does not cover the next.
     before the hybrid identity therefore goes through [New keys](key-recovery.md#new-keys), never a
     `predecessor` file.** With rotation on, every member upgrades before the next turn boundary, as for
     hybrid TLS.
+- **The release that brings in hybrid frames changes the signed stream's frames.** Its frames are
+  version 2, with ML-DSA chain points, and its followers require the points.
+  - A follower cannot cross this release in either direction. A follower on an earlier release refuses
+    every version 2 frame. A follower on this release refuses an earlier release's version 1 frames, which
+    carry no points, unless it is configured for the alpha deployment.
+  - With rotation on, a rotation set therefore cannot upgrade across this release by handover while its
+    members follow. Relaunch a deployment that runs an earlier release on this one, with new keys from
+    [New keys](key-recovery.md#new-keys). Otherwise, accept that the operator in effect stops commands
+    under Critical `liveness_unconfirmed` until every member has moved: no member's copy follows, so none
+    confirms.
+  - Before a `--standby` node runs this release, give its `[standby]` the operator's ML-DSA key id in
+    `pq_key_id`, which `engine verify-attestation` prints from the operator's verified attestation, or,
+    for the alpha deployment alone, `alpha_classical = true`. Its configuration does not load without one
+    of them. After a promotion or a `setSigner` replacement, set the new operator's id
+    ([Running as a standby](standby.md)).
+  - Ship a console build that carries this release's browser verifier before the operator in effect
+    upgrades, since an earlier verifier refuses version 2 frames.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

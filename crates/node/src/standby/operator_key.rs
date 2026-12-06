@@ -9,9 +9,11 @@
 //! - a rotation-set member takes the key the operator's attestation binds once its own enclave's checks
 //!   pass: the quote binds the bundle, under the member's provider, `[[tee.cpu_models]]` and guest
 //!   policy, as a handover's evidence does (`handover::evidence`); the bundle names the followed enclave,
-//!   the vault's signer; and the registry's timelock approved the release the quote proves for the
-//!   candidate the registry names, read at the latest block a strict majority of the custody providers
-//!   agrees on. A mock quote proves no release, so between mock enclaves only the first two hold. The key
+//!   the vault's signer; and the release the quote proves belongs to a candidate (`releaseOwner`), which
+//!   only the registry's timelock's approval or installation, or its deployment, makes it, read at the
+//!   latest block a strict majority of the custody providers agrees on. It need not be the release of the
+//!   member the registry names: a member follows the key holder while a down successor's turn waits for
+//!   its skip. A mock quote proves no release, so between mock enclaves only the first two hold. The key
 //!   is taken once for each origin and enclave followed.
 //!
 //! Once the vault records each signer epoch's PQ key id, a member can read the key's id there instead.
@@ -26,12 +28,10 @@ use engine_wire::{PqPublicKey, Signer};
 
 use crate::config::{NodeConfig, TeeProvider};
 use crate::custody::StandbyReader;
-use crate::handover::assigned::call;
 use crate::handover::evidence::{self, Evidence, same_policy};
-use crate::handover::quorum::namedOperatorCall;
 use crate::liveness::operator::PeerChecks;
 use crate::standby::{Followed, node_client};
-use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_approved};
+use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_owner};
 use crate::tee::MOCK_QUOTE_MARKER;
 use crate::tee::sealing::Release;
 
@@ -139,17 +139,17 @@ async fn named_key(followed: &Followed, id: B256) -> anyhow::Result<PqPublicKey>
 
 /// The key `followed`'s attestation binds, once this enclave's checks on its platform, `checks`, pass
 /// (`checked_key`), at the host's time, which the registry naming the release bounds, and with the
-/// release approved for the candidate the registry names, read through the custody quorum (`approved`).
+/// release one the registry's timelock approved or installed, read through the custody quorum (`owned`).
 /// Error cases:
 /// - see `checked_key`
-/// - the node has no `[log_heads]`, the chain cannot be read, or the registry's timelock has not approved
-///   the release the quote proves for the candidate the registry names
+/// - the node has no `[log_heads]`, the chain cannot be read, or no candidate owns the release the quote
+///   proves
 async fn attested_key(cfg: &NodeConfig, checks: &PeerChecks, followed: &Followed) -> anyhow::Result<PqPublicKey> {
     let approve = async |release: Release| {
         let log_heads = cfg.log_heads.as_ref().context("a member's checks read the chain through [log_heads]")?;
         let chain = StandbyReader::connect_named(&cfg.custody, log_heads.contract, "operator_key")?;
         let vault: Address = cfg.custody.vault.parse().context("custody.vault")?;
-        approved(&chain, (cfg.custody.chain_id, vault), &release).await
+        owned(&chain, (cfg.custody.chain_id, vault), &release).await
     };
     checked_key(checks, followed, (crate::clock::now_ms() / 1000, None), approve).await
 }
@@ -194,25 +194,18 @@ async fn checked_key(
     bundle.pq_public_key.context("the operator's attestation binds no ML-DSA key")
 }
 
-/// Requires the registry's timelock to have approved `release` for the candidate the registry names,
-/// at the latest block of `chain` a strict majority of the custody providers agrees on, for the vault
-/// `vault` on `chain_id`.
+/// Requires `release` to belong to a candidate, at the latest block of `chain` a strict majority of the
+/// custody providers agrees on, for the vault `vault` on `chain_id`: only the registry's timelock, by
+/// approving or installing a release, or its deployment makes one belong, and it then belongs for good,
+/// so the release holding the keys counts whichever member's turn the registry names.
 /// Error cases:
-/// - the providers have no quorum, a read fails, or the release is not approved for that candidate
-async fn approved(
-    chain: &impl StandbyChain,
-    (chain_id, vault): (u64, Address),
-    release: &Release,
-) -> anyhow::Result<()> {
+/// - the providers have no quorum, a read fails, or no candidate owns the release
+async fn owned(chain: &impl StandbyChain, (chain_id, vault): (u64, Address), release: &Release) -> anyhow::Result<()> {
     let block = chain.latest().await?;
     let domain = StandbyDomain::at(&block, chain_id, vault).await?;
-    let named = call(&block, "operator_key_named", domain.registry, namedOperatorCall {}).await?;
-    let candidate = AccountId(named.candidate.0.0);
     let id = B256::from(release.id());
-    if !release_approved(&block, &domain, candidate, id).await? {
-        bail!(
-            "the operator's quote proves release {id}, which the timelock has not approved for candidate {candidate}"
-        );
+    if release_owner(&block, &domain, id).await?.is_none() {
+        bail!("the operator's quote proves release {id}, which the registry's timelock never approved or installed");
     }
     Ok(())
 }

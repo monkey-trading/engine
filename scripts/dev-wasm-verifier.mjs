@@ -135,8 +135,11 @@ function connection(name, v, signer, pq, expected) {
   const dir = join(work, `connection-${compared}`);
   mkdirSync(dir, { recursive: true });
   const lines = v.frames.map((frame) => JSON.stringify(frame));
-  writeFileSync(join(dir, 'frames'), lines.join('\n') + '\n');
-  writeFileSync(join(dir, 'arrivals'), v.arrivals.join('\n') + '\n');
+  // A bare chain point, as the server's trusted time halts, follows the frames on its own line.
+  const point = v.point ? [JSON.stringify(v.point)] : [];
+  const arrivals = v.point ? [...v.arrivals, v.point_arrival] : v.arrivals;
+  writeFileSync(join(dir, 'frames'), [...lines, ...point].join('\n') + '\n');
+  writeFileSync(join(dir, 'arrivals'), arrivals.join('\n') + '\n');
   writeFileSync(join(dir, 'pq-key'), pq ?? '');
   const key = pq === null ? ['--classical-only'] : ['--pq-key', join(dir, 'pq-key')];
   const native = cli(['verify-frames', ...answerArgs(signer, v), ...key, '--path', v.path_and_query,
@@ -154,6 +157,13 @@ function connection(name, v, signer, pq, expected) {
         }
       } catch (error) {
         throw `line ${index + 1}: ${error}`;
+      }
+    });
+    point.forEach((line) => {
+      try {
+        frames.confirmPoint(line, v.point_arrival);
+      } catch (error) {
+        throw `line ${lines.length + 1}: ${error}`;
       }
     });
     const last = lines.length - 1;

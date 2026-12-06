@@ -11,9 +11,13 @@
 //! `PQ_GRACE_MS` on the client's own monotonic clock, or `PQ_FRAME_BUDGET` frames, for a point. The
 //! client drives that deadline (`FrameVerifier::check`), so a connection that falls silent while it holds
 //! an unconfirmed frame fails too. A connection that ends with frames after its last point leaves them
-//! unconfirmed (`FrameVerifier::unconfirmed`). Whether a point is required follows from the identity the
-//! verifier holds, never from the frames: a `Signer::classical_only` verifier, for the alpha deployment's
-//! releases alone, reads no `pq` and holds every frame as confirmed once its ECDSA signature verifies.
+//! unconfirmed (`FrameVerifier::unconfirmed`). A server whose trusted time halts sends, bare, a point over
+//! the last frame it sent (`BarePoint`), which needs no new time, so no frame stays unconfirmed into the
+//! halt. A client resumes a connection after the offset of the last log message a point confirmed
+//! (`FrameVerifier::confirmed_offset`), and takes what the new connection sends again in place of what it
+//! showed after it. Whether a point is required follows from the identity the verifier holds, never from
+//! the frames: a `Signer::classical_only` verifier, for the alpha deployment's releases alone, reads no
+//! `pq` and holds every frame as confirmed once its ECDSA signature verifies.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -69,6 +73,33 @@ pub struct SignedFrame {
     pub pq: Option<String>,
 }
 
+/// A chain point the server sends bare, outside any frame, when trusted time halts the frames: the
+/// ML-DSA-65 signature over `engine.hybrid.v1` and the digest of frame `n`, the last it sent, which
+/// confirms it and every frame before it. As JSON, `{"type":"point","n":…,"pq":"…"}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "PointJson", from = "PointJson")]
+pub struct BarePoint {
+    pub n: u64,
+    pub pq: String,
+}
+
+/// A bare point as JSON: its `type` a field like the others, so a point reads whatever its fields' order.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointJson {
+    #[serde(rename = "type")]
+    kind: PointKind,
+    n: u64,
+    pq: String,
+}
+
+/// The one `type` a bare point carries.
+#[derive(Serialize, Deserialize)]
+enum PointKind {
+    #[serde(rename = "point")]
+    Point,
+}
+
 /// Checks one connection's frames in order, and which of them a chain point has confirmed. Once a
 /// frame fails, every later one does too: a connection that has dropped, repeated, altered, or spliced
 /// in a frame, or held one past its deadline, is closed, not trusted again.
@@ -89,6 +120,8 @@ pub struct FrameVerifier {
     confirmed: Option<u64>,
     /// The oldest frame verified since the last chain point, and its arrival on the caller's clock.
     waiting: Option<(u64, u64)>,
+    /// The offset of the newest log message verified, and of the newest a chain point confirmed.
+    offsets: (Option<String>, Option<String>),
 }
 
 /// Why a received frame's text does not verify.
@@ -99,6 +132,20 @@ pub enum FrameError {
     NotAFrame(String),
     #[error(transparent)]
     Refused(#[from] Error),
+}
+
+impl From<BarePoint> for PointJson {
+    /// The point, tagged.
+    fn from(point: BarePoint) -> Self {
+        Self { kind: PointKind::Point, n: point.n, pq: point.pq }
+    }
+}
+
+impl From<PointJson> for BarePoint {
+    /// The point its tagged JSON holds.
+    fn from(json: PointJson) -> Self {
+        Self { n: json.n, pq: json.pq }
+    }
 }
 
 impl Connection {
@@ -124,6 +171,7 @@ impl FrameVerifier {
             last: None,
             confirmed: None,
             waiting: None,
+            offsets: (None, None),
         }
     }
 
@@ -167,8 +215,54 @@ impl FrameVerifier {
             (None, _) => self.confirmed = Some(frame.n),
         }
         (self.previous, self.last) = (digest, Some(frame.n));
+        if let Some(offset) = offset_of(&frame.msg) {
+            self.offsets.0 = Some(offset.to_owned());
+        }
+        if self.confirmed == Some(frame.n) {
+            self.offsets.1.clone_from(&self.offsets.0);
+        }
         self.next = expected.checked_add(1);
         Ok(())
+    }
+
+    /// Checks a bare chain point, which arrived at `now_ms` on the caller's monotonic clock: for a
+    /// hybrid signer, the signer's ML-DSA signature over the digest of the last frame verified, which
+    /// confirms it and every frame before it. A classical-only signer reads no `pq`.
+    /// Error cases:
+    /// - an earlier frame failed, or the oldest unconfirmed frame's deadline passed before `now_ms`
+    /// - the point names another frame than the last verified, or none was
+    /// - for a hybrid signer, its `pq` is not 3,309 bytes of base64 or not the signer's ML-DSA signature
+    ///   over that frame's digest
+    pub fn confirm(&mut self, point: &BarePoint, now_ms: u64) -> Result<(), Error> {
+        self.check(now_ms)?;
+        if self.last != Some(point.n) {
+            self.next = None;
+            return Err(Error::MisplacedPoint { got: point.n });
+        }
+        if let Some(key) = self.signer.pq_key() {
+            check_pq(key, &self.previous, &point.pq).inspect_err(|_| self.next = None)?;
+        }
+        (self.confirmed, self.waiting) = (Some(point.n), None);
+        self.offsets.1.clone_from(&self.offsets.0);
+        Ok(())
+    }
+
+    /// Checks a bare chain point from its JSON text, as received at `now_ms`, and returns it. Text that is
+    /// not a bare point fails the connection like any other failed frame.
+    /// Error cases:
+    /// - an earlier frame failed
+    /// - the text is not a bare point
+    /// - see `confirm`
+    pub fn confirm_text(&mut self, text: &str, now_ms: u64) -> Result<BarePoint, FrameError> {
+        if self.next.is_none() {
+            return Err(Error::ConnectionFailed.into());
+        }
+        let point: BarePoint = serde_json::from_str(text).map_err(|err| {
+            self.next = None;
+            FrameError::NotAFrame(err.to_string())
+        })?;
+        self.confirm(&point, now_ms)?;
+        Ok(point)
     }
 
     /// Checks the connection's next frame from its JSON text, as received at `now_ms`, and returns it.
@@ -222,6 +316,23 @@ impl FrameVerifier {
         let (oldest, _) = self.waiting?;
         Some((oldest, self.last.expect("a frame waiting for a point was verified")))
     }
+
+    /// The offset of the newest log message a chain point confirmed, after which a client resumes the
+    /// stream (`after=`) once this connection ends, taking what the new one sends in place of what it
+    /// showed after it; `None` before one.
+    pub fn confirmed_offset(&self) -> Option<&str> {
+        self.offsets.1.as_deref()
+    }
+}
+
+/// The offset a log message's JSON starts with, `{"offset":"<seq>:<index>"`, as the stream writes every
+/// log message; `None` for any other message.
+fn offset_of(msg: &str) -> Option<&str> {
+    let rest = msg.strip_prefix(r#"{"offset":""#)?;
+    let offset = &rest[..rest.find('"')?];
+    let (seq, index) = offset.split_once(':')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (digits(seq) && digits(index)).then_some(offset)
 }
 
 /// The digest a signature over frame `n` of `connection` covers, where `previous` is the digest of

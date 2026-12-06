@@ -1,6 +1,6 @@
 //! The cost of signed answers, for comparison with `hot_path_benchmark`'s 200 µs p99 command budget:
-//! one frame signature, ECDSA alone and at an ML-DSA chain point, the chain points' CPU at 256 signed
-//! connections, a signed account read, and a live fan-out at `api.max_subscribers`; and the
+//! one frame signature, ECDSA alone and at an ML-DSA chain point, a signed account read, and a live
+//! fan-out at `api.max_subscribers`; and the
 //! hybrid signature's parts, ECDSA alone, both halves, their check and an attested key's expansion,
 //! which on the SEV-SNP host give the enclave's figures. Signing runs on the API's tasks, never the
 //! sequencer's thread. Run it in a quiet CPU window:
@@ -49,17 +49,9 @@ async fn signed_answer_cost() {
     let sign_frame = |n, point| drop(black_box(signing.sign_frame(&connection, &[9; 32], (n, 1), &msg, point)));
     let frame = percentiles((0..1000).map(|n| timed(|| sign_frame(n, false))).collect());
     println!("SIGNED frame msg_bytes={} p50_us={} p99_us={}", msg.len(), frame.0, frame.1);
+    // A chain point's cost; `api::stream::signed::bench` counts them at 256 connections.
     let point = percentiles((0..1000).map(|n| timed(|| sign_frame(n, true))).collect());
     println!("SIGNED chain_point msg_bytes={} p50_us={} p99_us={}", msg.len(), point.0, point.1);
-    // Each connection's points: a data frame's once a second, and each heartbeat's, at most.
-    let points_per_s = 1_000.0 / engine_wire::PQ_POINT_INTERVAL_MS as f64 + 1.0 / api.heartbeat_interval.as_secs_f64();
-    let connections = 256.0;
-    println!(
-        "SIGNED chain_points connections={connections} points_per_s={} cpu_ms_per_s_p50={:.1} cpu_ms_per_s_p99={:.1}",
-        connections * points_per_s,
-        connections * points_per_s * point.0 as f64 / 1_000.0,
-        connections * points_per_s * point.1 as f64 / 1_000.0
-    );
     let heartbeats = subscribers as f64 / api.heartbeat_interval.as_secs_f64();
     println!(
         "SIGNED fan-out subscribers={subscribers} cpu_us_per_live_message={} heartbeat_signatures_per_s={heartbeats}",

@@ -38,7 +38,7 @@ use sha3::{Digest, Keccak256};
 
 mod frames;
 pub use frames::{
-    CLASSICAL_FRAME_VERSION, Connection, FRAME_TAG, FRAME_VERSION, FrameError, FrameVerifier,
+    BarePoint, CLASSICAL_FRAME_VERSION, Connection, FRAME_TAG, FRAME_VERSION, FrameError, FrameVerifier,
     MAX_HEARTBEAT_INTERVAL_MS, PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS, SignedFrame,
     frame_digest, frame_digest_of_hash,
 };
@@ -140,6 +140,8 @@ pub enum Error {
     PqDeadline { oldest: u64, budget_ms: u64 },
     #[error("no ML-DSA signature confirmed frame {oldest} within {PQ_FRAME_BUDGET} frames")]
     PqFrameBudget { oldest: u64 },
+    #[error("a chain point named frame {got}, which is not the last frame verified")]
+    MisplacedPoint { got: u64 },
 }
 
 /// Why a received response does not verify.

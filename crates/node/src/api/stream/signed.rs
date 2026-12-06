@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
-use engine_wire::{Connection, FRAME_VERSION, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS};
+use engine_wire::{BarePoint, Connection, FRAME_VERSION, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS};
 use futures_util::Sink;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -134,6 +134,26 @@ impl Framing {
         self.point(&serde_json::to_string(&Close { reason }).expect("a close encodes"))
     }
 
+    /// A bare chain point over the last frame sent (`engine_wire::BarePoint`), as trusted time halts the
+    /// frames: its ML-DSA signature needs no new time. `None` when that frame is a point already, none was
+    /// sent, the liveness rule's fence stops the enclave, or signing fails, which pages
+    /// `response_signing_failed`.
+    pub(super) fn bare_point(&mut self) -> Option<String> {
+        let last = self.n.checked_sub(1)?;
+        if self.point.is_some_and(|(_, point)| point == last) {
+            return None;
+        }
+        let pq = match self.signing.sign_point(self.previous)? {
+            Ok(pq) => pq,
+            Err(e) => {
+                error!(alert = "response_signing_failed", "signing a stream's chain point: {e:#}");
+                return None;
+            }
+        };
+        self.point = Some((Instant::now(), last));
+        Some(serde_json::to_string(&BarePoint { n: last, pq }).expect("a point encodes"))
+    }
+
     /// The message hashed as `sha256` and escaped as `escaped`, framed in the next place, with an
     /// ML-DSA signature when it is a chain point (`point`).
     /// Error cases:
@@ -174,9 +194,13 @@ impl Framing {
                     let head = self.manifest.borrow().flushed;
                     let heartbeat = self.point(&serde_json::to_string(&Heartbeat { head }).expect("a heartbeat encodes"));
                     // An operator carrying its heads keeps the connection through a trusted-time halt
-                    // for them: they verify on their own, so only the heartbeat is skipped.
+                    // for them: they verify on their own, so only the heartbeat is skipped, once a bare
+                    // point has confirmed the frames before the halt.
                     if heartbeat == Err(Unsigned::Time) && self.heads.is_some() {
-                        continue;
+                        match self.bare_point() {
+                            Some(point) => return Ok(point),
+                            None => continue,
+                        }
                     }
                     return heartbeat;
                 }
@@ -212,15 +236,24 @@ pub(super) async fn close_signed<S: Sink<Message> + Unpin>(
     let Some(framing) = framing else { return };
     match framing.close(reason) {
         Ok(close) => _ = send_text(sink, close, send_timeout, None).await,
-        Err(unsigned) => log_unsigned(unsigned, None),
+        Err(unsigned) => halted(sink, framing, (unsigned, None), send_timeout).await,
     }
 }
 
-/// Logs the close of a signed connection whose next frame, the message at `offset` or a heartbeat,
-/// trusted time gave no time to sign at; a signing failure has paged already.
-pub(super) fn log_unsigned(unsigned: Unsigned, offset: Option<Offset>) {
+/// Ends a signed connection whose next frame, the message at `offset` or a heartbeat, could not be
+/// signed: when trusted time gave no time to sign at, after a bare chain point over the last frame sent,
+/// so none stays unconfirmed into the halt; a signing failure has paged already.
+pub(super) async fn halted<S: Sink<Message> + Unpin>(
+    sink: &mut S,
+    framing: &mut Framing,
+    (unsigned, offset): (Unsigned, Option<Offset>),
+    send_timeout: Duration,
+) {
     if unsigned == Unsigned::Time {
         info!(offset = offset.map(display), "closing a signed subscriber: trusted time does not bound the host clock");
+        if let Some(point) = framing.bare_point() {
+            let _ = send_text(sink, point, send_timeout, None).await;
+        }
     }
 }
 

@@ -25,6 +25,7 @@ The crate performs no input or output and needs no async runtime, so it builds f
 | `verify_received` | Checks a response from its status, its `X-Engine-*` header values as received and its body. It refuses a response that lacks a signature, a time or a sequence number, or the ML-DSA signature a hybrid signer requires, and one that echoes a challenge other than the one sent. |
 | `FrameVerifier` | Checks a connection's frames in order from `n` equal to 0, each at its arrival on the caller's monotonic clock, and which of them a chain point has confirmed (`confirmed`, `unconfirmed`). It refuses a dropped, repeated, reordered or inserted frame, a chain point whose ML-DSA signature fails, and an unconfirmed frame still waiting for a chain point after the server's heartbeat interval plus `PQ_GRACE_MS`, or after `PQ_FRAME_BUDGET` frames, which `check` finds on the caller's timer too; then every later frame. `verify_text` takes a frame's JSON exactly as received. A `Signer::classical_only` verifier, for the alpha deployment alone, reads no chain points. |
 | `SignedFrame` | The stream's envelope, `{"v":2,"n":…,"time":…,"msg":"…","sig":"0x…","pq":"…"}`, `pq` on a chain point only |
+| `BarePoint` | A chain point the server sends bare as its trusted time halts, `{"type":"point","n":…,"pq":"…"}`, over the last frame it sent, which `FrameVerifier::confirm_text` checks |
 | `MAX_HEARTBEAT_INTERVAL_MS`, `PQ_POINT_INTERVAL_MS`, `PQ_POINT_FRAMES` | The longest heartbeat interval a server runs, which a verifier that does not know a deployment's assumes, and how often a server places chain points on message frames |
 | `Connection` | The challenge and opening request that every frame on a connection is bound to |
 | `parse_challenge` | Accepts a challenge of exactly 64 hexadecimal characters, as the server does |
@@ -56,7 +57,12 @@ let mut frames = FrameVerifier::new(signer, deployment, connection, MAX_HEARTBEA
 frames.verify_text(&text, now_ms)?; // each frame in the order received, at its arrival
 frames.check(now_ms)?; // on a timer too, so a silent connection fails at the deadline
 let shown_as_final = frames.confirmed(); // the last frame a chain point covered
+let resume_after = frames.confirmed_offset(); // `after=` for the next connection, once this one ends
 ```
+
+After a connection ends, a client resumes it after `confirmed_offset`, the newest log message a chain
+point confirmed. It takes what the new connection sends in place of what it showed after that offset,
+and treats a resent message that differs from the one it showed as a failed connection.
 
 A client verifies an answer with the challenge, request and body that it sent itself, and never with
 the challenge that the response echoes. It sends a fresh random challenge with each request or
@@ -74,9 +80,10 @@ The server signs its host's clock only while that clock is within its drift boun
 so a signed time is accurate to within that bound. Without trusted time, the server signs nothing.
 A stream connection opened with `heads=1` on a server that holds a daily operator turn stays open
 then, and receives each log head bare, as `{"type":"log_head",…}` outside any frame, since a head
-carries its own signature. `FrameVerifier::verify_text` refuses a message that is not a frame and
-then every frame after it, so a client that asks for heads reads each message's top-level `type`
-first, checks a bare head by its own signature, and passes only frames to its `FrameVerifier`.
+carries its own signature. Before any connection's frames stop, the server sends a bare chain point
+over the last of them. `FrameVerifier::verify_text` refuses a message that is not a frame and then
+every frame after it, so a client reads each message's top-level `type` first: a bare point goes to
+`confirm_text`, a bare head is checked by its own signature, and only frames go to `verify_text`.
 
 ## Layout
 

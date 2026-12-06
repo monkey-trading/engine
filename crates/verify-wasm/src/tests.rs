@@ -282,14 +282,18 @@ fn every_connection_vector_verifies_to_its_recorded_frame_and_a_garbled_frame_en
             .map(|(frame, at)| verifier.verify_frame(&frame.to_string(), *at as f64))
             .collect();
         assert_eq!(results.iter().take_while(|r| r.is_ok()).count(), v.verified, "{}", v.name);
+        let point =
+            v.point.as_ref().map(|point| verifier.confirm_point(&point.to_string(), v.point_arrival.unwrap() as f64));
         let failed = v.frames.get(v.verified).map(|frame| (v.verified, frame["n"].as_u64().unwrap()));
         let expected_error = v.error.as_deref().map(|kind| frame_message_of(kind, failed, v));
-        assert_eq!(results.iter().find_map(|r| r.clone().err()), expected_error, "{}", v.name);
+        let error = results.iter().find_map(|r| r.clone().err()).or_else(|| point.and_then(Result::err));
+        assert_eq!(error, expected_error, "{}", v.name);
         for (frame, result) in v.frames.iter().zip(&results).take(v.verified) {
             assert_eq!(result.as_deref().ok(), frame["msg"].as_str(), "{}: the message is returned", v.name);
         }
         assert_eq!(verifier.confirmed(), v.confirmed, "{}: confirmed", v.name);
         assert_eq!(verifier.unconfirmed_from(), v.unconfirmed.map(|(first, _)| first), "{}: unconfirmed", v.name);
+        assert_eq!(verifier.confirmed_offset(), v.confirmed_offset, "{}: confirmed offset", v.name);
     }
 
     let v = vectors.connections.iter().find(|v| v.error.is_none()).unwrap();
@@ -395,6 +399,9 @@ struct ConnectionVector {
     error: Option<String>,
     confirmed: Option<u64>,
     unconfirmed: Option<(u64, u64)>,
+    confirmed_offset: Option<String>,
+    point: Option<serde_json::Value>,
+    point_arrival: Option<u64>,
 }
 
 impl Vectors {

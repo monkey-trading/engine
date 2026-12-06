@@ -1853,14 +1853,17 @@ Known limits:
 - Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
   checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, the
   messages between trading servers, standby keys and their vouches, and admin commands.
+  A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
 - A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
   as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
   or fails, after its last chain point leaves the frames since then confirmed by ECDSA alone: at most
-  a heartbeat interval of them, or 128 frames, from an honest server. A standby or member whose
-  stream fails a chain point stops following it, but keeps the entries it already took.
+  a heartbeat interval of them, or 128 frames, from an honest server, which sends a bare point over
+  its last frame before trusted time halts its frames. A client resumes after the newest log message
+  a point confirmed and takes the rest again, so a forged message that a cut connection left
+  unconfirmed is replaced or contradicted. A standby or member whose stream fails a chain point stops
+  following it, but keeps the entries it already took.
 - A standby of the alpha deployment, configured with `[standby] alpha_classical`, follows by ECDSA
   alone, as a client configured for the alpha reads its frames.
-  A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
 - The alpha deployment's releases attest no ML-DSA key and sign their answers with ECDSA alone. A
   verifier takes such an attestation, and those answers, only when it is configured for the alpha
   deployment (`--classical-only`, `alphaClassical` and `ExpectedSigner.classicalOnly` in the browser

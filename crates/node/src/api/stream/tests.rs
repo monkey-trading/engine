@@ -154,19 +154,39 @@ async fn a_quiet_signed_subscriber_gets_a_heartbeat_at_once_and_then_exactly_eac
     drop(live);
 }
 
-/// A server that stops ends a signed connection with a signed `close` frame, a chain point that confirms
-/// every frame before it.
+/// A server that ends a signed connection itself, as when it stops, when the log on disk does not hold
+/// what the channel skipped, or when a message does not encode, sends a signed `close` frame naming
+/// why, a chain point that confirms every frame before it.
 #[tokio::test(start_paused = true)]
-async fn a_server_that_stops_ends_a_signed_connection_with_a_signed_close() {
-    let (live, feed) = live_feed(4);
+async fn a_server_that_ends_a_signed_connection_sends_a_signed_close() {
+    for (why, sent, reason) in [
+        ("stopped", vec![tick(0)], "the server stopped"),
+        ("a gap", vec![tick(0), tick(5)], "the server could not read the log"),
+        (
+            "an unencodable message",
+            vec![tick(0), Arc::new(StreamMsg::unencodable(Offset::start_of(1)))],
+            "the server could not encode a message",
+        ),
+    ] {
+        let (live, feed) = live_feed(4);
+        sent.into_iter().for_each(|msg| _ = live.send(msg).unwrap());
+        // The sequencer stops once the subscriber has the messages.
+        drop(live);
+        let (frames, verifier) = signed_forward(feed, None).await;
+        let close = frames.last().expect("frames");
+        assert_eq!(close.msg, format!(r#"{{"type":"close","reason":"{reason}"}}"#), "{why}");
+        assert!(close.pq.is_some() && frames.iter().any(|frame| frame.msg.contains(r#""type":"command""#)), "{why}");
+        assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(close.n), None), "{why}");
+    }
+}
+
+/// `forward`'s signed frames of `feed`, verified, under the test key, ending in `closed` once given.
+async fn signed_forward(feed: Feed, mut closed: Option<&mut Vec<Message>>) -> (Vec<SignedFrame>, FrameVerifier) {
     let time = trusted(Arc::new(TestClock::default()));
     let signing =
         Signing::new(Arc::new(EnclaveKey::test_key()), 31337, AccountId([0; 20]), Duration::from_secs(5), time);
     let connection = Connection::new([7; 32], "/v1/stream?signed=1&challenge=07");
     let framing = Framing::new(Arc::new(signing), connection, watch::channel(Manifest::default()).1, false);
-    live.send(tick(0)).unwrap();
-    // The sequencer stops: its channel closes once the subscriber has the tick.
-    drop(live);
     let mut subscriber = Subscriber::default();
     timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, Some(framing), (None, None, None)))
         .await
@@ -174,18 +194,14 @@ async fn a_server_that_stops_ends_a_signed_connection_with_a_signed_close() {
     let deployment = engine_wire::Deployment { chain_id: 31337, vault: [0; 20] };
     let mut verifier =
         FrameVerifier::new(EnclaveKey::test_key().signer(), deployment, connection, MAX_HEARTBEAT_INTERVAL_MS);
-    let frames: Vec<SignedFrame> = subscriber
-        .sent
-        .iter()
-        .map(|sent| match sent {
-            Message::Text(text) => verifier.verify_text(text, 0).unwrap(),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    let close = frames.last().expect("frames");
-    assert_eq!(close.msg, r#"{"type":"close","reason":"the server stopped"}"#);
-    assert!(close.pq.is_some() && frames.iter().any(|frame| frame.msg.contains(r#""type":"command""#)));
-    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(close.n), None));
+    let mut frames = Vec::new();
+    for sent in subscriber.sent {
+        match sent {
+            Message::Text(text) => frames.push(verifier.verify_text(&text, 0).unwrap()),
+            other => closed.as_deref_mut().expect("only frames").push(other),
+        }
+    }
+    (frames, verifier)
 }
 
 // ── Helpers ──
@@ -269,15 +285,8 @@ async fn a_backfill_that_reaches_a_removed_segment_closes_naming_the_archive_and
     for n in 0..2 * super::backfill::BACKFILL_BATCH {
         node.submit(crate::test_support::deposit(1, &format!("dep-{n}"))).await;
     }
-    let start = Some(Offset::start_of(0));
-    let mut feed = Feed::new(node.stream.subscribe(), dir.clone(), node.manifest.clone(), permits(), start).unheld();
-    feed.next().await.unwrap().expect("the backfill's first message");
     // As the window does, the segments up to the one the backfill stands in leave the host.
-    let at = feed.backlog.back().expect("a batch read ahead").offset.seq;
-    let segments = crate::log::list_segments(&dir).unwrap();
-    for (_, path) in segments.windows(2).filter(|pair| pair[0].0 <= at).map(|pair| &pair[0]) {
-        std::fs::remove_file(path).unwrap();
-    }
+    let feed = removed_under(&node, &dir).await;
     let mut subscriber = Subscriber::default();
     timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
         .await
@@ -288,6 +297,42 @@ async fn a_backfill_that_reaches_a_removed_segment_closes_naming_the_archive_and
         .any(|alert| alert.get("alert").is_some_and(|name| name == "stream_backfill_failed"));
     assert!(!paged, "nothing pages");
     node.stop().await;
+}
+
+/// A signed connection's backfill that reaches a removed segment ends with a signed `close` frame naming
+/// the archive, a chain point, before the WebSocket close.
+#[tokio::test]
+async fn a_signed_backfill_that_reaches_a_removed_segment_closes_with_a_signed_close() {
+    let dir = crate::test_support::scratch_dir("stream-removed-signed");
+    let node = crate::test_support::TestSequencer::start_legacy(&dir, 1024);
+    for n in 0..2 * super::backfill::BACKFILL_BATCH {
+        node.submit(crate::test_support::deposit(1, &format!("dep-{n}"))).await;
+    }
+    let mut closed = Vec::new();
+    let (frames, verifier) = signed_forward(removed_under(&node, &dir).await, Some(&mut closed)).await;
+    let close = frames.last().expect("frames");
+    let reason = "the log's next segment left this host: read on from the public archive";
+    assert_eq!(close.msg, format!(r#"{{"type":"close","reason":"{reason}"}}"#));
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(close.n), None));
+    assert!(
+        matches!(closed.as_slice(), [Message::Close(Some(frame))] if frame.reason.as_str() == reason),
+        "{closed:?}"
+    );
+    node.stop().await;
+}
+
+/// A feed from the start of `node`'s log in `dir` whose backfill, after its first message, finds the
+/// segments up to the one it stands in gone, as the log's window removes them.
+async fn removed_under(node: &crate::test_support::TestSequencer, dir: &std::path::Path) -> Feed {
+    let start = Some(Offset::start_of(0));
+    let mut feed = Feed::new(node.stream.subscribe(), dir.to_owned(), node.manifest.clone(), permits(), start).unheld();
+    feed.next().await.unwrap().expect("the backfill's first message");
+    let at = feed.backlog.back().expect("a batch read ahead").offset.seq;
+    let segments = crate::log::list_segments(dir).unwrap();
+    for (_, path) in segments.windows(2).filter(|pair| pair[0].0 <= at).map(|pair| &pair[0]) {
+        let _ = std::fs::remove_file(path);
+    }
+    feed
 }
 
 /// A live-only feed on a channel of `capacity`, and the channel's sender.

@@ -301,6 +301,8 @@ enum By {
     Unpointed,
     /// The operator's ECDSA signature, and another key's ML-DSA signature.
     ForgedPoint,
+    /// No frame: the operator's bare chain point over the frame before, as its trusted time halts.
+    BarePoint,
 }
 
 /// The test sequencer's enclave address, which seals its commands and signs its stream.
@@ -363,15 +365,23 @@ async fn operator_stream(
         let connection = Connection::new(challenge.unwrap(), &path);
         let _ = request_tx.send(path);
         let (operator, other) = (EnclaveKey::test_key(), EnclaveKey::generate());
-        let mut previous = [0u8; 32];
-        for (n, (by, message)) in frames.into_iter().enumerate() {
+        let (mut previous, mut n) = ([0u8; 32], 0);
+        for (by, message) in frames {
             let signers = match by {
                 By::Operator => (&operator, Some(&operator)),
                 By::Other => (&other, Some(&other)),
                 By::Unpointed => (&operator, None),
                 By::ForgedPoint => (&operator, Some(&other)),
+                By::BarePoint => {
+                    let point = engine_wire::BarePoint { n: n - 1, pq: operator.sign_pq(previous).unwrap() };
+                    if ws.send(Message::text(serde_json::to_string(&point).unwrap())).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
             };
-            let frame = frame(signers, (&DEPLOYMENT, &connection), n as u64, &mut previous, message);
+            let frame = frame(signers, (&DEPLOYMENT, &connection), n, &mut previous, message);
+            n += 1;
             // The standby closes the connection at the first frame it refuses.
             if ws.send(Message::text(frame)).await.is_err() {
                 return;

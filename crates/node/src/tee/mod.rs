@@ -246,12 +246,20 @@ impl EnclaveKey {
     #[expect(clippy::disallowed_methods, reason = "the hybrid signer's ECDSA half")]
     pub(crate) fn sign_hybrid(&self, digest: [u8; 32]) -> anyhow::Result<HybridSignature> {
         let ecdsa = self.sign_digest(digest);
+        Ok(HybridSignature { ecdsa, pq: self.sign_pq(digest)? })
+    }
+
+    /// The ML-DSA-65 half alone, hedged, over `engine.hybrid.v1 ‖ digest`, in base64: a chain point over
+    /// an element whose ECDSA half was signed with it, as a stream frame already sent.
+    /// Error cases:
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    pub(crate) fn sign_pq(&self, digest: [u8; 32]) -> anyhow::Result<String> {
         let mut pq = vec![0; ML_DSA_65_SIGNING.signature_len()];
         let len = self
             .pq
             .sign(&engine_wire::pq_message(&digest), &mut pq)
             .map_err(|e| anyhow::anyhow!("ML-DSA-65 signing failed: {e}"))?;
-        Ok(HybridSignature { ecdsa, pq: engine_wire::encode_pq_signature(&pq[..len]) })
+        Ok(engine_wire::encode_pq_signature(&pq[..len]))
     }
 
     /// The ECDSA half alone over `digest`, an element of a hash chain each of whose elements hashes the

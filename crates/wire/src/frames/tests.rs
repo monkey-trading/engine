@@ -220,6 +220,75 @@ fn a_frame_writes_pq_last_and_only_on_a_point() {
     assert!(matches!(verifier.verify_text(&unknown, 0), Err(FrameError::NotAFrame(_))));
 }
 
+#[test]
+fn a_bare_point_confirms_the_last_frame_verified_and_no_other() {
+    let key = TestKey::new(0x43);
+    let sent = frames(&key, connection(), 3, 0, |n| n == 0);
+    let digests = digests(&sent);
+    let point = |n: usize| BarePoint { n: n as u64, pq: key.sign_pq(digests[n]) };
+    let mut verifier = verifier(&key);
+    for frame in &sent {
+        verifier.verify(frame, 100).unwrap();
+    }
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(0), Some((1, 2))));
+    let text = serde_json::to_string(&point(2)).unwrap();
+    assert!(text.starts_with(r#"{"type":"point","n":2,"pq":""#), "{text}");
+    // Read whatever its fields' order, and refused with a field it does not carry, or another type.
+    let reordered = format!(r#"{{"pq":"{}","n":2,"type":"point"}}"#, point(2).pq);
+    assert_eq!(serde_json::from_str::<BarePoint>(&reordered).unwrap(), point(2));
+    for refused in [text.replace(r#""type":"point""#, r#""type":"frame""#), text.replace(r#""n":2"#, r#""n":2,"v":2"#)]
+    {
+        assert!(serde_json::from_str::<BarePoint>(&refused).is_err(), "{refused}");
+    }
+    assert_eq!(verifier.confirm_text(&text, BUDGET + 100), Ok(point(2)));
+    assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (Some(2), None));
+    assert_eq!(verifier.confirmed_offset(), Some("2:0"));
+
+    for (what, bare, error) in [
+        ("an earlier frame's", point(1), Error::MisplacedPoint { got: 1 }),
+        ("another frame's signature", BarePoint { n: 2, ..point(1) }, Error::WrongPqSigner),
+        ("another key's", BarePoint { n: 2, pq: TestKey::new(0x44).sign_pq(digests[2]) }, Error::WrongPqSigner),
+    ] {
+        let mut verifier = self::verifier(&key);
+        sent.iter().for_each(|frame| verifier.verify(frame, 0).unwrap());
+        assert_eq!(verifier.confirm(&bare, 0), Err(error), "{what} point");
+        assert_eq!(verifier.verify(&sent[0], 0), Err(Error::ConnectionFailed), "{what}: the connection failed");
+    }
+    // Past its deadline a point comes too late, and before any frame it names none.
+    let mut verifier = self::verifier(&key);
+    sent.iter().for_each(|frame| verifier.verify(frame, 0).unwrap());
+    assert_eq!(verifier.confirm(&point(2), BUDGET + 1), Err(Error::PqDeadline { oldest: 1, budget_ms: BUDGET }));
+    assert_eq!(self::verifier(&key).confirm(&point(0), 0), Err(Error::MisplacedPoint { got: 0 }));
+    // A classical-only verifier reads no `pq`, but still holds the point to the last frame.
+    let mut classical = FrameVerifier::new(Signer::classical_only(key.address()), DEPLOYMENT, connection(), HEARTBEAT);
+    sent.iter().for_each(|frame| classical.verify(frame, 0).unwrap());
+    assert_eq!(classical.confirm(&BarePoint { n: 2, pq: "not base64".into() }, 0), Ok(()));
+    assert_eq!(classical.confirm(&point(1), 0), Err(Error::MisplacedPoint { got: 1 }));
+}
+
+#[test]
+fn the_confirmed_offset_is_the_newest_log_message_a_point_covered() {
+    let key = TestKey::new(0x43);
+    let msgs = [
+        r#"{"offset":"7:0","type":"command"}"#,
+        r#"{"offset":"7:1","type":"checkpoint"}"#,
+        r#"{"type":"heartbeat","head":"7:1"}"#,
+    ];
+    let points = [true, false, true];
+    let sent = signed_messages(&key, &msgs, &points);
+    let mut verifier = verifier(&key);
+    let mut seen = vec![];
+    for frame in &sent {
+        verifier.verify(frame, 0).unwrap();
+        seen.push(verifier.confirmed_offset().map(str::to_owned));
+    }
+    // The heartbeat names no offset: its point confirms the checkpoint before it.
+    assert_eq!(seen, [Some("7:0".into()), Some("7:0".into()), Some("7:1".into())]);
+    for malformed in [r#"{"offset":"7"}"#, r#"{"offset":":1"}"#, r#"{"offset":"7:x"}"#, r#" {"offset":"7:0"}"#] {
+        assert_eq!(offset_of(malformed), None, "{malformed}");
+    }
+}
+
 // ── Helpers ──
 
 /// A point on every frame.
@@ -274,4 +343,31 @@ fn signed(
 fn base64_bytes(text: &str) -> Vec<u8> {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.decode(text).unwrap()
+}
+
+/// Each of `sent`'s digests, on `connection()` for `DEPLOYMENT`, each chained to the one before.
+fn digests(sent: &[SignedFrame]) -> Vec<[u8; 32]> {
+    let mut previous = [0; 32];
+    sent.iter()
+        .map(|frame| {
+            previous = frame_digest(&DEPLOYMENT, &connection(), &previous, frame.n, frame.time, &frame.msg);
+            previous
+        })
+        .collect()
+}
+
+/// `key`'s frames of `msgs` on `connection()`, a chain point where `points` says.
+fn signed_messages(key: &TestKey, msgs: &[&str], points: &[bool]) -> Vec<SignedFrame> {
+    let mut previous = [0; 32];
+    msgs.iter()
+        .zip(points)
+        .enumerate()
+        .map(|(n, (msg, point))| {
+            let (n, time) = (n as u64, 1_792_540_800_000 + n as u64);
+            let digest = frame_digest(&DEPLOYMENT, &connection(), &previous, n, time, msg);
+            previous = digest;
+            let pq = point.then(|| key.sign_pq(digest));
+            SignedFrame { v: FRAME_VERSION, n, time, msg: (*msg).to_owned(), sig: key.sign_ecdsa(digest), pq }
+        })
+        .collect()
 }

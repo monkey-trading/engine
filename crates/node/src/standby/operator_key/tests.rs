@@ -112,16 +112,23 @@ async fn a_hardware_member_takes_the_key_once_the_quote_its_policy_and_the_relea
 }
 
 #[tokio::test]
-async fn a_release_counts_only_while_the_timelock_approved_it_for_the_named_candidate() {
+async fn a_release_counts_once_it_belongs_to_a_candidate_whichever_member_the_registry_names() {
     let chain = FakeChain::new(ChainState::default());
     let release = Release { launch_digest: [0x11; 48], config_sha256: [0x22; 32] };
-    approved(&chain, (42_161, VAULT), &release).await.unwrap();
-    chain.set(|chain| chain.approved = false);
-    let err = approved(&chain, (42_161, VAULT), &release).await.unwrap_err();
-    let named = AccountId([0xa1; 20]);
-    assert!(format!("{err:#}").contains(&format!("not approved for candidate {named}")), "{err:#}");
+    let err = owned(&chain, (42_161, VAULT), &release).await.unwrap_err();
+    assert!(format!("{err:#}").contains("never approved or installed"), "{err:#}");
+    // The holder's release, while the registry names another member and approves nothing.
+    let holder = alloy::primitives::Address::repeat_byte(0xb2);
+    chain.set(|chain| {
+        chain.owners = vec![(B256::from(release.id()), holder)];
+        chain.approved = false;
+    });
+    assert_ne!(holder, ChainState::default().named.0);
+    owned(&chain, (42_161, VAULT), &release).await.unwrap();
+    let other = Release { config_sha256: [0x23; 32], ..release };
+    assert!(owned(&chain, (42_161, VAULT), &other).await.is_err(), "another config is another release");
     chain.set(|chain| chain.down = true);
-    assert!(approved(&chain, (42_161, VAULT), &release).await.is_err(), "no quorum, no key");
+    assert!(owned(&chain, (42_161, VAULT), &release).await.is_err(), "no quorum, no key");
 }
 
 // ── Helpers ──

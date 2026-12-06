@@ -206,6 +206,13 @@ pub(super) async fn follow_until(
                     // of the API does with what a subscriber sends.
                     _ => continue,
                 };
+                // A bare chain point, as the operator's trusted time halts its frames, confirms the frames
+                // before it.
+                if text.starts_with(r#"{"type":"point""#) {
+                    verifier.confirm_text(&text, elapsed()).context("a stream frame failed verification")?;
+                    frames += 1;
+                    continue;
+                }
                 // A held head through the operator's trusted-time halt comes bare, verified by its own
                 // signature against the followed enclave.
                 if let Some(head) = bare_head(&text) {
@@ -229,6 +236,11 @@ pub(super) async fn follow_until(
                     signed_head(link, value, cfg, followed)?;
                 }
                 continue;
+            }
+            // The operator ends the connection: its signed close, a chain point, confirms every frame.
+            if value.get("type").and_then(serde_json::Value::as_str) == Some("close") {
+                tracing::debug!(operator = %followed.origin, "the operator closed the stream: {}", frame.msg);
+                break;
             }
             let message: crate::sequencer::StreamMsg =
                 serde_json::from_value(value).context("a stream message is not a log entry")?;

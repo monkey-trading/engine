@@ -131,6 +131,12 @@ fn a_saved_connection_needs_its_points_in_time_and_reports_the_frames_after_its_
     assert_eq!(format!("{err:#}"), "line 4: no ML-DSA signature confirmed frame 1 within 3000 ms");
     let err = verify(&unpointed, Some(&[0, 100])).unwrap_err();
     assert_eq!(format!("{err:#}"), "2 arrivals for 4 frames");
+    // A bare point after them, as the server's trusted time halts, confirms them in time.
+    let pq = EnclaveKey::test_key().sign_pq(last_digest(&unpointed)).unwrap();
+    let point = serde_json::json!({ "type": "point", "n": 3, "pq": pq });
+    let halted = format!("{unpointed}\n{point}");
+    let confirmed = VerifiedFrames { count: 4, confirmed: Some(3), unconfirmed: None };
+    assert_eq!(verify(&halted, Some(&[0, 100, 200, 3_100, 3_100])).unwrap(), confirmed);
 
     // A point by another key fails at once.
     let mut forged: Vec<SignedFrame> =
@@ -275,4 +281,12 @@ fn saved_frames(count: u64, point: impl Fn(u64) -> bool) -> Vec<String> {
             serde_json::to_string(&frame).unwrap()
         })
         .collect()
+}
+
+/// The digest of the last of `text`'s frames, one a line, on the connection `STREAM` opened.
+fn last_digest(text: &str) -> [u8; 32] {
+    let connection = Connection::new(CHALLENGE, STREAM);
+    text.lines().map(|line| serde_json::from_str::<SignedFrame>(line).unwrap()).fold([0; 32], |previous, frame| {
+        engine_wire::frame_digest(&expected().deployment(), &connection, &previous, frame.n, frame.time, &frame.msg)
+    })
 }

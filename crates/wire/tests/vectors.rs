@@ -5,8 +5,8 @@
 //! ECDSA half is.
 
 use engine_wire::{
-    Connection, Deployment, Error, FrameVerifier, PQ_SIGNATURE_BYTES, PqPublicKey, Response, SignedFrame, Signer,
-    encode_pq_signature, frame_digest, parse_challenge, pq_message, response_digest, verify_response,
+    BarePoint, Connection, Deployment, Error, FrameVerifier, PQ_SIGNATURE_BYTES, PqPublicKey, Response, SignedFrame,
+    Signer, encode_pq_signature, frame_digest, parse_challenge, pq_message, response_digest, verify_response,
 };
 use k256::ecdsa::SigningKey;
 use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed};
@@ -88,6 +88,13 @@ struct ConnectionVector {
     confirmed: Option<u64>,
     /// The first and last frames verified after it.
     unconfirmed: Option<(u64, u64)>,
+    /// The offset of the newest log message the confirmed frames hold.
+    confirmed_offset: Option<String>,
+    /// A bare chain point over the last frame, after the frames, and its arrival.
+    #[serde(default)]
+    point: Option<BarePoint>,
+    #[serde(default)]
+    point_arrival: Option<u64>,
     /// The valid connections these frames are taken from.
     #[serde(default)]
     bases: Vec<String>,
@@ -203,9 +210,15 @@ fn every_connection_vector_digests_verifies_to_its_recorded_frame_and_was_signed
             v.frames.iter().zip(&v.arrivals).map(|(f, at)| verifier.verify(f, *at)).collect();
         let verified = results.iter().take_while(|r| r.is_ok()).count();
         assert_eq!(verified, v.verified, "{}: frames verified", v.name);
-        let error = results.into_iter().find_map(Result::err).map(kind);
+        let point = v.point.as_ref().map(|point| {
+            let at = v.point_arrival.expect("a point's arrival");
+            assert_eq!(point.pq, sign_pq(&pq_key, digests[usize::try_from(point.n).unwrap()]), "{}: the point", v.name);
+            verifier.confirm(point, at)
+        });
+        let error = results.into_iter().chain(point).find_map(Result::err).map(kind);
         assert_eq!(error, v.error, "{}: error", v.name);
         assert_eq!((verifier.confirmed(), verifier.unconfirmed()), (v.confirmed, v.unconfirmed), "{}", v.name);
+        assert_eq!(verifier.confirmed_offset(), v.confirmed_offset.as_deref(), "{}: confirmed offset", v.name);
 
         match (v.bases.as_slice(), v.other_key) {
             ([], other_key) => {
@@ -256,6 +269,7 @@ fn every_connection_vector_digests_verifies_to_its_recorded_frame_and_was_signed
         assert!(vectors.connections.iter().any(|v| v.error.as_deref() == Some(error)), "no {error} connection");
     }
     assert!(vectors.connections.iter().any(|v| v.error.is_none() && v.unconfirmed.is_some()), "no unconfirmed tail");
+    assert!(vectors.connections.iter().any(|v| v.point.is_some()), "no bare point");
 }
 
 // ── Helpers ──
@@ -324,6 +338,7 @@ fn kind(error: Error) -> String {
         Error::MalformedPqKey => "malformed_pq_key",
         Error::PqDeadline { .. } => "pq_deadline",
         Error::PqFrameBudget { .. } => "pq_frame_budget",
+        Error::MisplacedPoint { .. } => "misplaced_point",
     }
     .to_owned()
 }

@@ -15,7 +15,7 @@ use engine_core::types::AccountId;
 use crate::liveness::chain::rotationStateCall;
 
 mod registration;
-pub(crate) use registration::{registered_release, registration_at, release_approved};
+pub(crate) use registration::{registered_release, registration_at, release_approved, release_owner};
 
 /// The reason a promotion's assignment records, as `OperatorSchedule.PROMOTED` declares it.
 const PROMOTED: u8 = 2;
@@ -44,6 +44,7 @@ sol! {
     }
     function candidateOf(address candidate) external view returns (CandidateReturn memory);
     function releaseApproved(bytes32 approval) external view returns (bool);
+    function releaseOwner(bytes32 release) external view returns (address);
     function standbyHolder(address key) external view returns (address);
     function promotable(address candidate) external view returns (address);
     function heldTurn(uint64 turn, address candidate) external view returns (bool);

@@ -1,5 +1,5 @@
 {
-  "about": "Known answers for engine-wire: signed API responses (X-Engine-Signature, ECDSA over response_digest, and X-Engine-Signature-PQ, ML-DSA-65 over engine.hybrid.v1 and response_digest) and signed stream connections (frames from n = 0 over frame_digest, each chained to the frame before it, with ECDSA on every frame and ML-DSA-65 over engine.hybrid.v1 and frame_digest on chain points, in pq). private_key and pq_seed are the published mock enclave identity's ECDSA key and ML-DSA-65 seed, so signer and pq_public_key are a development identity; the ML-DSA signatures are FIPS 204's deterministic variant, so each is re-derived. other_private_key and other_pq_seed sign the refusals by another key. A vector with an error must not verify; base and bases name the valid vectors whose signatures or frames it reuses, pq_base the valid vector whose ML-DSA signature it reuses instead, pq_other_key an ML-DSA signature by the other key over the vector's own digest, and pq_altered one with its first byte flipped. A connection's arrivals are each frame's arrival on the verifier's monotonic clock, in milliseconds, and heartbeat_interval_ms the server's heartbeat interval the verifier expects; confirmed is the last frame a chain point covered once the verified frames are in, and unconfirmed the first and last verified after it. pq_stripped marks frames whose points were removed.",
+  "about": "Known answers for engine-wire: signed API responses (X-Engine-Signature, ECDSA over response_digest, and X-Engine-Signature-PQ, ML-DSA-65 over engine.hybrid.v1 and response_digest) and signed stream connections (frames from n = 0 over frame_digest, each chained to the frame before it, with ECDSA on every frame and ML-DSA-65 over engine.hybrid.v1 and frame_digest on chain points, in pq). private_key and pq_seed are the published mock enclave identity's ECDSA key and ML-DSA-65 seed, so signer and pq_public_key are a development identity; the ML-DSA signatures are FIPS 204's deterministic variant, so each is re-derived. other_private_key and other_pq_seed sign the refusals by another key. A vector with an error must not verify; base and bases name the valid vectors whose signatures or frames it reuses, pq_base the valid vector whose ML-DSA signature it reuses instead, pq_other_key an ML-DSA signature by the other key over the vector's own digest, and pq_altered one with its first byte flipped. A connection's arrivals are each frame's arrival on the verifier's monotonic clock, in milliseconds, and heartbeat_interval_ms the server's heartbeat interval the verifier expects; confirmed is the last frame a chain point covered once the verified frames are in, and unconfirmed the first and last verified after it. pq_stripped marks frames whose points were removed. point, with point_arrival, is a bare chain point over the last frame, which the server sends as its trusted time halts; confirmed_offset is the offset of the newest log message the confirmed frames hold.",
   "connections": [
     {
       "arrivals": [
@@ -10,6 +10,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 2,
+      "confirmed_offset": "1206:0",
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -57,6 +58,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 2,
+      "confirmed_offset": "1206:0",
       "digests": [
         "0x463a2bd79cca0d33046ada285cecb8d94b865d31846a34a01b3237dba92f05b0",
         "0xd84eadbbccbbbd2ababe04ac5c78aa52ba2d8b3efb16d8ddeb8b6a711dc57418",
@@ -106,6 +108,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0x24fc3bca03a3bf167da257e21b71bf7c481e64ad36e56d803791f16136bbbcd4"
@@ -148,6 +151,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -201,6 +205,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0x6c08e3178fec4344ee6c35d7381cbb26cd9285847ca072483fe32c57b5f578b0",
@@ -251,6 +256,7 @@
       "chain_id": 31337,
       "challenge": "1b6d3f0a8c2e4975b1d0e6a3f8c27b4e9d05a1c3e7f2b6d48a0c9e1f3b5d7a26",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x4747f905d51fa186433ce4f899c7b3db5a275b8eaade87212790b3893c707220",
         "0x658505b5ab2cecc06c193fab363cd86a4e56fd95568414311fec7c3922cb28e2",
@@ -301,6 +307,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x2c600cf9a63558b93ac4f1f246211754de09f8eac996b1358980d9e274fe6d1e",
         "0x5ddf6eeafaac323be604a6098d2ab9f9e7221f6db8a1df071a2484cd85012f0a",
@@ -351,6 +358,7 @@
       "chain_id": 1,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x3a0f9f7f93dfb0de627a7ce8ee6442bc5975425479b6e89903ea912899573f1e",
         "0x6ae87c78dfb7364d17e4b1f2df831a9dd616b426be47ee45849b1228bfcfcf31",
@@ -398,6 +406,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -448,6 +457,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b"
@@ -492,6 +502,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -545,6 +556,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": 0,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -599,6 +611,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -650,6 +663,7 @@
       "chain_id": 31337,
       "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
       "confirmed": null,
+      "confirmed_offset": null,
       "digests": [
         "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
         "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b",
@@ -686,6 +700,53 @@
       "unconfirmed": null,
       "vault": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
       "verified": 0
+    },
+    {
+      "arrivals": [
+        0,
+        100
+      ],
+      "bases": [
+        "three frames"
+      ],
+      "chain_id": 31337,
+      "challenge": "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
+      "confirmed": 1,
+      "confirmed_offset": "1205:0",
+      "digests": [
+        "0x82f986af1948d34cba9016ac8583bd7f8c5e81623dee4e43d262cd9b7a6c76e1",
+        "0xac91386b84f09a61130be3461e641605a925bff59f663a85ab37a99ce5f09e0b"
+      ],
+      "error": null,
+      "frames": [
+        {
+          "msg": "{\"type\":\"heartbeat\",\"head\":\"1204:0\"}",
+          "n": 0,
+          "pq": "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",
+          "sig": "0xa3e9c991c64f4241a83fa23d4f79d671b1e1c7d1effc2e5753c089a8716cfeca6d8ee06ab97c1b2d91115f471e39f8743e3ea5b3537b6c1306edc2d75af0dd411c",
+          "time": 1792540800000,
+          "v": 2
+        },
+        {
+          "msg": "{\"offset\":\"1205:0\",\"type\":\"command\",\"seq\":1205,\"ts\":1792540800100,\"cmd\":{\"type\":\"tick\"},\"events\":[]}",
+          "n": 1,
+          "sig": "0x63fdbec300ad0d509b0b1ad698eb94ae879f557d05c5f80915738cfe51dfeea25e311445c2a253f82d72f6f4238aa5ce526c6315d8f75870c5dd9a177347fe231c",
+          "time": 1792540800100,
+          "v": 2
+        }
+      ],
+      "heartbeat_interval_ms": 1000,
+      "name": "a bare point confirms the tail",
+      "path_and_query": "/v1/stream?after=1204:0&signed=1&challenge=8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71",
+      "point": {
+        "n": 1,
+        "pq": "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",
+        "type": "point"
+      },
+      "point_arrival": 3100,
+      "unconfirmed": null,
+      "vault": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "verified": 2
     }
   ],
   "other_pq_seed": "0x4444444444444444444444444444444444444444444444444444444444444444",

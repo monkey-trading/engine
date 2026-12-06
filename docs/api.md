@@ -2137,7 +2137,19 @@ chain point remain unconfirmed. Only the alpha deployment's frames verify withou
 only for a client configured for that deployment: its releases attest no ML-DSA key and send version
 1 frames, which carry none.
 
-`engine verify-frames` checks a saved connection, one frame a line, under the key from
+When the server's time stops being trustworthy, it can sign no new frame, but it first sends a chain
+point over the last frame it sent, bare, outside any frame: `{"type": "point", "n": <n>, "pq": "…"}`.
+The signature covers that frame's digest, which already holds its time, so no frame stays unconfirmed
+into the halt. A client routes each message by its top-level `type` before it reads it as a frame:
+`point` for a bare point, `log_head` for a bare log head, and anything else as a frame.
+
+After a connection ends, a client resumes with `after` set to the offset of the newest log message that
+a chain point confirmed, the verifier's confirmed offset. It replaces whatever it showed after that
+offset with what the new connection sends, and treats a resent message that differs from the one it
+showed as a failed connection. A client that resumed after the last message it showed would never see
+the unconfirmed ones again, so none of them would ever be confirmed or contradicted.
+
+`engine verify-frames` checks a saved connection, one frame or bare point a line, under the key from
 `--attestation`, `--pq-key` or, for the alpha deployment alone, `--classical-only`.
 `--arrivals <file>` gives each frame's arrival in milliseconds on one monotonic clock, one a line,
 which the deadline is checked against, and `--heartbeat-interval-ms` the server's heartbeat

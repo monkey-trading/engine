@@ -42,7 +42,7 @@ mod start;
 mod status;
 use notice::NoticeFeed;
 use quotes::Quotes;
-use signed::{Framing, close_signed, log_unsigned, next_heartbeat};
+use signed::{Framing, close_signed, halted, next_heartbeat};
 use status::StatusFeed;
 
 /// Subscribers reading a batch from disk at once, each holding one checked chunk of a segment while
@@ -329,7 +329,13 @@ async fn send_feed<S: Sink<Message> + Unpin>(
                 heartbeat = next_heartbeat(&mut framing) => {
                     let heartbeat = match heartbeat {
                         Ok(heartbeat) => heartbeat,
-                        Err(unsigned) => return log_unsigned(unsigned, None),
+                        Err(unsigned) => {
+                            // Only a signed connection has heartbeats.
+                            if let Some(framing) = framing.as_mut() {
+                                halted(sink, framing, (unsigned, None), send_timeout).await;
+                            }
+                            return;
+                        }
                     };
                     if !send_text(sink, heartbeat, send_timeout, None).await {
                         return;
@@ -345,7 +351,7 @@ async fn send_feed<S: Sink<Message> + Unpin>(
                 let text = match framing.as_mut() {
                     Some(framing) => match framing.frame(text) {
                         Ok(frame) => frame,
-                        Err(unsigned) => return log_unsigned(unsigned, None),
+                        Err(unsigned) => return halted(sink, framing, (unsigned, None), send_timeout).await,
                     },
                     None => text,
                 };
@@ -373,7 +379,7 @@ async fn send_feed<S: Sink<Message> + Unpin>(
             Some(framing) => match msg.framed() {
                 Ok(framed) => match framing.frame_parts(&framed.sha256, &framed.escaped) {
                     Ok(frame) => frame,
-                    Err(unsigned) => return log_unsigned(unsigned, Some(msg.offset)),
+                    Err(unsigned) => return halted(sink, framing, (unsigned, Some(msg.offset)), send_timeout).await,
                 },
                 Err(e) => {
                     encode_failed(&msg, e);

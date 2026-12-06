@@ -15,8 +15,8 @@ use clap::Args;
 use engine_core::types::AccountId;
 use engine_verify::AttestationBundle;
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, FrameVerifier, PQ_SIGNATURE_HEADER, PqPublicKey, Received, SEQ_HEADER,
-    SIGNATURE_HEADER, Signer, TIME_HEADER, verify_received,
+    BarePoint, CHALLENGE_HEADER, Connection, Deployment, FrameVerifier, PQ_SIGNATURE_HEADER, PqPublicKey, Received,
+    SEQ_HEADER, SIGNATURE_HEADER, Signer, TIME_HEADER, verify_received,
 };
 pub use engine_wire::{SentRequest, VerifiedResponse};
 
@@ -210,11 +210,11 @@ fn verify_saved_response(
     Ok(verify_received(&expected.signer, &expected.deployment(), &expected.challenge, request, &received)?)
 }
 
-/// Verifies the frames, one a line, of the connection `GET` of `path_and_query` opened, each at its
-/// arrival in `arrivals`, or all at 0, from a server whose heartbeat interval is
-/// `heartbeat_interval_ms`.
+/// Verifies the frames, one a line, of the connection `GET` of `path_and_query` opened, and the bare
+/// chain points among them, each at its arrival in `arrivals`, or all at 0, from a server whose
+/// heartbeat interval is `heartbeat_interval_ms`.
 /// Error cases:
-/// - there are no frames, or `arrivals` holds another count
+/// - there are no frames, or `arrivals` holds another count than the lines
 /// - a line is not a signed frame, or its frame fails (see `FrameVerifier::verify_text`)
 fn verify_saved_frames(
     expected: &Expected,
@@ -231,11 +231,17 @@ fn verify_saved_frames(
     if let Some(arrivals) = arrivals {
         ensure!(arrivals.len() == lines.len(), "{} arrivals for {} frames", arrivals.len(), lines.len());
     }
+    let mut count = 0u64;
     for (at, (index, line)) in lines.iter().enumerate() {
         let arrived = arrivals.map_or(0, |arrivals| arrivals[at]);
-        verifier.verify_text(line, arrived).with_context(|| format!("line {}", index + 1))?;
+        // A bare chain point, as the server's trusted time halts, confirms the frames before it. A frame
+        // fails to read as one at its first field.
+        let verified = match serde_json::from_str::<BarePoint>(line) {
+            Ok(point) => verifier.confirm(&point, arrived).map_err(Into::into),
+            Err(_) => verifier.verify_text(line, arrived).map(|_| count += 1),
+        };
+        verified.with_context(|| format!("line {}", index + 1))?;
     }
-    let count = u64::try_from(lines.len()).expect("a file's lines fit in u64");
     Ok(VerifiedFrames { count, confirmed: verifier.confirmed(), unconfirmed: verifier.unconfirmed() })
 }
 

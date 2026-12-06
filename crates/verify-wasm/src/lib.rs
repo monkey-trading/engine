@@ -152,6 +152,18 @@ impl FrameVerifier {
         self.inner.verify_text(frame, now).map(|frame| frame.msg).map_err(|err| err.to_string())
     }
 
+    /// Checks a bare chain point, its JSON text as received at `nowMs`, which a server sends when its
+    /// trusted time halts its frames: the point confirms the last frame and every frame before it. A
+    /// page routes a message to this by its top-level `type`, `point`.
+    /// Error cases:
+    /// - `nowMs` is not a finite number of zero or more
+    /// - see `engine_wire::FrameVerifier::confirm_text`
+    #[wasm_bindgen(js_name = confirmPoint)]
+    pub fn confirm_point(&mut self, point: &str, now_ms: f64) -> Result<(), String> {
+        let now = monotonic(now_ms)?;
+        self.inner.confirm_text(point, now).map(|_| ()).map_err(|err| err.to_string())
+    }
+
     /// Checks at `nowMs` that the oldest unconfirmed frame is within its deadline, failing the
     /// connection once it is not; a page calls it on a timer, so a connection that falls silent while it
     /// holds an unconfirmed frame fails too.
@@ -167,6 +179,14 @@ impl FrameVerifier {
     #[wasm_bindgen(getter)]
     pub fn confirmed(&self) -> Option<u64> {
         self.inner.confirmed()
+    }
+
+    /// The offset of the newest log message a chain point confirmed, `<seq>:<index>`: once the connection
+    /// ends, the page resumes the stream after it (`after=`) and takes what the new connection sends in
+    /// place of what it showed after it; `undefined` before one.
+    #[wasm_bindgen(getter, js_name = confirmedOffset)]
+    pub fn confirmed_offset(&self) -> Option<String> {
+        self.inner.confirmed_offset().map(str::to_owned)
     }
 
     /// The first frame verified since the last chain point, which a connection that ends here leaves

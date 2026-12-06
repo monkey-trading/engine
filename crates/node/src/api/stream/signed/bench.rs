@@ -1,8 +1,10 @@
 //! What one large log entry costs to put on every signed subscriber's stream: the daily rollover's
 //! entry is about 48 MB of events at #905's launch book. "Per subscriber" encodes, hashes and escapes
 //! it for each connection, as the stream did before; "shared" does that once and frames it per
-//! connection. Run it in a quiet CPU window:
-//! `cargo test -p engine-node --lib api::stream::signed::bench -- --ignored --nocapture`.
+//! connection. And what a second of signed frames costs at 256 connections, the production template's
+//! `api.max_subscribers`, at message rates from quiet to a backfill's, its ML-DSA chain points placed by
+//! the stream's own framing, a heartbeat's included. Run it in a quiet CPU window:
+//! `cargo test -p engine-node --lib api::stream::signed::bench -- --ignored --nocapture --test-threads=1`.
 
 use super::*;
 use std::hint::black_box;
@@ -68,4 +70,42 @@ async fn rollover_frame_cost() {
             shared.as_millis()
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "benchmark: run in a quiet CPU window"]
+async fn chain_point_cost_at_256_connections() {
+    const CONNECTIONS: usize = 256;
+    let msg = serde_json::to_string(&small_command()).unwrap();
+    for rate in [1u32, 10, 128, 1_280] {
+        let mut framings: Vec<Framing> = (0..CONNECTIONS).map(|_| framing()).collect();
+        let (mut points, mut busy) = (0usize, std::time::Duration::ZERO);
+        // One second of the stream: `rate` messages on every connection, then each one's heartbeat, a
+        // second apart at the shortest interval a server runs.
+        for _ in 0..rate {
+            tokio::time::advance(std::time::Duration::from_secs(1) / rate).await;
+            let began = Instant::now();
+            for framing in &mut framings {
+                points += usize::from(black_box(framing.frame(msg.clone()).unwrap()).contains(r#","pq":"#));
+            }
+            busy += began.elapsed();
+        }
+        let began = Instant::now();
+        for framing in &mut framings {
+            let heartbeat = framing.point(r#"{"type":"heartbeat","head":null}"#).unwrap();
+            points += usize::from(black_box(heartbeat).contains(r#","pq":"#));
+        }
+        busy += began.elapsed();
+        println!(
+            "POINTS connections={CONNECTIONS} messages_per_s={rate} points_per_connection={:.1} cpu_ms_per_s={}",
+            points as f64 / CONNECTIONS as f64,
+            busy.as_millis()
+        );
+    }
+}
+
+/// A command message of a few hundred bytes, as a quiet stream carries.
+fn small_command() -> serde_json::Value {
+    serde_json::json!({ "offset": "7:0", "type": "command", "seq": 7, "ts": 1_794_841_200_123u64,
+        "cmd": { "type": "tick" }, "events": [] })
 }

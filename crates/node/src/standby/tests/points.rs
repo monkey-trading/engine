@@ -1,5 +1,7 @@
 //! A follow requires the operator's chain points: a forged point ends the stint at once, and a stream
-//! whose points stop ends it at the deadline, its entries taken as their ECDSA signatures verified.
+//! whose points stop ends it at the deadline, its entries taken as their ECDSA signatures verified. The
+//! operator's signed close ends a stint as a WebSocket close does, and its bare point as its trusted time
+//! halts confirms the frames before the halt, so the connection outlives the deadline.
 
 use super::*;
 
@@ -46,5 +48,50 @@ async fn a_stint_whose_points_stop_fails_at_the_deadline() {
     drop(writer);
     // Nothing is held back: the entries were taken as their frames' ECDSA signatures verified.
     assert_eq!(entries(&dir), log_entries(&operator)[..4]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_stint_ends_at_the_operators_signed_close_with_its_entries() {
+    let operator = scratch_dir("standby-signed-close-operator");
+    ticks(&operator, 2).await;
+    let messages = log_messages(&operator, Offset::start_of(0));
+    let mut frames = vec![(By::Operator, messages[0].clone())];
+    frames.extend(messages[1..3].iter().map(|message| (By::Unpointed, message.clone())));
+    let close = serde_json::json!({ "type": "close", "reason": "the server stopped" }).to_string();
+    frames.push((By::Operator, close));
+    // The stand-in holds the connection open after the close: the stint ends at the close, not its budget.
+    let (port, server, _) = operator_stream(frames).await;
+    let dir = scratch_dir("standby-signed-close");
+    let (mut writer, mut copied) = open_copy(&dir, 100, Chain::new(DOMAIN, enclave())).unwrap();
+    let following = (&Followed::from_standby(&standby_section(port)), &enclave_signer());
+    let started = Instant::now();
+    follow(&mut writer, &mut copied, &config(), following, Duration::from_secs(30), None, None).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    drop(writer);
+    assert_eq!(entries(&dir), log_entries(&operator)[..3]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_bare_point_as_the_operators_time_halts_keeps_the_stint_past_the_deadline() {
+    let operator = scratch_dir("standby-halt-point-operator");
+    ticks(&operator, 2).await;
+    let messages = log_messages(&operator, Offset::start_of(0));
+    let mut frames = vec![(By::Operator, messages[0].clone())];
+    frames.extend(messages[1..3].iter().map(|message| (By::Unpointed, message.clone())));
+    // Trusted time halts: the operator confirms the frames it sent, then sends nothing it must sign.
+    frames.push((By::BarePoint, String::new()));
+    let (port, server, _) = operator_stream(frames).await;
+    let dir = scratch_dir("standby-halt-point");
+    let (mut writer, mut copied) = open_copy(&dir, 100, Chain::new(DOMAIN, enclave())).unwrap();
+    let following = (&Followed::from_standby(&standby_section(port)), &enclave_signer());
+    let budget = engine_wire::MAX_HEARTBEAT_INTERVAL_MS + engine_wire::PQ_GRACE_MS + 1_500;
+    let started = Instant::now();
+    let cfg = config();
+    follow(&mut writer, &mut copied, &cfg, following, Duration::from_millis(budget), None, None).await.unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(budget), "the stint ran its budget");
+    drop(writer);
+    assert_eq!(entries(&dir), log_entries(&operator)[..3]);
     server.abort();
 }
