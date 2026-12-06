@@ -445,14 +445,11 @@ pub(super) fn activation_commands(
 /// The newest version a node whose config names `operator` activates: the latest, or with no ML-DSA-65 key id the
 /// last before `HYBRID_OPERATOR_FROM`, which needs one recorded.
 pub(crate) fn latest_for(operator: Operator) -> ProtocolVersion {
-    match operator.pq_key_id {
-        Some(_) => ProtocolVersion::LATEST,
-        // The version before `HYBRID_OPERATOR_FROM`.
-        None => ProtocolVersion::V107,
-    }
+    // `V107` is the version before `HYBRID_OPERATOR_FROM`.
+    if operator.pq_key_id.is_some() { ProtocolVersion::LATEST } else { ProtocolVersion::V107 }
 }
 
-/// Builds activation for an explicit ruleset; production always selects LATEST.
+/// Builds activation for an explicit ruleset; production selects `latest_for` the config's operator.
 fn activation_commands_for(
     engine: &Engine,
     client_auth: &ClientAuth,

@@ -7,6 +7,7 @@ mod covered;
 mod dev_config;
 pub(crate) mod events;
 mod guaranteed;
+mod operator;
 mod ports;
 mod readers;
 mod rewrite;
@@ -16,6 +17,7 @@ pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_
 pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
+pub use operator::{classical_operator, dev_operator_env};
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
@@ -30,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine_core::auth::{ClientAuth, Operator};
+use engine_core::auth::ClientAuth;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::Event;
@@ -292,26 +294,6 @@ pub async fn keep_time_fresh(tx: mpsc::WeakSender<Request>) {
 
 #[cfg(test)]
 mod tests;
-
-/// The dev operator's keys as `engine admin` reads them: the published key 0x4242…42, and the published
-/// ML-DSA-65 key in `config/dev-operator-pq.json` under its published passphrase, which `config/dev.toml` names.
-pub fn dev_operator_env() -> crate::admin::KeyEnv {
-    crate::admin::KeyEnv {
-        key_file: None,
-        key: Some(crate::admin::HexKey(format!("0x{}", "42".repeat(32)))),
-        pq_key_file: Some(Path::new(DEV_CONFIG).with_file_name("dev-operator-pq.json")),
-        pq_passphrase: Some(crate::admin::Passphrase::new(DEV_PQ_PASSPHRASE.into())),
-        pq_passphrase_file: None,
-    }
-}
-
-/// The published passphrase of `config/dev-operator-pq.json`, which `config/test-keys.toml` gives.
-pub const DEV_PQ_PASSPHRASE: &str = "published dev passphrase";
-
-/// The operator at `address` on the dev config's deployment, signing with ECDSA alone.
-pub fn classical_operator(address: AccountId) -> Operator {
-    Operator { address, pq_key_id: None, ..dev_config().operator().expect("the dev config names an operator") }
-}
 
 /// An operator public key nobody has published: the uncompressed SEC1 hex of a fresh random key.
 pub fn own_operator_key() -> String {

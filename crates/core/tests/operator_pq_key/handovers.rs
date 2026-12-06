@@ -111,7 +111,7 @@ fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
 }
 
 #[test]
-fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary_and_one_naming_the_key_in_effect_applies() {
+fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     let mut h = rotating();
     let members = [FIRST_SEED, SECOND_SEED]
         .into_iter()

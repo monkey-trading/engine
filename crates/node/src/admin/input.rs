@@ -53,6 +53,20 @@ impl fmt::Display for HexKey {
     }
 }
 
+impl KeyEnv {
+    /// The keys `var` reads from the environment: `OPERATOR_KEY_FILE`, `OPERATOR_KEY`, `OPERATOR_PQ_KEY_FILE`,
+    /// `OPERATOR_PQ_PASSPHRASE_FILE` and `OPERATOR_PQ_PASSPHRASE`.
+    pub fn read(var: impl Fn(&str) -> Option<String>) -> Self {
+        Self {
+            key_file: var("OPERATOR_KEY_FILE").map(PathBuf::from),
+            key: var("OPERATOR_KEY").map(HexKey),
+            pq_key_file: var("OPERATOR_PQ_KEY_FILE").map(PathBuf::from),
+            pq_passphrase_file: var("OPERATOR_PQ_PASSPHRASE_FILE").map(PathBuf::from),
+            pq_passphrase: var("OPERATOR_PQ_PASSPHRASE").map(Passphrase::new),
+        }
+    }
+}
+
 /// The operator's signing key: from the `--key-file` flag if given, else `env`'s file, else `env`'s key.
 /// Error cases:
 /// - see `operator_key`
@@ -121,3 +135,6 @@ pub(super) fn signing_operator(
     }
     Ok(configured)
 }
+
+#[cfg(test)]
+mod tests;
