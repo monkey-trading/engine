@@ -294,12 +294,15 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
      - If `$PQ_KEY_STORE`'s `blobs` names no blob for that id, deploy and check it as steps 2 and 3 of
        [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describe. No `setSigner`
        is needed, and none should run, since it would start a new epoch.
-     - Otherwise check the refused checkpoint off chain: replay the public log with `--custody-config`,
-       which checks each checkpoint's pair against the vault's epochs with the Rust verifier, as
-       [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
-       describes. If the replay accepts the newest checkpoint, the vault's verifier refuses a valid
-       signature: follow [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier).
-       If it refuses it, the enclave signed it wrongly, which no repoint fixes: tell the owner at once.
+     - Otherwise check the refused checkpoint off chain, the one whose parent seq and root are the vault's
+       `latestSeq()` and `latestRoot()`. The public archive holds completed segments only, so replay a copy
+       of the trading server's log that holds the segment it is still writing, from its host, as
+       [Where things live on the host](reference.md#where-things-live-on-the-host) describes, with
+       `--custody-config`, which checks each checkpoint's pair against the vault's epochs with the Rust
+       verifier, as [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
+       describes. If the replay accepts that checkpoint, the vault's verifier refuses a valid signature:
+       follow [Repoint the vault's ML-DSA verifier](reference.md#repoint-the-vaults-ml-dsa-verifier). If it
+       refuses it, the enclave signed it wrongly, which no repoint fixes: tell the owner at once.
 
 **How to tell it is resolved.** The alert resolves when a post succeeds.
 
