@@ -154,7 +154,9 @@ impl Replay {
 
     /// This replay, expecting each of `identities`' ML-DSA keys from outside the log (`origin::pq`).
     pub(crate) fn expecting(mut self, identities: &Identities) -> Self {
-        identities.iter().for_each(|(signer, expected)| self.origin.expect(*signer, expected.clone()));
+        for (signer, expected) in identities {
+            self.origin.expect(*signer, expected.clone());
+        }
         self
     }
 

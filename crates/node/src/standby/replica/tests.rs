@@ -476,3 +476,4 @@ fn log_entries_after(dir: &std::path::Path, altered: &str, last: u64) -> Vec<Log
 }
 
 mod confirms;
+mod keys;

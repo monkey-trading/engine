@@ -211,3 +211,42 @@ const PROMOTION: Promotion = Promotion {
     block: 0,
     carried: 20_400,
 };
+
+/// A promotion trusts a clean head only under a key an expectation confirmed: a replica that took the outgoing signer's
+/// key from the copy's own entries is built again under the key a follower of the member checked, and with none
+/// checked the promotion is refused.
+#[tokio::test]
+async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seals() {
+    let dir = scratch_dir("promoted-unconfirmed-key");
+    let node = TestSequencer::start(&dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let key = EnclaveKey::test_key().pq_public_key().clone();
+    let follower = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    assert!(follower.replica().seals(&signer), "the copy holds the signer's seals");
+    let none = crate::standby::HeldKeys::default();
+    let refused = confirm_outgoing(follower.replica(), &none).unwrap_err();
+    assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
+    let held = crate::standby::operator_key::held_for_test(signer, key.clone());
+    assert_eq!(confirm_outgoing(follower.replica(), &held).unwrap(), Some((signer, Some(key.clone()))));
+    // A replica built expecting the checked key from the start needs no rebuild.
+    let records = (None, None, None, None, Some((signer, Some(key))));
+    let workers = crate::log::ReplayWorkers::available();
+    let (domain, signers) = (DOMAIN, [signer].into());
+    let expecting = Follower::open_pinned(
+        &dir,
+        SEGMENT_COMMANDS,
+        workers,
+        domain,
+        signer,
+        signers,
+        records,
+        (None, &[]),
+        None,
+        |_| Ok(()),
+    );
+    assert_eq!(confirm_outgoing(expecting.unwrap().replica(), &none).unwrap(), None);
+}

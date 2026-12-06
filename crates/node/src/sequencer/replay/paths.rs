@@ -240,16 +240,18 @@ pub(crate) fn replay_path_with_attested_expecting(
 /// `attested` (`Replay::copy`, and `require_attested` for the tail no checkpoint covers): a copy that
 /// dropped or replaced a seal is refused, so a copy that replays commits to its writer's cumulative
 /// command prefix. Every seal is checked in full, ahead of the replay by `workers`, since the prefix
-/// reads each seal's bytes.
+/// reads each seal's bytes. The signers `identities` names have their `pq` seals required under the keys it gives,
+/// from outside the copy (`Replay::expecting`).
 /// Error cases:
 /// - as `replay_path_with_attested`, or a command carries no seal by one of `attested`
 pub(crate) fn replay_copy(
     path: &Path,
     domain: CheckpointDomain,
     attested: BTreeSet<AccountId>,
-    workers: ReplayWorkers,
+    (workers, identities): (ReplayWorkers, &Identities),
 ) -> anyhow::Result<Replayed> {
-    replay_attested(path, Replay::copy(domain, attested.clone()), attested, SealChecks::Every(workers))
+    let replay = Replay::copy(domain, attested.clone()).expecting(identities);
+    replay_attested(path, replay, attested, SealChecks::Every(workers))
 }
 
 /// `replay_copy` of the copy in the log directory at `path`, going on from `start`, a daily snapshot whose
@@ -265,13 +267,13 @@ pub(crate) fn replay_copy_from(
     path: &Path,
     domain: CheckpointDomain,
     attested: BTreeSet<AccountId>,
-    workers: ReplayWorkers,
+    (workers, identities): (ReplayWorkers, &Identities),
 ) -> anyhow::Result<(Replayed, Option<u64>)> {
     let Some(start) = start else {
-        return replay_copy(path, domain, attested, workers).map(|replayed| (replayed, None));
+        return replay_copy(path, domain, attested, (workers, identities)).map(|replayed| (replayed, None));
     };
     let (file, seq) = (start.path.clone(), start.snapshot.offset.seq);
-    let replay = Replay::copy(domain, attested.clone());
+    let replay = Replay::copy(domain, attested.clone()).expecting(identities);
     match replay.replay_after(start, path, SealChecks::Every(workers), |_| Ok(())) {
         Ok((replay, _)) => Ok((attested_end(replay.finish(), path, &attested)?, Some(seq))),
         Err(refused) if refused.is::<SnapshotRefused>() => {
@@ -281,7 +283,7 @@ pub(crate) fn replay_copy_from(
                 "the replay of the copy does not go on from daily snapshot {}: {refused:#}; the whole copy replays",
                 file.display()
             );
-            replay_copy(path, domain, attested, workers).map(|replayed| (replayed, None))
+            replay_copy(path, domain, attested, (workers, identities)).map(|replayed| (replayed, None))
         }
         Err(refused) => Err(refused),
     }

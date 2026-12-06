@@ -113,7 +113,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let daily = self.cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
         let rows =
             Arc::new(RowsStore::new(&self.cfg.history.dir, self.cfg.history.retention_ms()?).with_snapshots(daily));
-        let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows), expect.clone());
+        // With no other expectation, the copy's seals are held from the start to the operator's key a follower of this
+        // member checked, so a copy whose entries name another key is refused at the seals that key made.
+        let expecting = expect.clone().or_else(|| crate::standby::held_expect(&self.operator_keys));
+        let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows), expecting);
         let stopping = &self.stopping;
         let pins = (posted, keep);
         let workers = self.cfg.node.replay_workers;

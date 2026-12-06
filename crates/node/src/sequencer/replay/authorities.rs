@@ -5,6 +5,14 @@ use anyhow::ensure;
 use crate::sequencer::replay::Replay;
 
 impl Replay {
+    /// Holds this enclave's own seals, the trusted signer's, to `key` (`Expected::Own`): the enclave's own recovery
+    /// holds them so, as an audit holds a signer's to its identity, on every path it replays its log.
+    pub(in crate::sequencer) fn expect_own(&mut self, key: engine_wire::PqPublicKey) {
+        if let Some(signer) = self.trusted_signer {
+            self.origin.expect(signer, crate::sequencer::Expected::Own(key));
+        }
+    }
+
     /// Pins only independently accepted checkpoints within the finalized recovery anchor.
     /// Error cases:
     /// - an authority lies beyond the trusted prefix, or duplicate identities conflict
@@ -13,9 +21,8 @@ impl Replay {
         history: crate::checkpoints::SignerHistory,
     ) -> anyhow::Result<()> {
         self.signer_epochs = history.epochs;
-        // The enclave's own recovery holds its own seals to its key, as an audit holds a signer's to its identity.
-        if let (Some(key), Some(signer)) = (history.own_pq, self.trusted_signer) {
-            self.origin.expect(signer, crate::sequencer::Expected::Own(key));
+        if let Some(key) = history.own_pq {
+            self.expect_own(key);
         }
         ensure!(
             self.signer_epochs.iter().all(|(epoch, signer)| *epoch > 0 && signer.0 != [0; 20]),

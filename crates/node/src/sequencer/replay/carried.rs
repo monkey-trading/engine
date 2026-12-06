@@ -56,6 +56,11 @@ pub(crate) struct Carried {
     /// fresh decision after it resolves (`sequencer::access::AccessAlerts`).
     #[serde(default)]
     pub access_failed_since: Option<engine_core::types::Millis>,
+    /// Each signer's last `pq` seal through the checkpoint, by the seq it names: a replay that goes on from the
+    /// checkpoint holds that signer's run ends to seals and its next seal's `previous` to this (`Cover::resume`).
+    /// Absent from the encoding while no signer has sealed, as before the seals, so such a state encodes as it did.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sealed_by: BTreeMap<AccountId, u64>,
 }
 
 impl Carried {
@@ -165,7 +170,8 @@ impl Replay {
     ) -> anyhow::Result<Self> {
         carried.check(&engine, &checkpoint)?;
         self.origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
-        self.origin.resume_cover(checkpoint.seq, Some((B256::from(carried.command_prefix.0), engine.now())));
+        let base = Some((B256::from(carried.command_prefix.0), engine.now()));
+        self.origin.resume_cover(checkpoint.seq, base, carried.sealed_by.clone());
         let mut takings = carried.takings;
         // The replay verifies no range before the commands after the snapshot's.
         takings.set_applied_from(checkpoint.seq.saturating_add(1));

@@ -59,8 +59,8 @@ async fn a_replica_from_a_snapshot_holds_what_a_whole_replay_holds() {
     }
 }
 
-/// The stats worker's fold, fed each command an engine applies with its link and seal, and each withdrawal and
-/// checkpoint entry, carries at every checkpoint what a whole replay of the log holds there; and a replay that
+/// The stats worker's fold, fed each command an engine applies with its link and seal, and each other entry, its seals
+/// included, carries at every checkpoint what a whole replay of the log holds there; and a replay that
 /// starts from a snapshot carries what the whole replay carries at every later checkpoint, so the snapshots a
 /// node writes after a snapshot start are the ones a whole replay checks.
 #[tokio::test]
@@ -81,13 +81,12 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
                 let sealer = command.seal.as_ref().map(|seal| seal.signer);
                 fold.command(&engine, &command.sequenced, &events, before, (B256::from(link), sealer)).unwrap();
             }
-            LogEntry::Withdrawal(withdrawal) => fold.withdrawal(withdrawal).unwrap(),
             LogEntry::Checkpoint(checkpoint) => {
-                fold.checkpoint(checkpoint).unwrap();
+                fold.entry(entry).unwrap();
                 let folded = fold.carried(checkpoint.seq).unwrap();
                 assert_eq!(digest(&folded), digest(&carried[&index]), "the fold at entry {index}");
             }
-            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
+            entry => fold.entry(entry).unwrap(),
         }
     }
     let first = *snapshot_starts(&entries).first().unwrap();

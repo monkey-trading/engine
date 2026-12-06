@@ -48,8 +48,7 @@ async fn a_copy_whose_seals_are_spelt_otherwise_holds_its_writers_head() {
             });
             let mut member = replica(&copy).unwrap_or_else(|e| panic!("{what}: the replica refused it: {e:#}"));
             assert_eq!(member.pin(last, head), Some(true), "{what}: the copy holds another head than the operator's");
-            crate::sequencer::replay::replay_copy(&copy, DOMAIN, [enclave()].into(), Default::default())
-                .unwrap_or_else(|e| panic!("{what}: the copy's replay refused it: {e:#}"));
+            replay_copy(&copy).unwrap_or_else(|e| panic!("{what}: the copy's replay refused it: {e:#}"));
         }
     }
 }
@@ -78,13 +77,9 @@ async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
             rewrite_command(&copy, seq, change);
             crate::sequencer::replay_path_with_attested(&copy, Some(DOMAIN), [enclave()].into(), Default::default())
                 .unwrap_or_else(|e| panic!("{what}: a later checkpoint no longer covers it: {e:#}"));
-            for (taker, refused) in [
-                ("the replica", replica(&copy).err()),
-                (
-                    "a copy's replay",
-                    crate::sequencer::replay::replay_copy(&copy, DOMAIN, [enclave()].into(), Default::default()).err(),
-                ),
-            ] {
+            for (taker, refused) in
+                [("the replica", replica(&copy).err()), ("a copy's replay", replay_copy(&copy).err())]
+            {
                 let refused = refused.unwrap_or_else(|| panic!("{what}: {taker} took the copy"));
                 assert!(
                     format!("{refused:#}").contains(&format!("seq {seq} carries no seal by an accepted signer")),
@@ -346,7 +341,7 @@ async fn a_takeover_refuses_a_copy_that_dropped_or_replaced_a_seal() {
         let copied = Chain::new(DOMAIN, enclave());
         let refused = finalize(
             &archive,
-            (DOMAIN, [enclave()].into(), Default::default()),
+            (DOMAIN, ([enclave()].into(), Default::default()), Default::default()),
             &origins,
             (&dir, None),
             (&takeover, Default::default()),
@@ -473,8 +468,7 @@ fn link_before(dir: &std::path::Path, seq: u64) -> B256 {
 /// confirmation that ends the predecessor (its refusal, as `Err`), then the start `node::run` makes
 /// against `posted`, the head the predecessor posted (its refusal, as `Ok(Some)`).
 fn confirmed_then_started(dir: &std::path::Path, posted: crate::log_heads::Head) -> Result<Option<String>, String> {
-    crate::sequencer::replay::replay_copy(dir, DOMAIN, [enclave()].into(), Default::default())
-        .map_err(|refused| format!("{refused:#}"))?;
+    replay_copy(dir).map_err(|refused| format!("{refused:#}"))?;
     let log = crate::sequencer::Sequencer::read_log_with_authorities(
         dir,
         Some(DOMAIN),
@@ -492,4 +486,9 @@ fn confirmed_then_started(dir: &std::path::Path, posted: crate::log_heads::Head)
     std::fs::create_dir_all(&rpc_dir).unwrap();
     let pending = crate::log_heads::setup::Pending::for_test(Some(posted), &rpc_dir);
     Ok(crate::log_heads::setup::startup(Some(pending), &log).err().map(|refusal| format!("{refusal:#}")))
+}
+
+/// The copy in `dir` replayed as a handover's or a takeover's replay reads it, expecting no ML-DSA key.
+fn replay_copy(dir: &std::path::Path) -> anyhow::Result<crate::sequencer::Replayed> {
+    crate::sequencer::replay::replay_copy(dir, DOMAIN, [enclave()].into(), (Default::default(), &Default::default()))
 }

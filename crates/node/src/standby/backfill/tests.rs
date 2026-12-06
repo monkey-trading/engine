@@ -43,7 +43,7 @@ async fn a_backfill_a_mirror_poisoned_is_set_aside_and_backfilled_from_the_opera
     // The router keys an episode on its fields: the resolution ends the page's own, and the operator's.
     assert_eq!(served_by(&mut resolved, "alert_resolved"), ["archive", "operator"], "the episodes did not end");
     assert_eq!(log_entries(&dir), log_entries(&honest), "the standby follows onto another copy than the operator's");
-    replay_as_takeover(&dir, (DOMAIN, Default::default()), signers(), None)
+    replay_as_takeover(&dir, (DOMAIN, Default::default()), (signers(), &Default::default()), None)
         .expect("the copy the standby follows onto does not replay");
     assert!(!needed(&dir), "the copy the standby follows onto is not marked checked");
     let aside = aside_of(&dir, "refused");
@@ -350,7 +350,7 @@ mod snapshot;
 
 /// What `serve` runs at a cold start: the fetch, then the check of the whole copy against `signers`.
 async fn start(followed: &Followed, dir: &Path, signers: BTreeSet<AccountId>) -> anyhow::Result<()> {
-    let trust = async || Ok(Trust { signers: signers.clone(), start: None });
+    let trust = async || Ok(Trust { signers: signers.clone(), start: None, identities: Default::default() });
     prepare(&archive_client(false).unwrap(), followed, dir, (DOMAIN, Default::default()), trust).await
 }
 

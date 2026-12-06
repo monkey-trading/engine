@@ -126,9 +126,10 @@ impl Origin {
         self.seals.seals_checked()
     }
 
-    /// Expects `signer`'s ML-DSA key as `expected`, from outside the log: its seals are then required (`pq`).
-    pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) {
-        self.cover.expect(signer, expected);
+    /// Expects `signer`'s ML-DSA key as `expected`, from outside the log: its seals are then required (`pq`). Whether
+    /// what the replay already took of `signer` stands under it (`Cover::expect`).
+    pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) -> bool {
+        self.cover.expect(signer, expected)
     }
 
     /// Takes a `signer` entry (`Cover::signer`).
@@ -161,10 +162,16 @@ impl Origin {
     }
 
     /// Goes on from the checkpoint at `seq`, a snapshot's, the seals before it unread (`Cover::resume`), its command's
-    /// cumulative prefix and stamp `base` when known.
-    pub(crate) fn resume_cover(&mut self, seq: u64, base: Option<(B256, engine_core::types::Millis)>) {
+    /// cumulative prefix and stamp `base` when known, and each signer's last seal through it, `sealed_by`, as the
+    /// snapshot carries them.
+    pub(crate) fn resume_cover(
+        &mut self,
+        seq: u64,
+        base: Option<(B256, engine_core::types::Millis)>,
+        sealed_by: std::collections::BTreeMap<AccountId, u64>,
+    ) {
         let base = base.map(|(prefix, ts)| crate::sequencer::journal::Sealable { seq, link: self.link, prefix, ts });
-        self.cover.resume(seq, base);
+        self.cover.resume(seq, base, sealed_by);
     }
 
     /// Records the cumulative prefix after the command last taken, which a seal over it names.

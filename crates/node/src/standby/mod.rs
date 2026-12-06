@@ -48,7 +48,7 @@ use follow::follow;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
 pub(crate) mod operator_key;
-pub(crate) use operator_key::{HeldKeys, OperatorKeys};
+pub(crate) use operator_key::{HeldKeys, OperatorKeys, held_expect};
 mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
@@ -172,7 +172,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
                 };
                 writer.flush().context("flushing the copy before the takeover")?;
                 drop(writer);
-                let checked = (domain, signers, cfg.node.replay_workers);
+                let checked = (domain, (signers, backfill::identities(cfg, operator.enclave)), cfg.node.replay_workers);
                 let origins = operator.archive();
                 let taken = (&takeover, crate::handover::accepted_before(&chain, snapshots, takeover.seq).await);
                 if let Err(e) = finalize(&archive, checked, &origins, (dir, snapshots), taken, copied).await {
@@ -372,7 +372,7 @@ fn open_copy_replayed<R>(
 ///   checkpoint at the vault's latest
 async fn finalize(
     archive: &ArchiveClient,
-    (domain, signers, workers): (CheckpointDomain, std::collections::BTreeSet<AccountId>, ReplayWorkers),
+    (domain, (signers, ids), workers): (CheckpointDomain, backfill::Trusted, ReplayWorkers),
     origins: &(impl crate::archive::ArchiveOrigins + ?Sized),
     (dir, snapshots): (&std::path::Path, Option<&std::path::Path>),
     (takeover, accepted): (&Takeover, std::collections::BTreeMap<u64, AccountId>),
@@ -394,14 +394,14 @@ async fn finalize(
         Some((e, None)) => warn!("refreshing the archive before the takeover failed: {e:#}"),
         None => {}
     }
-    // The copy must replay, from a snapshot a recorded signer signed or from its first entry, before any
-    // history is dropped: archive-fetched bytes were only hash-checked against the server's own manifest,
-    // and this catches a forged prefix here rather than after the timelock installs this enclave.
-    // Withdrawals verify against `signers`, the keys that signed this copy's payouts
-    // (`operator::copy_signers`), and every command must carry one's seal, so the copy's command prefix is
-    // the one the operator posted heads of. A cold start's backfill passes the same replay before the
-    // standby follows onto it.
-    backfill::replay_refreshed(dir, (domain, workers), signers, start).context("refusing to truncate the copy")?;
+    // The copy must replay, from a snapshot a recorded signer signed or from its first entry, before any history is
+    // dropped: archive-fetched bytes were only hash-checked against the server's own manifest, and this catches a
+    // forged prefix here rather than after the timelock installs this enclave. Withdrawals verify against `signers`,
+    // the keys that signed this copy's payouts (`operator::copy_signers`), every command must carry one's seal, and the
+    // operator's `pq` seals verify under the key `[standby]` names (`ids`), so the copy's command prefix is the one
+    // the operator posted heads of. A cold start's backfill passes the same replay before the standby follows onto it.
+    backfill::replay_refreshed(dir, (domain, workers), (signers, &ids), start)
+        .context("refusing to truncate the copy")?;
     // The resume point is the latest checkpoint in the published log that the outgoing key
     // signed and that extends the vault's latest root: the anchor itself, then every later
     // checkpoint of the copy that continues the outgoing key's signed parent chain. Checkpoints

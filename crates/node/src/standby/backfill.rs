@@ -19,12 +19,17 @@ use tracing::{error, info, warn};
 
 use crate::daily_snapshots::Signed;
 use crate::log::{CheckpointDomain, LogEntry, MANIFEST, Manifest, ReplayWorkers, SegmentedLog};
+use crate::sequencer::Identities;
 use crate::standby::archive::ArchiveClient;
 use crate::standby::archive::bootstrap_archive;
 use crate::standby::operator::Followed;
 
 mod trust;
-pub(super) use trust::{Trust, read_trust};
+pub(super) use trust::{Trust, identities, read_trust};
+
+/// The keys every checkpoint, typed withdrawal and command seal of a copy must be one of, and what its replays expect
+/// of the followed operator's ML-DSA key (`identities`).
+pub(super) type Trusted = (BTreeSet<AccountId>, Identities);
 
 /// Marks a copy that has replayed as a takeover would: a start that does not find it, after a crash
 /// between a backfill and its check or on a copy an earlier release backfilled, checks the copy before
@@ -117,11 +122,11 @@ pub(super) fn begin_refresh(dir: &Path) -> anyhow::Result<()> {
 pub(super) fn replay_refreshed(
     dir: &Path,
     (domain, workers): (CheckpointDomain, ReplayWorkers),
-    signers: BTreeSet<AccountId>,
+    (signers, identities): (BTreeSet<AccountId>, &Identities),
     start: Option<Signed>,
 ) -> anyhow::Result<()> {
     let again = start.as_ref().map(|start| start.path.clone());
-    match replay_as_takeover(dir, (domain, workers), signers.clone(), start) {
+    match replay_as_takeover(dir, (domain, workers), (signers.clone(), identities), start) {
         Ok(()) => {
             forget(dir, REFRESH)?;
             mark(dir)
@@ -134,7 +139,8 @@ pub(super) fn replay_refreshed(
                      added, which are dropped; replaying the copy as the operator's stream gave it: {refused:#}"
                 );
                 let start = again.and_then(|path| trust::reopen(&path, domain, &signers));
-                replay_as_takeover(dir, (domain, workers), signers, start).and_then(|()| mark(dir)).map_err(|stream| {
+                let again = (signers, identities);
+                replay_as_takeover(dir, (domain, workers), again, start).and_then(|()| mark(dir)).map_err(|stream| {
                     stream.context(format!(
                         "the copy the operator's stream gave does not replay either, and the takeover's replay \
                          refused the {dropped} segments the archive refresh added ({refused:#})"
@@ -358,16 +364,17 @@ fn end_refusals(why: &str) {
 
 /// Replays the copy in `dir` as a takeover must before it truncates it: every checkpoint, typed
 /// withdrawal and command seal from one of `signers`, in `domain`, the seals checked ahead by `workers`,
+/// the `pq` seals of the signers `identities` names under the keys it gives from the standby's config (`identities`),
 /// from `start`, a daily snapshot whose checkpoint the copy holds, or from the copy's first entry.
 /// Error cases:
 /// - the copy does not replay (see `replay_copy_from`)
 pub(super) fn replay_as_takeover(
     dir: &Path,
     (domain, workers): (CheckpointDomain, ReplayWorkers),
-    signers: BTreeSet<AccountId>,
+    (signers, identities): (BTreeSet<AccountId>, &Identities),
     start: Option<Signed>,
 ) -> anyhow::Result<()> {
-    crate::sequencer::replay_copy_from(start, dir, domain, signers, workers).map(drop)
+    crate::sequencer::replay_copy_from(start, dir, domain, signers, (workers, identities)).map(drop)
 }
 
 /// `check_now` on a blocking thread, so a long replay holds up nothing the standby runs beside it, its
@@ -393,10 +400,10 @@ fn check_now(dir: &Path, (domain, workers): (CheckpointDomain, ReplayWorkers), t
     if !holds_entries(dir)? {
         return Ok(Found::Empty);
     }
-    let Trust { signers, start } = trust;
+    let Trust { signers, start, identities } = trust;
     // A copy that holds a snapshot's checkpoint holds a checkpoint: no read of the copy before it says so.
     let held = start.is_some();
-    match replay_as_takeover(dir, (domain, workers), signers, start) {
+    match replay_as_takeover(dir, (domain, workers), (signers, &identities), start) {
         Ok(()) => Ok(Found::Replays),
         // A copy that cannot be read through is refused as one that does not replay.
         Err(refused) if held || holds_checkpoint(dir).unwrap_or(true) => Err(refused),

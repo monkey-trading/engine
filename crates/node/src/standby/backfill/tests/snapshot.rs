@@ -41,7 +41,7 @@ async fn a_cold_start_refuses_a_copy_the_whole_replay_refuses_after_its_snapshot
     let last = Manifest::load(&poisoned).unwrap().segments.last().cloned().unwrap();
     assert!(last.first_seq > listed.seq, "the altered segment is after the snapshot's");
     poison_segment(&poisoned, &last.file);
-    let whole = replay_as_takeover(&poisoned, (DOMAIN, Default::default()), signers(), None);
+    let whole = replay_as_takeover(&poisoned, (DOMAIN, Default::default()), (signers(), &Default::default()), None);
     let said = whole.expect_err("the whole copy replayed").root_cause().to_string();
     let dir = scratch_dir("backfill-snapshot-refused-copy");
     copy_dir(&poisoned, &dir);
@@ -107,7 +107,8 @@ async fn a_takeover_refuses_from_a_snapshot_a_refreshed_segment_the_whole_replay
     let mirror = archive_of(&operator, "backfill-snapshot-resigned-mirror");
     let (dir, before, last, bytes) = short_of_last(&operator, "backfill-snapshot-resigned-copy");
     resign_checkpoints(&mirror, &last.file, &EnclaveKey::generate());
-    replay_as_takeover(&mirror, (DOMAIN, Default::default()), signers(), None).expect_err("the whole copy replayed");
+    replay_as_takeover(&mirror, (DOMAIN, Default::default()), (signers(), &Default::default()), None)
+        .expect_err("the whole copy replayed");
     remove_segments_before(&dir, listed.seq);
     std::fs::write(dir.join(CHECKED), "").unwrap();
     let anchor = last_checkpoint_in(&bytes);
@@ -168,7 +169,7 @@ async fn logged(name: &str) -> (PathBuf, PathBuf, Listed) {
 async fn start_from(followed: &Followed, dir: &Path, snapshots: &Path, finalized: Finalized) -> anyhow::Result<()> {
     let trust = async || {
         let start = copy_start(Some(snapshots), dir, (DOMAIN, &signers()), Some(&finalized)).await;
-        Ok(Trust { signers: signers(), start })
+        Ok(Trust { signers: signers(), start, identities: Default::default() })
     };
     prepare(&archive_client(false).unwrap(), followed, dir, (DOMAIN, Default::default()), trust).await
 }
@@ -202,8 +203,8 @@ fn chain(dir: &Path, listed: &Listed) -> Chain {
 }
 
 /// The takeover's trust: the test sequencer's enclave, and the threads that check seals ahead.
-fn trusted() -> (CheckpointDomain, BTreeSet<AccountId>, ReplayWorkers) {
-    (DOMAIN, signers(), Default::default())
+fn trusted() -> (CheckpointDomain, super::super::Trusted, ReplayWorkers) {
+    (DOMAIN, (signers(), Default::default()), Default::default())
 }
 
 /// The test sequencer's enclave, which seals its commands and signs its checkpoints and snapshots.

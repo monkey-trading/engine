@@ -188,12 +188,7 @@ mod tests {
         use crate::log::LogEntry;
         use crate::test_support::log_entries;
         let dir = crate::test_support::scratch_dir("cut-to-seal");
-        let node = crate::test_support::TestSequencer::start(&dir, 1024);
-        for _ in 0..6 {
-            node.submit(engine_core::command::Command::Tick).await;
-            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-        }
-        node.stop().await;
+        sealed_ticks(&dir, 6).await;
         let entries = log_entries(&dir);
         // A seal no command separates from its command, with commands after it.
         let mut last = None;
@@ -224,5 +219,42 @@ mod tests {
         cut_to_seal(&dir, to).unwrap();
         assert_eq!(log_entries(&dir), cut, "a second cut changes nothing");
         crate::log::SegmentedLog::open(&dir, |_| Ok(())).expect("the cut log opens");
+    }
+
+    /// A copy whose signer seals every batch, `ticks` ticks after its genesis.
+    async fn sealed_ticks(dir: &Path, ticks: usize) {
+        let node = crate::test_support::TestSequencer::start_sealing_every_batch(dir, 1024);
+        for _ in 0..ticks {
+            node.submit(engine_core::command::Command::Tick).await;
+        }
+        node.stop().await;
+    }
+
+    /// A tail is provisional only past the last clean seal of a signer other than the operator in effect: the
+    /// operator's own tail past its seal is evidence of a rollback, never cut, and a tip its seal follows cuts
+    /// nothing; and a standby that cuts a provisional tail opens the copy again at the seal.
+    #[tokio::test]
+    async fn only_another_signers_tail_past_its_clean_seal_is_provisional() {
+        use crate::log::LogEntry;
+        use crate::test_support::log_entries;
+        let dir = crate::test_support::scratch_dir("cut-provisional-from");
+        sealed_ticks(&dir, 4).await;
+        let (sealer, other) = (AccountId(crate::tee::EnclaveKey::test_key().address()), AccountId([9; 20]));
+        assert_eq!(provisional_from(&dir, other).unwrap(), None, "a tip its seal follows is provisional");
+        let clean = log_entries(&dir).iter().rev().find_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        crate::test_support::forge_command(&dir);
+        assert_eq!(provisional_from(&dir, sealer).unwrap(), None, "the operator in effect's own tail was cut");
+        assert_eq!(provisional_from(&dir, other).unwrap(), clean, "another signer's tail past its seal stood");
+        let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+        let (_writer, _chain) =
+            reopen_at_seal(&dir, clean.unwrap(), 1024, super::super::Chain::new(domain, other)).unwrap();
+        let last = log_entries(&dir).iter().rev().find_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        assert_eq!(last, clean, "the reopened copy goes on from the seal");
     }
 }

@@ -1,7 +1,7 @@
-//! The member the promotion did not name, through the promoted member's cut: it may hold the failed operator's commands
-//! past its last clean seal, which the promoted member's log does not, and holds them as provisional. It cuts its copy
-//! back to that seal, follows the promoted member with no rollback page, and confirms its log, so the promoted member's
-//! heads move on.
+//! The member the promotion did not name, through the promoted member's cut: it holds the failed operator's commands
+//! past its last clean seal, which A wrote under load and the promoted member's log does not, as provisional. It cuts
+//! its copy back to that seal, follows the promoted member with no rollback page, and confirms its log, so the promoted
+//! member's heads move on.
 
 use std::path::Path;
 use std::time::Duration;
@@ -28,11 +28,13 @@ fn last_command(dir: &Path) -> u64 {
     last
 }
 
-/// Checks that the member of `seats` neither A nor the promoted one, `p`, follows the promoted member's log past its
-/// first fill with no `operator_log_rollback` page, and that the promoted member's heads in signer epoch `epoch` of
-/// `log_heads` move past that fill, which only a member's confirmation lets them.
+/// Checks that the member of `seats` neither A nor the promoted one, `p`, cuts the failed operator's provisional tail
+/// and follows the promoted member's log past its first fill with no `operator_log_rollback` page, and that the promoted
+/// member's heads in signer epoch `epoch` of `log_heads` move past that fill, which only a member's confirmation lets
+/// them.
 /// Error cases:
-/// - the member's copy does not reach the fill, it paged a rollback, or the heads do not move past it
+/// - the member's copy does not reach the fill, it paged a rollback, cut no provisional tail, or the heads do not move
+///   past it
 pub(super) async fn the_other_member_follows(
     chain: &Chain,
     log_heads: Address,
@@ -50,16 +52,18 @@ pub(super) async fn the_other_member_follows(
     .await?;
     let logged = std::fs::read_to_string(&node_log)?;
     ensure!(!logged.contains("operator_log_rollback"), "{name} paged a rollback following the promoted member");
-    let cut = logged.contains("is provisional");
+    ensure!(
+        logged.contains("is provisional"),
+        "{name} cut no provisional tail: its copy held none of A's commands past A's last clean seal"
+    );
     until("the promoted member's heads to pass its fill", within, seats, async || {
         let head = chain.view(log_heads, headsCall { epoch }).await;
         (head.seq >= filled).then_some(head.seq)
     })
     .await?;
     println!(
-        "PASS: {name} followed the promoted member past seq {filled} with no rollback page{}, and its confirmations \
-         moved the promoted member's heads past it",
-        if cut { ", cutting the failed operator's provisional tail" } else { "" }
+        "PASS: {name} cut the failed operator's provisional tail, followed the promoted member past seq {filled} \
+         with no rollback page, and its confirmations moved the promoted member's heads past it"
     );
     Ok(())
 }

@@ -314,9 +314,11 @@ impl LiveReplay {
     }
 
     /// Requires `signer`'s seals under `key`, the ML-DSA key the follower expects of it from its own configuration or
-    /// verified attestation, or none for a signer named classical (`Cover`).
-    pub(crate) fn expect(&mut self, signer: AccountId, key: Option<engine_wire::PqPublicKey>) {
-        self.replay.origin.expect(signer, key.map_or(Expected::Classical, Expected::Key));
+    /// verified attestation, or none for a signer named classical (`Cover`), and whether what the replica already
+    /// took of `signer` stands under it: a replica that took another key from the copy's own entries, or seals under
+    /// none, is built again expecting the key from the start (`Cover::expect`).
+    pub(crate) fn expect(&mut self, signer: AccountId, key: Option<engine_wire::PqPublicKey>) -> bool {
+        self.replay.origin.expect(signer, key.map_or(Expected::Classical, Expected::Key))
     }
 
     /// The last command a verified seal names with no command between them: where a promotion goes on from, once

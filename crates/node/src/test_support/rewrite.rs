@@ -123,6 +123,75 @@ pub fn strip_journal(dir: &std::path::Path) {
     }
 }
 
+/// Gives every `signer` entry of the log in `dir` `forger`'s ML-DSA key and signs every `pq` seal again with it, under
+/// the same signers, every other line keeping its bytes, and relists its segments: a host that substituted the key.
+pub fn substitute_pq_key(dir: &std::path::Path, forger: &crate::tee::EnclaveKey) {
+    for (_, path) in crate::log::list_segments(dir).unwrap() {
+        let mut bytes = Vec::new();
+        for line in std::fs::read(&path).unwrap().split_inclusive(|byte| *byte == b'\n') {
+            let entry = match serde_json::from_slice(line).unwrap() {
+                LogEntry::Signer(entry) => {
+                    LogEntry::Signer(crate::log::SignerKey::of(entry.signer, forger.pq_public_key()))
+                }
+                LogEntry::Pq(mut seal) => {
+                    seal.signature = forger.sign_pq(seal.digest()).unwrap();
+                    LogEntry::Pq(seal)
+                }
+                _ => {
+                    bytes.extend_from_slice(line);
+                    continue;
+                }
+            };
+            bytes.extend(serde_json::to_vec(&entry).unwrap());
+            bytes.push(b'\n');
+        }
+        relist(dir, &path.file_name().unwrap().to_string_lossy(), &bytes);
+    }
+}
+
+/// Removes the `pq` seal right before a checkpoint of the log in `dir` after seq `after`, a checkpoint that is not the
+/// log's last, and with `seal_before`, one another seal after `after` precedes, every other line keeping its bytes,
+/// and relists its segment; returns the checkpoint's seq. A host that stripped a run end's seal.
+pub fn strip_checkpoint_seal(dir: &std::path::Path, (after, seal_before): (u64, bool)) -> u64 {
+    // Read from the segments the host holds, which a start from a snapshot need not hold from the log's start.
+    let entries: Vec<LogEntry> = crate::log::list_segments(dir)
+        .unwrap()
+        .iter()
+        .flat_map(|(_, path)| {
+            std::fs::read(path).unwrap().split_inclusive(|byte| *byte == b'\n').map(<[u8]>::to_vec).collect::<Vec<_>>()
+        })
+        .filter_map(|line| serde_json::from_slice(&line).ok())
+        .collect();
+    let last = entries.iter().rposition(|entry| matches!(entry, LogEntry::Checkpoint(_))).expect("a checkpoint");
+    let found = entries.iter().enumerate().skip(1).find_map(|(at, entry)| {
+        let sealed = entries[..at - 1].iter().any(|entry| matches!(entry, LogEntry::Pq(seal) if seal.seq > after));
+        match (&entries[at - 1], entry) {
+            (LogEntry::Pq(seal), LogEntry::Checkpoint(checkpoint))
+                if seal.seq == checkpoint.seq && checkpoint.seq > after && at != last && (sealed || !seal_before) =>
+            {
+                Some(seal.clone())
+            }
+            _ => None,
+        }
+    });
+    let seal = found.expect("a checkpoint's seal to strip");
+    let line = serde_json::to_vec(&LogEntry::Pq(seal.clone())).unwrap();
+    for (_, path) in crate::log::list_segments(dir).unwrap() {
+        let bytes = std::fs::read(&path).unwrap();
+        let kept: Vec<u8> = bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter(|kept| kept.strip_suffix(b"\n") != Some(line.as_slice()))
+            .flatten()
+            .copied()
+            .collect();
+        if kept.len() != bytes.len() {
+            relist(dir, &path.file_name().unwrap().to_string_lossy(), &kept);
+            return seal.seq;
+        }
+    }
+    panic!("the seal's line is in no segment")
+}
+
 /// Rewrites the first entry `edit` changes in the segment of the log in `dir` holding `seq`, every
 /// other line keeping its bytes, and relists the segment.
 fn rewrite(dir: &std::path::Path, seq: u64, edit: impl Fn(&mut LogEntry) -> bool) {

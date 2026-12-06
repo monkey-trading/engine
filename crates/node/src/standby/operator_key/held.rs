@@ -16,6 +16,13 @@ pub(crate) fn held_key(keys: &HeldKeys, enclave: AccountId) -> Option<PqPublicKe
     keys.held.as_ref().filter(|held| held.enclave == enclave).map(|held| held.key.clone())
 }
 
+/// The enclave whose ML-DSA-65 key `keys` holds, with that key, checked as a follower took it: what a replica built
+/// from the copy expects of that signer from the start (`Expect`).
+pub(crate) fn held_expect(keys: &HeldKeys) -> Option<crate::standby::Expect> {
+    let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    keys.held.as_ref().map(|held| (held.enclave, Some(held.key.clone())))
+}
+
 /// Keys holding `key` for `enclave`, as a member's followers hold it once they checked it: for tests of what
 /// verifies under it.
 #[cfg(test)]
