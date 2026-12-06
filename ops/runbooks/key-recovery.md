@@ -152,16 +152,16 @@ days remain, the owner decides whether to start the installation anyway or to le
    `curl -sk $API/v1/attestation` answers, the console shows `signer_unregistered`, and no other
    route answers. The new enclave address differs from the old `$SIGNER`.
 
-5. **Verify the new attestation,** and take the new address and pin from it, as
+5. **Verify the new attestation,** and take the new address, its ML-DSA key and the pin from it, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
    describes. **Do not skip this step. The timelock registers whatever address you give it.**
 
-6. **Install the new signer.** The timelock calls `setSigner` with the new address, following
-   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   with:
+6. **Install the new signer.** Deploy the new key's ML-DSA blob, check it, and have the timelock call
+   `setSigner` with the new pair, as
+   [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes, with:
 
    ```shell
-   DATA=$(cast calldata 'setSigner(address)' $NEW_SIGNER)
+   DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW_SIGNER $PQ_KEY_ID)
    ```
 
    **Changes the live system.** The owner must approve this contract call. The vault accepts it from

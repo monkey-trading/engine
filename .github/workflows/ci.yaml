@@ -149,7 +149,8 @@ jobs:
                 # tests also read.
                 crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/emissions_released.json \
                   | crates/core/tests/fixtures/exit.json | crates/core/tests/fixtures/sub_accounts.json \
-                  | contracts/test/fixtures/withdrawal.json)
+                  | contracts/test/fixtures/withdrawal.json \
+                  | contracts/test/fixtures/hybrid.json)
                   areas+=" rust contracts" ;;
                 # The sub-account contracts' code hashes, which the release's configurations pin and the writer
                 # of its configurations checks.
