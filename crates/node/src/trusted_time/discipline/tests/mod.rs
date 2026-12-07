@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
 
 use super::*;
 use crate::clock::test_clock::TestClock;
@@ -198,6 +199,23 @@ fn the_wall_clock_is_set_when_more_than_100ms_off_between_samples_too_and_a_fail
 }
 
 #[test]
+fn a_correction_starts_where_the_clock_reads_when_it_takes_effect_not_where_it_was_worked_out() {
+    // Worked out on a copy at one reading of monotonic time, the correction replaces the discipline at a
+    // later one, from where the course before it read then, so no reading after an earlier one precedes it.
+    let host =
+        Arc::new(Ticking(TestClock::running_fast_from(1_796_000_000_000 + START_SHARE_MS, 0), AtomicU64::new(0)));
+    let clock = DisciplinedClock::new(host.clone(), MAX_DRIFT);
+    clock.sampled(&honest_sample(&host.0, 0));
+    host.0.advance(Duration::from_secs(10));
+    let (before, read) = (line(&clock), host.instant());
+    clock.sampled(&honest_sample(&host.0, 2_000));
+    let after = line(&clock);
+    assert_ne!(after.slew_ppb, 0, "no correction");
+    assert!(after.at > read + Duration::from_millis(1), "it started where it was worked out");
+    assert_eq!(after.ns, before.ns_at(after.at), "it started off the clock's course");
+}
+
+#[test]
 fn refused_samples_keep_the_gap_from_opening() {
     let (host, clock) = clocks(0);
     clock.sampled(&honest_sample(&host, 0));
@@ -280,6 +298,21 @@ fn moved_on(sample: &Sample, at: Instant) -> (Millis, Millis) {
 /// The skew at which `host`'s wall clock reads what `clock` does.
 fn clock_offset(host: &TestClock, clock: &DisciplinedClock) -> Millis {
     clock.now_ms() - host.true_ms()
+}
+
+/// A test clock whose monotonic time moves on a millisecond each time it is read, as on a busy host.
+struct Ticking(TestClock, AtomicU64);
+
+impl Clock for Ticking {
+    /// The test clock's wall clock.
+    fn now_ms(&self) -> Millis {
+        self.0.now_ms()
+    }
+
+    /// The test clock's monotonic time and a millisecond for each earlier reading.
+    fn instant(&self) -> Instant {
+        self.0.instant() + Duration::from_millis(self.1.fetch_add(1, Ordering::SeqCst))
+    }
 }
 
 /// The clock's course.

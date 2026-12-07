@@ -28,8 +28,8 @@
 //! (`alerts::outbox`).
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -118,7 +118,7 @@ struct Agreed {
 }
 
 /// The samples the clock follows and its course. Pure: the caller passes monotonic time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Discipline {
     max_drift_ms: Millis,
     /// Each accepted sample's monotonic time and true time estimate, in nanoseconds since the epoch,
@@ -137,6 +137,10 @@ pub struct DisciplinedClock {
     /// lets the sequencer, the feeds and the API read at once, and a member's samples between its turns
     /// feed the same discipline as its node's sampler during them.
     discipline: watch::Sender<Discipline>,
+    /// Held by a task taking a sample, so samples are taken one at a time, each on a copy of the latest
+    /// discipline that it then replaces: readers wait for the replacement, not for the agreed times and
+    /// the fit.
+    sampling: Mutex<()>,
     /// Sets the guest kernel's wall clock, with whether the last attempt failed; none outside the enclave.
     wall: Option<(WallSetter, AtomicBool)>,
 }
@@ -224,6 +228,15 @@ impl Discipline {
         Taken::Corrected { agreed, clock_ns }
     }
 
+    /// Starts the correction this discipline's course holds at `now`, if later than it starts, from where
+    /// `from`, the clock's course until then, reads at `now`.
+    fn start_correction(&mut self, from: Line, now: Instant) {
+        if let Some(line) = &mut self.line {
+            let at = now.max(line.at);
+            (line.at, line.ns) = (at, from.ns_at(at));
+        }
+    }
+
     /// Keeps the sample taken at `at` placing true time at `estimate`, dropping those past the window.
     fn keep(&mut self, at: Instant, estimate: i128) {
         self.points.push_back((at, estimate));
@@ -306,7 +319,7 @@ impl DisciplinedClock {
     /// A clock disciplined by samples within `max_drift` of it, reading `inner`'s monotonic time, and
     /// its wall clock until the first sample.
     pub fn new(inner: Arc<dyn Clock>, max_drift: Duration) -> Self {
-        Self { inner, discipline: watch::Sender::new(Discipline::new(max_drift)), wall: None }
+        Self { inner, discipline: watch::Sender::new(Discipline::new(max_drift)), sampling: Mutex::new(()), wall: None }
     }
 
     /// This clock, setting `inner`'s wall clock through `set` whenever a sample finds it more than
@@ -376,9 +389,17 @@ impl Clock for DisciplinedClock {
     /// Takes `sample`, logging when it sets the clock and how far that is from the host's, and keeps the
     /// guest's wall clock with it.
     fn sampled(&self, sample: &Sample) {
-        let mut taken = Taken::Stale;
-        // The correction starts when it takes the lock, so no reading after an earlier one precedes it.
-        self.discipline.send_modify(|discipline| taken = discipline.sampled(sample, self.inner.instant()));
+        let _sampling = self.sampling.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut next = self.discipline.borrow().clone();
+        let taken = next.sampled(sample, self.inner.instant());
+        self.discipline.send_modify(|discipline| {
+            // A correction starts when it replaces the discipline, so no reading after an earlier one
+            // precedes it.
+            if let (Taken::Corrected { .. }, Some(from)) = (taken, discipline.line) {
+                next.start_correction(from, self.inner.instant());
+            }
+            *discipline = next;
+        });
         let line = self.discipline.borrow().line.expect("a sample was taken");
         if matches!(taken, Taken::Set | Taken::Corrected { .. }) {
             self.keep_wall(line.ms_at(self.inner.instant()));
