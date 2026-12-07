@@ -51,7 +51,9 @@ tick = "250ms"
 auth = "eip712"
 
 [logging]
-level = "info"
+# The trusted clock's agreement with its Roughtime samples, logged at debug, so staging shows how far
+# the clock lies from the times the samples agree on.
+level = "info,engine_node::trusted_time::discipline=debug"
 
 [api]
 # Keep max_connections below the process's open-file limit.
