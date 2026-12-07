@@ -690,7 +690,8 @@ another host holds another key, so it takes nothing.
    before `sign-admission`, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. The
    command then signs with both halves, and prints your ML-DSA-65 key's id after the address. The
    admin key of a turn, or of the operator that the registry names, carries no ML-DSA-65 key id, so
-   an admission by it carries the ECDSA signature alone.
+   an admission by it carries the ECDSA signature alone, unless that key is the operator key that
+   the log records with your ML-DSA-65 key's id. Then add `--pq-key-file` as above.
 
 3. Copy `handover-admission.json` into the trading server's `[tee.sealing]` directory.
 

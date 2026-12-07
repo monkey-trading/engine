@@ -272,9 +272,13 @@ rotation off, and with no election waiting to take effect, the old key signs the
 
    For a pair, add `--pq-key-file <new key file>` as well.
 
-`operator.public_key` and `operator.pq_public_key` in the configuration can stay as they are,
-because the trading server starts on a log under the key that a logged rotation names. Until it has
-read the log, though, a restarted enclave takes a secrets bundle only from the key that its
+When the rotation names a new address, `operator.public_key` and `operator.pq_public_key` in the
+configuration can stay as they are, because the trading server starts on a log under the key that a
+logged rotation names. A rotation that keeps the address and replaces only the ML-DSA-65 key needs
+the configuration to name the new key before it takes effect: the trading server refuses to start
+under another ML-DSA-65 key for the address that the log records, as
+[Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes. Until it
+has read the log, though, a restarted enclave takes a secrets bundle only from the key that its
 configuration names, as [The operator key is exposed](#the-operator-key-is-exposed) describes. Keep
 the old key until a release whose configuration names the new one runs.
 

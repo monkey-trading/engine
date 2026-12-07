@@ -193,7 +193,9 @@ of its choosing. The bounds are:
   The trading server refuses the same instructions before the log. A secrets bundle needs both
   signatures in the same way, and so does an admission that the log's own operator signs for a
   successor, as at an upgrade while rotation is off. An admission by a registry operator's or a
-  turn's admin key needs its ECDSA signature alone, because the registry names no ML-DSA-65 key.
+  turn's admin key needs its ECDSA signature alone, because the registry names no ML-DSA-65 key,
+  unless that admin key is the address of the log's operator and the log records its ML-DSA-65 key
+  id: then it needs both signatures.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108, and V108 does not activate before the id is recorded. The engine records the
   id only beside the address it names, and only while that is the operator in effect with no
@@ -2023,7 +2025,8 @@ Known limits:
 - On a log that records no ML-DSA-65 key id for the operator, such as the alpha deployment's, the
   operator signs administrative instructions, secrets bundles and admissions with ECDSA alone. The
   admin key of a daily turn, or of the operator that the registry names, carries no ML-DSA-65 key
-  id, so its admissions are ECDSA alone on every log. A quantum computer that recovered such a key
+  id, so its admissions are ECDSA alone, unless that key is the address of a log's operator whose
+  ML-DSA-65 key id the log records. A quantum computer that recovered such a key
   from its public key could forge what it signs.
 - A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
   as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,

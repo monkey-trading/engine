@@ -311,3 +311,38 @@ async fn a_hybrid_log_takes_deliveries_from_the_pair_in_effect_and_a_due_rotatio
     }
     assert!(log_admits(&h.engine, AccountId([7; 20]), recorded, None, Some(due)).is_empty());
 }
+
+// Under elections a node takes deliveries from its own operator's address alone, and when the log records that
+// address, from the ML-DSA-65 key the log records for it: one a rotation of that half alone has retired delivers
+// nothing, though the node's config still names it.
+#[test]
+fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_address() {
+    use engine_core::election::RegistryElection;
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let old = *h.engine.operator().expect("an operator");
+    let new = Operator { pq_key_id: Some(B256::repeat_byte(0x52)), ..old };
+    let rotation = AdminCommand::RotateOperator { address: old.address, pq_key_id: new.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    h.advance(NOTICE_MS);
+    h.cmd(Command::Tick);
+    assert_eq!(h.engine.operator(), Some(&new));
+    let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    let (block, chain_ref) = (h.log.len() as u64, "0xelect:1".to_owned());
+    let effective_at = h.ts + NOTICE_MS + day;
+    let election = RegistryElection {
+        epoch: 1,
+        candidate: AccountId([0xc1; 20]),
+        admin_key: AccountId([0x66; 20]),
+        effective_at,
+        block,
+        chain_ref,
+    };
+    assert!(matches!(h.cmd(Command::ElectOperator(election)).last(), Some(Event::OperatorElected { .. })));
+    assert!(h.engine.election_governs_key(), "the election narrows deliveries");
+    // The node's config still names the pair the log rotated away from.
+    assert_eq!(log_admits(&h.engine, old.address, old, None, Some(h.ts)), [new]);
+}
