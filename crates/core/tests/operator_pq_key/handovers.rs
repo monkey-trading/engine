@@ -296,6 +296,26 @@ fn turns_due_together_are_each_refused_or_take_effect_in_turn_order() {
     kept(&mut h);
 }
 
+// A command's stamp may refuse a waiting election naming another address while the latest election due names the key
+// in effect, so no key is due to move: `Engine::handover_refusal_may_be_due` still says a refusal may come.
+#[test]
+fn a_waiting_elections_refusal_may_be_due_though_no_key_is() {
+    let mut h = rotating();
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let first_at = h.ts + REGISTRY_NOTICE_MS;
+    elect(&mut h, 1, FIRST_SEED, first_at);
+    elect(&mut h, 2, OPERATOR_SEED, first_at + 60_000);
+    h.advance_to(first_at + 60_000);
+    finalised(&mut h, first_at + 60_000);
+    assert_eq!(h.engine.due_key(h.ts), None, "the latest election due names the key in effect");
+    assert!(h.engine.handover_refusal_may_be_due(h.ts));
+    let events = h.cmd(Command::Tick);
+    let refused: Vec<Event> =
+        events.into_iter().filter(|event| matches!(event, Event::ElectionRefused { .. })).collect();
+    assert_eq!(refused, [refusal(1, FIRST_SEED)]);
+    assert!(!h.engine.handover_refusal_may_be_due(h.ts), "nothing is left to refuse");
+}
+
 #[test]
 fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     let mut h = rotating();

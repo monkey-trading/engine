@@ -142,45 +142,7 @@ fn a_successor_records_its_ml_dsa_key_only_once_a_rotation_gives_it_the_key() {
 // govern on once rotation's switch is off, with no turn assigned.
 #[test]
 fn where_votes_govern_the_id_is_recorded_right_before_the_votes_activation() {
-    let dir = scratch_dir("pq-key-voted");
-    let clock = Arc::new(TestClock::at(START));
-    let classical = Operator { pq_key_id: None, ..dev_config().operator().unwrap() };
-    let mut seq = recover_voting(&dir, &clock, classical);
-    seq.activate_protocol_at(ProtocolVersion::V63).unwrap();
-    let mut genesis = dev_config().genesis;
-    genesis.benchmarks.clear();
-    let start_ms = START;
-    genesis.staking =
-        Some(StakingConfig { liquidity_floor: Fixed::from_int(1), epoch_ms: 86_400_000, start_ms, cooldown_ms: 1 });
-    seq.genesis(&genesis).unwrap();
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    let block_hash = B256::repeat_byte(1);
-    let progress = Command::StakingProgress { block: 10, block_hash, block_time: Some(FRONTIER), named_turn: None };
-    seq.sequence(progress).unwrap().expect("admitted");
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
-    seq.sequence(switch).unwrap().expect("admitted");
-    seq.sequence(Command::Admin(AdminCommand::SetGovernance(super::sub_accounts::governance()))).unwrap();
-    // Under a version before `V65`, rotation's switch alone lets votes govern, so only a vote activates `V107`; a
-    // rotation set in effect lets them govern after it.
-    seq.flush().unwrap();
-    seq.activate_protocol().unwrap();
-    super::sub_accounts::pass_activation(&dir, &clock, &mut seq, 3, ProtocolVersion::V107);
-    let now = seq.engine.now();
-    super::governance::adopt_set(&mut seq, now);
-    let ended = (0..).take_while(|turn| boundary(turn + 1).unwrap() <= now).last().expect("a turn has ended");
-    let (candidate, admin_key) = (AccountId([0xc1; 20]), AccountId([0xa1; 20]));
-    let (reason, block, chain_ref) = (TurnReason::Draw, 20, "0x14:0".to_owned());
-    let late = RegistryTurn { turn: ended, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
-    let events = seq.sequence(Command::AssignTurn(late)).unwrap().expect("admitted");
-    assert!(matches!(events.last(), Some(Event::TurnRefused { .. })), "{events:?}");
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 21, chain_ref: "0x15:0".into() };
-    seq.sequence(off).unwrap().expect("admitted");
-    assert!(!crate::sequencer::turns::runs_daily_turns(&seq.engine));
-    seq.flush().unwrap();
-    drop(seq);
-
+    let (dir, clock) = governed_without_turns("pq-key-voted", |_| Vec::new());
     let operator = dev_config().operator().unwrap();
     let mut seq = recover_voting(&dir, &clock, operator);
     seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -286,79 +248,109 @@ fn no_id_is_recorded_at_a_stamp_that_leaves_an_elections_rotation_pending() {
     assert!(!recorded_pq_key(&dir));
 }
 
-// From `V108` a turn naming another member is refused when it comes due. The client request that comes first after its
-// boundary takes a `Tick` at its own stamp ahead of it, which carries the refusal, so the client's reply holds only its
-// own events.
-#[test]
-fn a_due_turns_refusal_stays_out_of_a_clients_reply() {
-    let (dir, clock, turn) = hybrid_turn_log("pq-key-refusal-reply", address(INSTALLED_SEED));
-    let mut seq = recover_installed(&dir, clock.clone(), dev_config().operator().unwrap(), None).unwrap();
-    // A `Tick` a second before the boundary takes every catch-up and mass event due by then, so only the refusal is due
-    // when the request comes a second after it.
-    let at = boundary(turn).unwrap();
-    clock.advance(Duration::from_millis((at - 1_000 - clock.now_ms()) as u64));
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    seq.sequence(Command::Tick).unwrap().expect("admitted");
-    clock.advance(Duration::from_millis(2_000));
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    let now = clock.now_ms();
-    assert!(!seq.engine.mass_event_due(now) && !seq.engine.catch_up_pending(now), "only the refusal is due");
-    assert!(seq.engine.handover_refusal_may_be_due(now));
-    let cancel = Command::CancelOrder { account: AccountId([9; 20]), order_id: 1, auth: None };
-    let events = seq.sequence(cancel.clone()).unwrap().expect("admitted");
-    assert!(!events.is_empty() && !events.iter().any(|event| matches!(event, Event::TurnRefused { .. })), "{events:?}");
-    seq.flush().unwrap();
-    let entries = log_entries(&dir);
-    let logged: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            LogEntry::Command(logged) => {
-                Some((logged.sequenced.cmd.clone(), logged.events.clone().unwrap_or_default()))
-            }
-            _ => None,
-        })
-        .collect();
-    let [.., (tick, refused), (last, _)] = logged.as_slice() else { panic!("two commands are logged") };
-    assert_eq!((tick, last), (&Command::Tick, &cancel));
-    assert!(
-        refused.iter().any(|event| matches!(event, Event::TurnRefused { turn: t, .. } if *t == turn)),
-        "{refused:?}"
-    );
-}
-
 // ── Helpers ──
+
+/// A log under the dev config's ECDSA key alone where votes govern with no daily turn running: votes activate `V107`, a
+/// set with members is adopted, a turn its mirror refused is drawn, and rotation's switch is turned off. Before the set,
+/// with rotation on, the commands `before_set` makes of the time then are mirrored, as elections are only then.
+fn governed_without_turns(name: &str, before_set: impl FnOnce(Millis) -> Vec<Command>) -> (PathBuf, Arc<TestClock>) {
+    let dir = scratch_dir(name);
+    let clock = Arc::new(TestClock::at(START));
+    let classical = Operator { pq_key_id: None, ..dev_config().operator().unwrap() };
+    let mut seq = recover_voting(&dir, &clock, classical);
+    seq.activate_protocol_at(ProtocolVersion::V63).unwrap();
+    let mut genesis = dev_config().genesis;
+    genesis.benchmarks.clear();
+    let start_ms = START;
+    genesis.staking =
+        Some(StakingConfig { liquidity_floor: Fixed::from_int(1), epoch_ms: 86_400_000, start_ms, cooldown_ms: 1 });
+    seq.genesis(&genesis).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let block_hash = B256::repeat_byte(1);
+    let progress = Command::StakingProgress { block: 10, block_hash, block_time: Some(FRONTIER), named_turn: None };
+    seq.sequence(progress).unwrap().expect("admitted");
+    let switch =
+        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    seq.sequence(switch).unwrap().expect("admitted");
+    seq.sequence(Command::Admin(AdminCommand::SetGovernance(super::sub_accounts::governance()))).unwrap();
+    // Under a version before `V65`, rotation's switch alone lets votes govern, so only a vote activates `V107`; a
+    // rotation set in effect lets them govern after it.
+    seq.flush().unwrap();
+    seq.activate_protocol().unwrap();
+    super::sub_accounts::pass_activation(&dir, &clock, &mut seq, 3, ProtocolVersion::V107);
+    let now = seq.engine.now();
+    for cmd in before_set(now) {
+        let events = seq.sequence(cmd).unwrap().expect("admitted");
+        assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
+    }
+    super::governance::adopt_set(&mut seq, now);
+    let ended = (0..).take_while(|turn| boundary(turn + 1).unwrap() <= now).last().expect("a turn has ended");
+    let (candidate, admin_key) = (AccountId([0xc1; 20]), AccountId([0xa1; 20]));
+    let (reason, block, chain_ref) = (TurnReason::Draw, 20, "0x14:0".to_owned());
+    let late = RegistryTurn { turn: ended, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
+    let events = seq.sequence(Command::AssignTurn(late)).unwrap().expect("admitted");
+    assert!(matches!(events.last(), Some(Event::TurnRefused { .. })), "{events:?}");
+    let off =
+        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 21, chain_ref: "0x15:0".into() };
+    seq.sequence(off).unwrap().expect("admitted");
+    assert!(!crate::sequencer::turns::runs_daily_turns(&seq.engine));
+    seq.flush().unwrap();
+    (dir, clock)
+}
 
 /// A staked log under the dev config's ECDSA key alone, with rotation on and two elections mirrored, the first naming
 /// the key in effect and the second, another address, `second_after` after it and waiting behind it; the staking
 /// mirror's frontier past the first's time and the clock two minutes past it: the log's directory, the clock and the
 /// second's address.
 fn waiting_elections(name: &str, second_after: Millis) -> (PathBuf, Arc<TestClock>, AccountId) {
-    let (dir, clock) = staked_log(name, Some(FRONTIER));
     let classical = crate::test_support::classical_dev_operator();
-    let mut seq = recover_installed(&dir, clock.clone(), classical, None).unwrap();
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    let first_at = clock.now_ms() + NOTICE_MS + 3_600_000;
     let next = address(INSTALLED_SEED);
-    let election = |epoch: u64, admin_key, effective_at| {
-        let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
-        let block = 11 + epoch;
-        Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref })
-    };
+    let (dir, clock) = waiting_elections_of(name, classical, [(classical.address, 0), (next, second_after)]);
+    (dir, clock, next)
+}
+
+/// A staked log recording `recorded`, with rotation on and two elections mirrored, of the `(key, after)` pairs: each
+/// naming its key `after` the first's time, the second waiting behind the first; the staking mirror's frontier a minute
+/// past the first's time and the clock two minutes past it.
+fn waiting_elections_of(
+    name: &str,
+    recorded: Operator,
+    elections: [(AccountId, Millis); 2],
+) -> (PathBuf, Arc<TestClock>) {
+    let (dir, clock) = staked_log_recording(name, (Some(FRONTIER), None), recorded, |_| {});
+    let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    // Two hours off a staking epoch's end, which the frontier would pass with the elections' times.
+    let first_at = clock.now_ms() + NOTICE_MS + 3 * 3_600_000;
+    let [(first, _), (second, second_after)] = elections;
     let switch =
         Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
-    for cmd in [switch, election(1, classical.address, first_at), election(2, next, first_at + second_after)] {
+    for cmd in [switch, elected(1, first, first_at), elected(2, second, first_at + second_after)] {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
     }
-    assert_eq!(seq.engine.operator_bounds().rotation, None, "the first election names the key in effect");
+    let pending = seq.engine.operator_bounds().rotation.map(|rotation| rotation.address);
+    assert_eq!(pending, (first != recorded.address).then_some(first), "the first election's handover is pending");
     clock.advance(Duration::from_millis((first_at + 120_000 - clock.now_ms()) as u64));
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let block_time = Some(first_at + 60_000);
-    let progress =
-        Command::StakingProgress { block: 14, block_hash: B256::repeat_byte(2), block_time, named_turn: None };
-    seq.sequence(progress).unwrap().expect("admitted");
+    // The frontier passes the staking epochs ended before the first election's time, whose closes a `Tick` takes, and
+    // only then the elections' times, so nothing else falls due with them.
+    let progress = |block: u64, time| {
+        let block_hash = B256::repeat_byte(block as u8);
+        Command::StakingProgress { block, block_hash, block_time: Some(time), named_turn: None }
+    };
+    for cmd in [progress(14, first_at - 1), Command::Tick, progress(15, first_at + 60_000)] {
+        seq.sequence(cmd).unwrap().expect("admitted");
+    }
     seq.flush().unwrap();
-    (dir, clock, next)
+    (dir, clock)
+}
+
+/// The registry's election at `epoch` of `admin_key`, taking effect at `effective_at` on chain, as mirrored.
+fn elected(epoch: u64, admin_key: AccountId, effective_at: Millis) -> Command {
+    let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
+    let block = 11 + epoch;
+    Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref })
 }
 
 /// Whether the log in `dir` records the operator's ML-DSA-65 key id.
@@ -414,3 +406,6 @@ fn recover_as(dir: &Path, operator: Operator) -> anyhow::Result<Sequencer> {
     seq.trust(trusted_now())?;
     Ok(seq)
 }
+
+mod replies;
+mod votes;

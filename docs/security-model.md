@@ -217,9 +217,12 @@ of its choosing. The bounds are:
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
   signs nothing. Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, an
   address and a nonzero ML-DSA-65 key id, other than the pair in effect, so a rotation can keep the
-  address and replace only the ML-DSA-65 key. Before the log records the id, the trading server keeps
-  a rotation that names an ML-DSA-65 key id out of the log, where the release before would read it
-  without the id. No handover then clears the id. From V108, an
+  address and replace only the ML-DSA-65 key. Before the log records the id, the admin route and
+  `engine admin` keep a signed rotation that names an ML-DSA-65 key id out of the log, where the
+  release before would read it without the id. A passed vote mirrored from the chain cannot be
+  refused, so a vote that carries such a rotation enters the log and the engine refuses it, while the
+  release before reads that entry otherwise, as it reads any command a later release adds. A
+  two-thirds vote of the rotation set for a command that both releases refuse is the limit of that. No handover then clears the id. From V108, an
   election, an installation or a daily turn that names another address alone is refused when it
   comes due, with the event `election_refused`, `installation_refused` or `turn_refused`, each of
   several that come due at once with its own event, in order. The pair in
