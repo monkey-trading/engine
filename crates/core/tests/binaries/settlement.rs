@@ -225,8 +225,12 @@ fn each_strike_logs_the_root_over_its_holders_payouts_and_their_sum_and_a_replay
     let empty = strikes.iter().find(|s| s.holders == 0).expect("a strike nobody held");
     assert_eq!((empty.paid, empty.payouts_root), (Fixed::ZERO, engine_core::eip712::B256::ZERO));
 
-    // Two replays of the log agree with each other and with the live engine at the command that settled.
-    let settles_at = h.log.iter().position(|sequenced| sequenced.ts >= expiry).expect("the command at the expiry");
+    // Two replays of the log agree with each other and with the live engine at the command that settled: the tick.
+    let settles_at = h
+        .log
+        .iter()
+        .position(|sequenced| sequenced.ts >= expiry && sequenced.cmd == Command::Tick)
+        .expect("the tick at the expiry");
     let replays: Vec<_> = (0..2)
         .map(|_| {
             let mut engine = engine_core::Engine::new();

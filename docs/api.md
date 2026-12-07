@@ -143,7 +143,7 @@ maximum `limit`.
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
-| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command settled, with their proof |
+| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command paid, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
 | GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
@@ -789,7 +789,7 @@ use.
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
-| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command settled, with their proof |
+| GET | `/v1/accounts/{address}/binary-payouts/{seq}` | An account's payouts at the binary strikes one command paid, with their proof |
 | GET | `/v1/accounts/{address}/proof` | A proof of an account's balance and positions |
 | GET | `/v1/accounts/{address}/preview` | What a market order of an exact size would do now |
 | GET | `/v1/accounts/{address}/preview/multi` | What a multi-leg order of exact sizes would do now |
@@ -974,11 +974,12 @@ each position's charge as a `financing` event. The server derives those events f
 rather than reading them from the log, and gives each one an index past every event the command
 logged, so its cursor sorts after them.
 
-A binary strike's settlement works the same way. It logs a single `binary_settled` event that names the number of
-holders, the total paid to them and the root of a Merkle tree over their payouts. The history lists each holder's
-payout as a `binary_payout` event, with the `market`, the contracts held in `qty` (positive for yes and negative for
-no) and the `payout` paid into the account's cash. The server derives those events from the settlement, and gives
-each one an index past every event the command logged and past its `financing` events.
+A binary strike's settlement works the same way. Each command that settles the strike or pays some of its holders
+logs a single `binary_settled` event that names the number of holders it paid, zero for a strike nobody held, the
+total paid to them and the root of a Merkle tree over their payouts. The history lists each holder's payout as a `binary_payout` event, with the `market`, the
+contracts held in `qty` (positive for yes and negative for no) and the `payout` paid into the account's cash. The
+server derives those events from the settlement, and gives each one an index past every event the command logged and
+past its `financing` events.
 
 Each `binary_filled` and `binary_payout` event also carries `question`, which names the bet the row is on, so a
 client can show it once the strike has settled and left `GET /v1/binaries`. The server keeps each strike's terms from
@@ -1026,25 +1027,25 @@ a proof against a root, and
 [`crates/core/src/financing/commitment.rs`](../crates/core/src/financing/commitment.rs) defines the
 leaf and node hashes.
 
-The route answers only once the command is durable in the log. The server keeps the charges of the
-newest sixteen commands that ran a rollover or a binary settlement, which is a week of each, and stores older
-ones for the period that `history.retention` sets. It answers 404 for a command that is not yet durable, that
-charged nothing, or whose charges it no longer holds, and, after a start from a daily snapshot, for
-a command before those the start checked, since the server proves stored charges only against the
-log it checked. A replay of the public log derives those charges again.
+The route answers only once the command is durable in the log. The server keeps the charges of the newest sixteen
+commands that ran a rollover or paid binary holders, a week of each while no expiry takes more than one command to
+pay, and stores older ones for the period that `history.retention` sets. It answers 404 for a command that is not yet
+durable, that charged nothing, or whose charges it no longer holds, and, after a start from a daily snapshot, for a
+command before those the start checked, since the server proves stored charges only against the log it checked. A
+replay of the public log derives those charges again.
 
 ### Binary payouts
 
 `GET /v1/accounts/{address}/binary-payouts/{seq}` returns the account's payout at each binary strike that the
-command at `seq` settled. Each payout comes with a proof, so a client can check it against the public log without
-seeing any other holder's payout. The answer holds `seq` and `settlements`, one entry for each strike:
+command at `seq` paid holders of. Each payout comes with a proof, so a client can check it against the public log
+without seeing any other holder's payout. The answer holds `seq` and `settlements`, one entry for each strike:
 
 | Field | Meaning |
 | --- | --- |
 | `event` | Where the strike's `binary_settled` event sits in the log, written `<seq>:<index>`. |
 | `market` | The strike's market. |
-| `root` | The root that `binary_settled` logs over every holder's payout, zero when nobody held the strike. |
-| `proof` | The account's payout and its path to `root`, or `null` when the account held no contract of the strike. |
+| `root` | The root that `binary_settled` logs over the payouts of every holder the command paid, zero when it paid none. |
+| `proof` | The account's payout and its path to `root`, or `null` when the command paid the account nothing at the strike. |
 
 A proof holds the `account`, the `market`, the contracts held in `qty`, the `payout`, the leaf's `index` among the
 holders in ascending order, their `count`, and the `siblings` from the leaf up. `BinaryPayoutProof::verify` in
@@ -1052,7 +1053,7 @@ holders in ascending order, their `count`, and the `siblings` from the leaf up. 
 [`crates/core/src/binary/payouts.rs`](../crates/core/src/binary/payouts.rs) defines the leaf and node hashes.
 
 The route keeps and stores payouts as the financing route keeps and stores charges, and answers 404 in the same
-cases, and for a command that settled no strike anybody held.
+cases, and for a command that paid no holder.
 
 ### Proof of an account
 
@@ -1391,11 +1392,22 @@ no position map: each answers that the market is a binary. An order that the bin
 | --- | --- |
 | `binary_unavailable` | The rejection's `reason` says why: the strike is past its cut-off, the volatility level is missing or stale, the underlying has no index, the quote's spread would pass the expiry's largest, the quoted price moved past the order's bound, the order would turn yes into no or no into yes, the order adds while the market or its underlying is reduce-only, the price is more than the account's withdrawable cash, or a cap is reached. |
 
-When an expiry settles, its first command carries `binary_settled` for each strike, with the `average` the index
-settled at, `yes`, `void`, the number of `holders`, the total `paid` and the `payouts_root` over the holders'
-payouts. Each holder's history lists its `binary_payout`, with the contracts and the `payout` paid into its cash,
-and [Binary payouts](#binary-payouts) proves it against the root. The engine lists a ladder with `binary_listed`
-for each strike.
+An expiry settles in the `tick` commands the server sequences on its timer, four a second, from the first at or after
+the expiry, so its payouts arrive within a `tick` or a few of it. Each `tick` pays at most 50,000 holders: the
+expiries due in order of underlying, then of expiry time, then the daily before the weekly, each expiry's strikes in
+order of market id and each strike's holders in order of account, and the next `tick` goes on from the first holder
+left, so prices and orders are handled between them. Until a holder is paid, the account read's `binaries` still
+lists its holding, with its `contracts`, `paid_per_contract` and `payout_if_wins` and without `sell_back`; once it is
+paid the holding is gone and the payout is in `balance`. A `tick` carries `binary_settled` for each strike it settled
+or paid holders of, with the `average` the index settled at, `yes`, `void`, the number of `holders` it paid, 0 for a
+strike nobody held, the total `paid` to them and the `payouts_root` over their payouts, and with `remaining`, the
+holders it left for the next `tick`, when there are any. A strike whose holders are not all paid stays in `GET /v1/binaries`, past its cut-off and with no
+prices, and from the first `tick` that settles after the expiry its mark, which values a holding not yet paid, is what
+a yes contract pays: 1 when yes won and 0 when no won, or its last mark when the bets are void; before that `tick`,
+and through a `tick` a catch-up defers, it keeps its last mid. Each
+holder's history lists its `binary_payout`, with the contracts and the `payout` paid into its cash, and
+[Binary payouts](#binary-payouts) proves it against the root of the `binary_settled` that paid it. The engine lists a
+ladder with `binary_listed` for each strike.
 
 `GET /v1/binaries` returns the binaries as the server's durable state holds them:
 

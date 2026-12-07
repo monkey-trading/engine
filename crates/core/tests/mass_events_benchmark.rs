@@ -1,13 +1,16 @@
 //! The commands that act on every holder of a market, or on every account, at once, on a launch-scale
 //! book (#907): 100k accounts at `ProtocolVersion::LATEST` on the production genesis's 34 markets
-//! (`common::launch_book`, dealt out by `Mix::proposal`), or for a binary expiry's settlement 100k accounts each
-//! holding one of its strikes, each case on a book of its own, since a mass event changes the book it runs on. Each prints its time and what it emitted as
+//! (`common::launch_book`, dealt out by `Mix::proposal`), or for a binary expiry's settlement 100k accounts with 360k
+//! holdings of its strikes between them, each case on a book of its own, since a mass event changes the book it
+//! runs on. Each prints its time and what it emitted as
 //! `MASS <case> us=<microseconds> events=<n> ...`, then its standing against #904's 500 ms bar as
-//! `LAUNCH bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar,
+//! `LAUNCH bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar, but for
+//! `mass_binary_settlement`, which the engine splits across commands and CI holds to the bar itself,
 //! scaled to the runner and run once more when it breaks it (`common::rerun`), except an activation and the
 //! first price after a relisting, which the owner accepted above it (#904) and which are only reported. Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
-//! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books).
+//! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
+//! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement).
 
 mod common;
 #[allow(dead_code)]

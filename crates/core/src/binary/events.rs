@@ -33,8 +33,10 @@ pub struct BinaryFilled {
     pub held: Fixed,
 }
 
-/// A binary settled or voided, once for the market, with its holders' payouts in aggregate: the per-holder rows are
-/// the command's derived output (`Engine::take_derived`), in account order, under `payouts_root` (`payouts`).
+/// A binary settled or voided, with the payouts of the holders the command paid in aggregate: the per-holder rows are
+/// the command's derived output (`Engine::take_derived`), in account order, under `payouts_root` (`payouts`). Before
+/// `V109` a command pays every holder of the strike; from it, each command that settles the strike or pays some of its
+/// holders logs one, `holders` 0 for a strike nobody held, naming the holders it leaves to the next.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BinarySettled {
     pub market: MarketId,
@@ -45,10 +47,18 @@ pub struct BinarySettled {
     /// Whether the yes side won; false for a void bet, which refunds both sides.
     pub yes: bool,
     pub void: bool,
-    /// The accounts that held contracts, each paid one row.
+    /// The holders the command paid, each one row.
     pub holders: u64,
-    /// What the holders were paid in all.
+    /// What they were paid in all.
     pub paid: Fixed,
-    /// The root over the holders' payouts; zero when none held contracts.
+    /// The root over their payouts; zero when it paid none.
     pub payouts_root: B256,
+    /// From `V109`, the holders left for later commands to pay; the strike is settled once none are. Left out of the
+    /// encoding while zero, as it always is before `V109`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub remaining: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }

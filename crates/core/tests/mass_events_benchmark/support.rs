@@ -21,8 +21,8 @@ pub const BAR_US: u128 = 500_000;
 pub const GUARD_US: u128 = 3_000_000;
 
 thread_local! {
-    /// The cases over the guard so far in this test, which `finish` fails it for once every case has
-    /// printed. Each test runs on its own thread, so one's excess is never another's.
+    /// The cases over the guard, or a held case over the bar, so far in this test, which `finish` fails it for once
+    /// every case has printed. Each test runs on its own thread, so one's excess is never another's.
     static OVER_GUARD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -33,11 +33,21 @@ pub fn report(name: &str, us: u128, events: &[Event], extra: &str) {
 
 /// As `report`, for a runner whose scale is `permille` thousandths.
 pub fn report_at(name: &str, us: u128, events: &[Event], extra: &str, permille: u128) {
+    report_limited(name, us, events, extra, scaled_with(GUARD_US, permille));
+}
+
+/// As `report`, held to the bar itself, scaled to the runner, rather than the guard: for a case the engine splits
+/// across commands so that each stays inside it.
+pub fn report_held(name: &str, us: u128, events: &[Event], extra: &str) {
+    report_limited(name, us, events, extra, scaled_with(BAR_US, runner_permille()));
+}
+
+/// Prints `name`'s time and what it emitted and its standing against the bar, and notes it if over `limit_us`.
+fn report_limited(name: &str, us: u128, events: &[Event], extra: &str, limit_us: u128) {
     println!("MASS {name} us={us} events={} {} {extra}", events.len(), tally(events));
     noted(name, us, BAR_US);
-    let guard = scaled_with(GUARD_US, permille);
-    if us > guard {
-        OVER_GUARD.with_borrow_mut(|over| over.push(format!("{name} took {us}us against {guard}us")));
+    if us > limit_us {
+        OVER_GUARD.with_borrow_mut(|over| over.push(format!("{name} took {us}us against {limit_us}us")));
     }
 }
 

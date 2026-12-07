@@ -492,8 +492,8 @@ impl Engine {
             self.process_withdrawal_queue(&mut events);
         }
         self.process_notes(&mut events);
-        // From `V107` the binaries past their expiry settle, then the next ladders list.
-        self.settle_binaries(&mut events);
+        // From `V107` the binaries past their expiry settle, from `V109` in `Tick`s only, then the next ladders list.
+        self.settle_binaries(&sequenced.cmd, &mut events);
         self.list_binaries(&mut events);
         Ok(events)
     }

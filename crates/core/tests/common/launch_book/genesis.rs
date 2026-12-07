@@ -10,7 +10,7 @@ use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
 use engine_core::market::MarketSpec;
 use engine_core::notes::NoteTerms;
-use engine_core::params::ProtocolParams;
+use engine_core::params::{ProtocolParams, Rollover};
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::session::Schedule;
@@ -106,17 +106,19 @@ pub fn production_harness_at(
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
 ) -> Harness {
-    production_harness_with(version, origin, at, always_open, weekend_margins, false)
+    production_harness_with(version, origin, at, always_open, weekend_margins, false, None)
 }
 
 /// The harness `mix` names.
 pub fn production_harness_for(mix: &Mix) -> Harness {
     let Mix { version, origin, at, always_open, binaries, .. } = mix;
-    production_harness_with(*version, *origin, *at, *always_open, &mix.weekend_margins, *binaries)
+    let rollover = mix.rollover.clone();
+    production_harness_with(*version, *origin, *at, *always_open, &mix.weekend_margins, *binaries, rollover)
 }
 
 /// `production_harness_at` with the genesis's binary options parameters kept when `binaries` is set, and left out
-/// otherwise: the book trades with no volatility level to set, which a node would page for, `binary_vol_stale`.
+/// otherwise: the book trades with no volatility level to set, which a node would page for, `binary_vol_stale`. A
+/// `rollover` replaces the genesis's rollover time.
 pub fn production_harness_with(
     version: ProtocolVersion,
     origin: Option<Origin>,
@@ -124,10 +126,14 @@ pub fn production_harness_with(
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
     binaries: bool,
+    rollover: Option<Rollover>,
 ) -> Harness {
     let mut genesis = load().genesis;
     if !binaries {
         genesis.params.binaries = None;
+    }
+    if let Some(rollover) = rollover {
+        genesis.params.rollover = rollover;
     }
     let mut h = Harness::empty();
     h.ts = at;

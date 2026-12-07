@@ -7,6 +7,16 @@
 //! (5 of 30 minutes), or for all of it, voids every strike of the expiry: each holder is refunded what it paid.
 //! Each strike logs one `BinarySettled` with its holders' count, what they were paid and the root over their
 //! payouts (`payouts`); each holder's payout is a row of the command's derived output (`Engine::take_derived`).
+//!
+//! Before `V109` the first command at or after an expiry settles it whole. From `V109` only a `Tick` settles, and it
+//! pays at most `MAX_BINARY_PAYOUTS_PER_COMMAND` holders: the expiries due by underlying, time and kind, a daily before
+//! a weekly, each one's strikes by market id and each strike's holders by account, the next `Tick` going on from the
+//! first holder left unpaid, so the prices and requests sequenced between two `Tick`s wait behind one bound's payouts
+//! at most. Each command that settles a strike or pays some of its holders logs a `BinarySettled` for them, `holders`
+//! 0 for a strike nobody held, which names how many it leaves; the strike stays listed until its last holder is paid, its market's book counting only the holders left,
+//! and the expiry's window stays until its last strike leaves. Each `Tick` first marks every strike due that is not
+//! void at what a yes contract pays, 1 or 0, so the house's NAV and the vault's exit value a holding at its payout
+//! whichever command pays it; a void strike keeps its mark, as its refunds differ by holder.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,10 +25,14 @@ use super::order::collateral;
 use super::payouts::root_of;
 use super::{BinaryPayoutRow, BinarySettled, BinaryUnderlying};
 use crate::Fixed;
+use crate::command::Command;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis};
+
+/// From `V109`, the most holders one command pays at the settlement of binaries.
+pub const MAX_BINARY_PAYOUTS_PER_COMMAND: usize = 50_000;
 
 /// An underlying's expiry of one kind: what settles together.
 type Due = (MarketId, Millis, ExpiryKind);
@@ -67,10 +81,16 @@ impl Engine {
         due
     }
 
-    /// From `V107`, settles every expiry that has passed: pays or voids each of its strikes, emits each strike's
-    /// outcome over its holders' payouts, derives each payout's row, and removes the markets and the window.
-    pub(crate) fn settle_binaries(&mut self, events: &mut Vec<Event>) {
+    /// From `V107`, settles the expiries that have passed: pays or voids each of their strikes, emits each strike's
+    /// outcome over its holders' payouts, derives each payout's row, and removes the markets and the windows. From
+    /// `V109` only a `Tick` settles, at most `MAX_BINARY_PAYOUTS_PER_COMMAND` holders, once every strike due is marked
+    /// at what it pays.
+    pub(crate) fn settle_binaries(&mut self, cmd: &Command, events: &mut Vec<Event>) {
         if self.protocol_version < ProtocolVersion::V107 || self.binaries.windows.is_empty() {
+            return;
+        }
+        let split = self.protocol_version >= ProtocolVersion::V109;
+        if split && !matches!(cmd, Command::Tick) {
             return;
         }
         let due = self.due_binaries();
@@ -88,37 +108,59 @@ impl Engine {
         if expired.is_empty() {
             return;
         }
-        // The holders of the due markets, from each market's own index.
-        let ids: BTreeSet<MarketId> = due.values().flatten().copied().collect();
-        let mut held: BTreeMap<(MarketId, AccountId), crate::account::Position> = BTreeMap::new();
-        for market in &ids {
-            for account in &self.markets[market].binary_holders {
-                if let Some(holding) = self.accounts.get(account).and_then(|acct| acct.binaries.get(market)) {
-                    held.insert((*market, *account), *holding);
-                }
+        // The windows are counted to their expiries, so each outcome is fixed whichever command settles it.
+        let outcomes: Vec<(Due, bool, Option<Fixed>)> = expired
+            .into_iter()
+            .map(|key| {
+                let (underlying, expiry, kind) = key;
+                let window = self.binaries.windows[&underlying][&expiry][&kind];
+                (key, window.void(window.window_ms), window.average())
+            })
+            .collect();
+        let markets = |key: &Due| due.get(key).map_or(&[][..], Vec::as_slice);
+        if split {
+            for (key, void, average) in &outcomes {
+                self.mark_settling(markets(key), *void, *average);
             }
         }
-        self.derived.binary_payouts.reserve(held.len());
-        for (underlying, expiry, kind) in expired {
-            let window = self.binaries.windows.get_mut(&underlying).and_then(|windows| {
-                let kinds = windows.get_mut(&expiry)?;
-                let window = kinds.remove(&kind);
+        let mut budget = if split { MAX_BINARY_PAYOUTS_PER_COMMAND } else { usize::MAX };
+        for ((underlying, expiry, kind), void, average) in outcomes {
+            let mut settled = true;
+            for market in markets(&(underlying, expiry, kind)) {
+                if budget == 0 {
+                    settled = false;
+                    break;
+                }
+                settled = self.settle_market(*market, void, average, &mut budget, events);
+            }
+            if settled {
+                let windows = self.binaries.windows.get_mut(&underlying).expect("an expired window is held");
+                let kinds = windows.get_mut(&expiry).expect("an expired window is held");
+                kinds.remove(&kind);
                 if kinds.is_empty() {
                     windows.remove(&expiry);
                 }
-                window
-            });
-            if self.binaries.windows.get(&underlying).is_some_and(BTreeMap::is_empty) {
-                self.binaries.windows.remove(&underlying);
-            }
-            let (Some(window), Some(markets)) = (window, due.get(&(underlying, expiry, kind))) else { continue };
-            let void = window.void(window.window_ms);
-            let average = window.average();
-            for market in markets {
-                self.settle_market(*market, void, average, &held, events);
+                if windows.is_empty() {
+                    self.binaries.windows.remove(&underlying);
+                }
             }
         }
         self.prune_binary_models();
+    }
+
+    /// From `V109`, marks `markets`, the strikes of an expiry past, at what a yes contract of each pays: 1 when the
+    /// average is at or above its strike, else 0. A void expiry's strikes keep their marks.
+    fn mark_settling(&mut self, markets: &[MarketId], void: bool, average: Option<Fixed>) {
+        if void {
+            return;
+        }
+        for market in markets {
+            let strike = self.markets[market].spec.binary.as_ref().expect("a due market is a binary").strike;
+            let pays = if yes_wins(void, average, strike) { Fixed::from_int(1) } else { Fixed::ZERO };
+            if self.markets[market].mark != Some(pays) {
+                self.markets.get_mut(market).expect("a due market is listed").mark = Some(pays);
+            }
+        }
     }
 
     /// Drops the frozen models no listed series names and the parameters do not hold.
@@ -145,37 +187,49 @@ impl Engine {
         }
     }
 
-    /// Settles one strike at `average`, or refunds it when `void`, and removes its market: each holder's payout is
-    /// a derived row, in account order, under the strike's `BinarySettled` and the root over the rows.
+    /// Pays `market`'s holders at `average`, or refunds them when `void`, in account order and at most `budget` of
+    /// them, which it spends: each payout is a derived row, in account order, under the strike's `BinarySettled` for
+    /// the holders paid and the root over their rows, which names the holders left. Removes the market once none is
+    /// left, and returns whether it did.
     fn settle_market(
         &mut self,
         market: MarketId,
         void: bool,
         average: Option<Fixed>,
-        held: &BTreeMap<(MarketId, AccountId), crate::account::Position>,
+        budget: &mut usize,
         events: &mut Vec<Event>,
-    ) {
+    ) -> bool {
         let spec = self.markets[&market].spec.binary.clone().expect("a due market is a binary");
-        let yes = !void && average.is_some_and(|average| average >= spec.strike);
+        let yes = yes_wins(void, average, spec.strike);
+        let paying: Vec<AccountId> = self.markets[&market].binary_holders.iter().take(*budget).copied().collect();
+        *budget -= paying.len();
         let first = self.derived.binary_payouts.len();
         let mut paid = Fixed::ZERO;
-        for ((_, account), holding) in held.range((market, AccountId([0; 20]))..).take_while(|((m, _), _)| *m == market)
-        {
+        for account in paying {
+            let state = self.markets.get_mut(&market).expect("a due market is listed");
+            state.binary_holders.remove(&account);
+            let Some(holding) = self.accounts.get(&account).and_then(|acct| acct.binaries.get(&market)).copied() else {
+                continue;
+            };
+            // The market's book keeps the holders left, for the house's NAV and the exit.
+            state.set_strike_book(state.strike_book().without(&holding));
             let payout = match (void, holding.qty.is_positive(), yes) {
-                (true, _, _) => collateral(holding),
+                (true, _, _) => collateral(&holding),
                 (false, true, true) | (false, false, false) => holding.qty.abs(),
                 _ => Fixed::ZERO,
             };
-            let acct = self.accounts.get_mut(account).expect("a holder is an account");
+            let acct = self.accounts.get_mut(&account).expect("a holder is an account");
             acct.balance += payout;
             acct.binaries.remove(&market);
             self.house_cash -= payout;
             paid += payout;
-            self.record_binary(*account, market);
-            self.markets.get_mut(&market).expect("a due market is listed").binary_holders.remove(account);
-            self.derived.binary_payouts.push(BinaryPayoutRow { account: *account, market, qty: holding.qty, payout });
+            self.record_binary(account, market);
+            self.derived.binary_payouts.push(BinaryPayoutRow { account, market, qty: holding.qty, payout });
         }
-        self.markets.remove(&market);
+        let remaining = self.markets[&market].binary_holders.len();
+        if remaining == 0 {
+            self.markets.remove(&market);
+        }
         let rows = &self.derived.binary_payouts[first..];
         let holders = rows.len();
         events.push(Event::BinarySettled(BinarySettled {
@@ -188,11 +242,18 @@ impl Engine {
             holders: holders as u64,
             paid,
             payouts_root: root_of(rows.iter().map(BinaryPayoutRow::leaf).collect()),
+            remaining: remaining as u64,
         }));
         // A payout pays an account's debt first, and what is left once it holds no bet is written off.
         for index in first..first + holders {
             let account = self.derived.binary_payouts[index].account;
             self.settle_bad_debt(account, events);
         }
+        remaining == 0
     }
+}
+
+/// Whether a strike at `strike` pays its yes side: the expiry is not void and its average is at or above the strike.
+fn yes_wins(void: bool, average: Option<Fixed>, strike: Fixed) -> bool {
+    !void && average.is_some_and(|average| average >= strike)
 }

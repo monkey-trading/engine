@@ -10,7 +10,8 @@
 # capacity itself fills; a binary's order preview, quote ladder and position map each answer that it has none; a
 # level eleven minutes old stops trading in every strike and the read says so, a new one restarts it, and forty
 # minutes before the daily's expiry its strikes take no order; BTC-USD priced every second through the daily's 30
-# minute settlement window settles the yes strike and the no one and pays each holder, the history listing each
+# minute settlement window, the tick at the expiry, and no price, settles the yes strike and the no one and pays each
+# holder, the history listing each
 # payout and the payouts read proving it against its strike's logged root, and the strikes leave the read; and the
 # public log's replay and a restart report the same accounts and root. Then the volatility worker
 # (`engine admin sync-binary-vol --watch`) against a loopback stand-in for its source and a node: a level read and

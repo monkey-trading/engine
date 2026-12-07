@@ -61,6 +61,37 @@ async fn a_command_that_settled_nothing_held_is_not_found_by_this_read_nor_a_set
     assert!(matches!(read(&state, account(1), 10).await, Err(ApiError::NotFound)), "not durable yet");
 }
 
+#[tokio::test]
+async fn a_strike_paid_over_two_commands_proves_each_holder_against_the_root_of_the_command_that_paid_it() {
+    // One strike's holders paid by two commands: the first leaves two of them, the second pays those.
+    let (first, second) = (rows(7, &[1, 2]), rows(7, &[3, 4]));
+    let commands = [(9, settled_leaving(7, &first, 2), first.clone()), (10, settled(7, &second), second.clone())];
+    let (state, kept, flushed) = state();
+    for (seq, event, paid) in &commands {
+        let output = DerivedOutput { financing: Vec::new(), binary_payouts: paid.clone() };
+        // The stored rows check against the logged root as the kept ones do.
+        let checked = Derived::checked(*seq, std::slice::from_ref(event), output.clone()).unwrap();
+        assert!(checked.is_some(), "seq {seq}'s rows prove against its own root");
+        kept.send_modify(|kept| {
+            kept.keep(*seq, Derived::of(*seq, std::slice::from_ref(event), output).unwrap().unwrap())
+        });
+    }
+    flushed.send_modify(|manifest| manifest.flushed = Some(Offset::start_of(11)));
+    let roots = [PayoutsTree::new(&first).root(), PayoutsTree::new(&second).root()];
+    assert_ne!(roots[0], roots[1]);
+    for (seed, paid_at) in [(1, 9), (2, 9), (3, 10), (4, 10)] {
+        for (seq, root) in [(9, roots[0]), (10, roots[1])] {
+            let view = read(&state, account(seed), seq).await.expect("kept and durable");
+            let [settlement] = &view.settlements[..] else { panic!("one settlement at seq {seq}: {view:?}") };
+            assert_eq!((settlement.market, settlement.root), (7, root));
+            match &settlement.proof {
+                Some(proof) => assert!(seq == paid_at && proof.verify(root) && proof.account == account(seed)),
+                None => assert_ne!(seq, paid_at, "account {seed} is proven where it was paid"),
+            }
+        }
+    }
+}
+
 // ── Helpers ──
 
 /// An API state whose kept rows and published manifest the test sets.
@@ -97,6 +128,11 @@ fn rows(market: MarketId, seeds: &[u8]) -> Vec<BinaryPayoutRow> {
 
 /// The `binary_settled` a strike over `rows` logs.
 fn settled(market: MarketId, rows: &[BinaryPayoutRow]) -> Event {
+    settled_leaving(market, rows, 0)
+}
+
+/// The `binary_settled` a command that pays `rows` of a strike logs, leaving `remaining` of its holders.
+fn settled_leaving(market: MarketId, rows: &[BinaryPayoutRow], remaining: u64) -> Event {
     Event::BinarySettled(BinarySettled {
         market,
         strike: Fixed::ONE,
@@ -107,5 +143,6 @@ fn settled(market: MarketId, rows: &[BinaryPayoutRow]) -> Event {
         holders: rows.len() as u64,
         paid: rows.iter().map(|row| row.payout).sum(),
         payouts_root: PayoutsTree::new(rows).root(),
+        remaining,
     })
 }

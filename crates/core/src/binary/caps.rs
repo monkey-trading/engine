@@ -9,7 +9,9 @@
 //! larger side whatever the premiums.
 
 use super::BinarySpec;
+use super::order::collateral;
 use crate::Fixed;
+use crate::account::Position;
 use crate::engine::{Engine, MarketState};
 use crate::fixed::Rounding;
 use crate::types::MarketId;
@@ -32,6 +34,16 @@ impl StrikeBook {
     fn no_loss(&self) -> Fixed {
         self.no - self.no_paid
     }
+
+    /// The book without `holding`: its contracts and the premium behind them.
+    pub(crate) fn without(self, holding: &Position) -> StrikeBook {
+        let premium = collateral(holding);
+        if holding.qty.is_positive() {
+            StrikeBook { yes: self.yes - holding.qty, yes_paid: self.yes_paid - premium, ..self }
+        } else {
+            StrikeBook { no: self.no + holding.qty, no_paid: self.no_paid - premium, ..self }
+        }
+    }
 }
 
 impl MarketState {
@@ -40,6 +52,14 @@ impl MarketState {
     pub(crate) fn strike_book(&self) -> StrikeBook {
         let no = -self.client_cost;
         StrikeBook { yes: self.client_qty + no, no, yes_paid: self.binary_yes_paid, no_paid: self.binary_no_paid }
+    }
+
+    /// Sets the holdings of a binary market to `book`, in the exit's convention: yes held at entry 0 and no at entry 1.
+    pub(crate) fn set_strike_book(&mut self, book: StrikeBook) {
+        self.client_qty = book.yes - book.no;
+        self.client_cost = -book.no;
+        self.binary_yes_paid = book.yes_paid;
+        self.binary_no_paid = book.no_paid;
     }
 }
 

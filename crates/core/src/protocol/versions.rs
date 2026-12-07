@@ -632,4 +632,11 @@ pub enum ProtocolVersion {
     /// election, installation or turn naming an admin address alone is refused, and so is a handover to one still
     /// pending from before, so no change clears the id.
     V108,
+    /// A binary expiry's settlement split across commands (`binary::settle`): only a `Tick` settles, and it pays at
+    /// most `MAX_BINARY_PAYOUTS_PER_COMMAND` holdings, in order of underlying, expiry, strike and account, the next
+    /// `Tick` going on from the first left unpaid. A strike stays listed until its last holder is paid, with its clients'
+    /// holdings counting only those left, marked at what it pays unless void from the first `Tick` that settles after its
+    /// expiry, and each command that settles it or pays some of its holders logs a `BinarySettled` for them, `holders` 0
+    /// for a strike nobody held, naming how many remain.
+    V109,
 }

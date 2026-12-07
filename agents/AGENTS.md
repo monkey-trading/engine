@@ -209,7 +209,13 @@ an index: load only the rule whose hint matches the current action.
   expiry settles at the time-weighted mean of the index over its window, counted as each command passes, with the quotes'
   freshness bounding what counts as present, voiding every strike and refunding what was paid when the index was missing
   for more than a sixth of the window; the markets, holdings and windows are then removed (`settle.rs`), each strike settling under one
-  `binary_settled` event with its holders, their total and a keccak Merkle root over their payouts (`payouts.rs`, `BinaryPayoutProof`), each payout a
+  `binary_settled` event with its holders, their total and a keccak Merkle root over their payouts (`payouts.rs`, `BinaryPayoutProof`); from `V109`
+  only the `Tick`s from the expiry settle it, each paying at most `MAX_BINARY_PAYOUTS_PER_COMMAND` (50,000) holders by underlying, expiry, the
+  daily before the weekly, strike id and account, the next going on from the first left, after the rollover, close-out checks and notes' work
+  of its command, and each command that pays some of a strike's holders logs one `binary_settled` for them naming the holders it leaves
+  (`remaining`): a strike part paid stays listed, its book counting the holders left and, unless void, marked from the first such `Tick` at what
+  a yes contract pays, so the NAV and the exit value a holding not yet paid at its payout, and the window stays until its last strike leaves
+  (`tests/binaries/split.rs`, and at 360k holdings `tests/mass_events_benchmark/binaries.rs`); each payout a
   derived row (`DerivedOutput::binary_payouts` beside V80's financing rows, `derived.rs`, `Engine::take_derived`), which the history index keeps
   as `binary_payout` entries stored as `<seq>.payouts` and `/v1/accounts/{address}/binary-payouts/{seq}` proves (`api/binary_payouts.rs`); the
   holders of a market are an index rebuilt from the accounts' holdings with the resting orders (`Engine::rebuild_resting`), and a level in force
@@ -466,7 +472,7 @@ an index: load only the rule whose hint matches the current action.
   verify-response`, which takes the ML-DSA key from `--pq-key`, `--attestation` or, for the alpha
   deployment, `--classical-only` (`PqKeyArgs`), and `engine verify-frames` (`verify/answers.rs`), which takes
   the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, the account history index (SQLite, derived from the log, with each command's derived rows after its logged
-  events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest eight commands' kept in memory
+  events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest sixteen commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
   retention (`history/derived/store.rs`, checked against the logged root when read), and the rest re-derived by a
   replay of the log, Warning `history_rows_replayed`), the
@@ -1794,12 +1800,12 @@ Run from the repo root:
 - Binary options price benchmark: `cargo test -p engine-core --test binaries_benchmark --locked -- --ignored --nocapture
   --test-threads=1` (the launch book with BTC-USD's and ETH-USD's ladders listed and 10,000 holders: a BTC price's p99 against
   200 us and a state root against 25 ms, scaled to the runner; `dev-scenario-tests` runs it)
-- Mass-event latency (#907: a binary expiry's settlement at 100k holdings (`mass_events_benchmark/binaries.rs`), the weekend gap's start at `WEEKEND_MARGINS`, a crash, a stress level change, a split and
+- Mass-event latency (#907: a binary expiry's settlement at 360k holdings, split across `Tick`s and held to the bar, and the 08:00 `Tick` that also closes an emission period and runs a rollover on the launch book (`mass_binary_settlement_at_a_period_close_and_rollover`), reported against it (`mass_events_benchmark/binaries.rs`), the weekend gap's start at `WEEKEND_MARGINS`, a crash, a stress level change, a split and
   a dividend, the MONKEY period close and the staking epoch close, the senior notes' accrual at an epoch's end and after a gap, an activation and V74's re-key, each on a launch-scale book of its own; an
   activation and the first price after a relisting are only reported against #904's 500 ms bar,
   and every case over it prints `OVER`): `cargo test -p engine-core --test
   mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_` (`MASS_ACCOUNTS` and `MASS_ORDERS`
-  scale it down), and what a price waits behind the weekend close-out and the crash through the sequencer:
+  scale it down, and `MASS_BINARY_HOLDINGS` sets the binary settlement's holdings), and what a price waits behind the weekend close-out and the crash through the sequencer:
   `cargo test -p engine-node --lib sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1`, and behind the
   daily rollover, the MONKEY period close and the notes' epoch accrual, with the rollover's apply and each part of its log entry at the latest
   version and the one before it (#933): `cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored

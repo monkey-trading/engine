@@ -585,9 +585,13 @@ can lose is the price you pay.
   yes ask, whatever you paid, so a sale can pay less than you paid.
 - **The cut-off.** From 45 minutes before expiry nothing trades in the expiry's strikes, until they settle.
 - **Settlement.** A bet settles at the average of the underlying's index over the last 30 minutes before expiry,
-  each moment counting as long as the index held. Each winning contract pays 1 USD into your cash at once, and the
-  strike leaves the market list. If the index was missing for more than 5 of the 30 minutes, every bet on the expiry
-  is void and refunds what its holder paid. Settlement is a deterministic result of the log and of the index the
+  each moment counting as long as the index held. Each winning contract pays 1 USD into your cash on the trading
+  server's first tick after the expiry, or within a few ticks: it ticks four times a second, and each tick pays at most
+  50,000 holdings, by strike and then by account, with prices and orders handled between ticks. Until your holding is
+  paid, your account still shows it, with its contracts, what you paid and what it pays if it wins, but no price to
+  sell it back at, and the strike stays in the list of binaries, past its cut-off. Once paid, the holding is gone and
+  the payout is in your cash. If the index was missing for more than 5 of the 30 minutes, every bet on the expiry is
+  void and refunds what its holder paid. Settlement is a deterministic result of the log and of the index the
   price feeds delivered. The host that runs the system controls when its feeds reach it, so it can leave the index
   missing for part of the window: for up to a sixth of it, which changes the average slightly, or for more, which
   voids the bets and refunds them.
@@ -608,7 +612,9 @@ can lose is the price you pay.
 - **Close-outs.** When an account is closed out, the bets it holds are sold back at the quote before any debt is
   written off. A bet in its cut-off waits for settlement, whose payout pays the debt first.
 - **The exit.** If the vault's exit is ever started, a bet you hold is paid at the yes price's mid: the yes price for a
-  yes contract and one less it for a no contract. That is half the spread above what selling it back would pay.
+  yes contract and one less it for a no contract. That is half the spread above what selling it back would pay. A bet
+  whose expiry has passed is paid what it wins, 1 USD a winning contract and nothing a losing one, once the trading
+  server has started settling after the expiry, and at its last mid before that or when the expiry is void.
 - **Terms.** The caps, spreads, ladders and bounds move only after a notice of at least seven days or a vote, and a
   cap or a ceiling lowered may take effect at once. A change applies to ladders listed after it, and a ladder keeps the pricing model it was listed with.
 

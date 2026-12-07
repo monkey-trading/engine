@@ -92,7 +92,7 @@ async fn dev_scenario_stress_parameters_and_a_markup_move_only_after_a_seven_day
     assert_eq!((logged.len(), applied), (8, 4), "{logged:?}");
     assert!(logged.iter().all(|(request, _)| request.auth.pq.is_some()), "every command carries both halves");
     let replayed = replay(&entries).unwrap().engine;
-    assert_eq!(replayed.protocol_version(), engine_core::protocol::ProtocolVersion::V108);
+    assert_eq!(replayed.protocol_version(), engine_core::protocol::ProtocolVersion::LATEST);
     assert_eq!(replayed.operator().copied(), Some(node.state.operator));
     assert_eq!(StressSettings::of(replayed.params().unwrap()), StressSettings::of(&wider));
     assert_eq!(replayed.markets()[&1].spec.financing.markup_bps.to_string(), markup);

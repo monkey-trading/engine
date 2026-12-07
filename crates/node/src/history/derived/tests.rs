@@ -215,6 +215,7 @@ fn settled(market: u32, rows: &[BinaryPayoutRow]) -> Event {
         holders: rows.len() as u64,
         paid: rows.iter().map(|row| row.payout).sum(),
         payouts_root: engine_core::binary::PayoutsTree::new(rows).root(),
+        remaining: 0,
     })
 }
 

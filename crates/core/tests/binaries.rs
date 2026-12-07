@@ -18,10 +18,15 @@ use engine_core::types::MarketId;
 /// A level of 45 vol points, in bps of one.
 pub const LEVEL: i64 = 4500;
 
-/// The access-screened `V107` setup (client 1 holding 100000, BTC priced at 100000) with the parameters naming
-/// binaries as they are after launch: by a notice of seven days, then applied.
+/// The access-screened setup at the latest version (client 1 holding 100000, BTC priced at 100000) with the parameters
+/// naming binaries as they are after launch: by a notice of seven days, then applied.
 pub fn launched(binaries: BinaryParams) -> (Harness, Client) {
-    let (mut h, client, _) = funded_at(ProtocolVersion::LATEST);
+    launched_at(ProtocolVersion::LATEST, binaries)
+}
+
+/// `launched` at `version`.
+pub fn launched_at(version: ProtocolVersion, binaries: BinaryParams) -> (Harness, Client) {
+    let (mut h, client, _) = funded_at(version);
     let at = h.ts + NOTICE_MS;
     h.operator_admin(AdminCommand::AnnounceParams(ParamsNotice {
         binaries: Some(Box::new(binaries.clone())),
@@ -82,5 +87,7 @@ mod marks;
 mod ranges;
 #[path = "binaries/settlement.rs"]
 mod settlement;
+#[path = "binaries/split.rs"]
+mod split;
 #[path = "binaries/trading.rs"]
 mod trading;
