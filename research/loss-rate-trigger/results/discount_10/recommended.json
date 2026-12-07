@@ -8,22 +8,22 @@
     "threshold": 0.0,
     "latency": {
      "operator": {
-      "crypto": 159822.78946774258,
-      "fx_indices": 63393.31361103645
+      "crypto": 159822.59091104032,
+      "fx_indices": 63393.003588962834
      },
      "fastest": {
-      "crypto": 78584.99708830814,
-      "fx_indices": 22979.910069475045
+      "crypto": 78584.75676389756,
+      "fx_indices": 22979.79768728574
      }
     },
-    "fire_share": 0.0,
-    "raised_share": 0.0,
-    "episodes_a_year": 0.0,
-    "episode_mean_hours": 0.0,
-    "daily_room_mean": 7382988.075417306,
-    "daily_room_p95": 9302188.234636402,
-    "daily_room_max": 11615222.368514419,
-    "window_room_max": 11941475.906573534,
+    "fire_share": 5.868544600938967e-05,
+    "raised_share": 4.8904538341158055e-06,
+    "episodes_a_year": 0.5140845070422535,
+    "episode_mean_hours": 0.08333333333333333,
+    "daily_room_mean": 7375997.5602831505,
+    "daily_room_p95": 9286686.765650153,
+    "daily_room_max": 11581285.477702955,
+    "window_room_max": 11918370.695978642,
     "stress": {
      "pre_opened": {
       "house_loss": 21101103.119595166,
@@ -57,45 +57,45 @@
     "threshold": 483183.8208,
     "latency": {
      "operator": {
-      "crypto": 159404.93817910168,
-      "fx_indices": 63342.656004209166
+      "crypto": 159380.0941589696,
+      "fx_indices": 63338.54304469933
      },
      "fastest": {
-      "crypto": 78426.24052281531,
-      "fx_indices": 22961.546819742296
+      "crypto": 78417.43861171207,
+      "fx_indices": 22960.055882697492
      }
     },
-    "fire_share": 0.0024647887323943664,
-    "raised_share": 0.0007991001564945227,
-    "episodes_a_year": 45.23943661971831,
-    "episode_mean_hours": 0.15473484848484848,
-    "daily_room_mean": 18983801.35856624,
-    "daily_room_p95": 20898599.9338364,
-    "daily_room_max": 23211634.067714415,
-    "window_room_max": 3100070.6706535155,
+    "fire_share": 0.002640845070422535,
+    "raised_share": 0.0008639801773604591,
+    "episodes_a_year": 48.83802816901408,
+    "episode_mean_hours": 0.15497076023391815,
+    "daily_room_mean": 18977418.626160085,
+    "daily_room_p95": 20883098.46485015,
+    "daily_room_max": 23177697.176902954,
+    "window_room_max": 3135666.610137158,
     "stress": {
      "pre_opened": {
-      "house_loss": 18508909.68927631,
-      "spells": 114,
-      "spells_raised": 100,
+      "house_loss": 19947304.449647322,
+      "spells": 118,
+      "spells_raised": 105,
       "largest_spell": 795885.3592223924,
       "by_market": {
        "BTC-USD": 7659202.809916527,
-       "ETH-USD": 10849706.879359785
+       "ETH-USD": 12288101.639730794
       },
-      "raised_minutes": 79.83333333333333,
+      "raised_minutes": 81.16666666666667,
       "run_raised": true
      },
      "per_spell": {
-      "house_loss": 1296519.619390189,
-      "spells": 152,
+      "house_loss": 1292376.003450872,
+      "spells": 149,
       "spells_raised": 0,
       "largest_spell": 567490.0107780424,
       "by_market": {
-       "BTC-USD": 3143465.053089954,
-       "ETH-USD": -1846945.4336997652
+       "BTC-USD": 3079611.9248414277,
+       "ETH-USD": -1787235.9213905553
       },
-      "raised_minutes": 29.666666666666668,
+      "raised_minutes": 27.5,
       "run_raised": false
      }
     }
@@ -108,33 +108,33 @@
     "threshold": 0.0,
     "latency": {
      "operator": {
-      "crypto": 158613.6879651008,
-      "fx_indices": 63105.69579928267
+      "crypto": 158855.63690625434,
+      "fx_indices": 63173.38395202006
      },
      "fastest": {
-      "crypto": 78089.00957873001,
-      "fx_indices": 22875.64936638206
+      "crypto": 78196.39931019346,
+      "fx_indices": 22900.18614438073
      }
     },
-    "fire_share": 0.005985915492957746,
-    "raised_share": 0.004537037037037037,
-    "episodes_a_year": 57.5774647887324,
-    "episode_mean_hours": 0.6902777777777778,
-    "daily_room_mean": 2363049.393571152,
-    "daily_room_p95": 3595065.9364868896,
-    "daily_room_max": 6091005.377227545,
-    "window_room_max": 6316117.874578953,
+    "fire_share": 0.004753521126760563,
+    "raised_share": 0.003469287949921753,
+    "episodes_a_year": 47.809859154929576,
+    "episode_mean_hours": 0.635663082437276,
+    "daily_room_mean": 2357262.413438458,
+    "daily_room_p95": 3520056.50569652,
+    "daily_room_max": 6001926.46885246,
+    "window_room_max": 6250957.672536969,
     "stress": {
      "pre_opened": {
-      "house_loss": 18135652.036996286,
-      "spells": 116,
-      "spells_raised": 86,
+      "house_loss": 20458345.3828351,
+      "spells": 124,
+      "spells_raised": 96,
       "largest_spell": 901655.81395352,
       "by_market": {
-       "BTC-USD": 6967339.4902048325,
-       "ETH-USD": 11168312.546791453
+       "BTC-USD": 7075689.73421826,
+       "ETH-USD": 13382655.648616843
       },
-      "raised_minutes": 162.5,
+      "raised_minutes": 163.16666666666666,
       "run_raised": true
      },
      "per_spell": {
@@ -157,22 +157,22 @@
     "threshold": 483183.8208,
     "latency": {
      "operator": {
-      "crypto": 158399.70485689465,
-      "fx_indices": 63195.38518517701
+      "crypto": 158393.03811635735,
+      "fx_indices": 63195.519528075565
      },
      "fastest": {
-      "crypto": 78032.79535992532,
-      "fx_indices": 22908.161533748542
+      "crypto": 78027.16771446682,
+      "fx_indices": 22908.21023269724
      }
     },
-    "fire_share": 0.009565727699530516,
-    "raised_share": 0.0031222287428273343,
-    "episodes_a_year": 162.45070422535213,
-    "episode_mean_hours": 0.16836322081575247,
-    "daily_room_mean": 13973115.27744445,
-    "daily_room_p95": 15191477.635686891,
-    "daily_room_max": 17687417.07642754,
-    "window_room_max": 2465840.3004037673,
+    "fire_share": 0.009741784037558685,
+    "raised_share": 0.003120109546165884,
+    "episodes_a_year": 165.53521126760563,
+    "episode_mean_hours": 0.16511387163561078,
+    "daily_room_mean": 13966118.677944778,
+    "daily_room_p95": 15116468.20489652,
+    "daily_room_max": 17598338.168052457,
+    "window_room_max": 2512254.4125739867,
     "stress": {
      "pre_opened": {
       "house_loss": 19775766.830893483,

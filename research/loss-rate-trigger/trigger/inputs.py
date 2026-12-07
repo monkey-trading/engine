@@ -27,7 +27,8 @@ if str(SPREAD) not in sys.path:
 # least any tier pays, as #697's honest share does.
 CURVE = (10.0, 900.0)
 HONEST_TIER = 3
-DISCOUNT = 0.0  # the share off every margin band that honest accounts trade at (#1589); close-outs read the market's bands
+DISCOUNT = None  # the share off every margin band that honest accounts post margin on, when a run sets one (0 included): close-outs then read
+# the market's own bands, and the buffer is the balance less half that requirement; None keeps the buffer at half the balance
 LAUNCH_CAPS = RESEARCH / "launch-caps"
 STEADY_DAYS = 7  # the cap study's steady state: the mean of the reference venue's last seven full days
 
@@ -135,7 +136,7 @@ def market_flows(symbols, flow, mix, open_hours, specs, daily_margin: float) -> 
                 max_hold_s=3600.0 if churn else np.inf, long_share=c.long_share,
                 leverage=float(flow.leverage[(c.kind, "capped", key)][c.bucket])))
         sizes = {kind: honest.count_sizes(*flow.sizes[(kind, "capped", key)], bands) for kind in ("directional", "hedged")}
-        out[sym] = honest.MarketFlow(sym, bands, spread_tiers(spec), tuple(classes), sizes, closeout_tiers=spec["margin_tiers"])
+        out[sym] = honest.MarketFlow(sym, bands, spread_tiers(spec), tuple(classes), sizes, closeout_tiers=spec["margin_tiers"] if DISCOUNT is not None else None)
     return out
 
 

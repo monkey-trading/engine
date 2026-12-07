@@ -139,10 +139,11 @@ MARGIN_SWEEP_BPS = (50, 100, 150, 200, 300, 400, 500, 750, 1000)
 def breakeven(bars, symbols, specs, fin_long, fin_short, base_fee: float, best_price_tier, kind: str = "weekend") -> dict:
     """Per market, the pair's payoff a year across closures of `kind` (bps of a leg) at each margin in
     `MARGIN_SWEEP_BPS` (the market's first band where it is higher), at `best_price_tier`'s fee, the
-    least any tier pays; and the smallest of those margins at which the pair no longer pays."""
+    least any tier pays, on the market's own bands whatever discount that tier carries; and the smallest of those margins at
+    which the pair no longer pays."""
     from dataclasses import replace
 
-    tiers = {bps: replace(best_price_tier, margin_floor_bps=bps) for bps in MARGIN_SWEEP_BPS}
+    tiers = {bps: replace(best_price_tier, margin_floor_bps=bps, margin_discount=0.0) for bps in MARGIN_SWEEP_BPS}
     rows = [r for r in pair_rows(bars, symbols, specs, fin_long, fin_short, tiers, base_fee) if r["kind"] == kind]
     years = bars.shape[0] / 8760
     out = {}

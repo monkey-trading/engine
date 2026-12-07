@@ -145,3 +145,45 @@ def test_the_same_move_closes_out_a_discounted_account_and_not_the_undiscounted_
 
     assert closed(flow(), 100.0) == 100  # the full bands: a 0.48% buffer, the move is 0.45%
     assert closed(discounted_flow(0.3), 1e4 / 70.0) == 5
+
+
+def excess_flow(own_bands: bool):
+    """BTC-USD at no discount, closed out on the market's bands (`own_bands`) or at half the balance (the study's default run)."""
+    sizes = honest.Sizes(lo=np.array([1e5]), hi=np.array([1e6]), prob=np.array([1.0]))
+    return honest.MarketFlow("BTC-USD", BTC_MARGIN, BTC_SPREAD, (), {"directional": sizes, "hedged": sizes},
+                             closeout_tiers=BTC_MARGIN if own_bands else None)
+
+
+def test_collateral_above_the_requirement_is_closed_out_at_half_the_requirement_when_a_run_sets_a_discount_even_of_zero():
+    # $1M at 25x posts $40k against a $10k requirement: the account is closed out after a 3.5% move less the spread, not a 2% one
+    balance = np.array([4e4])
+    assert honest.closeout_buffer(balance, np.array([1e6]), excess_flow(True)) == pytest.approx([0.035])
+    assert honest.closeout_buffer(balance, np.array([1e6]), excess_flow(False)) == pytest.approx([0.02])
+
+    def closed(mf, side, move):
+        x = np.zeros(BINS_PER_HOUR)
+        x[5:] = np.log1p(move)
+        p = paths.from_array(x)
+        out = honest.settle(p, paths.Crossings(p), np.array([0]), np.array([100]), np.array([1e6]), np.array([float(side)]), mf, np.array([25.0]),
+                            lambda h: np.full(np.shape(h), 0.1), paths.next_open(p.is_open))
+        return out[1][0]
+
+    for side in (1, -1):  # a long falls and a short rises, past the default's 2% and short of the market's 3.5%
+        assert closed(excess_flow(False), side, -0.028 * side) == 5
+        assert closed(excess_flow(True), side, -0.028 * side) == 100
+        assert closed(excess_flow(True), side, -0.04 * side) == 5
+
+
+def test_a_pair_on_excess_collateral_ends_when_either_leg_passes_the_buffer_its_rule_sets():
+    def ended(mf, move):
+        x = np.zeros(BINS_PER_HOUR)
+        x[5:] = np.log1p(move)
+        p = paths.from_array(x)
+        closed, *_ = honest.settle_pairs(p, paths.Crossings(p), np.array([0]), np.array([100]), np.array([1e6]), mf, np.array([25.0]),
+                                         lambda h: np.full(np.shape(h), 0.1), paths.next_open(p.is_open))
+        return closed[0]
+
+    for move in (-0.028, 0.028):  # either leg: the long on a fall, the short on a rise
+        assert ended(excess_flow(False), move) == 5
+        assert ended(excess_flow(True), move) == 100
+    assert ended(excess_flow(True), -0.04) == 5 and ended(excess_flow(True), 0.04) == 5

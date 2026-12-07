@@ -44,6 +44,8 @@ def set_design(design: str, discounts: dict[int, float]) -> None:
     if design == "discount":
         house.BRACKET = (0, 1, 2, 3)
         RESULTS = RESULTS / ("discount" + "".join(f"_t{t}d{round(100 * d)}" for t, d in sorted(discounts.items())))
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        (RESULTS / "discounts.json").write_text(json.dumps({str(t): pricing.TIERS[t].margin_discount for t in sorted(pricing.TIERS)}))
 
 
 def tier_dir(tier: int) -> Path:
@@ -150,12 +152,14 @@ def stage_total(args):
 
     started = time.time()
     bars, flow, markets, priced = house.inputs(args.tier)
+    if args.flow == "target":
+        flow = target_flow(flow)
     floors, choice = proposed_floors(markets.symbols)
     sc = house.scenario(args.tier, priced, *PATHS["total"])
     rows = house.total_sweep(sc, markets, bars, flow, floors, args.workers)
-    suffix = "_genesis" if GENESIS_FLOORS else ""
+    suffix = ("_genesis" if GENESIS_FLOORS else "") + ("" if args.flow == "current" else f"_{args.flow}")
     house.write_rows(tier_dir(args.tier) / f"total{suffix}.csv", rows)
-    manifest(f"total{suffix}_tier{args.tier}", args, sc, started, proposal=[choice["family"], choice["level"]])
+    manifest(f"total{suffix}_tier{args.tier}", args, sc, started, proposal=[choice["family"], choice["level"]], flow=args.flow)
 
 
 def stage_stress(args):
@@ -337,8 +341,10 @@ def main():
     global GENESIS_FLOORS
     GENESIS_FLOORS = args.floors == "genesis"
     set_design(args.design, {int(k): float(v) for k, v in (d.split("=") for d in args.discount)})
-    if args.design == "launch" and args.tier in (1, 2):
-        parser.error("the launch design runs at the two ends, tiers 0 and 3")
+    if args.design == "launch" and (args.tier in (1, 2) or args.discount):
+        parser.error("the launch design runs at the two ends, tiers 0 and 3, with no discount: use --design discount")
+    if args.floors == "genesis" and args.stage != "total":
+        parser.error("--floors genesis is for the total stage")
     RESULTS.mkdir(parents=True, exist_ok=True)
     globals()[f"stage_{args.stage}"](args)
 

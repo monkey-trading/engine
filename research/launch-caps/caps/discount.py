@@ -9,7 +9,7 @@ from caps.common import RESEARCH
 from caps.report import OPERATOR_SHARE, DAYS, pct, table, usd
 
 TIERS = (0, 1, 2, 3)
-DISCOUNTS = {0: 0.0, 1: 0.10, 2: 0.20, 3: 0.30}
+DISCOUNTS = {0: 0.0, 1: 0.10, 2: 0.20, 3: 0.30}  # the design's; `write` reads the run's own from `discounts.json`
 LOSS_RATE = RESEARCH / "loss-rate-trigger" / "results"
 TRIGGER = "a day, zero"
 ALTERNATIVE = "60 minutes, 22.5 bps of the total cap"
@@ -141,12 +141,16 @@ BUDGETS = (15e6, 20e6, 25e6, 30e6)
 
 
 def carried(points: list[tuple[int, float]], budget: float) -> float | None:
-    """The discount, in per cent, at which a loss that rises with it first reaches `budget`, linear between the points run
-    (None while it stays within the budget across them all)."""
+    """The discount, in per cent, at which a loss that rises with it first reaches `budget`, linear between the points run:
+    0 when it is over the budget with no discount, None while it stays within the budget across them all or has no points."""
+    if not points:
+        return None
+    if points[0][1] > budget:
+        return 0.0
     for (d0, l0), (d1, l1) in zip(points, points[1:]):
         if l0 <= budget < l1:
             return d0 + (d1 - d0) * (budget - l0) / (l1 - l0)
-    return None if points[-1][1] <= budget else 0.0
+    return None
 
 
 def budget_section() -> list[str]:
@@ -180,9 +184,13 @@ def gaps_section(results: Path) -> list[str]:
 
 
 def write(results: Path) -> str:
+    saved = results / "discounts.json"
+    if saved.exists():
+        DISCOUNTS.update({int(t): d for t, d in json.loads(saved.read_text()).items()})
     out = ["# Tier margin discounts (#1589)", "",
            "Tier 0 trades at each market's own bands. Tiers 1 to 3 take 10%, 20% and 30% off every band of the initial requirement; close-outs read the",
-           "market's own bands. Every stage runs with every account at the one tier, as the launch caps study runs its two ends.", "",
+           "market's own bands. Every stage runs with every account at the one tier, as the launch caps study runs its two ends,",
+           "and each tier also carries its own best-price size and fee past the curve, which the floor, income and weekend tables include.", "",
            "## The launch floors at each tier, current flow", ""]
     out += floors_section(results, "current")
     out += ["## The launch floors at each tier, target flow", ""] + floors_section(results, "target")

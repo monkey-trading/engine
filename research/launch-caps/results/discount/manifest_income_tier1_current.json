@@ -3,10 +3,10 @@
   "income",
   "--tier",
   "1",
-  "--design",
-  "discount",
   "--flow",
   "current",
+  "--design",
+  "discount",
   "--workers",
   "3"
  ],
@@ -23,7 +23,7 @@
   "papertrade_summary.json": "875fc6c89820321a"
  },
  "workers": 3,
- "seconds": 1446,
+ "seconds": 603,
  "scenario": {
   "name": "tier 1",
   "paths": 1000,

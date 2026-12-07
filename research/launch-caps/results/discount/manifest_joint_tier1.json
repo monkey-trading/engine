@@ -21,7 +21,7 @@
   "papertrade_summary.json": "875fc6c89820321a"
  },
  "workers": 3,
- "seconds": 10358,
+ "seconds": 6312,
  "scenario": {
   "name": "tier 1",
   "paths": 2000,

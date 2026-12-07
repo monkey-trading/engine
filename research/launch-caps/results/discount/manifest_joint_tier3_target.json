@@ -3,10 +3,10 @@
   "joint",
   "--tier",
   "3",
-  "--design",
-  "discount",
   "--flow",
   "target",
+  "--design",
+  "discount",
   "--workers",
   "3"
  ],
@@ -23,7 +23,7 @@
   "papertrade_summary.json": "875fc6c89820321a"
  },
  "workers": 3,
- "seconds": 4692,
+ "seconds": 6177,
  "scenario": {
   "name": "tier 3",
   "paths": 2000,

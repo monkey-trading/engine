@@ -57,6 +57,8 @@ def use_design(name: str, discounts: dict[int, float] | None = None) -> None:
     TIERS.update(DESIGNS[name])
     for tier, share in (discounts or {}).items():
         TIERS[tier] = replace(TIERS[tier], margin_discount=share)
+
+
 CURVE = (10.0, 900.0)  # the full fee held to 10 s, 10% at 15 minutes (#614, 2026-11-13)
 
 
@@ -186,12 +188,14 @@ def discounted_bands(margin_tiers: list[dict], discount: float) -> list[dict]:
 def with_discount(flow, source: list[dict], tiers: list[dict], means: dict, labels: list[str]):
     """`flow` with `capped` profiles for the bands `tiers`, every rate of `source` lowered by one factor, from those of `source`.
 
-    The flow is carried over by margin, so the same margin buys more notional under cheaper bands.
-    Leverage: a bin whose every position's leverage is at least the new first band's maximum buys exactly it per unit of
-    margin, a bin entirely under the old maximum buys what it did, and one that straddles either buys
-    `straddling_leverage`. Sizes: a position no larger than the old first bound sat at the old maximum or below it, so its
-    notional scales by the change in notional per margin across the kind; a larger one was cut by the old bands, and its
-    margin buys what the new bands give (`banded_notional`)."""
+    The flow is carried over by margin, so the same margin buys more notional under cheaper bands, at most
+    `1 / (1 - discount)` times as much: each band's cost falls by that factor and the cost of larger positions rises with
+    their size. Leverage: a bin entirely under the old first band's maximum buys what it did, a bin entirely above the new
+    maximum buys the new maximum, a bin between the two buys its mean leverage, and one that straddles the new maximum buys
+    `straddling_leverage`; a bin that buys less than its maximum on the source because its larger positions pay higher bands
+    is held to `1 / (1 - discount)` times what it bought, so those bands' cut is kept at most. Sizes: a position no larger
+    than the old first bound sat at the old maximum or below it, so its notional scales by the change in notional per margin
+    across the kind; a larger one was cut by the old bands, and its margin buys what the new bands give (`banded_notional`)."""
     from model.flow import banded_notional, margin_for_notional, schedule_key
 
     key, src = schedule_key(tiers), schedule_key(source)
@@ -212,6 +216,7 @@ def with_discount(flow, source: list[dict], tiers: list[dict], means: dict, labe
                 new[b] = means[(kind, label)]
             else:
                 new[b] = straddling_leverage(old[b], cap, new_cap, hi, means[(kind, label)])
+            new[b] = min(new[b], old[b] * new_cap / cap)  # the same margin buys at most 1 / (1 - discount) times as much
         margin = np.array([sum(c.margin_share for c in flow.classes if c.kind == kind and c.bucket == b) for b in range(len(labels))])
         scale = float((margin * new).sum() / (margin * old).sum())
         bounds, shares = flow.sizes[(kind, "capped", src)]

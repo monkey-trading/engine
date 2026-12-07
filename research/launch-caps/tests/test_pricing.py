@@ -146,3 +146,25 @@ def test_a_discount_raises_each_bins_leverage_towards_the_new_maximum_and_moves_
     assert new_bounds[3] == pytest.approx(1e6 + (1e5 + 1e6 * 0.2 - 1e6 * 0.08) / 0.16)
     assert (new_shares == shares).all()
     assert pricing.with_discount(out, source, bands, means, ["1-9", "10-50", "51-300"]) is out  # profiles are not built twice
+
+
+def test_a_bin_that_bought_less_than_its_maximum_because_of_higher_bands_gains_at_most_the_discounts_factor():
+    from model.flow import Flow, FlowClass
+
+    source = [{"up_to": "1000000", "bps": 1000}, {"bps": 2000}]
+    bands = pricing.discounted_bands(source, 0.2)
+    src, key = "1000@1000000,2000", "800@1000000,1600"
+    bounds, shares = np.array([1e3, 1e5, 1e6, 2e6]), np.array([0.2, 0.6, 0.9, 1.0])
+    # bins 1-9, 10-12 (its top between the old maximum 10 and the new one 12.5), 11-50 (straddling the new one) and 51-300; the last two sit under 10 on the source
+    flow = Flow(classes=[FlowClass(k, 1, b, 1 / 8, 1.0, 1.0, 0.5) for k in ("directional", "hedged") for b in range(4)],
+                leverage={(k, "capped", src): np.array([8.0, 9.9, 9.0, 9.0]) for k in ("directional", "hedged")},
+                daily_margin=np.array([1.0]), sizes={(k, "capped", src): (bounds, shares) for k in ("directional", "hedged")},
+                long_share_ar1=0.0, long_share_resid_sd=0.0, long_share_slope=0.0)
+    labels = ["1-9", "10-12", "11-50", "51-300"]
+    means = {(k, label): mean for k in ("directional", "hedged") for label, mean in zip(labels, (5.0, 11.0, 28.0, 160.0))}
+    lev = pricing.with_discount(flow, source, bands, means, labels).leverage[("directional", "capped", key)]
+    assert lev[0] == 8.0  # under the old maximum
+    assert lev[1] == pytest.approx(11.0)  # every position under the new maximum: its mean, which is within 1.25 times 9.9
+    assert lev[2] == pytest.approx(min(pricing.straddling_leverage(9.0, 10.0, 12.5, 50.0, 28.0), 9.0 * 1.25))  # the chord's midpoint, within the bound
+    assert lev[3] == pytest.approx(9.0 * 1.25)  # the new maximum, 12.5, would give more than the margin can buy
+    assert (lev <= np.array([8.0, 9.9, 9.0, 9.0]) * 1.25 + 1e-9).all()

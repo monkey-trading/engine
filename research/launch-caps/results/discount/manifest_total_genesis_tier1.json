@@ -3,10 +3,10 @@
   "total",
   "--tier",
   "1",
-  "--design",
-  "discount",
   "--floors",
   "genesis",
+  "--design",
+  "discount",
   "--workers",
   "3"
  ],
@@ -23,7 +23,7 @@
   "papertrade_summary.json": "875fc6c89820321a"
  },
  "workers": 3,
- "seconds": 1910,
+ "seconds": 1251,
  "scenario": {
   "name": "tier 1",
   "paths": 2000,
@@ -581,5 +581,6 @@
  "proposal": [
   "genesis",
   0.0
- ]
+ ],
+ "flow": "current"
 }

@@ -20,10 +20,10 @@
     "raised_share": 4.8904538341158055e-06,
     "episodes_a_year": 0.5140845070422535,
     "episode_mean_hours": 0.08333333333333333,
-    "daily_room_mean": 8064281.235754156,
-    "daily_room_p95": 9992469.08164196,
-    "daily_room_max": 12715440.55856061,
-    "window_room_max": 13172276.06443119,
+    "daily_room_mean": 8065712.7287802845,
+    "daily_room_p95": 10016331.560233152,
+    "daily_room_max": 12572442.474136114,
+    "window_room_max": 13375679.316348076,
     "stress": {
      "pre_opened": {
       "house_loss": 30639032.434791368,
@@ -57,22 +57,22 @@
     "threshold": 483183.8208,
     "latency": {
      "operator": {
-      "crypto": 159361.65155817955,
-      "fx_indices": 63335.75284603686
+      "crypto": 159326.2222044907,
+      "fx_indices": 63331.77422942558
      },
      "fastest": {
-      "crypto": 78414.05996653231,
-      "fx_indices": 22959.04444299373
+      "crypto": 78398.89032088756,
+      "fx_indices": 22957.602204897623
      }
     },
-    "fire_share": 0.0025821596244131454,
-    "raised_share": 0.0009079942618675013,
-    "episodes_a_year": 48.323943661971825,
-    "episode_mean_hours": 0.16459810874704495,
-    "daily_room_mean": 19668142.15253274,
-    "daily_room_p95": 21588880.78084196,
-    "daily_room_max": 24311852.257760607,
-    "window_room_max": 2938860.0000087554,
+    "fire_share": 0.0027582159624413146,
+    "raised_share": 0.0009707550860719874,
+    "episodes_a_year": 52.43661971830986,
+    "episode_mean_hours": 0.1621732026143791,
+    "daily_room_mean": 19670837.05230051,
+    "daily_room_p95": 21612743.259433147,
+    "daily_room_max": 24168854.17333611,
+    "window_room_max": 2970338.105414563,
     "stress": {
      "pre_opened": {
       "house_loss": 24796182.47704784,
@@ -108,45 +108,45 @@
     "threshold": 0.0,
     "latency": {
      "operator": {
-      "crypto": 158777.39799310538,
-      "fx_indices": 63174.91339424986
+      "crypto": 158855.4978831259,
+      "fx_indices": 63195.529862144685
      },
      "fastest": {
-      "crypto": 78144.65156403463,
-      "fx_indices": 22900.740563181313
+      "crypto": 78183.38285609463,
+      "fx_indices": 22908.213978770218
      }
     },
-    "fire_share": 0.004577464788732394,
-    "raised_share": 0.0034451617110067816,
-    "episodes_a_year": 41.640845070422536,
-    "episode_mean_hours": 0.7247599451303155,
-    "daily_room_mean": 2578521.6946782456,
-    "daily_room_p95": 3758331.2753995364,
-    "daily_room_max": 5764134.747241497,
-    "window_room_max": 5960189.245415568,
+    "fire_share": 0.004166666666666667,
+    "raised_share": 0.0031199465310380804,
+    "episodes_a_year": 35.985915492957744,
+    "episode_mean_hours": 0.7594841269841269,
+    "daily_room_mean": 2580266.2514564483,
+    "daily_room_p95": 3788725.85326545,
+    "daily_room_max": 5685513.569636703,
+    "window_room_max": 5929228.827708721,
     "stress": {
      "pre_opened": {
-      "house_loss": 24334669.21367716,
-      "spells": 143,
-      "spells_raised": 110,
+      "house_loss": 25536469.04836118,
+      "spells": 149,
+      "spells_raised": 113,
       "largest_spell": 915168.2387655289,
       "by_market": {
-       "BTC-USD": 10261453.716170713,
+       "BTC-USD": 11463253.550854728,
        "ETH-USD": 14073215.497506447
       },
-      "raised_minutes": 162.83333333333334,
+      "raised_minutes": 162.16666666666666,
       "run_raised": true
      },
      "per_spell": {
-      "house_loss": 2618404.355170848,
-      "spells": 204,
-      "spells_raised": 25,
+      "house_loss": 3272200.6399574457,
+      "spells": 208,
+      "spells_raised": 19,
       "largest_spell": 640696.0686403603,
       "by_market": {
-       "BTC-USD": 3827147.290910738,
-       "ETH-USD": -1208742.9357398902
+       "BTC-USD": 5291497.5100211585,
+       "ETH-USD": -2019296.870063713
       },
-      "raised_minutes": 41.166666666666664,
+      "raised_minutes": 29.666666666666668,
       "run_raised": true
      }
     }
@@ -157,22 +157,22 @@
     "threshold": 483183.8208,
     "latency": {
      "operator": {
-      "crypto": 158201.27920154482,
-      "fx_indices": 63170.604087426735
+      "crypto": 158212.45690576098,
+      "fx_indices": 63175.21308225434
      },
      "fastest": {
-      "crypto": 77964.86961180653,
-      "fx_indices": 22899.178450749947
+      "crypto": 77976.03719452942,
+      "fx_indices": 22900.84919929764
      }
     },
-    "fire_share": 0.010387323943661972,
-    "raised_share": 0.003513139019300991,
-    "episodes_a_year": 176.33098591549296,
-    "episode_mean_hours": 0.1745302883057985,
-    "daily_room_mean": 14187945.43443214,
-    "daily_room_p95": 15354742.974599537,
-    "daily_room_max": 17360546.446441494,
-    "window_room_max": 2292047.7724296385,
+    "fire_share": 0.010680751173708921,
+    "raised_share": 0.0034404342723004695,
+    "episodes_a_year": 173.7605633802817,
+    "episode_mean_hours": 0.17344674556213016,
+    "daily_room_mean": 14189689.921255725,
+    "daily_room_p95": 15385137.55246545,
+    "daily_room_max": 17281925.2688367,
+    "window_room_max": 2260763.3904105956,
     "stress": {
      "pre_opened": {
       "house_loss": 24815124.46770618,
