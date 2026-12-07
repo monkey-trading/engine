@@ -3,16 +3,19 @@
 //! The host sets the guest's wall clock, which reads the emulated real-time clock once at boot and can
 //! then run at another rate than true time (`docs/enclave.md`, "The guest's clock"). Once a sample has
 //! come, `DisciplinedClock` reads none of it: it reads monotonic time, whose rate Secure TSC keeps out
-//! of the host's hands, moved onto true time as the samples place it. Each sample places true time half
-//! a second past its midpoint, since the servers sign the second rounded down. The first sample sets the
-//! clock there. A later one that puts true time beyond `time.max_drift` of the clock moves nothing, and
-//! the gate halts on it as it does on any clock beyond the bound; after more than `NO_SAMPLE_GRACE`
-//! without a sample the bound widens by `GAP_DRIFT_PPB` of the time since the clock last took one, as
-//! far as its projection can have drifted, and a sample within that sets the clock afresh, keeping the
-//! fitted rate. Otherwise a sample within the bound corrects the clock, which runs at monotonic time's
-//! rate corrected by a rate fitted across the samples of the last `RATE_WINDOW`, and slews off each
-//! sample's error over `SLEW_TIME`. Both are bounded, so between sets the clock never runs backwards and
-//! never moves more than `MAX_RATE_PPB` plus `MAX_SLEW_PPB` away from monotonic time's rate.
+//! of the host's hands, moved onto true time as the samples place it. The servers sign the second rounded
+//! down, so each sample places true time in the second past its midpoint, half a second past it on
+//! average. The first sample sets the clock there. A later one that puts true time beyond
+//! `time.max_drift` of the clock moves nothing, and the gate halts on it as it does on any clock beyond
+//! the bound; after more than `NO_SAMPLE_GRACE` without a sample the bound widens by `GAP_DRIFT_PPB` of
+//! the time since the clock last took one, as far as its projection can have drifted, and a sample within
+//! that sets the clock afresh, keeping the fitted rate. Otherwise a sample within the bound corrects the
+//! clock, which runs at monotonic time's rate corrected by a rate fitted across the samples of the last
+//! `RATE_WINDOW`. Over `SLEW_TIME` it slews off only how far it lies outside the times the recent samples
+//! agree on (`Discipline::agreed_ns`): a sample's second says nothing finer, and slewing to each midpoint
+//! would chase its rounding. Rounds started across the second (`trusted_time::run`) narrow those times to
+//! milliseconds. Both the rate and the slew are bounded, so between sets the clock never runs backwards
+//! and never moves more than `MAX_RATE_PPB` plus `MAX_SLEW_PPB` away from monotonic time's rate.
 //!
 //! Inside the enclave the clock also keeps the guest kernel's wall clock near itself (`keeping_wall`), at
 //! each sample and every `WALL_EVERY` between them, so the readers that still read it, as TLS and the
@@ -40,7 +43,8 @@ const NANOS_PER_MILLI: i128 = 1_000_000;
 /// Parts per billion in one.
 const PPB: i128 = 1_000_000_000;
 /// How far past a sample's midpoint true time is placed. Every server the release configs name signs
-/// the second rounded down, so true time was half a second past the midpoint on average.
+/// the second rounded down, so true time lay within the second past the midpoint, half a second past it
+/// on average.
 const MIDPOINT_LAG_NS: i128 = 500 * NANOS_PER_MILLI;
 /// The span of samples the rate is fitted across: long enough to hold several of the hourly samples a
 /// rotation-set member takes between its turns.
@@ -60,6 +64,9 @@ const MIN_RATE_SPAN: Duration = Duration::from_secs(300);
 const MAX_RATE_PPB: i128 = 5_000_000;
 /// How long each sample's error takes to slew off.
 const SLEW_TIME: Duration = Duration::from_secs(60);
+/// The span of samples whose seconds the clock is held within: long enough for the rounds to have started
+/// across the second, and short enough that the fitted rate's error over it is a few milliseconds.
+const AGREED_SPAN: Duration = Duration::from_secs(15 * 60);
 /// The fastest slew: 0.25%. With `MAX_RATE_PPB`, the clock stays within 0.75% of monotonic time's
 /// rate, inside the 1% by which the pace of sequenced time gives way (`clock::StampPace`).
 const MAX_SLEW_PPB: i128 = 2_500_000;
@@ -85,7 +92,7 @@ enum Taken {
     /// It set the clock: the first sample, or the first after a gap longer than the grace within the
     /// bound the gap widens.
     Set,
-    /// It corrected the clock's rate and slew.
+    /// It corrected the clock's rate, and its slew to the times the recent samples agree on.
     Corrected,
     /// It put true time beyond the drift bound of the clock, and moved nothing.
     Refused,
@@ -181,7 +188,9 @@ impl Discipline {
             self.line = Some(Line { rate_ppb, ..Line::set(sample.at, estimate) });
             return Taken::Set;
         }
-        let error = estimate - line.ns_at(sample.at);
+        let clock_ns = line.ns_at(sample.at);
+        let (earliest_ns, latest_ns) = self.agreed_ns(sample.at, rate_ppb);
+        let error = clock_ns.clamp(earliest_ns, latest_ns) - clock_ns;
         let slew_ppb = (error * PPB / nanos(SLEW_TIME)).clamp(-MAX_SLEW_PPB, MAX_SLEW_PPB);
         let slew_for = match slew_ppb {
             0 => Duration::ZERO,
@@ -201,6 +210,28 @@ impl Discipline {
         {
             self.points.pop_front();
         }
+    }
+
+    /// The times the kept samples of the last `AGREED_SPAN` agree on at monotonic time `at`, the newest
+    /// sample's: each puts true time in the second past its midpoint, moved on to `at` at monotonic time's
+    /// rate corrected by `rate_ppb`, and they are taken newest first until one shares no time with those
+    /// after it. At least the newest sample's second, so never empty.
+    fn agreed_ns(&self, at: Instant, rate_ppb: i128) -> (i128, i128) {
+        let second = |&(taken, estimate): &(Instant, i128)| {
+            let moved_ns = nanos(at.saturating_duration_since(taken)) * (PPB + rate_ppb) / PPB;
+            (estimate + moved_ns - MIDPOINT_LAG_NS, estimate + moved_ns + MIDPOINT_LAG_NS)
+        };
+        let recent = |(taken, _): &&(Instant, i128)| at.saturating_duration_since(*taken) <= AGREED_SPAN;
+        let mut seconds = self.points.iter().rev().take_while(recent).map(second);
+        let mut agreed = seconds.next().expect("the newest sample is kept before its correction");
+        for (earliest_ns, latest_ns) in seconds {
+            let narrowed = (agreed.0.max(earliest_ns), agreed.1.min(latest_ns));
+            if narrowed.0 > narrowed.1 {
+                break;
+            }
+            agreed = narrowed;
+        }
+        agreed
     }
 
     /// The least-squares rate of true time against monotonic time across the samples, as a departure

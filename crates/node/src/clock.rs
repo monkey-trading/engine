@@ -344,6 +344,11 @@ pub mod test_clock {
             Self { fast_ppm: ppm, ..Self::default() }
         }
 
+        /// `running_fast`, with true time starting at `wall_ms`.
+        pub fn running_fast_from(wall_ms: Millis, ppm: i64) -> Self {
+            Self { fast_ppm: ppm, ..Self::at(wall_ms) }
+        }
+
         /// How far the wall clock and monotonic time have run ahead of true time since creation.
         fn gained_ms(&self) -> Millis {
             self.advanced_ms.load(Ordering::SeqCst) as Millis * self.fast_ppm / 1_000_000

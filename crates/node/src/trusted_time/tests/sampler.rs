@@ -186,6 +186,47 @@ async fn with_a_server_failing_two_replies_sharing_no_instant_make_no_sample() {
     assert!(sampler.round(&clock).await.unwrap().is_some());
 }
 
+#[test]
+fn each_round_waits_for_its_share_of_a_second_and_any_twenty_rounds_leave_no_gap_over_100ms() {
+    for round in (0..1_000).chain([999_999_999, 1_000_000_000, u64::MAX]) {
+        let share_ms = share_wait_ms(round, 0) as Millis;
+        for now_ms in [1_796_000_000_000, 1_796_000_000_999, -1_500, 0] {
+            let wait = share_wait_ms(round, now_ms);
+            assert!(wait < 1_000, "{round} {now_ms}: {wait}");
+            assert_eq!((now_ms + wait as Millis).rem_euclid(1_000), share_ms, "{round} {now_ms}");
+        }
+    }
+    for first in [0, 1_000, 123_456_789, 999_999_990, u64::MAX - 19] {
+        let mut shares: Vec<u64> = (0..20).map(|i| share_wait_ms(first.wrapping_add(i), 0)).collect();
+        shares.sort_unstable();
+        let gaps = shares.windows(2).map(|w| w[1] - w[0]).chain([shares[0] + 1_000 - shares[19]]);
+        let widest = gaps.max().unwrap();
+        assert!(widest <= 100, "from round {first}: {shares:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_starts_at_its_share_of_a_second_within_the_second_before_it_is_due_or_at_once_when_due() {
+    // The wall clock stands still at 123ms into a second, so each round waits for its share from there.
+    let clock = TestClock::at(1_796_000_000_123);
+    let every = Duration::from_secs(10);
+    for round in 1..=5 {
+        let due = TokioInstant::now() + every;
+        start_round(round, due, every, &clock).await;
+        let early = due.saturating_duration_since(TokioInstant::now());
+        assert!(early > Duration::ZERO && early <= ROUND_LEAD, "round {round}: {early:?} early");
+        let waited = (ROUND_LEAD - early).as_millis() as u64;
+        assert!(waited.abs_diff(share_wait_ms(round, clock.now_ms())) <= 1, "round {round}: waited {waited}ms");
+    }
+    // A round already due starts at once, and rounds under a second apart start no later than due.
+    let now = TokioInstant::now();
+    start_round(6, now, every, &clock).await;
+    assert_eq!(TokioInstant::now(), now);
+    let due = now + Duration::from_millis(20);
+    start_round(7, due, Duration::from_millis(20), &clock).await;
+    assert!(TokioInstant::now() <= due);
+}
+
 // ── Helpers ──
 
 /// A test clock, and the same clock as the task reads it.

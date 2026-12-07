@@ -607,7 +607,9 @@ an index: load only the rule whose hint matches the current action.
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
   after it but across a gap past the grace, for a sample within the drift bound widened by 1.25% of the gap
   (`GAP_DRIFT_PPB`, keeping the fitted rate; beyond it `clock_drift` halts), its rate fitted over
-  three hours and each error slewed off, the stamp pace starting from it when a halt ends, read by the
+  three hours and slewed only by how far it lies outside the times the last 15 minutes of samples agree
+  on, each in the second its servers sign, with each round started at its own share of a second
+  (`trusted_time::run`), the stamp pace starting from it when a halt ends, read by the
   sequencer, the feeds (whose venue connections open only after the first sample), the API and a member's
   standby, and inside the enclave keeping the guest's wall clock within 100 ms of it at each sample and every
   10 s, `wall_clock_unset` while that fails, the alert outbox retrying a page dated past the wall clock for no more than its lifetime (`trusted_time/discipline.rs`, `DisciplinedClock`; the guest's 0.2% fast TSC on the
