@@ -1,4 +1,4 @@
-# Tier margin discounts (#1589)
+# Tier margin discounts
 
 Tier 0 trades at each market's own bands. Tiers 1 to 3 take 10%, 20% and 30% off every band of the initial requirement; close-outs read the
 market's own bands. Every stage runs with every account at the one tier, as the launch caps study runs its two ends,

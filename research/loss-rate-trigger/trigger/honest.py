@@ -68,7 +68,7 @@ class MarketFlow:
     spread_tiers: list  # [(up_to USD or inf, rate as a fraction), ...]
     classes: tuple
     sizes: dict  # kind -> Sizes
-    closeout_tiers: list | None = None  # the bands close-outs read when accounts post margin on discounted `margin_tiers`
+    closeout_tiers: list | None = None  # the market's own bands, which close-outs read whenever a run sets a discount (0 included); None: half the balance
 
 
 def lognormal_hold(mean_h: float, mean_sqrt_h: float) -> tuple[float, float]:

@@ -36,16 +36,20 @@ PATHS = {"sweep": (2000, 500), "joint": (2000, 25), "total": (2000, 25), "stress
 
 
 def set_design(design: str, discounts: dict[int, float]) -> None:
-    """Prices the design's tiers, brackets its tiers and writes to its results directory (`results/discount/` for #1589's)."""
+    """Prices the design's tiers, brackets its tiers and writes to its results directory (`results/discount/` for the margin-discount design)."""
     global RESULTS
     from caps import house, pricing
 
     pricing.use_design(design, discounts)
     if design == "discount":
         house.BRACKET = (0, 1, 2, 3)
-        RESULTS = RESULTS / ("discount" + "".join(f"_t{t}d{round(100 * d)}" for t, d in sorted(discounts.items())))
+        RESULTS = RESULTS / ("discount" + "".join(f"_t{t}d{round(100 * d, 6):g}" for t, d in sorted(discounts.items())))
         RESULTS.mkdir(parents=True, exist_ok=True)
-        (RESULTS / "discounts.json").write_text(json.dumps({str(t): pricing.TIERS[t].margin_discount for t in sorted(pricing.TIERS)}))
+        saved = {str(t): pricing.TIERS[t].margin_discount for t in sorted(pricing.TIERS)}
+        path = RESULTS / "discounts.json"
+        if path.exists() and json.loads(path.read_text()) != saved:
+            raise SystemExit(f"{path} records other discounts than this run's")
+        path.write_text(json.dumps(saved))
 
 
 def tier_dir(tier: int) -> Path:
@@ -329,7 +333,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stage", choices=["sweep", "joint", "propose", "total", "stress", "sensitivity", "income", "gaps", "unprice", "report", "discount_report"])
     parser.add_argument("--tier", type=int, choices=(0, 1, 2, 3))
-    parser.add_argument("--floors", choices=("proposed", "genesis"), default="proposed", help="the market floors the total, stress and sensitivity stages run at")
+    parser.add_argument("--floors", choices=("proposed", "genesis"), default="proposed", help="the market floors the total stage runs at")
     parser.add_argument("--design", choices=("launch", "discount"), default="launch")
     parser.add_argument("--discount", action="append", default=[], metavar="TIER=SHARE", help="a tier's margin discount, over the design's")
     parser.add_argument("--flow", choices=("current", "target"), default="current")

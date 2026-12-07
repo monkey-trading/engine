@@ -21,8 +21,7 @@ of the $18.0M they would take without the trigger.
 Amounts are in US dollars. Rates are in basis points, abbreviated to bps. One basis point is one
 hundredth of one percent.
 
-- [Results](#results)
-- [Margin discounts](#margin-discounts-by-tier)
+- [Results](#results), with [margin discounts by tier](#margin-discounts-by-tier)
 - [Method](#method)
 - [Data and sources](#data-and-sources)
 - [Limits](#limits)
@@ -264,9 +263,9 @@ reads the market's own: honest positions take the leverage of the cheaper bands,
 close-out level, and the unpriced pairs post that margin on BTC-USD and ETH-USD. A run that sets a
 discount, 0 included, takes the balance less half the market's requirement as the buffer before a
 close-out, where the committed run takes half the balance, so its 0% row differs from the figures
-above by 0.02 points of hours and $0.2M of pairs. The proposed trigger, the day's marked loss above
-zero, at 0% to 30% off the bands (`results/discount_0/` to `results/discount_30/`), with every
-account at one discount and on target flow:
+above by 0.01 points of hours on target flow and $0.1M of pairs. The proposed trigger, the day's
+marked loss above zero, at 0% to 30% off the bands (`results/discount_0/` to
+`results/discount_30/`), with every account at one discount and on target flow:
 
 | Discount | Honest income a day | Hours it fires in | Time at level 2 | Room an attacker has a day | 2025-10-10's pairs opened ahead, under it | With no trigger |
 |---|---|---|---|---|---|---|
@@ -276,10 +275,11 @@ account at one discount and on target flow:
 | 30% | $2.79M | 0.21% | 0.15% | $2.8M | $29.1M | $47.3M |
 
 The trigger fires less as the discount grows, as the house earns more from the extra leverage, and
-leaves the pairs more: each point of discount adds about $0.6M to their loss. The [launch caps
-study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house cap floors
-and the retained NAV. Re-run a discount's stages with `run.py honest --flow current --discount 0.3`
-and the same for `--flow target`, then `stress` for each flow and `recommend`, which reads both.
+leaves the pairs more: each point of discount adds about $0.6M to their loss. The
+[launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
+cap floors and the retained NAV. Re-run a discount's stages with
+`run.py honest --flow current --discount 0.3` and the same for `--flow target`, then `stress` for
+each flow and `recommend`, which reads both.
 
 ## Method
 

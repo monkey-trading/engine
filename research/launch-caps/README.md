@@ -4,9 +4,12 @@ This study sets the house's exposure caps for the 34 launch markets, at the pric
 market's exposure cap limits the net position that the house may hold against its clients in that
 market, and the total cap limits the house's net positions across all markets added together,
 whatever their direction. Each cap is the larger of a share of the house's net asset value (NAV) and
-a dollar floor, so that trading can start from a house with no capital. The study answers three
-questions: how large each market's floor should be, how large the total floor should be, and at what
-share of its cap a market's stress level 1 should start to widen spreads.
+a dollar floor, so that trading can start from a house with no capital. The study answers four
+questions: how large each market's floor should be, how large the total floor should be, at what
+share of its cap a market's stress level 1 should start to widen spreads, and how much margin
+discount each volume tier can carry. The discount's answer is in
+[Margin discounts by tier](#margin-discounts-by-tier): 10% and 20% off hold against the floors, the
+retained NAV and the level 2 loss trigger, and the pairs opened ahead of a crash set the limit.
 
 The launch values are the study's proposal, rounded to three figures. The floors are $31.6M on
 BTC-USD, $17.8M on ETH-USD, US500 and US100, $10M on the other FX, index and commodity markets,
@@ -366,14 +369,15 @@ A selective attacker holds pairs only across the closures that pay. Across weeke
 
 The tier table can drop its margin floors, which hold new wallets to 20x and tier 1 to 50x, and let
 every market trade at its own bands from tier 0. A higher tier then earns a discount on those bands
-in place of a looser floor: a share taken off every band of the initial requirement, while close-
-outs keep reading the market's own bands. The study runs the floors, the retained NAV and the level
-2 loss trigger at tier 0 on each market's own bands and at 10%, 20% and 30% off them for tiers 1 to
-3 (`results/discount/`, `python -I run.py discount_report --design discount`). Each run puts every
-account at one tier, as the two ends above do, so the figures bracket a mix of tiers. A tier also
-keeps its own best-price size and fee past the curve, which the floor, income and weekend tables
-include and the trigger study holds at tier 3's. With 10% off EUR-USD reaches 222x, with 20% off
-250x and with 30% off 286x, and BTC-USD 111x, 125x and 143x.
+in place of a looser floor: a share taken off every band of the initial requirement, while
+close-outs keep reading the market's own bands. The study runs the floors, the retained NAV and the
+level 2 loss trigger at tier 0 on each market's own bands and at 10%, 20% and 30% off them for tiers
+1 to 3 (`results/discount/`, `python -I run.py discount_report --design discount`). Each run puts
+every account at one tier, as the two ends above do, so the figures bracket a mix of tiers. A tier
+also keeps its own best-price size and fee past the curve, which the floor, income and weekend
+tables include; the trigger study keeps the genesis's spread bounds and holds the fee at tier 3's.
+With 10% off EUR-USD reaches 222x, with 20% off 250x and with 30% off 286x, and BTC-USD 111x, 125x
+and 143x.
 
 **The launch floors hold at 10% and 20% off, and at 30% off on current flow only.** The market
 floors of $244M, with a total floor equal to their sum, leave house NAV and cash above zero in every
@@ -389,28 +393,34 @@ launch pricing, and grows with the discount:
 
 - **The targets are house cash below zero in 1% of paths and 1% of any market's directional notional
   refused.** Tier 3 at 30% off passes both on current flow and misses both on target flow, at 1.10%
-  and 1.05%. Linear between 20% and 30%, the floors as they stand carry about 26% off for the tier.
-  BTC-USD refuses most, so its floor is the lever; the study did not run it larger.
+  and 1.05%. Tier 3 at 20% off was not run. A line from tier 2's run at 20% off to tier 3's at 30%
+  off crosses the targets at about 26% off, which is an estimate from two runs that differ in more
+  than the discount: tier 3 has a larger best-price size and a larger fee discount than tier 2,
+  which lower the house's income and suggest its own limit is no higher. BTC-USD refuses most, so
+  its floor is the lever; the study did not run it larger.
 - **The total floor of $61M costs launch-week refusals and little else.** It is a quarter of the
   market floors. Against the sum of the floors, it refuses 0.16 to 0.22 points more of launch-week
   notional on current flow and 0.36 to 0.49 points more on target flow, and 0.02 to 0.05 points more
-  over 90 days, and no path has NAV below zero on current flow. At $61M BTC-USD reaches 1% refused
-  at about 24% off on target flow (`results/discount/tier*/total_genesis.csv` and
-  `total_genesis_target.csv`).
+  over 90 days, and no path has NAV below zero on current flow. By the same line, BTC-USD reaches 1%
+  refused at about 24% off at $61M on target flow, with the same caveat
+  (`results/discount/tier*/total_genesis.csv` and `total_genesis_target.csv`).
 - **The sets the study proposes move with the flow.** On current flow the smallest set that serves
   every market at all four tiers is $223M, under the launch $244M, at every discount
   (`results/discount/proposal.json`). On target flow the sets that meet the 1% target on NAV refuse
   11% of a market's notional, as at the launch pricing. For house cash the launch pricing chose $30M
   a market, whose worst market refuses 1.01%; under the discounts that set no longer meets the
-  target at tier 3, which only $3M a market meets, refusing 11.4%.
-- **Tier 0 at its own bands costs the house less than the old tier 0.** At 20x its NAV fell below
-  zero in 3.25% of target-flow paths; at its own bands it falls in 1.50%, because the flow brings in
-  more spread: every tier earns $191M to $199M on target flow over 90 days, against $49M.
+  target at tier 3, and the set that meets it and refuses least is $3M a market, refusing 11.4%.
+- **Tier 0 at its own bands costs the house less than the launch pricing's tier 0.** Held to 20x,
+  its NAV fell below zero in 3.25% of target-flow paths; at its own bands it falls in 1.50%, because
+  the flow brings in more spread: every tier earns $191M to $199M on target flow over 90 days,
+  against $49M.
 
 **The retained NAV is $107M at every tier.** The retained-NAV run (`model/retained.py`) takes the
-smallest floor of its grid at which house cash stays above zero in 99% of paths, and its grid points
-lie 1.6 times apart ($67.1M, $107M, $172M), so it would show a difference between tiers only above
-that step. The honest share is 20% of what the house distributes over 90 days:
+smallest floor of its grid at which house cash is below zero in at most 1% of paths and at most 1%
+of directional notional is refused. House cash stays above zero at every floor tried, so refusals
+pick $107M: the floor below it, $67.1M, refuses 3.9% to 5.2%. The grid points lie 1.6 times apart
+($67.1M, $107M, $172M), so the run would show a difference between tiers only across a step. The
+honest share is 20% of what the house distributes over 90 days:
 
 | Tier, flow | Retained NAV | Spread income, 90 days | Profit fees | Honest share a day | Refused |
 |---|---|---|---|---|---|
@@ -423,14 +433,15 @@ that step. The honest share is 20% of what the house distributes over 90 days:
 | 2 (20%), target | $107M | $193M | $41.8M | $525k | 0.81% |
 | 3 (30%), target | $107M | $191M | $38.9M | $514k | 0.97% |
 
-The honest share falls 5% on target flow from tier 0 to tier 3, as the fee past the curve falls with
-each tier's own discount, and the share of directional notional the house refuses at the retained
-NAV rises from 0.55% to 0.97%.
+The honest share falls 5% on target flow from tier 0 to tier 3. Spread income falls from $199M to
+$191M, as each tier's larger best-price size lowers the spread it pays, and the fee past the curve
+falls from $42.8M to $38.9M with each tier's fee discount. The share of directional notional the
+house refuses at the retained NAV rises from 0.55% to 0.97%.
 
-**The level 2 loss threshold of zero holds, and fires less as the discount grows.** The [loss-rate
-trigger study](../loss-rate-trigger/README.md) at each discount (`--discount`: every account posts
-margin that much under the bands and is closed out at the market's own) gives, for the proposed
-trigger, the house's marked loss over a day above zero:
+**The level 2 loss threshold of zero holds, and fires less as the discount grows.** The
+[loss-rate trigger study](../loss-rate-trigger/README.md) at each discount (`--discount`: every
+account posts margin that much under the bands and is closed out at the market's own) gives, for the
+proposed trigger, the house's marked loss over a day above zero:
 
 | Accounts at | Honest income a day, current / target | Hours it fires in, target | Time at level 2, target | Room an attacker has a day, target |
 |---|---|---|---|---|
@@ -441,9 +452,11 @@ trigger, the house's marked loss over a day above zero:
 
 Honest income rises with the leverage, so the day's loss goes above zero less often, and an
 attacker's room, the day's honest income, grows with it. The 60-minute alternative fires in 0.85% to
-1.09% of hours on target flow at every discount (`recommended.json` under `../loss-rate-
-trigger/results/discount_*/`). The 0% row runs the close-out rule that every discounted run uses, so
-it differs from the trigger study's own headline by 0.02 points of hours and $0.2M of pairs.
+1.09% of hours on target flow at every discount (`recommended.json` under
+`../loss-rate-trigger/results/discount_*/`). The 0% row takes the balance less half the market's
+requirement as the buffer before a close-out, as every discounted run does, where the trigger
+study's own results take half the balance. That moves honest income by 0.1% on current flow and 0.6%
+on target flow, the hours it fires in on target flow by 0.01 points and the pairs by $0.1M.
 
 **Pairs opened ahead of 2025-10-10's crash are what the discount costs.** The attack is the trigger
 study's: unpriced pairs on BTC-USD and ETH-USD at $50M a side, opened at level 0 before each spell,
@@ -459,9 +472,9 @@ at the first band less the discount. The house's loss over the four recorded hou
 | 30% | 0.70% | $31.2M | $29.1M | $47.3M |
 
 Each point of discount adds about $0.6M to the loss under the trigger. The day is one day: the loss
-under the trigger steps by $5.7M from 0% to 5% on target flow and falls from 10% to 15%, which the
-honest flow's loss over the same day moves. The discount that a stress-day budget allows, where the
-loss first reaches it:
+under the trigger steps by $5.7M from 0% to 5% on target flow and falls from 10% to 15%, as the
+day's honest loss differs between runs. The discount that a stress-day budget allows, where the loss
+first reaches it:
 
 | Stress-day budget | Current flow | Target flow |
 |---|---|---|
@@ -483,17 +496,19 @@ payoff in bps of a leg a year over every weekend at each tier's margin and fee):
 | XAU-USD | -541 | -494 | -405 | -304 |
 | WTI | +3,154 | +3,331 | +3,585 | +3,858 |
 
-**What each tier can carry.** On the three measures asked, 10% and 20% off hold on both flows. 30%
-off holds on current flow and, on target flow, reaches the floors' limit at about 26% off at the sum
-of the floors and about 24% at the $61M total floor, before they would need to grow. The retained
-NAV and the level 2 threshold of zero hold at every discount. Against the stress day's pairs no
-discount holds the figure that tier 0 alone leaves, $10.6M to $13.1M under the trigger: 10% off
-takes it to $20.5M to $21.1M, 20% to $25.5M to $30.6M and 30% to $29.1M to $31.2M. A stress-day
-budget therefore sets the discount: $20M carries 9% and $30M carries 19% or more. The pairs trade
-BTC-USD and ETH-USD alone, so leaving those two markets out of the discount would keep the pairs'
-margin at 1%; their loss under the trigger would still move, as the honest flow of the discounted
-markets changes when the trigger fires, and the study did not run that variant. The other markets'
-weekend pairs, which pay more at every step above, would still grow.
+**What each tier can carry.** On the floors, the retained NAV and the level 2 threshold, 10% and 20%
+off hold on both flows. 30% off holds on current flow; on target flow it exceeds the floors' limit,
+which the line puts at about 26% off at the sum of the floors and about 24% at the $61M total floor,
+and which tier 3's own pricing may put lower, before the floors would need to grow. The retained NAV
+and the level 2 threshold of zero hold at every discount. Against the stress day's pairs no discount
+holds the figure that tier 0 alone leaves, $10.6M to $13.1M under the trigger: 10% off takes it to
+$20.5M to $21.1M, 20% to $25.5M to $30.6M and 30% to $29.1M to $31.2M. A stress-day budget therefore
+sets the discount: $20M carries 9% on either flow, and $30M carries 19% on current flow and 30% or
+more on target flow. The pairs trade BTC-USD and ETH-USD alone, so leaving those two markets out of
+the discount would keep the pairs' margin at 1%; their loss under the trigger would still move, as
+the honest flow of the discounted markets changes when the trigger fires, and the study did not run
+that variant. The other markets' weekend pairs, which pay more at every step above, would still
+grow.
 
 ## Method
 
@@ -634,11 +649,12 @@ The study adds no market data. It reads:
   moves, and every fill pays the first band. The launch caps `unprice` stage was not rerun at the
   discounted margins; the weekend table is the `gaps` stage at each tier's margin and fee, in bps.
 - **The loss trigger's honest flow pays tier 3's fee at every discount,** the least any tier pays,
-  so that only the margin changes between runs. Close-outs read the market's own bands, so an
-  account that posts 30% less margin sits nearer its close-out level, and the trigger study counts
-  that buffer. A run that sets a discount, 0 included, takes the balance less half the market's
-  requirement as the buffer; a run with none keeps half the balance, as the study's committed
-  results do, which gives income 0.1% above them on current flow.
+  and the genesis's spread bounds, so that only the margin changes between runs. Close-outs read the
+  market's own bands, so an account that posts 30% less margin sits nearer its close-out level, and
+  the trigger study counts that buffer. A run that sets a discount, 0 included, takes the balance
+  less half the market's requirement as the buffer; a run with none keeps half the balance, as the
+  study's committed results do. The 0% run's income is 0.1% above the committed run's on current
+  flow and 0.6% above it on target flow.
 
 ## Re-running
 
@@ -671,10 +687,12 @@ off them, runs the same stages with `--design discount` and `--tier 0|1|2|3`, an
 `results/discount/`; `--discount 1=0.15` sets another tier's discount and writes to a directory
 named for it, `results/discount_t1d15/`. Run every sweep first, then each tier's `joint` (current
 flow, and `--flow target`), `total --floors genesis` (the launch genesis's floors in place of the
-proposal's, on either flow) and `income` (both flows), then `propose`, `gaps` and `discount_report`.
-The trigger study takes `--discount 0.3` on its `honest`, `stress` and `recommend` stages, each flow
-in turn but for `recommend`, which reads both. The times above apply, with four tiers running at
-once under load.
+proposal's, on either flow) and `income` (both flows), then `propose` and `gaps`. Run the trigger
+study next, in `../loss-rate-trigger/`, at `--discount` 0, 0.05, 0.1, 0.15, 0.2 and 0.3:
+`honest --flow current`, `honest --flow target`, `stress --flow current`, `stress --flow target` and
+`recommend`, which reads both flows. Then run `discount_report`, which leaves a table's rows blank
+or "not run" for a discount without results. The times above apply, with four tiers running at once
+under load.
 
 The code is in `caps/`, the tests in `tests/`, and every stage's output in [`results/`](results/),
 with each end's runs under `results/tier0/` and `results/tier3/`.

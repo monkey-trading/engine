@@ -680,12 +680,17 @@ def main():
         from trigger import inputs, pairs
 
         global RESULTS, DATA
-        tag = f"discount_{round(100 * args.discount)}"
+        tag = f"discount_{round(100 * args.discount, 6):g}"  # exact: 0.05 is discount_5 and 0.101 is discount_10.1
         RESULTS, DATA = BASE_RESULTS / tag, DATA / tag
         inputs.DISCOUNT = args.discount
         pairs.MARGIN = pairs.MARGIN * (1 - args.discount)
     RESULTS.mkdir(parents=True, exist_ok=True)
     DATA.mkdir(parents=True, exist_ok=True)
+    if args.discount is not None:
+        recorded = RESULTS / "discount.json"
+        if recorded.exists() and json.loads(recorded.read_text()) != args.discount:
+            raise SystemExit(f"{recorded} records another discount than {args.discount}")
+        recorded.write_text(json.dumps(args.discount))
     globals()[f"stage_{args.stage}"](args)
 
 
