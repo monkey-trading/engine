@@ -20,10 +20,32 @@ pub(crate) fn turn_log_under(
     policy: Option<AccessPolicy>,
 ) -> (PathBuf, Arc<TestClock>, u64, AccountId) {
     let (dir, clock) = staked_log_under(name, Some(FRONTIER), policy.clone());
-    let member = address(INSTALLED_SEED);
+    let recorded = crate::test_support::classical_dev_operator();
+    let turn = draw_turn(&dir, &clock, (recorded, address(INSTALLED_SEED)), others, policy);
+    (dir, clock, turn, address(INSTALLED_SEED))
+}
+
+/// `turn_log_under`, on a log under `V108` recording the dev config's operator with its ML-DSA-65 key's id, whose set
+/// names `member` and whose turn is drawn for it, an hour before the turn's boundary: the log's directory, the clock and
+/// the turn.
+pub(crate) fn hybrid_turn_log(name: &str, member: AccountId) -> (PathBuf, Arc<TestClock>, u64) {
+    let operator = dev_config().operator().unwrap();
+    let (dir, clock) = staked_log_recording(name, (Some(FRONTIER), None), operator, |_| {});
+    let turn = draw_turn(&dir, &clock, (operator, member), &[], None);
+    (dir, clock, turn)
+}
+
+/// Turns rotation on in the log in `dir`, which records `recorded`, mirrors a set naming `member` with `others`, and,
+/// an hour before its boundary, a turn for `member`, which it returns, under the access policy `policy`.
+fn draw_turn(
+    dir: &Path,
+    clock: &Arc<TestClock>,
+    (recorded, member): (Operator, AccountId),
+    others: &[SetMember],
+    policy: Option<AccessPolicy>,
+) -> u64 {
     let candidate = AccountId([0xc1; 20]);
-    let recorded = dev_config().operator().unwrap();
-    let mut seq = recover_installed_under(&dir, clock.clone(), recorded, None, policy).unwrap();
+    let mut seq = recover_installed_under(dir, clock.clone(), recorded, None, policy).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let mut members = vec![SetMember { candidate, admin_key: member, weight: TokenUnits(1) }];
     members.extend_from_slice(others);
@@ -45,7 +67,7 @@ pub(crate) fn turn_log_under(
     let events = seq.sequence(Command::AssignTurn(assignment)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
     seq.flush().unwrap();
-    (dir, clock, turn, member)
+    turn
 }
 
 /// Recovers the log in `dir` under a config naming `operator`, whose enclave runs `release`.

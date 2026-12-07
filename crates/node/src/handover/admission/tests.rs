@@ -8,8 +8,8 @@ use crate::test_support::scratch_dir;
 
 const DOMAIN: CheckpointDomain = CheckpointDomain { chain_id: 42161, vault: AccountId([0x7a; 20]) };
 
-fn signer() -> SigningKey {
-    SigningKey::from_slice(&[0x66; 32]).unwrap()
+fn signer() -> k256::ecdsa::SigningKey {
+    k256::ecdsa::SigningKey::from_slice(&[0x66; 32]).unwrap()
 }
 
 /// `signer()`'s admission of `key` for `release` from before the ML-DSA-65 id, as an earlier `engine admin`

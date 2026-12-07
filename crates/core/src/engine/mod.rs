@@ -317,10 +317,11 @@ impl Engine {
         // From `V50` the time since the last command was served under the office it left, before
         // this command's handover moves it.
         self.accrue_time_in_office(last_now);
+        let mut events = Vec::new();
         // From `V35` a rotation whose notice has run hands over before the command is authorised.
-        self.apply_due_rotation(sequenced.ts);
+        self.apply_due_rotation(sequenced.ts, &mut events);
         // From `V51` a turn whose time has come hands over after any rotation, before authorisation.
-        self.apply_due_turn(sequenced.ts);
+        self.apply_due_turn(sequenced.ts, &mut events);
         // From `V47` the candidate seated moves with the key, before any distribution closes.
         self.settle_operator_candidate();
         // From `V40` a ceiling adoption whose notice has run applies before the command acts.
@@ -329,7 +330,6 @@ impl Engine {
         self.sample_markout_spreads(last_now);
         self.count_binary_windows();
 
-        let mut events = Vec::new();
         // From `V21`, a quote held across a closure could never count under the hours rules, so it
         // drops before anything this command does: catch-up at an intermediate boundary, a close-out
         // check, or an early outcome for a rejected batch or activation must never act on it.

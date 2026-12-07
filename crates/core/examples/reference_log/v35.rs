@@ -89,7 +89,7 @@ pub(crate) fn session(h: &mut Harness) {
     // The old key is refused from seven days after the rotation is logged, and the new one applies.
     let next = Client::new(NEXT_OPERATOR_SEED).account;
     let logged = h.ts;
-    h.operator_admin(AdminCommand::RotateOperator { address: next });
+    h.operator_admin(AdminCommand::RotateOperator { address: next, pq_key_id: None });
     h.advance(NOTICE_MS - 1);
     h.operator_admin(AdminCommand::SetReduceOnly { market: Some(id), reduce_only: true });
     h.advance_to(logged + NOTICE_MS);

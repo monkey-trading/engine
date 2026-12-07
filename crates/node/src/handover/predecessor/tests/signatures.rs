@@ -50,7 +50,9 @@ fn a_holder_naming_hybrid_signatures_is_asked_in_them_and_any_other_is_refused()
 async fn a_successor_from_before_hybrid_signatures_cannot_read_a_holders_challenge() {
     let exchange = Exchange::start("handover-signatures-challenge").await;
     let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
-    let challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    let mut challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    // A field later than its era's, which it refuses as well, is set aside to show the one this test is about.
+    challenge.as_object_mut().unwrap().remove("admission_pq");
     assert_eq!(challenge["signatures"], SIGNATURES);
     let unread = serde_json::from_value::<EarlierChallenge>(challenge).unwrap_err().to_string();
     assert!(unread.contains("unknown field `signatures`"), "{unread}");
@@ -208,7 +210,7 @@ async fn a_successor_takes_the_secrets_from_a_holder_from_before_hybrid_signatur
     let (successor, _successor_dir) = successor_config("handover-signatures-earlier-secrets");
     let domain = domain_of(&successor);
     let signed = full(1, "a").sign(domain, &operator_key());
-    let operator = signed.signer(domain).unwrap();
+    let operator = crate::test_support::classical_operator(signed.signer(domain).unwrap());
     let (requester, _) = earlier_requester(&successor);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();

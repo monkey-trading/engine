@@ -16,7 +16,7 @@ use engine_core::portfolio::PortfolioGrid;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::spread_tier::check_spread_tiers;
 
-use crate::admin::{AdminAction, input};
+use crate::admin::{AdminAction, input, pq_file};
 
 impl AdminAction {
     /// The admin command this action sends.
@@ -41,9 +41,10 @@ impl AdminAction {
             AdminAction::SyncBenchmarks { .. } | AdminAction::SyncBinaryVol { .. } => {
                 bail!("publisher sync is asynchronous")
             }
-            AdminAction::DeliverSecrets(_) | AdminAction::SecretsStatus(_) | AdminAction::SignAdmission(_) => {
-                bail!("secrets and admissions take no admin command")
-            }
+            AdminAction::DeliverSecrets(_)
+            | AdminAction::SecretsStatus(_)
+            | AdminAction::SignAdmission(_)
+            | AdminAction::PqKeygen { .. } => bail!("secrets, admissions and keys take no admin command"),
             AdminAction::SetNotice { text } => {
                 check_notice_text(&text).map_err(anyhow::Error::msg)?;
                 AdminCommand::SetNotice { text }
@@ -134,7 +135,10 @@ impl AdminAction {
                 };
                 AdminCommand::AnnounceListing { market, notice }
             }
-            AdminAction::RotateOperator { address } => AdminCommand::RotateOperator { address },
+            AdminAction::RotateOperator { address, new_pq_key_file, .. } => {
+                let pq_key_id = new_pq_key_file.map(|file| pq_file::read_public_key(&file)).transpose()?;
+                AdminCommand::RotateOperator { address, pq_key_id: pq_key_id.map(|key| key.key_id()) }
+            }
             AdminAction::InitEmissions { start, period_budget } => {
                 AdminCommand::InitEmissions(EmissionSchedule { start_ms: start.timestamp_millis(), period_budget })
             }

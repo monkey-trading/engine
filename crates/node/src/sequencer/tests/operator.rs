@@ -20,7 +20,7 @@ use crate::trusted_time::tests::logs::Logs;
 const START: Millis = 1_792_530_000_000;
 /// The finalised block time the log's staking scan has reached.
 const FRONTIER: Millis = START - 3_600_000;
-/// The dev config's operator key, which the log records.
+/// The dev config's operator key, which the log records alone.
 const RECORDED_SEED: u8 = 0x42;
 /// The admin key the registry installed for the failed operator.
 const INSTALLED_SEED: u8 = 0x55;
@@ -109,7 +109,7 @@ fn a_log_claiming_an_unsigned_operator_command_applied_after_funds_does_not_repl
 fn recovery_admits_the_key_the_finalised_registry_installed_before_the_log_mirrors_it() {
     let (dir, clock) = staked_log("installed-admission", Some(FRONTIER));
     let written = log_entries(&dir).len();
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let installed = Operator { address: key, ..recorded };
     let seated = |admin_key, since| Some(RegistryOperator { admin_key, since });
@@ -142,7 +142,7 @@ fn a_key_installed_again_is_a_new_seating() {
     // again the timelock installs the same key, in a block before the lagging mirror logged the
     // first: the log's record of the first installation does not stand for the second.
     let (dir, clock) = staked_log("installed-again", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -176,7 +176,7 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
     // A signed rotation's notice, and an election's, leave the recorded key to sign: a hold waits.
     for elected in [false, true] {
         let (dir, clock) = staked_log(&format!("installed-hold-rotation-{elected}"), Some(FRONTIER));
-        let recorded = dev_config().operator().unwrap();
+        let recorded = crate::test_support::classical_dev_operator();
         let next = address(INSTALLED_SEED);
         let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
         seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -199,7 +199,12 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                 Command::ElectOperator(election),
             ]
         } else {
-            vec![signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: next })]
+            vec![signed_by(
+                &seq,
+                &clock,
+                RECORDED_SEED,
+                AdminCommand::RotateOperator { address: next, pq_key_id: None },
+            )]
         };
         for cmd in cmds {
             let events = seq.sequence(cmd).unwrap().expect("admitted");
@@ -223,7 +228,7 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
     // The log holds a first installation, due but its key gone too, and the registry has since
     // installed another: only the second installation's key could end a hold, and it is not due.
     let (dir, clock) = staked_log("installed-superseded-due", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let (first, second) = (address(INSTALLED_SEED), AccountId([0x77; 20]));
     let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -251,7 +256,7 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
 fn a_turns_member_takes_it_with_its_first_command_once() {
     let (dir, clock, turn, member) = turn_log("turn-taken");
     let release = B256::repeat_byte(0x51);
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_turns(&dir, clock.clone(), Operator { address: member, ..recorded }, release);
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq.sequence(Command::Tick).unwrap().expect("admitted");
@@ -268,7 +273,7 @@ fn a_turns_member_takes_it_with_its_first_command_once() {
 #[test]
 fn a_turns_member_takes_it_behind_a_benchmark_hold() {
     let (dir, clock, turn, member) = turn_log("turn-taken-held");
-    let (release, recorded) = (B256::repeat_byte(0x53), dev_config().operator().unwrap());
+    let (release, recorded) = (B256::repeat_byte(0x53), crate::test_support::classical_dev_operator());
     let mut seq = recover_turns(&dir, clock.clone(), Operator { address: member, ..recorded }, release);
     assert!(seq.engine.next_rollover().is_some_and(|next| next <= clock.now_ms()), "the day's rollover is unpaid");
     seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -283,7 +288,7 @@ fn a_turns_member_takes_it_behind_a_benchmark_hold() {
 fn a_turns_member_holds_nothing_at_its_start_once_the_incumbent_paid_the_rollover() {
     // The incumbent's last stamp passed the day's rollover, as its feeds' prices do before a boundary.
     let (dir, clock, turn, member) = turn_log_under("turn-taken-current", &[], None);
-    let (begins, recorded) = (boundary(turn).unwrap(), dev_config().operator().unwrap());
+    let (begins, recorded) = (boundary(turn).unwrap(), crate::test_support::classical_dev_operator());
     clock.advance(Duration::from_millis((begins - 60_000 - clock.now_ms()) as u64));
     let mut incumbent = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
     incumbent.trust(sample_around(clock.as_ref())).unwrap();
@@ -307,7 +312,8 @@ fn a_turns_member_holds_nothing_at_its_start_once_the_incumbent_paid_the_rollove
 #[test]
 fn a_node_under_another_key_takes_no_turn() {
     let (dir, clock, _, _) = turn_log("turn-not-taken");
-    let mut seq = recover_turns(&dir, clock.clone(), dev_config().operator().unwrap(), B256::repeat_byte(0x52));
+    let mut seq =
+        recover_turns(&dir, clock.clone(), crate::test_support::classical_dev_operator(), B256::repeat_byte(0x52));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq.sequence(Command::Tick).unwrap().expect("admitted");
     assert_eq!(seq.engine.daily_turns().taken, None);
@@ -337,8 +343,8 @@ fn signed_by(seq: &Sequencer, clock: &TestClock, seed: u8, command: AdminCommand
     Command::SignedAdmin(Box::new(sign(&key, &seq.operator, command, nonce, clock.now_ms() + 60_000)))
 }
 
-/// A log in a fresh scratch directory whose operator is the config's, with staking initialised and
-/// its staking scan's frontier at `frontier`, or none completed, and the clock its stamps run on.
+/// A log in a fresh scratch directory whose operator is the config's ECDSA key alone (`classical_dev_operator`), with
+/// staking initialised and its staking scan's frontier at `frontier`, or none completed, and the clock its stamps run on.
 fn staked_log(name: &str, frontier: Option<Millis>) -> (PathBuf, Arc<TestClock>) {
     staked_log_under(name, frontier, None)
 }
@@ -364,9 +370,18 @@ fn staked_log_with(
     policy: Option<AccessPolicy>,
     change: impl FnOnce(&mut crate::config::Genesis),
 ) -> (PathBuf, Arc<TestClock>) {
+    staked_log_recording(name, (frontier, policy), crate::test_support::classical_dev_operator(), change)
+}
+
+/// `staked_log_with`, whose operator is `recorded`.
+fn staked_log_recording(
+    name: &str,
+    (frontier, policy): (Option<Millis>, Option<AccessPolicy>),
+    recorded: Operator,
+    change: impl FnOnce(&mut crate::config::Genesis),
+) -> (PathBuf, Arc<TestClock>) {
     let dir = scratch_dir(name);
     let clock = Arc::new(TestClock::at(START));
-    let recorded = dev_config().operator().unwrap();
     let mut seq = recover_installed_under(&dir, clock.clone(), recorded, None, policy).unwrap();
     seq.activate_protocol().unwrap();
     let mut genesis = dev_config().genesis;
@@ -444,7 +459,8 @@ fn start_over_a_rollover(
 mod faults;
 mod governance;
 mod hold;
+mod pq_key;
 mod queued;
 mod sub_accounts;
 mod turn_log;
-pub(crate) use turn_log::{recover_turns, turn_log, turn_log_under};
+pub(crate) use turn_log::{hybrid_turn_log, recover_turns, turn_log, turn_log_under};

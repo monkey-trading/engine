@@ -30,7 +30,7 @@ async fn fresh_signers_declare_with_no_deposit_and_within_their_client_share() {
         EligibilityRequest {
             account,
             class,
-            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client, &hash) },
+            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client, &hash), pq: None },
         }
     };
     let declare_signed = |client: u8, seed, nonce, expires_at| {
@@ -156,7 +156,8 @@ async fn expired_signed_orders_never_reach_the_source_or_claim_a_public_action()
     node.onboard(&client).await;
     let mut request: OrderRequest = serde_json::from_value(order(&client, 1)).unwrap();
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, 1, NOW - 1);
-    request.auth = Some(RequestAuth { nonce: 1, expires_at: NOW - 1, signature: eip712::sign(&client, &hash) });
+    request.auth =
+        Some(RequestAuth { nonce: 1, expires_at: NOW - 1, signature: eip712::sign(&client, &hash), pq: None });
     let (entries, queries) = (settled_entries(&node).await, node.source.lock().unwrap().requests.len());
     let (status, body) = node.post("/v1/orders", json!(request)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

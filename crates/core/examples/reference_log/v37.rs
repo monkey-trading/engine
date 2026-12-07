@@ -51,7 +51,7 @@ pub(crate) fn session(h: &mut Harness) {
     refused(&h.cmd(Command::ElectOperator(early.clone())));
     mirror(h, on, "0xrotation:37:0");
     refused(&mirror(h, on, "0xrotation:37:0"));
-    refused(&h.operate_as(OPERATOR_SEED, AdminCommand::RotateOperator { address: elected }));
+    refused(&h.operate_as(OPERATOR_SEED, AdminCommand::RotateOperator { address: elected, pq_key_id: None }));
 
     // Logged a day before it takes effect on chain, the election waits seven days; turning rotation
     // off cancels it first.

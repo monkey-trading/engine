@@ -192,7 +192,7 @@ pub(crate) fn command(action: &Action, engine: &Engine, now: Millis) -> Command 
                 cmd => cmd.clone(),
             };
             let operator = Client { expires_at: now + 60_000, ..Client::operator() };
-            operator.admin(engine.next_request_nonce(operator.account), cmd)
+            operator.admin_for(engine, engine.next_request_nonce(operator.account), cmd)
         }
         Action::Admin(cmd) => Command::Admin(cmd.as_ref().clone()),
     }

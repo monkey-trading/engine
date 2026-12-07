@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::admin::{self, AdminArgs, HexKey, KeyEnv};
+use crate::admin::{self, AdminArgs};
 use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
 use crate::history::Reader;
@@ -154,7 +154,7 @@ endpoint = "{publisher}/estr"
 
 #[tokio::test]
 async fn benchmark_watch_retries_and_prefetches_before_rollover_then_cancels_in_flight() {
-    let cases: [WatchCase; 2] = [("periodic", "10ms", || START, 3), ("preflight", "24h", || FIRST - 34_000 - 50, 2)];
+    let cases: [WatchCase; 2] = [("periodic", "10ms", || START, 3), ("preflight", "24h", || FIRST - 44_000 - 50, 2)];
     run_watch_cases(&cases, false).await;
 }
 
@@ -163,7 +163,7 @@ async fn benchmark_watch_retries_and_prefetches_before_rollover_then_cancels_in_
 async fn benchmark_watch_interrupts_inflight_fetch_after_one_sigint() {
     const CHILD: &str = "ENGINE_GH33_BENCHMARK_SIGINT_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        run_watch_cases(&[("sigint", "24h", || FIRST - 50_000 - 50, 2)], true).await;
+        run_watch_cases(&[("sigint", "24h", || FIRST - 60_000 - 50, 2)], true).await;
         return;
     }
     let child = tokio::process::Command::new(std::env::current_exe().unwrap())
@@ -254,7 +254,7 @@ async fn run_watch_cases(cases: &[WatchCase], interrupt: bool) {
         ])
         .unwrap()
         .args;
-        let env = KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) };
+        let env = crate::test_support::dev_operator_env();
         let mut worker = tokio::spawn(admin::run_with_clock(args, env, clock));
         let observed = tokio::time::timeout(Duration::from_secs(10), async {
             let mut seen = Vec::new();
@@ -434,7 +434,7 @@ impl Node {
         ])
         .unwrap()
         .args;
-        let env = KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) };
+        let env = crate::test_support::dev_operator_env();
         admin::run_with_clock(args, env, clock).await.unwrap()
     }
 

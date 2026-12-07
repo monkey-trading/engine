@@ -122,6 +122,7 @@ impl Fixture {
                 address: AccountId([8; 20]),
                 chain_id: domain.chain_id,
                 vault: domain.vault,
+                pq_key_id: None,
             })),
             Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V22 }),
             deposit(100, "audit-deposit"),

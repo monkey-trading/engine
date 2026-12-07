@@ -1,8 +1,9 @@
-//! `engine admin`: signs an admin command with the operator's key and submits it to a node's
+//! `engine admin`: signs an admin command with the operator's keys and submits it to a node's
 //! `POST /v1/admin`, over TLS pinned to the node's attested key, or delivers secrets into its enclave
-//! (`secrets`). The key comes from a file or the `OPERATOR_KEY` environment variable, never the
-//! command line, where other users of the machine could read it, and it never leaves this process:
-//! the node holds only the operator's public key.
+//! (`secrets`). The ECDSA half signs on a Ledger, or, as a development option, from a key file or the
+//! `OPERATOR_KEY` environment variable, never the command line, where other users of the machine could read it;
+//! an operator whose ML-DSA-65 key the config names signs with it too, from its passphrase-encrypted file
+//! (`pq_file`). No key leaves this process: the node holds only the operator's public keys.
 //!
 //! A market spec file holds the keys of a `[[genesis.markets]]` entry, and a parameters file those of
 //! `[genesis.params]`, at its top level with no table header.
@@ -11,12 +12,22 @@ mod admission;
 mod benchmark_feed;
 mod benchmark_watch;
 mod binary_vol;
+mod call;
+pub(crate) use call::{NodeApi, call, recorded_identity, submit};
 mod command;
 mod input;
+mod keys;
+pub(crate) mod ledger;
 mod nonce;
 mod option_surface;
+mod pq_file;
+pub use pq_file::Passphrase;
+mod signer;
 use input::signing_operator;
 pub(crate) use nonce::retry_nonce_conflict;
+pub(crate) use signer::AdminSigner;
+#[cfg(test)]
+pub(crate) use signer::PqKey;
 mod secrets;
 mod staking;
 mod tls;
@@ -31,20 +42,11 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use clap::{ArgAction, Args, Subcommand};
-use engine_core::auth::{MAX_EXPIRY_AHEAD_MS, Operator, RequestAuth};
+use engine_core::auth::{MAX_EXPIRY_AHEAD_MS, Operator};
 use engine_core::command::{AdminCommand, AdminRequest};
-use engine_core::eip712;
 use engine_core::emissions::TokenUnits;
-use engine_core::event::Event;
 use engine_core::types::{AccountId, MarketId, Millis};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Bytes;
-use hyper::header::{CONTENT_TYPE, HOST};
-use hyper::{Method, Request, StatusCode, Uri};
-use hyper_util::rt::TokioIo;
-use k256::ecdsa::SigningKey;
-use serde::de::DeserializeOwned;
-use tokio::time::timeout;
+use hyper::{Method, Uri};
 
 use crate::clock::now_ms;
 use crate::config::NodeConfig;
@@ -76,9 +78,12 @@ pub struct AdminArgs {
     /// file, or `OPERATOR_KEY` holds the key.
     #[arg(short, long)]
     key_file: Option<PathBuf>,
-    /// The key is the one an operator rotation handed over to, not the config's `operator.public_key`.
+    /// The key is the one an operator rotation handed over to, not the config's `operator.public_key` and
+    /// `operator.pq_public_key`.
     #[arg(long)]
     rotated: bool,
+    #[command(flatten)]
+    keys: keys::KeyArgs,
     #[command(subcommand)]
     action: AdminAction,
 }
@@ -227,9 +232,24 @@ pub enum AdminAction {
         #[arg(long)]
         effective_at: DateTime<Utc>,
     },
-    /// Rotate the operator key to the key at `address` (from V35). The old key signs nothing from
-    /// seven days after the rotation is logged; sign later commands with `--rotated` and the new key.
-    RotateOperator { address: AccountId },
+    /// Rotate the operator key to the key at `address` (from V35), and, once the log records the operator's
+    /// ML-DSA-65 key, to the ML-DSA-65 key in `--new-pq-key-file`, which may replace that half alone. The old pair
+    /// signs nothing from seven days after the rotation is logged; sign later commands with `--rotated` and the
+    /// new pair.
+    RotateOperator {
+        address: AccountId,
+        /// The new ML-DSA-65 key's file, as `pq-keygen` wrote it. The command opens it under its passphrase and
+        /// checks the key signs, so that the rotation names a key the operator holds.
+        #[arg(long)]
+        new_pq_key_file: Option<PathBuf>,
+        /// A file whose first line is the new key file's passphrase, read in place of the terminal.
+        #[arg(long, requires = "new_pq_key_file")]
+        new_pq_passphrase_file: Option<PathBuf>,
+    },
+    /// Write a new ML-DSA-65 key for the operator into `out`, encrypted under a passphrase the terminal asks for
+    /// twice (or `--pq-passphrase-file` holds), and print its public key, for `operator.pq_public_key`, and its id.
+    /// It refuses to overwrite a file.
+    PqKeygen { out: PathBuf },
     /// Record the MONKEY emission schedule, which a log takes once: period 0 starts at `--start`,
     /// no earlier than the node sequences the command, with `--period-budget` base units.
     InitEmissions {
@@ -306,12 +326,6 @@ pub enum AdminAction {
     SignAdmission(admission::SignArgs),
 }
 
-/// A node's API: its `https://host:port` URL, and the hash its TLS key must have.
-pub(crate) struct NodeApi {
-    pub url: Uri,
-    pub pin: [u8; 32],
-}
-
 /// Runs what the command line asks for: a secrets delivery or status read, or an admin command.
 /// Error cases:
 /// - see `secrets::deliver`, `secrets::status`, `admission::sign`, and `run`
@@ -320,9 +334,8 @@ pub async fn dispatch(args: AdminArgs, env: KeyEnv) -> anyhow::Result<()> {
         AdminAction::DeliverSecrets(deliver) => {
             let cfg = NodeConfig::load(&args.config)?;
             crate::init_logging(&cfg.logging.level)?;
-            let key = input::resolve_key(args.key_file.as_deref(), env)?;
-            signing_operator(cfg.operator()?, &key, args.rotated, &args.config)?;
-            secrets::deliver(&cfg, &key, deliver).await
+            let (signer, _) = args.signer(&cfg, env).await?;
+            secrets::deliver(&cfg, &signer, deliver).await
         }
         AdminAction::SecretsStatus(peer) => {
             let cfg = NodeConfig::load(&args.config)?;
@@ -331,9 +344,23 @@ pub async fn dispatch(args: AdminArgs, env: KeyEnv) -> anyhow::Result<()> {
         }
         AdminAction::SignAdmission(admission) => {
             let cfg = NodeConfig::load(&args.config)?;
-            admission::sign(&cfg, &input::resolve_key(args.key_file.as_deref(), env)?, admission)
+            admission::sign(&cfg, &args.keys.signer_as_itself(args.key_file.as_deref(), env).await?, admission).await
         }
+        AdminAction::PqKeygen { out } => pq_file::keygen(out, args.keys.passphrase_file(&env).as_deref()),
         _ => run(args, env).await.map(drop),
+    }
+}
+
+impl AdminArgs {
+    /// The operator's signer, held to the config's operator, or with `--rotated` to its own pair (see
+    /// `signing_operator`), and the operator it signs as.
+    /// Error cases:
+    /// - see `KeyArgs::signer` and `signing_operator`
+    async fn signer(&self, cfg: &NodeConfig, env: KeyEnv) -> anyhow::Result<(AdminSigner, Operator)> {
+        let configured = cfg.operator()?;
+        let signer = self.keys.signer(&configured, self.key_file.as_deref(), self.rotated, env).await?;
+        let operator = signing_operator(configured, &signer, self.rotated, &self.config)?;
+        Ok((signer, operator))
     }
 }
 
@@ -347,6 +374,7 @@ pub async fn dispatch(args: AdminArgs, env: KeyEnv) -> anyhow::Result<()> {
 /// - the node cannot be reached in time, or refuses the request (see `call`)
 /// - a staking config whose epoch or cooldown is not the staking contract's, a staking contract the
 ///   registry did not deploy, or one that cannot be read (see `staking::check`)
+/// - a rotation naming an ML-DSA-65 key id while the log records none for the operator
 /// - the engine rejects the command
 /// - for the publisher worker, its alert routes or outbox cannot start, or stop
 pub async fn run(args: AdminArgs, env: KeyEnv) -> anyhow::Result<AdminRequest> {
@@ -394,29 +422,47 @@ async fn run_configured(
     clock: impl Fn() -> Millis,
     cfg: NodeConfig,
 ) -> anyhow::Result<AdminRequest> {
-    let key = input::resolve_key(args.key_file.as_deref(), env)?;
-    let operator = signing_operator(cfg.operator()?, &key, args.rotated, &args.config)?;
-    if let AdminAction::RotateOperator { address } = &args.action {
-        cfg.refuse_rotation_to_test_key(*address)?;
-    }
+    let (signer, operator) = args.signer(&cfg, env).await?;
+    // A rotation names the key whose possession it proved, from one read of its file.
+    let rotation = match &args.action {
+        AdminAction::RotateOperator { address, new_pq_key_file, new_pq_passphrase_file } => {
+            let new_pq = new_pq_key_file.as_deref();
+            let pq_key_id =
+                new_pq.map(|file| pq_file::prove_possession(file, new_pq_passphrase_file.as_deref())).transpose()?;
+            cfg.refuse_rotation_to_test_key(*address, pq_key_id)?;
+            Some(AdminCommand::RotateOperator { address: *address, pq_key_id })
+        }
+        _ => None,
+    };
     let node = NodeApi { url: args.node, pin: args.pin.context("--pin is required for this command")? };
     if let AdminAction::SyncBenchmarks { watch } = args.action {
-        return benchmark_feed::run(&cfg, &node, &key, &operator, clock, watch).await;
+        return benchmark_feed::run(&cfg, &node, &signer, &operator, clock, watch).await;
     }
     if let AdminAction::SyncBinaryVol { watch } = args.action {
-        return binary_vol::run(&cfg, &node, &key, &operator, clock, watch).await;
+        return binary_vol::run(&cfg, &node, &signer, &operator, clock, watch).await;
     }
     let secrets_file = match &args.action {
         AdminAction::InitStaking { secrets_file, .. } => secrets_file.clone(),
         _ => None,
     };
-    let command = args.action.command()?;
+    let command = match rotation {
+        Some(rotation) => rotation,
+        None => args.action.command()?,
+    };
     if let AdminCommand::InitStaking(staking) = &command {
         staking::check(cfg, secrets_file.as_deref(), staking).await?;
     }
     let path = format!("/v1/accounts/{}/nonce", operator.address);
     let input::NonceView { next_nonce } = call(&node, Method::GET, &path, None).await?;
-    let req = sign(&key, &operator, command, next_nonce, clock() + EXPIRES_IN_MS);
+    let identity = recorded_identity(&node, &operator).await?;
+    // As the node refuses it: the release before would read the rotation without the id, signed by no key.
+    if matches!(command, AdminCommand::RotateOperator { pq_key_id: Some(_), .. }) && identity.pq_key_id.is_none() {
+        bail!(
+            "the log records no ML-DSA-65 key id for the operator yet, so a rotation names an address alone: leave out \
+             --new-pq-key-file"
+        );
+    }
+    let req = signer.sign_admin(&identity, command, next_nonce, clock() + EXPIRES_IN_MS).await?;
     println!("{}", serde_json::to_string(&req)?);
     let events = submit(&node, &req).await?;
     println!("{}", serde_json::to_string(&events)?);
@@ -427,73 +473,21 @@ async fn run_configured(
     Ok(req)
 }
 
-/// `command` signed by `key` for `operator`'s domain, with `nonce`, to expire at `expires_at`.
-#[expect(clippy::disallowed_methods, reason = "the operator's admin key signs with ECDSA until its hybrid key (#1599)")]
+/// `command` signed by `key` for `operator`'s domain, with `nonce`, to expire at `expires_at`, and for an operator
+/// naming an ML-DSA-65 key id, by the ML-DSA-65 key whose seed is `key`'s scalar too, as the tests' operators sign.
+#[cfg(test)]
 pub(crate) fn sign(
-    key: &SigningKey,
-    operator: &Operator,
+    key: &k256::ecdsa::SigningKey,
+    operator: &engine_core::auth::Operator,
     command: AdminCommand,
     nonce: u64,
     expires_at: Millis,
 ) -> AdminRequest {
-    let domain = eip712::domain(operator.chain_id, operator.vault);
-    let hash = eip712::admin_hash(&domain, &command, nonce, expires_at);
-    AdminRequest { command, auth: RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash) } }
-}
-
-/// Posts a signed admin request to the node and returns the events it produced.
-/// Error cases:
-/// - see `call`
-pub(crate) async fn submit(node: &NodeApi, req: &AdminRequest) -> anyhow::Result<Vec<Event>> {
-    call(node, Method::POST, "/v1/admin", Some(serde_json::to_string(req)?)).await
-}
-
-/// Makes one HTTP/1.1 call to the node over TLS pinned to its key, and parses its JSON reply.
-/// Error cases:
-/// - the node URL is not an `https://host:port` URL: another scheme, or a path or query
-/// - the node cannot be reached, its TLS key is not the pinned one, or it does not answer within
-///   `CALL_TIMEOUT`
-/// - a status other than 200, reported with the node's error body
-/// - a reply that is not the expected JSON
-async fn call<T: DeserializeOwned>(
-    node: &NodeApi,
-    method: Method,
-    path: &str,
-    body: Option<String>,
-) -> anyhow::Result<T> {
-    let url = &node.url;
-    let (Some("https"), Some(authority), "/", None) = (url.scheme_str(), url.authority(), url.path(), url.query())
-    else {
-        bail!("the node URL must be https://host:port, not {url}");
-    };
-    let target = format!("{method} {url}{}", path.trim_start_matches('/'));
-    let exchange = async {
-        let (host, port) = input::socket_target(authority);
-        let stream = tls::connect(host, port, node.pin).await?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(HOST, authority.as_str())
-            .header(CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(body.unwrap_or_default())))?;
-        // The connection closes once the response is read and `sender` is dropped.
-        let response = async move {
-            let response = sender.send_request(request).await?;
-            let status = response.status();
-            anyhow::Ok((status, response.into_body().collect().await?.to_bytes()))
-        };
-        let (response, _) = tokio::join!(response, connection);
-        response
-    };
-    let (status, reply) = timeout(CALL_TIMEOUT, exchange)
-        .await
-        .with_context(|| format!("{target}: no answer within {CALL_TIMEOUT:?}"))?
-        .with_context(|| target.clone())?;
-    if status != StatusCode::OK {
-        bail!("{target}: {status} {}", String::from_utf8_lossy(&reply));
-    }
-    serde_json::from_slice(&reply).with_context(|| format!("{target}: unexpected reply"))
+    let domain = engine_core::eip712::domain(operator.chain_id, operator.vault);
+    let hash = engine_core::eip712::admin_hash(&domain, &command, nonce, expires_at);
+    let pq = operator.pq_key_id.map(|_| PqKey::twin(key).sign(hash).expect("AWS-LC signs"));
+    let signature = engine_core::eip712::sign(key, &hash);
+    AdminRequest { command, auth: engine_core::auth::RequestAuth { nonce, expires_at, signature, pq } }
 }
 
 #[cfg(test)]

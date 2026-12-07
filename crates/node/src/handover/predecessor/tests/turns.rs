@@ -10,8 +10,13 @@ use engine_core::auth::Operator;
 use engine_core::eip712::B256;
 
 use crate::checkpoints::{HandoverSource, ScheduledTurn};
+use crate::clock::Clock;
+use crate::handover::admission::Admission;
+use crate::handover::assigned::tests::skip;
+use crate::handover::assigned::{Assigned, Reason};
+use crate::secrets::tests::operator_key;
 use crate::sequencer::Request;
-use crate::sequencer::tests::operator::{recover_turns, turn_log};
+use crate::sequencer::tests::operator::{hybrid_turn_log, recover_turns, turn_log};
 use crate::tee::keys::AcmeAccount;
 use crate::trusted_time::Sample;
 
@@ -32,7 +37,7 @@ impl Logged {
     /// A sequencer over a log that accepted a turn for its member's key, which it has yet to apply.
     fn start(name: &str) -> Self {
         let (dir, clock, turn, key) = turn_log(name);
-        let operator = Operator { address: key, ..dev_config().operator().unwrap() };
+        let operator = Operator { address: key, ..crate::test_support::classical_dev_operator() };
         let sequencer = recover_turns(&dir, clock, operator, B256::repeat_byte(1));
         let (engine, requests) = mpsc::channel(16);
         let boundary = engine_core::turns::boundary(turn).unwrap();
@@ -302,4 +307,53 @@ async fn after_an_unconfirmed_handover_the_next_turns_member_is_admitted_under_t
     assert_eq!((store.release(), store.generation()), (exchange.upgrade(), TURN_GENERATION));
     timeout(Duration::from_secs(5), exchange.run).await.expect("the predecessor ended").unwrap().unwrap();
     assert_eq!(answer.await.unwrap(), 1, "sequencing stopped once");
+}
+
+/// On a log recording the operator's ML-DSA-65 key id, the member of a turn naming the operator's own address is
+/// admitted only by both halves of the recorded pair, whether the finalised schedule or the latest agreed block's
+/// assignment names the turn: an admission by the ECDSA half alone, or with another key's ML-DSA-65 half, leaves the
+/// keys with the holder, and one with both halves takes them.
+#[tokio::test]
+async fn an_own_turns_member_on_a_log_recording_the_operators_ml_dsa_key_needs_both_halves_of_its_pair() {
+    for latest in [false, true] {
+        let name = format!("handover-turn-hybrid-{latest}");
+        let key = dev_config().operator().unwrap().address;
+        let (dir, clock, turn) = hybrid_turn_log(&format!("{name}-log"), key);
+        clock.advance(Duration::from_millis(
+            (engine_core::turns::boundary(turn).unwrap() + 1_000 - clock.now_ms()) as u64,
+        ));
+        let sequencer = recover_turns(&dir, clock, dev_config().operator().unwrap(), B256::repeat_byte(1));
+        let (engine, requests) = mpsc::channel(16);
+        let _run = tokio::spawn(sequencer.run(requests));
+        let boundary = engine_core::turns::boundary(turn).unwrap();
+        let mut exchange = Exchange::start_logged(&name, Some(engine.clone())).await;
+        exchange.schedule_successor(turn, key, boundary);
+        exchange.reach(boundary);
+        // No promotable standby key answers for the member, so its admission does.
+        *exchange.assignments.standby.lock().unwrap() = None;
+        if latest {
+            let drawn = skip(turn, 0, 0xc1, exchange.upgrade().id(), TURN_GENERATION);
+            exchange.assignments.set(Some(Assigned { reason: Reason::Draw, admin_key: key, ..drawn }));
+        }
+        // The stop is answered throughout, so a refused admission that took the keys would end the holder at once.
+        let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
+        let answer = exchange.answer_drain(Ok(head));
+        let hybrid = exchange.admission(&operator_key());
+        let other_pq = exchange.admission(&k256::ecdsa::SigningKey::from_slice(&[0x77; 32]).unwrap()).pq;
+        let cases = [
+            ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),
+            ("another key's ML-DSA-65 half", Admission { pq: other_pq, ..hybrid.clone() }, "is not key"),
+        ];
+        for (what, admission, refusal) in cases {
+            exchange.send_admission(Some(admission));
+            let err = exchange.take_signed(Some(&exchange.requester())).await.err();
+            let err = err.unwrap_or_else(|| panic!("{name}, {what}: the keys moved"));
+            assert!(format!("{err:#}").contains(refusal), "{name}, {what}: {err:#}");
+            exchange.assert_kept(what);
+        }
+        exchange.send_admission(Some(hybrid));
+        let store = exchange.take_signed(Some(&exchange.requester())).await.expect("both halves admit the member");
+        assert_eq!((store.release(), store.generation()), (exchange.upgrade(), TURN_GENERATION), "{name}");
+        assert_eq!(answer.await.unwrap(), 1, "{name}: sequencing stopped once");
+    }
 }

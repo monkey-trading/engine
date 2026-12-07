@@ -201,7 +201,7 @@ fn declare(h: &mut Harness, client: &Client) {
     let request = EligibilityRequest {
         account: client.account,
         class: EligibilityClass::Professional,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
     };
     let evidence = screened(h, hash, Some(client.account), None);
     let events = h.cmd(Command::AttestEligibility { request, evidence });

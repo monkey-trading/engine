@@ -63,7 +63,7 @@ async fn signed_order(
         auth: None,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     json!(request)
 }
 
@@ -97,7 +97,7 @@ pub(super) fn levels_body(
     let mut request =
         PositionLevelsRequest { account, market, take_profit, stop_loss, trail_bps, guaranteed_stop, auth: None };
     let hash = eip712::position_levels_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash), pq: None });
     json!(request)
 }
 

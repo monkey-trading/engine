@@ -27,7 +27,7 @@ pub(super) async fn open(node: &Node, owner: &SigningKey, index: u8) -> (StatusC
     let account = eip712::address(owner.verifying_key());
     let (nonce, expires_at) = (next_nonce(node, account).await, node.clock.now_ms() + 60_000);
     let hash = eip712::open_sub_account_hash(&eip712::domain(31_337, VAULT), account, index, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(owner, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(owner, &hash), pq: None };
     node.post("/v1/sub-accounts", json!(OpenSubAccountRequest { account, index, auth })).await
 }
 
@@ -42,7 +42,7 @@ pub(super) async fn transfer(
     let (nonce, expires_at, amount) =
         (next_nonce(node, from).await, node.clock.now_ms() + 60_000, amount.parse().unwrap());
     let hash = eip712::transfer_hash(&eip712::domain(31_337, VAULT), from, to, amount, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash), pq: None };
     node.post("/v1/transfers", json!(TransferRequest { account: from, to, amount, auth })).await
 }
 
@@ -65,7 +65,7 @@ async fn buy(node: &Node, signer: &SigningKey, account: AccountId, sequence: Acc
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(signer, &hash), pq: None });
     node.post("/v1/orders", json!(request)).await
 }
 
@@ -116,7 +116,7 @@ async fn an_owner_opens_sub_accounts_and_moves_cash_between_its_accounts() {
     // A sub-account cannot open one.
     let (nonce, expires_at) = (next_nonce(&node, sub).await, node.clock.now_ms() + 60_000);
     let hash = eip712::open_sub_account_hash(&eip712::domain(31_337, VAULT), sub, 0, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash), pq: None };
     let (status, body) =
         node.post("/v1/sub-accounts", json!(OpenSubAccountRequest { account: sub, index: 0, auth })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -149,7 +149,7 @@ async fn a_sub_accounts_request_runs_on_its_owners_signature_and_screening_and_i
     let (nonce, expires_at) = (next_nonce(&node, sub).await, node.clock.now_ms() + 60_000);
     let amount = "100".parse().unwrap();
     let hash = eip712::withdrawal_hash(&eip712::domain(31_337, VAULT), sub, amount, nonce, expires_at);
-    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash) });
+    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash), pq: None });
     let (status, body) = node.post("/v1/withdrawals", json!(WithdrawalRequest { account: sub, amount, auth })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessWithdraw { .. })), before);
@@ -166,7 +166,7 @@ async fn a_sub_accounts_request_runs_on_its_owners_signature_and_screening_and_i
         nonce,
         expires_at,
     );
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash), pq: None };
     let body = json!({ "account": sub, "session_key": session_id, "expires_at": NOW + 3_600_000, "auth": auth });
     let (status, events) = node.post("/v1/session-keys", body).await;
     assert_eq!(status, StatusCode::OK, "{events}");

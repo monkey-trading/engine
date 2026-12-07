@@ -48,7 +48,9 @@ fn a_peer_naming_x_wing_passes_and_any_other_is_refused_naming_what_each_side_sp
 async fn a_successor_from_before_x_wing_cannot_read_a_holders_challenge() {
     let exchange = Exchange::start("handover-kem-challenge").await;
     let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
-    let challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    let mut challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    // A field later than its era's, which it refuses as well, is set aside to show the one this test is about.
+    challenge.as_object_mut().unwrap().remove("admission_pq");
     assert_eq!(challenge["kem"], KEM_ID);
     let unread = serde_json::from_value::<frozen::Challenge>(challenge).unwrap_err().to_string();
     assert!(unread.contains("unknown field `kem`"), "{unread}");
@@ -158,7 +160,7 @@ async fn a_successor_takes_the_secrets_from_a_holder_from_before_x_wing_once_ove
     let (successor, _successor_dir) = successor_config("handover-kem-classical-secrets");
     let domain = domain_of(&successor);
     let signed = full(1, "a").sign(domain, &operator_key());
-    let operator = signed.signer(domain).unwrap();
+    let operator = crate::test_support::classical_operator(signed.signer(domain).unwrap());
     let standby = Arc::new(StandbyKeys::for_test(&scratch_dir("handover-kem-classical-secrets-standby")));
     let requester = crate::handover::Requester { key: standby.clone(), admission: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -191,12 +193,21 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
                 kem: Some(0x0020),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
                 signatures: Some(crate::handover::SIGNATURES),
+                admission_pq: true,
             };
             send(&mut stream, &challenge).await.unwrap();
             receive::<Request>(&mut stream).await.is_ok()
         });
         let refused = if secrets_only {
-            fetch_secrets(&successor, &address, (&sealer, &MockAttestor, None), AccountId([0x22; 20]), &[]).await.err()
+            fetch_secrets(
+                &successor,
+                &address,
+                (&sealer, &MockAttestor, None),
+                crate::test_support::classical_operator(AccountId([0x22; 20])),
+                &[],
+            )
+            .await
+            .err()
         } else {
             let metrics = crate::metrics::Metrics::new();
             take(&successor, &address, (&sealer, &MockAttestor, None), &vault, None, &metrics).await.err()

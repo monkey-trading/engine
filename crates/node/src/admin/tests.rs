@@ -1,16 +1,17 @@
-use super::input::{operator_key, resolve_key, socket_target};
+use super::input::operator_key;
 use super::*;
 use std::fs;
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser};
+use engine_core::auth::Operator;
 use engine_core::emissions::EmissionSchedule;
 use engine_core::listing_bounds::ListingNotice;
 use engine_core::market::QuoteCurrency;
 use engine_core::operator_bounds::{ParamsNotice, StressSettings};
 
 use crate::metrics::Metrics;
-use crate::test_support::{DEV_CONFIG, dev_config, scratch_dir};
+use crate::test_support::{DEV_CONFIG, dev_config, dev_operator_env, scratch_dir};
 
 /// The dev operator key, whose public key `config/dev.toml` names.
 const DEV_KEY: &str = "0x4242424242424242424242424242424242424242424242424242424242424242";
@@ -38,40 +39,6 @@ struct Cli {
     args: AdminArgs,
 }
 
-#[test]
-fn the_dev_key_is_the_dev_configs_operator() {
-    let key = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap();
-    assert_eq!(eip712::address(key.verifying_key()), dev_config().operator().unwrap().address);
-}
-
-#[test]
-fn the_key_comes_from_the_file_before_the_environment() {
-    let dir = scratch_dir("admin-key-file");
-    fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("operator.key");
-    fs::write(&file, format!("{DEV_KEY}\n")).unwrap();
-    let from_file = operator_key(Some(&file), Some(HexKey(OTHER_KEY.into()))).unwrap();
-    assert_eq!(from_file.to_bytes(), operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap().to_bytes());
-    assert_ne!(from_file.to_bytes(), operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap().to_bytes());
-}
-
-#[test]
-fn the_key_file_flag_wins_over_the_environment_then_its_file_over_its_key() {
-    let dir = scratch_dir("admin-key-sources");
-    fs::create_dir_all(&dir).unwrap();
-    let (flag, env_file) = (dir.join("flag.key"), dir.join("env.key"));
-    fs::write(&flag, DEV_KEY).unwrap();
-    fs::write(&env_file, OTHER_KEY).unwrap();
-    let env = || KeyEnv { key_file: Some(env_file.clone()), key: Some(HexKey(OTHER_KEY.into())) };
-    let dev = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap().to_bytes();
-    let other = operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap().to_bytes();
-    assert_eq!(resolve_key(Some(&flag), env()).unwrap().to_bytes(), dev);
-    let env_file_only = KeyEnv { key: Some(HexKey(DEV_KEY.into())), ..env() };
-    assert_eq!(resolve_key(None, env_file_only).unwrap().to_bytes(), other);
-    let key_only = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
-    assert_eq!(resolve_key(None, key_only).unwrap().to_bytes(), dev);
-}
-
 #[tokio::test]
 async fn a_key_that_is_not_the_operators_is_refused_before_any_call() {
     // Nothing listens on the port, so reaching the node would fail differently.
@@ -79,50 +46,19 @@ async fn a_key_that_is_not_the_operators_is_refused_before_any_call() {
     let node = format!("https://127.0.0.1:{port}");
     let argv = ["engine", "--config", DEV_CONFIG, "--node", &node, "--pin", ZERO_PIN, "set-reduce-only", "true"];
     let args = Cli::try_parse_from(argv).unwrap().args;
-    let env = KeyEnv { key_file: None, key: Some(HexKey(OTHER_KEY.into())) };
+    let env = KeyEnv { key: Some(HexKey(OTHER_KEY.into())), ..dev_operator_env() };
     let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("is not the operator key"), "{err:#}");
-}
-
-#[test]
-fn a_rotated_key_signs_as_its_own_address_on_the_configured_domain() {
-    let configured = dev_config().operator().unwrap();
-    let other = operator_key(None, Some(HexKey(OTHER_KEY.into()))).unwrap();
-    let config = std::path::Path::new(DEV_CONFIG);
-    let rotated = signing_operator(configured, &other, true, config).unwrap();
-    assert_eq!(rotated.address, eip712::address(other.verifying_key()));
-    assert_ne!(rotated.address, configured.address);
-    assert_eq!((rotated.chain_id, rotated.vault), (configured.chain_id, configured.vault));
-    let err = signing_operator(configured, &other, false, config).unwrap_err();
-    assert!(err.to_string().contains("is not the operator key"), "{err:#}");
-    let dev = operator_key(None, Some(HexKey(DEV_KEY.into()))).unwrap();
-    assert_eq!(signing_operator(configured, &dev, false, config).unwrap(), configured);
-}
-
-#[test]
-fn a_key_never_prints() {
-    let key = HexKey(DEV_KEY.into());
-    assert!(!format!("{key:?} {key}").contains("4242"));
-}
-
-#[test]
-fn a_missing_or_malformed_key_is_refused_without_echoing_it() {
-    let err = operator_key(None, None).unwrap_err();
-    assert!(err.to_string().contains("OPERATOR_KEY"), "{err:#}");
-    let short = "0x4242424242";
-    for bad in [short, "not hex at all", "0x0000000000000000000000000000000000000000000000000000000000000000"] {
-        let err = format!("{:#}", operator_key(None, Some(HexKey(bad.into()))).unwrap_err());
-        assert!(err.contains("not a secp256k1 private key") && !err.contains(bad), "{err}");
-    }
-    let err = operator_key(Some("/nonexistent/operator.key".as_ref()), Some(HexKey(DEV_KEY.into()))).unwrap_err();
-    assert!(err.to_string().contains("/nonexistent/operator.key"), "{err:#}");
 }
 
 #[test]
 fn no_argument_takes_the_key_itself() {
     let mut names: Vec<String> = Cli::command().get_arguments().map(|arg| arg.get_id().to_string()).collect();
     names.sort();
-    assert_eq!(names, ["config", "key_file", "node", "pin", "rotated"]);
+    assert_eq!(
+        names,
+        ["config", "key_file", "ledger", "ledger_path", "node", "pin", "pq_key_file", "pq_passphrase_file", "rotated"]
+    );
     let with_key = ["engine", "--pin", ZERO_PIN, "--key", DEV_KEY, "set-reduce-only", "true"];
     assert!(Cli::try_parse_from(with_key).is_err());
 }
@@ -159,7 +95,7 @@ fn each_action_builds_its_admin_command() {
         ),
         (
             vec!["rotate-operator", "0x5555555555555555555555555555555555555555"],
-            AdminCommand::RotateOperator { address: AccountId([0x55; 20]) },
+            AdminCommand::RotateOperator { address: AccountId([0x55; 20]), pq_key_id: None },
         ),
         (
             vec!["init-emissions", "--start", "2027-01-01T00:00:00Z", "--period-budget", "1000000000000000000000"],
@@ -379,21 +315,6 @@ fn a_signed_request_carries_the_operators_signature_over_its_command() {
     assert!(elsewhere.check(&req.command, &req.auth).is_err());
 }
 
-#[test]
-fn the_socket_target_drops_ipv6_brackets_and_defaults_to_port_443() {
-    let cases = [
-        ("https://127.0.0.1:8080", ("127.0.0.1", 8080)),
-        ("https://[::1]:8080", ("::1", 8080)),
-        ("https://[2001:db8::1]", ("2001:db8::1", 443)),
-        ("https://localhost", ("localhost", 443)),
-        ("https://node.example:9000", ("node.example", 9000)),
-    ];
-    for (url, expected) in cases {
-        let uri: Uri = url.parse().unwrap();
-        assert_eq!(socket_target(uri.authority().unwrap()), expected, "{url}");
-    }
-}
-
 #[tokio::test]
 async fn a_node_url_that_is_not_https_host_port_or_does_not_answer_is_an_error() {
     let req = sign(
@@ -428,8 +349,7 @@ fn a_pin_is_the_attested_key_hash_in_hex() {
 #[tokio::test]
 async fn an_admin_command_needs_its_pin_and_a_secrets_delivery_does_not() {
     let args = Cli::try_parse_from(["engine", "--config", DEV_CONFIG, "set-reduce-only", "true"]).unwrap().args;
-    let env = KeyEnv { key_file: None, key: Some(HexKey(DEV_KEY.into())) };
-    let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
+    let err = run_with_clock(args, dev_operator_env(), || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("--pin is required"), "{err:#}");
 
     let delivery = ["deliver-secrets", "--to", "127.0.0.1:9", "--release", "r.toml", "--secrets-file", "s.toml"];

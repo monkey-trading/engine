@@ -102,8 +102,12 @@ impl Traders {
             Client { key: client.key.clone(), account: client.account, domain: client.domain.clone(), expires_at };
         let engine = &node.seq.engine;
         let nonce = engine.next_request_nonce(client.account);
-        let auth =
-            |hash| RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&client.key, &hash) };
+        let auth = |hash| RequestAuth {
+            nonce,
+            expires_at: client.expires_at,
+            signature: eip712::sign(&client.key, &hash),
+            pq: None,
+        };
         let cmd = if draw < MARKET_ORDERS + LIMIT_ORDERS {
             let kind = match (draw < MARKET_ORDERS, side) {
                 (true, _) => OrderKind::Market { quoted: quoted(side), max_slippage_bps: None },

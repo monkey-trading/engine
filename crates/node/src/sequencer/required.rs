@@ -24,6 +24,10 @@ use crate::trusted_time::Sample;
 /// earns a standing of its own.
 pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
+mod hybrid;
+use hybrid::BEFORE_HYBRID;
+pub(crate) use hybrid::latest_for;
+
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it
     /// admits.
@@ -196,10 +200,12 @@ impl Sequencer {
         cmds.extend(fault_proof);
         // So is the sub-account factory, which waits at the stamp for `SUB_ACCOUNTS_FROM`.
         cmds.extend(self.sub_account_factory_record());
-        if cmds.is_empty() {
+        // With nothing else to record, the operator's ML-DSA-65 key id and its version still follow at the start's
+        // stamp (`activate_hybrid_operator`).
+        if cmds.is_empty() && self.engine.protocol_version() >= latest_for(self.operator) {
             return Ok(());
         }
-        info!(version = ?ProtocolVersion::LATEST, seq = self.next_seq, "activating protocol");
+        info!(version = ?latest_for(self.operator), seq = self.next_seq, "activating protocol");
         self.sequence_required("protocol activation", cmds)
     }
 
@@ -401,7 +407,7 @@ impl Sequencer {
                 self.checkpoint()?;
             }
         }
-        Ok(())
+        self.activate_hybrid_operator(ts)
     }
 }
 
@@ -427,17 +433,18 @@ pub(super) fn refuse_other_contracts(
 }
 
 /// The commands that record `client_auth` and `operator` and activate the latest protocol version,
-/// whichever `engine` lacks.
+/// whichever `engine` lacks: the last before `HYBRID_OPERATOR_FROM` for an operator naming no ML-DSA-65 key id, or for a
+/// log recording its operator with none.
 pub(super) fn activation_commands(
     engine: &Engine,
     client_auth: &ClientAuth,
     operator: Operator,
     legacy_deposits: Vec<LegacyDeposit>,
 ) -> Vec<Command> {
-    activation_commands_for(engine, client_auth, operator, ProtocolVersion::LATEST, legacy_deposits)
+    activation_commands_for(engine, client_auth, operator, latest_for(operator), legacy_deposits)
 }
 
-/// Builds activation for an explicit ruleset; production always selects LATEST.
+/// Builds activation for an explicit ruleset; production selects `latest_for` the config's operator.
 fn activation_commands_for(
     engine: &Engine,
     client_auth: &ClientAuth,
@@ -452,6 +459,11 @@ fn activation_commands_for(
     if engine.operator().is_none() {
         cmds.push(Command::Admin(AdminCommand::SetOperator(operator)));
     }
+    // A log that recorded the operator without its ML-DSA-65 key's id stays before the version that needs it, which
+    // follows the id's record at a stamp the log can take it at (`activate_hybrid_operator`); a new log records the id
+    // with the operator.
+    let unrecorded = engine.operator().is_some_and(|recorded| recorded.pq_key_id.is_none());
+    let version = if unrecorded { version.min(BEFORE_HYBRID) } else { version };
     if engine.protocol_version() < version {
         let command = if version.supports_deposit_finality() && !engine.deposit_finality_enabled() {
             AdminCommand::ActivateCustodyFinality { version, legacy_deposits }

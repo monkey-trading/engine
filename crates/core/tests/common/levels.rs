@@ -82,7 +82,7 @@ pub fn order_with(
     let nonce = h.engine.next_request_nonce(client.account);
     let expires_at = h.ts + 60_000;
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(client.account), None);
     h.cmd(Command::AccessOrder { request, evidence: ev })
 }
@@ -121,7 +121,7 @@ pub fn set_cmd(h: &Harness, client: &Client, market: MarketId, levels: PositionL
     let nonce = h.engine.next_request_nonce(client.account);
     let expires_at = h.ts + 60_000;
     let hash = eip712::position_levels_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(client.account), None);
     Command::AccessSetPositionLevels { request, evidence: ev }
 }

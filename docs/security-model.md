@@ -182,8 +182,55 @@ of its choosing. The bounds are:
   their launch values.
 - A signed benchmark rate moves from the rate already applied by at most 300 basis points for each
   calendar day between their dates, and a market that holds positions stays on its benchmark.
+- Once the log records the id of the operator's ML-DSA-65 key (FIPS 204), which is the keccak-256
+  hash of its 1,952-byte public key, the operator's key is a pair. Every administrative instruction
+  must then carry two signatures: the ECDSA signature of the operator's secp256k1 key over the
+  instruction's EIP-712 digest, and an ML-DSA-65 signature over the text `engine.hybrid.v1`
+  followed by that digest. The engine checks the ECDSA signature first, then the ML-DSA-65
+  signature under the key whose id the log records, never under a key that the instruction alone
+  names. It refuses as an invalid signature an instruction with the ECDSA signature alone, with
+  another key's ML-DSA-65 signature, or with an ML-DSA-65 signature while the log records no id.
+  The trading server refuses the same instructions before the log. A secrets bundle needs both
+  signatures in the same way, and so does an admission that the log's own operator signs for a
+  successor, as at an upgrade while rotation is off. An admission by a registry operator's or a
+  turn's admin key needs its ECDSA signature alone, because the registry names no ML-DSA-65 key,
+  unless that admin key is the address of the log's operator and the log records its ML-DSA-65 key
+  id: then it needs both signatures. A holder asks a successor for an admission's ML-DSA-65
+  signature only when its configuration names the operator's ML-DSA-65 key, without which its log
+  records no id. While no configuration names one and `engine admin` signs from a key file alone,
+  the challenge, the admissions, the secrets bundles and the instructions read as the release
+  before reads them.
+- A trading server records the id from its configuration's `operator.pq_public_key` in the batch
+  that activates V108, and V108 does not activate before the id is recorded. The engine records the
+  id only beside the address it names, and only while that is the operator in effect with no
+  rotation pending, so the two halves never belong to different keys. The trading server first
+  applies, with a command of its own at the same time, any handover that has come due, which may move
+  the key or leave a rotation pending, and records the id from the state that leaves; it never
+  records the id while the log runs daily turns. Where votes govern the activation and no daily
+  turns run, it records the id right before the vote's activation applies. A configuration that
+  names no ML-DSA-65 key activates no version after V107. The trading server refuses to start on a log that records another
+  id for the configuration's address, on a log past V107 under a configuration that names no
+  ML-DSA-65 key, and, under a configuration that names one, on a log that runs daily turns and
+  records no id.
+- A client request that carries an ML-DSA-65 signature is refused as an invalid signature, and uses
+  no nonce, because no account key has an ML-DSA-65 half.
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
-  signs nothing.
+  signs nothing. Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, an
+  address and a nonzero ML-DSA-65 key id, other than the pair in effect, so a rotation can keep the
+  address and replace only the ML-DSA-65 key. Before the log records the id, the admin route and
+  `engine admin` keep a signed rotation that names an ML-DSA-65 key id out of the log, where the
+  release before would read it without the id. A passed vote mirrored from the chain cannot be
+  refused, so a vote that carries such a rotation enters the log and the engine refuses it, while the
+  release before reads that entry otherwise, as it reads any command a later release adds. A
+  two-thirds vote of the rotation set for a command that both releases refuse is the limit of that. No handover then clears the id. From V108, an
+  election, an installation or a daily turn that names another address alone is refused when it
+  comes due, with the event `election_refused`, `installation_refused` or `turn_refused`, each of
+  several that come due at once with its own event, in order. The pair in
+  effect stays, and so do the seated candidate and its time in office. A refused installation still
+  ends the drawn turns and unseats the elected candidate, as the registry does on chain, and the
+  operator's share then follows the operator's address until an election seats a candidate. No
+  signed rotation that names an address alone can be pending then, because the id is not recorded
+  while a rotation is pending.
 - No holding time pays a lower profit fee than at launch. The base fee moves only between its launch
   value and one and a half times that value. The fee curve moves only to one that is at or above the
   launch curve at every holding time, and that reaches its base rate within 30 minutes at most. Each
@@ -309,6 +356,13 @@ of its choosing. The bounds are:
 
 Known limits:
 
+- Elections, installations and daily turns name an admin key by its address alone. Once a log
+  records the operator's ML-DSA-65 key id, none of them moves the operator's key on that log. The
+  engine refuses `rotate-operator` while operator rotation is on, or while daily turns name the
+  operator, and a rotation needs both halves of the pair in effect. An operator that loses either
+  half, with no copy, therefore leaves the log with no key that can sign an administrative
+  instruction, a benchmark snapshot or a secrets bundle. Only a release whose protocol version lets
+  the timelock's installation name an ML-DSA-65 key id can then install a new pair.
 - The house loss trigger caps how fast the house loses, not what a fast client takes from the
   house's income. [The loss-rate trigger study](../research/loss-rate-trigger/README.md) gives the
   bound and the kinds of trading it leaves open.
@@ -1668,10 +1722,13 @@ that an enclave of the release holds it. They are its RPC provider keys, its mar
 key pairs, its screening source key, the seed relayer's Ethereum provider and beacon
 node URLs, and its alert webhook URLs. The operator's tool checks the quote against the release
 manifest before it encrypts the bundle, and the bundle must carry the signature of the operator key
-in effect. The attested configuration names which secret each field reads, and fixes each RPC
-provider's origin, so a bundle, even one signed by a stolen operator key, can change a provider's
-key but never which provider credits deposits. Secrets are sealed per release, a recorded delivery
-does not decrypt on a later connection, and an election moves none of them.
+in effect. For an operator with an ML-DSA-65 key id, that is both halves of its pair, and a bundle
+signed with ECDSA alone is refused. A bundle moved to a new release is held to the operator that the
+new release's configuration names in the same way. The attested configuration names which secret
+each field reads, and fixes each RPC provider's origin, so a bundle, even one signed by a stolen
+operator key, can change a provider's key but never which provider credits deposits. Secrets are
+sealed per release, a recorded delivery does not decrypt on a later connection, and an election
+moves none of them.
 
 Known limits:
 
@@ -1961,6 +2018,13 @@ pair holds while either half holds.
     and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
     upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on
     ECDSA alone, under Warning `handover_classical_signatures`.
+- **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every
+  administrative instruction, every secrets bundle that the operator delivers, and every admission
+  by the operator key that the log records carry an ML-DSA-65 signature beside the ECDSA one, and
+  each is refused without it, as
+  [trading rules and the operator's bounds](#trading-rules-and-the-operators-bounds) describes. The
+  operator keeps the ML-DSA-65 key outside the enclave, in a file encrypted with AES-256-GCM under a
+  key that scrypt derives from a passphrase.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -1968,10 +2032,16 @@ pair holds while either half holds.
 
 Known limits:
 
-- Every other signature that the enclave or the operator makes is ECDSA alone: command seals,
-  checkpoints, withdrawal authorizations, log heads, daily snapshots and recovery caches, standby
-  keys' vouches and registrations, and admin commands, admissions included.
-  A quantum computer that recovered the enclave's secp256k1 key could forge each of them.
+- Every other signature that the enclave makes is ECDSA alone: command seals, checkpoints,
+  withdrawal authorizations, log heads, daily snapshots and recovery caches, and standby keys'
+  vouches and registrations. A quantum computer that recovered the enclave's secp256k1 key could
+  forge each of them.
+- On a log that records no ML-DSA-65 key id for the operator, such as the alpha deployment's, the
+  operator signs administrative instructions, secrets bundles and admissions with ECDSA alone. The
+  admin key of a daily turn, or of the operator that the registry names, carries no ML-DSA-65 key
+  id, so its admissions are ECDSA alone, unless that key is the address of a log's operator whose
+  ML-DSA-65 key id the log records. A quantum computer that recovered such a key
+  from its public key could forge what it signs.
 - A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
   as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
   or fails, after its last chain point leaves the frames since then confirmed by ECDSA alone: from an
@@ -2000,7 +2070,9 @@ Known limits:
   keys to whatever enclave a quote vouches for, so whoever could forge a VCEK signature could present
   a one-time key of its own. Each handover request must also carry the signature of a standby key
   that the holder accepts. Until the schedule registers a standby key's ML-DSA half, the holder takes
-  that half from the request's quote, or from an admission that the admin key signs with ECDSA alone.
+  that half from the request's quote, or from an admission that the admin key signs. The admission
+  is signed with ECDSA alone unless the admin key is the operator key of a log that records its
+  ML-DSA-65 key id.
   A quantum computer that could forge the VCEK signature and the standby key's, or the admin key's,
   ECDSA signature would therefore receive the enclave's keys, its ML-DSA key included. A secret
   delivery binds no such key, so the same forgery would reveal the delivered secrets. The release
@@ -2079,8 +2151,9 @@ A handover that no turn names binds the successor the same way. An election's ha
 schedule is named needs an admission by the admin key of the operator that the registry names, for
 the release that the registry names, both read by the custody quorum at the checkpoint endpoint's
 block. An upgrade while rotation is off, and its move of the delivered secrets, need an admission by
-the operator key that the incumbent's log holds in effect. The host carries the admission to the
-successor, and can only withhold it: it names a key that no other enclave holds.
+the operator key that the incumbent's log holds in effect, signed with both halves of its pair once
+the log records its ML-DSA-65 key id. The host carries the admission to the successor, and can only
+withhold it: it names a key that no other enclave holds.
 
 A holder that the schedule names again in a new generation, after a turn that nobody took, seals its
 live keys in that generation on its sequencing thread before it logs `TurnTaken`. No copy is
@@ -2628,6 +2701,6 @@ requests. A `production` build refuses every mock provider. Every request that a
 requires its signature, whatever the providers. The development configurations name a published
 signer for the mock enclave, which real attestation refuses, and
 [`config/test-keys.toml`](../config/test-keys.toml) lists every key whose private key the repository
-publishes. A trading server whose enclave is not the mock refuses each of them as its operator key
-or screening source.
+publishes, including the development operator's ML-DSA-65 key. A trading server whose enclave is
+not the mock refuses each of them as its operator key or screening source.
 

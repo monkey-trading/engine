@@ -29,7 +29,7 @@ pub(super) fn order(key: &SigningKey, nonce: u64) -> Value {
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
-    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash), pq: None });
     json!(request)
 }
 
@@ -41,7 +41,7 @@ pub(super) fn withdrawal(key: &SigningKey, nonce: u64) -> Value {
     json!(WithdrawalRequest {
         account,
         amount,
-        auth: Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash) })
+        auth: Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash), pq: None })
     })
 }
 
@@ -51,7 +51,11 @@ pub(super) fn declaration(client: &SigningKey, nonce: u64) -> Value {
     let class = EligibilityClass::Professional;
     let hash = eip712::eligibility_hash(&eip712::domain(31_337, VAULT), account, class, nonce, NOW + 60_000);
     let signature = eip712::sign(client, &hash);
-    json!(EligibilityRequest { account, class, auth: RequestAuth { nonce, expires_at: NOW + 60_000, signature } })
+    json!(EligibilityRequest {
+        account,
+        class,
+        auth: RequestAuth { nonce, expires_at: NOW + 60_000, signature, pq: None }
+    })
 }
 
 pub(super) fn key(seed: u8) -> SigningKey {

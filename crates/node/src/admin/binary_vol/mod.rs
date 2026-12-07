@@ -25,13 +25,12 @@ use engine_core::command::{AdminCommand, AdminRequest};
 use engine_core::event::Event;
 use engine_core::types::{MAX_STAMP_MS, MarketId, Millis};
 use hyper::Method;
-use k256::ecdsa::SigningKey;
 use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
 use self::plan::{Plan, Sanity, Underlying, View, kept, resolve_unkept};
 use crate::admin::input::NonceView;
-use crate::admin::{EXPIRES_IN_MS, NodeApi, call, retry_nonce_conflict, sign, submit};
+use crate::admin::{AdminSigner, EXPIRES_IN_MS, NodeApi, call, retry_nonce_conflict, submit};
 use crate::benchmarks;
 use crate::config::{BinaryVolSection, NodeConfig};
 
@@ -47,7 +46,7 @@ const CLAMPED_RETRY: Duration = Duration::from_secs(30);
 pub(super) async fn run(
     cfg: &NodeConfig,
     node: &NodeApi,
-    key: &SigningKey,
+    signer: &AdminSigner,
     operator: &Operator,
     clock: impl Fn() -> Millis,
     watch: bool,
@@ -61,7 +60,7 @@ pub(super) async fn run(
     loop {
         let now = clock();
         ensure!((0..=MAX_STAMP_MS).contains(&now), "binary options worker clock is outside supported timestamps");
-        let pass = pass(settings, node, key, operator, &client, now, &clock);
+        let pass = pass(settings, node, signer, operator, &client, now, &clock);
         let outcome = tokio::select! {
             biased;
             stopped = &mut shutdown, if watch => {
@@ -113,7 +112,7 @@ struct Done {
 async fn pass(
     settings: &BinaryVolSection,
     node: &NodeApi,
-    key: &SigningKey,
+    signer: &AdminSigner,
     operator: &Operator,
     client: &reqwest::Client,
     now: Millis,
@@ -121,7 +120,7 @@ async fn pass(
 ) -> anyhow::Result<Done> {
     let view: View = call(node, Method::GET, "/v1/binaries", None).await?;
     let sanity = Sanity { margin_bps: settings.sanity_margin_bps, max_jump_bps: settings.max_jump_bps };
-    let signer = Signer { node, key, operator, clock };
+    let signer = Signer { node, admin: signer, operator, clock };
     let (mut next, mut last, mut failed) = (settings.interval, None, 0);
     let (targets, unmapped) = kept(&view, &settings.underlyings);
     for market in unmapped {
@@ -155,7 +154,7 @@ async fn pass(
 /// What signs and sends a level.
 struct Signer<'a, C: Fn() -> Millis> {
     node: &'a NodeApi,
-    key: &'a SigningKey,
+    admin: &'a AdminSigner,
     operator: &'a Operator,
     clock: &'a C,
 }
@@ -223,7 +222,8 @@ impl<C: Fn() -> Millis> Signer<'_, C> {
         let NonceView { next_nonce } = call(self.node, Method::GET, &path, None).await?;
         let expires_at = (self.clock)().checked_add(EXPIRES_IN_MS).context("signing time overflows")?;
         let command = AdminCommand::SetBinaryVol(VolChange { underlying: market, level_bps });
-        let request = sign(self.key, self.operator, command, next_nonce, expires_at);
+        let identity = crate::admin::recorded_identity(self.node, self.operator).await?;
+        let request = self.admin.sign_admin(&identity, command, next_nonce, expires_at).await?;
         let events = submit(self.node, &request).await?;
         if let Some(reason) = events.iter().find_map(|event| match event {
             Event::AdminRejected { reason } => Some(reason),

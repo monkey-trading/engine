@@ -464,7 +464,7 @@ fn quote_stamped_ahead_before_v12_is_reached() -> (Harness, Command, &'static st
 /// `command` signed by the harness operator with its next nonce.
 fn signed(h: &Harness, command: AdminCommand) -> Command {
     let operator = Client { expires_at: h.ts + 60_000, ..Client::operator() };
-    operator.admin(h.engine.next_request_nonce(operator.account), command)
+    operator.admin_for(&h.engine, h.engine.next_request_nonce(operator.account), command)
 }
 
 /// A deposit to acct(2), a command that carries neither prices nor an order.

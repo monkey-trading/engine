@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 
 use super::super::CONFIG_HASH;
 use super::super::chain::Chain;
-use super::super::node::{Node, SEAT_SEGMENT_COMMANDS, Seat, custody_section};
+use super::super::node::{Node, SEAT_SEGMENT_COMMANDS, Seat, custody_section, scenario_config};
 use crate::checkpoints::staking_scenario::access::Source;
 use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
@@ -32,7 +32,7 @@ use crate::node::ready::{Moved, Start};
 use crate::sequencer::Request;
 use crate::tee::MockAttestor;
 use crate::tee::sealing::{KeyStore, MockSealer, Release};
-use crate::test_support::{dev_config, quiet_addr, scratch_dir};
+use crate::test_support::{quiet_addr, scratch_dir};
 use crate::trusted_time::Sample;
 
 /// A registered candidate: its admin key, which its node's config names as the operator key, the
@@ -100,7 +100,7 @@ impl Member {
     /// accepts the operator's self-signed certificate, its log and history, the chain's custody and
     /// vault, and the config hash its release names.
     pub(super) fn config(&self, chain: &Chain) -> NodeConfig {
-        let mut cfg = dev_config();
+        let mut cfg = scenario_config();
         cfg.operator.rotation_enabled = true;
         cfg.tee.use_published_mock_key = false;
         cfg.tee.sealing = Some(

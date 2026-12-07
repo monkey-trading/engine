@@ -4,11 +4,12 @@ use super::*;
 
 use crate::checkpoints::RegistryOperator;
 use crate::secrets::Authority;
+use crate::test_support::classical_operator;
 use engine_core::election::{RegistryElection, RegistryInstallation};
 
 #[tokio::test]
 async fn a_running_node_takes_deliveries_from_the_key_in_effect_and_no_other() {
-    let mut node = Node::start_on("delivery-authority", true).await;
+    let mut node = Node::classical("delivery-authority").await;
     let old = node.state.operator.address;
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
@@ -16,7 +17,7 @@ async fn a_running_node_takes_deliveries_from_the_key_in_effect_and_no_other() {
     let authority =
         |clock: std::sync::Arc<dyn crate::clock::Clock>, tx: &tokio::sync::mpsc::Sender<_>| Authority::Log {
             tx: tx.downgrade(),
-            configured: old,
+            configured: classical_operator(old),
             installed: None,
             trusted: std::sync::Arc::new(crate::test_support::trusted(clock)),
         };
@@ -26,7 +27,7 @@ async fn a_running_node_takes_deliveries_from_the_key_in_effect_and_no_other() {
     assert!(!before.admits(address).await.unwrap(), "a key no rotation names");
     assert!(!before.admits(stranger).await.unwrap(), "a stranger");
 
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(before.admits(old).await.unwrap(), "the recorded key during the notice");
@@ -62,7 +63,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
 
     // With rotation off the operator rotates to `rotated`, and the log records it once the
     // notice has run and a command applies under the new key.
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     node.stamps.advance(Duration::from_millis(after_the_notice() as u64 - NOW as u64));
@@ -82,7 +83,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -133,7 +134,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let rotated = engine_core::eip712::address(next.verifying_key());
     // With rotation off the log rotates to `rotated`, away from the configured key.
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     node.stamps.advance(Duration::from_millis(after_the_notice() as u64 - NOW as u64));
@@ -168,7 +169,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -209,7 +210,7 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: elected(0x67),
+        configured: classical_operator(elected(0x67)),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -247,7 +248,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
     let rotate = sign(
         &elected_key,
         &node.state.operator,
-        AdminCommand::RotateOperator { address: next },
+        AdminCommand::RotateOperator { address: next, pq_key_id: None },
         1,
         after_the_notice() + 120_000,
     );
@@ -274,7 +275,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
 
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: incumbent,
+        configured: classical_operator(incumbent),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -288,18 +289,18 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
 // names takes deliveries only from its own operator, its configured key.
 #[tokio::test]
 async fn a_named_successor_takes_deliveries_from_its_own_key_and_not_the_outgoing_one() {
-    let node = Node::start_on("delivery-successor", true).await;
+    let node = Node::classical("delivery-successor").await;
     let outgoing = node.state.operator.address;
     let own = engine_core::eip712::address(SigningKey::from_slice(&[0x55; 32]).unwrap().verifying_key());
     let successor = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: own,
+        configured: classical_operator(own),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.stamps.clone())),
     };
     assert!(!successor.admits(own).await.unwrap(), "no rotation names this node yet");
 
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address: own }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address: own, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(successor.admits(own).await.unwrap(), "the named successor's own key, before its notice has run");
@@ -311,9 +312,9 @@ async fn a_named_successor_takes_deliveries_from_its_own_key_and_not_the_outgoin
 // bound the clock the rotation is not due, and with a sample that disagrees with it neither.
 #[tokio::test]
 async fn an_unbounded_clock_does_not_bring_a_pending_key_in_early() {
-    let node = Node::start_on("delivery-untrusted-clock", true).await;
+    let node = Node::classical("delivery-untrusted-clock").await;
     let next = engine_core::eip712::address(SigningKey::from_slice(&[0x55; 32]).unwrap().verifying_key());
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address: next }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address: next, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
 
@@ -333,7 +334,7 @@ async fn an_unbounded_clock_does_not_bring_a_pending_key_in_early() {
     for trusted in [no_sample, contradicted] {
         let authority = Authority::Log {
             tx: node.state.tx.downgrade(),
-            configured: node.state.operator.address,
+            configured: classical_operator(node.state.operator.address),
             installed: None,
             trusted: std::sync::Arc::new(trusted),
         };
@@ -354,7 +355,7 @@ async fn an_elected_key_takes_no_deliveries_on_the_incumbents_node() {
     node.pass_the_notice(effective_at).await;
     let authority = Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: incumbent,
+        configured: classical_operator(incumbent),
         installed: None,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.state.clock.clone())),
     };
@@ -387,7 +388,7 @@ async fn an_installed_successor_takes_deliveries_from_its_own_key_and_not_the_fa
     );
     let authority = |installed| Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: own,
+        configured: classical_operator(own),
         installed,
         trusted: std::sync::Arc::new(crate::test_support::trusted(node.stamps.clone())),
     };
@@ -429,7 +430,7 @@ async fn re_seating_the_recorded_key_takes_deliveries_from_it_and_not_a_due_rota
     assert!(
         !node.state.submit(progress).await.unwrap().iter().any(|event| matches!(event, Event::AdminRejected { .. }))
     );
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated }, NOW + 60_000);
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address: rotated, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     node.stamps.advance(Duration::from_millis(after_the_notice() as u64 - NOW as u64));
@@ -440,7 +441,7 @@ async fn re_seating_the_recorded_key_takes_deliveries_from_it_and_not_a_due_rota
 
     let authority = |installed| Authority::Log {
         tx: node.state.tx.downgrade(),
-        configured: old,
+        configured: classical_operator(old),
         installed,
         trusted: std::sync::Arc::new(crate::test_support::trusted(clock.clone())),
     };

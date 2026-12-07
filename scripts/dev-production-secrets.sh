@@ -5,7 +5,8 @@
 # webhook URLs as delivered secrets, and a vendor key no bundle ever holds, with the environment
 # holding decoys for what the config no longer reads from it:
 #   1. with nothing sealed the node holds, serving only its delivery listener;
-#   2. a bundle for another release or config, and one the operator did not sign, are refused;
+#   2. a bundle for another release or config, one the operator did not sign, and one it signed with the ECDSA
+#      half of its key alone, as the config names its ML-DSA-65 key too, are refused;
 #   3. the bundle is encrypted to the node's attested one-time key and delivered; the node goes on
 #      starting, a deposit credits through the keyed providers, and the webhook is paged;
 #   4. a restart opens the sealed bundle with no delivery, and both are in use again;
@@ -134,10 +135,14 @@ wait_listening() {
   fail "the delivery listener did not come up"
 }
 
-# `engine admin`, on `$config`, keeping what it prints, with no backtrace under the error it ends on.
+# `engine admin`, on `$config`, keeping what it prints, with no backtrace under the error it ends on: with both
+# halves of the dev operator's key, its ML-DSA-65 half from its published file, unless `$pq` is `no`.
 admin() {
+  local pq_flags=(--pq-key-file "$root/config/dev-operator-pq.json")
+  [[ "${pq:-yes}" == no ]] && pq_flags=()
   # shellcheck disable=SC2086 # admin_flags is empty or one flag.
-  RUST_BACKTRACE=0 RUST_LIB_BACKTRACE=0 "$engine" admin --config "${config:-$work/node.toml}" --key-file "${key_file:-$work/operator/operator.key}" \
+  OPERATOR_PQ_PASSPHRASE="published dev passphrase" RUST_BACKTRACE=0 RUST_LIB_BACKTRACE=0 "$engine" admin \
+    --config "${config:-$work/node.toml}" --key-file "${key_file:-$work/operator/operator.key}" "${pq_flags[@]}" \
     ${admin_flags:-} "$@" >>"$work/tool.log" 2>&1
 }
 deliver() { admin deliver-secrets --to "127.0.0.1:$listen_port" --release "${release:-$work/operator/release.toml}" --secrets-file "$1" --allow-mock; }
@@ -229,11 +234,17 @@ PY
 pids+=("$!")
 
 step "Write a config that names every secret and holds none, and the release that lists it"
-python3 -I - "$root/config/anvil.toml" "$work" "$rpc_a" "$rpc_b" "$rpc_c" "$api_port" "$metrics_port" "$listen_port" >"$work/node.toml" <<'PY'
+python3 -I - "$root/config/anvil.toml" "$work" "$rpc_a" "$rpc_b" "$rpc_c" "$api_port" "$metrics_port" "$listen_port" \
+  "$root/config/dev.toml" >"$work/node.toml" <<'PY'
 import re, sys
 from pathlib import Path
-source, work, rpc_a, rpc_b, rpc_c, api, metrics, listen = sys.argv[1:]
+source, work, rpc_a, rpc_b, rpc_c, api, metrics, listen, dev = sys.argv[1:]
 text = Path(source).read_text()
+# The dev operator's ML-DSA-65 key, which dev.toml names: the node activates the hybrid operator key's version, and
+# the operator signs each bundle with both halves.
+pq_line = next(line for line in Path(dev).read_text().splitlines() if line.startswith("pq_public_key = "))
+public_key = next(line for line in text.splitlines() if line.startswith("public_key = "))
+text = text.replace(public_key + "\n", public_key + "\n" + pq_line + "\n", 1)
 for literal, replacement in {
     "data/anvil": work,
     "127.0.0.1:8080": "127.0.0.1:" + api,
@@ -301,7 +312,7 @@ wait_for secret_missing_alerts 6
 status
 tool_said "sealed version none, running version none, lacking \[alerts_critical_url, alerts_warning_url, massive_api_key, rpc_a_key, rpc_b_key, rpc_c_key\]"
 
-step "A bundle for another release or config, and one the operator did not sign, are refused"
+step "A bundle for another release or config, one the operator did not sign, and one with its ECDSA half alone, are refused"
 release_toml "$(printf '6b%.0s' $(seq 1 48))" "$config_hash" >"$work/operator/other-code.toml"
 release="$work/operator/other-code.toml" refused "launch measurement" deliver "$work/operator/v1.toml"
 release_toml "$digest" "$(printf 'ab%.0s' $(seq 1 32))" >"$work/operator/other-list.toml"
@@ -314,6 +325,8 @@ config="$work/operator/other.toml" release="$work/operator/other-listed.toml" \
 printf '0x%s\n' "$(printf '77%.0s' $(seq 1 32))" >"$work/operator/stranger.key"
 key_file="$work/operator/stranger.key" admin_flags="--rotated" \
   refused "not the operator key in effect" deliver "$work/operator/v1.toml"
+# The operator's own ECDSA key, with no ML-DSA-65 half: the enclave holds the operator to both.
+pq=no admin_flags="--rotated" refused "carries no ML-DSA-65 signature" deliver "$work/operator/v1.toml"
 status
 tool_said "sealed version none"
 [[ "$(health)" != 200 ]] || fail "a refused bundle ended the hold"

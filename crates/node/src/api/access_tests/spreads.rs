@@ -118,7 +118,7 @@ pub(super) async fn order_events(
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(client, &hash), pq: None });
     let (status, events) = node.post("/v1/orders", json!(request)).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     events

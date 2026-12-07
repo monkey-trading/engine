@@ -201,7 +201,7 @@ fn for_sub_account(
     let (nonce, expires_at) = (h.engine.next_request_nonce(account), h.ts + 60_000);
     let hash = if redeem { notes_redemption_hash } else { notes_subscription_hash };
     let digest = hash(&owner.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &digest) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &digest), pq: None });
     let evidence = evidence(h, digest, Some(screened), None);
     if redeem {
         h.cmd(Command::AccessRedeemNotes { request, evidence })
@@ -319,7 +319,7 @@ fn a_subscription_names_its_amount_and_a_request_refused_before_the_notes_start_
     let mut request = NotesRequest { account: lp.account, amount: f("100"), whole: false, auth: None };
     let (nonce, expires_at) = (h.engine.next_request_nonce(lp.account), h.ts + MAX_EXPIRY_AHEAD_MS);
     let hash = notes_subscription_hash(&lp.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&lp.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&lp.key, &hash), pq: None });
     let send = |h: &mut Harness| {
         let evidence = evidence(h, hash, Some(lp.account), None);
         h.cmd(Command::AccessSubscribeNotes { request: request.clone(), evidence })
@@ -335,7 +335,7 @@ fn a_subscription_names_its_amount_and_a_request_refused_before_the_notes_start_
     let mut whole = NotesRequest { whole: true, ..request.clone() };
     let (nonce, expires_at) = (h.engine.next_request_nonce(lp.account), h.ts + 60_000);
     let hash = notes_subscription_hash(&lp.domain, &whole, nonce, expires_at);
-    whole.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&lp.key, &hash) });
+    whole.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&lp.key, &hash), pq: None });
     let evidence = evidence(&h, hash, Some(lp.account), None);
     let events = h.cmd(Command::AccessSubscribeNotes { request: whole, evidence });
     assert!(rejection(&events).contains("names its amount"), "{events:?}");

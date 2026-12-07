@@ -2,24 +2,29 @@
 //! bounds on connections, and the authority a following member's listener answers under.
 
 use engine_core::auth::Operator;
-use engine_core::command::Command;
+use engine_core::command::{AdminCommand, Command};
 use engine_core::eip712::B256;
 use engine_core::election::RegistryInstallation;
 use engine_core::event::Event;
+use engine_core::operator_bounds::NOTICE_MS;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::types::Millis;
 use k256::ecdsa::SigningKey;
 
 use super::*;
+use crate::log::CheckpointDomain;
+use crate::secrets::SignedBundle;
 use crate::secrets::tests::{CONFIG, Enclave, RELEASE, config, domain_of, full, operator_key};
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::MockAttestor;
 use crate::tee::sealing::{MockSealer, Sealer};
-use crate::test_support::{dev_config, sample_around};
+use crate::test_support::{classical_dev_operator, classical_operator, sample_around};
 
 /// `signing`, as the key in effect, sealing a delivery on an enclave of `provider`, its connection
 /// past the quote a real one would need hardware for.
 async fn sealing(name: &str, provider: TeeProvider, signing: &SigningKey) -> anyhow::Result<Receipt> {
     let signer = engine_core::eip712::address(signing.verifying_key());
-    let (_authority, taking) = watch::channel(Authority::Configured(signer));
+    let (_authority, taking) = watch::channel(Authority::Configured(classical_operator(signer)));
     deliver(name, provider, signing, taking).await
 }
 
@@ -70,14 +75,15 @@ async fn a_delivery_after_a_confirmed_handover_is_taken_from_the_members_own_key
     let (stopped, _) = mpsc::channel(1);
     let clock = Arc::new(crate::clock::SystemClock);
     let trusted = Arc::new(TrustedClock::new(clock, watch::channel(None).1, Duration::from_secs(1)));
-    let log = Authority::Log { tx: stopped.downgrade(), configured: signer, installed: None, trusted };
+    let log =
+        Authority::Log { tx: stopped.downgrade(), configured: classical_operator(signer), installed: None, trusted };
     let (authority, taking) = watch::channel(log);
     drop(stopped);
     let err = deliver("listener-handed-over", TeeProvider::Mock, &signing, taking.clone()).await.unwrap_err();
     assert!(format!("{err:#}").contains("the node is stopping"), "{err:#}");
 
     let delivered = crate::node::secrets::Delivered { authority: Some(authority), ..Default::default() };
-    delivered.following(signer);
+    delivered.following(classical_operator(signer));
     deliver("listener-following", TeeProvider::Mock, &signing, taking).await.expect("the member's own key was refused");
 }
 
@@ -147,7 +153,7 @@ async fn at_most_a_set_number_of_connections_quote_at_once() {
 #[tokio::test]
 async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands_with_rotation_off() {
     let (dir, clock, _, member) = turn_log("listener-turns-off");
-    let operator = Operator { address: member, ..dev_config().operator().unwrap() };
+    let operator = Operator { address: member, ..classical_dev_operator() };
     let mut seq = recover_turns(&dir, clock.clone(), operator, B256::repeat_byte(0x51));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let (tx, rx) = mpsc::channel(4);
@@ -161,7 +167,8 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
     submit(Command::Tick).await;
     let own = AccountId([0xd2; 20]);
     let trusted = Arc::new(crate::test_support::trusted(Arc::new(crate::clock::SystemClock)));
-    let authority = Authority::Log { tx: tx.downgrade(), configured: own, installed: None, trusted };
+    let authority =
+        Authority::Log { tx: tx.downgrade(), configured: classical_operator(own), installed: None, trusted };
     assert!(!authority.admits(member).await.unwrap(), "the turn member's key reached another member's enclave");
     assert!(authority.admits(own).await.unwrap(), "the member's own key was refused");
 
@@ -197,7 +204,7 @@ async fn listening(
     attestor: Box<dyn Attestor>,
     loopback: bool,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<anyhow::Result<()>>) {
-    let (_authority, taking) = watch::channel(Authority::Configured(AccountId([1; 20])));
+    let (_authority, taking) = watch::channel(Authority::Configured(classical_operator(AccountId([1; 20]))));
     let cfg = config(name);
     let sealer: Box<dyn Sealer> = Box::new(MockSealer { launch_digest: RELEASE });
     let platform = sealer.platform().unwrap();
@@ -252,4 +259,90 @@ impl Attestor for Arc<Gated> {
         self.inside.fetch_sub(1, Ordering::SeqCst);
         MockAttestor.attest(report_data)
     }
+}
+
+impl Authority {
+    /// Whether `signer` may deliver now (see `admitted`).
+    /// Error cases:
+    /// - the sequencer has stopped
+    pub(crate) async fn admits(&self, signer: AccountId) -> anyhow::Result<bool> {
+        Ok(!self.admitted(signer).await?.is_empty())
+    }
+}
+
+// On a log that records the operator's ML-DSA-65 key id, a delivery needs both halves of the pair in effect, and a
+// bundle signed with ECDSA alone is refused. A rotation that keeps the address and names another ML-DSA-65 key
+// brings its pair in once it is due, before a command applies it, whichever pair the node's config names.
+#[tokio::test]
+async fn a_hybrid_log_takes_deliveries_from_the_pair_in_effect_and_a_due_rotations() {
+    let mut h = crate::common::genesis::node_genesis(ProtocolVersion::V107, crate::common::start());
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let recorded = *h.engine.operator().expect("an operator");
+    let domain = CheckpointDomain { chain_id: recorded.chain_id, vault: recorded.vault };
+    let key = SigningKey::from_slice(&[crate::common::OPERATOR_SEED; 32]).unwrap();
+    assert_eq!(recorded.pq_key_id, Some(crate::admin::PqKey::twin(&key).public_key().key_id()));
+    let next_pq = crate::admin::PqKey::from_seed(&[0x52; 32]).unwrap();
+    let next = Operator { pq_key_id: Some(next_pq.public_key().key_id()), ..recorded };
+    let by_next =
+        full(1, "a").sign_with(domain, &crate::admin::AdminSigner::from_key(key.clone(), Some(next_pq))).await;
+    let by_next = by_next.unwrap();
+    // Whether `signed` reaches a node whose config names `configured`, at `at`.
+    let delivers = |engine: &engine_core::Engine, signed: &SignedBundle, configured: Operator, at: Millis| {
+        let admitted = log_admits(engine, recorded.address, configured, None, Some(at));
+        check_delivery(signed, domain, recorded.address, &admitted)
+    };
+
+    let classical = full(1, "a").sign_classical(domain, &key);
+    let refused = delivers(&h.engine, &classical, recorded, h.ts).unwrap_err();
+    assert!(format!("{refused:#}").contains("carries no ML-DSA-65 signature"), "{refused:#}");
+    delivers(&h.engine, &full(1, "a").sign(domain, &key), recorded, h.ts).unwrap();
+    assert!(delivers(&h.engine, &by_next, recorded, h.ts).is_err());
+
+    let rotation = AdminCommand::RotateOperator { address: recorded.address, pq_key_id: next.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    let due = h.ts + NOTICE_MS;
+    for configured in [recorded, next] {
+        assert_eq!(log_admits(&h.engine, recorded.address, configured, None, Some(due - 1)), [recorded]);
+        assert!(delivers(&h.engine, &by_next, configured, due - 1).is_err(), "the new pair before it is due");
+        assert_eq!(log_admits(&h.engine, recorded.address, configured, None, Some(due)), [recorded, next]);
+        delivers(&h.engine, &by_next, configured, due).unwrap();
+        delivers(&h.engine, &full(1, "a").sign(domain, &key), configured, due).unwrap();
+    }
+    assert!(log_admits(&h.engine, AccountId([7; 20]), recorded, None, Some(due)).is_empty());
+}
+
+// Under elections a node takes deliveries from its own operator's address alone, and when the log records that
+// address, from the ML-DSA-65 key the log records for it: one a rotation of that half alone has retired delivers
+// nothing, though the node's config still names it.
+#[test]
+fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_address() {
+    use engine_core::election::RegistryElection;
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let old = *h.engine.operator().expect("an operator");
+    let new = Operator { pq_key_id: Some(B256::repeat_byte(0x52)), ..old };
+    let rotation = AdminCommand::RotateOperator { address: old.address, pq_key_id: new.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    h.advance(NOTICE_MS);
+    h.cmd(Command::Tick);
+    assert_eq!(h.engine.operator(), Some(&new));
+    let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    let (block, chain_ref) = (h.log.len() as u64, "0xelect:1".to_owned());
+    let effective_at = h.ts + NOTICE_MS + day;
+    let election = RegistryElection {
+        epoch: 1,
+        candidate: AccountId([0xc1; 20]),
+        admin_key: AccountId([0x66; 20]),
+        effective_at,
+        block,
+        chain_ref,
+    };
+    assert!(matches!(h.cmd(Command::ElectOperator(election)).last(), Some(Event::OperatorElected { .. })));
+    assert!(h.engine.election_governs_key(), "the election narrows deliveries");
+    // The node's config still names the pair the log rotated away from.
+    assert_eq!(log_admits(&h.engine, old.address, old, None, Some(h.ts)), [new]);
 }

@@ -26,6 +26,8 @@ fn a_rotated_key_signs_once_its_notice_has_run_and_the_log_recovers_under_the_or
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let new_key = SigningKey::from_slice(&[NEW_SEED; 32]).unwrap();
     let new_address = eip712::address(new_key.verifying_key());
+    // The dev config names its ML-DSA-65 key, so the rotation names the new key's pair.
+    let new_pq_key_id = Some(crate::admin::PqKey::twin(&new_key).public_key().key_id());
 
     let reduce_only = |on| AdminCommand::SetReduceOnly { market: None, reduce_only: on };
     let submit = |seq: &mut Sequencer, seed: u8, command| {
@@ -39,7 +41,7 @@ fn a_rotated_key_signs_once_its_notice_has_run_and_the_log_recovers_under_the_or
     };
 
     assert_eq!(
-        submit(&mut seq, OLD_SEED, AdminCommand::RotateOperator { address: new_address }),
+        submit(&mut seq, OLD_SEED, AdminCommand::RotateOperator { address: new_address, pq_key_id: new_pq_key_id }),
         [Event::AdminApplied]
     );
     assert_eq!(
@@ -55,7 +57,10 @@ fn a_rotated_key_signs_once_its_notice_has_run_and_the_log_recovers_under_the_or
         [Event::AdminRejected { reason: "invalid signature".into() }]
     );
     assert_eq!(submit(&mut seq, NEW_SEED, reduce_only(false)), [Event::AdminApplied]);
-    assert_eq!(seq.engine.operator().map(|operator| operator.address), Some(new_address));
+    assert_eq!(
+        seq.engine.operator().map(|operator| (operator.address, operator.pq_key_id)),
+        Some((new_address, new_pq_key_id))
+    );
     seq.flush().unwrap();
     drop(seq);
 

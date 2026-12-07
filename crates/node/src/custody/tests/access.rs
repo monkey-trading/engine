@@ -274,7 +274,7 @@ async fn attest_with(node: &Node, account: AccountId, authority: &SigningKey) {
     let request = EligibilityRequest {
         account,
         class: EligibilityClass::Professional,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client_key(), &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client_key(), &hash), pq: None },
     };
     let query = serde_json::json!({ "request_hash": hash, "account": account, "payer": null });
     let screening = Screening {

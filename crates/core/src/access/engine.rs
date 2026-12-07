@@ -202,6 +202,7 @@ impl Engine {
             return Err(access_error(AccessReject::ProtocolInactive));
         }
         let domain = self.access_domain().ok_or(Reject::InvalidSignature)?;
+        request.auth.refuse_pq()?;
         let hash =
             eligibility_hash(&domain, request.account, request.class, request.auth.nonce, request.auth.expires_at);
         if eip712::recover(&hash, &request.auth.signature) != Some(request.account) {

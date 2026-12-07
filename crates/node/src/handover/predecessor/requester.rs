@@ -10,6 +10,8 @@
 //! a successor by its release alone.
 
 use anyhow::{Context, ensure};
+use engine_core::auth::Operator;
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use engine_wire::{Signer, verify_hybrid};
 use tracing::info;
@@ -21,10 +23,12 @@ use crate::log::CheckpointDomain;
 use crate::tee::sealing::Release;
 
 /// Who answers for a successor: whose it is, for what is logged and refused, the key whose admission
-/// admits it, and the promotable standby key the schedule lists for it, if any.
+/// admits it, with its ML-DSA-65 key's id when the log records one, and the promotable standby key the schedule
+/// lists for it, if any.
 pub(super) struct Answers {
     pub who: String,
     pub admin_key: AccountId,
+    pub pq_key_id: Option<B256>,
     pub standby: Option<AccountId>,
 }
 
@@ -46,18 +50,29 @@ impl<C: CheckpointChain> Predecessor<C> {
                 hex::encode(release.id())
             );
             let who = "the registry's operator".to_owned();
-            return Ok(Answers { who, admin_key: named.admin_key, standby: None });
+            let pq_key_id = self.recorded_pq_key_id(named.admin_key).await?;
+            return Ok(Answers { who, admin_key: named.admin_key, pq_key_id, standby: None });
         }
-        let admin_key = self.log_operator().await?;
-        Ok(Answers { who: "this log's operator".to_owned(), admin_key, standby: None })
+        let Operator { address: admin_key, pq_key_id, .. } = self.log_operator().await?;
+        Ok(Answers { who: "this log's operator".to_owned(), admin_key, pq_key_id, standby: None })
     }
 
-    /// The operator key this release's log records: from the sequencer while it runs, and once it has
-    /// stopped from the key retained at the stop (`retain_operator`).
+    /// The ML-DSA-65 key id an admission by `admin_key` must carry: the one the log records when `admin_key` is the
+    /// log's operator address, as the registry or a turn names it by its address alone, so that the operator's ECDSA
+    /// half alone admits nothing.
+    /// Error cases:
+    /// - the log's operator cannot be read (see `log_operator`)
+    pub(super) async fn recorded_pq_key_id(&self, admin_key: AccountId) -> anyhow::Result<Option<B256>> {
+        let operator = self.log_operator().await?;
+        Ok(operator.pq_key_id.filter(|_| operator.address == admin_key))
+    }
+
+    /// The operator this release's log records, with its ML-DSA-65 key's id once recorded: from the sequencer while
+    /// it runs, and once it has stopped from the one retained at the stop (`retain_operator`).
     /// Error cases:
     /// - the log records no operator key, or the sequencer is gone and none was retained
-    async fn log_operator(&self) -> anyhow::Result<AccountId> {
-        match self.query(|engine| engine.operator().map(|operator| operator.address)).await {
+    async fn log_operator(&self) -> anyhow::Result<Operator> {
+        match self.query(|engine| engine.operator().copied()).await {
             Ok(Some(key)) => Ok(key),
             Ok(None) => anyhow::bail!("this release's log records no operator key to admit a successor by"),
             Err(e) => self.retained_operator.lock().expect("the retained operator lock").ok_or(e),
@@ -68,7 +83,7 @@ impl<C: CheckpointChain> Predecessor<C> {
     /// sequencer is gone; a read that fails leaves what was retained before, none in a node, which
     /// refuses such a successor.
     pub(super) async fn retain_operator(&self) {
-        if let Ok(key) = self.query(|engine| engine.operator().map(|operator| operator.address)).await {
+        if let Ok(key) = self.query(|engine| engine.operator().copied()).await {
             *self.retained_operator.lock().expect("the retained operator lock") = key;
         }
     }
@@ -76,21 +91,23 @@ impl<C: CheckpointChain> Predecessor<C> {
 
 /// Refuses `request` unless the standby key that signed its `report_data` (`member_digest`), on both halves under
 /// the ML-DSA-65 key the report data binds with it, is the promotable standby key `answers` names, or, with
-/// none, an admission signed by `answers.admin_key` names that key and its ML-DSA-65 key's id for `release`: the
+/// none, an admission signed by `answers.admin_key`, and with its ML-DSA-65 key `answers.pq_key_id` when that names
+/// one, names that key and its ML-DSA-65 key's id for `release`: the
 /// key is sealed in the successor's own enclave, so an enclave running `release` on another host signs with
 /// another key, which neither the schedule nor the operator answers for. A listed key alone answers while it is
 /// listed, so an earlier admission of another stops counting once the candidate registers one.
 /// Error cases:
 /// - the request carries no hybrid standby signature, or one whose halves are not the key's it names
 /// - the schedule lists another promotable key, or lists none and no admission names the key, its ML-DSA-65 key
-///   and `release`, or the admission's signer is not `answers.admin_key`
+///   and `release`, or the admission's signer is not `answers.admin_key`, or it lacks the ML-DSA-65 half
+///   `answers.pq_key_id` names
 pub(super) fn ensure_requester(
     domain: CheckpointDomain,
     answers: Answers,
     (request, report_data): (&Request, &[u8; 64]),
     release: &Release,
 ) -> anyhow::Result<()> {
-    let Answers { who, admin_key, standby } = answers;
+    let Answers { who, admin_key, pq_key_id: admin_pq_key_id, standby } = answers;
     let signed = request.standby.as_ref().with_context(|| {
         format!("the request carries no hybrid signature by a standby key, which {who} must answer for")
     })?;
@@ -124,11 +141,9 @@ pub(super) fn ensure_requester(
         hex::encode(pq_key_id),
         hex::encode(release.id())
     );
-    let signer = admission.signer(domain);
-    ensure!(
-        signer == Some(admin_key),
-        "the admission naming standby key {key} is signed by {signer:?}, not by {who}'s key {admin_key}"
-    );
+    admission
+        .check_signed_by(domain, (admin_key, admin_pq_key_id))
+        .with_context(|| format!("the admission naming standby key {key} is not signed by {who}"))?;
     info!(%key, %admin_key, "{who}'s key admitted the standby key that signed the request");
     Ok(())
 }

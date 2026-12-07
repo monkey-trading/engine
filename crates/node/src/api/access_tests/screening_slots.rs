@@ -242,7 +242,8 @@ pub(super) fn signed_order(
         request.side = Side::Sell;
     }
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
-    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) });
+    request.auth =
+        Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None });
     json!(request)
 }
 

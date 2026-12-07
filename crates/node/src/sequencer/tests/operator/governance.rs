@@ -289,7 +289,7 @@ fn a_start_activating_v56_with_rotation_on_leaves_the_access_policy_to_a_vote() 
     let mut seq = recover_governed(&dir, clock.clone(), Some(config(3_600_000)), Some(policy)).unwrap();
     seq.activate_protocol().unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
+    assert_eq!(seq.engine.protocol_version(), crate::sequencer::required::latest_for(seq.operator));
     assert_eq!(seq.engine.governance().config, Some(config(3_600_000)));
     assert!(seq.engine.access_policy().is_none());
 }
@@ -374,7 +374,7 @@ fn log_entries_flushed(seq: &mut Sequencer, dir: &Path) -> Vec<crate::log::LogEn
     log_entries(dir)
 }
 
-/// Recovers the log in `dir` under the dev config's operator, with the vote contract `governance` and
+/// Recovers the log in `dir` under the dev config's ECDSA key alone, with the vote contract `governance` and
 /// the access policy `access_policy`.
 /// Error cases:
 /// - recovery fails (see `Sequencer::recover`)
@@ -386,7 +386,7 @@ fn recover_governed(
 ) -> anyhow::Result<Sequencer> {
     let genesis = finished_genesis(&log_entries(dir));
     let (manifest, _) = watch::channel(Manifest::default());
-    let operator = dev_config().operator().unwrap();
+    let operator = crate::test_support::classical_dev_operator();
     let base = sequencer_config(dir, manifest);
     let cfg = SequencerConfig { clock, genesis, operator, governance, access_policy, ..base };
     Sequencer::recover(cfg, Arc::new(EnclaveKey::test_key()), broadcast::channel(16).0, mpsc::unbounded_channel().0)

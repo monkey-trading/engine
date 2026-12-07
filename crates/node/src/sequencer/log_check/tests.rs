@@ -33,7 +33,7 @@ use crate::sequencer::{Reissue, ReissueScreening, SequencerConfig, SignedWithdra
 use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::MockSealer;
-use crate::test_support::{access, dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{access, classical_dev_operator, log_entries, sample_around, scratch_dir, sequencer_config};
 
 const DIGEST: [u8; 48] = [0x44; 48];
 const CONFIG: [u8; 32] = [0xc1; 32];
@@ -286,7 +286,7 @@ impl Node {
         let (due_tx, due) = watch::channel(None);
         let (work, queued) = mpsc::channel(64);
         let (withdrawals, signed) = mpsc::unbounded_channel();
-        let operator = Operator { address: member, ..dev_config().operator().unwrap() };
+        let operator = Operator { address: member, ..classical_dev_operator() };
         let setup = LogCheckSetup { store: store.clone(), due: due_tx };
         let cfg = SequencerConfig {
             clock: clock.clone(),

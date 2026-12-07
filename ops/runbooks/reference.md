@@ -30,14 +30,26 @@ You need these tools on the workstation from which you run the runbooks' command
 
   The binary is written to `target/release/engine`. It provides `admin`, `replay`,
   `verify-attestation`, `verify-response`, `verify-frames`, `exit-proof` and `ct-watch`, and
-  `engine <command> --help` lists each command's flags.
+  `engine <command> --help` lists each command's flags. To sign as the operator on a Ledger, build
+  it with the `ledger` feature as well:
+
+  ```shell
+  cargo build --release -p engine-node --features production,ledger
+  ```
+
+  On Linux, a build with the `ledger` feature needs libudev.
 - **`cast`,** from Foundry, to read the contracts and to send the transactions that you are approved
   to send.
 - **`curl`, `jq`, `xxd` and `openssl`.**
 
-**Never put a private key on a command line or in your shell history.** Use a hardware wallet, a
-Foundry keystore with `--account <name>`, or, for the operator's administrative key, a file that
-only you can read, passed with `--key-file`.
+**Never put a private key or a passphrase on a command line or in your shell history.** Use a
+hardware wallet, or a Foundry keystore with `--account <name>`. The operator's administrative key
+is a pair. Its secp256k1 half signs on a Ledger with `engine admin --ledger`, and its ML-DSA-65
+half is a file encrypted under a passphrase, as
+[The operator's ML-DSA-65 key](operator-pq-key.md) describes. A file that only you can read, passed
+with `--key-file`, can hold the secp256k1 half instead, for a development node and for the
+unattended workers that [Companion processes](deploy-and-rollback.md#companion-processes)
+describes.
 
 ## Variables
 
@@ -56,6 +68,7 @@ export USDC=0x...                       # custody.evm.usdc
 export TIMELOCK=0x...                   # the vault's governance(): cast call $VAULT 'governance()(address)'
 export RPC=https://...                  # one custody provider, for these reads
 export SECRETS=host:port                # the delivery listener, as the host forwards tee.sealing.secrets.listen
+export OPERATOR_PQ_KEY_FILE=...         # only with operator.pq_public_key: the key file that pq-keygen wrote
 ```
 
 Check the chain and the vault:
@@ -104,15 +117,28 @@ other than the attested enclave answers. Take the pin from an attestation that y
 With `[tee.sealing]`, the TLS key survives restarts and upgrades, so the pin changes only when new
 keys are made, as [Key recovery](key-recovery.md) describes.
 
-Once `OPERATOR_KEY_FILE` names a file that holds the operator's key, an administrative call has this
-form:
+An administrative call has this form:
 
 ```shell
 $ENGINE admin --config $CONFIG --node $API --pin $PIN <command>
 ```
 
-`--pin` goes before the command. The configuration must be the one that the trading server runs,
-because it names the operator's key, and the chain and vault for which the instruction is signed.
+`--pin` goes before the command, and so do the flags that choose the operator's keys:
+
+- **The secp256k1 half.** `--ledger` signs it on a Ledger, with the key at `m/44'/60'/0'/0/0` or at
+  the path that `--ledger-path` gives. Add `--ledger` to every `engine admin` call in these
+  runbooks when the key is on a Ledger. Without it, `engine admin` reads the key from the file that
+  `--key-file` or `OPERATOR_KEY_FILE` names, or from `OPERATOR_KEY`.
+- **The ML-DSA-65 half.** `--pq-key-file`, or `OPERATOR_PQ_KEY_FILE`, names its key file. When the
+  configuration names `operator.pq_public_key`, `engine admin` refuses to sign without the file.
+  It also refuses a file that holds another key, unless `--rotated` follows a rotation, as
+  [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key) describes. It
+  reads the file's passphrase from the file that `--pq-passphrase-file` or
+  `OPERATOR_PQ_PASSPHRASE_FILE` names, or from `OPERATOR_PQ_PASSPHRASE`, and otherwise asks for it
+  at the terminal without echo.
+
+The configuration must be the one that the trading server runs, because it names the operator's
+keys, and the chain and vault for which the instruction is signed.
 
 ## Health in one minute
 

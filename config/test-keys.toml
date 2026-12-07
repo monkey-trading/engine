@@ -24,3 +24,11 @@ operator_public_keys = [
   "0x04931e7fda8da226f799f791eefc9afebcd7ae2b1b19a03c5eaa8d72122d9fe74d887a3962ff861190b531ab31ee82f0d7f255dfe3ab73ca627bd70ab3d1cbb417", # account 8, 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f
   "0x043255458e24278e31d5940f304b16300fdff3f6efd3e2a030b5818310ac67af45e28d057e6a332d07e0c5ab09d6947fd4eed1a646edbf224e2d2fec6f49f90abc", # account 9, 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720
 ]
+
+# Operator ML-DSA-65 key ids, keccak-256 of the public key `operator.pq_public_key` takes, refused off the mock TEE as
+# the keys above are.
+operator_pq_key_ids = [
+  # operator.pq_public_key in dev.toml: the ML-DSA-65 key whose seed is 32 bytes of 0x42, in
+  # config/dev-operator-pq.json under the passphrase "published dev passphrase".
+  "0x4e2d1df479ca0edc997db6dfa83b292d3a313e392931dc9b24eb3638ce119f2f",
+]

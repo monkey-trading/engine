@@ -113,7 +113,7 @@ fn set_for(
     };
     let (nonce, expires_at) = (h.engine.next_request_nonce(account), h.ts + 60_000);
     let hash = eip712::position_levels_hash(&owner.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(owner.account), None);
     h.cmd(Command::AccessSetPositionLevels { request, evidence: ev })
 }

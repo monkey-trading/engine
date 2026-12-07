@@ -40,7 +40,7 @@ fn a_successor_mirrored_before_the_frontier_passes_its_predecessors_time_waits_f
     elect(&mut h, 2, SECOND_SEED, key(SECOND_SEED), second_at);
     assert_eq!(
         h.engine.operator_bounds().rotation,
-        Some(PendingRotation { address: key(FIRST_SEED), effective_at: first_at }),
+        Some(PendingRotation { address: key(FIRST_SEED), effective_at: first_at, pq_key_id: None }),
         "the first's handover still waits"
     );
     finalised(&mut h, first_at + 60_000);
@@ -52,7 +52,7 @@ fn a_successor_mirrored_before_the_frontier_passes_its_predecessors_time_waits_f
     assert_eq!(signed_by(&mut h, SECOND_SEED), Some(Event::AdminRejected { reason: "invalid signature".into() }));
     assert_eq!(
         h.engine.operator_bounds().rotation,
-        Some(PendingRotation { address: key(SECOND_SEED), effective_at: second_at }),
+        Some(PendingRotation { address: key(SECOND_SEED), effective_at: second_at, pq_key_id: None }),
         "the second's handover waits from the first's time"
     );
 
@@ -269,7 +269,7 @@ fn a_signed_rotation_is_refused_while_elections_wait_in_turn() {
     caught_up_third_cancelled(&mut h, common::OPERATOR_SEED);
     assert_eq!(h.engine.operator_bounds().rotation, None, "the first names the key in effect");
     assert_eq!(h.engine.operator_election().waiting.len(), 1);
-    let events = h.operate(AdminCommand::RotateOperator { address: key(THIRD_SEED) });
+    let events = h.operate(AdminCommand::RotateOperator { address: key(THIRD_SEED), pq_key_id: None });
     let reason = "while an elected handover waits, only it moves the operator key";
     assert_eq!(events.last(), Some(&Event::AdminRejected { reason: reason.into() }), "{events:?}");
 }

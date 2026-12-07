@@ -136,7 +136,7 @@ fn a_passed_activation_of_v70_records_no_fault_proof_contract_the_latest_record_
     assert!(!written.iter().any(recorded), "the fault proof contract reached the log");
 }
 
-/// Recovers the log in `dir` under the dev config's operator, with the vote contract and the fault
+/// Recovers the log in `dir` under the dev config's ECDSA key alone, with the vote contract and the fault
 /// proof contract `fault_proof`.
 /// Error cases:
 /// - recovery fails (see `Sequencer::recover`)
@@ -160,7 +160,7 @@ fn recover_recorded(
 ) -> anyhow::Result<Sequencer> {
     let genesis = finished_genesis(&log_entries(dir));
     let (manifest, _) = watch::channel(Manifest::default());
-    let operator = dev_config().operator().unwrap();
+    let operator = crate::test_support::classical_dev_operator();
     let base = sequencer_config(dir, manifest);
     let governance = Some(governance());
     let cfg = SequencerConfig { clock, genesis, operator, governance, fault_proof, governance_record, ..base };

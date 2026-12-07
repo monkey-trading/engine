@@ -296,7 +296,7 @@ jobs:
                 crates/* | Cargo.toml | Cargo.lock) areas+=" rust image $scenarios" ;;
                 # The image embeds config/test-keys.toml and boots on config/dev.toml; the node compiles
                 # the keys in, and the scenarios run on dev.toml and anvil.toml.
-                config/dev.toml | config/test-keys.toml) areas+=" rust image $node" ;;
+                config/dev.toml | config/test-keys.toml | config/dev-operator-pq.json) areas+=" rust image $node" ;;
                 config/anvil.toml) areas+=" rust $lib_tests acme production_secrets log_heads" ;;
                 # Read by the node's tests; the launch book's benchmarks build on the production genesis.
                 config/production-genesis.toml) areas+=" rust scenario_tests node_load soak recovery_scale" ;;
@@ -442,6 +442,13 @@ jobs:
       # workspace, so the library is linted again as the node's release build compiles it, without.
       - name: Clippy engine-core without its test-only feature
         run: cargo clippy -p engine-core --lib --locked -- -D warnings
+      # `engine admin --ledger` builds hidapi, which links libudev on Linux; the enclave's image never builds it.
+      - name: Install libudev for the Ledger transport
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libudev-dev
+      - name: Clippy engine-node with its Ledger feature
+        run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
 
   test:
     needs: changes

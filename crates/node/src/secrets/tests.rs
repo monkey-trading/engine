@@ -115,7 +115,7 @@ impl Enclave {
         let store = Arc::new(SecretStore::open(&dir, sealer, CONFIG).unwrap());
         let listen = "127.0.0.1:0".parse().unwrap();
         let named = cfg.named_secrets().unwrap();
-        let (authority, taking) = watch::channel(Authority::Configured(cfg.operator().unwrap().address));
+        let (authority, taking) = watch::channel(Authority::Configured(cfg.operator().unwrap()));
         let listener = Listener::bind(&cfg, listen, platform, Box::new(MockAttestor), store.clone(), named, taking)
             .await
             .unwrap()
@@ -307,6 +307,38 @@ async fn a_bundle_another_key_signed_or_altered_after_signing_is_refused() {
     assert_eq!(enclave.store.current(), None);
 }
 
+/// An operator whose ML-DSA-65 key the config names signs each bundle with both halves: one with the ECDSA half alone,
+/// as a bundle was signed before the typed data, or with another ML-DSA-65 key's, is refused, while an operator with
+/// no ML-DSA-65 key still delivers a bundle signed as before.
+#[tokio::test]
+async fn an_operator_with_an_ml_dsa_key_signs_each_bundle_with_both_halves() {
+    let enclave = Enclave::start("secrets-hybrid").await;
+    let operator = enclave.cfg.operator().unwrap();
+    assert!(operator.pq_key_id.is_some(), "the dev config names the operator's ML-DSA-65 key");
+    let domain = domain_of(&enclave.cfg);
+    let mut client = enclave.connect().await;
+    let delivery = client.encrypt(&full(1, "a").sign_classical(domain, &operator_key()));
+    let refused = reason(client.send(&delivery).await);
+    assert!(refused.contains("carries no ML-DSA-65 signature"), "{refused}");
+
+    let bundle = full(1, "a");
+    let (separator, struct_hash) = bundle.typed_hashes(domain);
+    let digest = crate::admin::ledger::typed_digest(separator, struct_hash);
+    let stranger = crate::admin::PqKey::from_seed(&[0x99; 32]).unwrap().sign(digest).unwrap();
+    let mut forged = serde_json::to_value(bundle.sign(domain, &operator_key())).unwrap();
+    forged["pq"] = serde_json::to_value(stranger).unwrap();
+    let mut client = enclave.connect().await;
+    let delivery = client.encrypt(&serde_json::from_value(forged).unwrap());
+    let refused = reason(client.send(&delivery).await);
+    assert!(refused.contains("ML-DSA-65 signature is not operator"), "{refused}");
+    assert_eq!(enclave.store.current(), None);
+
+    enclave.authority.send_replace(Authority::Configured(engine_core::auth::Operator { pq_key_id: None, ..operator }));
+    let mut client = enclave.connect().await;
+    let delivery = client.encrypt(&full(1, "a").sign_classical(domain, &operator_key()));
+    assert!(matches!(client.send(&delivery).await, Reply::Sealed { .. }), "a classical operator's bundle");
+}
+
 #[tokio::test]
 async fn an_older_or_conflicting_version_is_refused_and_a_retry_after_a_lost_receipt_is_not() {
     let enclave = Enclave::start("secrets-versions-wire").await;
@@ -388,7 +420,9 @@ async fn a_connection_goes_by_the_key_in_effect_when_it_delivers() {
     let enclave = Enclave::start("secrets-authority-switch").await;
     let mut opened_before = enclave.connect().await;
     let delivery = opened_before.encrypt(&full(1, "a").sign(opened_before.domain, &operator_key()));
-    enclave.authority.send_replace(Authority::Configured(AccountId([0x55; 20])));
+    enclave
+        .authority
+        .send_replace(Authority::Configured(crate::test_support::classical_operator(AccountId([0x55; 20]))));
     let refused = reason(opened_before.send(&delivery).await);
     assert!(refused.contains("not the operator key in effect"), "{refused}");
     assert_eq!(enclave.store.current(), None);
@@ -410,7 +444,7 @@ async fn the_delivery_authority_does_not_hold_the_sequencer_open() {
     let (tx, mut rx) = mpsc::channel::<crate::sequencer::Request>(1);
     let authority = Authority::Log {
         tx: tx.downgrade(),
-        configured: AccountId([1; 20]),
+        configured: crate::test_support::classical_operator(AccountId([1; 20])),
         installed: None,
         trusted: Arc::new(crate::test_support::trusted(Arc::new(crate::clock::SystemClock))),
     };

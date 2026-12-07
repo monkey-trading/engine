@@ -42,7 +42,8 @@ pub fn onboard(h: &mut Harness, client: &Client, amount: &str) {
 /// A signed cancel-all for `account`, signed by `signer` with `nonce`.
 pub fn cancel_all(signer: &Client, account: AccountId, nonce: u64) -> Command {
     let hash = eip712::cancel_all_hash(&signer.domain, account, nonce, signer.expires_at);
-    let auth = RequestAuth { nonce, expires_at: signer.expires_at, signature: eip712::sign(&signer.key, &hash) };
+    let auth =
+        RequestAuth { nonce, expires_at: signer.expires_at, signature: eip712::sign(&signer.key, &hash), pq: None };
     Command::CancelAll { account, auth: Some(auth) }
 }
 
@@ -76,7 +77,7 @@ pub fn close_all_expiring(
 ) -> Command {
     let mut request = CloseAllRequest { account, closes, max_slippage_bps, auth: None };
     let hash = eip712::close_all_hash(&signer.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(account), None);
     Command::AccessCloseAll { request, evidence: ev }
 }
@@ -113,7 +114,7 @@ pub fn multi_order_screened(
     let mut request = MultiOrderRequest { account, legs, reduce_only, max_slippage_bps, auth: None };
     let expires_at = h.ts + 60_000;
     let hash = eip712::multi_order_hash(&signer.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&signer.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(screened), None);
     Command::AccessMultiOrder { request, evidence: ev }
 }
@@ -167,7 +168,8 @@ pub fn singles(
             let nonce = h.engine.next_request_nonce(client.account);
             let expires_at = h.ts + 60_000;
             let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-            request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+            request.auth =
+                Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
             let ev = evidence(h, hash, Some(client.account), None);
             h.cmd(Command::AccessOrder { request, evidence: ev })
         })

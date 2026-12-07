@@ -41,7 +41,7 @@ use crate::params::{MAX_RATE_BPS, ProtocolParams, Rollover, StressLevel};
 use crate::portfolio::{PortfolioGrid, spend_grid_notice};
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::ScoreTier;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId, Millis};
+use crate::types::{MAX_STAMP_MS, MarketId, Millis};
 use crate::volume_tier::{VolumeTier, spend_volume_tier_notice};
 
 mod held;
@@ -49,6 +49,8 @@ mod notices;
 pub use crate::operator_bounds::notices::{NOTICE_USE_MS, lapse_of};
 pub(crate) mod rollover;
 mod rotation;
+pub use rotation::PendingRotation;
+pub(crate) use rotation::{ZERO_ID, election_refused};
 
 /// How long before a rate change or an operator rotation takes effect it is logged: seven days.
 pub const NOTICE_MS: Millis = 7 * 24 * 60 * 60 * 1000;
@@ -121,14 +123,6 @@ impl StressSettings {
             cooldown_ms: params.stress_cooldown_ms,
         }
     }
-}
-
-/// A rotation waiting out its notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PendingRotation {
-    pub address: AccountId,
-    pub effective_at: Millis,
 }
 
 /// What the bounds keep in state, left out of the encoding while empty.

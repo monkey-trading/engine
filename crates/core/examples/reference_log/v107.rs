@@ -31,7 +31,7 @@ const MINUTE_MS: i64 = 60_000;
 const SECOND_MS: i64 = 1_000;
 
 /// The binary markets of `kind` with `expiry_ms`, ascending by strike, with their strikes.
-fn ladder(h: &Harness, kind: ExpiryKind, expiry_ms: i64) -> Vec<(Fixed, MarketId)> {
+pub(crate) fn ladder(h: &Harness, kind: ExpiryKind, expiry_ms: i64) -> Vec<(Fixed, MarketId)> {
     let mut found: Vec<(Fixed, MarketId)> = h
         .engine
         .markets()
@@ -45,7 +45,7 @@ fn ladder(h: &Harness, kind: ExpiryKind, expiry_ms: i64) -> Vec<(Fixed, MarketId
 }
 
 /// The first daily expiry listed.
-fn first_daily(h: &Harness) -> i64 {
+pub(crate) fn first_daily(h: &Harness) -> i64 {
     h.engine
         .markets()
         .values()
@@ -54,13 +54,13 @@ fn first_daily(h: &Harness) -> i64 {
         .expect("a daily is listed")
 }
 
-fn set_level(h: &mut Harness) {
+pub(crate) fn set_level(h: &mut Harness) {
     let events =
         h.operate_as(office_seed(h), AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: LEVEL }));
     assert_eq!(events.first(), Some(&Event::AdminApplied), "{events:?}");
 }
 
-fn quoted(h: &Harness, market: MarketId, side: Side) -> String {
+pub(crate) fn quoted(h: &Harness, market: MarketId, side: Side) -> String {
     let quote = h.engine.binary_quote(market).expect("the market quotes");
     (if side == Side::Buy { quote.ask } else { quote.bid }).to_string()
 }

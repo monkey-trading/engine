@@ -308,8 +308,12 @@ fn v31_activation_rejects_unrepresentable_inherited_reserves_without_mutation() 
         let mut engine = engine(1_000);
         engine.protocol_version = ProtocolVersion::V30;
         engine.client_auth = Some(crate::auth::ClientAuth::Unsigned);
-        engine.operator =
-            Some(crate::auth::Operator { address: AccountId([1; 20]), chain_id: 1, vault: AccountId([2; 20]) });
+        engine.operator = Some(crate::auth::Operator {
+            address: AccountId([1; 20]),
+            chain_id: 1,
+            vault: AccountId([2; 20]),
+            pq_key_id: None,
+        });
         engine.init_staking(&config(1_000)).unwrap();
         engine.staking.as_mut().unwrap().distributed = UsdcUnits(distributed);
         engine.withdrawal_cash = Some(Fixed::from_raw(cash));

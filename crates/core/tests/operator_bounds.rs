@@ -278,9 +278,10 @@ fn before_v35_the_rates_move_without_notice_or_bounds() {
     let mut h = Harness::v33();
     assert_eq!(op(&mut h, rates(1_800, 9_000)), vec![Event::AdminApplied]);
     assert_eq!(h.engine.operator_bounds().launch, None);
-    for command in
-        [notice(Some(1_100), None, h.ts + NOTICE_MS), AdminCommand::RotateOperator { address: next_operator() }]
-    {
+    for command in [
+        notice(Some(1_100), None, h.ts + NOTICE_MS),
+        AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None },
+    ] {
         let reason = if matches!(command, AdminCommand::RotateOperator { .. }) {
             "an operator rotation"
         } else {
@@ -295,7 +296,8 @@ fn a_notice_and_a_rotation_are_refused_unsigned_and_before_parameters() {
     let late = notice(Some(1_200), None, common::start() + NOTICE_MS);
     let markup =
         AdminCommand::AnnounceMarkup { market: BTC, markup_bps: 100, effective_at: common::start() + NOTICE_MS };
-    let (_, outcomes) = bare(vec![late.clone(), AdminCommand::RotateOperator { address: next_operator() }, markup]);
+    let (_, outcomes) =
+        bare(vec![late.clone(), AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None }, markup]);
     for outcome in outcomes {
         assert_eq!(outcome, rejected("the operator signs a parameter notice or a rotation"));
     }
@@ -313,9 +315,12 @@ fn a_signed_notice_with_no_parameters_set_is_refused() {
 fn a_rotation_takes_effect_after_seven_days_and_the_old_key_signs_nothing_then() {
     let mut h = Harness::v35();
     let logged = h.ts;
-    h.operator_admin(AdminCommand::RotateOperator { address: next_operator() });
+    h.operator_admin(AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None });
     let effective_at = logged + NOTICE_MS;
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: next_operator(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: next_operator(), effective_at, pq_key_id: None })
+    );
     // Until then the old key signs, and the new one does not.
     h.advance_to(effective_at - 1);
     assert_eq!(
@@ -349,7 +354,7 @@ fn a_rotation_takes_effect_after_seven_days_and_the_old_key_signs_nothing_then()
 #[test]
 fn a_rotation_takes_effect_before_the_command_at_its_time_is_authorised() {
     let mut h = Harness::v35();
-    h.operator_admin(AdminCommand::RotateOperator { address: next_operator() });
+    h.operator_admin(AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None });
     h.advance(NOTICE_MS);
     // No other command intervenes: the first command at the effective time is the new key's.
     let events =
@@ -360,13 +365,13 @@ fn a_rotation_takes_effect_before_the_command_at_its_time_is_authorised() {
 #[test]
 fn a_new_rotation_replaces_the_pending_one_and_restarts_the_notice() {
     let mut h = Harness::v35();
-    h.operator_admin(AdminCommand::RotateOperator { address: next_operator() });
+    h.operator_admin(AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None });
     h.advance(3 * DAY_MS);
     let other = acct(0x77);
-    h.operator_admin(AdminCommand::RotateOperator { address: other });
+    h.operator_admin(AdminCommand::RotateOperator { address: other, pq_key_id: None });
     assert_eq!(
         h.engine.operator_bounds().rotation,
-        Some(PendingRotation { address: other, effective_at: h.ts + NOTICE_MS })
+        Some(PendingRotation { address: other, effective_at: h.ts + NOTICE_MS, pq_key_id: None })
     );
     h.advance(4 * DAY_MS);
     // The first rotation's seven days have run, and the operator is still the original.
@@ -381,7 +386,7 @@ fn a_new_rotation_replaces_the_pending_one_and_restarts_the_notice() {
 fn a_rotation_to_the_zero_address_or_the_operating_key_is_refused() {
     let mut h = Harness::v35();
     for address in [AccountId([0; 20]), operator().address] {
-        let events = op(&mut h, AdminCommand::RotateOperator { address });
+        let events = op(&mut h, AdminCommand::RotateOperator { address, pq_key_id: None });
         assert_eq!(events, rejected("an operator rotation names a new, nonzero address"));
     }
     assert_eq!(h.engine.operator_bounds().rotation, None);
@@ -390,12 +395,16 @@ fn a_rotation_to_the_zero_address_or_the_operating_key_is_refused() {
 #[test]
 fn rotated_operator_keeps_the_bounds_and_can_rotate_again() {
     let mut h = Harness::v35();
-    h.operator_admin(AdminCommand::RotateOperator { address: next_operator() });
+    h.operator_admin(AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None });
     h.advance(NOTICE_MS);
     let at = h.ts + NOTICE_MS;
     let first = op_as(&mut h, NEXT_OPERATOR_SEED, notice(Some(1_700), None, at));
     assert_eq!(first, rejected("profit_fee_bps 1700 is outside ±50% of its launch value 1000"));
-    let events = op_as(&mut h, NEXT_OPERATOR_SEED, AdminCommand::RotateOperator { address: operator().address });
+    let events = op_as(
+        &mut h,
+        NEXT_OPERATOR_SEED,
+        AdminCommand::RotateOperator { address: operator().address, pq_key_id: None },
+    );
     assert_eq!(events, vec![Event::AdminApplied]);
 }
 
@@ -406,14 +415,14 @@ fn pending_notices_and_rotations_are_in_the_state_root_and_survive_a_snapshot() 
     let root_after = |fee, address| {
         let mut other = Harness::v35();
         announce(&mut other, Some(fee), None);
-        other.operator_admin(AdminCommand::RotateOperator { address });
+        other.operator_admin(AdminCommand::RotateOperator { address, pq_key_id: None });
         other.engine.state_root()
     };
     assert_ne!(root_after(1_200, next_operator()), root_after(1_300, next_operator()));
     assert_ne!(root_after(1_200, next_operator()), root_after(1_200, acct(0x77)));
     assert_eq!(root_after(1_200, next_operator()), {
         announce(&mut h, Some(1_200), None);
-        h.operator_admin(AdminCommand::RotateOperator { address: next_operator() });
+        h.operator_admin(AdminCommand::RotateOperator { address: next_operator(), pq_key_id: None });
         h.engine.state_root()
     });
     // A snapshot restores the pending state, and both engines go on to the same roots.

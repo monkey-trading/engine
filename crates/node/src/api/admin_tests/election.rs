@@ -10,7 +10,17 @@ const PUBLISHED_KEY: [u8; 32] = [0x77; 32];
 const CANDIDATE: &str = "0x00000000000000000000000000000000000000c1";
 
 impl Node {
-    /// `start_on` the latest protocol with staking in the dev genesis, which registry mirrors need.
+    /// `start_on` the latest protocol for the dev operator's ECDSA key alone, so `V107`: the registry's elections,
+    /// installations and turns name an admin address alone, which a log refuses once it records an ML-DSA-65 key id.
+    pub(super) async fn classical(name: &str) -> Self {
+        Node::start_as(name, true, &dev_config().genesis, Self::classical_operator()).await
+    }
+
+    fn classical_operator() -> Operator {
+        crate::test_support::classical_operator(dev_config().operator().expect("the dev operator parses").address)
+    }
+
+    /// `classical`, with staking in the dev genesis, which registry mirrors need.
     pub(super) async fn staking(name: &str) -> Self {
         let mut genesis = dev_config().genesis;
         genesis.staking = Some(StakingConfig {
@@ -19,7 +29,7 @@ impl Node {
             start_ms: NOW,
             cooldown_ms: 3 * 86_400_000,
         });
-        Node::start_with(name, true, &genesis).await
+        Node::start_as(name, true, &genesis, Self::classical_operator()).await
     }
 
     /// Sequences the registry's rotation switch on, then its election of `admin_key` at the
@@ -74,7 +84,7 @@ async fn the_operator_route_reports_the_key_its_pending_rotation_and_the_last_el
         (
             StatusCode::OK,
             serde_json::json!({
-                "operator": operator, "pending_rotation": null, "rotation_enabled": false, "last_election": null,
+                "operator": operator, "pq_key_id": null, "pending_rotation": null, "rotation_enabled": false, "last_election": null,
                 "rotation_set": null, "next_rotation_set": null, "turn": null, "next_turn": null, "turns": no_turns(),
                 "enclave": enclave,
             })
@@ -91,6 +101,7 @@ async fn the_operator_route_reports_the_key_its_pending_rotation_and_the_last_el
             StatusCode::OK,
             serde_json::json!({
                 "operator": operator,
+                "pq_key_id": null,
                 "pending_rotation": { "address": elected, "effective_at": effective_at },
                 "rotation_enabled": true,
                 "last_election": {

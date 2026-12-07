@@ -257,6 +257,14 @@ pub(super) fn alert_on(event: &Event) {
         Event::TurnRefused { turn, candidate, reason, .. } => {
             warn!(alert = "turn_refused", turn, %candidate, "the schedule's turn keeps the key in effect: {reason}");
         }
+        // A handover the operator's ML-DSA-65 key refuses keeps the key in effect: its member, candidate or key
+        // cannot operate until a protocol version carries admin keys' ML-DSA-65 ids.
+        Event::ElectionRefused { epoch, candidate, admin_key, reason } => {
+            warn!(alert = "election_refused", epoch, %candidate, %admin_key, "an election keeps the key in effect: {reason}");
+        }
+        Event::InstallationRefused { candidate, admin_key, reason } => {
+            warn!(alert = "installation_refused", %candidate, %admin_key, "an installation keeps the key in effect: {reason}");
+        }
         Event::TurnTakenRejected { reason } => {
             warn!(alert = "turn_take_refused", "this node's TurnTaken was refused: {reason}");
         }
@@ -280,52 +288,7 @@ pub(super) fn alert_on(event: &Event) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::trusted_time::tests::logs::Logs;
-
-    #[test]
-    fn a_benchmark_with_no_rate_raises_a_critical_alert() {
-        let (logs, _guard) = Logs::capture();
-        BenchmarkAlerts::default().note(&Event::BenchmarkRateMissing { benchmark: "Sofr".into(), markets: vec![11] });
-        assert_eq!(logs.critical("benchmark_rate_missing"), 1);
-        assert_eq!(logs.count("benchmark=\"Sofr\""), 1);
-    }
-
-    #[test]
-    fn corporate_action_failure_raises_a_critical_alert_with_its_identity() {
-        let (logs, _guard) = Logs::capture();
-        alert_on(&Event::CorporateActionFailed {
-            id: "split-input".into(),
-            market: 40,
-            at: 2000,
-            reason: "inexact ratio".into(),
-        });
-        assert_eq!(logs.critical("corporate_action_failed"), 1);
-        assert_eq!(logs.count("action=\"split-input\""), 1);
-    }
-
-    #[test]
-    fn a_refused_staking_mirror_raises_a_critical_alert() {
-        let (logs, _guard) = Logs::capture();
-        alert_on(&Event::StakingRejected {
-            account: engine_core::types::AccountId([1; 20]),
-            amount: engine_core::emissions::TokenUnits(5),
-            chain_ref: "0xstake:0".into(),
-            reason: engine_core::event::Reject::InsufficientStake,
-        });
-        assert_eq!(logs.critical("staking_rejected"), 1);
-        assert_eq!(logs.count("chain_ref=\"0xstake:0\""), 1);
-    }
-
-    #[test]
-    fn a_refused_registry_mirror_raises_a_critical_alert() {
-        let (logs, _guard) = Logs::capture();
-        alert_on(&Event::ElectionRejected { chain_ref: "0xelect:0".into(), reason: "rotation is off".into() });
-        assert_eq!(logs.critical("election_rejected"), 1);
-        assert_eq!(logs.count("chain_ref=\"0xelect:0\""), 1);
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod benchmark_tests {

@@ -11,7 +11,7 @@ const ELECTED: [u8; 3] = [0x61, RECORDED_SEED, 0x63];
 #[test]
 fn a_start_under_a_key_an_election_waiting_names_recovers() {
     let (dir, clock) = queued_log("queued-elections");
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     for seed in [ELECTED[0], ELECTED[2]] {
         let started = recover_installed(&dir, clock.clone(), Operator { address: address(seed), ..recorded }, None);
         assert!(started.is_ok(), "{seed:#x}: {:#}", started.err().unwrap());
@@ -27,7 +27,7 @@ fn a_start_under_a_key_an_election_waiting_names_recovers() {
 #[test]
 fn a_cancelled_election_names_no_successor() {
     let (dir, clock) = queued_log("queued-elections-cancelled");
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let off =
@@ -46,7 +46,7 @@ fn a_cancelled_election_names_no_successor() {
 /// first two wait behind the third, and the pending handover is the first's.
 fn queued_log(name: &str) -> (PathBuf, Arc<TestClock>) {
     let (dir, clock) = staked_log(name, Some(FRONTIER));
-    let mut seq = recover_installed(&dir, clock.clone(), dev_config().operator().unwrap(), None).unwrap();
+    let mut seq = recover_installed(&dir, clock.clone(), crate::test_support::classical_dev_operator(), None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let on =
         Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };

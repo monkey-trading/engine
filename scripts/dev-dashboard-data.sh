@@ -195,7 +195,9 @@ done
 
 step "the operator records the emission schedule and the staking config"
 start_at="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
-operate() { OPERATOR_KEY="$operator_key" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@" > /dev/null; }
+# The dev config names the published ML-DSA-65 key, whose file and passphrase the repository publishes.
+operate() { OPERATOR_KEY="$operator_key" OPERATOR_PQ_KEY_FILE="$root/config/dev-operator-pq.json" \
+  OPERATOR_PQ_PASSPHRASE="published dev passphrase" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@" > /dev/null; }
 operate init-emissions --start "$start_at" --period-budget 1000000000000000000000
 operate init-staking --start "$start_at" --liquidity-floor 1000 --epoch-ms 60000 --cooldown-ms 259200000
 

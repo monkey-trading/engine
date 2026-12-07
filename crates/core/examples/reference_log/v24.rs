@@ -175,7 +175,8 @@ impl Session {
         let nonce = h.engine.next_request_nonce(client.account);
         let class = EligibilityClass::Professional;
         let hash = eip712::eligibility_hash(&client.domain, client.account, class, nonce, client.expires_at);
-        let auth = RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&signer.key, &hash) };
+        let auth =
+            RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&signer.key, &hash), pq: None };
         let screening = Screening { jurisdiction, ..self.screening(h, hash, Some(client.account), None) };
         let evidence = self.sign(h, screening);
         h.cmd(Command::AttestEligibility {

@@ -110,7 +110,7 @@ impl<C: CheckpointChain> Predecessor<C> {
             return Ok(Served::Unconfirmed);
         }
         let greeted = tokio::select! {
-            greeted = timeout(REQUEST_TIMEOUT, greet(&mut stream, challenge)) => Some(greeted),
+            greeted = timeout(REQUEST_TIMEOUT, greet(&mut stream, challenge, self.admission_pq)) => Some(greeted),
             () = place.evicted() => None,
         };
         let Some(greeted) = greeted.filter(|_| place.leave()) else {
@@ -142,10 +142,12 @@ impl<C: CheckpointChain> Predecessor<C> {
     }
 }
 
-/// Sends `challenge` and reads the request that must bind it.
+/// Sends `challenge`, asking for an admission's ML-DSA-65 half when `admission_pq`, and reads the request that must
+/// bind it.
 /// Error cases:
 /// - the challenge cannot be sent, or the request is unreadable
-async fn greet(stream: &mut TcpStream, challenge: [u8; 32]) -> anyhow::Result<Request> {
-    send(stream, &Challenge::of_this_release(challenge)).await.context("sending the challenge failed")?;
+async fn greet(stream: &mut TcpStream, challenge: [u8; 32], admission_pq: bool) -> anyhow::Result<Request> {
+    let challenge = Challenge::of_this_release(challenge, admission_pq);
+    send(stream, &challenge).await.context("sending the challenge failed")?;
     receive(stream).await.context("an unreadable request")
 }

@@ -77,6 +77,8 @@ fn a_funded_log_under_the_operator_takes_the_weighting_unsigned_and_activates_th
     let replayed = replay(&log_entries(&dir)).unwrap();
     // The weighting, the carried ceilings, and the activation each take one seq.
     let activated = before.engine.last_seq().unwrap() + 3;
-    assert_eq!(replayed.activations.last(), Some(&(ProtocolVersion::LATEST, activated)));
+    // The fixture's operator names no ML-DSA-65 key, so the latest version it activates is the one before `V108`.
+    let latest = crate::sequencer::required::latest_for(operator);
+    assert_eq!(replayed.activations.last(), Some(&(latest, activated)));
     assert_eq!(replayed.engine.params().and_then(|params| params.toxicity.notional), Some(weighting));
 }

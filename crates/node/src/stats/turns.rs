@@ -68,8 +68,27 @@ impl TurnHistory {
                 Event::TurnAssigned { turn, position, reason, candidate, admin_key, applies_at } => {
                     self.push(record(*turn, *position, *reason, *candidate, *admin_key, Some(*applies_at), None))
                 }
+                // A turn refused when it comes due, from `V108`, was recorded as accepted at its mirror: that record
+                // is the one refused. One refused at its mirror is a record of its own.
                 Event::TurnRefused { turn, position, cause, candidate, admin_key, reason } => {
-                    self.push(record(*turn, *position, *cause, *candidate, *admin_key, None, Some(reason.clone())))
+                    let accepted = self.records.iter_mut().rev().find(|record| {
+                        (record.turn, record.position, record.candidate, record.admin_key)
+                            == (*turn, *position, *candidate, *admin_key)
+                            && record.applies_at.is_some()
+                            && record.taken_seq.is_none()
+                    });
+                    match accepted {
+                        Some(accepted) => (accepted.applies_at, accepted.refused) = (None, Some(reason.clone())),
+                        None => self.push(record(
+                            *turn,
+                            *position,
+                            *cause,
+                            *candidate,
+                            *admin_key,
+                            None,
+                            Some(reason.clone()),
+                        )),
+                    }
                 }
                 Event::TurnTaken { turn, candidate, release } => {
                     let taken = self.records.iter_mut().rev().find(|record| {
@@ -185,6 +204,28 @@ mod tests {
         assert_eq!(page[1].taken_seq, None, "the earlier assignment of the turn was not the one taken");
         assert_eq!(next, None);
         assert_eq!(history.oldest_seq(), Some(10));
+    }
+
+    /// A turn refused when it comes due marks the record its mirror made refused, with no time it applies from, and
+    /// adds none; a turn with no accepted record, as one its mirror refused, gets a record of its own.
+    #[test]
+    fn a_turn_refused_when_it_comes_due_marks_its_accepted_record_refused() {
+        let mut history = TurnHistory::default();
+        history.observe(10, 100, &[assigned(5, 0, TurnReason::Draw)]);
+        let refused = |turn| Event::TurnRefused {
+            turn,
+            position: 0,
+            cause: TurnReason::Draw,
+            candidate: MEMBER,
+            admin_key: KEY,
+            reason: "the pair stays".into(),
+        };
+        history.observe(20, 200, &[refused(5), refused(6)]);
+        let (page, next) = history.page(None, 10);
+        let records = page.iter().map(|r| (r.turn, r.assigned_seq, r.applies_at, r.refused.as_deref()));
+        let refusal = Some("the pair stays");
+        assert_eq!(records.collect::<Vec<_>>(), [(6, 20, None, refusal), (5, 10, None, refusal)]);
+        assert_eq!(next, None);
     }
 
     #[test]

@@ -174,7 +174,7 @@ fn declare(h: &mut Harness, source: &SigningKey, client: &Client) {
     let expires_at = h.ts + 60_000;
     let class = EligibilityClass::Professional;
     let hash = eip712::eligibility_hash(&client.domain, client.account, class, nonce, expires_at);
-    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) };
+    let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None };
     let evidence = evidence(h, source, hash, Some(client.account), None);
     let request = EligibilityRequest { account: client.account, class, auth };
     let events = h.cmd(Command::AttestEligibility { request, evidence });

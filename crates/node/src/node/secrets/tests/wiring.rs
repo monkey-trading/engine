@@ -121,7 +121,10 @@ async fn log_recording_a_rotated_key(dir: &Path) -> (Operator, SigningKey) {
 
     let new_key = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let new_address = eip712::address(new_key.verifying_key());
-    submit(&tx, &operator, &clock, AdminCommand::RotateOperator { address: new_address }, &operator_key()).await;
+    // The dev operator names its ML-DSA-65 key, so the rotation names the new key's pair.
+    let pq_key_id = Some(crate::admin::PqKey::twin(&new_key).public_key().key_id());
+    let rotation = AdminCommand::RotateOperator { address: new_address, pq_key_id };
+    submit(&tx, &operator, &clock, rotation, &operator_key()).await;
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
     // The advanced stamp needs a fresh sample before trusted time admits the next command.
     tx.send(Request::TimeSample(sample_around(clock.as_ref()))).await.unwrap();

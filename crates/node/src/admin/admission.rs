@@ -8,10 +8,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, ensure};
 use clap::Args;
-use engine_core::eip712;
 use engine_core::types::AccountId;
-use k256::ecdsa::SigningKey;
 
+use crate::admin::AdminSigner;
 use crate::config::NodeConfig;
 use crate::handover::admission::Admission;
 use crate::log::CheckpointDomain;
@@ -34,23 +33,24 @@ pub struct SignArgs {
     out: PathBuf,
 }
 
-/// Signs the admission `args` names with `key` for `cfg`'s custody chain and vault, and writes it to
-/// `args.out`.
+/// Signs the admission `args` names with `signer`, both halves of a signer with an ML-DSA-65 key, for `cfg`'s
+/// custody chain and vault, and writes it to `args.out`.
 /// Error cases:
 /// - the config's vault is not an address, the release or the ML-DSA-65 key's id is not 32 bytes of hex, or the
 ///   key not an address
-/// - the file cannot be written
-pub(super) fn sign(cfg: &NodeConfig, key: &SigningKey, args: &SignArgs) -> anyhow::Result<()> {
+/// - the signer cannot sign, or the file cannot be written
+pub(super) async fn sign(cfg: &NodeConfig, signer: &AdminSigner, args: &SignArgs) -> anyhow::Result<()> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
     let release = bytes32(&args.release, "--release", "a release's keccak")?;
     let pq_key_id = bytes32(&args.pq_key_id, "--pq-key-id", "an ML-DSA-65 key's keccak")?;
     let standby: AccountId = args.key.parse().map_err(|e| anyhow::anyhow!("--key is not an address: {e}"))?;
-    let admission = Admission::sign(key, domain, (standby, pq_key_id), release);
+    let admission = Admission::sign_with(signer, domain, (standby, pq_key_id), release).await?;
     let json = serde_json::to_string_pretty(&admission).context("encoding the admission")?;
     std::fs::write(&args.out, format!("{json}\n")).with_context(|| format!("writing {}", args.out.display()))?;
+    let by = signer.pq_key_id().map_or_else(String::new, |id| format!(" and ML-DSA-65 key {id}"));
     println!(
-        "{} admitted standby key {standby} with ML-DSA-65 key 0x{} for release 0x{}, in {}",
-        eip712::address(key.verifying_key()),
+        "{}{by} admitted standby key {standby} with ML-DSA-65 key 0x{} for release 0x{}, in {}",
+        signer.address(),
         hex::encode(pq_key_id),
         hex::encode(release),
         args.out.display()

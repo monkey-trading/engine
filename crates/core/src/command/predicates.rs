@@ -40,6 +40,7 @@ impl AdminCommand {
             AdminCommand::SetClientAuth(_)
             | AdminCommand::SetAccessPolicy(_)
             | AdminCommand::SetOperator(_)
+            | AdminCommand::SetOperatorPqKey { .. }
             | AdminCommand::SetToxicityNotional(_)
             | AdminCommand::SetCloseSpreadCeilings { .. }
             | AdminCommand::SetGovernance(_)

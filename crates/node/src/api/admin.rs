@@ -3,7 +3,6 @@
 
 use axum::Json;
 use axum::extract::State;
-use engine_core::auth::Operator;
 use engine_core::command::{AdminCommand, AdminRequest, Command};
 use engine_core::event::Event;
 use tracing::field::display;
@@ -11,8 +10,12 @@ use tracing::{Span, debug, info, warn};
 
 use crate::api::{ApiError, ApiResult, ApiState};
 use crate::checkpoints::emission_budget::check_budget;
-use crate::config::is_published_operator;
+use crate::config::{is_published_operator, is_published_pq_key};
 use crate::custody::StakingTermsRefused;
+
+/// Why a rotation naming an ML-DSA-65 key id stays out of a log that records no id for the operator yet.
+pub(crate) const PAIR_ROTATION_TOO_EARLY: &str =
+    "a rotation names an ML-DSA-65 key id only once the log records the operator's";
 
 /// Sequences an admin command the operator signed and returns the events it produced, ending in
 /// `admin_applied` or `admin_rejected`. A request stays out of the log unless the operator may send
@@ -27,6 +30,7 @@ use crate::custody::StakingTermsRefused;
 ///   command, nonce, and expiry
 /// - with a real enclave, a rotation to a published test key, or a request signed by a published
 ///   test key other than the configured one, as an election may name
+/// - a rotation naming an ML-DSA-65 key id while the log records none for the operator
 /// - an emission schedule whose period budget is not the one the configured minter's MONKEY cap was
 ///   derived from
 /// - a nonce other than the operator's next
@@ -59,10 +63,10 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
     // no request the engine cannot yet authorise enters the log, where it could be copied and sent
     // again after the handover.
     let now = s.clock.now_ms();
-    let (recorded, due, last_seq) = s.query(move |e| (e.operator().copied(), e.due_key(now), e.last_seq())).await?;
+    let (recorded, next, last_seq) =
+        s.query(move |e| (e.operator().copied(), e.due_operator(now), e.last_seq())).await?;
     *seen = last_seq;
     let current = recorded.unwrap_or(s.operator);
-    let next = due.map(|rotation| Operator { address: rotation.address, ..current });
     let Some(operator) =
         [Some(current), next].into_iter().flatten().find(|signer| signer.check(&req.command, &req.auth).is_ok())
     else {
@@ -70,6 +74,12 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         return Err(ApiError::Unauthorized("invalid signature"));
     };
     Span::current().record("id", display(operator.address));
+    // Before the log records the operator's ML-DSA-65 key id, a rotation names an address alone: the engine refuses the
+    // id, spending the nonce, and the release before reads the command without it, signed by no key, spending none.
+    if matches!(req.command, AdminCommand::RotateOperator { pq_key_id: Some(_), .. }) && operator.pq_key_id.is_none() {
+        debug!("admin request refused: a rotation naming an ML-DSA-65 key id before the log records one");
+        return Err(ApiError::BadRequest(PAIR_ROTATION_TOO_EARLY.into()));
+    }
     // An election can name any key, and a real enclave takes no admin command from a published one;
     // the configured key is checked at config load.
     if operator.address != s.operator.address
@@ -80,9 +90,10 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         return Err(ApiError::Unauthorized("signed by a published test key"));
     }
     // The vault's real attestation means a real enclave, whose operator key must not be a published one.
-    if let AdminCommand::RotateOperator { address } = &req.command
+    if let AdminCommand::RotateOperator { address, pq_key_id } = &req.command
         && s.attestation.provider != "mock"
-        && is_published_operator(*address).map_err(|_| ApiError::Internal)?
+        && (is_published_operator(*address).map_err(|_| ApiError::Internal)?
+            || pq_key_id.map(is_published_pq_key).transpose().map_err(|_| ApiError::Internal)? == Some(true))
     {
         debug!("admin request refused: rotation to a published test key");
         return Err(ApiError::BadRequest("the operator may not rotate to a published test key".into()));

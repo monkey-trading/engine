@@ -119,7 +119,7 @@ pub fn attest(h: &mut Harness, client: &Client) {
     let request = EligibilityRequest {
         account: client.account,
         class: EligibilityClass::Professional,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
     };
     let ev = evidence(h, hash, Some(client.account), None);
     let events = h.cmd(Command::AttestEligibility { request, evidence: ev });
@@ -177,7 +177,7 @@ pub fn order(
     let nonce = h.engine.next_request_nonce(client.account);
     let expires_at = h.ts + 60_000;
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(client.account), None);
     h.cmd(Command::AccessOrder { request, evidence: ev })
 }
@@ -214,7 +214,7 @@ pub fn rest_as(
     let nonce = h.engine.next_request_nonce(client.account);
     let expires_at = h.ts + 60_000;
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let ev = evidence(h, hash, Some(client.account), None);
     h.cmd(Command::AccessOrder { request, evidence: ev })
 }

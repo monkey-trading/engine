@@ -3,6 +3,7 @@
 
 use super::*;
 
+use engine_core::auth::Operator;
 use k256::ecdsa::SigningKey;
 
 use super::requester::admit_in;
@@ -20,6 +21,11 @@ fn named(exchange: &Exchange) -> Vec<crate::config::NamedSecret> {
 impl Exchange {
     /// The successor's side, asking for the secrets alone, signed for by `operator`.
     pub(super) async fn fetch(&self, operator: AccountId) -> anyhow::Result<crate::secrets::SignedBundle> {
+        self.fetch_as(crate::test_support::classical_operator(operator)).await
+    }
+
+    /// `fetch`, for a successor whose config names `operator`'s pair.
+    async fn fetch_as(&self, operator: Operator) -> anyhow::Result<crate::secrets::SignedBundle> {
         let sealer = MockSealer { launch_digest: UPGRADE };
         let requester = self.requester();
         let parts = (&sealer as &dyn crate::tee::sealing::Sealer, &MockAttestor as _, Some(&requester));
@@ -57,6 +63,22 @@ async fn an_approved_upgrade_takes_the_secrets_first_and_sequencing_goes_on() {
     let answer = exchange.answer_drain(Ok(head));
     exchange.take().await.unwrap();
     assert_eq!(answer.await.unwrap(), 1, "the keys' handover stopped sequencing once");
+}
+
+// The first release whose config names the operator's ML-DSA-65 key takes no bundle signed with ECDSA alone, and says
+// to deliver one signed with both halves; it takes a hybrid one.
+#[tokio::test]
+async fn an_upgrade_naming_the_ml_dsa_key_takes_no_bundle_signed_with_ecdsa_alone() {
+    let exchange = Exchange::start("secrets-upgrade-hybrid").await;
+    exchange.make_upgrade_current();
+    let pq_key_id = Some(crate::admin::PqKey::twin(&operator_key()).public_key().key_id());
+    let hybrid = Operator { pq_key_id, ..crate::test_support::classical_operator(exchange.operator()) };
+    exchange.secrets.replace(full(3, "a").sign_classical(exchange.domain(), &operator_key())).unwrap();
+    let err = exchange.fetch_as(hybrid).await.unwrap_err();
+    assert!(err.downcast_ref::<crate::handover::secrets::ClassicalBundle>().is_some(), "{err:#}");
+    assert!(format!("{err:#}").contains("deliver-secrets --pq-key-file"), "{err:#}");
+    exchange.hold(full(4, "a"), &operator_key());
+    assert_eq!(exchange.fetch_as(hybrid).await.unwrap().bundle, full(4, "a"));
 }
 
 #[tokio::test]

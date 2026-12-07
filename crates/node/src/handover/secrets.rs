@@ -13,8 +13,8 @@
 //! election or promotion, and the operator it names brings its own vendor accounts and provider keys
 //! (#359): the running release refuses, and the elected enclave holds its own bundle.
 
-use anyhow::{Context, bail, ensure};
-use engine_core::types::AccountId;
+use anyhow::{Context, bail};
+use engine_core::auth::Operator;
 use sha2::{Digest as _, Sha256};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -31,6 +31,24 @@ use crate::log::CheckpointDomain;
 use crate::secrets::SignedBundle;
 use crate::tee::Attestor;
 use crate::tee::sealing::Sealer;
+
+/// The running release's bundle carries the operator's ECDSA signature alone, which this release, whose config names
+/// the operator's ML-DSA-65 key, does not take: the first release to name the key needs a bundle delivered afresh.
+#[derive(Debug)]
+pub(crate) struct ClassicalBundle;
+
+impl std::fmt::Display for ClassicalBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(CLASSICAL_BUNDLE)
+    }
+}
+
+impl std::error::Error for ClassicalBundle {}
+
+/// What the operator does when the running release's bundle is signed with ECDSA alone.
+pub(crate) const CLASSICAL_BUNDLE: &str = "the running release's secrets bundle is signed with the ECDSA key alone, \
+     and this release's config names the operator's ML-DSA-65 key: deliver the bundle again, signed with both \
+     halves, with `engine admin deliver-secrets --pq-key-file`";
 
 /// The report data a new release's request for the secrets binds, under its own tag, so a host cannot
 /// turn it into a request for the keys, which would stop sequencing, or the reverse.
@@ -109,7 +127,7 @@ pub(crate) async fn fetch_secrets(
     cfg: &NodeConfig,
     address: &str,
     (sealer, attestor, requester): (&dyn Sealer, &dyn Attestor, Option<&Requester>),
-    operator: AccountId,
+    operator: Operator,
     named: &[NamedSecret],
 ) -> anyhow::Result<SignedBundle> {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
@@ -127,6 +145,7 @@ pub(crate) async fn fetch_secrets(
     let format = Format::of_holder(challenge.kem)?;
     let key_set = requested_key_set(challenge.key_set)?;
     let signatures = Signatures::of_holder(challenge.signatures)?;
+    let reads_pq = challenge.admission_pq;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -136,6 +155,7 @@ pub(crate) async fn fetch_secrets(
         .context("the predecessor's challenge is not 32 bytes of hex")?;
     let request = request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256);
     let Signed { request, standby, standby_signature, admission } = signed(domain, request, requester, signatures)?;
+    let admission = admission.map(|admission| admission.for_holder(reads_pq));
     let evidence = evidence::produce_with(&quoting, attestor, &platform, request, Some(&collateral)).await?;
     let message = Request {
         public_key: hex::encode(&public),
@@ -178,8 +198,10 @@ pub(crate) async fn fetch_secrets(
         .open(&hpke_info_in(format, domain), &request, &encapped_key, &ciphertext)
         .context("the moved bundle does not decrypt")?;
     let signed = SignedBundle::from_bytes(&plaintext)?;
-    let signer = signed.signer(domain)?;
-    ensure!(signer == operator, "the moved bundle is signed by {signer}, not this config's operator {operator}");
+    if operator.pq_key_id.is_some() && !signed.carries_pq() {
+        return Err(ClassicalBundle.into());
+    }
+    signed.check_signed_by(domain, &operator).context("the moved bundle is not this config's operator's")?;
     signed.bundle.check_values(named)?;
     info!(version = signed.bundle.version, "took the delivered secrets from the running release");
     format.warn_if_classical("secrets");

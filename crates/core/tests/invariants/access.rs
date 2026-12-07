@@ -57,7 +57,7 @@ impl Clients {
             let request = EligibilityRequest {
                 account: client.account,
                 class,
-                auth: RequestAuth { nonce: 0, expires_at, signature: eip712::sign(&client.key, &hash) },
+                auth: RequestAuth { nonce: 0, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
             };
             let evidence = evidence(&h.engine, h.ts, hash, Some(client.account), None);
             let events = h.cmd(Command::AttestEligibility { request, evidence });
@@ -82,7 +82,8 @@ impl Clients {
                 let nonce = engine.next_request_nonce(client.account);
                 let expires_at = now + 60_000;
                 let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-                request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+                request.auth =
+                    Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
                 let evidence = evidence(engine, now, hash, Some(client.account), None);
                 Command::AccessOrder { request, evidence }
             }
@@ -94,7 +95,12 @@ impl Clients {
                 let request = WithdrawalRequest {
                     account,
                     amount,
-                    auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) }),
+                    auth: Some(RequestAuth {
+                        nonce,
+                        expires_at,
+                        signature: eip712::sign(&client.key, &hash),
+                        pq: None,
+                    }),
                 };
                 Command::AccessWithdraw {
                     request,
@@ -110,7 +116,12 @@ impl Clients {
                 Command::CancelOrder {
                     account,
                     order_id,
-                    auth: Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) }),
+                    auth: Some(RequestAuth {
+                        nonce,
+                        expires_at,
+                        signature: eip712::sign(&client.key, &hash),
+                        pq: None,
+                    }),
                 }
             }
             Command::Deposit { account, amount, chain_ref } => {

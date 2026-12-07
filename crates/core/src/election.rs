@@ -54,6 +54,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Operator;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::operator_bounds::{NOTICE_MS, PendingRotation};
@@ -216,7 +217,7 @@ impl Engine {
         if election_cancelled {
             let last = self.operator_election.last.as_mut().expect("checked above");
             last.cancelled = true;
-            let elected = PendingRotation { address: last.admin_key, effective_at: last.effective_at };
+            let elected = PendingRotation { address: last.admin_key, effective_at: last.effective_at, pq_key_id: None };
             if self.operator_bounds.rotation == Some(elected) {
                 self.operator_bounds.rotation = None;
             }
@@ -225,8 +226,11 @@ impl Engine {
             if let Some(prior) = self.operator_election.prior.take() {
                 self.operator_election.last = Some(prior);
                 let operator = self.operator.expect("checked above").address;
-                self.operator_bounds.rotation = (prior.admin_key != operator)
-                    .then_some(PendingRotation { address: prior.admin_key, effective_at: prior.effective_at });
+                self.operator_bounds.rotation = (prior.admin_key != operator).then_some(PendingRotation {
+                    address: prior.admin_key,
+                    effective_at: prior.effective_at,
+                    pq_key_id: None,
+                });
             } else if let Some(waited) = self.operator_election.waiting.pop() {
                 // From `V88` the election the cancelled one waited behind is the last again; the
                 // pending handover stays the first waiting election's, or this one's if it was alone.
@@ -290,8 +294,11 @@ impl Engine {
             self.operator_election.prior = None;
         } else {
             self.operator_election.prior = predecessor;
-            self.operator_bounds.rotation =
-                (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at });
+            self.operator_bounds.rotation = (admin_key != operator).then_some(PendingRotation {
+                address: admin_key,
+                effective_at,
+                pq_key_id: None,
+            });
         }
         self.operator_election.last =
             Some(Election { epoch, candidate, admin_key, effective_at, registry_effective_at, cancelled: false });
@@ -342,7 +349,7 @@ impl Engine {
             self.end_turns();
         }
         self.operator_bounds.rotation =
-            (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at });
+            (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at, pq_key_id: None });
         events.push(Event::OperatorInstalled { candidate, admin_key, effective_at });
     }
 
@@ -364,9 +371,22 @@ impl Engine {
     /// The key that signs a command stamped `ts` when it is not the one recorded: from `V51` a due
     /// turn's, which hands over after any rotation, else a due rotation's (see `due_rotation`).
     pub fn due_key(&self, ts: Millis) -> Option<PendingRotation> {
-        let turn =
-            self.due_turn(ts).map(|turn| PendingRotation { address: turn.admin_key, effective_at: turn.applies_at });
+        let turn = self.due_turn(ts).map(|turn| PendingRotation {
+            address: turn.admin_key,
+            effective_at: turn.applies_at,
+            pq_key_id: None,
+        });
         turn.or_else(|| self.due_rotation(ts))
+    }
+
+    /// The operator that signs a command stamped `ts` when it is not the one recorded: the pair a due handover
+    /// (`due_key`) moves to. `None` when none is due, or once the operator's ML-DSA-65 key id is recorded for one
+    /// that names an address alone, which is refused when it comes due.
+    pub fn due_operator(&self, ts: Millis) -> Option<Operator> {
+        let operator = self.operator?;
+        let due = self.due_key(ts)?;
+        let refused = self.refuses_address_only_handovers() && due.pq_key_id.is_none();
+        (!refused).then_some(Operator { address: due.address, pq_key_id: due.pq_key_id, ..operator })
     }
 
     /// From `V47`, seats the last election's candidate, with its key, once that election's time has
@@ -379,7 +399,11 @@ impl Engine {
             return;
         }
         let Some(last) = self.operator_election.last.filter(|last| !last.cancelled) else { return };
-        if self.has_taken_effect(&last) {
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address is refused,
+        // and its candidate takes no seat.
+        let refused = self.refuses_address_only_handovers()
+            && self.operator.is_some_and(|operator| operator.address != last.admin_key);
+        if self.has_taken_effect(&last) && !refused {
             let seated = SeatedCandidate { candidate: last.candidate, admin_key: last.admin_key };
             self.operator_election.seated = Some(seated);
         }
@@ -421,7 +445,7 @@ impl Engine {
     }
 
     /// The election `rotation` hands over to: the last, not cancelled, or from `V88` a waiting one.
-    fn election_of(&self, rotation: PendingRotation) -> Option<Election> {
+    pub(crate) fn election_of(&self, rotation: PendingRotation) -> Option<Election> {
         let names = |election: &Election| {
             !election.cancelled
                 && election.admin_key == rotation.address

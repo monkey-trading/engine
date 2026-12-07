@@ -26,7 +26,9 @@ struct XWingChallenge {
 async fn a_successor_from_before_the_hybrid_identity_cannot_read_a_holders_challenge() {
     let exchange = Exchange::start("handover-key-set-challenge").await;
     let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
-    let challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    let mut challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    // A field later than its era's, which it refuses as well, is set aside to show the one this test is about.
+    challenge.as_object_mut().unwrap().remove("admission_pq");
     assert_eq!(challenge["key_set"], KEY_SET_FORMAT);
     let unread = serde_json::from_value::<XWingChallenge>(challenge).unwrap_err().to_string();
     assert!(unread.contains("unknown field `key_set`"), "{unread}");

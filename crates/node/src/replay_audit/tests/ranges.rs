@@ -126,7 +126,8 @@ impl Ranged {
         let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([9; 20]) };
         let key = EnclaveKey::generate();
         let (mut entries, mut engine) = (Vec::new(), Engine::new());
-        let operator = Operator { address: AccountId([8; 20]), chain_id: domain.chain_id, vault: domain.vault };
+        let operator =
+            Operator { address: AccountId([8; 20]), chain_id: domain.chain_id, vault: domain.vault, pq_key_id: None };
         let activate = |version| Command::Admin(AdminCommand::ActivateProtocol { version });
         for cmd in [
             Command::Admin(AdminCommand::SetClientAuth(ClientAuth::Unsigned)),

@@ -152,11 +152,32 @@ impl Harness {
     /// client request from a `signer` account is signed first, with its next nonce and an expiry a
     /// minute ahead.
     pub fn cmd(&mut self, cmd: Command) -> Vec<Event> {
+        self.record_pq_key_for(&cmd);
         let cmd = self.sign(cmd);
         let sequenced = Sequenced { seq: self.log.len() as u64, ts: self.ts, cmd };
         let events = self.engine.apply(&sequenced).expect("in sequence");
         self.log.push(sequenced);
         events
+    }
+
+    /// Before an activation from `V108` on, whose rules need the operator's ML-DSA-65 key id recorded, records
+    /// `harness_pq`'s, as the node does in the same batch, unless the log records one.
+    fn record_pq_key_for(&mut self, cmd: &Command) {
+        let activates = |admin: &AdminCommand| match admin {
+            AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
+                *version >= ProtocolVersion::V108
+            }
+            _ => false,
+        };
+        let hybrid = match cmd {
+            Command::Admin(admin) => activates(admin),
+            Command::ApplyProposal(voted) => activates(&voted.command),
+            _ => false,
+        };
+        if let Some(operator) = self.engine.operator().filter(|operator| hybrid && operator.pq_key_id.is_none()) {
+            let pq_key_id = client::harness_pq_public().key_id();
+            self.admin(AdminCommand::SetOperatorPqKey { address: operator.address, pq_key_id });
+        }
     }
 
     /// `cmd` signed by its account's key, if it is an unsigned client request from a `signer`.
@@ -166,7 +187,7 @@ impl Harness {
         let auth = |account: AccountId, hash: &dyn Fn(u64) -> B256| {
             let key = self.signers.get(&account)?;
             let nonce = self.engine.next_request_nonce(account);
-            Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash(nonce)) })
+            Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash(nonce)), pq: None })
         };
         match cmd {
             Command::PlaceOrder(mut req) if req.auth.is_none() => {
@@ -209,14 +230,22 @@ impl Harness {
     pub fn operate(&mut self, command: AdminCommand) -> Vec<Event> {
         let operator = Client { expires_at: self.ts + 60_000, ..Client::operator() };
         let nonce = self.engine.next_request_nonce(operator.account);
-        self.cmd(operator.admin(nonce, command))
+        let signed = self.admin_by(&operator, nonce, command);
+        self.cmd(signed)
     }
 
     /// `operate` signed by the key from `seed` instead of the harness operator's.
     pub fn operate_as(&mut self, seed: u8, command: AdminCommand) -> Vec<Event> {
         let signer = Client { expires_at: self.ts + 60_000, ..Client::new(seed) };
         let nonce = self.engine.next_request_nonce(signer.account);
-        self.cmd(signer.admin(nonce, command))
+        let signed = self.admin_by(&signer, nonce, command);
+        self.cmd(signed)
+    }
+
+    /// `command` signed by `signer` with `nonce`: with `harness_pq`'s signature too once the log records the
+    /// operator's ML-DSA-65 key id.
+    pub fn admin_by(&self, signer: &Client, nonce: u64, command: AdminCommand) -> Command {
+        signer.admin_for(&self.engine, nonce, command)
     }
 
     /// `operate` for a command that must apply.
@@ -323,7 +352,7 @@ impl Harness {
 
 /// The operator the `V8` harness records: `Client::operator`'s key under `CHAIN_ID` and `VAULT`.
 pub fn operator() -> Operator {
-    Operator { address: Client::operator().account, chain_id: CHAIN_ID, vault: VAULT }
+    Operator { address: Client::operator().account, chain_id: CHAIN_ID, vault: VAULT, pq_key_id: None }
 }
 
 /// Parses a decimal.

@@ -7,19 +7,27 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use engine_core::auth::Operator;
-use engine_core::eip712;
 use hyper::http::uri::Authority;
 use k256::ecdsa::SigningKey;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-/// Where the operator's key may come from besides `--key-file`: the environment, which `main` reads
+use crate::admin::pq_file::Passphrase;
+use crate::admin::signer::AdminSigner;
+
+/// Where the operator's keys may come from besides the command line: the environment, which `main` reads
 /// and passes in, so tests give their own.
 pub struct KeyEnv {
     /// `OPERATOR_KEY_FILE`: a file holding the key.
     pub key_file: Option<PathBuf>,
     /// `OPERATOR_KEY`: the key itself.
     pub key: Option<HexKey>,
+    /// `OPERATOR_PQ_KEY_FILE`: the ML-DSA-65 key's passphrase-encrypted file.
+    pub pq_key_file: Option<PathBuf>,
+    /// `OPERATOR_PQ_PASSPHRASE_FILE`: a file holding that file's passphrase.
+    pub pq_passphrase_file: Option<PathBuf>,
+    /// `OPERATOR_PQ_PASSPHRASE`: the passphrase itself.
+    pub pq_passphrase: Option<Passphrase>,
 }
 
 /// A private key in hex, as read from a file or the environment. `Debug` and `Display` hide it.
@@ -42,6 +50,22 @@ impl fmt::Display for HexKey {
     /// Redacted.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("<redacted>")
+    }
+}
+
+impl KeyEnv {
+    /// The keys `var` reads from the environment: `OPERATOR_KEY_FILE`, `OPERATOR_KEY`, `OPERATOR_PQ_KEY_FILE`,
+    /// `OPERATOR_PQ_PASSPHRASE_FILE` and `OPERATOR_PQ_PASSPHRASE`. A path is taken as the platform gives it; a key or
+    /// passphrase that is not UTF-8 counts as unset.
+    pub fn read(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let text = |name: &str| var(name).and_then(|value| value.into_string().ok());
+        Self {
+            key_file: var("OPERATOR_KEY_FILE").map(PathBuf::from),
+            key: text("OPERATOR_KEY").map(HexKey),
+            pq_key_file: var("OPERATOR_PQ_KEY_FILE").map(PathBuf::from),
+            pq_passphrase_file: var("OPERATOR_PQ_PASSPHRASE_FILE").map(PathBuf::from),
+            pq_passphrase: text("OPERATOR_PQ_PASSPHRASE").map(Passphrase::new),
+        }
     }
 }
 
@@ -85,23 +109,34 @@ pub(super) fn socket_target(authority: &Authority) -> (&str, u16) {
     (host, authority.port_u16().unwrap_or(443))
 }
 
-/// The operator `key` signs as: the configured one, or with `rotated`, the key's own address on the
-/// configured chain and vault. The node, which checks a signature against the key the log records,
-/// refuses a rotated key the log does not name.
+/// The operator `signer` signs as: the configured one, or with `rotated`, the signer's own pair on the
+/// configured chain and vault. The node, which checks a signature against the pair the log records,
+/// refuses a rotated pair the log does not name.
 /// Error cases:
-/// - without `rotated`, `key` is not the configured operator's
+/// - without `rotated`, the signer's ECDSA key is not the configured operator's, or its ML-DSA-65 key, if any, is
+///   not the one the configured operator names
 pub(super) fn signing_operator(
     configured: Operator,
-    key: &SigningKey,
+    signer: &AdminSigner,
     rotated: bool,
     config: &Path,
 ) -> anyhow::Result<Operator> {
-    let address = eip712::address(key.verifying_key());
+    let (address, pq_key_id) = (signer.address(), signer.pq_key_id());
     if rotated {
-        return Ok(Operator { address, ..configured });
+        return Ok(Operator { address, pq_key_id, ..configured });
     }
     if address != configured.address {
         bail!("the key is not the operator key {} in {}", configured.address, config.display());
     }
+    if let Some(id) = pq_key_id.filter(|id| Some(*id) != configured.pq_key_id) {
+        bail!(
+            "the ML-DSA-65 key {id} is not the operator's ML-DSA-65 key {:?} in {}",
+            configured.pq_key_id,
+            config.display()
+        );
+    }
     Ok(configured)
 }
+
+#[cfg(test)]
+mod tests;

@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use engine_core::auth::{ClientAuth, Operator};
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
-use engine_node::admin::{self, AdminArgs, HexKey, KeyEnv};
+use engine_node::admin::{self, AdminArgs, KeyEnv};
 use engine_node::carry::CarryArgs;
 use engine_node::ct_watch::{self, CtWatchArgs};
 use engine_node::exit::{ExitSubject, exit_bundle};
@@ -369,8 +369,10 @@ fn main() -> anyhow::Result<()> {
                 },
                 match replayed.engine.operator() {
                     None => "none recorded".to_owned(),
-                    Some(Operator { address, chain_id, vault }) =>
-                        format!("{address} (chain {chain_id}, vault {vault})"),
+                    Some(Operator { address, chain_id, vault, pq_key_id }) => {
+                        let pq = pq_key_id.map(|id| format!(" with ML-DSA-65 key {id}")).unwrap_or_default();
+                        format!("{address}{pq} (chain {chain_id}, vault {vault})")
+                    }
                 }
             );
             println!(
@@ -448,10 +450,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Admin(args) => {
-            let env = KeyEnv {
-                key_file: std::env::var_os("OPERATOR_KEY_FILE").map(PathBuf::from),
-                key: std::env::var("OPERATOR_KEY").ok().map(HexKey),
-            };
+            let env = KeyEnv::read(|name| std::env::var_os(name));
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(admin::dispatch(args, env))
         }
         Cmd::CtWatch(args) => {

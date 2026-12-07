@@ -135,7 +135,10 @@ fn an_elected_key_takes_effect_at_the_elections_effective_time() {
         events.last(),
         Some(&Event::OperatorElected { epoch: 4, candidate: CANDIDATE, admin_key: elected(), effective_at })
     );
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: elected(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: elected(), effective_at, pq_key_id: None })
+    );
     assert_eq!(
         h.engine.operator_election().last,
         Some(Election {
@@ -209,7 +212,10 @@ fn elections_move_forward_and_a_later_one_replaces_the_pending_rotation() {
     let other = Client::new(0x67).account;
     let effective_at = h.ts + 2 * NOTICE_MS;
     elect(&mut h, 5, other, effective_at, "0xelect:2");
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: other, effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: other, effective_at, pq_key_id: None })
+    );
     // An election back to the key in effect drops the pending rotation.
     elect_soon(&mut h, 6, operator().address, "0xelect:3");
     assert_eq!(h.engine.operator_bounds().rotation, None);
@@ -218,7 +224,7 @@ fn elections_move_forward_and_a_later_one_replaces_the_pending_rotation() {
 #[test]
 fn rotate_operator_is_refused_while_rotation_is_on_and_spends_its_nonce() {
     let mut h = rotating();
-    let rotation = AdminCommand::RotateOperator { address: elected() };
+    let rotation = AdminCommand::RotateOperator { address: elected(), pq_key_id: None };
     let nonce = h.engine.next_request_nonce(operator().address);
     assert_eq!(
         h.operate(rotation.clone()).pop(),
@@ -235,7 +241,7 @@ fn rotate_operator_is_refused_while_rotation_is_on_and_spends_its_nonce() {
 fn turning_rotation_on_drops_a_signed_rotation_still_pending() {
     let mut h = Harness::v37();
     let signed = Client::new(0x67);
-    h.operator_admin(AdminCommand::RotateOperator { address: signed.account });
+    h.operator_admin(AdminCommand::RotateOperator { address: signed.account, pq_key_id: None });
     switch(&mut h, true, false, "0xon:0");
     assert_eq!(h.engine.operator_bounds().rotation, None);
     h.advance(NOTICE_MS + DAY_MS);
@@ -246,11 +252,14 @@ fn turning_rotation_on_drops_a_signed_rotation_still_pending() {
 #[test]
 fn a_rotation_signed_before_rotation_turned_on_gives_way_to_an_election() {
     let mut h = Harness::v37();
-    h.operator_admin(AdminCommand::RotateOperator { address: Client::new(0x67).account });
+    h.operator_admin(AdminCommand::RotateOperator { address: Client::new(0x67).account, pq_key_id: None });
     switch(&mut h, true, false, "0xon:0");
     let effective_at = h.ts + NOTICE_MS + DAY_MS;
     elect(&mut h, 1, elected(), effective_at, "0xelect:0");
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: elected(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: elected(), effective_at, pq_key_id: None })
+    );
 }
 
 #[test]
@@ -266,17 +275,20 @@ fn a_signed_rotation_cannot_replace_an_elected_handover_even_with_rotation_off()
     );
     let signed = Client::new(0x67).account;
     assert_eq!(
-        h.operate_as(common::OPERATOR_SEED, AdminCommand::RotateOperator { address: signed }).pop(),
+        h.operate_as(common::OPERATOR_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None }).pop(),
         Some(Event::AdminRejected { reason: "while an elected handover waits, only it moves the operator key".into() })
     );
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: elected(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: elected(), effective_at, pq_key_id: None })
+    );
     // Once the handover has applied, a signed rotation moves the key again as V35 allows.
     h.advance_to(effective_at);
     finalised(&mut h, effective_at);
     assert_eq!(signed_by(&mut h, ELECTED_SEED, true), Some(Event::AdminApplied));
     assert_eq!(h.engine.operator_bounds().rotation, None);
     assert_eq!(
-        h.operate_as(ELECTED_SEED, AdminCommand::RotateOperator { address: signed }).pop(),
+        h.operate_as(ELECTED_SEED, AdminCommand::RotateOperator { address: signed, pq_key_id: None }).pop(),
         Some(Event::AdminApplied)
     );
 }
@@ -293,7 +305,7 @@ fn cancelling_a_successor_election_restores_the_handover_it_superseded() {
     elect(&mut h, 2, successor, second_at, "0xelect:1");
     assert_eq!(
         h.engine.operator_bounds().rotation,
-        Some(PendingRotation { address: successor, effective_at: second_at })
+        Some(PendingRotation { address: successor, effective_at: second_at, pq_key_id: None })
     );
     // The successor's cancellation restores the handover it superseded, as the registry then
     // names the first winner again.
@@ -303,7 +315,7 @@ fn cancelling_a_successor_election_restores_the_handover_it_superseded() {
     );
     assert_eq!(
         h.engine.operator_bounds().rotation,
-        Some(PendingRotation { address: elected(), effective_at: first_at })
+        Some(PendingRotation { address: elected(), effective_at: first_at, pq_key_id: None })
     );
     assert_eq!(
         h.engine.operator_election().last,

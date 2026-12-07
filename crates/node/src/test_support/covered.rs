@@ -75,6 +75,8 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::OperatorElected { .. }
             | Event::OperatorInstalled { .. }
             | Event::ElectionRejected { .. }
+            | Event::ElectionRefused { .. }
+            | Event::InstallationRefused { .. }
             | Event::RotationSetAdopted { .. }
             | Event::TurnAssigned { .. }
             | Event::TurnRefused { .. }

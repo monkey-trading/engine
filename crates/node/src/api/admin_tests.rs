@@ -9,7 +9,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::Request as HttpRequest;
 use clap::Parser;
-use engine_core::auth::MAX_EXPIRY_AHEAD_MS;
+use engine_core::auth::{MAX_EXPIRY_AHEAD_MS, RequestAuth};
 use engine_core::command::{AdminCommand, AdminRequest, Command};
 use engine_core::event::Event;
 use engine_core::price::SourceQuote;
@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use crate::admin::{self, AdminArgs, HexKey, KeyEnv, NodeApi, sign};
+use crate::admin::{self, AdminArgs, NodeApi, sign};
 use crate::clock::test_clock::TestClock;
 use crate::config::RateLimit;
 use crate::history::Reader;
@@ -37,6 +37,7 @@ mod election;
 mod launch_scenario;
 mod launch_values;
 mod notice;
+mod pair_rotation;
 mod queued_payouts;
 mod status_notice;
 mod tls;
@@ -80,7 +81,9 @@ async fn a_rotated_key_reaches_the_log_only_once_its_notice_has_run_and_the_old_
     let mut node = Node::start_on("rotation", true).await;
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address }, NOW + 60_000);
+    // The dev config names the operator's ML-DSA-65 key, so the rotation names the next key's pair.
+    let pq_key_id = Some(crate::admin::PqKey::twin(&next).public_key().key_id());
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id }, NOW + 60_000);
     let (status, events) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!((status, events), (StatusCode::OK, serde_json::json!([{ "type": "admin_applied" }])));
 
@@ -121,7 +124,7 @@ async fn a_rotation_to_a_published_test_key_is_refused_before_the_log_under_real
     let mut node = Node::start_on("rotation-published", true).await;
     // The dev operator's key is one the repository publishes; rotating to it would hand a real enclave
     // an operator key anyone can read.
-    let published = AdminCommand::RotateOperator { address: node.state.operator.address };
+    let published = AdminCommand::RotateOperator { address: node.state.operator.address, pq_key_id: None };
     let logged = node.entries().len();
     let mut real = (*node.state.attestation).clone();
     real.provider = "tdx".into();
@@ -259,7 +262,7 @@ async fn the_market_view_shows_every_market_reduce_only() {
 async fn engine_admin_fails_when_the_engine_rejects_the_command() {
     let node = Node::start("cli-rejected").await;
     let url = format!("https://{}", node.serve().await);
-    let key = || KeyEnv { key_file: None, key: Some(HexKey(format!("0x{}", hex::encode(DEV_KEY)))) };
+    let key = || crate::test_support::dev_operator_env();
     // The dev parameters have three stress levels, so level 9 does not exist.
     let err = admin::run_with_clock(node.args(&url, &["set-stress-floor", "9"]), key(), || NOW).await.unwrap_err();
     assert!(err.to_string().contains("rejected the command: stress level 9 does not exist"), "{err:#}");
@@ -294,14 +297,18 @@ impl Node {
 
     /// `start_on`, sequencing `genesis` instead of the dev genesis.
     async fn start_with(name: &str, latest: bool, genesis: &crate::config::Genesis) -> Self {
+        Self::start_as(name, latest, genesis, dev_config().operator().expect("the dev operator parses")).await
+    }
+
+    /// `start_with` on a log that records `operator`, whose latest version is `V107` when it names no ML-DSA-65 key.
+    async fn start_as(name: &str, latest: bool, genesis: &crate::config::Genesis, operator: Operator) -> Self {
         let dir = scratch_dir(&format!("admin-{name}"));
         let key = Arc::new(EnclaveKey::generate());
         let (stream, _) = broadcast::channel(1024);
         let (withdrawals_tx, _) = mpsc::unbounded_channel();
         let (manifest_tx, manifest) = watch::channel(Manifest::default());
         let stamps = Arc::new(TestClock::at(NOW));
-        let cfg = SequencerConfig { clock: stamps.clone(), ..sequencer_config(&dir, manifest_tx) };
-        let operator = cfg.operator;
+        let cfg = SequencerConfig { clock: stamps.clone(), operator, ..sequencer_config(&dir, manifest_tx) };
         let mut seq = Sequencer::recover(cfg, key.clone(), stream.clone(), withdrawals_tx).unwrap();
         if latest {
             seq.activate_protocol().unwrap();
@@ -437,6 +444,29 @@ fn btc_order(side: &str) -> Value {
 }
 
 /// Each signed admin command among `entries`, with the events logged with it.
+/// Posts `command` signed by the dev operator's ECDSA key alone, and then with an ML-DSA-65 key the log does not
+/// record, on the operator's next nonce, and checks the route refuses each as an invalid signature and the nonce
+/// stays unspent, while the log records the operator's ML-DSA-65 key's id.
+async fn refused_unless_hybrid(node: &Node, command: AdminCommand) {
+    let operator = node.state.operator;
+    let recorded = node.state.query(|engine| engine.operator().copied()).await.unwrap();
+    assert!(recorded.is_some_and(|recorded| recorded.pq_key_id.is_some() && recorded == operator), "{recorded:?}");
+    let next = || node.state.query(move |engine| engine.next_request_nonce(operator.address));
+    let nonce = next().await.unwrap();
+    let expires_at = node.stamps.now_ms() + 60_000;
+    let request = node.sign(nonce, command, expires_at);
+    let domain = engine_core::eip712::domain(operator.chain_id, operator.vault);
+    let digest = engine_core::eip712::admin_hash(&domain, &request.command, nonce, expires_at);
+    let stranger = crate::admin::PqKey::from_seed(&[0x99; 32]).unwrap().sign(digest).unwrap();
+    for (what, pq) in [("ECDSA alone", None), ("another ML-DSA-65 key", Some(stranger))] {
+        let forged =
+            AdminRequest { auth: RequestAuth { pq, ..request.auth.clone() }, command: request.command.clone() };
+        let (status, body) = node.post("/v1/admin", serde_json::to_value(&forged).unwrap()).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")), "{what}");
+    }
+    assert_eq!(next().await.unwrap(), nonce, "a refused request spends no nonce");
+}
+
 fn admin_entries(entries: &[LogEntry]) -> Vec<(AdminRequest, Vec<Event>)> {
     entries
         .iter()

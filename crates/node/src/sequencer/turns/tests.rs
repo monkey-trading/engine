@@ -10,7 +10,7 @@ use engine_core::eip712::B256;
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::MockSealer;
-use crate::test_support::{dev_config, sample_around, scratch_dir};
+use crate::test_support::{classical_dev_operator, sample_around, scratch_dir};
 
 const DIGEST: [u8; 48] = [0x11; 48];
 const CONFIG: [u8; 32] = [0xc1; 32];
@@ -116,7 +116,7 @@ fn holding(name: &str) -> Holding {
     let sealer = MockSealer { launch_digest: DIGEST };
     let store = Arc::new(KeyStore::create(&keys_dir, &sealer, CONFIG, HELD, KeySet::generate().unwrap()).unwrap());
     let (generations, published) = watch::channel(BTreeMap::new());
-    let recorded = dev_config().operator().unwrap();
+    let recorded = classical_dev_operator();
     let mut seq = recover_turns(&dir, clock.clone(), Operator { address: member, ..recorded }, B256::repeat_byte(0x55));
     seq.turn_sealing = Some(TurnSealing::new(store.clone(), published));
     seq.trust(sample_around(clock.as_ref())).unwrap();

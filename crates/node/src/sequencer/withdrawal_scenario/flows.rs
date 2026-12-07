@@ -12,7 +12,9 @@ use engine_core::event::{Event, Reject};
 use engine_core::types::{AccountId, Side};
 use tokio::time::{sleep, timeout};
 
+use crate::config::NodeConfig;
 use crate::log::{CheckpointDomain, LogEntry};
+use crate::sequencer::required::latest_for;
 use crate::sequencer::withdrawal_scenario::Barrier;
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::node::Node;
@@ -433,7 +435,7 @@ pub(super) fn last_seq(dir: &Path) -> anyhow::Result<u64> {
 
 /// Replays actual persisted roots, events and authorizations under the independently known signer.
 /// Error cases:
-/// - full replay fails or the log does not end under the latest protocol
+/// - full replay fails or the log does not end under the newest protocol the node's config activates
 pub(super) fn replay(node: &Node) -> anyhow::Result<()> {
     let replayed = replay_path_with_trust(
         &node.dir.join("log"),
@@ -441,9 +443,8 @@ pub(super) fn replay(node: &Node) -> anyhow::Result<()> {
         Some(node.chain.signer),
         Default::default(),
     )?;
-    ensure!(
-        replayed.engine.protocol_version() == engine_core::protocol::ProtocolVersion::LATEST,
-        "node boot did not activate the latest protocol"
-    );
+    // `config/anvil.toml` names no ML-DSA-65 key, so its node activates the last version before the hybrid key's.
+    let latest = latest_for(NodeConfig::load(&node.config)?.operator()?);
+    ensure!(replayed.engine.protocol_version() == latest, "node boot did not activate {latest:?}");
     Ok(())
 }

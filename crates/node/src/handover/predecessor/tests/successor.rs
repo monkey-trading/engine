@@ -94,6 +94,7 @@ async fn segment_bytes_that_differ_from_the_listing_inside_the_keys_are_refused_
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
                 signatures: Some(crate::handover::SIGNATURES),
+                admission_pq: true,
             },
         )
         .await
@@ -192,6 +193,7 @@ async fn unacknowledged(what: &str, forge: Forge) {
                 kem: Some(KEM_ID),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
                 signatures: Some(crate::handover::SIGNATURES),
+                admission_pq: true,
             },
         )
         .await

@@ -230,6 +230,7 @@ fn finality_engine(seq: u64) -> Engine {
             address: AccountId([8; 20]),
             chain_id: 31337,
             vault: AccountId([9; 20]),
+            pq_key_id: None,
         })),
     ];
     commands.extend(

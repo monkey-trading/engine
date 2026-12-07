@@ -436,7 +436,7 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
         guaranteed_stop: false,
     };
     let hash = order_hash(&eip712::domain(31337, AccountId([0; 20])), &order, 0, expires_at);
-    order.auth = Some(RequestAuth { nonce: 0, expires_at, signature: eip712::sign(&stranger, &hash) });
+    order.auth = Some(RequestAuth { nonce: 0, expires_at, signature: eip712::sign(&stranger, &hash), pq: None });
     // An admin command the operator key did not sign: refused on the same state.
     let forged = crate::admin::sign(
         &SigningKey::from_slice(&[8; 32]).unwrap(),

@@ -3,10 +3,11 @@
 
 use super::*;
 
-/// A log whose operator is the config's, with its scan at `FRONTIER`, a sequencer recovered over it
+/// A log whose operator is the config's ECDSA key alone, with its scan at `FRONTIER`, a sequencer recovered over it
 /// under `registry`, and trusted time.
 fn recovered(dir: &Path, clock: &Arc<TestClock>, registry: Option<RegistryOperator>) -> Sequencer {
-    let mut seq = recover_installed(dir, clock.clone(), dev_config().operator().unwrap(), registry).unwrap();
+    let mut seq =
+        recover_installed(dir, clock.clone(), crate::test_support::classical_dev_operator(), registry).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq
 }
@@ -33,10 +34,11 @@ fn re_seating_the_recorded_key_supersedes_a_due_rotation_to_another_key() {
     // The recorded key signed a rotation to another, whose notice has run out; the other's key is
     // lost, and the timelock seats the recorded key again before the log's scan reaches it.
     let (dir, clock) = staked_log("reseat-over-rotation", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let other = address(INSTALLED_SEED);
     let mut seq = recovered(&dir, &clock, None);
-    let rotation = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: other });
+    let rotation =
+        signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: other, pq_key_id: None });
     let events = seq.sequence(rotation).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     seq.flush().unwrap();
@@ -60,7 +62,7 @@ fn re_seating_the_recorded_key_supersedes_a_due_election_behind_its_re_election(
     // key is lost, and the timelock turns rotation off and seats the recorded key again before the log's
     // scan reaches it.
     let (dir, clock) = staked_log("reseat-over-election", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     queue_elections(&dir, &clock, [RECORDED_SEED, INSTALLED_SEED]);
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
 
@@ -80,7 +82,8 @@ fn re_seating_the_recorded_key_supersedes_no_election_of_it() {
     // From `V88`: the recorded key's two re-elections wait in turn and hand over to no other key.
     let (dir, clock) = staked_log("reseat-over-re-elections", Some(FRONTIER));
     queue_elections(&dir, &clock, [RECORDED_SEED, RECORDED_SEED]);
-    let reseated = RegistryOperator { admin_key: dev_config().operator().unwrap().address, since: FRONTIER + 1_000 };
+    let reseated =
+        RegistryOperator { admin_key: crate::test_support::classical_dev_operator().address, since: FRONTIER + 1_000 };
     let seq = recovered(&dir, &clock, Some(reseated));
     assert_eq!(seq.engine.operator_election().waiting.len(), 1);
     assert_eq!(reseated.unscanned(&seq.engine), None);
@@ -150,21 +153,25 @@ fn a_rotation_back_to_a_formerly_installed_key_keeps_the_hold() {
     // key now signs a rotation back to it. The log still records the installation, but its handover
     // is long done, so the rotation is a signed one and the recorded key still signs meanwhile.
     let (dir, clock) = staked_log("rotation-back", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let mut seq = recovered(&dir, &clock, None);
     seq.sequence(install(key)).unwrap().expect("admitted");
     // The installed key's notice runs out and it takes over; it rotates to the recorded key.
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let to_recorded =
-        signed_by(&seq, &clock, INSTALLED_SEED, AdminCommand::RotateOperator { address: recorded.address });
+    let to_recorded = signed_by(
+        &seq,
+        &clock,
+        INSTALLED_SEED,
+        AdminCommand::RotateOperator { address: recorded.address, pq_key_id: None },
+    );
     let events = seq.sequence(to_recorded).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(seq.engine.operator().map(|operator| operator.address), Some(key));
     clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let back = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: key });
+    let back = signed_by(&seq, &clock, RECORDED_SEED, AdminCommand::RotateOperator { address: key, pq_key_id: None });
     let events = seq.sequence(back).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert_eq!(seq.engine.operator().map(|operator| operator.address), Some(recorded.address));
@@ -180,7 +187,7 @@ fn a_hold_that_spans_a_turns_boundary_takes_the_snapshot_the_turns_key_signs() {
     // The log assigned a turn to the member key, and a benchmark hold waits across its boundary: the
     // snapshot the member's key signs ends it, and the previous turn's key signs nothing.
     let (dir, clock, _, member) = turn_log("turn-hold");
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_turns(&dir, clock.clone(), Operator { address: member, ..recorded }, B256::repeat_byte(0x54));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     seq.wait_for_benchmarks().unwrap();
@@ -197,7 +204,7 @@ fn a_hold_that_spans_a_turns_boundary_takes_the_snapshot_the_turns_key_signs() {
 #[test]
 fn no_benchmark_hold_waits_on_a_key_an_installation_supersedes_until_the_installed_key_is_due() {
     let (dir, clock) = staked_log("installed-hold", Some(FRONTIER));
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let seating = RegistryOperator { admin_key: key, since: FRONTIER + 1_000 };
     let seated = Some(seating);

@@ -11,7 +11,7 @@ fn factory(byte: u8) -> SubAccountFactory {
     SubAccountFactory { factory: AccountId([byte; 20]), init_code_hash: B256::repeat_byte(byte) }
 }
 
-fn governance() -> GovernanceConfig {
+pub(super) fn governance() -> GovernanceConfig {
     GovernanceConfig { vote: AccountId([0x5f; 20]), restriction_ttl_ms: 3_600_000 }
 }
 
@@ -43,7 +43,8 @@ fn the_factory_waits_through_a_passed_activation_of_v94_for_the_nodes_activation
     seq.activate_protocol().unwrap();
     seq.flush().unwrap();
     let written = commands(&log_entries(&dir));
-    let activated = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let version = crate::sequencer::required::latest_for(seq.operator);
+    let activated = Command::Admin(AdminCommand::ActivateProtocol { version });
     let record = Command::Admin(AdminCommand::SetSubAccountFactory(factory(0x41)));
     assert_eq!(written[written.len() - 2..], [activated, record], "recorded after it, once");
     assert_eq!(seq.engine.sub_account_factory(), Some(factory(0x41)));
@@ -107,7 +108,7 @@ fn voted_v94(name: &str) -> (PathBuf, Arc<TestClock>, Sequencer) {
 
 /// Passes `proposal`, activating `version`, and applies it at the first command past its notice; the commands the
 /// log holds after it.
-fn pass_activation(
+pub(super) fn pass_activation(
     dir: &Path,
     clock: &Arc<TestClock>,
     seq: &mut Sequencer,
@@ -136,14 +137,14 @@ fn pass_activation(
     written[applied.expect("the activation is sequenced") + 1..].to_vec()
 }
 
-/// Recovers the log in `dir` under the dev config's operator, with the vote contract and the sub-account factory
+/// Recovers the log in `dir` under the dev config's ECDSA key alone, with the vote contract and the sub-account factory
 /// `factory`.
 /// Error cases:
 /// - recovery fails (see `Sequencer::recover`)
 fn recover_with(dir: &Path, clock: Arc<TestClock>, factory: Option<SubAccountFactory>) -> anyhow::Result<Sequencer> {
     let genesis = finished_genesis(&log_entries(dir));
     let (manifest, _) = watch::channel(Manifest::default());
-    let operator = dev_config().operator().unwrap();
+    let operator = crate::test_support::classical_dev_operator();
     let base = sequencer_config(dir, manifest);
     let cfg = SequencerConfig {
         clock,

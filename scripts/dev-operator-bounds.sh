@@ -3,7 +3,8 @@
 # deterministic time with isolated temporary state: a benchmark rate inside the cap applies and one
 # outside it is refused, the worker leaves a refused rate out and signs the rest, a stress floor at
 # level 2 is refused and one at level 1 lapses after 72 hours, and a restart and a public replay
-# reach the same state.
+# reach the same state. The worker and the operator sign with both halves of the dev operator's hybrid key, and a
+# command with the ECDSA half alone, or with another ML-DSA-65 key's signature, is refused as an invalid signature.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::benchmark_tests::operator_bounds::dev_scenario_the_operator_is_bounded_on_benchmark_rates_and_the_stress_floor

@@ -168,7 +168,8 @@ impl Leg {
         let amount = Fixed::from_int(AMOUNT);
         let domain = eip712::domain(31_337, AccountId(chain.vault.into()));
         let signature = eip712::sign(&self.key, &eip712::withdrawal_hash(&domain, account, amount, nonce, expires_at));
-        let request = WithdrawalRequest { account, amount, auth: Some(RequestAuth { nonce, expires_at, signature }) };
+        let request =
+            WithdrawalRequest { account, amount, auth: Some(RequestAuth { nonce, expires_at, signature, pq: None }) };
         let (status, events) = node.post("/v1/withdrawals", serde_json::to_value(request).unwrap()).await;
         assert_eq!(status, StatusCode::OK, "{events}");
         let approved = events.as_array().unwrap().iter().find(|event| event["type"] == "withdrawal_approved");

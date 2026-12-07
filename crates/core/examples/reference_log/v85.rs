@@ -115,7 +115,7 @@ fn declaration(h: &Harness, client: &Client) -> EligibilityRequest {
     EligibilityRequest {
         account: client.account,
         class,
-        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None },
     }
 }
 
@@ -139,7 +139,7 @@ fn order(h: &Harness, client: &Client, side: Side, quoted: Fixed, evidence: Acce
         guaranteed_stop: false,
     };
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
-    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     (Command::AccessOrder { request, evidence }, hash)
 }
 
@@ -148,7 +148,7 @@ fn withdrawal(h: &Harness, client: &Client, evidence: AccessEvidence) -> (Comman
     let (nonce, expires_at) = (h.engine.next_request_nonce(client.account), h.ts + 60_000);
     let amount = f("1000");
     let hash = eip712::withdrawal_hash(&client.domain, client.account, amount, nonce, expires_at);
-    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash) });
+    let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
     let request = WithdrawalRequest { account: client.account, amount, auth };
     (Command::AccessWithdraw { request, evidence, payout_available: true }, hash)
 }

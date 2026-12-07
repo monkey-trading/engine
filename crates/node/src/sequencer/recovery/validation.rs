@@ -59,22 +59,64 @@ impl ReplayedLog {
         let same_domain =
             |recorded: &Operator| (recorded.chain_id, recorded.vault) == (cfg.operator.chain_id, cfg.operator.vault);
         // The config's key is the successor's, on this deployment, when a pending rotation (a promoted or elected
-        // standby's), an election still to take effect (from `V88`, waiting or the last behind them), a daily turn
+        // standby's, with its ML-DSA-65 key when it names one), an election still to take effect (from `V88`, waiting or the last behind them), a daily turn
         // assigned to it (before or after it applies) or a promotion names it.
         let turns = engine.daily_turns();
         let turn_member = cfg.promoted_operator == Some(cfg.operator.address)
             || turns.assigned.values().chain(&turns.in_effect).any(|turn| turn.admin_key == cfg.operator.address);
         let named_successor = (turn_member
-            || engine.operator_bounds().rotation.is_some_and(|rotation| rotation.address == cfg.operator.address)
+            || engine.operator_bounds().rotation.is_some_and(|rotation| {
+                rotation.address == cfg.operator.address
+                    && rotation.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
+            })
             || engine.awaited_election_keys().any(|key| key == cfg.operator.address))
             && engine.operator().is_some_and(same_domain);
         // So does the key the finalised registry installed while rotation is off, before the log's
         // scan has passed the installation: the fallback for a failed operator boots under its config.
         let installed = cfg.registry_operator.and_then(|seated| seated.unscanned(engine)) == Some(cfg.operator.address);
+        // The log records the ML-DSA-65 key's id only with the activation that needs it, so a config may name one the
+        // log has yet to record; one the log records, the config names too, as it names the address.
+        let same_key = |recorded: &Operator| {
+            Operator { pq_key_id: None, ..*recorded } == Operator { pq_key_id: None, ..cfg.operator }
+                && recorded.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
+        };
+        // The exemptions above cover another address, never another ML-DSA-65 key: a config naming the recorded address
+        // names its recorded key, and one naming a pending rotation's address names that rotation's, unless it names
+        // the other pair of the two.
+        let pending = engine.operator_bounds().rotation.map(|rotation| (rotation.address, rotation.pq_key_id));
+        let other_pq_key = |recorded: &Operator| {
+            let config = (cfg.operator.address, cfg.operator.pq_key_id);
+            let named = config == (recorded.address, recorded.pq_key_id) || pending == Some(config);
+            let recorded_key = recorded.address == config.0 && recorded.pq_key_id.is_some();
+            let pending_key = pending.is_some_and(|(address, id)| address == config.0 && id.is_some());
+            !named && (recorded_key || pending_key)
+        };
         if let Some(recorded) = engine.operator().filter(|recorded| {
-            **recorded != cfg.operator && !named_successor && !((rotated || installed) && same_domain(recorded))
+            other_pq_key(recorded)
+                || (!same_key(recorded) && !named_successor && !((rotated || installed) && same_domain(recorded)))
         }) {
             bail!("the log records operator {recorded:?}, but the config gives {:?}", cfg.operator);
+        }
+        // Daily turns hand the operator key between members by its address alone, which a log recording the operator's
+        // ML-DSA-65 key id refuses: a node records no id on such a log, so a config naming the key has none to record.
+        if cfg.operator.pq_key_id.is_some()
+            && engine.operator().is_some_and(|recorded| recorded.pq_key_id.is_none())
+            && crate::sequencer::turns::runs_daily_turns(engine)
+        {
+            bail!(
+                "the config names operator.pq_public_key, but the log runs daily turns, which name an admin key by its \
+                 address alone: name no ML-DSA-65 key in this deployment's config \
+                 (ops/runbooks/operator-pq-key.md#name-the-key-in-a-configuration)"
+            );
+        }
+        // A log past the version the config's operator activates was signed with an ML-DSA-65 key this config does
+        // not name.
+        if engine.protocol_version() > crate::sequencer::required::latest_for(cfg.operator) {
+            bail!(
+                "the log runs protocol {:?}, which signs with the operator's ML-DSA-65 key, but the config names no \
+                 operator.pq_public_key",
+                engine.protocol_version()
+            );
         }
         if let Some(recorded) = engine.access_policy()
             && cfg.access_policy.as_ref() != Some(recorded)

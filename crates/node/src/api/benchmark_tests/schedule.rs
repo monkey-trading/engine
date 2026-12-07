@@ -318,11 +318,10 @@ endpoint = "{endpoint}/estr"
         .unwrap()
         .args;
         let clock = self.node.clock.clone();
-        self.worker = Some(tokio::spawn(admin::run_with_clock(
-            args,
-            KeyEnv { key_file: None, key: Some(HexKey("42".repeat(32))) },
-            move || clock.now_ms(),
-        )));
+        self.worker =
+            Some(tokio::spawn(admin::run_with_clock(args, crate::test_support::dev_operator_env(), move || {
+                clock.now_ms()
+            })));
     }
 
     /// Waits for a specific real publisher request, so a sleep cannot fake synchronization.

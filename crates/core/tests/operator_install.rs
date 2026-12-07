@@ -73,7 +73,10 @@ fn the_timelock_installs_an_operator_while_rotation_is_off() {
         h.engine.operator_election().installed,
         Some(InstalledOperator { candidate: CANDIDATE, admin_key: installed(), effective_at })
     );
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: installed(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: installed(), effective_at, pq_key_id: None })
+    );
     assert!(h.engine.is_staking_credited("0xinstall:0"));
     assert_eq!(h.engine.staking().unwrap().mirrored_through, Some(h.log.len() as u64 - 1));
     // The mirror credits its reference once.
@@ -87,12 +90,15 @@ fn the_timelock_installs_an_operator_while_rotation_is_off() {
     );
     assert_eq!(signed_by(&mut h, common::OPERATOR_SEED, true), Some(Event::AdminApplied));
     assert_eq!(
-        h.operate(AdminCommand::RotateOperator { address: Client::new(0x78).account }).pop(),
+        h.operate(AdminCommand::RotateOperator { address: Client::new(0x78).account, pq_key_id: None }).pop(),
         Some(Event::AdminRejected {
             reason: "while an installed handover waits, only it moves the operator key".into()
         })
     );
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: installed(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: installed(), effective_at, pq_key_id: None })
+    );
     // The installed key takes effect at its time with no finalised frontier to wait for.
     h.advance_to(effective_at);
     assert_eq!(
@@ -142,10 +148,13 @@ fn a_later_installation_replaces_the_pending_handover() {
     let effective_at = h.ts + NOTICE_MS;
     let events = install(&mut h, other, "0xinstall:1");
     assert_eq!(events.last(), Some(&Event::OperatorInstalled { candidate: CANDIDATE, admin_key: other, effective_at }));
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: other, effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: other, effective_at, pq_key_id: None })
+    );
     // The first installation no longer gates a signed rotation: only the last one does.
     assert_eq!(
-        h.operate(AdminCommand::RotateOperator { address: installed() }).pop(),
+        h.operate(AdminCommand::RotateOperator { address: installed(), pq_key_id: None }).pop(),
         Some(Event::AdminRejected {
             reason: "while an installed handover waits, only it moves the operator key".into()
         })
@@ -156,10 +165,13 @@ fn a_later_installation_replaces_the_pending_handover() {
 fn an_installation_supersedes_a_signed_rotation() {
     let mut h = v48();
     let signed = Client::new(0x78).account;
-    h.operator_admin(AdminCommand::RotateOperator { address: signed });
+    h.operator_admin(AdminCommand::RotateOperator { address: signed, pq_key_id: None });
     let effective_at = h.ts + NOTICE_MS;
     install(&mut h, installed(), "0xinstall:0");
-    assert_eq!(h.engine.operator_bounds().rotation, Some(PendingRotation { address: installed(), effective_at }));
+    assert_eq!(
+        h.engine.operator_bounds().rotation,
+        Some(PendingRotation { address: installed(), effective_at, pq_key_id: None })
+    );
 }
 
 #[test]

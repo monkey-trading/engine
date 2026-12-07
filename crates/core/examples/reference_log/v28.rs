@@ -41,7 +41,12 @@ pub(crate) fn session(h: &mut Harness) {
     let request = EligibilityRequest {
         account: client.account,
         class,
-        auth: RequestAuth { nonce, expires_at: client.expires_at, signature: eip712::sign(&client.key, &hash) },
+        auth: RequestAuth {
+            nonce,
+            expires_at: client.expires_at,
+            signature: eip712::sign(&client.key, &hash),
+            pq: None,
+        },
     };
     let evidence = screened(h, hash, Some(client.account), None);
     let events = h.cmd(Command::AttestEligibility { request, evidence });

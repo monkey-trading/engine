@@ -413,7 +413,8 @@ async fn admin(client: &Client, key: &SigningKey, vault: Address, reduce_only: b
     let address = engine_core::eip712::address(key.verifying_key());
     let next: Value = client.get(&format!("/v1/accounts/{address}/nonce")).await?;
     let nonce = next["next_nonce"].as_u64().context("the operator's next nonce")?;
-    let operator = Operator { address, chain_id: 31337, vault: AccountId(vault.into()) };
+    // The scenario's nodes run `config/anvil.toml`, which names no ML-DSA-65 key: the operator signs with ECDSA alone.
+    let operator = Operator { address, chain_id: 31337, vault: AccountId(vault.into()), pq_key_id: None };
     let command = AdminCommand::SetReduceOnly { market: None, reduce_only };
     let request: AdminRequest = crate::admin::sign(key, &operator, command, nonce, now_ms() + 60_000);
     client.post("/v1/admin", &request).await

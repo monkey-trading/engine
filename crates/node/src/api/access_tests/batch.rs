@@ -13,7 +13,7 @@ use super::*;
 pub(super) fn cancel_all(account: &SigningKey, signer: &SigningKey, nonce: u64) -> Value {
     let account = eip712::address(account.verifying_key());
     let hash = eip712::cancel_all_hash(&eip712::domain(31_337, VAULT), account, nonce, NOW + 60_000);
-    let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) };
+    let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None };
     json!(CancelAllRequest { account, auth: Some(auth) })
 }
 
@@ -23,7 +23,8 @@ pub(super) fn close_all(account: &SigningKey, signer: &SigningKey, nonce: u64, m
     let closes = markets.iter().map(|&market| CloseEntry { market, quoted: Fixed::from_int(quoted) }).collect();
     let mut request = CloseAllRequest { account, closes, max_slippage_bps: None, auth: None };
     let hash = eip712::close_all_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
-    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash) });
+    request.auth =
+        Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None });
     json!(request)
 }
 
@@ -33,7 +34,8 @@ fn limit(account: &SigningKey, nonce: u64) -> Value {
     request.kind = OrderKind::Limit { price: Fixed::from_int(90000) };
     request.qty = "0.1".parse().unwrap();
     let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
-    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(account, &hash) });
+    request.auth =
+        Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(account, &hash), pq: None });
     json!(request)
 }
 

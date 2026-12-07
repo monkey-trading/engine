@@ -367,7 +367,7 @@ impl Run {
     fn publish_benchmarks(&mut self) {
         let operator = Client { expires_at: self.h.ts + 60_000, ..Client::operator() };
         let nonce = self.h.engine.next_request_nonce(operator.account);
-        let cmd = operator.admin(nonce, benchmark_batch(&self.h));
+        let cmd = operator.admin_for(&self.h.engine, nonce, benchmark_batch(&self.h));
         self.apply(cmd);
     }
 
