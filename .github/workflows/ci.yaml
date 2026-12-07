@@ -145,9 +145,10 @@ jobs:
                   | crates/verify-wasm/README.md | crates/wire/README.md | scripts/seed-relay-fixtures.sh \
                   | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
                 # The contracts' tests read the engine's proof vectors, the sub-account derivation vectors and
-                # the withdrawal vector, which the engine's and the node's tests also read.
+                # the withdrawal and hybrid signature vectors, which the engine's and the node's tests also read.
                 crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/exit.json \
-                  | crates/core/tests/fixtures/sub_accounts.json | contracts/test/fixtures/withdrawal.json)
+                  | crates/core/tests/fixtures/sub_accounts.json | contracts/test/fixtures/withdrawal.json \
+                  | contracts/test/fixtures/hybrid.json)
                   areas+=" rust contracts" ;;
                 # The sub-account contracts' code hashes, which the release's configurations pin and the writer
                 # of its configurations checks.
@@ -578,8 +579,11 @@ jobs:
         run: forge fmt --check
       - name: Build
         run: forge build
+      # The gas figures in `snapshots/` must match the tests' measurements, which a run leaves unchanged.
       - name: Test
         run: forge test
+        env:
+          FORGE_SNAPSHOT_CHECK: "true"
 
   dev-vault-deposits:
     needs: changes

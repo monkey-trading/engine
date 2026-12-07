@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Sets up one SEV-SNP guest's deployment on a local Anvil chain, as a first deployment does on a real
 # one (ops/runbooks/sev-snp-host.md, ops/runbooks/deploy-and-rollback.md):
-#   prepare   deploys a mock USDC, a timelock with a one-second delay, a vault whose signer is a
-#             placeholder, and the MONKEY minter; writes the guest's node.toml from config/anvil.toml with real attestation,
+#   prepare   deploys a mock USDC, a timelock with a one-second delay, the ML-DSA-65 verifier, its key
+#             store and `PqVerifier`, a vault whose signer pair is a placeholder, and the MONKEY minter; writes the guest's node.toml from config/anvil.toml with real attestation,
 #             paths under /data and the chain reached over TLS at <rpc-host> (snp-node-config.py);
 #             has the timelock name the release (the image's launch digest and the config's
 #             SHA-256); and writes release.toml, a fresh operator key, chain.env and the data disk's
 #             files under disk/;
-#   register  has the timelock install <enclave-address>, which the guest's verified attestation
-#             names, as the vault's signer.
+#   register  deploys the blob of <pq-public-key> into the key store and has the timelock install it with
+#             <enclave-address>, the pair the guest's verified attestation names, as the vault's signer.
 # The chain holds nothing of value, and the keys that sign on it are Anvil's published ones. The
 # guest reads the chain only over HTTPS with a publicly trusted certificate, since a node with real
 # attestation refuses plain HTTP off its own machine: <rpc-host> is a DNS name for this host whose
@@ -22,7 +22,7 @@
 # the product name the host's VCEK carries (Genoa, the product line alone, as a Siena VCEK names it).
 #
 # Usage: scripts/snp-local-chain.sh prepare <guest-dir> <image-dir> <rpc-host>
-#        scripts/snp-local-chain.sh register <guest-dir> <enclave-address>
+#        scripts/snp-local-chain.sh register <guest-dir> <enclave-address> <pq-public-key in base64>
 
 set -euo pipefail
 
@@ -31,15 +31,16 @@ rpc="${RPC:-http://127.0.0.1:8545}"
 read -r -a rpc_ports <<< "${RPC_PORTS:-18545 18546 18547 18548}"
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
-# Anvil's account 0 deploys the token, the vault and the minter, 1 is the placeholder signer, guardian and the
-# timelock's proposer, and 2 deploys the timelock.
+# Anvil's account 0 deploys the token, the Keccak-f[1600] helper, the ML-DSA-65 verifier, the key store,
+# `PqVerifier`, the vault and the minter, and sends each guest's key blob; 1 is the placeholder signer, guardian
+# and the timelock's proposer, and 2 deploys the timelock.
 deployer_key="$(key 0)"
 proposer_key="$(key 1)"
 proposer="$(cast wallet address --private-key "$proposer_key")"
 zero32=0x0000000000000000000000000000000000000000000000000000000000000000
 
 usage() {
-  echo "usage: $0 prepare <guest-dir> <image-dir> <rpc-host> | register <guest-dir> <enclave-address>" >&2
+  echo "usage: $0 prepare <guest-dir> <image-dir> <rpc-host> | register <guest-dir> <enclave-address> <pq-public-key>" >&2
   exit 2
 }
 die() {
@@ -82,14 +83,23 @@ prepare() {
   relayer_key="$(key "${RELAYER_INDEX:-3}")"
   relayer="$(cast wallet address --private-key "$relayer_key")"
 
-  echo "deploying the mock USDC, the timelock, the vault and the MONKEY minter on $rpc" >&2
+  echo "deploying the mock USDC, the timelock, the ML-DSA-65 verifier, the vault and the MONKEY minter on $rpc" >&2
   cd "$root/contracts"
   create() { forge create --rpc-url "$rpc" --private-key "$1" --broadcast --json "${@:2}" | jq -er .deployedTo; }
   usdc="$(create "$deployer_key" test/mocks/MockUSDC.sol:MockUSDC)"
   timelock="$(create "$(key 2)" dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
     --constructor-args 1 "[$proposer]" '[0x0000000000000000000000000000000000000000]' 0x0000000000000000000000000000000000000000)"
+  # The Keccak-f[1600] helper's runtime as it is, which the verifier and the key store bind by code hash.
+  local runtime
+  runtime="$(tr -d '\n' < src/pq/f1600/f1600_170.hex)"
+  helper="$(cast send --private-key "$deployer_key" --rpc-url "$rpc" --json \
+    --create "0x61$(printf '%04x' $((${#runtime} / 2)))8061000b5f395ff3$runtime" | jq -er .contractAddress)"
+  verifier="$(create "$deployer_key" src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args "$helper")"
+  pq_key_store="$(create "$deployer_key" src/pq/PqKeyStore.sol:PqKeyStore --constructor-args "$helper")"
+  pq_verifier="$(create "$deployer_key" src/PqVerifier.sol:PqVerifier --constructor-args "$verifier" "$pq_key_store")"
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
-    --constructor-args "$usdc" "$proposer" "$timelock" "$proposer" 2592000 2592000 2592000)"
+    --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" "$pq_verifier" "$timelock" \
+    "$proposer" 2592000 2592000 2592000)"
   # The MONKEY period budget, 1 MONKEY, is a development value, not an approved production parameter.
   minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000)"
   cd "$root"
@@ -134,6 +144,7 @@ EOF
   cat > "$guest/chain.env" << EOF
 RPC=$rpc
 VAULT=$vault
+PQ_KEY_STORE=$pq_key_store
 USDC=$usdc
 TIMELOCK=$timelock
 RELAYER=$relayer
@@ -144,21 +155,30 @@ EOF
 }
 
 register() {
-  local guest="$1" enclave="$2" vault signer
+  local guest="$1" enclave="$2" pq_key="$3" vault store pq_hex key_id out signer
   saved() { awk -F= -v name="$1" '$1 == name { print $2 }' "$guest/chain.env"; }
   rpc="$(saved RPC)"
   timelock="$(saved TIMELOCK)"
   vault="$(saved VAULT)"
-  echo "installing $enclave as the signer of $vault" >&2
-  timelock_call "$vault" "$(cast calldata 'setSigner(address)' "$enclave")"
+  store="$(saved PQ_KEY_STORE)"
+  pq_hex="0x$(base64 -d <<< "$pq_key" | xxd -p | tr -d '\n')"
+  key_id="$(cast keccak "$pq_hex")"
+  echo "deploying the blob of ML-DSA key $key_id into $store" >&2
+  out="$(cast send "$store" 'deploy(bytes)' "$pq_hex" --gas-limit 21000000 --private-key "$deployer_key" --rpc-url "$rpc" --json)" ||
+    die "deploying the key's blob failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || die "deploying the key's blob reverted in $(jq -r .transactionHash <<<"$out")"
+  echo "installing $enclave and $key_id as the signer pair of $vault" >&2
+  timelock_call "$vault" "$(cast calldata 'setSigner(address,bytes32)' "$enclave" "$key_id")"
   signer="$(cast call "$vault" 'checkpointSigner()(address)' --rpc-url "$rpc")"
   lower() { tr '[:upper:]' '[:lower:]' <<< "$1"; }
   [[ "$(lower "$signer")" == "$(lower "$enclave")" ]] || die "the vault's signer is $signer, not $enclave"
-  echo "the vault's signer is $signer" >&2
+  [[ "$(cast call "$vault" 'checkpointSignerPq()(bytes32)' --rpc-url "$rpc")" == "$key_id" ]] ||
+    die "the vault's PQ key id is not $key_id"
+  echo "the vault's signer is $signer, with ML-DSA key $key_id" >&2
 }
 
 case "${1:-}" in
   prepare) [[ $# -eq 4 ]] || usage; prepare "$2" "$3" "$4" ;;
-  register) [[ $# -eq 3 ]] || usage; register "$2" "$3" ;;
+  register) [[ $# -eq 4 ]] || usage; register "$2" "$3" "$4" ;;
   *) usage ;;
 esac

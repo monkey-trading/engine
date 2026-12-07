@@ -134,6 +134,7 @@ case_ pull_request "rust wasm_verifier" crates/verify-wasm/src/lib.rs
 case_ pull_request "contracts $anvil production_secrets log_heads engine_build" contracts/src/Vault.sol
 case_ pull_request "contracts" contracts/test/Vault.t.sol
 case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
+case_ pull_request "rust contracts" contracts/test/fixtures/hybrid.json
 case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json
 case_ pull_request "rust contracts release" contracts/test/fixtures/sub_account_code.json
 case_ pull_request "rust image $node" config/dev.toml

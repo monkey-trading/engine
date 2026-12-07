@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vault} from "../src/Vault.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 contract CheckpointsTest is GovernanceTest {
     Vault private vault;
@@ -10,37 +11,46 @@ contract CheckpointsTest is GovernanceTest {
 
     function setUp() public {
         governance = _deployGovernance();
-        vault =
-            new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
     }
 
     function testFuzzOnlyIncreasingSignedCheckpoints(uint64 seq, bytes32 root) public {
-        vault.postCheckpoint(seq, root, false, 0, 0, sign(vault, seq, root, false, 0, 0, KEY));
+        vault.postCheckpoint(seq, root, false, 0, 0, sign(vault, seq, root, false, 0, 0, KEY), "");
         assertEq(vault.latestSeq(), seq);
         assertEq(vault.latestRoot(), root);
         bytes memory same = sign(vault, seq, root, true, seq, root, KEY);
         vm.expectRevert(Vault.CheckpointNotExtended.selector);
-        vault.postCheckpoint(seq, root, true, seq, root, same);
+        vault.postCheckpoint(seq, root, true, seq, root, same, "");
         if (seq > 0) {
             bytes memory lower = sign(vault, seq - 1, root, true, seq, root, KEY);
             vm.expectRevert(Vault.CheckpointNotExtended.selector);
-            vault.postCheckpoint(seq - 1, root, true, seq, root, lower);
+            vault.postCheckpoint(seq - 1, root, true, seq, root, lower, "");
         }
         if (seq < type(uint64).max) {
-            vault.postCheckpoint(seq + 1, root, true, seq, root, sign(vault, seq + 1, root, true, seq, root, KEY));
+            vault.postCheckpoint(seq + 1, root, true, seq, root, sign(vault, seq + 1, root, true, seq, root, KEY), "");
         }
     }
 
     function testSameKeyDivergentPublishersCannotBothExtendOneParent() public {
         bytes32 root = bytes32(uint256(7));
-        vault.postCheckpoint(5, root, false, 0, 0, sign(vault, 5, root, false, 0, 0, KEY));
+        vault.postCheckpoint(5, root, false, 0, 0, sign(vault, 5, root, false, 0, 0, KEY), "");
         bytes memory left = sign(vault, 10, bytes32(uint256(10)), true, 5, root, KEY);
         bytes memory right = sign(vault, 11, bytes32(uint256(11)), true, 5, root, KEY);
-        vault.postCheckpoint(10, bytes32(uint256(10)), true, 5, root, left);
+        vault.postCheckpoint(10, bytes32(uint256(10)), true, 5, root, left, "");
         vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(11, bytes32(uint256(11)), true, 5, root, right);
+        vault.postCheckpoint(11, bytes32(uint256(11)), true, 5, root, right, "");
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, bytes32(uint256(10)), right);
+        vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, bytes32(uint256(10)), right, "");
         assertEq(vault.latestSeq(), 10);
         assertEq(vault.latestRoot(), bytes32(uint256(10)));
     }
@@ -48,44 +58,73 @@ contract CheckpointsTest is GovernanceTest {
     function testRefusesForgedSignerAndModifiedRootOrSeq() public {
         bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY);
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(3, bytes32(uint256(7)), false, 0, 0, signature);
+        vault.postCheckpoint(3, bytes32(uint256(7)), false, 0, 0, signature, "");
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(8)), false, 0, 0, signature);
+        vault.postCheckpoint(2, bytes32(uint256(8)), false, 0, 0, signature, "");
         bytes memory forged = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY + 1);
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, forged);
+        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, forged, "");
         assertFalse(vault.hasCheckpoint());
     }
 
     function testRefusesNoncanonicalEmptyParent() public {
         bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 1, 0, KEY);
         vm.expectRevert(Vault.CheckpointParentMismatch.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 1, 0, signature);
+        vault.postCheckpoint(2, bytes32(uint256(7)), false, 1, 0, signature, "");
     }
 
     function testRefusesAnotherVaultOrChain() public {
         bytes memory signature = sign(vault, 2, bytes32(uint256(7)), false, 0, 0, KEY);
-        Vault other =
-            new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        Vault other = new Vault(
+            IERC20(address(1)),
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
 
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        other.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature);
+        other.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature, "");
         vm.chainId(block.chainid + 1);
         vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature);
+        vault.postCheckpoint(2, bytes32(uint256(7)), false, 0, 0, signature, "");
     }
 
     function testRefusesZeroSignerAndUnsupportedChain() public {
         vm.expectRevert(Vault.ZeroAddress.selector);
-        new Vault(IERC20(address(1)), address(0), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        new Vault(
+            IERC20(address(1)),
+            address(0),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         vm.chainId(uint256(type(uint64).max) + 1);
         vm.expectRevert(Vault.UnsupportedChain.selector);
-        new Vault(IERC20(address(1)), address(2), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        new Vault(
+            IERC20(address(1)),
+            address(2),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
     }
 
     function testRejectsMissingSignature() public {
         vm.expectRevert();
-        vault.postCheckpoint(0, bytes32(0), false, 0, 0, "");
+        vault.postCheckpoint(0, bytes32(0), false, 0, 0, "", "");
     }
 
     function sign(

@@ -5,6 +5,7 @@ import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {RegistryTest} from "./helpers/RegistryTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 /// Liveness promotion of a standby, the vault's registry coupling, and the limited `setSigner`.
 contract StandbyPromotionTest is RegistryTest {
@@ -270,8 +271,8 @@ contract StandbyPromotionTest is RegistryTest {
         registry.promote();
         vm.startPrank(address(governance));
         vm.expectRevert(abi.encodeWithSelector(Vault.NotTheRegisteredEnclave.selector, bob, _enclave(1)));
-        vault.setSigner(bob);
-        vault.setSigner(_enclave(1));
+        vault.setSigner(bob, TEST_PQ_KEY);
+        vault.setSigner(_enclave(1), TEST_PQ_KEY);
         assertEq(vault.checkpointSigner(), _enclave(1));
         assertEq(vault.signerAtEpoch(vault.signerEpoch()), _enclave(1));
         vm.stopPrank();
@@ -285,8 +286,8 @@ contract StandbyPromotionTest is RegistryTest {
         registry.setEnclave(carol);
         vm.startPrank(address(governance));
         vm.expectRevert(abi.encodeWithSelector(Vault.NotTheRegisteredEnclave.selector, _enclave(1), carol));
-        vault.setSigner(_enclave(1));
-        vault.setSigner(carol);
+        vault.setSigner(_enclave(1), TEST_PQ_KEY);
+        vault.setSigner(carol, TEST_PQ_KEY);
         assertEq(vault.checkpointSigner(), carol);
         vm.stopPrank();
     }
@@ -295,7 +296,7 @@ contract StandbyPromotionTest is RegistryTest {
         _candidate(alice, 30_000e18, 1);
         _delegate(alice, alice);
         vm.prank(address(governance));
-        vault.setSigner(bob);
+        vault.setSigner(bob, TEST_PQ_KEY);
         assertEq(vault.checkpointSigner(), bob);
     }
 

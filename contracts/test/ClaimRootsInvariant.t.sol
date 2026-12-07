@@ -9,6 +9,7 @@ import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// @dev Posts checkpoints whose cumulative amounts only grow, claims at any recorded one, emissions
 /// through a minter that follows the vault, and changes the signer. A claim the vault should refuse is
@@ -77,7 +78,7 @@ contract ClaimRootsHandler is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerKey, digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 
     /// @dev Claims at a recorded checkpoint, whichever signer's it is, relayed by anyone.
@@ -117,7 +118,7 @@ contract ClaimRootsHandler is GovernanceTest {
 
     function rotate(uint256 keySeed) external {
         uint256 next = bound(keySeed, FIRST_KEY, FIRST_KEY + 4);
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(next))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(next), TEST_PQ_KEY)));
         signerKey = next;
         retired = false;
     }
@@ -169,7 +170,17 @@ contract ClaimRootsInvariantTest is GovernanceTest {
         vm.warp(1_800_000_000);
         governance = _deployGovernance();
         usdc = new MockUSDC();
-        vault = new Vault(usdc, vm.addr(0x1234), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        vault = new Vault(
+            usdc,
+            vm.addr(0x1234),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
         minter = new MonkeyMinter(governance, 1e27);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
         monkey = minter.monkey();

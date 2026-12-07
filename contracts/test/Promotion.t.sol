@@ -31,7 +31,7 @@ contract PromotionTest is LivenessTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
-        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        vault.postCheckpoint(seq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 
     function _assignment(uint64 at, uint16 position)
@@ -68,7 +68,7 @@ contract PromotionTest is LivenessTest {
         vm.expectEmit(address(schedule));
         emit OperatorSchedule.Promoted(turn, position, member, key, 2, head.seq, head.link, 5, keccak256("root 5"));
         vm.expectEmit(address(vault));
-        emit Vault.SignerChanged(enclave, key, 2);
+        emit Vault.SignerChanged(enclave, key, 0, 2);
         (uint64 promotedTurn, uint16 promotedPosition) = schedule.promote();
         assertEq(promotedTurn, turn);
         assertEq(promotedPosition, position);
@@ -76,6 +76,9 @@ contract PromotionTest is LivenessTest {
         assertEq(vault.checkpointSigner(), key);
         assertEq(vault.signerEpoch(), 2);
         assertEq(vault.signerAtEpoch(2), key);
+        // A standby key has no ML-DSA half yet (#1602): the promoted epoch checks ECDSA alone.
+        assertEq(vault.signerPqAtEpoch(2), bytes32(0));
+        assertEq(vault.checkpointSignerPq(), bytes32(0));
         assertEq(vault.signerSince(), block.timestamp);
         assertTrue(vault.wasSigner(key));
 

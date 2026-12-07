@@ -6,7 +6,8 @@ as a Foundry project.
 The vault on Arbitrum One holds every account's collateral as USDC. The engine keeps the trading
 balances and the withdrawal queue. The vault accepts deposits, stores the checkpoints that the
 enclave signs, and pays each withdrawal that the enclave approves, once the approval is proven
-against an accepted checkpoint. If no checkpoint is posted for the exit period, anyone can start
+against an accepted checkpoint. The enclave signs each checkpoint and withdrawal with both of its
+keys, ECDSA and ML-DSA-65, and the vault accepts it only when both signatures are its signer's. If no checkpoint is posted for the exit period, anyone can start
 the vault's exit, which pays each account what the last checkpoint shows it is owed. The vault is
 not upgradeable. None of the contracts has been deployed to a public network yet.
 
@@ -14,7 +15,10 @@ not upgradeable. None of the contracts has been deployed to a public network yet
 
 | Contract | Where it runs | Purpose |
 | --- | --- | --- |
-| `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, records the enclave's signed checkpoints, pays withdrawals and USDC distribution claims proven against them, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. |
+| `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, records the enclave's signed checkpoints, pays withdrawals and USDC distribution claims proven against them, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's id; an epoch begun by a promotion has no ML-DSA key yet and checks ECDSA alone. |
+| `PqVerifier` | Arbitrum | Checks the ML-DSA-65 half of the enclave's signatures, over `engine.hybrid.v1` and the digest, through the pinned verifier under a fixed gas cap, the only one on the check, reading the key's blob from `PqKeyStore` by its id. The timelock points the vault at another `PqVerifier` if this one fails. |
+| `PqKeyStore` | Arbitrum | Expands an ML-DSA-65 public key on chain into the blob the verifier reads, and stores it as contract code under the key's id, keccak-256 of the key, for anyone. A blob is only ever its key's expansion. |
+| `ZKNOX_dilithium65` | Arbitrum, vendored | ZKNox's ML-DSA-65 verifier (ZKNoxHQ/ETHDILITHIUM `mldsa-65` at `4c370bb`), with the Keccak-f[1600] helper it binds by code hash. It is unaudited, so the vault requires its ECDSA check as well. |
 | `ExitVerifier` | Arbitrum | The vault's proof checker for the exit. It values accounts at the last root and matches deposit receipts. Anyone can preview what an account's equity and credits register with `previewClaim`, which registers nothing, so a wallet can check its proof before the exit and during it. |
 | `StateTree` | A library of `ExitVerifier`, which checks the vault's proofs | Checks a proof against the engine's state root, a sparse Merkle tree hashed with keccak-256 |
 | `MonkeyMinter` | Arbitrum | MONKEY's only minter, for good. It deploys the token and mints each account's proven emission entitlement less what it has minted it, counting one total per account across every vault it has followed. The timelock names the vault whose roots mint, a vault under the same timelock, and moves it to another only once the guardian has retired the current one's signer. |
@@ -52,8 +56,8 @@ apart: the first records the block whose hash the fallback seed folds in, and th
 [The security model](../docs/security-model.md#the-seed-relay) states what Arbitrum's sequencer can do to a fallback draw.
 
 A timelock with a nonzero delay governs the vault and the registry, with the deployment's multisig
-as its proposer. The timelock rotates the signing key, approves releases, pauses deposits or
-withdrawals, and switches operator rotation on and off. While rotation is off, it can install an
+as its proposer. The timelock rotates the signing key pair, points the vault at its `PqVerifier`,
+approves releases, pauses deposits or withdrawals, and switches operator rotation on and off. While rotation is off, it can install an
 operator. While the registry's `rotationEnabled()` is false, only the timelock changes the vault's
 release. A release belongs to the first candidate that the timelock approves it for or installs on
 it. The deployment's release belongs to the deployment's operator. The registry refuses a release
@@ -74,30 +78,38 @@ forge test
 
 `forge soldeer install` installs the dependencies pinned in `soldeer.lock`, forge-std 1.17.0 and
 OpenZeppelin Contracts 5.7.0, into the ignored `dependencies/` directory. It needs to run only
-once. `forge test` runs the unit, fuzz and invariant tests in about a minute and a half of CPU
-time. It ends with a line of the form
+once. `forge test` runs the unit, fuzz and invariant tests in about five minutes of CPU time. It
+ends with a line of the form
 `Ran <n> test suites in <time>: <n> tests passed, 0 failed, 0 skipped`.
 
 [`foundry.toml`](foundry.toml) pins solc 0.8.36 and the `cancun` EVM version, which the vault's
 transient-storage reentrancy guard needs. It also turns on the optimiser, without which the vault
-exceeds the 24,576-byte contract size limit. The tests may read only `test/fixtures/` and the
-engine's `crates/core/tests/fixtures/`, which hold the withdrawal, entitlement and exit proofs that
-the engine and the contracts must agree on.
+exceeds the 24,576-byte contract size limit. The ML-DSA-65 verifier and the key store compile apart,
+through the IR pipeline at 1,000,000 optimiser runs, the settings the verifier fits the limit under,
+and nothing else imports them. The tests may read only `test/fixtures/`, the engine's
+`crates/core/tests/fixtures/`, which hold the withdrawal, entitlement and exit proofs that the engine
+and the contracts must agree on, and the helper's code in `src/pq/f1600/`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/` | The contracts in the table above |
+| `src/pq/` | The vendored ML-DSA-65 verifier and helper, unchanged from their upstream commits with their licences, and `PqKeyStore` |
+| `sstore2/`, `InterfaceVerifier/` | The verifier's two vendored dependencies, where its import paths find them without a remapping, which would change every contract's code |
 | `test/` | A test file per contract or area, with unit, fuzz and invariant tests |
 | `test/helpers/` | Shared test bases and a builder for state trees |
 | `test/mocks/` | Stand-in tokens, a contract wallet, an inbox and an `ArbSys` for the tests |
-| `test/fixtures/` | The withdrawal vector shared with the engine, and recorded mainnet and Sepolia data for the seed relay |
+| `test/fixtures/` | The withdrawal and hybrid signature vectors shared with the engine, the ML-DSA-65 vectors the verifier is held to, and recorded mainnet and Sepolia data for the seed relay |
+| `test/pq/` | The verifier's gas probe and the scripts that measured it on Anvil and Arbitrum |
+| `snapshots/` | The gas of an ML-DSA check, and of a hybrid checkpoint and withdrawal, from a cold start, which CI holds the tests to |
 
 ## Deployment
 
 - [Deploy and rollback](../ops/runbooks/deploy-and-rollback.md#deploy-the-contracts) gives the order
-  in which the timelock and the vault are deployed, and the checks the vault's constructor applies.
+  in which the timelock, the ML-DSA-65 verifier and the vault are deployed, and the checks the vault's
+  constructor applies. [Install a signer's ML-DSA key](../ops/runbooks/reference.md#install-a-signers-ml-dsa-key)
+  deploys a signer's key blob and checks it before the timelock installs the pair.
   [Deploy the rotation contracts](../ops/runbooks/deploy-and-rollback.md#deploy-the-rotation-contracts)
   gives the order of the log heads, the seed contracts, the schedule, the parameter vote and the fault
   proof.

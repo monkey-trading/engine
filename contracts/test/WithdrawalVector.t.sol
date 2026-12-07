@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// `test/fixtures/withdrawal.json` is the vector the Rust signer and this vault share: the exact domain
 /// and type, the approval leaf's key and value, four ordered siblings, the accepted root, the hashes,
@@ -37,14 +38,26 @@ contract WithdrawalVectorTest is WithdrawalTest {
         assertEq(_root(withdrawal, siblings), root);
         address signer = vm.parseJsonAddress(fixture, ".signer");
         {
-            Vault template = new Vault(usdc, signer, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+            Vault template = new Vault(
+                usdc,
+                signer,
+                TEST_PQ_KEY,
+                acceptingPqVerifier(),
+                governance,
+                multisig,
+                EXIT_PERIOD,
+                CLAIM_WINDOW,
+                STALE_AFTER
+            );
 
             vm.etch(verifier, address(template).code);
         }
         Vault target = Vault(verifier);
-        // Etching runtime code omits constructor storage; seed the signer and epoch by governance.
-        vm.prank(address(governance));
-        target.setSigner(signer);
+        // Etching runtime code omits constructor storage; seed the signer, its epoch and the verifier by governance.
+        vm.startPrank(address(governance));
+        target.setSigner(signer, TEST_PQ_KEY);
+        target.setPqVerifier(acceptingPqVerifier());
+        vm.stopPrank();
         assertEq(target.signerEpoch(), withdrawal.signerEpoch);
         bytes32 digest = vm.parseJsonBytes32(fixture, ".digest");
         assertEq(target.withdrawalDigest(withdrawal), digest);
@@ -57,7 +70,7 @@ contract WithdrawalVectorTest is WithdrawalTest {
         _post(target, checkpointSeq, root, KEY);
         usdc.mint(verifier, withdrawal.amount);
         vm.warp(withdrawal.issuedAt);
-        target.withdraw(withdrawal, checkpointSeq, siblings, signature);
+        target.withdraw(withdrawal, checkpointSeq, siblings, signature, "");
         assertEq(usdc.balanceOf(withdrawal.account), withdrawal.amount);
         assertTrue(target.usedNonces(withdrawal.account, withdrawal.nonce));
     }

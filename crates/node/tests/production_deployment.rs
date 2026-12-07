@@ -26,6 +26,7 @@ struct Inputs {
     init_staking: InitStaking,
     schedule: Schedule,
     parameter_vote: ParameterVote,
+    pq_stack: PqStack,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +101,23 @@ struct ParameterVote {
     fast_window: u64,
 }
 
+/// The vault's ML-DSA-65 verifier as deployed: each part's address and the commit that built it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PqStack {
+    helper: Deployed,
+    verifier: Deployed,
+    key_store: Deployed,
+    pq_verifier: Deployed,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deployed {
+    address: String,
+    commit: String,
+}
+
 const DAY: u64 = 86_400;
 /// `OperatorSchedule`'s longest detection, `(heartbeatMisses + 1) x heartbeatInterval + headTolerance`, the
 /// most blocks `arbBlockHash` reaches, and the time before a promotion at which the operator's node stops
@@ -136,6 +154,16 @@ fn every_value_is_the_owners_decision_on_436() {
 fn the_staking_cooldown_covers_at_least_one_epoch() {
     let Staking { epoch, cooldown } = inputs().staking;
     assert!(epoch > 0 && cooldown >= epoch, "Staking's constructor refuses a cooldown below the epoch");
+}
+
+#[test]
+fn each_ml_dsa_part_names_its_address_and_the_commit_that_built_it() {
+    let PqStack { helper, verifier, key_store, pq_verifier } = inputs().pq_stack;
+    let hex = |text: &str, len: usize| text.len() == len && text.chars().all(|c| c.is_ascii_hexdigit());
+    for Deployed { address, commit } in [helper, verifier, key_store, pq_verifier] {
+        assert!(address.strip_prefix("0x").is_some_and(|a| hex(a, 40)), "an address: {address}");
+        assert!(hex(&commit, 40), "a full commit hash: {commit}");
+    }
 }
 
 #[test]
