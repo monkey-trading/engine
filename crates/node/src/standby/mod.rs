@@ -1,31 +1,28 @@
-//! A standby for the operator in effect: follows its signed stream into a local copy of the
-//! published log, ready to take over when the registry's liveness rule promotes this node's
-//! candidate. The copy is written in the log's own segment format, so a promoted standby starts
-//! from it like any log.
+//! A standby for the operator in effect: follows its signed stream into a local copy of the published log, ready to
+//! take over when the registry's liveness rule promotes this node's candidate. The copy is written in the log's own
+//! segment format, so a promoted standby starts from it like any log.
 //!
-//! Following verifies every frame against the enclave address the operator's verified attestation
-//! names (`[standby].enclave`), and its chain points against the ML-DSA key the same attestation names
-//! (`[standby].pq_key_id`, `operator_key`): the host that carries the connection can delay, drop, or
-//! splice bytes, but cannot forge a frame. Missed history is backfilled from the operator's public
-//! archive on a cold start, and by the stream itself after a restart; the archive's bytes are
-//! checked against its manifest, and must replay as the takeover replays the copy before the
-//! standby follows onto them (`backfill`).
+//! Following verifies every frame against the enclave address the operator's verified attestation names
+//! (`[standby].enclave`), and its chain points against the ML-DSA key the same attestation names
+//! (`[standby].pq_key_id`, `operator_key`): the host that carries the connection can delay, drop, or splice bytes, but
+//! cannot forge a frame. Missed history is backfilled from the operator's public archive on a cold start, and by the
+//! stream itself after a restart; the archive's bytes are checked against its manifest, and must replay as the
+//! takeover replays the copy before the standby follows onto them (`backfill`).
 //!
-//! The copy takes only history that extends it (`chain`): each stream resumes at the copy's last
-//! command, which the operator must repeat exactly, and each later command must carry the enclave's
-//! seal over the link that continues the copy. An operator whose host cut its log back and
-//! restarted it fails that check at the first entry, or signed heartbeat, that shows it. The
-//! standby then raises `operator_log_rollback`, appends nothing more, and keeps its copy as the
-//! source for restoring what the operator lost.
+//! The copy takes only history that extends it (`chain`): each stream resumes at the copy's last command, which the
+//! operator must repeat exactly, and each later command must carry the enclave's seal over the link that continues
+//! the copy. An operator whose host cut its log back and restarted it fails that check at the first entry, or signed
+//! heartbeat, that shows it. The standby then raises `operator_log_rollback`, appends nothing more, and keeps its copy
+//! as the source for restoring what the operator lost; but a tail past a promoted signer's predecessor's last clean
+//! seal is provisional, and is cut back to that seal (`cut::provisional_from`).
 //!
-//! A takeover starts when the registry's pending election names this node's admin key and the
-//! vault has had no checkpoint for the liveness timeout (a normal election, the incumbent still
-//! checkpointing, hands the keys over instead — #44). The standby then finalizes its copy: it
-//! refreshes completed segments from the archive in case the last vault-accepted checkpoint
-//! posted after the stream last delivered, requires the checkpoint the vault accepted last, and
-//! truncates the copy after it, dropping the unsigned tail. It then exits: the operator restarts
-//! the node without `--standby`, with `--new-key`, which serves only its attestation until the
-//! timelock installs the registered enclave address, recovers the copy, and resumes.
+//! A takeover starts when the registry's pending election names this node's admin key and the vault has had no
+//! checkpoint for the liveness timeout (a normal election, the incumbent still checkpointing, hands the keys over
+//! instead — #44). The standby then finalizes its copy: it refreshes completed segments from the archive in case the
+//! last vault-accepted checkpoint posted after the stream last delivered, requires the checkpoint the vault accepted
+//! last, and truncates the copy after it, dropping the unsigned tail. It then exits: the operator restarts the node
+//! without `--standby`, with `--new-key`, which serves only its attestation until the timelock installs the registered
+//! enclave address, recovers the copy, and resumes.
 
 use std::time::Duration;
 
@@ -42,7 +39,7 @@ mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{cut_marked, finish as finish_cut};
+pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
@@ -51,14 +48,14 @@ use follow::follow;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
 pub(crate) mod operator_key;
-pub(crate) use operator_key::{HeldKeys, OperatorKeys};
+pub(crate) use operator_key::{HeldKeys, OperatorKeys, held_expect};
 mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
 pub(crate) use tls::node_client;
 use tls::tls;
 mod replica;
-pub(crate) use replica::Follower;
+pub(crate) use replica::{Expect, Follower};
 
 use crate::config::{CustodyProvider, NodeConfig, StandbySection};
 use crate::log::{CheckpointDomain, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, SegmentedLog};
@@ -165,6 +162,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
     // Unknown at a start, which may find an episode the alert outbox kept open: the first read ends it.
     let mut signal_failed: Option<bool> = None;
     let mut rolled_back: Option<String> = None;
+    let mut provisional = ProvisionalScan::default();
     loop {
         match chain.takeover(my_key).await {
             Ok(Some(takeover)) => {
@@ -175,7 +173,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
                 };
                 writer.flush().context("flushing the copy before the takeover")?;
                 drop(writer);
-                let checked = (domain, signers, cfg.node.replay_workers);
+                let checked = (domain, (signers, backfill::identities(cfg, operator.enclave)), cfg.node.replay_workers);
                 let origins = operator.archive();
                 let taken = (&takeover, crate::handover::accepted_before(&chain, snapshots, takeover.seq).await);
                 if let Err(e) = finalize(&archive, checked, &origins, (dir, snapshots), taken, copied).await {
@@ -266,6 +264,13 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
                 sleep(Duration::from_secs(1)).await;
             }
             StintAction::Rollback(evidence) => {
+                // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
+                if let Some(seq) = provisional.of(dir, operator.enclave) {
+                    drop(writer);
+                    let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
+                    (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;
+                    continue;
+                }
                 if let Some(paged) = follow_failed.take() {
                     info!(alert_resolved = "standby_follow_failed", operator = %paged, "following works again");
                 }
@@ -368,7 +373,7 @@ fn open_copy_replayed<R>(
 ///   checkpoint at the vault's latest
 async fn finalize(
     archive: &ArchiveClient,
-    (domain, signers, workers): (CheckpointDomain, std::collections::BTreeSet<AccountId>, ReplayWorkers),
+    (domain, (signers, ids), workers): (CheckpointDomain, backfill::Trusted, ReplayWorkers),
     origins: &(impl crate::archive::ArchiveOrigins + ?Sized),
     (dir, snapshots): (&std::path::Path, Option<&std::path::Path>),
     (takeover, accepted): (&Takeover, std::collections::BTreeMap<u64, AccountId>),
@@ -390,14 +395,14 @@ async fn finalize(
         Some((e, None)) => warn!("refreshing the archive before the takeover failed: {e:#}"),
         None => {}
     }
-    // The copy must replay, from a snapshot a recorded signer signed or from its first entry, before any
-    // history is dropped: archive-fetched bytes were only hash-checked against the server's own manifest,
-    // and this catches a forged prefix here rather than after the timelock installs this enclave.
-    // Withdrawals verify against `signers`, the keys that signed this copy's payouts
-    // (`operator::copy_signers`), and every command must carry one's seal, so the copy's command prefix is
-    // the one the operator posted heads of. A cold start's backfill passes the same replay before the
-    // standby follows onto it.
-    backfill::replay_refreshed(dir, (domain, workers), signers, start).context("refusing to truncate the copy")?;
+    // The copy must replay, from a snapshot a recorded signer signed or from its first entry, before any history is
+    // dropped: archive-fetched bytes were only hash-checked against the server's own manifest, and this catches a
+    // forged prefix here rather than after the timelock installs this enclave. Withdrawals verify against `signers`,
+    // the keys that signed this copy's payouts (`operator::copy_signers`), every command must carry one's seal, and the
+    // operator's `pq` seals verify under the key `[standby]` names (`ids`), so the copy's command prefix is the one
+    // the operator posted heads of. A cold start's backfill passes the same replay before the standby follows onto it.
+    backfill::replay_refreshed(dir, (domain, workers), (signers, &ids), start)
+        .context("refusing to truncate the copy")?;
     // The resume point is the latest checkpoint in the published log that the outgoing key
     // signed and that extends the vault's latest root: the anchor itself, then every later
     // checkpoint of the copy that continues the outgoing key's signed parent chain. Checkpoints

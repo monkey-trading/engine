@@ -252,7 +252,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
 
 /// A copy that did not replay when its replica was built: not a failed read, which is retried.
 #[derive(Debug)]
-pub(super) struct CopyRefused;
+pub(in crate::node::member) struct CopyRefused;
 
 impl std::fmt::Display for CopyRefused {
     /// What happened.

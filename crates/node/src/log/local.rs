@@ -113,6 +113,7 @@ impl SegmentedLog {
         // The listings of segments a read from `from` skips are checked by nothing else, yet a lookup by seq reads them.
         follow_on(&manifest.segments)?;
         let first = first_read(&manifest, &files, from.map(|from| from.seq))?;
+        let mut lines = lines_from(&files, first);
         let (mut last, mut open, mut cursor, mut reached) = (None, None, None, from.is_none());
         for (i, (first_seq, path, listed)) in files.iter().enumerate().skip(first) {
             let mut visit = |entry: LogEntry| {
@@ -124,7 +125,7 @@ impl SegmentedLog {
                     true => visit(i, entry),
                 }
             };
-            let segment = Segment::read(*first_seq, path, listed.as_ref(), &mut last, &mut visit)
+            let segment = Segment::read(*first_seq, path, listed.as_ref(), (&mut last, &mut lines), &mut visit)
                 .with_context(|| format!("segment {}", path.display()))?;
             match listed {
                 Some(listed) => ensure!(
@@ -151,6 +152,7 @@ impl SegmentedLog {
             catalog_owner: None,
             catalog_domain: None,
             catalog_rewound: false,
+            lines,
         })
     }
 
@@ -164,6 +166,11 @@ impl SegmentedLog {
         visit: impl FnMut(LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         Self::open_listed(dir, list_segments(dir)?, false, Some(from), crate::log::by_entry(visit))
+    }
+
+    /// The lines the read took since its last `mac` line or the start of its last segment (`journal::lines`).
+    pub(crate) fn lines(&self) -> &crate::log::journal::lines::Lines {
+        &self.lines
     }
 }
 
@@ -191,6 +198,14 @@ fn follow_on(listed: &[SegmentInfo]) -> anyhow::Result<()> {
         next = Some(info.last_seq.checked_add(1).context("a listing's last seq overflows")?);
     }
     Ok(())
+}
+
+/// The lines a read from the segment at `first` in `files` starts with (`Lines::before`): those since the last `mac`
+/// line in the segments before it here, or the log's, when it starts the log.
+fn lines_from(files: &[LocalSegment], first: usize) -> crate::log::journal::lines::Lines {
+    let log_starts = files.first().is_none_or(|(seq, ..)| *seq == 0);
+    let before: Vec<&Path> = files[..first.min(files.len())].iter().map(|(_, path, _)| path.as_path()).collect();
+    crate::log::journal::lines::Lines::before(&before, log_starts)
 }
 
 /// The index in `files` of the first segment a read from `from` reads: the one holding it, or the first,

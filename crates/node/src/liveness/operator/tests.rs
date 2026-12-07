@@ -98,7 +98,7 @@ fn the_rule_refuses_a_window_within_the_stop_margin_and_a_ticker_slower_than_hal
 #[test]
 fn the_log_lags_once_it_runs_an_interval_of_sequenced_time_unconfirmed() {
     let rule = Rule { interval: 60, tolerance: 30, misses: 5, blocks: 200 };
-    let released = |stamp| Released { head: Head::default(), stamp };
+    let released = |stamp| Released { head: Head::default(), stamp, past: None };
     let confirmed = Signable { released: released(1_000_000), confirmer: Address::ZERO, scope: None, until: u64::MAX };
     assert!(!lagging(released(1_060_000), Some(confirmed), Some(1_000_000), rule));
     assert!(lagging(released(1_060_001), Some(confirmed), Some(1_000_000), rule));
@@ -138,7 +138,7 @@ async fn a_start_waits_for_a_members_status_then_signs_only_where_it_confirmed()
     assert!(rig.gate.admits(TRUE_MS), "a quiet confirmed log admits its next command");
     let next = u64::try_from(TRUE_MS).unwrap();
     rig.prefixes.lock().unwrap().insert(11, link(11));
-    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp: next });
+    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp: next, past: None });
     settle().await;
     assert!(rig.gate.admits(TRUE_MS + 1_000), "within an interval of the first unconfirmed command");
     assert!(!rig.gate.admits(TRUE_MS + 3_600_000), "an hour past it is past the bound");
@@ -157,7 +157,7 @@ async fn an_empty_log_starts_unconfirmed_once_a_member_answers_and_waits_for_its
     assert!(rig.gate.start_checked() && rig.gate.sequences(), "an empty copy's answer starts genesis");
     assert!(rig.gate.admits(TRUE_MS), "no stamp bound before the first command");
     rig.prefixes.lock().unwrap().insert(1, link(1));
-    rig._released.send_replace(Released { head: Head { seq: 1, link: link(1) }, stamp: 5 });
+    rig._released.send_replace(Released { head: Head { seq: 1, link: link(1) }, stamp: 5, past: None });
     settle().await;
     assert!(!rig.gate.sequences(), "the first command waits for a member's confirmation");
     rig.answer(Some(1));
@@ -402,7 +402,8 @@ impl Rig {
             latest_ms: TRUE_MS + 3_000,
         };
         let trusted = TrustedClock::new(clock.clone(), watch::channel(Some(sample)).1, Duration::from_secs(10));
-        let (released, released_rx) = watch::channel(Released { head: Head { seq: tip, link: link(tip) }, stamp: 5 });
+        let (released, released_rx) =
+            watch::channel(Released { head: Head { seq: tip, link: link(tip) }, stamp: 5, past: None });
         let (signing_tx, signing) = watch::channel(Signing::Nothing);
         let prefixes = Arc::new(Mutex::new((1..=tip).map(|seq| (seq, link(seq))).collect::<BTreeMap<_, _>>()));
         let (sequencer, mut requests) = mpsc::channel(16);

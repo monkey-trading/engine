@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, watch};
 
 use crate::benchmarks::BenchmarkSchedule;
-use crate::log::{Checkpoint, CommandEntry, LogEntry, Offset};
+use crate::log::{Checkpoint, CommandEntry, JournalMac, LogEntry, Offset, PqSeal, SignerKey};
 use crate::sequencer::ClaimAnswer;
 use crate::sequencer::house::HouseState;
 use crate::trusted_time::Sample;
@@ -145,6 +145,9 @@ pub enum Request {
     /// is up, or the sequencer has leaf writes to copy out while no request waits. The sequencer
     /// makes this itself (`next_request`); nothing sends it.
     RootWake,
+    /// Journal work to do: a seal is signed, or a quiet log's commands wait for one (`journal`). The sequencer
+    /// makes this itself (`next_request`); nothing sends it.
+    JournalWake,
 }
 
 /// The source's evidence for a signed reissue request, and the request's digest it must name.
@@ -260,6 +263,9 @@ pub enum StreamBody {
     Command(CommandEntry),
     Checkpoint(Checkpoint),
     Withdrawal(SignedWithdrawal),
+    Pq(PqSeal),
+    Mac(JournalMac),
+    Signer(SignerKey),
 }
 
 impl From<StreamBody> for LogEntry {
@@ -268,6 +274,9 @@ impl From<StreamBody> for LogEntry {
             StreamBody::Command(command) => LogEntry::Command(command),
             StreamBody::Checkpoint(checkpoint) => LogEntry::Checkpoint(checkpoint),
             StreamBody::Withdrawal(withdrawal) => LogEntry::Withdrawal(withdrawal),
+            StreamBody::Pq(seal) => LogEntry::Pq(seal),
+            StreamBody::Mac(mac) => LogEntry::Mac(mac),
+            StreamBody::Signer(signer) => LogEntry::Signer(signer),
         }
     }
 }
@@ -353,6 +362,9 @@ impl StreamMsg {
             LogEntry::Command(c) => StreamBody::Command(c),
             LogEntry::Checkpoint(cp) => StreamBody::Checkpoint(cp),
             LogEntry::Withdrawal(w) => StreamBody::Withdrawal(w),
+            LogEntry::Pq(seal) => StreamBody::Pq(seal),
+            LogEntry::Mac(mac) => StreamBody::Mac(mac),
+            LogEntry::Signer(signer) => StreamBody::Signer(signer),
         };
         Self::from_body(offset, body)
     }

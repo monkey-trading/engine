@@ -228,10 +228,11 @@ async fn shutdown_caches_a_checkpoint_whose_capture_failed_after_its_slot_was_re
         assert_eq!(caches(&node), before, "{stage:?}: the capture failed");
         let (cfg, reader) = node.stop().await;
         drop((reader, collector));
-        let failed = write_alert_lines(router).into_iter().filter(|line| line.severity.is_some()).count();
+        let lines = write_alert_lines(router);
+        let failed = lines.iter().filter(|line| line.severity.is_some()).count();
         assert!(failed >= 1, "{stage:?}: the failed capture alerts: {failed}");
         let stopped = snapshot::candidates_readonly(cfg.snapshots.as_ref().unwrap()).unwrap();
-        assert_eq!(stopped.len(), before.len() + 1, "{stage:?}: the shutdown capture: {stopped:?}");
+        assert_eq!(stopped.len(), before.len() + 1, "{stage:?}: the shutdown capture: {stopped:?}, {lines:#?}");
         assert_eq!(seq_of(&stopped[0]), last, "{stage:?}: the shutdown cache covers the failed checkpoint");
     }
 }

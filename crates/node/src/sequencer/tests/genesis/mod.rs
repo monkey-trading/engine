@@ -225,10 +225,10 @@ fn a_restart_under_another_genesis_refuses_to_start_and_writes_nothing() {
     seq.activate_protocol().unwrap();
     seq.genesis(&genesis).unwrap();
     drop(seq);
-    let written = log_entries(&dir);
 
-    // The genesis it ran restarts; any edit to the config's genesis is refused.
+    // The genesis it ran restarts, ending the log with its journal MAC; any edit to the config's genesis is refused.
     assert!(!recover(&dir, &signed(31_337)).needs_genesis());
+    let written = log_entries(&dir);
     let edits = [
         ("house capital", (|g: &mut Genesis| g.house_capital += Fixed::ONE) as fn(&mut Genesis)),
         ("benchmark rate", |g| g.benchmarks[0].annual_bps += 1),
@@ -263,9 +263,9 @@ fn a_genesis_that_started_no_notes_resumes_under_a_config_naming_them_and_one_th
     seq.activate_protocol().unwrap();
     seq.genesis(&without).unwrap();
     drop(seq);
-    let written = log_entries(&dir);
+    let written = without_journal(log_entries(&dir));
     recover_with(&dir, &signed(31_337), genesis_commands(&with)).unwrap();
-    assert_eq!(log_entries(&dir), written);
+    assert_eq!(without_journal(log_entries(&dir)), written, "the start sequenced nothing");
 
     let dir = scratch_dir("genesis-with-notes");
     let mut seq = recover(&dir, &signed(31_337));

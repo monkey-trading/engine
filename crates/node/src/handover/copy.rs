@@ -204,9 +204,10 @@ pub(crate) async fn replay_restored(
         crate::archive::restore_whole(cfg, dir).await?;
     }
     let chosen = start.is_some();
-    match crate::sequencer::replay_copy_from(start, dir, domain, signers.clone(), workers) {
+    let none = crate::sequencer::Identities::new();
+    match crate::sequencer::replay_copy_from(start, dir, domain, signers.clone(), (workers, &none)) {
         Err(e) if chosen && e.is::<crate::log::NotLocal>() && crate::archive::restore_whole(cfg, dir).await? > 0 => {
-            crate::sequencer::replay_copy_from(None, dir, domain, signers, workers)
+            crate::sequencer::replay_copy_from(None, dir, domain, signers, (workers, &none))
         }
         replayed => replayed,
     }

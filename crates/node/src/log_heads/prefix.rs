@@ -262,6 +262,7 @@ pub(crate) fn verify_from(
                 origin.checkpoint(checkpoint, domain, true)?;
             }
             LogEntry::Withdrawal(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     };

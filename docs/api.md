@@ -2173,6 +2173,9 @@ Each message carries its `offset` and a `type`:
 | `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. |
 | `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
 | `withdrawal` | A signed withdrawal authorisation, in the form the payouts route gives it. |
+| `pq` | The signer's ML-DSA-65 seal over the commands through `seq`: its `signer` and `domain`, the `link` of the command seal chain and the cumulative command `prefix` after that command, `previous`, the seq the signer's seal before it names, absent for its first, and the base64 `signature` over the text `engine.hybrid.v1` and the seal's digest. It may follow commands after the one it names. |
+| `mac` | The enclave's journal MAC at the end of a batch, `tag` in hex, over its place in the log, the command seal chain's link and the bytes of every line since the `mac` line before it: only the enclave can check it, and a client copies it, and every line, as it is. |
+| `signer` | A signer's ML-DSA-65 public key in base64, `pq_public_key`, before its first seal in each segment of the log. A client takes it only under the key id it expects of the signer, from an attestation. |
 
 The first command in a log has seq 0. A command message looks like this:
 

@@ -218,7 +218,7 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
         a_tip.seq
     );
     ensure!(
-        matches!(copy.last(), Some(LogEntry::Checkpoint(checkpoint))
+        matches!(crate::test_support::last_written(&copy), Some(LogEntry::Checkpoint(checkpoint))
             if checkpoint.seq == a_tip.seq && checkpoint.root == a_tip.root),
         "B's copy does not end at the latest published checkpoint A signed: copy {copy:?}, A's tip {a_tip:?}"
     );

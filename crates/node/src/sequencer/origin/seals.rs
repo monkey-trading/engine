@@ -9,12 +9,15 @@
 //! A run ends at a checkpoint, at a command whose seal names another signer or domain or has none, and where
 //! the replay ends or fails, so it never spans a change of the signer its seals name.
 
+use std::collections::BTreeMap;
+
 use anyhow::Context;
 use engine_core::eip712::{B256, Signature};
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 
 use crate::log::command_seal::signs;
-use crate::log::{CheckpointDomain, CommandSeal, SealsAhead};
+use crate::log::{CheckpointDomain, CommandSeal, PqSeal, SealsAhead};
 
 /// How a replay checks its command seals.
 pub(super) enum Seals {
@@ -28,6 +31,9 @@ pub(super) enum Seals {
 #[derive(Default)]
 pub(super) struct Runs {
     open: Option<Run>,
+    /// Each signer's last `pq` seal and the key it verifies under, checked in full once the replay ends: it covers
+    /// every command before it, so the seals before it add nothing to check.
+    last_pq: BTreeMap<AccountId, (PqSeal, PqPublicKey)>,
     /// How many seals were checked in full: each run's first, and its last when it is another.
     #[cfg(test)]
     checked: u64,
@@ -144,6 +150,18 @@ impl Runs {
                  {signer} sealed, or the seal does"
             )
         })
+    }
+
+    /// Keeps `seal`, to verify under `key`, as its signer's last.
+    pub(super) fn defer_pq(&mut self, seal: &PqSeal, key: PqPublicKey) {
+        self.last_pq.insert(seal.signer, (seal.clone(), key));
+    }
+
+    /// Verifies each signer's last `pq` seal in full.
+    /// Error cases:
+    /// - one does not verify under its key
+    pub(super) fn verify_deferred_pq(&mut self) -> anyhow::Result<()> {
+        std::mem::take(&mut self.last_pq).values().try_for_each(|(seal, key)| seal.verify(key))
     }
 
     /// Discards the open run unchecked: a fault before it is the one the replay reports.

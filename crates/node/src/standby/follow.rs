@@ -93,6 +93,16 @@ pub(super) async fn follow_until(
     if let Some(link) = link {
         link.follows(followed.enclave);
     }
+    // The replica requires the followed signer's seals under the key the frames verify under, the follower's own,
+    // before anything reaches it, a catch-up from the archive included. A replica that took another key from the
+    // copy's own entries, or seals under none, is built again expecting it.
+    if let Some(replica) = replica.as_deref_mut()
+        && !replica.expect(followed.enclave, signer.pq_key().cloned())
+    {
+        let enclave = followed.enclave;
+        return Err(anyhow::anyhow!("the copy holds seals of {enclave} under a key the follower did not check")
+            .context(ReplicaRefused));
+    }
     let mut challenge = [0u8; 32];
     rand::thread_rng().fill(&mut challenge);
     let path_and_query =
@@ -150,7 +160,7 @@ pub(super) async fn follow_until(
     let mut deadlines = interval(DEADLINE_CHECK);
     deadlines.set_missed_tick_behavior(MissedTickBehavior::Delay);
     copied.begin();
-    // The last command the copy appended in this stint, with the cumulative prefix after it: what a
+    // The last final head the copy appended in this stint (`final_head`), with the cumulative prefix after it: what a
     // sync makes durable, never what the replica applied before an append that failed.
     let mut appended: Option<(Head, Option<AccountId>)> = None;
     // Every exit path syncs: a later stint resumes the stream from the copy's last command, so an
@@ -254,9 +264,8 @@ pub(super) async fn follow_until(
                 writer.append(&entry).context("appending a stream entry to the copy")?;
                 if let Some(copy) = link {
                     copy.appended(message.offset, &entry);
-                    if let (LogEntry::Command(command), Some(replica)) = (&entry, replica.as_deref()) {
-                        let head = Head { seq: command.sequenced.seq, link: replica.head_link() };
-                        appended = Some((head, command.seal.as_ref().map(|seal| seal.signer)));
+                    if let Some(head) = replica.as_deref().and_then(|replica| final_head(replica, &entry)) {
+                        appended = Some(head);
                     }
                 }
                 copied.extend(message.offset, entry, chained);
@@ -290,8 +299,27 @@ pub(super) fn stream_url(origin: &str, path_and_query: &str) -> anyhow::Result<S
     Ok(url)
 }
 
-/// Records the last command the copy appended, if any, as its durable head, once synced: the copy's
-/// earlier head stands from its link (`Follower::link_with`) or an earlier sync.
+/// The head `entry`, which the replica just took, makes final for the copy, with the key that sealed its command: a
+/// command, while its signer has written no seal or signer key, as a release from before the seals writes none, so
+/// the copy's tip is final as it was; and from its signer's first seal on, only a command its signer's `pq` seal
+/// names right after it, which the replica verified under the key it expects, so the entries after it are provisional
+/// and a promotion can go on from it with every run end sealed.
+pub(super) fn final_head(replica: &LiveReplay, entry: &LogEntry) -> Option<(Head, Option<AccountId>)> {
+    match entry {
+        LogEntry::Command(command) => {
+            let sealer = command.seal.as_ref().map(|seal| seal.signer);
+            let sealing = sealer.is_some_and(|sealer| replica.seals(&sealer));
+            (!sealing).then(|| (Head { seq: command.sequenced.seq, link: replica.head_link() }, sealer))
+        }
+        LogEntry::Pq(seal) if replica.last_seq() == Some(seal.seq) => {
+            Some((Head { seq: seal.seq, link: seal.prefix }, Some(seal.signer)))
+        }
+        _ => None,
+    }
+}
+
+/// Records the last final head the copy appended (`final_head`), if any, as its durable head, once synced: the
+/// copy's earlier head stands from its link (`Follower::link_with`) or an earlier sync.
 fn durable(link: &Copy, appended: Option<(Head, Option<AccountId>)>) {
     if let Some((head, sealer)) = appended {
         link.durable(head, sealer);

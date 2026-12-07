@@ -109,6 +109,7 @@ impl Sequencer {
             }
             let shared = pipeline.shared.clone();
             let (root, root_deadline, root_due) = (self.roots.shared(), self.roots.deadline(), self.root_work_due());
+            let (seals, journal_deadline) = (self.journal.woken(), self.journal_deadline());
             tokio::select! {
                 biased;
                 done = shared.next() => self.complete_between(done)?,
@@ -126,15 +127,20 @@ impl Sequencer {
                     return Ok(Some(Request::RootWake));
                 }
                 () = std::future::ready(()), if root_due => return Ok(Some(Request::RootWake)),
+                () = signed(seals.as_deref()), if seals.is_some() => return Ok(Some(Request::JournalWake)),
+                () = sleep_until(journal_deadline.unwrap_or(deadline)), if journal_deadline.is_some() => {
+                    return Ok(Some(Request::JournalWake));
+                }
             }
         }
     }
 
     /// The next request with no batch in flight: one that waits, or else root work, if the sequencer
-    /// has some to do now, or the root worker's wake-up or a deferred checkpoint's deadline, whichever
-    /// comes first.
+    /// has some to do now, or the root worker's wake-up or a deferred checkpoint's deadline, or a signed
+    /// seal or a quiet log's seal deadline (`journal`), whichever comes first.
     async fn receive(&mut self, rx: &mut mpsc::Receiver<Request>) -> Option<Request> {
         let (root, root_deadline, root_due) = (self.roots.shared(), self.roots.deadline(), self.root_work_due());
+        let (seals, journal_deadline) = (self.journal.woken(), self.journal_deadline());
         tokio::select! {
             biased;
             request = rx.recv() => request,
@@ -143,6 +149,10 @@ impl Sequencer {
                 Some(Request::RootWake)
             }
             () = std::future::ready(()), if root_due => Some(Request::RootWake),
+            () = signed(seals.as_deref()), if seals.is_some() => Some(Request::JournalWake),
+            () = sleep_until(journal_deadline.unwrap_or_else(Instant::now)), if journal_deadline.is_some() => {
+                Some(Request::JournalWake)
+            }
         }
     }
 
@@ -207,7 +217,16 @@ impl Sequencer {
     /// Error cases:
     /// - a sync in flight failed, or the log cannot be written or synced
     pub(in crate::sequencer) fn sync_log(&mut self, published: bool) -> anyhow::Result<()> {
+        self.settle_hold()?;
         self.settle()?;
         if published { self.log.sync() } else { self.log.sync_unpublished() }
+    }
+}
+
+/// Waits for the `pq-seal` thread to sign a seal; never, with no thread.
+async fn signed(seals: Option<&crate::sequencer::journal::SealsShared>) {
+    match seals {
+        Some(seals) => seals.woken.notified().await,
+        None => std::future::pending().await,
     }
 }

@@ -119,10 +119,7 @@ async fn the_archive_restore_finishes_a_marked_cut_before_it_extends_the_copy() 
     // The first checkpoint that ends a listed segment, so the cut trims nothing and the restore extends it.
     let first = Manifest::load(&log).unwrap().segments.iter().find_map(|listed| {
         let text = std::fs::read_to_string(log.join(&listed.file)).unwrap();
-        match serde_json::from_str::<crate::log::LogEntry>(text.lines().last()?).ok()? {
-            crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
-            _ => None,
-        }
+        ends_at_checkpoint(&text)
     });
     let first = first.expect("a listed segment of the copy ends at a checkpoint");
     // The state a crash after the truncation's manifest leaves: that manifest, every file, the marker.
@@ -163,10 +160,7 @@ async fn a_whole_log_handover_finishes_a_marked_cut_before_it_takes_the_log() {
     let log = &exchange.successor_log;
     let ended = Manifest::load(log).unwrap().segments.iter().rev().find_map(|listed| {
         let text = std::fs::read_to_string(log.join(&listed.file)).unwrap();
-        match serde_json::from_str::<crate::log::LogEntry>(text.lines().last()?).ok()? {
-            crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
-            _ => None,
-        }
+        ends_at_checkpoint(&text)
     });
     let ended = ended.expect("a listed segment of the copy ends at a checkpoint");
     let signer = AccountId(crate::tee::EnclaveKey::test_key().address());
@@ -213,7 +207,10 @@ async fn a_restore_refuses_a_copy_a_mirror_dropped_or_replaced_a_seal_in() {
                 .await
                 .err()
                 .unwrap_or_else(|| panic!("{how}: the successor restored a copy without its writer's seals"));
-        assert!(format!("{refused:#}").contains("seq 0 carries no seal by an accepted signer"), "{how}: {refused:#}");
+        // The journal's seal over the changed command refuses it first, else its missing or foreign command seal.
+        let refused = format!("{refused:#}");
+        let by_seal = refused.contains("seq 0 carries no seal by an accepted signer");
+        assert!(by_seal || refused.contains("names another command prefix than the log's"), "{how}: {refused}");
         assert!(exchange.drains.try_recv().is_err(), "{how}: the predecessor was asked to stop");
         assert!(!exchange.run.is_finished(), "{how}: the predecessor stopped serving");
         ticks(&node, 1).await;
@@ -305,9 +302,9 @@ pub(super) fn answer_stop(exchange: &mut Exchange, node: TestSequencer, operator
         node.tx.send(SequencerRequest::FinalCheckpoint(stop)).await.unwrap();
         stopped.await.unwrap().unwrap();
         node.stop().await;
-        let Some(LogEntry::Checkpoint(last)) = log_entries(&operator).pop() else {
-            panic!("the drained log ends at its final checkpoint")
-        };
+        let entries = log_entries(&operator);
+        let last = crate::test_support::final_checkpoint(&entries).cloned();
+        let last = last.expect("the drained log ends at its final checkpoint");
         let _ = reply.send(Ok(Head { seq: last.seq, root: last.root }));
         last.seq
     })
@@ -332,4 +329,13 @@ pub(super) async fn archive(dir: &Path) -> String {
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     url
+}
+
+/// The checkpoint a segment's `text` ends at, past the journal MACs its batch ends with, if it ends at one.
+fn ends_at_checkpoint(text: &str) -> Option<crate::log::Checkpoint> {
+    let entries = text.lines().rev().map(|line| serde_json::from_str::<crate::log::LogEntry>(line).ok());
+    match entries.flatten().find(|entry| !matches!(entry, crate::log::LogEntry::Mac(_)))? {
+        crate::log::LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    }
 }

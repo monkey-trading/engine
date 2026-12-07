@@ -69,8 +69,7 @@ enum Holding {
     Hold,
     /// Take this turn's keys.
     Take(ScheduledTurn),
-    /// Follow the operator in effect, under the turn in effect, if any, until the boundary of this
-    /// member's own next turn, once drawn.
+    /// Follow the operator in effect, under the turn in effect, if any, until its own next turn's boundary, once drawn.
     Follow(Option<ScheduledTurn>, Option<Millis>),
 }
 
@@ -93,10 +92,9 @@ impl Holding {
 }
 
 impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
-    /// Follows the operator in effect until this member holds a turn: the keys for the turn in effect
-    /// are sealed here, or this member takes them with the tail past its copy's tip. With no turn in
-    /// effect while the vault names this release, the node starts as it always has.
-    /// After `TAIL_ATTEMPTS` failed tail handovers the start takes the turn as a node with no copy does.
+    /// Follows the operator in effect until this member holds a turn: the keys for the turn in effect are sealed here,
+    /// or it takes them with the tail past its copy's tip. With no turn in effect while the vault names this release,
+    /// the node starts as it always has; after `TAIL_ATTEMPTS` failed tail handovers, as a node with no copy does.
     /// Error cases:
     /// - none past a configuration error: failed reads, stints and handovers are retried
     pub(crate) async fn until_turn(&mut self) -> anyhow::Result<Turn> {
@@ -153,6 +151,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 }
                 Ok(Kept::Follow) => {}
                 Err(e) if e.downcast_ref::<Stopping>().is_some() => return Ok(Turn::Stop),
+                Err(e) if crate::node::member::standby::unauthenticated_tail(&e) => return Err(e),
                 Err(e) => warn!("the promoted member did not start: {e:#}"),
             }
             let holding = self.holding().await;
@@ -374,8 +373,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 Err(e) => {
                     let coming_up = self.coming_up(boundary).await;
                     match crate::standby::rollback_evidence(&e) {
-                        Some(_) if Box::pin(self.set_aside_tail(replica, operator.enclave)).await => follower = None,
-                        Some(evidence) => self.episodes.rolled_back(&operator.origin, &evidence),
+                        Some(evidence) => Box::pin(self.rolled_back(&mut follower, operator, &evidence)).await,
                         // The turn's member serves only once it has taken the keys: a failure within
                         // `COMING_UP` of the boundary is expected, and pages only once that has passed.
                         None if coming_up => {
@@ -491,9 +489,9 @@ mod tries;
 
 pub(crate) use episodes::Episodes;
 use episodes::Step;
-pub(in crate::node::member) use tries::Stopping;
 pub(crate) use tries::set_copy_aside;
-use tries::{CopyRefused, SourcesFailed, Tries, catch_up, damaged, page_refusal, refused, retry_after};
+pub(in crate::node::member) use tries::{CopyRefused, Stopping};
+use tries::{SourcesFailed, Tries, catch_up, damaged, page_refusal, refused, retry_after};
 
 #[cfg(test)]
 mod tests;

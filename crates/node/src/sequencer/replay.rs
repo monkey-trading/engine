@@ -152,6 +152,14 @@ impl Replay {
         }
     }
 
+    /// This replay, expecting each of `identities`' ML-DSA keys from outside the log (`origin::pq`).
+    pub(crate) fn expecting(mut self, identities: &Identities) -> Self {
+        for (signer, expected) in identities {
+            self.origin.expect(*signer, expected.clone());
+        }
+        self
+    }
+
     /// Retains only the authenticated outstanding tail after the independently finalized anchor.
     pub(super) fn with_recovery(
         domain: Option<CheckpointDomain>,
@@ -260,11 +268,12 @@ impl Replay {
                     })
                     .collect();
                 self.logs_events = c.events.is_some();
-                // Nor the command prefix, which only a node's start and its checks against the chain read.
+                // Nor the command prefix, which only a node's start, its checks against the chain and the seals read.
                 if self.range.is_none() {
                     self.command_prefix =
                         crate::log::extend_command_prefix(self.command_prefix, crate::log::command_digest(c)?);
                     let link = engine_core::eip712::B256::from(self.command_prefix);
+                    self.origin.prefix(link);
                     self.prefix_ring.record(seq, link);
                     let sealer = c.seal.as_ref().map(|seal| seal.signer);
                     self.recent.push_back(live::Link { seq, link, ts: c.sequenced.ts, sealer });
@@ -279,6 +288,11 @@ impl Replay {
                 self.commands += 1;
             }
             LogEntry::Withdrawal(w) => self.apply_withdrawal(w)?,
+            LogEntry::Pq(seal) => self.origin.pq(seal)?,
+            LogEntry::Signer(signer) => self.origin.signer_key(signer)?,
+            // The enclave's own recovery checks its MACs before it replays (`log::journal::frontier`); a copy's are
+            // its writer's, under a key no other node holds.
+            LogEntry::Mac(_) => {}
             LogEntry::Checkpoint(cp) => {
                 // The run of seals before the checkpoint is checked first: it is the earlier fault.
                 self.origin.end_run()?;
@@ -412,13 +426,21 @@ impl Replay {
 }
 
 #[cfg(test)]
-pub(crate) use paths::replay_copy;
-#[cfg(test)]
-pub(crate) use paths::{publish_daily_snapshot, remove_segments_before, replay_path_from, replay_path_from_observing};
-pub(crate) use paths::{replay_copy_from, replay_path_with_authorities};
-pub use paths::{
-    replay_path, replay_path_in_domain, replay_path_with_attested, replay_path_with_trust, replay_with_signer,
+pub(crate) use paths::{
+    publish_daily_snapshot, publish_mid_segment_snapshot, remove_segments_before, replay_copy, replay_path_from,
+    replay_path_from_observing,
 };
+pub(crate) use paths::{replay_copy_from, replay_path_with_attested_expecting, replay_path_with_authorities};
+pub use paths::{
+    replay_path, replay_path_expecting, replay_path_in_domain, replay_path_with_attested, replay_path_with_trust,
+    replay_with_signer,
+};
+
+pub use crate::sequencer::origin::pq::{Coverage, Expected};
+
+/// The ML-DSA keys a replay expects of its signers, from outside the log: an attestation's, the node's own, or a
+/// caller's (`origin::pq`).
+pub type Identities = BTreeMap<AccountId, crate::sequencer::origin::pq::Expected>;
 
 /// Replays `entries`, a whole log held in memory (see `Replay`), its command seals checked at the end of
 /// each run (`SealChecks::RunEnds`).

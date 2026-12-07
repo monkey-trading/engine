@@ -12,7 +12,7 @@ use engine_core::types::AccountId;
 use crate::daily_snapshots::Signed;
 use crate::log::{self, CheckpointDomain, LogEntry, ReplayWorkers, SealChecks, SegmentedLog};
 use crate::sequencer::replay::resumed::SnapshotRefused;
-use crate::sequencer::replay::{Replay, Replayed};
+use crate::sequencer::replay::{Identities, Replay, Replayed};
 
 #[cfg(test)]
 impl Replay {
@@ -80,8 +80,21 @@ pub fn replay_path_with_trust(
     signer: Option<AccountId>,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
+    replay_path_expecting(path, domain, signer, seals, &Identities::new())
+}
+
+/// `replay_path_with_trust`, requiring the ML-DSA seals of each signer `identities` names a key for (`origin::pq`).
+/// Error cases:
+/// - as `replay_path_with_trust`, or the log's seals do not cover it
+pub fn replay_path_expecting(
+    path: &Path,
+    domain: Option<CheckpointDomain>,
+    signer: Option<AccountId>,
+    seals: SealChecks,
+    identities: &Identities,
+) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
-    let mut replay = Replay::with_trust(domain, signer);
+    let mut replay = Replay::with_trust(domain, signer).expecting(identities);
     replay.check_ahead(path, seals);
     let read = if found.is_dir() {
         SegmentedLog::open_ahead(path, |entry| replay.apply(&entry)).map(drop)
@@ -148,15 +161,14 @@ pub(crate) fn replay_path_from_observing(
 }
 
 /// Publishes into `snapshots`, signed by `signing`, the daily snapshot a node writes of the log in `dir` at the
-/// checkpoint `pick` names among its checkpoints of a state with custody finality, given how many there are: the
-/// engine and the replay state a whole replay under `signing`'s key holds there, with no history anchors. Its
-/// listing.
+/// checkpoint `pick` names among its checkpoints of a state with custody finality, given their seqs: the engine and
+/// the replay state a whole replay under `signing`'s key holds there, with no history anchors. Its listing.
 #[cfg(test)]
 pub(crate) fn publish_daily_snapshot(
     dir: &Path,
     snapshots: &Path,
     signing: crate::daily_snapshots::Signing,
-    pick: impl FnOnce(usize) -> usize,
+    pick: impl FnOnce(&[u64]) -> usize,
 ) -> crate::daily_snapshots::Listed {
     use crate::snapshot::sealing::Encoding;
     let signer = AccountId(signing.key.address());
@@ -175,11 +187,49 @@ pub(crate) fn publish_daily_snapshot(
         Ok(())
     })
     .expect("the log replays");
-    let (offset, checkpoint, ts, engine, carried) = held.swap_remove(pick(held.len()));
+    let seqs: Vec<u64> = held.iter().map(|(_, checkpoint, ..)| checkpoint.seq).collect();
+    let (offset, checkpoint, ts, engine, carried) = held.swap_remove(pick(&seqs));
     let (engine, carried, history) =
         (Encoding::Encoded(engine), Encoding::Encoded(carried), crate::daily_snapshots::Pending::none());
     let job = crate::daily_snapshots::Job { offset, checkpoint, ts, engine, carried, history, signing };
     crate::daily_snapshots::publish_now(snapshots, job).expect("the snapshot publishes")
+}
+
+/// `publish_daily_snapshot` at the middle one of the checkpoints a `pq` seal follows in their own segment with no
+/// `signer` entry between (`sealed_after_in_segment`): a replay that goes on from it reads that seal with no
+/// `signer` entry before it, as one from a checkpoint in the middle of a segment of a node's log does.
+#[cfg(test)]
+pub(crate) fn publish_mid_segment_snapshot(
+    dir: &Path,
+    snapshots: &Path,
+    signing: crate::daily_snapshots::Signing,
+) -> crate::daily_snapshots::Listed {
+    let sealed = sealed_after_in_segment(dir);
+    publish_daily_snapshot(dir, snapshots, signing, |held| {
+        let fit: Vec<usize> = (0..held.len()).filter(|at| sealed.contains(&held[*at])).collect();
+        assert!(!fit.is_empty(), "no checkpoint of the log is followed by a seal in its own segment");
+        fit[fit.len() / 2]
+    })
+}
+
+/// The seqs of the checkpoints in the completed segments of the log in `dir` that a `pq` seal follows in their own
+/// segment with no `signer` entry between.
+#[cfg(test)]
+fn sealed_after_in_segment(dir: &Path) -> BTreeSet<u64> {
+    let mut sealed = BTreeSet::new();
+    for listed in crate::log::Manifest::load(dir).expect("the manifest").segments.iter() {
+        let mut after = None;
+        let bytes = fs::read(dir.join(&listed.file)).expect("a segment file");
+        for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            match serde_json::from_slice(line).expect("a log entry") {
+                LogEntry::Checkpoint(checkpoint) => after = Some(checkpoint.seq),
+                LogEntry::Signer(_) => after = None,
+                LogEntry::Pq(_) => sealed.extend(after.take()),
+                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) => {}
+            }
+        }
+    }
+    sealed
 }
 
 /// Removes from the log directory `dir` every segment file before the one holding seq `seq`, leaving the manifest
@@ -205,7 +255,21 @@ pub fn replay_path_with_attested(
     attested: BTreeSet<AccountId>,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
-    replay_attested(path, Replay::with_attested(domain, attested.clone()), attested, seals)
+    replay_path_with_attested_expecting(path, domain, attested, seals, &Identities::new())
+}
+
+/// `replay_path_with_attested`, requiring the ML-DSA seals of each signer `identities` names a key for.
+/// Error cases:
+/// - as `replay_path_with_attested`, or the log's seals do not cover it
+pub(crate) fn replay_path_with_attested_expecting(
+    path: &Path,
+    domain: Option<CheckpointDomain>,
+    attested: BTreeSet<AccountId>,
+    seals: SealChecks,
+    identities: &Identities,
+) -> anyhow::Result<Replayed> {
+    let replay = Replay::with_attested(domain, attested.clone()).expecting(identities);
+    replay_attested(path, replay, attested, seals)
 }
 
 /// Replays a copy of another node's log, which an archive or a predecessor supplied, as
@@ -213,16 +277,18 @@ pub fn replay_path_with_attested(
 /// `attested` (`Replay::copy`, and `require_attested` for the tail no checkpoint covers): a copy that
 /// dropped or replaced a seal is refused, so a copy that replays commits to its writer's cumulative
 /// command prefix. Every seal is checked in full, ahead of the replay by `workers`, since the prefix
-/// reads each seal's bytes.
+/// reads each seal's bytes. The signers `identities` names have their `pq` seals required under the keys it gives,
+/// from outside the copy (`Replay::expecting`).
 /// Error cases:
 /// - as `replay_path_with_attested`, or a command carries no seal by one of `attested`
 pub(crate) fn replay_copy(
     path: &Path,
     domain: CheckpointDomain,
     attested: BTreeSet<AccountId>,
-    workers: ReplayWorkers,
+    (workers, identities): (ReplayWorkers, &Identities),
 ) -> anyhow::Result<Replayed> {
-    replay_attested(path, Replay::copy(domain, attested.clone()), attested, SealChecks::Every(workers))
+    let replay = Replay::copy(domain, attested.clone()).expecting(identities);
+    replay_attested(path, replay, attested, SealChecks::Every(workers))
 }
 
 /// `replay_copy` of the copy in the log directory at `path`, going on from `start`, a daily snapshot whose
@@ -238,13 +304,13 @@ pub(crate) fn replay_copy_from(
     path: &Path,
     domain: CheckpointDomain,
     attested: BTreeSet<AccountId>,
-    workers: ReplayWorkers,
+    (workers, identities): (ReplayWorkers, &Identities),
 ) -> anyhow::Result<(Replayed, Option<u64>)> {
     let Some(start) = start else {
-        return replay_copy(path, domain, attested, workers).map(|replayed| (replayed, None));
+        return replay_copy(path, domain, attested, (workers, identities)).map(|replayed| (replayed, None));
     };
     let (file, seq) = (start.path.clone(), start.snapshot.offset.seq);
-    let replay = Replay::copy(domain, attested.clone());
+    let replay = Replay::copy(domain, attested.clone()).expecting(identities);
     match replay.replay_after(start, path, SealChecks::Every(workers), |_| Ok(())) {
         Ok((replay, _)) => Ok((attested_end(replay.finish(), path, &attested)?, Some(seq))),
         Err(refused) if refused.is::<SnapshotRefused>() => {
@@ -254,7 +320,7 @@ pub(crate) fn replay_copy_from(
                 "the replay of the copy does not go on from daily snapshot {}: {refused:#}; the whole copy replays",
                 file.display()
             );
-            replay_copy(path, domain, attested, workers).map(|replayed| (replayed, None))
+            replay_copy(path, domain, attested, (workers, identities)).map(|replayed| (replayed, None))
         }
         Err(refused) => Err(refused),
     }
@@ -301,13 +367,13 @@ fn attested_end(replayed: Replayed, path: &Path, attested: &BTreeSet<AccountId>)
 pub(crate) fn replay_path_with_authorities(
     path: &Path,
     domain: CheckpointDomain,
-    signer: AccountId,
+    (signer, identities): (AccountId, &Identities),
     parent: crate::log::CheckpointParent,
     authorities: crate::checkpoints::SignerHistory,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
-    let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent);
+    let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent).expecting(identities);
     replay.set_authorities(authorities)?;
     replay.check_ahead(path, seals);
     let mut anchored = !parent.has_checkpoint;

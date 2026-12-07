@@ -40,6 +40,16 @@ replaces a failed operator within minutes, as
    with `setSigner`, after the timelock's 3-day delay. The trading server then resumes at the last
    checkpoint that the old key signed.
 
+The copy a standby or a rotation-set member goes on from stands only under the outgoing operator's identity as
+its own followers checked it, never as the copy alone shows it. With the operator's ML-DSA key checked, the
+copy must hold that operator's `pq` seals, and one that holds none is refused: its seals were stripped, or the
+operator failed before its first. With an identity checked that names no ML-DSA key, the alpha deployment's,
+the copy's last command stands as it did before the seals. With no identity checked, a promoted member builds
+its copy again under the key a follower of it checked, and refuses the promotion, under Critical
+`promotion_start_refused`, when it holds none; the next promotion passes it. A member seals the key its followers
+checked with its standby keys, so a member restarted while the operator is down still holds it, until the vault's
+signer epoch moves past it to an epoch other than the one the member's own promotion opened.
+
 From step 1 to step 5, the vault accepts no checkpoint and no withdrawal is authorised. The vault's
 `exitPeriod`, 14 days at launch, counts from the last checkpoint throughout. The 3 days of the
 liveness timeout and the 3 days of the timelock's delay leave about a week of margin. **A standby

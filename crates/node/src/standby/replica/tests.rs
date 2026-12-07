@@ -138,11 +138,13 @@ async fn a_tail_goes_on_from_an_entry_past_the_tips_command() {
             (offset, entry)
         })
         .collect();
-    let split = offsets
+    let head = follower.head().unwrap();
+    let command = offsets.iter().position(|(offset, entry)| *offset > head && matches!(entry, LogEntry::Command(_)));
+    let split = offsets[command.expect("a command past the copy") + 1..]
         .iter()
-        .find(|(offset, entry)| *offset > Offset::start_of(tip) && !matches!(entry, LogEntry::Command(_)))
+        .find(|(_, entry)| !matches!(entry, LogEntry::Command(_)))
         .map(|(offset, _)| *offset)
-        .expect("a checkpoint past the tip");
+        .expect("an entry past a command past the copy");
     let page = |from: Offset, through: Offset| {
         let mut bytes = Vec::new();
         for (_, entry) in offsets.iter().filter(|(offset, _)| *offset > from && *offset <= through) {
@@ -181,7 +183,10 @@ async fn a_reopened_follower_serves_the_entries_it_replayed() {
         .filter(|(offset, _)| *offset > Offset::start_of(1))
         .collect();
     assert!(!held.is_empty());
-    assert_eq!(copy.entries_after(Some(Offset::start_of(1))), held, "the reopened copy serves what it holds");
+    // A page is bounded: it serves the first of them.
+    let served = copy.entries_after(Some(Offset::start_of(1)));
+    assert!(!served.is_empty());
+    assert_eq!(served, held[..served.len()], "the reopened copy serves what it holds");
 }
 
 /// What a follower takes after its link was made joins the entries the link's ring was given, so the ring
@@ -210,8 +215,11 @@ async fn a_followers_link_serves_the_entries_it_took_without_a_hole() {
         })
         .filter(|(offset, _)| *offset > after)
         .collect();
-    assert_eq!(copy.entries_after(Some(after)), taken, "the ring was given what the copy took");
-    assert_eq!(copy.entries(Some(after)).await.unwrap(), taken);
+    // A page is bounded: it serves the first of them.
+    let served = copy.entries_after(Some(after));
+    assert!(!served.is_empty());
+    assert_eq!(served, taken[..served.len()], "the ring was given what the copy took");
+    assert_eq!(copy.entries(Some(after)).await.unwrap(), served);
 }
 
 /// Entries that start the log take onto an empty copy and onto no other.
@@ -276,7 +284,9 @@ async fn a_link_made_after_the_copy_took_entries_never_serves_a_ring_with_a_hole
     follower.link_with(copy.clone());
     assert!(follower.take_tail(log[split - 1].0, &lines(&log[split..])).unwrap() > 0);
     assert_eq!(copy.entries_after(Some(after)), Vec::new(), "no ring is served across the entries it lacks");
-    assert_eq!(copy.entries(Some(after)).await.unwrap(), log, "the copy's log serves them");
+    let served = copy.entries(Some(after)).await.unwrap();
+    assert!(!served.is_empty());
+    assert_eq!(served, log[..served.len()], "the copy's log serves them, a page at a time");
 }
 
 /// An empty copy takes the log's first entries, sealed by a key an earlier signer change replaced, once
@@ -346,6 +356,8 @@ async fn a_reopened_copy_takes_the_next_page_sealed_by_a_recorded_signer() {
 async fn a_cut_copy_takes_the_commands_it_dropped_again_from_the_stream() {
     let operator = scratch_dir("replica-cut-refill-operator");
     crate::standby::tests::ticks(&operator, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the resealed tail first.
+    crate::test_support::strip_journal(&operator);
     let uncovered = |dir: &std::path::Path| {
         let entries = log_entries(dir);
         let from = entries.iter().rposition(|entry| matches!(entry, LogEntry::Checkpoint(_))).unwrap();
@@ -416,7 +428,7 @@ fn reseal(dir: &std::path::Path, key: &EnclaveKey, seqs: &[u64]) {
                 LogEntry::Checkpoint(checkpoint) => {
                     link = crate::log::command_seal::checkpoint_link(&checkpoint).unwrap()
                 }
-                LogEntry::Withdrawal(_) => {}
+                LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
             }
         }
         crate::test_support::rewrite_command(dir, *seq, |command| {
@@ -462,3 +474,6 @@ fn log_entries_after(dir: &std::path::Path, altered: &str, last: u64) -> Vec<Log
     }
     entries
 }
+
+mod confirms;
+mod keys;

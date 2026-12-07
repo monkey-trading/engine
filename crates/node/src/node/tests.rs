@@ -122,7 +122,14 @@ async fn a_genesis_cut_short_stops_the_node_before_it_writes_to_the_log() {
     let refused = timeout(Duration::from_secs(10), run(cfg, telemetry)).await.expect("the node stops in time");
     let err = refused.expect_err("genesis did not finish");
     assert!(format!("{err:#}").contains("did not reach the checkpoint after its house capital credit"), "{err:#}");
-    assert_eq!(files(&dir), before, "the log is as it was found");
+    // The start cuts only the genesis's last batch, which no journal MAC of its own covers, and writes nothing.
+    let changed: Vec<_> = files(&dir).into_iter().filter(|(name, bytes)| before.get(name) != Some(bytes)).collect();
+    let cut = |(name, bytes): &(String, Vec<u8>)| before.get(name).is_some_and(|was| was.starts_with(bytes));
+    assert!(
+        changed.iter().all(cut),
+        "the start wrote to the log: {:?}",
+        changed.iter().map(|c| &c.0).collect::<Vec<_>>()
+    );
 }
 
 /// A genesis the engine would reject, in a config that skipped validation, stops the node with a
@@ -303,7 +310,7 @@ pub(crate) async fn read_log_and_history_recording(
     let scratch = marks_store(cfg)?;
     let (log, plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        key,
+        (key, None),
         (parent, std::future::ready(None)),
         async |_| Ok(Default::default()),
         &scratch,
@@ -326,11 +333,13 @@ pub(crate) async fn read_log_and_history_observe(
     // Outside `cfg.history.dir`: refused-startup byte-preservation snapshots cover that dir.
     let scratch = marks_store(cfg)?;
     let key = Arc::new(crate::tee::EnclaveKey::test_key());
+    // The replay holds the enclave's own seals to its key, as `recover`'s signer history does.
+    let own = crate::checkpoints::SignerHistory { own_pq: Some(key.pq_public_key().clone()), ..Default::default() };
     let (log, plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        &key,
+        (&key, None),
         (parent, std::future::ready(None)),
-        async |_| Ok(Default::default()),
+        async |_| Ok(own.clone()),
         &scratch,
         &crate::test_support::stats(),
         &mut observe,
@@ -348,7 +357,7 @@ async fn read_refusing_signer_history(cfg: &NodeConfig) -> anyhow::Result<Replay
     let stats = crate::test_support::stats();
     let (log, _plan, _pending) = super::read_log_and_history_authorities(
         cfg,
-        &key,
+        (&key, None),
         (None, std::future::ready(None)),
         refused,
         &marks,

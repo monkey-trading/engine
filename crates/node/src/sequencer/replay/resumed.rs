@@ -59,6 +59,7 @@ impl Replay {
                 let held = matches!(&entry, LogEntry::Checkpoint(held) if *held == checkpoint);
                 at_checkpoint = Some(held);
                 ensure!(held, "the log holds another entry at {offset} than the daily snapshot's checkpoint");
+                replay.origin.journal(&entry, Some(offset));
                 return Ok(());
             }
             observe(&entry)?;
@@ -264,6 +265,7 @@ impl<'a> Window<'a> {
                     "the withdrawal entry at seq {seq} names a checkpoint at {named} the log does not hold before it"
                 );
             }
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     }

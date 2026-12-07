@@ -4,10 +4,7 @@
 //! copy takes, before the copy does, and is the authority a start from the copy uses: the files are not
 //! read again, so a host that alters them after the build changes nothing the start relies on.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
@@ -20,14 +17,9 @@ use super::follow::{ReplicaRefused, follow, follow_until};
 use super::operator::Followed;
 use super::operator_key::OperatorKeys;
 use crate::config::NodeConfig;
-use crate::history::derived::RowsStore;
-use crate::history::marks::fold::MarkFold;
 use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, offset_of};
-use crate::log_check::answer::CheckedHeads;
-use crate::log_heads::Head;
 use crate::sequencer::ReplayedLog;
 use crate::sequencer::replay::LiveReplay;
-use crate::stats::Stats;
 
 /// How long `follow_during` waits before following again after a stint the operator ended.
 const FOLLOW_PAUSE: Duration = Duration::from_millis(100);
@@ -58,10 +50,6 @@ pub(crate) struct Follower {
     keys: Option<OperatorKeys>,
 }
 
-/// What a replica records as it applies entries: the dashboard record, the folded marks, the checkpoints it
-/// verified and the store of each command's derived rows.
-pub(crate) type Records = (Option<Stats>, Option<Rc<RefCell<MarkFold>>>, Option<CheckedHeads>, Option<Arc<RowsStore>>);
-
 impl Follower {
     /// Opens the copy in `dir` and builds its replica by replaying it as it is read: commands sealed,
     /// checkpoints and typed withdrawals signed, by one of `signers`, the vault's recorded signers,
@@ -78,7 +66,7 @@ impl Follower {
         domain: CheckpointDomain,
         enclave: AccountId,
         signers: BTreeSet<AccountId>,
-        stats: Option<Stats>,
+        stats: Option<crate::stats::Stats>,
         mut observe: impl FnMut(&LogEntry),
     ) -> anyhow::Result<Self> {
         let observe = |entry: &LogEntry| {
@@ -92,7 +80,7 @@ impl Follower {
             domain,
             enclave,
             signers,
-            (stats, None, None, None),
+            (stats, None, None, None, Vec::new(), None),
             (None, &[]),
             None,
             observe,
@@ -133,7 +121,7 @@ impl Follower {
         let fresh = || {
             let mut replica = LiveReplay::new(domain, signers.clone());
             keep.iter().for_each(|seq| replica.keep(*seq));
-            recording(replica, &records)
+            recording_from(replica, &records, None)
         };
         let (copy, ids) = ((dir, segment_commands, workers), (domain, enclave, signers.clone()));
         Self::open_starting(copy, ids, fresh, &records, (posted, keep), snapshot, observe)
@@ -317,10 +305,23 @@ impl Follower {
         for retained in self.replica.retained_links() {
             link.linked(retained.seq, retained.link, retained.sealer);
         }
-        if let Some((seq, head)) = self.tip() {
-            link.durable(crate::log_heads::Head { seq, link: head }, self.replica.tip_sealer());
+        if let Some((head, sealer)) = self.final_tip() {
+            link.durable(head, sealer);
         }
         self.link = Some(link);
+    }
+
+    /// The copy's last command a member may confirm, with its sealer: its tip while its signer has written no seal,
+    /// as a release from before the seals, and from its first seal on the last command a seal names with no command
+    /// between them, the entries after it provisional.
+    fn final_tip(&self) -> Option<(crate::log_heads::Head, Option<AccountId>)> {
+        let sealer = self.replica.tip_sealer();
+        if sealer.is_some_and(|sealer| self.replica.seals(&sealer)) {
+            let clean = self.replica.clean()?;
+            return Some((crate::log_heads::Head { seq: clean.seq, link: clean.prefix }, sealer));
+        }
+        let (seq, head) = self.tip()?;
+        Some((crate::log_heads::Head { seq, link: head }, sealer))
     }
 
     /// Takes a tail: the JSON lines in `bytes`, the entries another log holds after the entry at
@@ -368,10 +369,10 @@ impl Follower {
                                 self.replica.head_link(),
                                 command.seal.as_ref().map(|seal| seal.signer),
                             );
-                            last = Some((
-                                Head { seq: command.sequenced.seq, link: self.replica.head_link() },
-                                command.seal.as_ref().map(|seal| seal.signer),
-                            ));
+                        }
+                        // A page confirms what the stream does (`final_head`).
+                        if let Some(head) = super::follow::final_head(&self.replica, &entry) {
+                            last = Some(head);
                         }
                     }
                     None => self.forget_opened(),
@@ -411,6 +412,13 @@ impl Follower {
         self.writer.sync().context("syncing the copy")
     }
 
+    /// Settles the replica's cover as a replay of the copy to its end does (`LiveReplay::settle_cover`).
+    /// Error cases:
+    /// - see `LiveReplay::settle_cover`
+    pub(crate) fn settle_cover(&mut self, whole: bool) -> anyhow::Result<()> {
+        self.replica.settle_cover(whole)
+    }
+
     /// The copy as a recovered log under the standby key a promotion installed (see
     /// `LiveReplay::into_promoted_log`).
     /// Error cases:
@@ -422,6 +430,11 @@ impl Follower {
         posted: Option<u64>,
     ) -> anyhow::Result<ReplayedLog> {
         self.replica.into_promoted_log(self.writer, parent, signer, posted)
+    }
+
+    /// The digest of the copy's lines through its last one (`log::journal::lines`), as its writer took them, if known.
+    pub(crate) fn lines(&self) -> Option<B256> {
+        self.writer.lines().digest()
     }
 
     /// The copy as a recovered log, its writer open at its end (see `LiveReplay::into_log`).
@@ -437,43 +450,11 @@ impl Follower {
     }
 }
 
-/// `replica`, recording what `records` names as it applies each entry (see `Follower::open_pinned`).
-fn recording(replica: LiveReplay, records: &Records) -> LiveReplay {
-    recording_from(replica, records, None)
-}
-
-/// `recording`, its dashboard record put at `record`, the one a daily snapshot the replica starts from carries
-/// (`Stats::restore`), or started over when there is none.
-fn recording_from(
-    mut replica: LiveReplay,
-    (stats, marks, checked, rows): &Records,
-    record: Option<crate::stats::Record>,
-) -> LiveReplay {
-    match (stats, record) {
-        (Some(stats), Some(record)) => {
-            stats.restore(record);
-            replica.record_stats_continuing(stats.clone());
-        }
-        (Some(stats), None) => replica.record_stats_with(stats.clone()),
-        (None, _) => {}
-    }
-    if let Some(checked) = checked {
-        replica.record_checked_with(checked.clone());
-    }
-    if let Some(rows) = rows {
-        replica.store_rows_in(rows.clone());
-    }
-    if let Some(marks) = marks {
-        // Each build folds the copy's marks from its start, and none of a tail an earlier one dropped.
-        marks.borrow_mut().restart();
-        let marks = marks.clone();
-        replica.sample_marks_with(Box::new(move |market, ts, mark| marks.borrow_mut().sample(market, ts, mark)));
-    }
-    replica
-}
-
 mod build;
 mod keys;
+mod records;
+use records::recording_from;
+pub(crate) use records::{Expect, Records};
 mod rows;
 #[cfg(test)]
 mod seeded;

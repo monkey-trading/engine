@@ -39,6 +39,9 @@ async fn dev_scenario_authenticated_history_and_paired_restart_preserve_all_publ
     }
     writer.sync().unwrap();
     drop(writer);
+    // The node took the log by a handover, as one from a release before the journal reaches it, and ended it with
+    // its own MAC at its first start.
+    crate::test_support::end_with_mac(&cfg.node.log_dir);
     let clock = Arc::new(TestClock::at(last_ts + 1_000));
     // The node resumes under the genesis the reference log finished, with a ceiling for each market it lists.
     cfg.genesis.close_spread_ceilings = crate::sequencer::fixture_tests::ceilings_for(&reference);

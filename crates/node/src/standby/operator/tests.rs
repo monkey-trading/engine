@@ -11,7 +11,7 @@ use engine_core::command::Command;
 
 use super::*;
 use crate::checkpoints::{Takeover, VaultState};
-use crate::log::{Checkpoint, LogEntry};
+use crate::log::Checkpoint;
 use crate::test_support::{TestSequencer, dev_config, log_entries, scratch_dir};
 
 /// Under rotation the follower follows the candidate the registry names in effect, at its
@@ -130,7 +130,8 @@ async fn a_takeover_replays_the_copy_against_the_vaults_signers_whatever_the_swi
         node.submit(Command::Tick).await;
     }
     node.stop().await;
-    let Some(LogEntry::Checkpoint(last)) = log_entries(&dir).pop() else { panic!("the log ends at a checkpoint") };
+    let last =
+        crate::test_support::final_checkpoint(&log_entries(&dir)).cloned().expect("the log ends at a checkpoint");
     let takeover = Takeover { seq: last.seq, root: last.root.clone(), signer };
     let (mut cfg, section) = (dev_config(), standby());
     let registry = Registry { hostname: Mutex::new("a.operator.example".into()), signer };
@@ -142,7 +143,7 @@ async fn a_takeover_replays_the_copy_against_the_vaults_signers_whatever_the_swi
         let copy = (dir, None);
         super::super::finalize(
             &archive,
-            (domain, signers, Default::default()),
+            (domain, (signers, Default::default()), Default::default()),
             &origins,
             copy,
             (&takeover, Default::default()),

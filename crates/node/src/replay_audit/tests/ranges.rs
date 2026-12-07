@@ -37,7 +37,7 @@ fn withdrawals_that_name_what_came_before_their_range_replay_as_the_whole_log_do
     let whole = crate::sequencer::replay_path_with_authorities(
         &ranged.dir,
         ranged.domain,
-        signer,
+        (signer, &Default::default()),
         parent,
         authorities.clone(),
         seals(),
@@ -94,7 +94,7 @@ fn a_snapshot_after_the_finalized_checkpoint_starts_no_range() {
     let whole = crate::sequencer::replay_path_with_authorities(
         &ranged.dir,
         ranged.domain,
-        signer,
+        (signer, &Default::default()),
         parent,
         authorities.clone(),
         seals(),
@@ -194,6 +194,8 @@ impl Ranged {
     fn history_through(&self, last: usize) -> (CheckpointParent, crate::checkpoints::SignerHistory) {
         let anchor = checkpoint_parent(&self.checkpoints[last]);
         let history = crate::checkpoints::SignerHistory {
+            own_pq: None,
+            own_journal: None,
             checkpoints: self.checkpoints[..=last].iter().map(|cp| accepted(cp, 1)).collect(),
             epochs: [(1, AccountId(self.key.address()))].into(),
         };

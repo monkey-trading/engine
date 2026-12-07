@@ -7,27 +7,36 @@ mod covered;
 mod dev_config;
 pub(crate) mod events;
 mod guaranteed;
+mod journal;
 mod operator;
 mod ports;
+mod promoted;
 mod readers;
 mod rewrite;
 mod scratch;
 mod staking_rpc;
+mod waits;
 pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_everywhere, capture_field};
 pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
+pub use journal::{
+    end_with_mac, final_checkpoint, forge_command, is_journal, last_written, sealed_ticks, without_journal,
+};
 pub use operator::{
     DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,
 };
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
-    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer, unprefixed,
-    upper_case, upper_case_seal,
+    cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, plant_signer_entry,
+    plant_signer_entry_before, plant_signer_entry_before_entry, replace_last_seal, respell_first_seal, rewrite_command,
+    rewrite_last_checkpoint_signer, strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key,
+    swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;
+pub use waits::{DEV_EXIT_SCHEDULE, LOADED_WAIT, assert_a_dropped_read_keeps_its_permit, keep_time_fresh, wait_for};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,12 +50,10 @@ use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use engine_core::{Engine, Fixed};
-use futures_util::FutureExt;
 use k256::ecdsa::SigningKey;
 use k256::elliptic_curve::Generate;
-use tokio::sync::{Semaphore, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
 
 mod history;
 pub use history::TestHistory;
@@ -125,6 +132,25 @@ impl TestSequencer {
         Self::boot_in(dir, stream_capacity, clock, (genesis, ceilings), ProtocolVersion::LATEST, Some(daily))
     }
 
+    /// As `start`, on a sequencer that writes no journal entries: a stand-in for a release from before them, on a
+    /// fresh log.
+    pub fn start_before_journal(dir: &Path, stream_capacity: usize) -> Self {
+        Self::preparing(dir, stream_capacity, Sequencer::write_no_journal)
+    }
+
+    /// As `start`, sealing at every batch's end: a log of a seal a command, as many seconds of flow would write.
+    pub fn start_sealing_every_batch(dir: &Path, stream_capacity: usize) -> Self {
+        Self::preparing(dir, stream_capacity, Sequencer::seal_every_batch)
+    }
+
+    /// As `start`, its sequencer prepared by `prepare` before its first command.
+    fn preparing(dir: &Path, stream_capacity: usize, prepare: impl FnOnce(&mut Sequencer)) -> Self {
+        let genesis = dev_config().genesis;
+        let (commands, ceilings) = (genesis_commands(&genesis), genesis.close_spread_ceilings);
+        let version = ProtocolVersion::LATEST;
+        Self::booting(dir, stream_capacity, Arc::new(SystemClock), (commands, ceilings), version, (None, prepare))
+    }
+
     /// As `start`, activating `V18`: a version that signs each withdrawal when it is approved, as logs
     /// written before `V22` do.
     pub fn start_v18(dir: &Path, stream_capacity: usize) -> Self {
@@ -175,6 +201,18 @@ impl TestSequencer {
         version: ProtocolVersion,
         daily: Option<&Path>,
     ) -> Self {
+        Self::booting(dir, stream_capacity, clock, (genesis, ceilings), version, (daily, |_| {}))
+    }
+
+    /// `boot_in`, with `prepare` run on the recovered sequencer before anything is sequenced.
+    fn booting(
+        dir: &Path,
+        stream_capacity: usize,
+        clock: Arc<dyn Clock>,
+        (genesis, ceilings): (Vec<Command>, Vec<CloseSpreadCeiling>),
+        version: ProtocolVersion,
+        (daily, prepare): (Option<&Path>, impl FnOnce(&mut Sequencer)),
+    ) -> Self {
         let (stream, _) = broadcast::channel(stream_capacity);
         let (withdrawals_tx, withdrawals) = mpsc::unbounded_channel();
         let (manifest_tx, manifest) = watch::channel(Manifest::default());
@@ -188,6 +226,7 @@ impl TestSequencer {
         };
         let metrics = cfg.metrics.clone();
         let mut seq = Sequencer::recover(cfg, key, stream.clone(), withdrawals_tx).expect("sequencer recovers");
+        prepare(&mut seq);
         let stats = stats();
         seq.track_stats(stats.clone());
         let derived = seq.derived_rows();
@@ -247,49 +286,6 @@ impl TestSequencer {
                 return seq;
             }
             self.submit(Command::Tick).await;
-        }
-    }
-}
-
-/// Polls `read` once, so that it takes one of `permits` and starts blocking work that cannot finish
-/// yet, then drops it: the blocking work must keep the permit until `release` lets it end. It
-/// releases before asserting, so a failure never leaves the work blocked.
-pub async fn assert_a_dropped_read_keeps_its_permit(permits: &Semaphore, read: impl Future, release: impl FnOnce()) {
-    let free = permits.available_permits();
-    let mut read = Box::pin(read);
-    let waiting = (&mut read).now_or_never().is_none();
-    drop(read);
-    let held = free - permits.available_permits();
-    release();
-    assert!(waiting, "the read waits on its blocking work");
-    assert_eq!(held, 1, "the blocking work still holds the permit");
-    let every = u32::try_from(free).expect("few permits");
-    let back = timeout(Duration::from_secs(10), permits.acquire_many(every)).await;
-    drop(back.expect("the permit comes back once the work ends").expect("the semaphore is open"));
-}
-
-/// How long a test waits for work that finishes in seconds on an idle machine. A wait ends the
-/// moment its condition holds, so the ceiling only bounds a hang on a loaded runner.
-pub const LOADED_WAIT: Duration = Duration::from_secs(180);
-/// The vault's exit period, claim window and deposit staleness, in seconds, for local scenarios
-/// that do not exercise the exit: thirty days each, longer than any of them waits.
-pub const DEV_EXIT_SCHEDULE: (u64, u64, u64) = (2_592_000, 2_592_000, 2_592_000);
-
-/// Awaits `condition` for up to `LOADED_WAIT`, panicking with `what` it waited for on a miss.
-pub async fn wait_for<T>(what: &str, condition: impl Future<Output = T>) -> T {
-    timeout(LOADED_WAIT, condition).await.unwrap_or_else(|_| panic!("gave up after {LOADED_WAIT:?} waiting for {what}"))
-}
-
-/// Hands the sequencer a fresh system-clock time sample every second until it stops, so a test that
-/// outlasts the sequencer's no-sample grace on a loaded machine is not refused its stamps. It holds
-/// only a weak sender, so it never keeps the sequencer's queue open.
-pub async fn keep_time_fresh(tx: mpsc::WeakSender<Request>) {
-    let mut every = tokio::time::interval(Duration::from_secs(1));
-    loop {
-        every.tick().await;
-        let Some(tx) = tx.upgrade() else { return };
-        if tx.send(Request::TimeSample(trusted_now())).await.is_err() {
-            return;
         }
     }
 }

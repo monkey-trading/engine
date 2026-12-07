@@ -12,6 +12,7 @@ use crate::config::NodeConfig;
 use crate::daily_snapshots::{Signed, open_signed};
 use crate::handover::{Finalized, copy_start};
 use crate::log::CheckpointDomain;
+use crate::sequencer::{Expected, Identities};
 use crate::standby::operator::{Followed, copy_signers};
 
 /// What a check of the copy trusts.
@@ -21,6 +22,20 @@ pub(in crate::standby) struct Trust {
     /// The daily snapshot the check goes on from, whose checkpoint the copy holds; none for a check of the whole
     /// copy.
     pub start: Option<Signed>,
+    /// What the check expects of the followed operator's ML-DSA key, from the standby's config (`identities`).
+    pub identities: Identities,
+}
+
+/// What a standby's replays of its copy expect of `operator`'s ML-DSA key, from `[standby]` and never from the copy:
+/// the key its `signer` entry gives under `pq_key_id`, or none for the alpha deployment's classical operator. A node
+/// with no `[standby]` expects none.
+pub(in crate::standby) fn identities(cfg: &NodeConfig, operator: AccountId) -> Identities {
+    let Some(standby) = cfg.standby.as_ref() else { return Identities::new() };
+    let expected = match standby.pq_key_id {
+        Some(id) => Expected::KeyId(id.0),
+        None => Expected::Classical,
+    };
+    [(operator, expected)].into()
 }
 
 /// What a check of the copy in `dir` trusts, read from `chain` for `operator`: the signers, and the daily
@@ -48,7 +63,7 @@ pub(in crate::standby) async fn read_trust(
         },
     };
     let start = copy_start(snapshots, dir, (domain, &signers), finalized.as_ref()).await;
-    Ok(Trust { signers, start })
+    Ok(Trust { signers, start, identities: identities(cfg, operator.enclave) })
 }
 
 /// The daily snapshot at `path`, which a replay already went on from, opened again for another replay, as

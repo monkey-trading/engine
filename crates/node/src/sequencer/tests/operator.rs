@@ -108,7 +108,7 @@ fn a_log_claiming_an_unsigned_operator_command_applied_after_funds_does_not_repl
 #[test]
 fn recovery_admits_the_key_the_finalised_registry_installed_before_the_log_mirrors_it() {
     let (dir, clock) = staked_log("installed-admission", Some(FRONTIER));
-    let written = log_entries(&dir).len();
+    let written = without_journal(log_entries(&dir)).len();
     let recorded = crate::test_support::classical_dev_operator();
     let key = address(INSTALLED_SEED);
     let installed = Operator { address: key, ..recorded };
@@ -128,7 +128,7 @@ fn recovery_admits_the_key_the_finalised_registry_installed_before_the_log_mirro
     let seq = recover_installed(&dir, clock.clone(), installed, seated(key, FRONTIER)).unwrap();
     assert_eq!(seq.engine.operator(), Some(&recorded), "the log keeps its key until the mirror's notice runs");
     drop(seq);
-    assert_eq!(log_entries(&dir).len(), written);
+    assert_eq!(without_journal(log_entries(&dir)).len(), written);
 
     // A log whose scan records no frontier time cannot tell a seating it has not mirrored.
     let (dir, clock) = staked_log("installed-admission-unscanned", None);

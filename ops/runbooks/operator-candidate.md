@@ -1304,6 +1304,43 @@ sequencing from its copy at once if the copy holds the outgoing epoch's latest h
 latest checkpoint that the promotion fixed. `promotion_start_refused` pages a copy that cannot
 start, and the next promotion passes over that member.
 
+Once the outgoing operator's log carries ML-DSA seals, the promoted trading server first cuts its copy
+back to the outgoing signer's last `pq` seal that no command separates from the command it names. A
+log head, a member's confirmation and the promotion's own head stand only at such a seal, so the cut
+keeps every command a member confirmed, and every run of commands in the log ends on its signer's
+seal. It drops the failed operator's commands after that seal: up to about 5 seconds of them under
+flow, since the operator holds such a seal into place at least that often, and about a second when it is
+quiet. Those commands were acknowledged to clients, but nothing shows that the operator's ML-DSA key
+covered them, so they cannot stand in a log whose every signer's run must end on its own seal. Every
+other member and standby that holds them cuts its copy back to the same seal once the promoted server's
+log does not hold them, and follows on without paging `operator_log_rollback`. A copy that holds a later
+seal the promoted server's log contradicts still pages it.
+
+The promoted trading server holds the outgoing operator to the identity its followers checked. With that
+operator's ML-DSA key checked, the copy must hold that operator's `pq` seals, verified under the key: a `signer`
+entry that names the key is not a seal. The copy must also stand as a replay of the whole copy would: every run of
+the outgoing operator's commands is covered by its seals, and the copy ends on its last seal that no command
+separates from the command it names. `promotion_start_refused` pages a copy that fails any of these checks.
+
+A promoted trading server's restart checks its copy's tail as any start does, from the checkpoint the
+promotion fixed, the vault's latest checkpoint or its own seals, whichever is latest in its copy. It cuts what
+its own journal MACs do not cover, unless the vault's checkpoint, the posted log head, the head the promotion
+fixed or the copy's end the promotion sealed names it. Then it refuses under Critical `log_tail_unauthenticated`
+and stops. Before its first command, the server writes nothing to its copy, so a restart there finds no MAC of
+its own: the promotion seals the end of the copy it verified with the keys it reseals, in the same write after
+which a restart resumes the promotion, and the restart keeps the copy through that end. A restart never drops
+the outgoing operator's commands that the promotion kept. A copy the host cut short of that end, even back to the
+line of a checkpoint the vault holds, refuses the restart under Critical `log_tail_unauthenticated`, before the
+replay or after it, and the server stops. The next promotion passes it.
+
+Neither that end nor a MAC binds the outgoing operator's `signer` entries or `pq` seals, so the promotion seals
+the outgoing operator's checked identity with the keys too. Every restart holds the copy's entries and seals of
+that operator to the sealed identity. The copy must hold that operator's seals, and each run of its commands must be
+covered by them, even once the server has written after them. While the copy ends on that operator's command, the
+restart requires the copy to end on its seal. A copy that fails one of these checks, holds a line that is no entry, or
+lacks the head or checkpoint the promotion fixed refuses the restart under Critical `log_tail_unauthenticated`, and the
+server stops. A copy the server cannot read is tried again.
+
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy
 back to the vault's anchor. Its checkpoints and payouts wait for the promotion's finality.

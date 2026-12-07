@@ -203,6 +203,8 @@ impl Fixture {
 
     pub(super) fn history(&self) -> SignerHistory {
         SignerHistory {
+            own_pq: None,
+            own_journal: None,
             checkpoints: self.chain.accepted.lock().unwrap().values().cloned().collect(),
             epochs: self.chain.epochs.lock().unwrap().clone(),
         }
@@ -227,6 +229,7 @@ fn seal<'k>(entries: &mut [LogEntry], domain: CheckpointDomain, key_of: impl Fn(
             }
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint).unwrap(),
             LogEntry::Withdrawal(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
     }
 }

@@ -42,6 +42,13 @@ pub(super) struct PacedWaits {
 }
 
 impl Sequencer {
+    /// Whether a detected log rollback froze sequencing: no stamp and no checkpoint is admitted,
+    /// and the drain writes no final checkpoint. The poster's latch, not the request queue, is
+    /// the source: it is set before the `Freeze` request travels.
+    pub(super) fn frozen(&self) -> bool {
+        self.log_heads.as_ref().is_some_and(|publisher| publisher.freeze.frozen())
+    }
+
     /// Whether an admitted request's next command seals nothing: sequencing froze, or the liveness
     /// rule's fence closed since its admission (a log append the host held, say).
     pub(super) fn stopped(&self) -> bool {

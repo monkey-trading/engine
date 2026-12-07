@@ -3,9 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use engine_core::Fixed;
-use engine_core::protocol::ProtocolVersion;
-use engine_core::types::AccountId;
+use engine_core::{Fixed, protocol::ProtocolVersion, types::AccountId};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
@@ -182,12 +180,13 @@ impl Sequencer {
     /// answer is `false` and nothing seals.
     pub(super) fn seal_handover_tail(&mut self, reply: Option<oneshot::Sender<anyhow::Result<()>>>) -> bool {
         let Some(reply) = reply else { return false };
-        let sealed =
-            self.log.seal_open_segment().context("sealing the log's final segment for the handover").and_then(|_| {
-                let refused =
-                    |e: anyhow::Error| anyhow::anyhow!(crate::sequencer::HandoverRefused::new(format!("{e:#}")));
-                self.log_check_hand_over().map_err(refused)
-            });
+        let sealed = self
+            .settle_hold()
+            .and_then(|()| self.log.seal_open_segment().context("sealing the log's final segment for the handover"));
+        let sealed = sealed.and_then(|_| {
+            let refused = |e: anyhow::Error| anyhow::anyhow!(crate::sequencer::HandoverRefused::new(format!("{e:#}")));
+            self.log_check_hand_over().map_err(refused)
+        });
         let ok = sealed.as_ref().inspect(|_| self.handed_over()).is_ok();
         let _ = reply.send(sealed);
         ok
@@ -303,6 +302,7 @@ impl Sequencer {
         if self.defers_for_root_work(seq, paced) {
             return Ok(());
         }
+        self.seal_before_confirmation()?;
         if self.checkpoint_waits_for(seq, paced) {
             return Ok(());
         }
@@ -315,7 +315,7 @@ impl Sequencer {
             gate.note_queue_full(seq);
             return Ok(());
         }
-        let root: [u8; 32] = self.checkpoint_root(seq)?.0;
+        let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,

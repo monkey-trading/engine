@@ -37,7 +37,10 @@ async fn a_restore_and_a_take_replay_a_copy_from_a_snapshot_without_its_segments
     assert!(!log.join(&first).exists(), "the successor fetched a segment before the snapshot's");
     let mut last = None;
     SegmentedLog::open_from(&log, Offset::start_of(listed.seq), |entry| {
-        last = Some(entry);
+        // The journal MAC that ended the head's batch follows it.
+        if !crate::test_support::is_journal(&entry) {
+            last = Some(entry);
+        }
         Ok(())
     })
     .unwrap();
@@ -65,8 +68,12 @@ async fn a_restore_refuses_from_a_snapshot_a_copy_the_whole_replay_refuses_after
             command.events.get_or_insert_with(Vec::new).push(rejected);
         });
     }
-    let whole =
-        crate::sequencer::replay::replay_copy(&mirror, exchange.domain(), signers(&exchange), Default::default());
+    let whole = crate::sequencer::replay::replay_copy(
+        &mirror,
+        exchange.domain(),
+        signers(&exchange),
+        (Default::default(), &Default::default()),
+    );
     let said = whole.err().expect("the whole copy replayed").root_cause().to_string();
 
     let refused = sync_predecessor_log(
@@ -93,7 +100,7 @@ async fn a_restore_refuses_from_a_snapshot_a_copy_the_whole_replay_refuses_after
 async fn snapshot_of(exchange: &mut Exchange, mirror: &std::path::Path, name: &str) -> (Listed, Finalized) {
     let snapshots = scratch_dir(&format!("{name}-daily"));
     let signing = Signing { key: Arc::new(crate::tee::EnclaveKey::test_key()), domain: exchange.domain() };
-    let listed = publish_daily_snapshot(mirror, &snapshots, signing, |held| held / 2);
+    let listed = publish_daily_snapshot(mirror, &snapshots, signing, |held| held.len() / 2);
     exchange.successor.daily_snapshots = Some(DailySnapshotsSection::at(snapshots));
     exchange.successor.tee.sealing = Some(mirrored(exchange, &archive(mirror).await));
     copy_dir(mirror, &exchange.successor_log);

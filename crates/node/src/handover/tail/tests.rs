@@ -49,7 +49,13 @@ async fn the_tail_is_the_entries_after_the_tips_command() {
     stopped.await.unwrap().unwrap();
     node.stop().await;
     let entries = log_entries(&dir);
-    let LogEntry::Checkpoint(last) = entries.last().unwrap() else { panic!("the log ends at its final checkpoint") };
+    // The final checkpoint, which only the batch's journal MAC follows.
+    let last = entries.iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let last = last.expect("the log ends at its final checkpoint");
+    assert!(matches!(entries.last(), Some(LogEntry::Mac(_))), "the final checkpoint's batch ends with its MAC");
     let head = Head { seq: last.seq, root: last.root.clone() };
     let after = head.seq - 3;
 
@@ -103,8 +109,10 @@ async fn a_copy_that_followed_while_the_predecessor_stopped_takes_only_the_rest_
         }
     }
     let lines: Vec<&[u8]> = tail.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()).collect();
+    // Following took the tail's lines through its first command.
+    let first = lines.iter().position(|line| matches!(serde_json::from_slice(line), Ok(LogEntry::Command(_))));
     let mut followed = Vec::new();
-    for line in &lines[..3] {
+    for line in &lines[..=first.expect("a command in the tail")] {
         followed.extend_from_slice(line);
         followed.push(b'\n');
     }

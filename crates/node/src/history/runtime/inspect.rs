@@ -1,0 +1,32 @@
+//! What a test reads of the history owner (`Input::Inspect`), answered between its turns.
+
+use crate::history::runtime::Actor;
+use crate::log::Offset;
+
+pub(crate) struct TestState {
+    pub last_entry: Option<Offset>,
+    pub catalog_pins: usize,
+    pub history_pins: usize,
+    pub pending_receipts: u64,
+    /// The oldest history version anything pins, below which collection may retire versions.
+    pub pinned_floor: u64,
+}
+
+impl Actor {
+    /// Replies after the maintenance turn, while the owner is about to wait for its next input.
+    pub(super) fn reply_inspections(&mut self) {
+        for done in self.inspections.drain(..) {
+            let _ = done.send(TestState {
+                last_entry: self.read_to,
+                catalog_pins: self.retained_catalog.len(),
+                history_pins: self.pins.len(),
+                pending_receipts: self
+                    .current
+                    .store
+                    .pending_receipts(&self.current.index.head().root)
+                    .unwrap_or(u64::MAX),
+                pinned_floor: self.current.store.pinned_floor(&self.current.index.head().root).unwrap_or(0),
+            });
+        }
+    }
+}

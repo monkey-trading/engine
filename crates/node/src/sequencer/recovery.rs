@@ -274,6 +274,22 @@ impl Sequencer {
         let close_spread_ceilings = cfg.close_spread_ceilings.clone();
         let (last_ts, start) = (engine.now(), past_held_quotes(&engine));
         let queued_redemptions = engine.notes().is_some_and(|notes| notes.next_ticket > 0);
+        let (cover, own) = (origin.cover(), AccountId(key.address()));
+        // This key's last seal, as the replay holds it, the snapshot it went on from carrying the seals before it; a
+        // snapshot that carries none has it read from the log, taking only a seal the replay vouches for: at or before
+        // its last command, over the cumulative prefix the replay holds at that seq.
+        let previous = match cover.last_seal(&own) {
+            Some(previous) => Some(previous),
+            None => {
+                let last = engine.last_seq();
+                let vouched = |seal: &crate::log::PqSeal| {
+                    last.is_some_and(|last| seal.seq <= last) && prefix_ring.prefix_at(seal.seq) == Some(seal.prefix)
+                };
+                crate::log::journal::last_seal(cfg.log_dir, own, key.pq_public_key(), vouched)?
+            }
+        };
+        let journal =
+            journal::Journal::recovered(&key, previous, cover.last_command(), (cover.head(), cover.after_head()))?;
         let mut sequencer = Self {
             legacy_deposits,
             legacy_approvals,
@@ -349,6 +365,7 @@ impl Sequencer {
             checkpoint_waits: None,
             paced_waits: Default::default(),
             handover_waits: None,
+            journal,
         };
         if let Some(first) = verified_from {
             sequencer.log.verified_from(first);

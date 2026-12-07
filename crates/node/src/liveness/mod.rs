@@ -99,6 +99,24 @@ pub(crate) struct Released {
     pub head: crate::log_heads::Head,
     /// The stamp of the command at `head.seq`, in milliseconds.
     pub stamp: u64,
+    /// The durable commands past the head, which no seal yet covers so a member can confirm them: the stamps of the
+    /// first and the last, in milliseconds. A head stands only at a clean seal (`Sequencer::released_head`), so under
+    /// flow the log runs past it.
+    pub past: Option<Past>,
+}
+
+/// The stamps of the first and last durable commands past a released head, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Past {
+    pub first: u64,
+    pub last: u64,
+}
+
+impl Released {
+    /// The stamp of the log's last durable command: the head's, or the last past it.
+    pub(crate) fn tip_stamp(&self) -> u64 {
+        self.past.map_or(self.stamp, |past| past.last)
+    }
 }
 
 /// A head the operator may sign: the newest seq a member confirmed, or its tip with no other member

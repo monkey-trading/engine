@@ -4,15 +4,13 @@
 //! speculative engine had taken in, and the batch's `later` answers go out with its release.
 
 use std::net::SocketAddr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver as StdReceiver, Sender as StdSender, channel};
+use std::sync::{Mutex, mpsc::Receiver as StdReceiver, mpsc::Sender as StdSender, mpsc::channel};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
-use axum::http::Request as HttpRequest;
-use axum::http::StatusCode;
+use axum::http::{Request as HttpRequest, StatusCode};
 use engine_core::auth::{ClientAuth, RequestAuth};
 use engine_core::command::{AdminCommand, Command, OrderKind, OrderRequest};
 use engine_core::eip712::{self, order_hash};
@@ -185,17 +183,19 @@ async fn the_released_head_announced_is_the_batchs_own_not_a_later_one() {
     seq.activate_protocol().unwrap();
     seq.genesis(&dev_config().genesis).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    // Two batches staged while both syncs are held; the second's head must not leak into the first's
-    // release, though the first batch finishes after the second is staged. The expected heads are
-    // read off the sequencer's own link state before each stage, not off the release under test.
-    // The second is staged once the thread is inside the first's sync, so each takes a sync of its own.
+    // Two batches staged while both syncs are held; the second's head must not leak into the first's release,
+    // though the first finishes after the second is staged. The expected heads are read off the sequencer's
+    // own state before each stage, each tick sealed first, as a head names only a sealed command. The second
+    // is staged once the thread is inside the first's sync, so each takes a sync of its own.
     seq.sequence(Command::Tick).unwrap().unwrap();
+    seq.seal_log_end().unwrap();
     let first_head = crate::log_heads::Head { seq: seq.engine.last_seq().unwrap(), link: seq.command_prefix.into() };
     let first = seq.stage(Batch::default()).unwrap();
-    assert_eq!(first.head, first_head, "a release carries the head its batch made durable");
+    assert_eq!(first.head.map(|released| released.head), Some(first_head), "a release carries its batch's head");
     seq.submit(first).unwrap();
     entered.recv_timeout(Duration::from_secs(10)).expect("the thread starts the first batch's sync");
     seq.sequence(Command::Tick).unwrap().unwrap();
+    seq.seal_log_end().unwrap();
     let second_head = crate::log_heads::Head { seq: seq.engine.last_seq().unwrap(), link: seq.command_prefix.into() };
     let second = seq.stage(Batch::default()).unwrap();
     seq.submit(second).unwrap();
