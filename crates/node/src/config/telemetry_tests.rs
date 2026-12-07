@@ -24,10 +24,11 @@ fn only_a_mock_node_may_run_without_a_critical_route() {
     for (text, _) in &rows[1..] {
         assert!(text != &dev && text != &anvil, "each replacement must change the config");
     }
-    // Real attestation also refuses the dev configs' published operator key.
+    // Real attestation also refuses the dev configs' published operator keys.
     let parse = |text: &str| {
         let mut cfg: NodeConfig = toml::from_str(text).unwrap();
         cfg.operator.public_key = own_operator_key();
+        cfg.operator.pq_public_key = None;
         cfg.tee.use_published_mock_key = false;
         if cfg.custody.provider == crate::config::CustodyProvider::Evm
             && cfg.tee.provider != crate::config::TeeProvider::Mock

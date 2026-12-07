@@ -11,7 +11,7 @@ use engine_core::market::QuoteCurrency;
 use engine_core::operator_bounds::{ParamsNotice, StressSettings};
 
 use crate::metrics::Metrics;
-use crate::test_support::{DEV_CONFIG, dev_config, scratch_dir};
+use crate::test_support::{DEV_CONFIG, dev_config, dev_operator_env, scratch_dir};
 
 /// The dev operator key, whose public key `config/dev.toml` names.
 const DEV_KEY: &str = "0x4242424242424242424242424242424242424242424242424242424242424242";
@@ -46,13 +46,7 @@ async fn a_key_that_is_not_the_operators_is_refused_before_any_call() {
     let node = format!("https://127.0.0.1:{port}");
     let argv = ["engine", "--config", DEV_CONFIG, "--node", &node, "--pin", ZERO_PIN, "set-reduce-only", "true"];
     let args = Cli::try_parse_from(argv).unwrap().args;
-    let env = KeyEnv {
-        key_file: None,
-        key: Some(HexKey(OTHER_KEY.into())),
-        pq_key_file: None,
-        pq_passphrase: None,
-        pq_passphrase_file: None,
-    };
+    let env = KeyEnv { key: Some(HexKey(OTHER_KEY.into())), ..dev_operator_env() };
     let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("is not the operator key"), "{err:#}");
 }
@@ -355,14 +349,7 @@ fn a_pin_is_the_attested_key_hash_in_hex() {
 #[tokio::test]
 async fn an_admin_command_needs_its_pin_and_a_secrets_delivery_does_not() {
     let args = Cli::try_parse_from(["engine", "--config", DEV_CONFIG, "set-reduce-only", "true"]).unwrap().args;
-    let env = KeyEnv {
-        key_file: None,
-        key: Some(HexKey(DEV_KEY.into())),
-        pq_key_file: None,
-        pq_passphrase: None,
-        pq_passphrase_file: None,
-    };
-    let err = run_with_clock(args, env, || 1_000).await.unwrap_err();
+    let err = run_with_clock(args, dev_operator_env(), || 1_000).await.unwrap_err();
     assert!(err.to_string().contains("--pin is required"), "{err:#}");
 
     let delivery = ["deliver-secrets", "--to", "127.0.0.1:9", "--release", "r.toml", "--secrets-file", "s.toml"];

@@ -32,7 +32,7 @@ impl Logged {
     /// A sequencer over a log that accepted a turn for its member's key, which it has yet to apply.
     fn start(name: &str) -> Self {
         let (dir, clock, turn, key) = turn_log(name);
-        let operator = Operator { address: key, ..dev_config().operator().unwrap() };
+        let operator = Operator { address: key, ..crate::test_support::classical_dev_operator() };
         let sequencer = recover_turns(&dir, clock, operator, B256::repeat_byte(1));
         let (engine, requests) = mpsc::channel(16);
         let boundary = engine_core::turns::boundary(turn).unwrap();

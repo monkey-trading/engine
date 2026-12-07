@@ -22,7 +22,7 @@ pub(crate) fn turn_log_under(
     let (dir, clock) = staked_log_under(name, Some(FRONTIER), policy.clone());
     let member = address(INSTALLED_SEED);
     let candidate = AccountId([0xc1; 20]);
-    let recorded = dev_config().operator().unwrap();
+    let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_installed_under(&dir, clock.clone(), recorded, None, policy).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let mut members = vec![SetMember { candidate, admin_key: member, weight: TokenUnits(1) }];

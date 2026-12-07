@@ -13,7 +13,7 @@ use crate::secrets::tests::{CONFIG, Enclave, RELEASE, config, domain_of, full, o
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::MockAttestor;
 use crate::tee::sealing::{MockSealer, Sealer};
-use crate::test_support::{classical_operator, dev_config, sample_around};
+use crate::test_support::{classical_dev_operator, classical_operator, sample_around};
 
 /// `signing`, as the key in effect, sealing a delivery on an enclave of `provider`, its connection
 /// past the quote a real one would need hardware for.
@@ -148,7 +148,7 @@ async fn at_most_a_set_number_of_connections_quote_at_once() {
 #[tokio::test]
 async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands_with_rotation_off() {
     let (dir, clock, _, member) = turn_log("listener-turns-off");
-    let operator = Operator { address: member, ..dev_config().operator().unwrap() };
+    let operator = Operator { address: member, ..classical_dev_operator() };
     let mut seq = recover_turns(&dir, clock.clone(), operator, B256::repeat_byte(0x51));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let (tx, rx) = mpsc::channel(4);

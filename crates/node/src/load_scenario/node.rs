@@ -33,7 +33,7 @@ use tokio::time::{interval, timeout};
 use crate::access::AccessClient;
 use crate::api::{ApiState, MAX_BACKFILLS, ServedSnapshots, Signing, router};
 use crate::clock::SystemClock;
-use crate::common::{CHAIN_ID, VAULT, operator};
+use crate::common::{CHAIN_ID, VAULT};
 use crate::config::{ApiSection, ProxyProtocolSection};
 use crate::history::Reader;
 use crate::limits::ApiLimits;
@@ -44,6 +44,7 @@ use crate::load_scenario::venues::{Venues, template};
 use crate::log::Manifest;
 use crate::metrics::Metrics;
 use crate::sequencer::pipeline::SyncEnd;
+use crate::sequencer::recovery_scale::flow::book_operator;
 use crate::sequencer::{Request, Sequencer, SequencerConfig};
 use crate::sequencer_thread::Worker;
 use crate::stats::Stats;
@@ -140,7 +141,7 @@ impl Node {
                     chain_id: CHAIN_ID,
                     vault: VAULT,
                     client_auth: auth.clone(),
-                    operator: operator(),
+                    operator: book_operator(),
                     metrics: metrics.clone(),
                     genesis: Vec::new(),
                     ..sequencer_config(dir, manifest_tx)
@@ -228,7 +229,7 @@ impl Node {
         };
         let clock = Arc::new(SystemClock);
         // The API's screening decisions, refreshed for active traders as the node refreshes them.
-        let domain = crate::access::screening_domain(&auth, &operator());
+        let domain = crate::access::screening_domain(&auth, &book_operator());
         tasks.push(tokio::spawn(access.clone().refresh(domain, clock.clone())).abort_handle());
         let trusted = TrustedClock::new(clock.clone(), samples, Duration::from_secs(10));
         let limits = Arc::new(ApiLimits::new(&api).with_timing(&metrics.latency));
@@ -239,7 +240,7 @@ impl Node {
             attestation: Arc::new(attest_bundle(&MockAttestor, &bundle).expect("a mock attestation")),
             auth,
             access: Some(access),
-            operator: operator(),
+            operator: book_operator(),
             mock_custody: false,
             payouts_enabled: false,
             clock,

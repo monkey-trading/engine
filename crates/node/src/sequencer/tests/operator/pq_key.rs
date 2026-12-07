@@ -16,7 +16,7 @@ fn a_classical_log_records_the_configs_ml_dsa_key_id_with_the_activation_that_ne
     let engine = replay(&log_entries(&dir)).unwrap().engine;
     assert_eq!(engine.protocol_version(), ProtocolVersion::V107);
     assert_eq!(engine.operator().copied(), Some(classical));
-    let written = log_entries(&dir).len();
+    let written = commands(&log_entries(&dir)).len();
 
     // The next start, naming the key, records its id and activates `V108` at the next seqs.
     recover_as(&dir, operator).unwrap().activate_protocol().unwrap();
@@ -38,12 +38,30 @@ fn a_classical_log_records_the_configs_ml_dsa_key_id_with_the_activation_that_ne
 fn a_start_refuses_a_log_recording_another_ml_dsa_key_or_one_past_v107_under_a_config_naming_none() {
     let dir = scratch_dir("pq-key-mismatch");
     let operator = dev_config().operator().unwrap();
-    recover_as(&dir, operator).unwrap().activate_protocol().unwrap();
+    let mut seq = recover_as(&dir, operator).unwrap();
+    seq.activate_protocol().unwrap();
+    // The operator signs a rotation to the next key's pair, which names it the successor.
+    let next_key = SigningKey::from_slice(&[0x55; 32]).unwrap();
+    let next = eip712::address(next_key.verifying_key());
+    let pq_key_id = Some(crate::admin::PqKey::twin(&next_key).public_key().key_id());
+    let key = SigningKey::from_slice(&[RECORDED_SEED; 32]).unwrap();
+    let rotation = AdminCommand::RotateOperator { address: next, pq_key_id };
+    let nonce = seq.engine.next_request_nonce(operator.address);
+    let signed = sign(&key, &operator, rotation, nonce, seq.engine.now() + 60_000);
+    let events = seq.sequence(Command::SignedAdmin(Box::new(signed))).unwrap().expect("admitted");
+    assert_eq!(events.last(), Some(&Event::AdminApplied), "{events:?}");
+    seq.flush().unwrap();
+    drop(seq);
     let written = log_entries(&dir).len();
+
+    // Another ML-DSA-65 key id, or none, for the key the log records.
     let other = Operator { pq_key_id: Some(B256::repeat_byte(0x99)), ..operator };
-    let err = recover_as(&dir, other).err().expect("another ML-DSA-65 key");
-    assert!(format!("{err:#}").contains("the log records operator"), "{err:#}");
-    let err = recover_as(&dir, Operator { pq_key_id: None, ..operator }).err().expect("no ML-DSA-65 key");
+    for config in [other, Operator { pq_key_id: None, ..operator }] {
+        let err = recover_as(&dir, config).err().expect("another ML-DSA-65 key, or none");
+        assert!(format!("{err:#}").contains("the log records operator"), "{err:#}");
+    }
+    // The successor's address with no ML-DSA-65 key, which the log's version needs to sign anything.
+    let err = recover_as(&dir, Operator { address: next, pq_key_id: None, ..operator }).err().expect("no key");
     assert!(format!("{err:#}").contains("names no operator.pq_public_key"), "{err:#}");
     assert_eq!(log_entries(&dir).len(), written);
 }

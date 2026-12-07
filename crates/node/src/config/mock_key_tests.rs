@@ -32,6 +32,7 @@ fn public_mock_authority_is_opt_in_and_real_attestation_refuses_it_even_without_
     cfg.tee.cpu_models = vec![engine_verify::fixtures::cpu_model()];
     cfg.node.auth = AuthMode::Eip712;
     cfg.operator.public_key = own_operator_key();
+    cfg.operator.pq_public_key = None;
     assert!(cfg.validate().unwrap_err().to_string().contains("use_published_mock_key"));
     assert!(EnclaveKey::for_config(&cfg.tee).err().unwrap().to_string().contains("use_published_mock_key"));
     cfg.tee.use_published_mock_key = false;

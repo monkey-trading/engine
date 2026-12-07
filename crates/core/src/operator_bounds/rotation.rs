@@ -51,7 +51,7 @@ impl Engine {
                 return Err("an operator rotation names a nonzero address and a key pair not already operating".into());
             }
         } else if pq_key_id.is_some() {
-            return Err("an operator rotation names an ML-DSA-65 key id once the operator's is recorded".into());
+            return Err("an operator rotation names an ML-DSA-65 key id only once the operator's is recorded".into());
         } else if address == AccountId([0; 20]) || address == operator.address {
             return Err("an operator rotation names a new, nonzero address".into());
         }

@@ -3,6 +3,7 @@
 use super::*;
 
 mod genesis;
+mod operator;
 mod registry;
 
 use engine_core::types::MarketId;
@@ -50,8 +51,9 @@ fn unsigned_requests_need_the_mock_tee_and_mock_custody() {
         let route = if text.contains("\n[alerts.critical]") { "" } else { CRITICAL_ROUTE };
         let signed = format!("{}{route}", text.replace("auth = \"none\"", "auth = \"eip712\""));
         let mut signed: NodeConfig = toml::from_str(&signed).unwrap();
-        // Real attestation also refuses the dev configs' published operator key.
+        // Real attestation also refuses the dev configs' published operator keys.
         signed.operator.public_key = own_operator_key();
+        signed.operator.pq_public_key = None;
         signed.tee.use_published_mock_key = false;
         signed.validate().unwrap();
     }
@@ -159,27 +161,6 @@ fn signed_requests_take_their_domain_from_the_custody_chain_and_vault() {
         .replace("vault = \"0x0000000000000000000000000000000000000000\"", &format!("vault = \"{vault}\""));
     let cfg: NodeConfig = toml::from_str(&signed).unwrap();
     assert_eq!(cfg.client_auth().unwrap(), ClientAuth::Eip712 { chain_id: 42_161, vault: vault.parse().unwrap() });
-}
-
-#[test]
-fn the_operator_is_its_public_keys_address_under_the_custody_chain_and_vault() {
-    let dev = std::fs::read_to_string(DEV).unwrap();
-    let operator = toml::from_str::<NodeConfig>(&dev).unwrap().operator().unwrap();
-    // The address of the local test key 0x4242…42.
-    let address: AccountId = "0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025".parse().unwrap();
-    assert_eq!(operator, Operator { address, chain_id: 31_337, vault: AccountId([0; 20]), pq_key_id: None });
-    let uncompressed = dev.split("public_key = \"0x04").nth(1).unwrap().split('"').next().unwrap();
-    let compressed = format!("0x03{}", &uncompressed[..64]);
-    let text = dev.replace(&format!("0x04{uncompressed}"), &compressed);
-    assert_eq!(toml::from_str::<NodeConfig>(&text).unwrap().operator().unwrap(), operator);
-
-    let private_key = "0x4242424242424242424242424242424242424242424242424242424242424242";
-    let off_curve = format!("0x04{}", "00".repeat(64));
-    for bad in [private_key, off_curve.as_str(), "operator"] {
-        let text = dev.replace(&format!("0x04{uncompressed}"), bad);
-        let err = toml::from_str::<NodeConfig>(&text).unwrap().validate().unwrap_err();
-        assert!(err.to_string().contains("operator.public_key"), "{bad}: {err:#}");
-    }
 }
 
 #[test]

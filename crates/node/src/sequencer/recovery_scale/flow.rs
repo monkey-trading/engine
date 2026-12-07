@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alloy::primitives::B256;
-use engine_core::auth::ClientAuth;
+use engine_core::auth::{ClientAuth, Operator};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
 use engine_core::types::{AccountId, MarketId, Millis};
@@ -27,7 +27,7 @@ use crate::clock::test_clock::TestClock;
 use crate::common::close_spread::source_key;
 use crate::common::launch_book::{benchmark_batch_on, price_command_on};
 use crate::common::session_keys::HOUR_MS;
-use crate::common::{CHAIN_ID, Client, VAULT, operator};
+use crate::common::{CHAIN_ID, Client, VAULT, harness_pq_public, operator};
 use crate::log::{Checkpoint, Manifest};
 use crate::sequencer::recovery_scale::orders::Traders;
 use crate::sequencer::{ReplayedLog, Sequencer, SequencerConfig, StreamMsg};
@@ -79,6 +79,12 @@ pub(super) struct Pairing {
     pub stream: broadcast::Sender<Arc<StreamMsg>>,
 }
 
+/// The operator the book records: the harness's key, with its ML-DSA-65 key's id, as a log at the latest version
+/// records it.
+pub(crate) fn book_operator() -> Operator {
+    Operator { pq_key_id: Some(harness_pq_public().key_id()), ..operator() }
+}
+
 /// What a node's sequencer is configured with: the book's deployment, operator and screening source,
 /// the template's cadences, and `sealing`, where its captures go, when its log pairs caches.
 pub(crate) fn config<'a>(
@@ -101,7 +107,7 @@ pub(crate) fn config<'a>(
         chain_id: CHAIN_ID,
         vault: VAULT,
         client_auth: ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT },
-        operator: operator(),
+        operator: book_operator(),
         // The log holds no genesis, the book's being engine state, so the config names none.
         genesis: Vec::new(),
         close_spread_ceilings: Vec::new(),
@@ -465,7 +471,7 @@ impl Flow {
         let operator = Client { expires_at: ts + 60_000, ..Client::operator() };
         let nonce = node.seq.engine.next_request_nonce(operator.account);
         let batch: AdminCommand = benchmark_batch_on(&node.seq.engine, ts);
-        let events = node.sequence(operator.admin(nonce, batch));
+        let events = node.sequence(operator.admin_for(&node.seq.engine, nonce, batch));
         assert!(events.contains(&Event::AdminApplied), "the day's benchmark rates: {events:?}");
     }
 }

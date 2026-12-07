@@ -23,7 +23,19 @@ pub fn dev_operator_env() -> KeyEnv {
     }
 }
 
+/// The dev operator's ECDSA key alone, as `engine admin` reads it for a config that names no ML-DSA-65 key, as
+/// `config/anvil.toml` does.
+pub fn classical_operator_env() -> KeyEnv {
+    KeyEnv { pq_key_file: None, pq_passphrase: None, ..dev_operator_env() }
+}
+
 /// The operator at `address` on the dev config's deployment, signing with ECDSA alone.
 pub fn classical_operator(address: AccountId) -> Operator {
     Operator { address, pq_key_id: None, ..dev_config().operator().expect("the dev config names an operator") }
+}
+
+/// The dev config's operator on its ECDSA key alone, whose log stays at `V107`: the registry's elections, installations
+/// and turns name an admin address alone, which a log refuses once it records the operator's ML-DSA-65 key id.
+pub fn classical_dev_operator() -> Operator {
+    classical_operator(dev_config().operator().expect("the dev config names an operator").address)
 }

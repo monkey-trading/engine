@@ -138,7 +138,9 @@ fn only_a_higher_version_replaces_what_is_sealed_and_a_retry_changes_nothing() {
     let err = ours.replace(bundle(3, "FAKE-other")).unwrap_err().to_string();
     assert!(err.contains("already sealed with other secrets") && !err.contains("FAKE"), "{err}");
     assert_eq!(ours.replace(bundle(3, "FAKE-three")).unwrap(), Replaced::AlreadySealed);
-    assert_eq!(store(&dir).current(), Some(bundle(3, "FAKE-three")), "a refused bundle reached the file");
+    // ML-DSA-65 signs with fresh randomness, so the retry's signature differs: the bundle it seals is the same.
+    let current = store(&dir).current().map(|signed| signed.bundle);
+    assert_eq!(current, Some(bundle(3, "FAKE-three").bundle), "a refused bundle reached the file");
 
     assert_eq!(ours.replace(bundle(4, "FAKE-four")).unwrap(), Replaced::Sealed);
     assert_eq!(store(&dir).version(), Some(4));

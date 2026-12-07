@@ -153,7 +153,10 @@ fn before_the_id_a_rotation_names_an_address_alone() {
         address: Client::new(0x55).account,
         pq_key_id: Some(next_pq_public().key_id()),
     });
-    assert_eq!(rejection(&events), "an operator rotation names an ML-DSA-65 key id once the operator's is recorded");
+    assert_eq!(
+        rejection(&events),
+        "an operator rotation names an ML-DSA-65 key id only once the operator's is recorded"
+    );
 }
 
 #[test]

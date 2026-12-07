@@ -53,7 +53,7 @@ async fn a_cooldown_or_epoch_that_is_not_the_contracts_is_refused_before_anythin
             cooldown_ms,
         ];
         let args = Cli::try_parse_from(argv).unwrap().args;
-        let env = crate::test_support::dev_operator_env();
+        let env = crate::test_support::classical_operator_env();
         async move { format!("{:#}", run_with_clock(args, env, || 1_000).await.unwrap_err()) }
     };
 

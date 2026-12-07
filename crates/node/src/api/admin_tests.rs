@@ -80,7 +80,9 @@ async fn a_rotated_key_reaches_the_log_only_once_its_notice_has_run_and_the_old_
     let mut node = Node::start_on("rotation", true).await;
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
-    let rotation = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id: None }, NOW + 60_000);
+    // The dev config names the operator's ML-DSA-65 key, so the rotation names the next key's pair.
+    let pq_key_id = Some(crate::admin::PqKey::twin(&next).public_key().key_id());
+    let rotation = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id }, NOW + 60_000);
     let (status, events) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;
     assert_eq!((status, events), (StatusCode::OK, serde_json::json!([{ "type": "admin_applied" }])));
 
@@ -294,14 +296,18 @@ impl Node {
 
     /// `start_on`, sequencing `genesis` instead of the dev genesis.
     async fn start_with(name: &str, latest: bool, genesis: &crate::config::Genesis) -> Self {
+        Self::start_as(name, latest, genesis, dev_config().operator().expect("the dev operator parses")).await
+    }
+
+    /// `start_with` on a log that records `operator`, whose latest version is `V107` when it names no ML-DSA-65 key.
+    async fn start_as(name: &str, latest: bool, genesis: &crate::config::Genesis, operator: Operator) -> Self {
         let dir = scratch_dir(&format!("admin-{name}"));
         let key = Arc::new(EnclaveKey::generate());
         let (stream, _) = broadcast::channel(1024);
         let (withdrawals_tx, _) = mpsc::unbounded_channel();
         let (manifest_tx, manifest) = watch::channel(Manifest::default());
         let stamps = Arc::new(TestClock::at(NOW));
-        let cfg = SequencerConfig { clock: stamps.clone(), ..sequencer_config(&dir, manifest_tx) };
-        let operator = cfg.operator;
+        let cfg = SequencerConfig { clock: stamps.clone(), operator, ..sequencer_config(&dir, manifest_tx) };
         let mut seq = Sequencer::recover(cfg, key.clone(), stream.clone(), withdrawals_tx).unwrap();
         if latest {
             seq.activate_protocol().unwrap();

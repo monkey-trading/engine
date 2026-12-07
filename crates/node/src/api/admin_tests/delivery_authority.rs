@@ -9,7 +9,7 @@ use engine_core::election::{RegistryElection, RegistryInstallation};
 
 #[tokio::test]
 async fn a_running_node_takes_deliveries_from_the_key_in_effect_and_no_other() {
-    let mut node = Node::start_on("delivery-authority", true).await;
+    let mut node = Node::classical("delivery-authority").await;
     let old = node.state.operator.address;
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
@@ -289,7 +289,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
 // names takes deliveries only from its own operator, its configured key.
 #[tokio::test]
 async fn a_named_successor_takes_deliveries_from_its_own_key_and_not_the_outgoing_one() {
-    let node = Node::start_on("delivery-successor", true).await;
+    let node = Node::classical("delivery-successor").await;
     let outgoing = node.state.operator.address;
     let own = engine_core::eip712::address(SigningKey::from_slice(&[0x55; 32]).unwrap().verifying_key());
     let successor = Authority::Log {
@@ -312,7 +312,7 @@ async fn a_named_successor_takes_deliveries_from_its_own_key_and_not_the_outgoin
 // bound the clock the rotation is not due, and with a sample that disagrees with it neither.
 #[tokio::test]
 async fn an_unbounded_clock_does_not_bring_a_pending_key_in_early() {
-    let node = Node::start_on("delivery-untrusted-clock", true).await;
+    let node = Node::classical("delivery-untrusted-clock").await;
     let next = engine_core::eip712::address(SigningKey::from_slice(&[0x55; 32]).unwrap().verifying_key());
     let rotation = node.sign(0, AdminCommand::RotateOperator { address: next, pq_key_id: None }, NOW + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&rotation).unwrap()).await;

@@ -28,7 +28,7 @@ const LATER: u64 = 14;
 /// 0xc1 with that key: the sequencer's channel, its run, the turn, the key and the boundary.
 pub(super) fn logged(name: &str) -> (mpsc::Sender<Request>, JoinHandle<anyhow::Result<()>>, u64, AccountId, i64) {
     let (dir, clock, turn, key) = turn_log(name);
-    let operator = Operator { address: key, ..dev_config().operator().unwrap() };
+    let operator = Operator { address: key, ..crate::test_support::classical_dev_operator() };
     let sequencer = recover_turns(&dir, clock, operator, B256::repeat_byte(1));
     let (engine, requests) = mpsc::channel(16);
     let boundary = engine_core::turns::boundary(turn).unwrap();

@@ -13,14 +13,14 @@ use engine_core::types::Millis;
 use crate::checkpoints::{Observation, ScheduledTurn, VaultState};
 use crate::log::Checkpoint;
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
-use crate::test_support::dev_config;
+use crate::test_support::classical_dev_operator;
 
 const RELEASE: Release = Release { launch_digest: [0x11; 48], config_sha256: [0xc1; 32] };
 
 #[tokio::test]
 async fn the_generation_of_the_logs_untaken_turn_for_this_key_is_published() {
     let (dir, clock, turn, member) = turn_log("turn-generations");
-    let recorded = dev_config().operator().unwrap();
+    let recorded = classical_dev_operator();
     let seq = recover_turns(&dir, clock, Operator { address: member, ..recorded }, B256::repeat_byte(0x56));
     let (tx, rx) = mpsc::channel(16);
     let _run = tokio::spawn(seq.run(rx));
@@ -57,7 +57,7 @@ async fn only_a_drawn_turn_naming_this_release_has_its_generation_read() {
 #[tokio::test]
 async fn the_watch_keeps_a_starts_carried_generation_while_finality_lags_the_promotion() {
     let (dir, clock, turn, member) = turn_log("turn-generations-carried");
-    let recorded = dev_config().operator().unwrap();
+    let recorded = classical_dev_operator();
     let seq = recover_turns(&dir, clock, Operator { address: member, ..recorded }, B256::repeat_byte(0x56));
     let (tx, rx) = mpsc::channel(16);
     let _run = tokio::spawn(seq.run(rx));
