@@ -263,9 +263,10 @@ reads the market's own: honest positions take the leverage of the cheaper bands,
 close-out level, and the unpriced pairs post that margin on BTC-USD and ETH-USD. A run that sets a
 discount, 0 included, takes the balance less half the market's requirement as the buffer before a
 close-out, where the committed run takes half the balance, so its 0% row differs from the figures
-above by $0.01M of honest income a day, 0.01 points of hours on target flow and $0.1M of pairs. The proposed trigger, the day's
-marked loss above zero, at 0% to 30% off the bands (`results/discount_0/` to
-`results/discount_30/`), with every account at one discount and on target flow:
+above by $0.01M of honest income a day, 0.01 points of hours on target flow and $0.1M of pairs.
+The proposed trigger, the day's marked loss above zero, at 0% to 30% off the bands
+(`results/discount_0/` to `results/discount_30/`), with every account at one discount and on
+target flow:
 
 | Discount | Honest income a day | Hours it fires in | Time at level 2 | Room an attacker has a day | 2025-10-10's pairs opened ahead, under it | With no trigger |
 |---|---|---|---|---|---|---|
@@ -279,7 +280,7 @@ marked loss above zero, at 0% to 30% off the bands (`results/discount_0/` to
 The trigger fires in under 1% of hours at every discount, and in fewer at 20% and 30% than with
 none, though not at every step: 15% fires in 0.83% of hours, about the 0% run's 0.89%, so the rate
 is noisy between neighbouring discounts. The house earns more from the extra leverage, and the
-pairs take more: each point of discount adds about $0.6M to their loss. The
+pairs take more: their loss rises by about $0.6M a point from 0% to 30%, not at every step. The
 [launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
 cap floors and the retained NAV. Re-run a discount's stages with
 `run.py honest --flow current --discount 0.3` and the same for `--flow target`, then `stress` for

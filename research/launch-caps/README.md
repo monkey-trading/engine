@@ -445,7 +445,7 @@ house refuses at the retained NAV rises from 0.55% to 0.97%.
 account posts margin that much under the bands and is closed out at the market's own) gives, for the
 proposed trigger, the house's marked loss over a day above zero:
 
-| Accounts at | Honest income a day, current / target | Hours it fires in, target | Time at level 2, target | Room an attacker has a day, target |
+| Margin discount | Honest income a day, current / target | Hours it fires in, target | Time at level 2, target | Room an attacker has a day, target |
 |---|---|---|---|---|
 | 0% | $6.81M / $2.19M | 0.89% | 0.65% | $2.2M |
 | 5% | $7.08M / $2.27M | 0.63% | 0.53% | $2.3M |
@@ -477,7 +477,7 @@ at the first band less the discount. The house's loss over the four recorded hou
 | 20% | 0.80% | $30.6M | $25.5M | $35.1M |
 | 30% | 0.70% | $31.2M | $29.1M | $47.3M |
 
-Each point of discount adds about $0.6M to the loss under the trigger. The day is one day: the loss
+Across 0% to 30% the loss under the trigger rises by about $0.6M a point on average, not at every step. The day is one day: the loss
 under the trigger steps by $5.7M from 0% to 5% on target flow and falls from 10% to 15%, as the
 day's honest loss differs between runs. The discount that a stress-day budget allows is where a
 straight line between neighbouring runs first reaches it, with the measured runs either side:
@@ -649,8 +649,8 @@ The study adds no market data. It reads:
   (`pricing.with_discount`): a bin of papertrade's leverage above the new maximum buys that maximum,
   held to 1 / (1 - discount) times what it bought before, so the cut that larger positions take from
   higher bands is kept at most; the bin that straddles it buys the midpoint of a lower bound from
-  the chord and an upper bound, within that limit; and the sizes scale by the notional per margin the kind gains. Tier 0 at its own bands uses
-  the profiles the markets already have.
+  the chord and an upper bound, within that limit; and the sizes scale by the notional per margin
+  the kind gains. Tier 0 at its own bands uses the profiles the markets already have.
 - **The stress day is one day.** The four recorded hours of 2025-10-10 fix the pairs' loss, which
   moves by several millions between neighbouring discounts as the honest background flow's loss
   moves, and every fill pays the first band. The launch caps `unprice` stage was not rerun at the
