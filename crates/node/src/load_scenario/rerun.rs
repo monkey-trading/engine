@@ -12,9 +12,8 @@ use crate::load_scenario::{MISSES, Run, Window, storage};
 /// it is allowed its share of misses, as the soak allows. An excuse can only pass a budget the tolerance
 /// fails, never fail one it passes. Every window keeps its place, so a breach names its own window; a
 /// run whose every window the storage covered, and that broke the tolerance, measured nothing and is
-/// inconclusive. A budget
-/// the storage's excuses touched, left with fewer than `MIN_JUDGED` windows to judge, is neither failed
-/// nor passed (see `inconclusive`).
+/// inconclusive. A budget the storage's excuses touched, left with fewer than `MIN_JUDGED` windows to
+/// judge, is neither failed nor passed (see `inconclusive`).
 pub(super) fn failed(run: &Run) -> Vec<String> {
     assess(run).0
 }
