@@ -606,7 +606,7 @@ an index: load only the rule whose hint matches the current action.
   Roughtime servers with sequenced time held to monotonic time's pace (`clock.rs`), and the node's one clock
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
   after it but across a gap past the grace, for a sample within the drift bound widened by 1.25% of the gap
-  (`GAP_DRIFT_PPB`, keeping the fitted rate; beyond it `clock_drift` halts), its rate fitted over
+  (`GAP_DRIFT_PPB`, keeping the fitted rate after a gap under three hours; beyond it `clock_drift` halts), its rate fitted over
   three hours and slewed towards the times within half a second of every time the last 30 minutes of
   samples agree on, those every course through each sample's second at a rate within 0.5% puts true time
   at (`Discipline::agreed`), with each round started at its own share of a second, a late one too

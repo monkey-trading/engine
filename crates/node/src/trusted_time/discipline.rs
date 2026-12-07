@@ -9,14 +9,15 @@
 //! `time.max_drift` of the clock moves nothing, and the gate halts on it as it does on any clock beyond
 //! the bound; after more than `NO_SAMPLE_GRACE` without a sample the bound widens by `GAP_DRIFT_PPB` of
 //! the time since the clock last took one, as far as its projection can have drifted, and a sample within
-//! that sets the clock afresh, keeping the fitted rate. Otherwise a sample within the bound corrects the
-//! clock, which runs at monotonic time's rate corrected by a rate fitted across the samples of the last
-//! `RATE_WINDOW`. Over `SLEW_TIME` it slews off only how far it lies from the times within half a second
-//! of every time the recent samples agree on (`Discipline::agreed`): those that every course of true time
-//! through each sample's second, at a rate within `MAX_RATE_PPB` of monotonic time's, puts it at. True time
-//! is among them whenever the samples are honest, so the clock is within half a second of it, as a sample's
-//! midpoint is, and within the agreed times once they narrow. A sample's second says nothing finer, and
-//! slewing to each midpoint would chase its rounding; rounds started across the second
+//! that sets the clock afresh, keeping the fitted rate while samples within `RATE_WINDOW` remain to fit
+//! it. Otherwise a sample within the bound corrects the clock, which runs at monotonic time's rate
+//! corrected by a rate fitted across the samples of the last `RATE_WINDOW`. Over `SLEW_TIME` it slews off
+//! only how far it lies from the times within half a second of every time the recent samples agree on
+//! (`Discipline::agreed`): those that every course of true time through each sample's second, at a rate
+//! within `MAX_RATE_PPB` of monotonic time's, puts it at. True time is among them whenever the samples
+//! are honest, so the clock is within half a second of it, as a sample's estimate, half a second past its
+//! midpoint, is, and within the agreed times once they narrow. A sample's second says nothing finer, and
+//! slewing to each estimate would chase its rounding; rounds started across the second
 //! (`trusted_time::run`) narrow the agreed times to tens of milliseconds. Both the rate and the slew are
 //! bounded, so between sets the clock never runs backwards and never moves more than `MAX_RATE_PPB` plus
 //! `MAX_SLEW_PPB` away from monotonic time's rate.

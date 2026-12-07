@@ -200,7 +200,9 @@ async fn a_genesis_held_back_by_a_skewed_clock_goes_in_ahead_of_the_first_admitt
 
 #[tokio::test]
 async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_venue_quotes() {
-    let host = Arc::new(TestClock::running_fast(2_000));
+    // Started at a set share of a second, 20ms in, where a clock that trusted its fitted rate once ran to
+    // the far edge of its samples' second.
+    let host = Arc::new(TestClock::running_fast_from(crate::clock::now_ms().div_euclid(1_000) * 1_000 + 20, 2_000));
     host.skew(-3_000);
     let servers = honest_servers(&host).await;
     let cfg = scenario_config(servers.iter().map(server_config).collect());

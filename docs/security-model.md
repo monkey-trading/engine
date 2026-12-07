@@ -1805,10 +1805,11 @@ Known limits:
   A host that delays replies more one way than the other moves those seconds, and the clock with them,
   by up to half the delay. With honest servers and replies as slow each way, the clock settles within
   50 milliseconds of true time once rounds started at different fractions of a second agree, within an
-  hour of its first sample and ten minutes after a gap. Until then it is within about half a
-  second of true time, but for a guest more than 0.25% off true time's rate, which drifts faster than
-  the slew corrects until five minutes of samples fit its rate: by up to about a second and a half on a
-  guest 0.5% off.
+  hour of its first sample, ten minutes after a gap shorter than the three hours the rate is fitted
+  across, and half an hour after a longer gap, which loses the fitted rate. Until then it is within
+  about half a second of true time, but for a guest more than 0.25% off true time's rate, which drifts
+  faster than the slew corrects until five minutes of samples fit its rate, at the start and after a
+  gap that lost it: by up to about a second and a half on a guest 0.5% off.
 
 ## Public certificates
 

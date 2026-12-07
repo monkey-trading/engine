@@ -111,20 +111,26 @@ fn samples_agreed_from_servers_of_mixed_radii_settle_within_50ms_in_an_hour() {
 }
 
 #[test]
-fn after_a_gap_the_clock_set_afresh_settles_within_50ms_again_in_ten_minutes() {
-    for (start, fast_ppm) in START_SHARES_MS.into_iter().flat_map(|start| RATES_PPM.map(|ppm| (start, ppm))) {
-        let guest = Guest::new(start, fast_ppm);
-        let sample = |host: &TestClock, _| honest_sample(host, 0);
-        guest.errors(Rounds::Shares, 0..HOUR, sample);
-        // Twenty minutes with no sample: the next sets the clock half a second past its midpoint.
-        guest.host.advance(Duration::from_secs(20 * 60));
-        let set = guest.errors(Rounds::Shares, HOUR..HOUR + 1, sample);
-        let line = line(&guest.clock);
-        assert_eq!((line.at, line.slew_ppb), (guest.host.instant(), 0), "{fast_ppm}ppm, {start}ms: slewed");
-        assert!(set[0] <= 600, "{fast_ppm}ppm, {start}ms: set {}ms from true time", set[0]);
-        let errors = guest.errors(Rounds::Shares, HOUR + 1..HOUR + HOUR / 3, sample);
-        let worst = worst(&errors[HOUR as usize / 6..]);
-        assert!(worst <= SETTLED_MS, "{fast_ppm}ppm, {start}ms: {worst}ms from true time");
+fn after_a_gap_the_clock_set_afresh_settles_within_50ms_in_ten_minutes_or_half_an_hour_once_its_rate_is_lost() {
+    // Twenty minutes with no sample keep the samples the rate is fitted across; four hours lose them, and
+    // five minutes of samples must fit it again.
+    let gaps = [(Duration::from_secs(20 * 60), HOUR / 6), (Duration::from_secs(4 * 3_600), HALF_HOUR)];
+    for ((gap, settle), fast_ppm) in gaps.into_iter().flat_map(|gap| RATES_PPM.map(|ppm| (gap, ppm))) {
+        for start in START_SHARES_MS {
+            let guest = Guest::new(start, fast_ppm);
+            let sample = |host: &TestClock, _| honest_sample(host, 0);
+            guest.errors(Rounds::Shares, 0..HOUR, sample);
+            // The next sample sets the clock half a second past its midpoint.
+            guest.host.advance(gap);
+            let set = guest.errors(Rounds::Shares, HOUR..HOUR + 1, sample);
+            let line = line(&guest.clock);
+            let run = format!("{gap:?}, {fast_ppm}ppm, {start}ms");
+            assert_eq!((line.at, line.slew_ppb), (guest.host.instant(), 0), "{run}: slewed");
+            assert!(set[0] <= 600, "{run}: set {}ms from true time", set[0]);
+            let errors = guest.errors(Rounds::Shares, HOUR + 1..HOUR + 1 + settle + HOUR / 6, sample);
+            let worst = worst(&errors[settle as usize..]);
+            assert!(worst <= SETTLED_MS, "{run}: {worst}ms from true time");
+        }
     }
 }
 
