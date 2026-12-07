@@ -100,12 +100,16 @@ The guest runs no time service. Its kernel sets the wall clock once at boot from
 real-time clock, which the host controls and which counts whole seconds, so a guest starts seconds
 away from true time. The engine stamps nothing and opens no venue connection before its first trusted
 time sample. From then on it reads its own clock: monotonic time, moved onto true time by the signed
-Roughtime samples that it takes every `time.interval`. The sequencer's stamps, the venue feeds' quote
-ages and leads, the time signed into each answer, the screening decisions' expiries and the status
-read all use it.
+Roughtime samples that it takes in rounds no more than `time.interval` apart, or `time.max_drift` and
+up to a second more while a query is outstanding. Each round starts at its own fraction of a second, up
+to a second before it is due, or within a second of a round that waited out a silent server, so the
+rounds spread evenly across the second however the host delays the replies. The sequencer's stamps, the
+venue feeds' quote ages and leads, the time signed into each answer, the screening decisions' expiries
+and the status read all use it.
 
-- Each sample places true time half a second past the middle of the times that its servers agree
-  on, because the servers that the release configurations name sign whole seconds rounded down.
+- Each sample places true time within the second past the middle of the times that its servers agree
+  on, and half a second past it on average, because the servers that the release configurations name
+  sign whole seconds rounded down.
 - The first sample sets the clock.
 - A later sample that puts true time more than `time.max_drift` from the clock does not move it, and
   the sequencer halts on it with `clock_drift`, as it does for any clock beyond the bound.
@@ -113,15 +117,28 @@ read all use it.
   on its own projection, which can drift from true time by up to 1.25% of the time since it last took
   a sample: 0.5% for monotonic time's rate, which the clock takes to be within that of true time's, as
   much again for a fitted rate it may have run at, and 0.25% for a slew. The bound then widens by that
-  much, so the next sample sets the clock, keeping the fitted rate, if it is within `time.max_drift`
-  plus 1.25% of that time. An honest outage of any length therefore recovers without a restart, while a
-  time that the servers moved further halts with `clock_drift`. When sequencing resumes, its pace starts
-  from the clock, not from the stamps before the halt.
+  much, so the next sample sets the clock, keeping the fitted rate after a gap shorter than the three
+  hours it is fitted across, if it is within `time.max_drift` plus 1.25% of that time. An honest outage
+  of any length therefore recovers without a restart, while a time that the servers moved further halts
+  with `clock_drift`. When sequencing resumes, its pace starts from the clock, not from the stamps before
+  the halt.
 - Otherwise the clock never steps. It runs at monotonic time's rate, corrected by the rate that a
   least-squares fit gives across the last three hours of samples once they span five minutes, within
-  0.5%. It also slews off each sample's error over a minute, at no more than 0.25%. It therefore never
-  runs backwards, and never runs more than 0.75% faster or slower than monotonic time, which is inside
-  the 1% by which sequenced time gives way to it.
+  0.5%. At each sample it also slews, over a minute and at no more than 0.25%, by how far it lies
+  from the times within half a second of every time that the recent samples agree on. The agreed times
+  are where every course of true time that passes through each sample's second, at a rate within 0.5%
+  of monotonic time's, puts true time now. They are taken across the last 30 minutes of samples, from
+  the newest back until one leaves no such course, so they contain true time whenever the samples are
+  honest, whatever their fractions of a second, their cadence or the fitted rate. The clock is
+  therefore slewed to within half a second of true time, as a sample's estimate, half a second past its
+  middle, is, and within the agreed times once they are narrower. A clock that slewed to each sample's
+  estimate would chase the rounding by hundreds of milliseconds; rounds started across the second narrow
+  the agreed times instead, so with honest servers and replies as slow each way the clock settles within
+  50 milliseconds of true time within an hour of its first sample. After a gap shorter than the three
+  hours the rate is fitted across, which keeps the fitted rate, it settles again within ten minutes;
+  after a longer one, which loses it, within half an hour. It never runs backwards, and never runs more
+  than 0.75% faster or slower than monotonic time, which is inside the 1% by which sequenced time gives
+  way to it.
 
 The host cannot forge a sample, but it can delay the replies, which widens a sample and moves its
 middle by up to half the delay. It can therefore move the engine's clock only within the samples'

@@ -264,8 +264,9 @@ impl NodeConfig {
             anyhow::bail!("time.max_drift and time.interval must be non-zero");
         }
         // A round waits up to `max_drift` for a silent server, so a sample may be that old when it
-        // arrives, and the next may come `interval` plus `max_drift` later. All of it must fit in
-        // the grace, or a node with one silent server halts while the others agree.
+        // arrives, and the next may come `interval`, or `max_drift` and its share of a second, which is
+        // no longer than `interval`, plus `max_drift` later. All of it must fit in the grace, or a node
+        // with one silent server halts while the others agree.
         let round = self.time.interval.saturating_add(self.time.max_drift.saturating_mul(2));
         if round >= NO_SAMPLE_GRACE {
             anyhow::bail!("time.interval plus twice time.max_drift must be under {NO_SAMPLE_GRACE:?}");

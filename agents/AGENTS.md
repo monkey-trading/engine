@@ -606,8 +606,11 @@ an index: load only the rule whose hint matches the current action.
   Roughtime servers with sequenced time held to monotonic time's pace (`clock.rs`), and the node's one clock
   for the process's life, monotonic time disciplined by those samples once the first arrives, never stepping
   after it but across a gap past the grace, for a sample within the drift bound widened by 1.25% of the gap
-  (`GAP_DRIFT_PPB`, keeping the fitted rate; beyond it `clock_drift` halts), its rate fitted over
-  three hours and each error slewed off, the stamp pace starting from it when a halt ends, read by the
+  (`GAP_DRIFT_PPB`, keeping the fitted rate after a gap under three hours; beyond that widened bound `clock_drift` halts), its rate fitted over
+  three hours and slewed towards the times within half a second of every time the last 30 minutes of
+  samples agree on, those every course through each sample's second at a rate within 0.5% puts true time
+  at (`Discipline::agreed`), with each round started at its own share of a second, a late one too
+  (`trusted_time::run`), the stamp pace starting from it when a halt ends, read by the
   sequencer, the feeds (whose venue connections open only after the first sample), the API and a member's
   standby, and inside the enclave keeping the guest's wall clock within 100 ms of it at each sample and every
   10 s, `wall_clock_unset` while that fails, the alert outbox retrying a page dated past the wall clock for no more than its lifetime (`trusted_time/discipline.rs`, `DisciplinedClock`; the guest's 0.2% fast TSC on the

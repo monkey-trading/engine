@@ -237,7 +237,9 @@ pub struct TimeSection {
     /// this cannot place the clock within it, so it is also how long each query waits.
     #[serde(with = "humantime_serde")]
     pub max_drift: Duration,
-    /// How often to query the servers.
+    /// The longest time between rounds of queries to the servers, or `max_drift` and up to a second
+    /// more while a query is outstanding. Each round starts at its own share of a second, up to a second
+    /// early.
     #[serde(with = "humantime_serde")]
     pub interval: Duration,
     /// Servers run by independent operators; a sample needs replies from a strict majority.

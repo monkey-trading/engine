@@ -339,9 +339,10 @@ pub mod test_clock {
             Self { wall_ms, ..Self::default() }
         }
 
-        /// A clock whose wall clock and monotonic time run `ppm` parts per million faster than true time.
-        pub fn running_fast(ppm: i64) -> Self {
-            Self { fast_ppm: ppm, ..Self::default() }
+        /// A clock whose true time starts at `wall_ms`, and whose wall clock and monotonic time run `ppm`
+        /// parts per million faster than true time.
+        pub fn running_fast_from(wall_ms: Millis, ppm: i64) -> Self {
+            Self { fast_ppm: ppm, ..Self::at(wall_ms) }
         }
 
         /// How far the wall clock and monotonic time have run ahead of true time since creation.
