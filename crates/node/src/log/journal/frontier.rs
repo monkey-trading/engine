@@ -86,6 +86,15 @@ pub(crate) struct TailUnauthenticated {
 impl std::fmt::Display for TailUnauthenticated {
     /// The range and the anchor.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let (Some(frontier), Some(named)) = (self.frontier, self.named)
+            && frontier == self.last
+        {
+            return write!(
+                f,
+                "the log ends at {frontier}, short of seq {named}, which the sealed keys name as the end of the copy \
+                 this enclave verified: entries it verified were cut"
+            );
+        }
         match self.frontier {
             Some(frontier) => write!(f, "the log's entries after {frontier} through {}", self.last)?,
             None => write!(f, "the log's entries through {}", self.last)?,
@@ -100,15 +109,27 @@ impl std::fmt::Display for TailUnauthenticated {
 
 impl std::error::Error for TailUnauthenticated {}
 
-/// A replay's read of the log that ended where nothing this enclave holds authenticates it: the host wrote the log
-/// after the start cut its tail (`recover_tail`) and before the replay read it.
+/// A replay's read of the log that ended where nothing this enclave holds authenticates it, or short of an end the
+/// sealed keys name: the host wrote the log after the start cut its tail (`recover_tail`) and before the replay read
+/// it.
 #[derive(Debug)]
-pub(crate) struct EndUnauthenticated(Box<Tail>);
+pub(crate) struct EndUnauthenticated {
+    tail: Box<Tail>,
+    /// The end the sealed keys name that the read stopped short of, if that is why.
+    short_of: Option<Offset>,
+}
 
 impl std::fmt::Display for EndUnauthenticated {
     /// What the read ended at.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let ended = match self.0.as_ref() {
+        if let Some(end) = self.short_of {
+            return write!(
+                f,
+                "the replay's read of the log ended short of {end}, which the sealed keys name as the end of the copy \
+                 this enclave verified: the log changed after its tail was checked"
+            );
+        }
+        let ended = match self.tail.as_ref() {
             Tail::Mac { at, .. } => format!("a journal MAC at {at} that does not verify under this enclave's key"),
             Tail::Checkpoint { seq, .. } => format!("the checkpoint at seq {seq}, which no anchor names"),
             Tail::Seal(seal) => format!("a pq seal of seq {} that is not this enclave's", seal.seq),
@@ -126,15 +147,20 @@ impl std::error::Error for EndUnauthenticated {}
 /// over the replay's seal link; an end the sealed keys name, at its offset with the replay's seal link; a checkpoint an
 /// anchor names with its root, which the replay's state matched; or a seal of `own`'s over the replay's last command,
 /// whose seal link and cumulative prefix the replay matched. The seal link chains every command since the last
-/// checkpoint, whose root binds the state before it, and the prefix every command.
+/// checkpoint, whose root binds the state before it, and the prefix every command. The read must also reach every end
+/// the sealed keys name: a copy this enclave verified holds it, whatever the host cut after the start checked it.
 /// Error cases:
-/// - the read ended anywhere else (`EndUnauthenticated`)
+/// - the read ended anywhere else, or short of such an end (`EndUnauthenticated`)
 pub(crate) fn authenticate_end(
     tail: &Tail,
     end: Option<(Offset, B256)>,
     own: &Own<'_>,
     anchors: &Anchors,
 ) -> Result<(), EndUnauthenticated> {
+    let short_of = anchors.ends.iter().map(|(at, _)| *at).find(|at| end.is_none_or(|(read, _)| read < *at));
+    if short_of.is_some() {
+        return Err(EndUnauthenticated { tail: Box::new(tail.clone()), short_of });
+    }
     let authenticated = end.is_some_and(|end| anchors.ends.contains(&end))
         || match tail {
             Tail::Start => true,
@@ -143,7 +169,7 @@ pub(crate) fn authenticate_end(
             Tail::Seal(seal) => own.seals(seal),
             Tail::Other => false,
         };
-    if authenticated { Ok(()) } else { Err(EndUnauthenticated(Box::new(tail.clone()))) }
+    if authenticated { Ok(()) } else { Err(EndUnauthenticated { tail: Box::new(tail.clone()), short_of: None }) }
 }
 
 /// One complete line of the segments read: where it ends in its file, its offset and its entry.
@@ -188,6 +214,11 @@ pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyh
     let start = start.ok_or_else(|| unauthenticated(None))?;
     let frontier = walk(&lines, &start, own, anchors)?.ok_or_else(|| unauthenticated(None))?;
     let after = lines[frontier].offset;
+    // The log must hold every end the sealed keys name, a copy this enclave verified, even where it ends on a line the
+    // walk binds and nothing past it needs a cut, as a host that cut it back to an anchored checkpoint leaves it.
+    if let Some((end, _)) = anchors.ends.iter().find(|(end, _)| *end > after) {
+        return Err(TailUnauthenticated { frontier: Some(after), last, named: Some(end.seq) }.into());
+    }
     let entries = lines.len() - (frontier + 1);
     if entries == 0 {
         return Ok(None);

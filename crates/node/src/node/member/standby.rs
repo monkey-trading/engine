@@ -278,6 +278,26 @@ impl Standby {
         Ok(())
     }
 
+    /// Seals the operator key a follower of this member checked, `held`, with the standby keys once it changes, for a
+    /// restart to hold again (`restore_held`); a write that fails warns, and the next turn of the loop tries again.
+    pub(in crate::node::member) fn seal_held(&self, held: &crate::standby::HeldKeys) {
+        let Some(checked) = crate::standby::operator_key::sealable(held) else { return };
+        if let Err(e) = self.keys.seal_held_operator_key(checked) {
+            warn!("sealing the operator key a follower of this member checked failed: {e:#}");
+        }
+    }
+
+    /// Holds again in `held`, while it holds nothing, the operator key a follower of this member checked and the standby
+    /// keys sealed before a restart, unless the vault's signer epoch at the latest block the custody quorum agrees on
+    /// has moved past it (`operator_key::restore`). Whether it did.
+    /// Error cases:
+    /// - the epoch cannot be read, or the sealed key does not decode
+    pub(in crate::node::member) async fn restore_held(&self, held: &crate::standby::HeldKeys) -> anyhow::Result<bool> {
+        let Some(sealed) = self.keys.held_operator_key() else { return Ok(false) };
+        let epoch = crate::standby::operator_key::signer_epoch(&self.chain, self.domain.vault).await?;
+        crate::standby::operator_key::restore(held, &sealed, epoch)
+    }
+
     /// Restarts the member link and the liveness caller once either has ended or panicked, with
     /// `liveness_task_restarted`: the member never follows on without them.
     /// Error cases:

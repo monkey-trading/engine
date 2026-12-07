@@ -1,11 +1,13 @@
 //! What a member's other parts read of the operator's ML-DSA-65 key its followers hold (`HeldKeys`).
 
+use anyhow::Context;
 use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
 
-use crate::standby::operator_key::HeldKeys;
 #[cfg(test)]
-use crate::standby::operator_key::{Held, Keys};
+use crate::standby::operator_key::Keys;
+use crate::standby::operator_key::{Held, HeldKeys};
+use crate::tee::keys::SealedOperatorKey;
 
 /// The ML-DSA-65 key `keys` holds for `enclave`, checked as a follower takes it, which the member verifies the
 /// enclave's other hybrid messages under, as its log-check questions (`log_check::answer`): `None` while it
@@ -21,6 +23,34 @@ pub(crate) fn held_key(keys: &HeldKeys, enclave: AccountId) -> Option<PqPublicKe
 pub(crate) fn held_expect(keys: &HeldKeys) -> Option<crate::standby::Expect> {
     let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     keys.held.as_ref().map(|held| (held.enclave, Some(held.key.clone())))
+}
+
+/// What `keys` holds, for the member to seal with its standby keys (`KeySet::held_operator_key`): none while they hold
+/// nothing, or a key a mock member took, which it took under no signer epoch.
+pub(crate) fn sealable(keys: &HeldKeys) -> Option<SealedOperatorKey> {
+    let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let held = keys.held.as_ref().filter(|held| held.epoch > 0)?;
+    Some(SealedOperatorKey { enclave: held.enclave, epoch: held.epoch, pq_public_key: held.key.to_base64() })
+}
+
+/// Holds `sealed` in `keys`, the key a follower of the member checked before a restart, as its standby keys sealed it,
+/// while they hold nothing and the vault's signer epoch, `epoch`, has not moved past it: a promotion confirms the
+/// outgoing signer's key with it while the operator is down, and a stint follows an origin that presents it at once,
+/// its quote checked in the background (`Attested::take`). Whether it held it.
+/// Error cases:
+/// - the sealed key is not 1,952 bytes of standard base64
+pub(crate) fn restore(keys: &HeldKeys, sealed: &SealedOperatorKey, epoch: u64) -> anyhow::Result<bool> {
+    if sealed.epoch < epoch {
+        return Ok(false);
+    }
+    let key = PqPublicKey::from_base64(&sealed.pq_public_key).context("the sealed operator key")?;
+    let mut keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if keys.held.is_some() {
+        return Ok(false);
+    }
+    // No origin's quote was checked in this process: the first origin that presents the key is rechecked.
+    keys.held = Some(Held { enclave: sealed.enclave, epoch: sealed.epoch, key, origin: String::new() });
+    Ok(true)
 }
 
 /// Keys holding `key` for `enclave`, as a member's followers hold it once they checked it: for tests of what

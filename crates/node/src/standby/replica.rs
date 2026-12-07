@@ -4,10 +4,7 @@
 //! copy takes, before the copy does, and is the authority a start from the copy uses: the files are not
 //! read again, so a host that alters them after the build changes nothing the start relies on.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
@@ -20,13 +17,9 @@ use super::follow::{ReplicaRefused, follow, follow_until};
 use super::operator::Followed;
 use super::operator_key::OperatorKeys;
 use crate::config::NodeConfig;
-use crate::history::derived::RowsStore;
-use crate::history::marks::fold::MarkFold;
 use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, offset_of};
-use crate::log_check::answer::CheckedHeads;
 use crate::sequencer::ReplayedLog;
 use crate::sequencer::replay::LiveReplay;
-use crate::stats::Stats;
 
 /// How long `follow_during` waits before following again after a stint the operator ended.
 const FOLLOW_PAUSE: Duration = Duration::from_millis(100);
@@ -57,14 +50,6 @@ pub(crate) struct Follower {
     keys: Option<OperatorKeys>,
 }
 
-/// What a replica records as it applies entries: the dashboard record, the folded marks, the checkpoints it
-/// verified and the store of each command's derived rows; and a signer whose ML-DSA key it expects before it reads
-/// the copy, as a promotion's rebuild holds the outgoing signer's seals to its live replica's key (`Expect`).
-pub(crate) type Records =
-    (Option<Stats>, Option<Rc<RefCell<MarkFold>>>, Option<CheckedHeads>, Option<Arc<RowsStore>>, Option<Expect>);
-/// A signer and the ML-DSA key a replica expects of it (`LiveReplay::expect`).
-pub(crate) type Expect = (AccountId, Option<engine_wire::PqPublicKey>);
-
 impl Follower {
     /// Opens the copy in `dir` and builds its replica by replaying it as it is read: commands sealed,
     /// checkpoints and typed withdrawals signed, by one of `signers`, the vault's recorded signers,
@@ -81,7 +66,7 @@ impl Follower {
         domain: CheckpointDomain,
         enclave: AccountId,
         signers: BTreeSet<AccountId>,
-        stats: Option<Stats>,
+        stats: Option<crate::stats::Stats>,
         mut observe: impl FnMut(&LogEntry),
     ) -> anyhow::Result<Self> {
         let observe = |entry: &LogEntry| {
@@ -95,7 +80,7 @@ impl Follower {
             domain,
             enclave,
             signers,
-            (stats, None, None, None, None),
+            (stats, None, None, None, Vec::new()),
             (None, &[]),
             None,
             observe,
@@ -155,7 +140,8 @@ impl Follower {
         }
     }
 
-    /// Keeps the replica's link and checkpoint at `seq` past its retention windows once taken (see `LiveReplay::keep`).
+    /// Keeps the replica's link and checkpoint at `seq` past its retention windows once taken (see
+    /// `LiveReplay::keep`).
     pub(crate) fn keep(&mut self, seq: u64) {
         self.replica.keep(seq);
     }
@@ -176,7 +162,8 @@ impl Follower {
         self.replica.capture_tip();
     }
 
-    /// The seq of the copy's last command, and the cumulative prefix after it: the tip a tail handover names.
+    /// The seq of the copy's last command, and the cumulative prefix after it: the tip a tail
+    /// handover names.
     pub(crate) fn tip(&self) -> Option<(u64, B256)> {
         self.replica.last_seq().map(|seq| (seq, self.replica.head_link()))
     }
@@ -226,11 +213,12 @@ impl Follower {
         }
     }
 
-    /// Follows `followed` while `work` runs, a stint at a time for at most `budget` in all, so what the operator seals
-    /// meanwhile reaches the copy and its member link: an incumbent whose handover's final checkpoint waits for a
-    /// member to confirm its seq can take this member's confirmation. Returns `work`'s output, and why the following
-    /// stopped early: the replica refused an entry (`ReplicaRefused`, after which the follower must be opened again),
-    /// or the operator's log no longer extends the copy; or, when no stint reached the operator, the last failure, the
+    /// Follows `followed` while `work` runs, a stint at a time for at most `budget` in all, so what the
+    /// operator seals meanwhile reaches the copy and its member link: an incumbent whose handover's
+    /// final checkpoint waits for a member to confirm its seq can take this member's confirmation.
+    /// Returns `work`'s output, and why the following stopped early: the replica refused an entry
+    /// (`ReplicaRefused`, after which the follower must be opened again), or the operator's log no
+    /// longer extends the copy; or, when no stint reached the operator, the last failure, the
     /// connecting that `work`'s end cut short included.
     pub(crate) async fn follow_during<T>(
         &mut self,
@@ -424,6 +412,13 @@ impl Follower {
         self.writer.sync().context("syncing the copy")
     }
 
+    /// Settles the replica's cover as a replay of the copy to its end does (`LiveReplay::settle_cover`).
+    /// Error cases:
+    /// - see `LiveReplay::settle_cover`
+    pub(crate) fn settle_cover(&mut self, whole: bool) -> anyhow::Result<()> {
+        self.replica.settle_cover(whole)
+    }
+
     /// The copy as a recovered log under the standby key a promotion installed (see
     /// `LiveReplay::into_promoted_log`).
     /// Error cases:
@@ -450,44 +445,11 @@ impl Follower {
     }
 }
 
-/// `replica`, recording what `records` names as it applies each entry (see `Follower::open_pinned`), its dashboard
-/// record put at `record`, the one a daily snapshot the replica starts from carries (`Stats::restore`), or started
-/// over when there is none.
-/// Error cases:
-/// - the replica's expectation of a signer's key does not stand on what it took before it read the copy
-fn recording_from(
-    mut replica: LiveReplay,
-    (stats, marks, checked, rows, expect): &Records,
-    record: Option<crate::stats::Record>,
-) -> anyhow::Result<LiveReplay> {
-    if let Some((signer, key)) = expect {
-        ensure!(replica.expect(*signer, key.clone()), "the replica took {signer}'s seals under another key");
-    }
-    match (stats, record) {
-        (Some(stats), Some(record)) => {
-            stats.restore(record);
-            replica.record_stats_continuing(stats.clone());
-        }
-        (Some(stats), None) => replica.record_stats_with(stats.clone()),
-        (None, _) => {}
-    }
-    if let Some(checked) = checked {
-        replica.record_checked_with(checked.clone());
-    }
-    if let Some(rows) = rows {
-        replica.store_rows_in(rows.clone());
-    }
-    if let Some(marks) = marks {
-        // Each build folds the copy's marks from its start, and none of a tail an earlier one dropped.
-        marks.borrow_mut().restart();
-        let marks = marks.clone();
-        replica.sample_marks_with(Box::new(move |market, ts, mark| marks.borrow_mut().sample(market, ts, mark)));
-    }
-    Ok(replica)
-}
-
 mod build;
 mod keys;
+mod records;
+use records::recording_from;
+pub(crate) use records::{Expect, Records};
 mod rows;
 #[cfg(test)]
 mod seeded;

@@ -27,19 +27,20 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// - the archive, the vault, the history index or the copy cannot be read, or, for a copy that holds nothing yet,
     ///   the schedule or trusted time under `[daily_snapshots]`, or the copy does not replay (`CopyRefused`)
     pub(in crate::node::member) async fn open(&self, operator: Option<&Followed>) -> anyhow::Result<Opened> {
-        self.open_admitting(operator, (None, None), &[]).await
+        self.open_admitting(operator, (None, Vec::new()), &[]).await
     }
 
     /// `open`, with `admitted` among the signers the copy replays under: the key a standing promotion
     /// made the vault's signer, whose seals and checkpoints the copy holds before finality names it;
-    /// the links and checkpoints at `keep` are kept past retention, and the replica starts from no snapshot
-    /// at or after the first of them.
+    /// the signers' ML-DSA keys in `expect` expected from the start, or with none, the operator's key a follower
+    /// of this member checked; the links and checkpoints at `keep` are kept past retention, and the replica starts
+    /// from no snapshot at or after the first of them.
     /// Error cases:
     /// - as `open`
     pub(in crate::node::member) async fn open_admitting(
         &self,
         operator: Option<&Followed>,
-        (admitted, expect): (Option<AccountId>, Option<crate::standby::Expect>),
+        (admitted, expect): (Option<AccountId>, Vec<crate::standby::Expect>),
         keep: &[u64],
     ) -> anyhow::Result<Opened> {
         let dir = self.cfg.node.log_dir.as_path();
@@ -115,7 +116,11 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             Arc::new(RowsStore::new(&self.cfg.history.dir, self.cfg.history.retention_ms()?).with_snapshots(daily));
         // With no other expectation, the copy's seals are held from the start to the operator's key a follower of this
         // member checked, so a copy whose entries name another key is refused at the seals that key made.
-        let expecting = expect.clone().or_else(|| crate::standby::held_expect(&self.operator_keys));
+        let expecting = if expect.is_empty() {
+            crate::standby::held_expect(&self.operator_keys).into_iter().collect()
+        } else {
+            expect.clone()
+        };
         let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows), expecting);
         let stopping = &self.stopping;
         let pins = (posted, keep);

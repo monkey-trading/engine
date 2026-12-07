@@ -53,15 +53,20 @@ pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {
 /// `followed`, the operator in effect, sealed the copy's last command, as after a promotion: the last command that
 /// signer's `pq` seal follows with no command between, when commands follow it, the copy's newest segments read back
 /// until one holds such a seal, however small its segments. A promotion went on from that seal or one before it, so
-/// the commands past it are provisional; `None` otherwise.
+/// the commands past it are provisional; `None` otherwise, and at once, from the newest segment alone, when `followed`
+/// sealed the copy's last command.
 /// Error cases:
 /// - a segment cannot be read, or holds a line that is no entry
 pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Result<Option<u64>> {
     let files = crate::log::list_segments(dir)?;
-    let mut window = 3;
+    let mut window = 1;
     let (last, clean) = loop {
         let first = files.len().saturating_sub(window);
         let (last, clean) = last_clean(&files[first..])?;
+        // The operator in effect's own tail is never provisional, whatever the copy holds before it.
+        if last.is_some_and(|(_, sealer)| sealer == Some(followed)) {
+            return Ok(None);
+        }
         if clean.is_some() || first == 0 {
             break (last, clean);
         }
@@ -71,11 +76,39 @@ pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Resul
     Ok((sealer != followed && by == sealer && seq < tip).then_some(seq))
 }
 
-/// `provisional_from`, a copy that cannot be read taken as holding no provisional tail, under a warning: its caller
-/// then pages the rollback and keeps the copy as it is.
-pub(crate) fn provisional_tail(dir: &Path, followed: AccountId) -> Option<u64> {
-    let read = provisional_from(dir, followed);
-    read.inspect_err(|e| warn!("reading the copy for a provisional tail failed: {e:#}")).ok().flatten()
+/// A copy's end: its newest segment and that segment's length; `None` for a copy with no segment.
+type CopyEnd = Option<(PathBuf, u64)>;
+
+/// What a follower's last read of its copy for a provisional tail found (`provisional_from`): the copy's end it read,
+/// the operator in effect it read for, and the command it found. A retry on a copy whose end has not moved, for the
+/// same operator, reads nothing again. Each follower keeps its own.
+#[derive(Default)]
+pub(crate) struct ProvisionalScan(Option<(CopyEnd, AccountId, Option<u64>)>);
+
+impl ProvisionalScan {
+    /// `provisional_from` for the copy in `dir` and `followed`, or what the last read found while the copy's end and
+    /// `followed` are the same; a copy that cannot be read is taken as holding no provisional tail, under a warning:
+    /// its caller then pages the rollback and keeps the copy as it is.
+    pub(crate) fn of(&mut self, dir: &Path, followed: AccountId) -> Option<u64> {
+        let read = copy_end(dir).and_then(|end| match &self.0 {
+            Some((read, by, found)) if (read, by) == (&end, &followed) => Ok(*found),
+            _ => {
+                let found = provisional_from(dir, followed)?;
+                self.0 = Some((end, followed, found));
+                Ok(found)
+            }
+        });
+        read.inspect_err(|e| warn!("reading the copy for a provisional tail failed: {e:#}")).ok().flatten()
+    }
+}
+
+/// The end of the copy in `dir` (`CopyEnd`).
+/// Error cases:
+/// - the copy cannot be listed, or its newest segment's length read
+fn copy_end(dir: &Path) -> anyhow::Result<CopyEnd> {
+    let Some((_, newest)) = crate::log::list_segments(dir)?.pop() else { return Ok(None) };
+    let length = std::fs::metadata(&newest).with_context(|| format!("{}", newest.display()))?.len();
+    Ok(Some((newest, length)))
 }
 
 /// The last command of some segments and its sealer, and the last seal in them that follows its command with no
@@ -106,7 +139,7 @@ fn last_clean(files: &[(u64, PathBuf)]) -> anyhow::Result<LastClean> {
     Ok((last, clean))
 }
 
-/// Cuts the copy in `dir` back to the command at `seq` (`provisional_from`), whose tail the operator in effect's log
+/// Cuts the copy in `dir` back to the command at `seq` (`ProvisionalScan`), whose tail the operator in effect's log
 /// refused, and opens it again for `followed`, whose stream it then follows on from there.
 /// Error cases:
 /// - the cut or the open fails
@@ -281,6 +314,58 @@ mod tests {
         let (first, lines) = segment.unwrap();
         std::fs::write(split.join(crate::log::segment_name(first)), lines).unwrap();
         assert_eq!(provisional_from(&split, AccountId([9; 20])).unwrap(), clean, "the seal five segments back");
+    }
+
+    /// The operator in effect's own tip is read from the copy's newest segment alone: no earlier segment is read, as
+    /// one that cannot be read shows, however far back a read for another signer's seal would go.
+    #[tokio::test]
+    async fn the_operator_in_effects_own_tip_is_read_from_the_newest_segment_alone() {
+        let dir = crate::test_support::scratch_dir("cut-provisional-own-tip");
+        sealed_ticks(&dir, 4).await;
+        // No seal is left for a read back to stop at.
+        crate::test_support::strip_seals(&dir);
+        let segments = crate::log::list_segments(&dir).unwrap();
+        assert!(segments.len() > 1, "the copy holds earlier segments");
+        // Each earlier segment is a directory in place of its file, which no read gets through.
+        for (_, path) in &segments[..segments.len() - 1] {
+            std::fs::remove_file(path).unwrap();
+            std::fs::create_dir(path).unwrap();
+        }
+        let sealer = AccountId(crate::tee::EnclaveKey::test_key().address());
+        assert_eq!(provisional_from(&dir, sealer).unwrap(), None, "the operator in effect's own tip");
+        assert!(provisional_from(&dir, AccountId([9; 20])).is_err(), "another signer's tip reads back");
+    }
+
+    /// What a read for a provisional tail found is kept by the copy's end and the operator in effect: a retry on the
+    /// copy unchanged reads nothing again, while another operator, or a copy whose end moved, is read afresh.
+    #[tokio::test]
+    async fn a_scan_of_an_unchanged_copy_is_not_read_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::test_support::scratch_dir("cut-provisional-scan");
+        sealed_ticks(&dir, 4).await;
+        let clean = crate::test_support::log_entries(&dir).iter().rev().find_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        crate::test_support::forge_command(&dir);
+        let other = AccountId([9; 20]);
+        let mut scan = ProvisionalScan::default();
+        assert_eq!(scan.of(&dir, other), clean, "another signer's tail past its seal");
+        // From here on no segment can be read, but each can be listed and its length read.
+        let readable = |mode| {
+            for (_, path) in crate::log::list_segments(&dir).unwrap() {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        readable(0o000);
+        assert_eq!(scan.of(&dir, other), clean, "kept for the copy's end");
+        assert_eq!(ProvisionalScan::default().of(&dir, other), None, "a fresh read fails");
+        assert_eq!(scan.of(&dir, AccountId([8; 20])), None, "another operator's is read afresh");
+        readable(0o644);
+        crate::test_support::forge_command(&dir);
+        readable(0o000);
+        assert_eq!(scan.of(&dir, other), None, "a copy whose end moved is read afresh");
+        readable(0o644);
     }
 
     /// A copy whose signer seals every batch, `ticks` ticks after its genesis.

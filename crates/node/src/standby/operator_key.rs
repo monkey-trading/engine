@@ -489,7 +489,7 @@ async fn fetch(followed: &Followed, path: &str) -> anyhow::Result<Vec<u8>> {
 mod held;
 #[cfg(test)]
 pub(crate) use held::held_for_test;
-pub(crate) use held::{held_expect, held_key};
+pub(crate) use held::{held_expect, held_key, restore, sealable};
 
 #[cfg(test)]
 mod tests;

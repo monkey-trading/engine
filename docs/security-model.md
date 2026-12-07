@@ -2071,7 +2071,9 @@ pair holds while either half holds.
   snapshot's replay state. A promoted member's restart checks its copy the same way. Until its first command it has
   written no MAC there, so the promotion seals the end of the copy it verified, by that entry's offset and the seal
   link after it, with the keys it reseals; the walk and the replay take the copy through that end as through a MAC
-  of the enclave's own.
+  of the enclave's own. Neither binds the outgoing signer's `signer` entries or seals, so the promotion seals that
+  signer's checked identity with the keys too: each restart holds that signer's entries and seals in the copy to it,
+  and a copy that ends on that signer's command must end on its clean seal.
 - **Log heads, confirmations and promotions.** A posted log head, the liveness rule's tip and a member's
   confirmation name only a command that a `pq` seal follows with no command between, once the signer seals. A
   promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log sealed: the
@@ -2080,9 +2082,13 @@ pair holds while either half holds.
   The members and standbys holding those commands cut their copies back to the same seal when the promoted
   member's log does not hold them, and follow on. A promotion holds the outgoing signer to the identity its
   followers checked, never to what the copy alone shows: with its ML-DSA key checked, a copy holding none of its
-  seals is refused, since a host could strip them; with an identity checked that names no ML-DSA key, the copy's
-  tip stands, as before the seals; and with none checked, the copy is built again under the key a follower checked,
-  or the promotion is refused under Critical `promotion_start_refused`.
+  seals is refused, since a host could strip them, and a `signer` entry is no seal; with an identity checked that
+  names no ML-DSA key, the copy's tip stands, as before the seals; and with none checked, the copy is built again
+  under the key a follower checked, which a member seals with its standby keys so a restart during the operator's
+  outage still holds it until the vault's signer epoch moves past it, or the promotion is refused under Critical
+  `promotion_start_refused`. The copy
+  must also stand as a whole replay of it would, each of the outgoing signer's runs covered by its seals and the copy
+  ending on its clean seal, or the promotion is refused the same way.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third

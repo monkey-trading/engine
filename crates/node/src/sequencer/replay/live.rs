@@ -4,6 +4,7 @@
 //! checkpoint gate at the vault's finalized checkpoint, and the latest commands' cumulative prefixes,
 //! the evidence that the replica holds a posted log head or a predecessor's tip.
 
+mod cover;
 mod retained;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,6 @@ use engine_core::types::{AccountId, Millis};
 use crate::checkpoints::Work;
 use crate::history::derived::RowsStore;
 use crate::log::{Checkpoint, CheckpointDomain, CheckpointParent, LogEntry, LogWriter};
-use crate::sequencer::origin::pq::Expected;
 use crate::sequencer::replay::live::retained::Retained;
 use crate::sequencer::replay::{Replay, ReplayedLog};
 use crate::stats::Stats;
@@ -313,25 +313,6 @@ impl LiveReplay {
         self.replay.admit(signer);
     }
 
-    /// Requires `signer`'s seals under `key`, the ML-DSA key the follower expects of it from its own configuration or
-    /// verified attestation, or none for a signer named classical (`Cover`), and whether what the replica already
-    /// took of `signer` stands under it: a replica that took another key from the copy's own entries, or seals under
-    /// none, is built again expecting the key from the start (`Cover::expect`).
-    pub(crate) fn expect(&mut self, signer: AccountId, key: Option<engine_wire::PqPublicKey>) -> bool {
-        self.replay.origin.expect(signer, key.map_or(Expected::Classical, Expected::Key))
-    }
-
-    /// The last command a verified seal names with no command between them: where a promotion goes on from, once
-    /// the copy's signer seals.
-    pub(crate) fn clean(&self) -> Option<crate::sequencer::journal::Sealable> {
-        self.replay.origin.cover().clean()
-    }
-
-    /// What the replica expects of `signer`'s ML-DSA key (`Cover::expected`).
-    pub(crate) fn expected(&self, signer: &AccountId) -> Option<Option<engine_wire::PqPublicKey>> {
-        self.replay.origin.cover().expected(signer)
-    }
-
     /// Where the replica's read of the copy ended (`Origin::tail`).
     pub(crate) fn tail(&self) -> &crate::sequencer::origin::tail::Tail {
         self.replay.origin.tail()
@@ -340,11 +321,6 @@ impl LiveReplay {
     /// The offset of the copy's last entry the replica applied and the seal link after it (`Origin::end`).
     pub(crate) fn end(&self) -> Option<(crate::log::Offset, B256)> {
         self.replay.origin.end()
-    }
-
-    /// Whether `signer` has written a seal or signer key in the copy: from then on only what its seals name is final.
-    pub(crate) fn seals(&self, signer: &AccountId) -> bool {
-        self.replay.origin.cover().seals(signer)
     }
 
     /// The latest links the replica retains, oldest first, at most `crate::liveness::link`'s window.

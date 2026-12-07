@@ -104,7 +104,7 @@ pub(super) fn build_replica(
     let started = Instant::now();
     let marks = Rc::new(RefCell::new(MarkFold::new(Retentions::defaults())));
     let stats = crate::test_support::stats();
-    let records = (Some(stats.clone()), Some(marks), Some(CheckedHeads::default()), Some(rows), None);
+    let records = (Some(stats.clone()), Some(marks), Some(CheckedHeads::default()), Some(rows), Vec::new());
     let mut plan = HistoryPlan::for_member(history).expect("the member's history plan");
     let observe = |entry: &LogEntry| {
         plan.observe(entry);

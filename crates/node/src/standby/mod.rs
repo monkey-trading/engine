@@ -39,7 +39,7 @@ mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut, provisional_tail};
+pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
@@ -162,6 +162,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
     // Unknown at a start, which may find an episode the alert outbox kept open: the first read ends it.
     let mut signal_failed: Option<bool> = None;
     let mut rolled_back: Option<String> = None;
+    let mut provisional = ProvisionalScan::default();
     loop {
         match chain.takeover(my_key).await {
             Ok(Some(takeover)) => {
@@ -264,7 +265,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
             }
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
-                if let Some(seq) = provisional_tail(dir, operator.enclave) {
+                if let Some(seq) = provisional.of(dir, operator.enclave) {
                     drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
                     (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;

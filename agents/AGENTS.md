@@ -345,8 +345,13 @@ an index: load only the rule whose hint matches the current action.
   entry with the key in each segment before its first seal; `sequencer/origin/pq.rs` the rule every replay, replica
   and standby holds a signer to whose identity names an ML-DSA key, the seal-ahead workers checking the seals, and
   `engine replay`'s `--pq-key` and "PQ-covered through seq N; M commands after it"; `log/journal/frontier.rs` a
-  start's cut of the tail past its last MAC before it replays, unless the posted head, the vault's checkpoint or a
-  handover's final checkpoint names a later seq, Critical `log_tail_unauthenticated`; log heads, members'
+  start's cut of the tail past its last MAC before it replays, unless the posted head, the vault's checkpoint, a
+  handover's final checkpoint or, for a promoted member, the checkpoint and head its promotion fixed or the end of the
+  copy its sealed keys name (`KeySet::promotion_end`, which the log must reach) names a later seq, and the replay's
+  check of where its own read ended (`authenticate_end`), both Critical `log_tail_unauthenticated`, as is a promoted
+  member's restart on a copy that does not stand under the outgoing signer's identity its keys seal
+  (`KeySet::promotion_outgoing`); a member's operator key its followers checked sealed with its standby keys
+  (`KeySet::held_operator_key`) and held again at a restart while the vault's signer epoch is the same; log heads, members'
   confirmations and a promotion's start, which cuts its copy back (`standby::cut_to_seal`), at the last command a seal
   follows with no command between; `sequencer/recovery_scale/journal.rs` the bytes the entries add a day), the public
   log with signed checkpoints (segmented, a segment ending before a command that would take it past `log::segments::MAX_SEGMENT_BYTES`, half what a member fetches, with a public archive), the log's archive in object storage (`archive/`,

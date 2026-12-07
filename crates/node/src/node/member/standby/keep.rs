@@ -60,6 +60,12 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     {
                         opened.copy().seed(head, sealer);
                     }
+                    // What a follower of this member checked before a restart holds again, as while the operator is down.
+                    match opened.restore_held(&self.operator_keys).await {
+                        Ok(true) => info!("holding the operator key a follower checked before this member restarted"),
+                        Ok(false) => {}
+                        Err(e) => warn!("holding the operator key sealed before the restart failed: {e:#}"),
+                    }
                     (*standby, pending) = (Some(opened), promotion)
                 }
                 Err(e) => {
@@ -72,6 +78,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         if let Err(e) = open.supervise(self.cfg).await {
             warn!("restarting the member link and the liveness caller failed, trying again: {e:#}");
         }
+        open.seal_held(&self.operator_keys);
         if let Some((replica, ..)) = follower.as_mut()
             && !replica.linked()
         {
@@ -126,11 +133,13 @@ pub(in crate::node::member) enum Kept {
 }
 
 /// Whether a promoted copy's restart was refused for a tail an anchor names and this enclave's journal does not bind
-/// (`TailUnauthenticated`, `EndUnauthenticated`): reading the copy again refuses it again, so the member stops, and the
-/// Critical `log_tail_unauthenticated` it paged leaves the copy to the operator.
+/// (`TailUnauthenticated`, `EndUnauthenticated`), or as not standing as the keys it resealed name it
+/// (`PromotedCopyRefused`): reading the copy again refuses it again, so the member stops, and the Critical
+/// `log_tail_unauthenticated` it paged leaves the copy to the operator.
 pub(in crate::node::member) fn unauthenticated_tail(e: &anyhow::Error) -> bool {
     e.is::<crate::log::journal::frontier::TailUnauthenticated>()
         || e.is::<crate::log::journal::frontier::EndUnauthenticated>()
+        || e.is::<crate::node::member::promoted::PromotedCopyRefused>()
 }
 
 #[cfg(test)]
@@ -141,6 +150,9 @@ mod tests {
         use crate::log::journal::frontier::TailUnauthenticated;
         let refused = TailUnauthenticated { frontier: None, last: crate::log::Offset::start_of(7), named: Some(9) };
         let refused = anyhow::Error::from(refused).context("recovering the promoted copy").context("resuming");
+        assert!(super::unauthenticated_tail(&refused), "{refused:#}");
+        let refused = anyhow::anyhow!("the copy ends on a command no seal names");
+        let refused = refused.context(crate::node::member::promoted::PromotedCopyRefused).context("resuming");
         assert!(super::unauthenticated_tail(&refused), "{refused:#}");
         assert!(!super::unauthenticated_tail(&anyhow::anyhow!("the vault cannot be read")));
     }

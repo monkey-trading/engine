@@ -6,11 +6,17 @@
 //! thread of their own (`signer`) and appended to the next batch, so a periodic seal may follow commands after the
 //! one it names; the sequencer's thread waits for one only at a checkpoint, whose seal is asked for beside its state
 //! root, and at the log's end. Nothing is sealed while sequencing is frozen or fenced (`Sequencer::stopped`).
+//! A start appends no `mac` before an entry of its own, so the log's last seq stays as its writer left it: a follower's
+//! copy may end there in a segment it listed, as a handover's predecessor's own log does, and a listed segment takes no
+//! entry after it but a command. Nor is a seal due there: a handover's log and a takeover's cut end at a checkpoint
+//! and a promotion's cut at a seal, and only commands past the last of either wait for one.
 
 mod hold;
 #[cfg(test)]
 mod hold_tests;
 mod signer;
+#[cfg(test)]
+mod start_tests;
 
 pub(crate) use signer::Shared as SealsShared;
 
@@ -44,7 +50,7 @@ pub(super) struct Journal {
     /// `None` for a sequencer that writes no journal entries, a release from before them, which only tests run.
     key: Option<JournalKey>,
     signer: Option<signer::Signer>,
-    /// An entry has been appended since the last `mac`.
+    /// An entry has been appended since the last `mac`, or since the sequencer started.
     unmacced: bool,
     /// The last command logged, which the next seal names.
     last: Option<Sealable>,
@@ -91,9 +97,10 @@ impl Journal {
         Ok(Self {
             key: Some(key.journal_mac_key()),
             signer: Some(signer::Signer::start().context("starting the pq-seal thread")?),
-            // The start's first flush ends the log with this enclave's MAC over what its recovery verified, which a
-            // later recovery then starts from, the predecessor's tail of a handover included.
-            unmacced: true,
+            // The start's first `mac` follows its first entry and covers, through the seal link, what its recovery
+            // verified, a handover's tail included: one before it would stand where a follower's copy may end in a
+            // segment it listed, as the predecessor's own log does.
+            unmacced: false,
             last,
             previous,
             asked_at: None,

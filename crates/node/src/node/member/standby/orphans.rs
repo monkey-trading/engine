@@ -18,8 +18,10 @@ use tracing::{error, warn};
 use crate::custody::StandbyReader;
 use crate::liveness::chain::{StoredHead, stored_head};
 use crate::node::member::standby::applies;
+use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Sampling};
 use crate::sequencer::replay::LiveReplay;
+use crate::standby::Followed;
 use crate::standby_key::chain::{AgreedBlock, StandbyChain, recent_signers};
 
 /// How far past the last stamp of a copy's tail a final block must be before the tail's key counts as
@@ -119,18 +121,35 @@ fn set_aside(dir: &Path, suffix: &str) -> std::io::Result<OsString> {
 }
 
 impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
-    /// The command the copy goes on from when the log of `followed`, the operator in effect, refuses its tail, which
-    /// another signer sealed: a promotion went on from that signer's last clean seal, and the commands past it are
-    /// provisional (`standby::provisional_tail`). `None` when they are not, or the copy cannot be read.
-    pub(in crate::node::member) fn provisional(&self, followed: AccountId) -> Option<u64> {
-        crate::standby::provisional_tail(&self.cfg.node.log_dir, followed)
+    /// What the member does with its copy when the log of `operator`, the operator in effect, refuses the copy's tail,
+    /// `evidence` saying how: a tail another signer sealed past its last clean seal, which a promotion went on from, is
+    /// provisional and cut back to that seal (`standby::ProvisionalScan`, `cut_provisional`), and an orphaned or
+    /// superseded tail is set aside (`set_aside_tail`), the copy in `follower` closed either way for the next open to
+    /// follow on from there; otherwise, or when the cut fails, it pages the rollback.
+    pub(in crate::node::member) async fn rolled_back(
+        &mut self,
+        follower: &mut Option<Opened>,
+        operator: &Followed,
+        evidence: &str,
+    ) {
+        if let Some(seq) = self.provisional.of(&self.cfg.node.log_dir, operator.enclave) {
+            *follower = None;
+            if !self.cut_provisional(seq) {
+                self.episodes.rolled_back(&operator.origin, evidence);
+            }
+        } else if let Some((replica, ..)) = follower.as_ref()
+            && Box::pin(self.set_aside_tail(replica, operator.enclave)).await
+        {
+            *follower = None;
+        } else {
+            self.episodes.rolled_back(&operator.origin, evidence);
+        }
     }
 
-    /// Cuts the copy, which no follower holds open, back to that command (`provisional`), for the next open to follow
-    /// `followed` on from there, with no rollback page: what it drops is a failed operator's provisional tail. Whether
-    /// it did; a cut that fails leaves the rollback to page.
-    pub(in crate::node::member) fn cut_provisional(&self, followed: AccountId) -> bool {
-        let Some(seq) = self.provisional(followed) else { return false };
+    /// Cuts the copy, which no follower holds open, back to the command at `seq`, the one its provisional tail follows
+    /// (`rolled_back`), for the next open to follow the operator in effect on from there, with no rollback page: what it
+    /// drops is a failed operator's provisional tail. Whether it did; a cut that fails leaves the rollback to page.
+    fn cut_provisional(&self, seq: u64) -> bool {
         warn!(seq, "the copy's tail past its last signer's last seal is provisional: it goes on from that seal");
         crate::standby::cut_to_seal(&self.cfg.node.log_dir, seq)
             .inspect_err(|e| warn!("cutting the copy's provisional tail failed: {e:#}"))
