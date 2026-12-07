@@ -410,10 +410,12 @@ launch pricing, and grows with the discount:
   11% of a market's notional, as at the launch pricing. For house cash the launch pricing chose $30M
   a market, whose worst market refuses 1.01%; under the discounts that set no longer meets the
   target at tier 3, and the set that meets it and refuses least is $3M a market, refusing 11.4%.
-- **Tier 0 at its own bands costs the house less than the launch pricing's tier 0.** Held to 20x,
-  its NAV fell below zero in 3.25% of target-flow paths; at its own bands it falls in 1.50%, because
-  the flow brings in more spread: every tier earns $191M to $199M on target flow over 90 days,
-  against $49M.
+- **Tier 0 at its own bands costs the house less on NAV and more on cash, bad debt and launch-week
+  refusals than the launch pricing's tier 0.** Held to 20x, its NAV fell below zero in 3.25% of
+  target-flow paths; at its own bands it falls in 1.50%, because the flow brings in more spread:
+  every tier earns $191M to $199M on target flow over 90 days, against $49M. House cash below zero
+  rises from 0.20% to 0.45% of paths, bad debt from about $74k to $416k over 90 days, and
+  launch-week refusals from 0.3% to 2.6% of notional.
 
 **The retained NAV is $107M at every tier.** The retained-NAV run (`model/retained.py`) takes the
 smallest floor of its grid at which house cash is below zero in at most 1% of paths and at most 1%
@@ -438,7 +440,7 @@ $191M, as each tier's larger best-price size lowers the spread it pays, and the 
 falls from $42.8M to $38.9M with each tier's fee discount. The share of directional notional the
 house refuses at the retained NAV rises from 0.55% to 0.97%.
 
-**The level 2 loss threshold of zero holds, and fires less as the discount grows.** The
+**The level 2 loss threshold of zero holds, and fires in under 1% of hours at every discount.** The
 [loss-rate trigger study](../loss-rate-trigger/README.md) at each discount (`--discount`: every
 account posts margin that much under the bands and is closed out at the market's own) gives, for the
 proposed trigger, the house's marked loss over a day above zero:
@@ -446,17 +448,21 @@ proposed trigger, the house's marked loss over a day above zero:
 | Accounts at | Honest income a day, current / target | Hours it fires in, target | Time at level 2, target | Room an attacker has a day, target |
 |---|---|---|---|---|
 | 0% | $6.81M / $2.19M | 0.89% | 0.65% | $2.2M |
+| 5% | $7.08M / $2.27M | 0.63% | 0.53% | $2.3M |
 | 10% | $7.38M / $2.36M | 0.48% | 0.35% | $2.4M |
+| 15% | $7.71M / $2.45M | 0.83% | 0.66% | $2.4M |
 | 20% | $8.07M / $2.58M | 0.42% | 0.31% | $2.6M |
 | 30% | $8.96M / $2.79M | 0.21% | 0.15% | $2.8M |
 
-Honest income rises with the leverage, so the day's loss goes above zero less often, and an
-attacker's room, the day's honest income, grows with it. The 60-minute alternative fires in 0.85% to
-1.09% of hours on target flow at every discount (`recommended.json` under
-`../loss-rate-trigger/results/discount_*/`). The 0% row takes the balance less half the market's
-requirement as the buffer before a close-out, as every discounted run does, where the trigger
-study's own results take half the balance. That moves honest income by 0.1% on current flow and 0.6%
-on target flow, the hours it fires in on target flow by 0.01 points and the pairs by $0.1M.
+Honest income rises with the leverage, and an attacker's room, the day's honest income, grows with
+it. The trigger fires in fewer hours at 20% and 30% than with none, though not at every step: 15%
+fires in 0.83% of target-flow hours, about the 0% run's 0.89%, so the rate is noisy between
+neighbouring discounts. The 60-minute alternative fires in 0.85% to 1.09% of hours on target flow at
+every discount (`recommended.json` under `../loss-rate-trigger/results/discount_*/`). The 0% row
+takes the balance less half the market's requirement as the buffer before a close-out, as every
+discounted run does, where the trigger study's own results take half the balance. That moves honest
+income by 0.1% on current flow and 0.6% on target flow, the hours it fires in on target flow by 0.01
+points and the pairs by $0.1M.
 
 **Pairs opened ahead of 2025-10-10's crash are what the discount costs.** The attack is the trigger
 study's: unpriced pairs on BTC-USD and ETH-USD at $50M a side, opened at level 0 before each spell,
@@ -473,15 +479,15 @@ at the first band less the discount. The house's loss over the four recorded hou
 
 Each point of discount adds about $0.6M to the loss under the trigger. The day is one day: the loss
 under the trigger steps by $5.7M from 0% to 5% on target flow and falls from 10% to 15%, as the
-day's honest loss differs between runs. The discount that a stress-day budget allows, where the loss
-first reaches it:
+day's honest loss differs between runs. The discount that a stress-day budget allows is where a
+straight line between neighbouring runs first reaches it, with the measured runs either side:
 
 | Stress-day budget | Current flow | Target flow |
 |---|---|---|
-| $15M | 5% | 4% |
-| $20M | 9% | 9% |
-| $25M | 13% | 19% |
-| $30M | 19% | 30% or more |
+| $15M | 5% (0% within, 5% over) | 4% (0% within, 5% over) |
+| $20M | 9% (5% within, 10% over) | 9% (5% within, 10% over) |
+| $25M | 13% (10% within, 15% over) | 19% (15% within, 20% over) |
+| $30M | 19% (15% within, 20% over) | 30% or more (30% within) |
 
 Weekend pairs across session gaps pay more as the margin falls (`results/discount/session_gaps.csv`,
 payoff in bps of a leg a year over every weekend at each tier's margin and fee):
@@ -503,12 +509,13 @@ and which tier 3's own pricing may put lower, before the floors would need to gr
 and the level 2 threshold of zero hold at every discount. Against the stress day's pairs no discount
 holds the figure that tier 0 alone leaves, $10.6M to $13.1M under the trigger: 10% off takes it to
 $20.5M to $21.1M, 20% to $25.5M to $30.6M and 30% to $29.1M to $31.2M. A stress-day budget therefore
-sets the discount: $20M carries 9% on either flow, and $30M carries 19% on current flow and 30% or
-more on target flow. The pairs trade BTC-USD and ETH-USD alone, so leaving those two markets out of
-the discount would keep the pairs' margin at 1%; their loss under the trigger would still move, as
-the honest flow of the discounted markets changes when the trigger fires, and the study did not run
-that variant. The other markets' weekend pairs, which pay more at every step above, would still
-grow.
+sets the discount: the lines put $20M at about 9% on either flow, between the measured 5% and 10%,
+and $30M at about 19% on current flow, between the measured 15% and 20%; on target flow every
+measured discount to 30% stays within $30M. The pairs trade BTC-USD and ETH-USD alone, so leaving
+those two markets out of the discount would keep the pairs' margin at 1%; their loss under the
+trigger would still move, as the honest flow of the discounted markets changes when the trigger
+fires, and the study did not run that variant. The other markets' weekend pairs, which pay more at
+every step above, would still grow.
 
 ## Method
 
@@ -641,8 +648,8 @@ The study adds no market data. It reads:
   mix of tiers is not measured. The discounted flow profile is built from each market's own
   (`pricing.with_discount`): a bin of papertrade's leverage above the new maximum buys that maximum,
   held to 1 / (1 - discount) times what it bought before, so the cut that larger positions take from
-  higher bands is kept at most; the bin that straddles it buys the chord's midpoint within that
-  bound; and the sizes scale by the notional per margin the kind gains. Tier 0 at its own bands uses
+  higher bands is kept at most; the bin that straddles it buys the midpoint of a lower bound from
+  the chord and an upper bound, within that limit; and the sizes scale by the notional per margin the kind gains. Tier 0 at its own bands uses
   the profiles the markets already have.
 - **The stress day is one day.** The four recorded hours of 2025-10-10 fix the pairs' loss, which
   moves by several millions between neighbouring discounts as the honest background flow's loss

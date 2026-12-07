@@ -136,7 +136,8 @@ def straddling_leverage(source_ratio: float, source_max: float, target_max: floa
     what it buys on the source schedule, E[min(L, source_max)] = `source_ratio`, and its mean, E[L].
     `g(c) = E[min(L, c)]` is concave and reaches E[L] at the bin's top, so the chord from source_max
     to the top bounds it from below; `min(L, c) <= c / source_max * min(L, source_max)` and
-    `g(c) <= E[L]` from above. The estimate is the midpoint."""
+    `g(c) <= E[L]` from above. The estimate is the midpoint of the chord's lower bound and
+    the smaller of those upper bounds."""
     if not source_max < target_max < bin_high:
         raise ValueError("the target's maximum must lie between the source's and the bin's top")
     lower = source_ratio + (mean - source_ratio) * (target_max - source_max) / (bin_high - source_max)

@@ -347,6 +347,8 @@ def main():
     set_design(args.design, {int(k): float(v) for k, v in (d.split("=") for d in args.discount)})
     if args.design == "launch" and (args.tier in (1, 2) or args.discount):
         parser.error("the launch design runs at the two ends, tiers 0 and 3, with no discount: use --design discount")
+    if args.stage == "discount_report" and args.design != "discount":
+        parser.error("discount_report is for the discount design: use --design discount")
     if args.floors == "genesis" and args.stage != "total":
         parser.error("--floors genesis is for the total stage")
     RESULTS.mkdir(parents=True, exist_ok=True)

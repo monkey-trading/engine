@@ -96,3 +96,27 @@ def test_the_breakeven_margin_is_the_least_at_which_weekend_pairs_stop_paying():
     assert out["payoff_bps_year"][50] > 0 and out["payoff_bps_year"][100] > 0
     assert out["payoff_bps_year"][300] < 0
     assert out["breakeven_margin_bps"] == min(bps for bps, pay in out["payoff_bps_year"].items() if pay <= 0)
+
+
+def test_a_margin_discount_takes_its_share_off_the_markets_first_band():
+    from dataclasses import replace
+
+    b = bars_with_weekend(-0.03, range(100, 148))
+    specs = {"US500": SPEC, "BTC-USD": {"id": 1, "asset_class": "crypto"}}
+    tier = replace(pricing.TIERS[0], margin_floor_bps=0, margin_discount=0.3)
+    (row,) = gaps.pair_rows(b, ["US500", "BTC-USD"], specs, {"US500": 0.0}, {"US500": 0.0}, {0: tier}, 0.10)
+    assert row["margin"] == pytest.approx(0.0035)  # 30% off the 0.5% band
+    floored = replace(tier, margin_floor_bps=100)
+    (row,) = gaps.pair_rows(b, ["US500", "BTC-USD"], specs, {"US500": 0.0}, {"US500": 0.0}, {0: floored}, 0.10)
+    assert row["margin"] == pytest.approx(0.01)  # a floor above the discounted band still holds
+
+
+def test_the_breakeven_sweep_runs_on_the_markets_own_bands_whatever_discount_the_tier_carries():
+    from dataclasses import replace
+
+    b = bars_with_weekend(-0.03, range(100, 148))
+    specs = {"US500": SPEC, "BTC-USD": {"id": 1, "asset_class": "crypto"}}
+    args = (b, ["US500", "BTC-USD"], specs, {"US500": 0.0}, {"US500": 0.0}, 0.10)
+    plain = gaps.breakeven(*args, replace(pricing.TIERS[3], margin_discount=0.0))
+    discounted = gaps.breakeven(*args, replace(pricing.TIERS[3], margin_discount=0.3))
+    assert discounted == plain

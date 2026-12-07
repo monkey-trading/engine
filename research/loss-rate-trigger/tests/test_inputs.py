@@ -42,8 +42,8 @@ def test_a_run_reads_the_markets_own_bands_for_close_outs_only_when_it_sets_a_di
     from trigger import inputs
 
     symbols, bars, flow, mix, open_hours, specs = inputs.cap_flow(target=False)
-    flows = {k: inputs.market_flows(symbols[:1], flow, mix[:1], open_hours[:1], specs[:1], 1e8) for k in ("default",)}
-    assert flows["default"][symbols[0]].closeout_tiers is None  # the committed results' rule: half the balance
+    default = inputs.market_flows(symbols[:1], flow, mix[:1], open_hours[:1], specs[:1], 1e8)
+    assert default[symbols[0]].closeout_tiers is None  # the committed results' rule: half the balance
     monkeypatch.setattr(inputs, "DISCOUNT", 0.0)
     zero = inputs.market_flows(symbols[:1], flow, mix[:1], open_hours[:1], specs[:1], 1e8)[symbols[0]]
     assert zero.closeout_tiers == specs[0]["margin_tiers"] and zero.margin_tiers == specs[0]["margin_tiers"]

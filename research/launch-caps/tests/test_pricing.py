@@ -142,7 +142,7 @@ def test_a_discount_raises_each_bins_leverage_towards_the_new_maximum_and_moves_
     new_bounds, new_shares = out.sizes[("directional", "capped", key)]
     scale = lev.sum() / np.array([8.0, 10.0, 10.0]).sum()  # the classes' margins are equal: notional per margin across the kind
     assert new_bounds[:3] == pytest.approx(bounds[:3] * scale) and scale > 1
-    # The margin that bought $2M on the old bands (1M * 10% + 1M * 20%) buys it on the new bands at a quarter more: $1M at 8%, then 16%.
+    # The margin that bought $2M on the old bands (1M * 10% + 1M * 20%) buys it on the new bands at $2.375M, 18.75% more: $1M at 8%, then 16% on the rest.
     assert new_bounds[3] == pytest.approx(1e6 + (1e5 + 1e6 * 0.2 - 1e6 * 0.08) / 0.16)
     assert (new_shares == shares).all()
     assert pricing.with_discount(out, source, bands, means, ["1-9", "10-50", "51-300"]) is out  # profiles are not built twice
@@ -168,3 +168,36 @@ def test_a_bin_that_bought_less_than_its_maximum_because_of_higher_bands_gains_a
     assert lev[2] == pytest.approx(min(pricing.straddling_leverage(9.0, 10.0, 12.5, 50.0, 28.0), 9.0 * 1.25))  # the chord's midpoint, within the bound
     assert lev[3] == pytest.approx(9.0 * 1.25)  # the new maximum, 12.5, would give more than the margin can buy
     assert (lev <= np.array([8.0, 9.9, 9.0, 9.0]) * 1.25 + 1e-9).all()
+
+
+def test_with_tier_keys_each_market_by_its_discounted_bands_and_builds_their_profiles():
+    from dataclasses import dataclass
+
+    from model.flow import Flow, FlowClass, schedule_key
+
+    @dataclass(frozen=True)
+    class Markets:
+        symbols: list
+        schedule: list
+
+    source = [{"up_to": "1000000", "bps": 1000}, {"bps": 2000}]
+    other = [{"bps": 500}]
+    specs = [{"symbol": "A", "margin_tiers": source}, {"symbol": "B", "margin_tiers": other}]
+    src = schedule_key(source)
+    bounds, shares = np.array([1e3, 1e5, 1e6, 2e6]), np.array([0.2, 0.6, 0.9, 1.0])
+    flow = Flow(classes=[FlowClass(k, 1, b, 1 / 6, 1.0, 1.0, 0.5) for k in ("directional", "hedged") for b in range(3)],
+                leverage={(k, "capped", s): np.array([8.0, 10.0, 10.0]) for k in ("directional", "hedged") for s in (src, schedule_key(other))},
+                daily_margin=np.array([1.0]), sizes={(k, "capped", s): (bounds, shares) for k in ("directional", "hedged") for s in (src, schedule_key(other))},
+                long_share_ar1=0.0, long_share_resid_sd=0.0, long_share_slope=0.0)
+    means = {(k, label): mean for k in ("directional", "hedged") for label, mean in (("1-9", 5.0), ("10-50", 28.0), ("51-300", 160.0))}
+    labels = ["1-9", "10-50", "51-300"]
+    markets = Markets(["A", "B"], [src, schedule_key(other)])
+    try:
+        pricing.use_design("discount", {1: 0.2})
+        new_markets, new_flow = pricing.with_tier(markets, flow, specs, 1, means, labels)
+        assert new_markets.schedule == [schedule_key(pricing.discounted_bands(s["margin_tiers"], 0.2)) for s in specs]
+        assert all(("directional", "capped", k) in new_flow.sizes for k in new_markets.schedule)
+        same_markets, same_flow = pricing.with_tier(markets, flow, specs, 0, means, labels)  # tier 0: the markets' own bands
+        assert same_markets is markets and same_flow is flow
+    finally:
+        pricing.use_design("launch")

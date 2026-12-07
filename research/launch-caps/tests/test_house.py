@@ -38,3 +38,21 @@ def test_each_floor_set_maps_to_its_distinct_run():
     assert len(unique) == 3
     for given, i in zip(sets, index):
         assert (unique[i] == given).all()
+
+
+def test_the_launch_lanes_add_the_genesis_floors_and_no_others(monkeypatch):
+    import numpy as np
+
+    from caps.common import use
+
+    use("cap")
+    from model import experiments
+
+    monkeypatch.setattr(house, "genesis_floors", lambda symbols: np.full(len(symbols), 5e6))
+    monkeypatch.setattr(experiments, "level_floors", lambda sweep, symbols, key: [np.full(len(symbols), 1e6) for _ in experiments.LEVELS])
+    plain = house.candidate_lanes({0: [{}]}, ["A", "B"])
+    launch = house.candidate_lanes({0: [{}]}, ["A", "B"], launch=True)
+    assert not any(lane[0] == "genesis" for lane in plain)
+    assert [lane[:2] for lane in launch[:-1]] == [lane[:2] for lane in plain]
+    family, level, floors = launch[-1]
+    assert (family, level) == ("genesis", 0.0) and (floors == 5e6).all()

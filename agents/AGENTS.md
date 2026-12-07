@@ -2320,7 +2320,7 @@ Run from the repo root:
   `research/launch-caps/requirements.txt`, in `research/launch-caps/`: `python -I run.py <stage>`
   (`sweep` and `joint` at `--tier 0` and `--tier 3`, the joint also with `--flow target`, `propose`,
   `total`, `stress`, `sensitivity` and `income` per tier, `gaps`, `unprice`, then `report`; the margin-discount design with `--design discount`, tiers 0 to 3, `--floors genesis` for `total`, and
-  `discount_report` after the trigger study's `honest`, `stress` and `recommend` at `--discount` 0, 0.05, 0.1, 0.15, 0.2
+  `discount_report --design discount` after the trigger study's `honest`, `stress` and `recommend` at `--discount` 0, 0.05, 0.1, 0.15, 0.2
   and 0.3; hours of compute, run under `nice`), and its tests with `python -I -m pytest tests`
 - Portfolio-margin research (#914), from a virtualenv outside the repo with
   `research/portfolio-margin/requirements.txt`, in `research/portfolio-margin/`: `python -I run.py <stage>`

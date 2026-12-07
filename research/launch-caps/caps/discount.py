@@ -9,11 +9,20 @@ from caps.common import RESEARCH
 from caps.report import OPERATOR_SHARE, DAYS, pct, table, usd
 
 TIERS = (0, 1, 2, 3)
-DISCOUNTS = {0: 0.0, 1: 0.10, 2: 0.20, 3: 0.30}  # the design's, when a results directory names none (`discounts.json`)
 LOSS_RATE = RESEARCH / "loss-rate-trigger" / "results"
 TRIGGER = "a day, zero"
 ALTERNATIVE = "60 minutes, 22.5 bps of the total cap"
 GAP_MARKETS = ("EUR-USD", "US500", "US100", "JP225", "XAG-USD", "XAU-USD", "WTI")
+
+
+def pct_tag(share: float) -> str:
+    """A discount in per cent as its results directory spells it, exact: `0.05` is `5`, `0.101` is `10.1`."""
+    return f"{round(100 * share, 6):g}"
+
+
+def label(share: float) -> str:
+    """A discount as a table spells it, exact."""
+    return f"{pct_tag(share)}%"
 
 
 def rows(path: Path) -> list[dict]:
@@ -40,17 +49,18 @@ def floors_section(results: Path, flow: str, disc: dict) -> list[str]:
         if r is None:
             continue
         market, share = worst(r)
-        body.append([t, pct(disc[t], 0), usd(float(r["total_floor"])), pct(float(r["p_ever"])), pct(float(r["p_ever_upper"])), pct(float(r["p_short"])),
+        body.append([t, label(disc[t]), usd(float(r["total_floor"])), pct(float(r["p_ever"])), pct(float(r["p_ever_upper"])), pct(float(r["p_short"])),
                      pct(float(r["refused_share_week1"]), 1), pct(float(r["refused_share_directional"])), f"{pct(share)} ({market})",
                      usd(float(r["min_nav_p01"])), usd(float(r["bad_debt_mean"])), usd(float(r["spread_income_mean"])), usd(float(r["nav_end_p50"]))])
     return table(["Tier", "Margin discount", "Market floors", "NAV below zero", "One-sided 95% bound", "Cash below zero", "Refused in launch week",
                   "Refused over 90 days", "Worst market", "Lowest NAV, 1st percentile", "Bad debt, 90 days", "Spread income, 90 days", "Median NAV, day 90"], body)
 
 
-def total_section(results: Path) -> list[str]:
+def total_section(results: Path, flow: str) -> list[str]:
+    name = "total_genesis.csv" if flow == "current" else "total_genesis_target.csv"
     body = []
     for t in TIERS:
-        path = results / f"tier{t}" / "total_genesis.csv"
+        path = results / f"tier{t}" / name
         if not path.exists():
             continue
         for r in rows(path):
@@ -86,14 +96,9 @@ def income_section(results: Path, disc: dict) -> list[str]:
                 continue
             row = r["row"]
             dist = row["distributed_mean"]
-            body.append([f"{t} ({pct(disc[t], 0)})", flow, usd(r["retained_nav"]), usd(row["spread_income_mean"]), usd(row["fee_mean"]), usd(dist),
+            body.append([f"{t} ({label(disc[t])})", flow, usd(r["retained_nav"]), usd(row["spread_income_mean"]), usd(row["fee_mean"]), usd(dist),
                          usd(OPERATOR_SHARE * dist / DAYS), pct(row["refused_share_directional"]), usd(row["bad_debt_mean"])])
     return table(["Tier", "Flow", "Retained NAV", "Spread income, 90 days", "Profit fees", "Distributed", "Honest share a day", "Refused", "Bad debt"], body)
-
-
-def pct_tag(share: float) -> str:
-    """A discount in per cent as its results directory spells it, exact: `0.05` is `5`, `0.101` is `10.1`."""
-    return f"{round(100 * share, 6):g}"
 
 
 def loss_rate(d: str, name: str) -> dict | None:
@@ -102,10 +107,12 @@ def loss_rate(d: str, name: str) -> dict | None:
 
 
 def trigger_section(disc: dict) -> list[str]:
+    """One row per discount run, by discount: the trigger does not depend on the tier, only on the margin the flow posts."""
     body, alt = [], []
+    shares = sorted({disc[t] for t in TIERS} | {d / 100 for d in CURVE})
     for flow in ("current", "target"):
-        for t in TIERS:
-            d = pct_tag(disc[t])
+        for share in shares:
+            d = pct_tag(share)
             rec, honest = loss_rate(d, "recommended.json"), loss_rate(d, f"honest_{flow}.json")
             stress = loss_rate(d, f"stress_{flow}.json")
             if rec is None or honest is None or stress is None:
@@ -113,10 +120,10 @@ def trigger_section(disc: dict) -> list[str]:
             for name, sink in ((TRIGGER, body), (ALTERNATIVE, alt)):
                 x = rec["flows"][flow][name]
                 loss = {k: v["house_loss"] for k, v in x["stress"].items()}
-                sink.append([f"{t} ({pct(disc[t], 0)})", flow, usd(honest["house"]["income_per_day"]), pct(x["fire_share"]), pct(x["raised_share"]),
+                sink.append([label(share), flow, usd(honest["house"]["income_per_day"]), pct(x["fire_share"]), pct(x["raised_share"]),
                              f"{x['episodes_a_year']:.0f}", usd(x["daily_room_mean"]), usd(x["daily_room_p95"]), usd(loss["pre_opened"]), usd(loss["per_spell"]),
                              usd(stress["untriggered"]["pre-opened, from the last repricing"]["house_loss"])])
-    header = ["Accounts at tier", "Flow", "Honest income a day", "Hours it fires in", "Time at level 2", "Raised periods a year", "Room a day, mean", "Room a day, 95th",
+    header = ["Margin discount", "Flow", "Honest income a day", "Hours it fires in", "Time at level 2", "Raised periods a year", "Room a day, mean", "Room a day, 95th",
               "Pairs opened ahead, under it", "Pairs per spell, under it", "Pairs opened ahead, no trigger"]
     return ["### The proposed trigger: the day's marked loss above zero", ""] + table(header, body) + [
         "### The 60-minute alternative: 22.5 bps of the total cap", ""] + table(header, alt)
@@ -130,7 +137,7 @@ def curve_section() -> list[str]:
     pairs post margin at the first band less the discount (1% less)."""
     body = []
     for d in CURVE:
-        cells = [pct(d / 100, 0), pct(0.01 * (1 - d / 100), 2)]
+        cells = [label(d / 100), pct(0.01 * (1 - d / 100), 2)]
         for flow in ("current", "target"):
             tag = pct_tag(d / 100)
             rec, stress = loss_rate(tag, "recommended.json"), loss_rate(tag, f"stress_{flow}.json")
@@ -146,11 +153,12 @@ def curve_section() -> list[str]:
 BUDGETS = (15e6, 20e6, 25e6, 30e6)
 
 
-def carried(points: list[tuple[int, float]], budget: float, full: int) -> float | None:
+def carried(points: list[tuple[int, float]], budget: float, full: int, want: tuple[int, ...] | None = None) -> float | None:
     """The discount, in per cent, at which a loss that rises with it first reaches `budget`, linear between the points run.
-    None when the points do not run up to `full` per cent, so what lies past them is not measured; 0 when the loss is over the
-    budget with no discount; infinity when it stays within the budget across them all."""
-    if len(points) < 2 or points[-1][0] < full:
+    None unless the points start at no discount, run up to `full` per cent and, given `want`, are exactly those runs, so a
+    missing baseline or middle run is not interpolated over; 0 when the loss is over the budget with no discount; infinity
+    when it stays within the budget across them all."""
+    if len(points) < 2 or points[0][0] != 0 or points[-1][0] < full or (want is not None and tuple(d for d, _ in points) != want):
         return None
     if points[0][1] > budget:
         return 0.0
@@ -158,6 +166,16 @@ def carried(points: list[tuple[int, float]], budget: float, full: int) -> float 
         if l0 <= budget < l1:
             return d0 + (d1 - d0) * (budget - l0) / (l1 - l0)
     return float("inf")
+
+
+def bracket(points: list[tuple[int, float]], budget: float) -> str:
+    """The runs either side of where the loss first passes the budget: the run before it and the first over it."""
+    if points[0][1] > budget:
+        return f"{points[0][0]}% over"
+    for (d0, _), (d1, l1) in zip(points, points[1:]):
+        if l1 > budget:
+            return f"{d0}% within, {d1}% over"
+    return f"{points[-1][0]}% within"
 
 
 def budget_section() -> list[str]:
@@ -171,8 +189,12 @@ def budget_section() -> list[str]:
                 rec = loss_rate(pct_tag(d / 100), "recommended.json")
                 if rec is not None:
                     pts.append((d, rec["flows"][flow][TRIGGER]["stress"]["pre_opened"]["house_loss"]))
-            d = carried(pts, budget, CURVE[-1])
-            cells.append("not measured" if d is None else f"{CURVE[-1]}% or more" if d == float("inf") else f"{d:.0f}%")
+            d = carried(pts, budget, CURVE[-1], CURVE)
+            if d is None:
+                cells.append("not measured")
+                continue
+            held = f"{CURVE[-1]}% or more" if d == float("inf") else f"{d:.0f}%"
+            cells.append(f"{held} ({bracket(pts, budget)})")
         body.append(cells)
     return table(["Stress-day budget", "Discount carried, current flow", "Discount carried, target flow"], body)
 
@@ -191,16 +213,16 @@ def gaps_section(results: Path) -> list[str]:
 
 
 def saved_discounts(results: Path) -> dict[int, float]:
-    """Each tier's margin discount as the run that wrote `results` set it (`discounts.json`), else the design's."""
+    """Each tier's margin discount as the run that wrote `results` set it (`discounts.json`); a directory with none is refused."""
     saved = results / "discounts.json"
     if not saved.exists():
-        return dict(DISCOUNTS)
+        raise SystemExit(f"{saved} is missing: the report reads the discounts its run set")
     return {int(t): float(d) for t, d in json.loads(saved.read_text()).items()}
 
 
 def describe(disc: dict[int, float]) -> str:
     """The discounts in a sentence, as the run set them."""
-    shares = ", ".join(pct(disc[t], 0) for t in TIERS[1:-1]) + f" and {pct(disc[TIERS[-1]], 0)}"
+    shares = ", ".join(label(disc[t]) for t in TIERS[1:-1]) + f" and {label(disc[TIERS[-1]])}"
     return f"Tiers 1 to 3 take {shares} off every band of the initial requirement"
 
 
@@ -213,7 +235,8 @@ def write(results: Path) -> str:
            "## The launch floors at each tier, current flow", ""]
     out += floors_section(results, "current", disc)
     out += ["## The launch floors at each tier, target flow", ""] + floors_section(results, "target", disc)
-    out += ["## The total floor under the launch market floors", ""] + total_section(results)
+    out += ["## The total floor under the launch market floors, current flow", ""] + total_section(results, "current")
+    out += ["## The total floor under the launch market floors, target flow", ""] + total_section(results, "target")
     out += ["## The floors the study proposes over the four tiers", ""] + proposal_section(results)
     out += ["## Retained NAV and the honest share", ""] + income_section(results, disc)
     out += ["## The level 2 loss trigger", ""] + trigger_section(disc)
