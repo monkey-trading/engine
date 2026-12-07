@@ -288,15 +288,38 @@ async fn an_incumbent_that_stalls_its_handshake_holds_the_catch_ups_to_their_bud
         }
         started.elapsed()
     };
-    let turn = tokio::select! {
-        waited = drive => Ok(waited),
-        turn = member.until_turn() => Err(turn),
+    let mut turn = std::pin::pin!(member.until_turn());
+    let waited = tokio::select! {
+        waited = drive => waited,
+        _ = &mut turn => panic!("the member left its turn before asking the predecessor"),
     };
+    assert!(waited < crate::standby::FETCH_TIMEOUT / 3, "the predecessor was asked after {waited:?}");
+    // The warning is logged by the take's follow of the incumbent while the predecessor answers, after the ask:
+    // the member goes on running while it is waited for, within a bound, and every event seen is kept so a
+    // failure names the path the take went through (#1659).
+    let mut seen = Vec::new();
+    let waiting = async {
+        let mut running = true;
+        loop {
+            tokio::select! {
+                event = logged.recv() => {
+                    let Some(event) = event else { return false };
+                    let warned = event["level"] == "WARN" && event["message"].contains("connected");
+                    seen.push(format!("{} {}", event["level"], event["message"]));
+                    if warned {
+                        return true;
+                    }
+                }
+                _ = &mut turn, if running => running = false,
+            }
+        }
+    };
+    let warned = tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.unwrap_or(false);
     served.abort();
     holding.abort();
-    let waited = turn.unwrap_or_else(|_| panic!("the member left its turn before asking the predecessor"));
-    assert!(waited < crate::standby::FETCH_TIMEOUT / 3, "the predecessor was asked after {waited:?}");
-    let warned = std::iter::from_fn(|| logged.try_recv().ok())
-        .any(|event| event["level"] == "WARN" && event["message"].contains("connected"));
-    assert!(warned, "a catch-up that never reached the incumbent did not warn");
+    assert!(
+        warned,
+        "a catch-up that never reached the incumbent did not warn: the predecessor was asked after {waited:?}; \
+         events logged in order: {seen:#?}"
+    );
 }
