@@ -157,6 +157,27 @@ pub fn cut_after_checkpoint(dir: &std::path::Path, seq: u64) {
     panic!("the log holds no checkpoint at seq {seq}")
 }
 
+/// Puts, in place of each `pq` seal of `signer` in the log in `dir`, a copy of the `signer` entry of `signer` before it
+/// in its segment, every other line keeping its bytes and every entry its offset, and relists the segments: a host that
+/// took the signer's seals away and left its genuine key in their places.
+pub fn swap_seals_for_signer_entries(dir: &std::path::Path, signer: engine_core::types::AccountId) {
+    for (_, path) in crate::log::list_segments(dir).unwrap() {
+        let (mut bytes, mut entry_line) = (Vec::new(), None);
+        for line in std::fs::read(&path).unwrap().split_inclusive(|byte| *byte == b'\n') {
+            match serde_json::from_slice(line) {
+                Ok(LogEntry::Signer(entry)) if entry.signer == signer => entry_line = Some(line.to_vec()),
+                Ok(LogEntry::Pq(seal)) if seal.signer == signer => {
+                    bytes.extend(entry_line.as_ref().expect("the signer's entry comes before its seals in a segment"));
+                    continue;
+                }
+                _ => {}
+            }
+            bytes.extend_from_slice(line);
+        }
+        relist(dir, &path.file_name().unwrap().to_string_lossy(), &bytes);
+    }
+}
+
 /// Gives every `signer` entry of the log in `dir` `forger`'s ML-DSA key and signs every `pq` seal again with it, under
 /// the same signers, every other line keeping its bytes, and relists its segments: a host that substituted the key.
 pub fn substitute_pq_key(dir: &std::path::Path, forger: &crate::tee::EnclaveKey) {

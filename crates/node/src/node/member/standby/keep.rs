@@ -133,12 +133,13 @@ pub(in crate::node::member) enum Kept {
 }
 
 /// Whether a promoted copy's restart was refused for a tail an anchor names and this enclave's journal does not bind
-/// (`TailUnauthenticated`, `EndUnauthenticated`), or as not standing as the keys it resealed name it
-/// (`PromotedCopyRefused`): reading the copy again refuses it again, so the member stops, and the Critical
-/// `log_tail_unauthenticated` it paged leaves the copy to the operator.
+/// (`TailUnauthenticated`, `EndUnauthenticated`), for a line the enclave never writes (`LogMalformed`), or as not
+/// standing as the keys it resealed name it (`PromotedCopyRefused`): reading the copy again refuses it again, so the
+/// member stops, and the Critical `log_tail_unauthenticated` it paged leaves the copy to the operator.
 pub(in crate::node::member) fn unauthenticated_tail(e: &anyhow::Error) -> bool {
     e.is::<crate::log::journal::frontier::TailUnauthenticated>()
         || e.is::<crate::log::journal::frontier::EndUnauthenticated>()
+        || e.is::<crate::log::LogMalformed>()
         || e.is::<crate::node::member::promoted::PromotedCopyRefused>()
 }
 

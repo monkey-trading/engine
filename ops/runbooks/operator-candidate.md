@@ -1334,9 +1334,11 @@ replay or after it, and the server stops. The next promotion passes it.
 
 Neither that end nor a MAC binds the outgoing operator's `signer` entries or `pq` seals, so the promotion seals
 the outgoing operator's checked identity with the keys too. Every restart holds the copy's entries and seals of
-that operator to the sealed identity. While the copy ends on that operator's command, the restart requires the copy
-to end on its seal. A copy that fails either check, or lacks the head or checkpoint the promotion fixed, refuses the
-restart under Critical `log_tail_unauthenticated`, and the server stops.
+that operator to the sealed identity. The copy must hold that operator's seals, and each run of its commands must be
+covered by them, even once the server has written after them. While the copy ends on that operator's command, the
+restart requires the copy to end on its seal. A copy that fails one of these checks, holds a line that is no entry, or
+lacks the head or checkpoint the promotion fixed refuses the restart under Critical `log_tail_unauthenticated`, and the
+server stops. A copy the server cannot read is tried again.
 
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy

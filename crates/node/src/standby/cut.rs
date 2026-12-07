@@ -387,7 +387,7 @@ mod tests {
         let dir = crate::test_support::scratch_dir("cut-provisional-from");
         sealed_ticks(&dir, 4).await;
         let (sealer, other) = (AccountId(crate::tee::EnclaveKey::test_key().address()), AccountId([9; 20]));
-        assert_eq!(provisional_from(&dir, other).unwrap(), None, "a tip its seal follows is provisional");
+        assert_eq!(provisional_from(&dir, other).unwrap(), None, "a tip its seal follows is not provisional");
         let clean = log_entries(&dir).iter().rev().find_map(|entry| match entry {
             LogEntry::Command(command) => Some(command.sequenced.seq),
             _ => None,

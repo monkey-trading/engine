@@ -37,6 +37,13 @@ impl LiveReplay {
         self.replay.origin.cover().sealed_by().contains_key(signer)
     }
 
+    /// Whether every run of `signer`'s that ended before the copy's end is covered by its seals (`Cover::finish_for`).
+    /// Error cases:
+    /// - `signer` requires its seals and a run of its is not covered
+    pub(crate) fn finish_for(&self, signer: &AccountId) -> anyhow::Result<()> {
+        self.replay.origin.cover().finish_for(signer)
+    }
+
     /// Settles the cover as a replay of the copy to its end does (`Origin::settle_cover`): every seal deferred to its
     /// run's end is verified in full, and with `whole`, every run that a signer whose seals the replica requires ended
     /// must be covered by that signer's seals.

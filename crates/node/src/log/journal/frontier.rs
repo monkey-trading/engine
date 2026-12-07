@@ -190,6 +190,8 @@ struct Start {
 /// a later seq. Returns the cut, if anything was past it.
 /// Error cases:
 /// - the log cannot be read, or the cut cannot be written
+/// - a line read is no entry, an earlier segment ends mid-line, or an offset or a link does not follow
+///   (`LogMalformed`), with nothing changed
 /// - entries past the frontier and an anchor naming a seq after it, or no place to start the walk in the newest
 ///   segments (`TailUnauthenticated`), with nothing changed
 pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyhow::Result<Option<Cut>> {
@@ -199,7 +201,7 @@ pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyh
     let mut window = SEGMENTS;
     let (first, lines, start) = loop {
         let first = files.len().saturating_sub(window);
-        let lines = read_window(&files[first..])?;
+        let lines = read_window(&files[first..]).map_err(crate::log::classify)?;
         let whole = first == 0 && files.first().is_some_and(|(seq, _)| *seq == 0);
         match start(&lines, own, anchors, whole) {
             Some(start) => break (first, lines, Some(start)),
@@ -212,7 +214,8 @@ pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyh
     // A log none of whose entries this enclave wrote is no tail a crash left: one from a release before the journal,
     // unless an anchored checkpoint stands in it.
     let start = start.ok_or_else(|| unauthenticated(None))?;
-    let frontier = walk(&lines, &start, own, anchors)?.ok_or_else(|| unauthenticated(None))?;
+    let frontier = walk(&lines, &start, own, anchors).map_err(crate::log::classify)?;
+    let frontier = frontier.ok_or_else(|| unauthenticated(None))?;
     let after = lines[frontier].offset;
     // The log must hold every end the sealed keys name, a copy this enclave verified, even where it ends on a line the
     // walk binds and nothing past it needs a cut, as a host that cut it back to an anchored checkpoint leaves it.

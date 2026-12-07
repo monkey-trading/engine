@@ -59,16 +59,30 @@ pub(super) fn outgoing(replica: &LiveReplay) -> Option<crate::standby::Expect> {
 }
 
 /// Settles the follower's cover as a replay of the copy to its end does, with `whole` requiring every run that a
-/// signer whose seals the replica requires ended to be covered by that signer's seals, and holds the copy's end to
-/// `outgoing`, the outgoing signer's identity (`tip_sealed`): a promotion's start, whose replica must stand as a whole
-/// replay of the copy would, settles it whole, and a restart, whose own key's runs before its first seal are
-/// outstanding after a crash, verifies only the seals deferred to their runs' ends.
+/// signer whose seals the replica requires ended to be covered by that signer's seals, and holds the copy to
+/// `outgoing`, the outgoing signer's identity, whoever wrote after it (`outgoing_sealed`, `tip_sealed`): a promotion's
+/// start, whose replica must stand as a whole replay of the copy would, settles it whole, and a restart, whose own
+/// key's runs before its first seal are outstanding after a crash, verifies only the seals deferred to their runs'
+/// ends.
 /// Error cases:
 /// - a deferred seal does not verify, or with `whole` a run is not covered (`LiveReplay::settle_cover`)
+/// - the copy holds no seal of `outgoing`, or a run of its that no seal covers (`outgoing_sealed`)
 /// - the copy ends on a command of `outgoing` that no clean seal names (`tip_sealed`)
 pub(super) fn covered(follower: &mut Follower, outgoing: Option<&Expect>, whole: bool) -> anyhow::Result<()> {
     follower.settle_cover(whole)?;
+    outgoing_sealed(follower.replica(), outgoing)?;
     tip_sealed(follower.replica(), outgoing)
+}
+
+/// Requires, of `outgoing`'s identity when it names an ML-DSA key, a seal of that signer the replica verified and every
+/// run of its that ended before the copy's end covered by its seals: a restart settles no cover whole, and once the
+/// promoted key has written, the outgoing signer's last run ends inside the copy, where no tip check reaches it.
+/// Error cases:
+/// - the copy holds no seal of the signer, or an ended run of its that no seal covers (`LiveReplay::finish_for`)
+fn outgoing_sealed(replica: &LiveReplay, outgoing: Option<&Expect>) -> anyhow::Result<()> {
+    let Some((signer, Some(_))) = outgoing else { return Ok(()) };
+    ensure!(replica.sealed(signer), "the copy holds no seal of {signer}, whose ML-DSA key the promotion confirmed");
+    replica.finish_for(signer)
 }
 
 /// Requires, when the copy's last command is `outgoing`'s and that identity names an ML-DSA key, that a seal the

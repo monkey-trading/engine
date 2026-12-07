@@ -50,6 +50,8 @@ mod segments;
 pub(crate) use segments::{list_segments, segment_name, segment_seq};
 mod local;
 pub(crate) use local::{NotLocal, ensure_local};
+mod malformed;
+pub(crate) use malformed::{LogMalformed, classify, unreadable};
 mod holds;
 pub use holds::{Hold, Holds};
 mod scan;
