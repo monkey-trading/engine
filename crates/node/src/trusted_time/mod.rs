@@ -259,9 +259,10 @@ impl Sampler {
     }
 }
 
-/// Samples the configured servers in rounds no more than `interval` apart, each at its own share of a
-/// second (`start_round`), hands each agreed sample to `clock`, and publishes it on `published` and sends
-/// it to the sequencer. Network failures are retried here, so it returns only when the sequencer has gone.
+/// Samples the configured servers in rounds, each at its own share of a second (`start_round`), no more
+/// than `interval` apart, or `max_drift` and up to a second more while a query is outstanding; hands each
+/// agreed sample to `clock`, and publishes it on `published` and sends it to the sequencer. Network
+/// failures are retried here, so it returns only when the sequencer has gone.
 /// Error cases:
 /// - the sequencer has gone away
 /// - a query task panicked
@@ -285,15 +286,16 @@ pub async fn run(
     }
 }
 
-/// Waits for round `round` to start: by `due`, and from `ROUND_LEAD` before it, or `every` when that is
-/// shorter, at the round's share of a second on `clock` (`share_wait_ms`). The servers sign whole seconds,
-/// so samples taken across the second place true time more closely together than any one does
-/// (`DisciplinedClock`), and a round that starts early, never late, keeps rounds no more than `every`
-/// apart. A round already due starts at once.
+/// Waits for round `round` to start at its share of a second on `clock` (`share_wait_ms`), within
+/// `ROUND_LEAD`, or `every` when that is shorter, of the later of `due` less that lead and the call. The
+/// servers sign whole seconds, so samples taken across the second place true time more closely together
+/// than any one does (`DisciplinedClock`). A round called in time starts before it is due, so rounds are
+/// no more than `every` apart; one called late, after a round held by a silent server, still waits for
+/// its share, so a host delaying replies cannot hold the rounds at one share of a second.
 async fn start_round(round: u64, due: TokioInstant, every: Duration, clock: &dyn Clock) {
-    sleep_until(due.checked_sub(every.min(ROUND_LEAD)).unwrap_or(due)).await;
-    let share = Duration::from_millis(share_wait_ms(round, clock.now_ms()));
-    sleep(share.min(due.saturating_duration_since(TokioInstant::now()))).await;
+    let lead = every.min(ROUND_LEAD);
+    sleep_until(due.checked_sub(lead).unwrap_or(due)).await;
+    sleep(Duration::from_millis(share_wait_ms(round, clock.now_ms())).min(lead)).await;
 }
 
 /// How long from the clock reading `now_ms` until round `round`'s share of a second, under a second.
@@ -427,11 +429,12 @@ fn quorum(servers: usize) -> usize {
 }
 
 /// The longest back-off before a failing server is asked again. Rounds start no more than `interval`
-/// apart, or `max_drift` while a silent server holds them, and a reply takes up to `max_drift`, so this
-/// puts a server that recovers back in a sample within the grace of its last failure. It is at
-/// least RFC 10049's one second.
+/// apart, or `max_drift` and the next round's share of a second, at most `interval` or a second, while a
+/// silent server holds them, and a reply takes up to `max_drift`, so this puts a server that recovers
+/// back in a sample within the grace of its last failure. It is at least RFC 10049's one second.
 fn max_retry_delay(interval: Duration, max_drift: Duration) -> Duration {
-    let round_and_reply = interval.max(max_drift).saturating_add(max_drift);
+    let round = interval.max(max_drift).saturating_add(interval.min(ROUND_LEAD));
+    let round_and_reply = round.saturating_add(max_drift);
     NO_SAMPLE_GRACE.saturating_sub(round_and_reply).max(Duration::from_secs(1))
 }
 

@@ -1776,8 +1776,9 @@ whenever the two are more than 100 milliseconds apart:
 
 - The first sample sets the clock. Otherwise the clock never steps or runs backwards but after a gap
   in samples. It runs at a rate fitted across the last three hours of samples, within 0.5% of monotonic
-  time's, and slews, at no more than 0.25%, only by how far it lies outside the times that the samples
-  of the last 15 minutes agree on, each within the whole second its servers signed.
+  time's, and slews, at no more than 0.25%, towards the times within half a second of every time that
+  the last 30 minutes of samples agree on: where every course of true time through each sample's whole
+  second, at a rate within 0.5% of monotonic time's, puts it.
 - A sample that puts true time more than `time.max_drift` from the clock does not move it, and
   sequencing halts with `clock_drift`. After a gap longer than the 60-second grace, by which time
   sequencing has halted, the bound widens by 1.25% of the time since the clock last took a sample, as
@@ -1799,11 +1800,15 @@ Known limits:
 - On that host the guest kernel's TSC frequency is 0.2% below the frequency at which the guest's
   counter runs, so monotonic time runs 0.2% fast, past the 0.1% that the frequency check bounds.
   Every bound kept in monotonic time therefore runs out 0.2% sooner in true time there.
-- Roughtime readings carry whole seconds, which the servers round down. With honest servers and
-  replies as slow each way, the clock settles within 50 milliseconds of true time only once rounds
-  started at different fractions of a second agree, about half an hour after its first sample and ten
-  minutes after a gap. Until then, and while the samples' seconds disagree, as when the host delays
-  some replies more than others, it is within about half a second of true time.
+- Roughtime readings carry whole seconds, which the servers round down. The clock is slewed towards
+  times within the newest sample's second and within half a second of every time the samples agree on.
+  A host that delays replies more one way than the other moves those seconds, and the clock with them,
+  by up to half the delay. With honest servers and replies as slow each way, the clock settles within
+  50 milliseconds of true time once rounds started at different fractions of a second agree, within an
+  hour of its first sample and ten minutes after a gap. Until then it is within about half a
+  second of true time, but for a guest more than 0.25% off true time's rate, which drifts faster than
+  the slew corrects until five minutes of samples fit its rate: by up to about a second and a half on a
+  guest 0.5% off.
 
 ## Public certificates
 

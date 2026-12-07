@@ -113,9 +113,9 @@ async fn a_failing_server_is_backed_off_alerted_once_on_its_third_failure_and_we
         alerts.push(logs.warnings("roughtime_server_failing"));
     }
     assert_eq!((sampler.servers[1].failures, alerts), (4, vec![0, 1, 1]));
-    // The back-off stops growing at the cap, which leaves a 10s round and a 200ms wait within the
-    // grace.
-    assert_eq!(sampler.max_retry, Duration::from_millis(49_800));
+    // The back-off stops growing at the cap, which leaves a 10s round, the next round's share of a second
+    // and a 200ms wait within the grace.
+    assert_eq!(sampler.max_retry, Duration::from_millis(48_800));
     while sampler.servers[1].failures < 12 {
         test_clock.advance(sampler.max_retry);
         sampler.query(&clock).await.unwrap();
@@ -206,24 +206,30 @@ fn each_round_waits_for_its_share_of_a_second_and_any_twenty_rounds_leave_no_gap
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_round_starts_at_its_share_of_a_second_within_the_second_before_it_is_due_or_at_once_when_due() {
+async fn a_round_starts_at_its_share_of_a_second_before_it_is_due_or_within_a_second_when_called_late() {
     // The wall clock stands still at 123ms into a second, so each round waits for its share from there.
     let clock = TestClock::at(1_796_000_000_123);
     let every = Duration::from_secs(10);
+    let waited = |from: TokioInstant| (TokioInstant::now() - from).as_millis() as u64;
     for round in 1..=5 {
         let due = TokioInstant::now() + every;
         start_round(round, due, every, &clock).await;
         let early = due.saturating_duration_since(TokioInstant::now());
         assert!(early > Duration::ZERO && early <= ROUND_LEAD, "round {round}: {early:?} early");
-        let waited = (ROUND_LEAD - early).as_millis() as u64;
-        assert!(waited.abs_diff(share_wait_ms(round, clock.now_ms())) <= 1, "round {round}: waited {waited}ms");
+        let share = share_wait_ms(round, clock.now_ms());
+        assert!(waited(due - ROUND_LEAD).abs_diff(share) <= 1, "round {round}: not at its share");
     }
-    // A round already due starts at once, and rounds under a second apart start no later than due.
-    let now = TokioInstant::now();
-    start_round(6, now, every, &clock).await;
-    assert_eq!(TokioInstant::now(), now);
-    let due = now + Duration::from_millis(20);
-    start_round(7, due, Duration::from_millis(20), &clock).await;
+    // Called after it was due, as after a round a silent server held, a round still waits for its share,
+    // so a host delaying replies cannot hold the rounds at one share of a second.
+    for round in 6..=10 {
+        let called = TokioInstant::now();
+        start_round(round, called - Duration::from_secs(5), every, &clock).await;
+        let share = share_wait_ms(round, clock.now_ms());
+        assert!(waited(called).abs_diff(share) <= 1, "round {round}: waited {}ms for {share}", waited(called));
+    }
+    // Rounds under a second apart start no later than due.
+    let due = TokioInstant::now() + Duration::from_millis(20);
+    start_round(11, due, Duration::from_millis(20), &clock).await;
     assert!(TokioInstant::now() <= due);
 }
 

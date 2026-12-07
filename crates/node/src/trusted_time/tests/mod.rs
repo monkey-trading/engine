@@ -169,8 +169,9 @@ fn for_every_valid_config_a_recovered_server_is_back_in_a_sample_within_the_grac
         }
         let cap = max_retry_delay(interval, max_drift);
         // After its last failure a server waits out its back-off, then up to one round, which a
-        // silent server stretches to the drift bound, then up to the drift bound for its reply.
-        let round = interval.max(max_drift);
+        // silent server stretches to the drift bound and the next round's share of a second, then up to
+        // the drift bound for its reply.
+        let round = interval.max(max_drift) + interval.min(ROUND_LEAD);
         for failures in 1..40 {
             let back = retry_delay(failures, cap) + round + max_drift;
             assert!(back <= NO_SAMPLE_GRACE || cap == secs(1), "{interval:?} {max_drift:?} {failures}");
