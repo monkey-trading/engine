@@ -108,7 +108,7 @@ async fn run_member(
         domain,
         signer,
         [signer].into(),
-        (Some(stats.clone()), None, None, None, None),
+        (Some(stats.clone()), None, None, None, Vec::new()),
         (Some((head.seq, head.link)), &[]),
         None,
         |entry| {

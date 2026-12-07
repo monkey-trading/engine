@@ -252,12 +252,18 @@ async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seal
 /// The replica of the copy in `dir` built expecting the test key's signer's ML-DSA key to be `key`, or classical.
 fn expecting(dir: &std::path::Path, key: Option<engine_wire::PqPublicKey>) -> Follower {
     let signer = AccountId(EnclaveKey::test_key().address());
-    let records = (None, None, None, None, Some((signer, key)));
+    opened(dir, vec![(signer, key)]).unwrap()
+}
+
+/// The replica of the copy in `dir`, which the test key's signer sealed, built expecting the identities in `expects`.
+/// Error cases:
+/// - the copy does not replay under them
+fn opened(dir: &std::path::Path, expects: Vec<crate::standby::Expect>) -> anyhow::Result<Follower> {
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let records = (None, None, None, None, expects);
     let (workers, signers) = (crate::log::ReplayWorkers::available(), [signer].into());
     let pins = (None, &[][..]);
-    let built =
-        Follower::open_pinned(dir, SEGMENT_COMMANDS, workers, DOMAIN, signer, signers, records, pins, None, |_| Ok(()));
-    built.unwrap()
+    Follower::open_pinned(dir, SEGMENT_COMMANDS, workers, DOMAIN, signer, signers, records, pins, None, |_| Ok(()))
 }
 
 /// A promoted member that restarts before its first write keeps the outgoing signer's commands its copy verified past
@@ -287,7 +293,7 @@ async fn a_restart_before_the_first_write_keeps_the_copy_its_resealed_keys_name(
     let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
     let promoted = keys.signing_for_test();
     let (at, link) = follower.replica().end().expect("the copy's end");
-    keys.end_promotion_at(crate::tee::keys::SealedEnd { seq: at.seq, index: at.index, link });
+    keys.end_promotion_at(crate::tee::keys::SealedEnd { seq: at.seq, index: at.index, link }, None);
     drop(keys.reseal(PROMOTION.generation).unwrap());
     let sealer = MockSealer { launch_digest: LAUNCH };
     let reopened = KeyStore::open(&sealing, &sealer, CONFIG, PROMOTION.generation).unwrap().expect("resealed keys");
@@ -307,3 +313,72 @@ async fn a_restart_before_the_first_write_keeps_the_copy_its_resealed_keys_name(
     let cut = recover_tail(&log, &own, &unsealed).unwrap().expect("a cut");
     assert_eq!(cut.after.seq, vault.seq, "the cut keeps nothing past the vault's checkpoint");
 }
+
+/// A copy whose `pq` seals a host stripped, keeping its `signer` entries, holds no seal of the outgoing signer: a
+/// `signer` entry is no seal, so a promotion under the ML-DSA key a follower checked refuses it.
+#[tokio::test]
+async fn a_promotion_takes_no_signer_entry_for_a_seal() {
+    let dir = scratch_dir("promoted-signer-entries");
+    let (signer, key) = sealed_copy(&dir).await;
+    let none = crate::standby::HeldKeys::default();
+    assert_eq!(confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap(), None);
+    crate::test_support::strip_seals(&dir);
+    let stripped = expecting(&dir, Some(key));
+    assert!(stripped.replica().seals(&signer), "the copy holds the signer's entries");
+    assert!(!stripped.replica().sealed(&signer), "and none of its seals");
+    let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
+    assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
+}
+
+/// A promotion settles its replica's cover as a whole replay of the copy does: under the outgoing signer's ML-DSA key,
+/// a copy whose runs of that signer no seal of it covers, its seals stripped, is refused, and the honest copy stands.
+#[tokio::test]
+async fn a_promotion_refuses_the_outgoing_signers_runs_no_seal_covers() {
+    let dir = scratch_dir("promoted-uncovered-runs");
+    let (signer, key) = sealed_copy(&dir).await;
+    let identity = (signer, Some(key.clone()));
+    covered(&mut expecting(&dir, Some(key.clone())), Some(&identity), true).expect("the honest copy stands");
+    crate::test_support::strip_seals(&dir);
+    let refused = covered(&mut expecting(&dir, Some(key)), Some(&identity), true).unwrap_err();
+    assert!(format!("{refused:#}").contains(&format!("no pq seal of {signer} covers them")), "{refused:#}");
+}
+
+/// A copy whose last command's clean seal a host replaced with another line, every entry keeping its offset, ends on a
+/// command of the outgoing signer that no seal names: the check of the copy's end, which a promotion's start and its
+/// restarts both run, refuses it under that signer's ML-DSA key, and passes the honest copy.
+#[tokio::test]
+async fn a_copy_whose_last_seal_gave_way_to_a_filler_line_does_not_end_on_a_seal() {
+    let dir = scratch_dir("promoted-filler-seal");
+    let node = TestSequencer::start_sealing_every_batch(&dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    // The outgoing operator failed before its next checkpoint: its last run is open at the copy's end.
+    crate::test_support::drop_last_checkpoint(&dir);
+    let (signer, key) = (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone());
+    let identity = (signer, Some(key.clone()));
+    let mut honest = expecting(&dir, Some(key.clone()));
+    covered(&mut honest, Some(&identity), false).expect("the honest copy ends on its signer's clean seal");
+    let last = honest.replica().last_seq();
+    drop(honest);
+    assert_eq!(crate::test_support::replace_last_seal(&dir), last.unwrap(), "the last seal named the last command");
+    let mut filled = expecting(&dir, Some(key));
+    assert_eq!(filled.replica().last_seq(), last, "the copy holds the same commands");
+    let refused = covered(&mut filled, Some(&identity), false).unwrap_err();
+    assert!(refused.to_string().contains("its seal was removed"), "{refused:#}");
+    // A classical identity names no seal for the copy to end on.
+    covered(&mut filled, Some(&(signer, None)), false).expect("a classical identity's tip stands");
+}
+
+/// Sequences six ticks into a log at `dir` under the test key, which seals them; returns its signer and ML-DSA key.
+async fn sealed_copy(dir: &std::path::Path) -> (AccountId, engine_wire::PqPublicKey) {
+    let node = TestSequencer::start(dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone())
+}
+
+mod restart;

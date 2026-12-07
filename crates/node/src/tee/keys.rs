@@ -15,6 +15,8 @@
 use std::fmt;
 
 use anyhow::Context;
+use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 use k256::ecdsa::SigningKey;
 use k256::elliptic_curve::Generate;
 use rcgen::KeyPair;
@@ -81,6 +83,14 @@ pub(crate) struct KeySet {
     /// restart's walk takes the log through it as through a journal MAC of its own (`frontier::Anchors::ends`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion_end: Option<SealedEnd>,
+    /// The outgoing signer's identity as the promoted member confirmed it from outside the copy, sealed with the end:
+    /// a restart holds the outgoing signer's `signer` entries and seals in the copy to it, as the promotion did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_outgoing: Option<SealedIdentity>,
+    /// The followed operator's ML-DSA-65 key a member's follower checked, sealed with its standby keys: a restart, as
+    /// during the operator's outage, holds it again (`operator_key::restore`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_operator_key: Option<SealedOperatorKey>,
 }
 
 /// An ACME account and the directory it is registered with.
@@ -110,6 +120,25 @@ pub(crate) struct SealedEnd {
     pub link: alloy::primitives::B256,
 }
 
+/// A signer's identity as a promotion confirmed it: its address and ML-DSA-65 public key in standard base64, or none
+/// for a classical identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SealedIdentity {
+    pub signer: AccountId,
+    pub pq_public_key: Option<String>,
+}
+
+/// An operator's ML-DSA-65 key a member's follower checked, in standard base64, with the vault's signer and signer
+/// epoch it was checked under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SealedOperatorKey {
+    pub enclave: AccountId,
+    pub epoch: u64,
+    pub pq_public_key: String,
+}
+
 /// A checkpoint: the last command of a log and the state root after it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +158,8 @@ impl fmt::Debug for KeySet {
             .field("log_check", &self.log_check)
             .field("holders", &self.holders)
             .field("promotion_end", &self.promotion_end)
+            .field("promotion_outgoing", &self.promotion_outgoing)
+            .field("held_operator_key", &self.held_operator_key)
             .finish_non_exhaustive()
     }
 }
@@ -153,6 +184,8 @@ impl KeySet {
             log_check: None,
             holders: Vec::new(),
             promotion_end: None,
+            promotion_outgoing: None,
+            held_operator_key: None,
         })
     }
 
@@ -223,6 +256,21 @@ impl KeySet {
     pub(crate) fn set_certificate(&mut self, directory_url: &str, chain: &[rustls::pki_types::CertificateDer<'_>]) {
         let chain = chain.iter().map(hex::encode).collect();
         self.certificate = Some(SealedCertificate { directory_url: directory_url.to_owned(), chain });
+    }
+}
+
+impl SealedIdentity {
+    /// `signer`'s identity, with its ML-DSA-65 key `key`, or none for a classical identity.
+    pub(crate) fn of(signer: AccountId, key: Option<&PqPublicKey>) -> Self {
+        Self { signer, pq_public_key: key.map(PqPublicKey::to_base64) }
+    }
+
+    /// The ML-DSA-65 key the identity names, or none for a classical identity.
+    /// Error cases:
+    /// - the key is not 1,952 bytes of standard base64
+    pub(crate) fn key(&self) -> anyhow::Result<Option<PqPublicKey>> {
+        let key = self.pq_public_key.as_deref().map(PqPublicKey::from_base64).transpose();
+        key.with_context(|| format!("the sealed ML-DSA-65 key of {}", self.signer))
     }
 }
 
@@ -301,6 +349,31 @@ mod tests {
         keys.promotion_end = Some(SealedEnd { seq, index: 2, link });
         let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
         assert_eq!(restored.promotion_end, keys.promotion_end);
+        // And the outgoing signer's identity, its ML-DSA-65 key or none.
+        assert!(encoded.get("promotion_outgoing").is_none(), "a set with no outgoing identity names one: {encoded}");
+        let outgoing = EnclaveKey::test_key();
+        let (signer, key) = (AccountId(outgoing.address()), outgoing.pq_public_key());
+        for identity in [SealedIdentity::of(signer, Some(key)), SealedIdentity::of(signer, None)] {
+            keys.promotion_outgoing = Some(identity.clone());
+            let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
+            assert_eq!(restored.promotion_outgoing, Some(identity));
+        }
+        let restored = restored_key(&keys);
+        assert_eq!(restored, None, "a classical identity names no key");
+        keys.promotion_outgoing = Some(SealedIdentity::of(signer, Some(key)));
+        assert_eq!(restored_key(&keys).as_ref(), Some(key));
+        // And the operator key a member's follower checked.
+        assert!(encoded.get("held_operator_key").is_none(), "a set with no checked key names one: {encoded}");
+        let checked = SealedOperatorKey { enclave: signer, epoch: 3, pq_public_key: key.to_base64() };
+        keys.held_operator_key = Some(checked.clone());
+        let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
+        assert_eq!(restored.held_operator_key, Some(checked));
+    }
+
+    /// The ML-DSA-65 key the outgoing identity sealed with `keys` names, once they are sealed and opened again.
+    fn restored_key(keys: &KeySet) -> Option<PqPublicKey> {
+        let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(keys).unwrap()).unwrap();
+        restored.promotion_outgoing.expect("an outgoing identity").key().unwrap()
     }
 
     #[test]

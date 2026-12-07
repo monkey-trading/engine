@@ -46,7 +46,9 @@ copy must hold that operator's `pq` seals, and one that holds none is refused: i
 operator failed before its first. With an identity checked that names no ML-DSA key, the alpha deployment's,
 the copy's last command stands as it did before the seals. With no identity checked, a promoted member builds
 its copy again under the key a follower of it checked, and refuses the promotion, under Critical
-`promotion_start_refused`, when it holds none; the next promotion passes it.
+`promotion_start_refused`, when it holds none; the next promotion passes it. A member seals the key its followers
+checked with its standby keys, so a member restarted while the operator is down still holds it, until the vault's
+signer epoch moves past it.
 
 From step 1 to step 5, the vault accepts no checkpoint and no withdrawal is authorised. The vault's
 `exitPeriod`, 14 days at launch, counts from the last checkpoint throughout. The 3 days of the

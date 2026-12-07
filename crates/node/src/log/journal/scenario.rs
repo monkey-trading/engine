@@ -178,14 +178,15 @@ async fn dev_scenario_a_member_takes_the_log_of_a_release_from_before_the_seals(
     let parent = crate::log::CheckpointParent { has_checkpoint: true, seq: head.seq, root: head.root.parse().unwrap() };
     let log = follower.into_log(Some(parent), signer(), None).unwrap();
 
-    // It starts on the copy, which ends with its MAC, then sequences and seals, stops, and restarts.
+    // It starts on the copy, which its start leaves as the incumbent ended it, then sequences and seals, stops, and
+    // restarts: its first MAC follows its first command.
     let (stream, _) = tokio::sync::broadcast::channel(16);
     let (withdrawals, _) = tokio::sync::mpsc::unbounded_channel();
     let (manifest, _) = tokio::sync::watch::channel(Default::default());
     let cfg = crate::test_support::sequencer_config(&copy, manifest);
     let key = std::sync::Arc::new(EnclaveKey::test_key());
     drop(crate::sequencer::Sequencer::recover_from(log, cfg, key, stream, withdrawals).unwrap());
-    assert!(matches!(log_entries(&copy).last(), Some(LogEntry::Mac(_))), "the start's MAC ends the copy");
+    assert_eq!(log_entries(&copy), entries, "the start adds nothing before its first command");
     for _ in 0..2 {
         let node = TestSequencer::start(&copy, 1024);
         node.submit(Command::Tick).await;

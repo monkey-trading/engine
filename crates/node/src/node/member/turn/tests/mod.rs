@@ -127,6 +127,7 @@ impl Fixture {
             stopping: Default::default(),
             checked: Default::default(),
             operator_keys: Default::default(),
+            provisional: Default::default(),
             answering: None,
             fallback: Default::default(),
             sends: Default::default(),

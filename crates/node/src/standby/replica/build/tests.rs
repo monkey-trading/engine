@@ -426,7 +426,7 @@ fn try_open(
     signers: BTreeSet<AccountId>,
     checked: Option<CheckedHeads>,
 ) -> anyhow::Result<Follower> {
-    let records = (None, None, checked, None, None);
+    let records = (None, None, checked, None, Vec::new());
     let workers = ReplayWorkers::available();
     Follower::open_pinned(
         dir,

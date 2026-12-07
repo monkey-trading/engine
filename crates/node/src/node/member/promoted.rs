@@ -15,7 +15,8 @@
 //! back to the vault's anchor a takeover makes: while the schedule at the latest agreed block records
 //! the same promotion, with the same commitments, the vault names the key in the promotion's epoch, and
 //! the registry names this release in the promotion's generation, it opens the resealed keys and starts
-//! from its copy as the first start did; a release or generation moved on ends this release's term. A
+//! from its copy as the first start did, holding the outgoing signer to the identity the promotion
+//! sealed with them; a release or generation moved on ends this release's term. A
 //! promotion the latest block no longer records keeps it stopped until a final block passes the
 //! promotion's time: then, if the final block records it, it resumes; if not, it quarantines what it
 //! sequenced under it, setting the copy, the record and the resealed keys aside so nothing reopens
@@ -36,12 +37,26 @@ use tracing::{debug, error, info, warn};
 
 use crate::checkpoints::CheckpointChain;
 use crate::node::member::standby::Standby;
-use crate::node::member::turn::Opened;
+use crate::node::member::turn::{CopyRefused, Opened, Stopping};
 use crate::node::member::{Member, PostedHead, Replica, Sampling};
 use crate::node::ready::{Moved, Ready, Start};
 use crate::sequencer::replay::LiveReplay;
 use crate::standby_key::chain::{Promotion, StandbyDomain};
+use crate::tee::keys::{SealedEnd, SealedIdentity};
 use crate::tee::sealing::KeyStore;
+
+/// A promoted member's restart that refused its copy as the keys it resealed name it: the member stops.
+#[derive(Debug)]
+pub(crate) struct PromotedCopyRefused;
+
+impl std::fmt::Display for PromotedCopyRefused {
+    /// What happened.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the promoted copy does not stand as the keys it resealed name it")
+    }
+}
+
+impl std::error::Error for PromotedCopyRefused {}
 
 /// What a start finds of an earlier promotion's record.
 pub(super) enum Resumed {
@@ -56,8 +71,10 @@ pub(super) enum Resumed {
 impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// Starts this member as the operator `promotion` made it, from `opened`, its copy and replica.
     /// Error cases:
-    /// - the copy lacks a prefix the promotion fixed once every member was asked for the gap (Critical
-    ///   `promotion_start_refused`), or the reseal, the record or the start's reads fail
+    /// - the copy does not stand under the outgoing signer's identity, its seals do not cover it or it does not end on
+    ///   one (`outgoing::covered`), or it lacks a prefix the promotion fixed once every member was asked for the gap
+    ///   (Critical `promotion_start_refused`)
+    /// - the reseal, the record or the start's reads fail
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -68,7 +85,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let (mut follower, mut stats, mut history, mut marks) = opened;
         let before = follower.replica().last_seq().unwrap_or(0);
         // A rebuild from the copy on disk holds the outgoing signer's seals to the key its live replica held them to.
-        let expect = outgoing(follower.replica());
+        let expect: Vec<_> = outgoing(follower.replica()).into_iter().collect();
         let keep = [promotion.head_seq, promotion.checkpoint_seq];
         let (deadline, mut refused) = (tokio::time::Instant::now() + gap::BUDGET, BTreeSet::new());
         while let Some(source) =
@@ -83,7 +100,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // The copy stands only under the outgoing signer's identity as a follower of this member checked it: a replica
         // that took its key from the copy's own entries is built again expecting it, and must then stand under it.
         let confirmed = match confirm_outgoing(follower.replica(), &self.operator_keys) {
-            Ok(Some(confirmed)) => match Box::pin(self.open_admitting(None, (None, Some(confirmed)), &keep)).await {
+            Ok(Some(confirmed)) => match Box::pin(self.open_admitting(None, (None, vec![confirmed]), &keep)).await {
                 Ok(rebuilt) => {
                     (follower, stats, history, marks) = rebuilt;
                     confirm_outgoing(follower.replica(), &self.operator_keys).and_then(|again| {
@@ -95,21 +112,14 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             confirmed => confirmed.map(drop),
         };
         if let Err(e) = confirmed {
-            error!(
-                alert = "promotion_start_refused",
-                turn = promotion.turn,
-                position = promotion.position,
-                "the promoted member cannot start: {e:#}; the next promotion passes it"
-            );
-            standby.stop().await;
-            return Err(e);
+            return Err(refuse_start(standby, &promotion, e).await);
         }
         // The outgoing signer's commands past its last seal are provisional: the promotion goes on from that seal,
         // so every run end in the log stays sealed. A signer that wrote no seal, a release from before them, keeps
         // the copy's tip.
         if let Some(clean) = provisional(follower.replica()) {
             warn!(to = clean.seq, tip = ?follower.replica().last_seq(), "the promotion goes on from the outgoing signer's last seal");
-            let expect = outgoing(follower.replica()).or(expect);
+            let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
             drop((follower, stats, history, marks));
             crate::standby::cut_to_seal(&self.cfg.node.log_dir, clean.seq)?;
             (follower, stats, history, marks) = Box::pin(self.open_admitting(None, (None, expect), &keep)).await?;
@@ -128,16 +138,16 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if follower.replica().last_seq() == Some(promotion.checkpoint_seq) {
             follower.capture_tip();
         }
-        if let Some(missing) = missing(follower.replica(), &promotion) {
-            error!(
-                alert = "promotion_start_refused",
-                turn = promotion.turn,
-                position = promotion.position,
-                "the promoted member cannot start: its copy lacks {missing}, which no member could give it; the next \
-                 promotion passes it"
-            );
-            standby.stop().await;
-            anyhow::bail!("the copy lacks {missing}");
+        // The copy stands as a whole replay of it would under the outgoing signer's identity, each of that signer's
+        // runs covered by its seals and the copy ending on one, and holds both prefixes the promotion fixed.
+        let identity = outgoing(follower.replica());
+        let standing = covered(&mut follower, identity.as_ref(), true).and_then(|()| {
+            missing(follower.replica(), &promotion).map_or(Ok(()), |missing| {
+                Err(anyhow::anyhow!("its copy lacks {missing}, which no member could give it"))
+            })
+        });
+        if let Err(e) = standing {
+            return Err(refuse_start(standby, &promotion, e).await);
         }
         let tip = follower.replica().last_seq().unwrap_or(0);
         let candidate = standby.candidate();
@@ -146,9 +156,11 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let keys = standby.into_keys().await?;
         // A restart before this member's first write finds no journal MAC of its own in the copy, which may end in a
         // listed segment none can follow: the copy's end as its replica verified it is sealed with the keys instead,
-        // in the reseal, the write after which a restart resumes the promotion, so the restart keeps the copy.
+        // in the reseal, the write after which a restart resumes the promotion, so the restart keeps the copy. The
+        // outgoing signer's identity, which no entry of the copy binds, is sealed beside it for every restart.
         if let Some((at, link)) = follower.replica().end() {
-            keys.end_promotion_at(crate::tee::keys::SealedEnd { seq: at.seq, index: at.index, link });
+            let sealed = identity.as_ref().map(|(signer, key)| SealedIdentity::of(*signer, key.as_ref()));
+            keys.end_promotion_at(SealedEnd { seq: at.seq, index: at.index, link }, sealed);
         }
         // Resealed before the first command, so a restart opens the key as the turn's keys only.
         let store = keys.reseal(promotion.generation)?;
@@ -196,7 +208,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// while the same promotion stands, a wait while the chain has not settled it, and otherwise the
     /// record cleared, or the promotion's history quarantined, for the member to follow.
     /// Error cases:
-    /// - the record, the chain, the resealed keys or the copy cannot be read; the caller waits
+    /// - the record, the chain or the resealed keys cannot be read, or the copy cannot be read for a reason a retry may
+    ///   not meet again; the caller waits
+    /// - the copy's tail is not this enclave's, or it ends short of the end the keys seal, does not replay under the
+    ///   identities they name, does not end on the outgoing signer's seal (`outgoing::covered`) or lacks a prefix the
+    ///   promotion fixed (Critical `log_tail_unauthenticated`, `TailUnauthenticated`, `EndUnauthenticated` or
+    ///   `PromotedCopyRefused`): the member stops
     pub(super) async fn resume_promoted(&mut self) -> anyhow::Result<Resumed> {
         let sealing = self.cfg.tee.sealing.as_ref().context("a member seals its keys")?;
         let Some(record) = Record::load(&sealing.dir)? else { return Ok(Resumed::None) };
@@ -255,12 +272,21 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let anchored = (parent, fixed, posted, store.keys().promotion_end);
         // The key is opened again after the open's wait, so no future holds it across one.
         crate::node::recovery::recover_tail(self.cfg, &store.keys().enclave_key()?, anchored.clone())?;
-        let own = Some((record.key, Some(store.keys().enclave_key()?.pq_public_key().clone())));
-        let opened = Box::pin(self.open_admitting(None, (Some(record.key), own), &keep)).await?;
+        // The replica holds the outgoing signer's entries and seals to the identity the promotion confirmed and sealed
+        // with the keys, which neither the end nor a MAC binds, never to the copy's own `signer` entries.
+        let (expecting, identity) = restart_expects(&store.keys(), record.key)?;
+        // A copy that does not replay under them is refused for good, as a tail an anchor names is; a failed read and
+        // a stop are not.
+        let mut opened = match Box::pin(self.open_admitting(None, (Some(record.key), expecting), &keep)).await {
+            Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() => return Err(refuse_copy(e)),
+            opened => opened?,
+        };
         let (key, replica) = (store.keys().enclave_key()?, opened.0.replica());
         crate::node::recovery::authenticate_tail(self.cfg, &key, anchored, (replica.tail(), replica.end()))?;
+        // This key's runs before its first seal are outstanding after a crash, so the cover is settled but not finished.
+        covered(&mut opened.0, identity.as_ref(), false).map_err(refuse_copy)?;
         if let Some(missing) = missing(opened.0.replica(), &promotion) {
-            anyhow::bail!("the promoted copy lacks {missing}");
+            return Err(refuse_copy(anyhow::anyhow!("it lacks {missing}")));
         }
         let before = opened.0.replica().last_seq().unwrap_or(0);
         info!(
@@ -272,6 +298,28 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let start = self.launch(store, promotion, record.candidate, opened, before).await?;
         Ok(Resumed::Start(Box::new(start)))
     }
+}
+
+/// Pages Critical `log_tail_unauthenticated` for the promoted copy a restart refused, `refused`, and marks the refusal
+/// (`PromotedCopyRefused`), for the member to stop (`standby::unauthenticated_tail`): reading the copy again refuses it
+/// again.
+fn refuse_copy(refused: anyhow::Error) -> anyhow::Error {
+    let refused = refused.context(PromotedCopyRefused);
+    error!(alert = "log_tail_unauthenticated", "refusing to serve: {refused:#}");
+    refused
+}
+
+/// Pages Critical `promotion_start_refused` for `promotion` with why the promoted member cannot start from its copy,
+/// `refused`, and stops the standby side, so the next promotion passes this member; returns `refused`.
+async fn refuse_start(standby: Standby, promotion: &Promotion, refused: anyhow::Error) -> anyhow::Error {
+    error!(
+        alert = "promotion_start_refused",
+        turn = promotion.turn,
+        position = promotion.position,
+        "the promoted member cannot start: {refused:#}; the next promotion passes it"
+    );
+    standby.stop().await;
+    refused
 }
 
 /// What a start does with an earlier promotion's `record` whose promotion the chain shows `standing`,
@@ -367,53 +415,6 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
     Ok(())
 }
 
-/// The command a promotion cuts the copy back to: the last one its signer's seal names with no command between them,
-/// while commands follow it and the signer seals; `None` to go on from the copy's tip.
-fn provisional(replica: &LiveReplay) -> Option<crate::sequencer::journal::Sealable> {
-    let sealer = replica.tip_sealer()?;
-    let clean = replica.clean().filter(|_| replica.seals(&sealer))?;
-    (Some(clean.seq) < replica.last_seq()).then_some(clean)
-}
-
-/// What a promotion holds the outgoing signer to before it trusts the copy, from what the replica was told of that
-/// signer's identity from outside the copy, never from the copy alone: an identity confirmed classical keeps the copy's
-/// tip final, as a release from before the seals wrote it; one whose ML-DSA key is confirmed needs that signer's seals
-/// in the copy; and with none confirmed, the key a follower of this member checked (`held`) is returned, for the
-/// replica to be built again expecting it from the start. `None` when the copy stands as it is.
-/// Error cases:
-/// - an ML-DSA key is confirmed and the copy holds no seal of the signer: they were stripped, or it wrote none
-/// - a classical identity is confirmed and the copy holds the signer's seals
-/// - no identity is confirmed and no follower of this member checked a key of the signer
-fn confirm_outgoing(
-    replica: &LiveReplay,
-    held: &crate::standby::HeldKeys,
-) -> anyhow::Result<Option<crate::standby::Expect>> {
-    let Some(sealer) = replica.tip_sealer() else { return Ok(None) };
-    let seals = replica.seals(&sealer);
-    match replica.expected(&sealer) {
-        Some(None) => {
-            anyhow::ensure!(!seals, "the copy holds seals of {sealer}, whose identity names no ML-DSA key");
-            Ok(None)
-        }
-        Some(Some(_)) => {
-            anyhow::ensure!(seals, "the copy holds no seal of {sealer}, whose ML-DSA key a follower checked");
-            Ok(None)
-        }
-        None => {
-            let key = crate::standby::operator_key::held_key(held, sealer).with_context(|| {
-                format!("no follower of this member checked the identity of {sealer}, the copy's last signer")
-            })?;
-            Ok(Some((sealer, Some(key))))
-        }
-    }
-}
-
-/// The copy's last signer and the ML-DSA key the replica holds its seals to, if it was given one.
-fn outgoing(replica: &LiveReplay) -> Option<crate::standby::Expect> {
-    let sealer = replica.tip_sealer()?;
-    Some((sealer, replica.expected(&sealer)?))
-}
-
 /// What the replica lacks of `promotion`'s prefixes, if anything: the outgoing epoch's latest head,
 /// matched by link, and the vault's latest accepted checkpoint, matched by root.
 pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<String> {
@@ -457,6 +458,8 @@ pub(crate) fn missing(replica: &LiveReplay, promotion: &Promotion) -> Option<Str
 }
 
 mod gap;
+mod outgoing;
+use outgoing::{confirm_outgoing, covered, outgoing, provisional, restart_expects};
 mod record;
 pub(crate) use record::{RECORD, Record, Standing};
 #[cfg(test)]

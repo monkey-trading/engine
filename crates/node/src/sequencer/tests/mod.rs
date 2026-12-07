@@ -248,10 +248,10 @@ fn protocol_activation_and_genesis_wait_for_trusted_time_then_go_in_order() {
 fn a_restart_with_the_recorded_client_auth_sequences_nothing() {
     let dir = scratch_dir("activation-restart");
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    // Each start ends the log with its journal MAC, and sequences nothing else.
-    let written = without_journal(log_entries(&dir)).len();
+    // A start sequences nothing, and adds no journal entry before a command of its own.
+    let written = log_entries(&dir);
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    assert_eq!(without_journal(log_entries(&dir)).len(), written);
+    assert_eq!(log_entries(&dir), written);
 }
 
 #[test]

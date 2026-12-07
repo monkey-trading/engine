@@ -28,8 +28,9 @@ pub use operator::{
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
-    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer, strip_journal,
-    strip_last_checkpoint_seal, substitute_pq_key, unprefixed, upper_case, upper_case_seal,
+    cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, replace_last_seal, rewrite_command,
+    rewrite_last_checkpoint_signer, strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key,
+    unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;
@@ -129,8 +130,8 @@ impl TestSequencer {
         Self::boot_in(dir, stream_capacity, clock, (genesis, ceilings), ProtocolVersion::LATEST, Some(daily))
     }
 
-    /// As `start`, on a sequencer that writes no journal entries: a stand-in for a release from before them. Only
-    /// a fresh log: the recovery of one that holds entries ends it with a journal MAC first.
+    /// As `start`, on a sequencer that writes no journal entries: a stand-in for a release from before them, on a
+    /// fresh log.
     pub fn start_before_journal(dir: &Path, stream_capacity: usize) -> Self {
         Self::preparing(dir, stream_capacity, Sequencer::write_no_journal)
     }

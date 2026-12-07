@@ -422,7 +422,7 @@ fn sealed_by(dir: &std::path::Path, seq: u64) -> String {
 /// What a member's replica of the copy in `dir` folds of its marks, with the seq it ends at.
 fn folded(dir: &std::path::Path) -> (Option<u64>, Option<(Vec<crate::history::marks::fold::Folded>, Millis)>) {
     let marks = Rc::new(RefCell::new(MarkFold::default()));
-    let kept = (None, Some(marks.clone()), None, None, None);
+    let kept = (None, Some(marks.clone()), None, None, Vec::new());
     let follower = Follower::open_pinned(
         dir,
         SEGMENT_COMMANDS,
