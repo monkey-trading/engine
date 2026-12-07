@@ -337,6 +337,11 @@ impl LiveReplay {
         self.replay.origin.tail()
     }
 
+    /// The offset of the copy's last entry the replica applied and the seal link after it (`Origin::end`).
+    pub(crate) fn end(&self) -> Option<(crate::log::Offset, B256)> {
+        self.replay.origin.end()
+    }
+
     /// Whether `signer` has written a seal or signer key in the copy: from then on only what its seals name is final.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
         self.replay.origin.cover().seals(signer)

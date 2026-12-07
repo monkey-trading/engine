@@ -280,7 +280,7 @@ fn candidate(
     let mut chain = AnchorChain::new(&snapshot.checkpoint, parent)?;
     let mut replay = Replay::from_snapshot(engine, snapshot, domain, signer, parent)?;
     if let Some(own) = own {
-        replay.expect_own(own);
+        replay.expect_own(own)?;
     }
     // A start from a cache with no replay state of its own would fold none, so it would publish no daily snapshot,
     // and no later cache would carry the state either: a start that is not from such a cache seeds the fold again.

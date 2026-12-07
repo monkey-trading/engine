@@ -136,7 +136,7 @@ impl Follower {
         let fresh = || {
             let mut replica = LiveReplay::new(domain, signers.clone());
             keep.iter().for_each(|seq| replica.keep(*seq));
-            recording(replica, &records)
+            recording_from(replica, &records, None)
         };
         let (copy, ids) = ((dir, segment_commands, workers), (domain, enclave, signers.clone()));
         Self::open_starting(copy, ids, fresh, &records, (posted, keep), snapshot, observe)
@@ -155,8 +155,7 @@ impl Follower {
         }
     }
 
-    /// Keeps the replica's link and checkpoint at `seq` past its retention windows once taken (see
-    /// `LiveReplay::keep`).
+    /// Keeps the replica's link and checkpoint at `seq` past its retention windows once taken (see `LiveReplay::keep`).
     pub(crate) fn keep(&mut self, seq: u64) {
         self.replica.keep(seq);
     }
@@ -177,8 +176,7 @@ impl Follower {
         self.replica.capture_tip();
     }
 
-    /// The seq of the copy's last command, and the cumulative prefix after it: the tip a tail
-    /// handover names.
+    /// The seq of the copy's last command, and the cumulative prefix after it: the tip a tail handover names.
     pub(crate) fn tip(&self) -> Option<(u64, B256)> {
         self.replica.last_seq().map(|seq| (seq, self.replica.head_link()))
     }
@@ -228,12 +226,11 @@ impl Follower {
         }
     }
 
-    /// Follows `followed` while `work` runs, a stint at a time for at most `budget` in all, so what the
-    /// operator seals meanwhile reaches the copy and its member link: an incumbent whose handover's
-    /// final checkpoint waits for a member to confirm its seq can take this member's confirmation.
-    /// Returns `work`'s output, and why the following stopped early: the replica refused an entry
-    /// (`ReplicaRefused`, after which the follower must be opened again), or the operator's log no
-    /// longer extends the copy; or, when no stint reached the operator, the last failure, the
+    /// Follows `followed` while `work` runs, a stint at a time for at most `budget` in all, so what the operator seals
+    /// meanwhile reaches the copy and its member link: an incumbent whose handover's final checkpoint waits for a
+    /// member to confirm its seq can take this member's confirmation. Returns `work`'s output, and why the following
+    /// stopped early: the replica refused an entry (`ReplicaRefused`, after which the follower must be opened again),
+    /// or the operator's log no longer extends the copy; or, when no stint reached the operator, the last failure, the
     /// connecting that `work`'s end cut short included.
     pub(crate) async fn follow_during<T>(
         &mut self,
@@ -453,20 +450,18 @@ impl Follower {
     }
 }
 
-/// `replica`, recording what `records` names as it applies each entry (see `Follower::open_pinned`).
-fn recording(replica: LiveReplay, records: &Records) -> LiveReplay {
-    recording_from(replica, records, None)
-}
-
-/// `recording`, its dashboard record put at `record`, the one a daily snapshot the replica starts from carries
-/// (`Stats::restore`), or started over when there is none.
+/// `replica`, recording what `records` names as it applies each entry (see `Follower::open_pinned`), its dashboard
+/// record put at `record`, the one a daily snapshot the replica starts from carries (`Stats::restore`), or started
+/// over when there is none.
+/// Error cases:
+/// - the replica's expectation of a signer's key does not stand on what it took before it read the copy
 fn recording_from(
     mut replica: LiveReplay,
     (stats, marks, checked, rows, expect): &Records,
     record: Option<crate::stats::Record>,
-) -> LiveReplay {
+) -> anyhow::Result<LiveReplay> {
     if let Some((signer, key)) = expect {
-        replica.expect(*signer, key.clone());
+        ensure!(replica.expect(*signer, key.clone()), "the replica took {signer}'s seals under another key");
     }
     match (stats, record) {
         (Some(stats), Some(record)) => {
@@ -488,7 +483,7 @@ fn recording_from(
         let marks = marks.clone();
         replica.sample_marks_with(Box::new(move |market, ts, mark| marks.borrow_mut().sample(market, ts, mark)));
     }
-    replica
+    Ok(replica)
 }
 
 mod build;

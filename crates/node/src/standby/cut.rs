@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use engine_core::types::AccountId;
+use tracing::warn;
 
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
@@ -50,16 +51,44 @@ pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {
 
 /// The command a copy goes on from when the operator in effect's log refuses its tail while another signer than
 /// `followed`, the operator in effect, sealed the copy's last command, as after a promotion: the last command that
-/// signer's `pq` seal follows with no command between, in the copy's newest segments, when commands follow it. A
-/// promotion went on from that seal or one before it, so the commands past it are provisional; `None` otherwise.
+/// signer's `pq` seal follows with no command between, when commands follow it, the copy's newest segments read back
+/// until one holds such a seal, however small its segments. A promotion went on from that seal or one before it, so
+/// the commands past it are provisional; `None` otherwise.
 /// Error cases:
 /// - a segment cannot be read, or holds a line that is no entry
 pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Result<Option<u64>> {
     let files = crate::log::list_segments(dir)?;
-    // The last command and its sealer, and the last seal that follows its command with no command between.
+    let mut window = 3;
+    let (last, clean) = loop {
+        let first = files.len().saturating_sub(window);
+        let (last, clean) = last_clean(&files[first..])?;
+        if clean.is_some() || first == 0 {
+            break (last, clean);
+        }
+        window = window.saturating_mul(2);
+    };
+    let (Some((tip, Some(sealer))), Some((seq, by))) = (last, clean) else { return Ok(None) };
+    Ok((sealer != followed && by == sealer && seq < tip).then_some(seq))
+}
+
+/// `provisional_from`, a copy that cannot be read taken as holding no provisional tail, under a warning: its caller
+/// then pages the rollback and keeps the copy as it is.
+pub(crate) fn provisional_tail(dir: &Path, followed: AccountId) -> Option<u64> {
+    let read = provisional_from(dir, followed);
+    read.inspect_err(|e| warn!("reading the copy for a provisional tail failed: {e:#}")).ok().flatten()
+}
+
+/// The last command of some segments and its sealer, and the last seal in them that follows its command with no
+/// command between, with its signer.
+type LastClean = (Option<(u64, Option<AccountId>)>, Option<(u64, AccountId)>);
+
+/// The `LastClean` of `files`.
+/// Error cases:
+/// - a segment cannot be read, or holds a line that is no entry
+fn last_clean(files: &[(u64, PathBuf)]) -> anyhow::Result<LastClean> {
     let mut last: Option<(u64, Option<AccountId>)> = None;
     let mut clean: Option<(u64, AccountId)> = None;
-    for (_, path) in &files[files.len().saturating_sub(3)..] {
+    for (_, path) in files {
         let input = std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("{}", path.display()))?);
         crate::log::read_lines(input, |n, line| {
             match crate::log::parse_line(n, line).ok().flatten().filter(|_| line.ends_with(b"\n")) {
@@ -74,8 +103,7 @@ pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Resul
             Ok(())
         })?;
     }
-    let (Some((tip, Some(sealer))), Some((seq, by))) = (last, clean) else { return Ok(None) };
-    Ok((sealer != followed && by == sealer && seq < tip).then_some(seq))
+    Ok((last, clean))
 }
 
 /// Cuts the copy in `dir` back to the command at `seq` (`provisional_from`), whose tail the operator in effect's log
@@ -219,6 +247,40 @@ mod tests {
         cut_to_seal(&dir, to).unwrap();
         assert_eq!(log_entries(&dir), cut, "a second cut changes nothing");
         crate::log::SegmentedLog::open(&dir, |_| Ok(())).expect("the cut log opens");
+    }
+
+    /// A provisional tail over more segments than the newest three, as a copy of a command a segment holds, is read
+    /// back to its signer's clean seal.
+    #[tokio::test]
+    async fn a_provisional_tail_over_many_segments_is_read_back_to_its_seal() {
+        use crate::log::LogEntry;
+        use crate::test_support::log_entries;
+        let dir = crate::test_support::scratch_dir("cut-provisional-many");
+        sealed_ticks(&dir, 2).await;
+        let clean = log_entries(&dir).iter().rev().find_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        for _ in 0..5 {
+            crate::test_support::forge_command(&dir);
+        }
+        // The same entries, a segment a command.
+        let split = crate::test_support::scratch_dir("cut-provisional-many-split");
+        std::fs::create_dir_all(&split).unwrap();
+        let mut segment: Option<(u64, String)> = None;
+        for entry in log_entries(&dir) {
+            if let LogEntry::Command(command) = &entry {
+                if let Some((first, lines)) = segment.take() {
+                    std::fs::write(split.join(crate::log::segment_name(first)), lines).unwrap();
+                }
+                segment = Some((command.sequenced.seq, String::new()));
+            }
+            let (_, lines) = segment.as_mut().expect("the log starts with a command");
+            lines.push_str(&(serde_json::to_string(&entry).unwrap() + "\n"));
+        }
+        let (first, lines) = segment.unwrap();
+        std::fs::write(split.join(crate::log::segment_name(first)), lines).unwrap();
+        assert_eq!(provisional_from(&split, AccountId([9; 20])).unwrap(), clean, "the seal five segments back");
     }
 
     /// A copy whose signer seals every batch, `ticks` ticks after its genesis.

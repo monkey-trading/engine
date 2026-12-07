@@ -7,10 +7,16 @@ use crate::sequencer::replay::Replay;
 impl Replay {
     /// Holds this enclave's own seals, the trusted signer's, to `key` (`Expected::Own`): the enclave's own recovery
     /// holds them so, as an audit holds a signer's to its identity, on every path it replays its log.
-    pub(in crate::sequencer) fn expect_own(&mut self, key: engine_wire::PqPublicKey) {
+    /// Error cases:
+    /// - the replay already took the signer's seals under another key, or under none (`Cover::expect`)
+    pub(in crate::sequencer) fn expect_own(&mut self, key: engine_wire::PqPublicKey) -> anyhow::Result<()> {
         if let Some(signer) = self.trusted_signer {
-            self.origin.expect(signer, crate::sequencer::Expected::Own(key));
+            ensure!(
+                self.origin.expect(signer, crate::sequencer::Expected::Own(key)),
+                "the replay took this enclave's seals under another key before its own was expected"
+            );
         }
+        Ok(())
     }
 
     /// Pins only independently accepted checkpoints within the finalized recovery anchor.
@@ -22,7 +28,7 @@ impl Replay {
     ) -> anyhow::Result<()> {
         self.signer_epochs = history.epochs;
         if let Some(key) = history.own_pq {
-            self.expect_own(key);
+            self.expect_own(key)?;
         }
         ensure!(
             self.signer_epochs.iter().all(|(epoch, signer)| *epoch > 0 && signer.0 != [0; 20]),

@@ -77,6 +77,10 @@ pub(crate) struct KeySet {
     /// none counts as a check of a range it may have sequenced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holders: Vec<crate::log_check::Holder>,
+    /// The end of the copy a promoted member verified before its first write, sealed with the keys it resealed: a
+    /// restart's walk takes the log through it as through a journal MAC of its own (`frontier::Anchors::ends`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_end: Option<SealedEnd>,
 }
 
 /// An ACME account and the directory it is registered with.
@@ -97,6 +101,15 @@ pub(crate) struct SealedCertificate {
     pub chain: Vec<String>,
 }
 
+/// An end of a log: its last entry's offset and the command seal chain's link after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SealedEnd {
+    pub seq: u64,
+    pub index: u32,
+    pub link: alloy::primitives::B256,
+}
+
 /// A checkpoint: the last command of a log and the state root after it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +128,7 @@ impl fmt::Debug for KeySet {
             .field("predecessor_head", &self.predecessor_head)
             .field("log_check", &self.log_check)
             .field("holders", &self.holders)
+            .field("promotion_end", &self.promotion_end)
             .finish_non_exhaustive()
     }
 }
@@ -138,6 +152,7 @@ impl KeySet {
             handover_tail: None,
             log_check: None,
             holders: Vec::new(),
+            promotion_end: None,
         })
     }
 
@@ -281,6 +296,11 @@ mod tests {
         keys.log_check = Some(crate::log_check::VerifiedHead { seq, link, root });
         let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
         assert_eq!(restored.log_check, keys.log_check);
+        // So does a promotion's end.
+        assert!(encoded.get("promotion_end").is_none(), "a set with no promotion end names one: {encoded}");
+        keys.promotion_end = Some(SealedEnd { seq, index: 2, link });
+        let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
+        assert_eq!(restored.promotion_end, keys.promotion_end);
     }
 
     #[test]

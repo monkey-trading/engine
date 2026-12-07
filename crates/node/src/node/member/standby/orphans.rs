@@ -121,9 +121,9 @@ fn set_aside(dir: &Path, suffix: &str) -> std::io::Result<OsString> {
 impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// The command the copy goes on from when the log of `followed`, the operator in effect, refuses its tail, which
     /// another signer sealed: a promotion went on from that signer's last clean seal, and the commands past it are
-    /// provisional (`standby::provisional_from`). `None` when they are not, or the copy cannot be read.
+    /// provisional (`standby::provisional_tail`). `None` when they are not, or the copy cannot be read.
     pub(in crate::node::member) fn provisional(&self, followed: AccountId) -> Option<u64> {
-        crate::standby::provisional_from(&self.cfg.node.log_dir, followed).ok().flatten()
+        crate::standby::provisional_tail(&self.cfg.node.log_dir, followed)
     }
 
     /// Cuts the copy, which no follower holds open, back to that command (`provisional`), for the next open to follow

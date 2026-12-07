@@ -100,7 +100,7 @@ async fn a_restore_refuses_from_a_snapshot_a_copy_the_whole_replay_refuses_after
 async fn snapshot_of(exchange: &mut Exchange, mirror: &std::path::Path, name: &str) -> (Listed, Finalized) {
     let snapshots = scratch_dir(&format!("{name}-daily"));
     let signing = Signing { key: Arc::new(crate::tee::EnclaveKey::test_key()), domain: exchange.domain() };
-    let listed = publish_daily_snapshot(mirror, &snapshots, signing, |held| held / 2);
+    let listed = publish_daily_snapshot(mirror, &snapshots, signing, |held| held.len() / 2);
     exchange.successor.daily_snapshots = Some(DailySnapshotsSection::at(snapshots));
     exchange.successor.tee.sealing = Some(mirrored(exchange, &archive(mirror).await));
     copy_dir(mirror, &exchange.successor_log);

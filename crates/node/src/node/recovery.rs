@@ -216,7 +216,7 @@ pub(super) async fn read_log_and_history_authorities(
         .await
         .inspect_err(|e| error!(alert = "log_heads_startup_failed", "refusing to serve: {e:#}"))?;
     let capture = pending.as_ref().and_then(crate::log_heads::setup::Pending::posted);
-    recover_tail(cfg, key, (parent, handed.clone(), capture))?;
+    recover_tail(cfg, key, (parent, handed.clone(), capture, None))?;
     if cfg.snapshots.is_some() {
         // Snapshot recovery replays the authenticated suffix only and attaches no marks sink, so the
         // cache keeps the rows it imported and the provider backfill gives the depth they lack.
@@ -244,7 +244,7 @@ pub(super) async fn read_log_and_history_authorities(
                     .inspect_err(recovery_failed)?
             }
         };
-        authenticate_read(cfg, key, (parent, handed.clone(), capture), &log)?;
+        authenticate_read(cfg, key, (parent, handed.clone(), capture, None), &log)?;
         return Ok((log, HistoryPlan::authenticated(plan)?, pending));
     }
     let start = start.await;
@@ -266,14 +266,19 @@ pub(super) async fn read_log_and_history_authorities(
         }
         read => read?,
     };
-    authenticate_read(cfg, key, (parent, handed, capture), &log)?;
+    authenticate_read(cfg, key, (parent, handed, capture, None), &log)?;
     Ok((log, check, pending))
 }
 
 /// What outside the log vouches for in it at a start: the vault's checkpoint `parent`, the checkpoint `handed` that the
-/// sealed keys carry as a handover's final one or that a promotion fixed, and the posted log head `posted`.
-pub(super) type Anchored =
-    (Option<crate::log::CheckpointParent>, Option<crate::tee::keys::Head>, Option<crate::log_heads::Head>);
+/// sealed keys carry as a handover's final one or that a promotion fixed, the posted log head `posted`, and the end of
+/// the copy a promoted member's sealed keys name, `end`.
+pub(super) type Anchored = (
+    Option<crate::log::CheckpointParent>,
+    Option<crate::tee::keys::Head>,
+    Option<crate::log_heads::Head>,
+    Option<crate::tee::keys::SealedEnd>,
+);
 
 /// This enclave's journal key and deployment, and the anchors `anchored` names.
 /// Error cases:
@@ -281,15 +286,18 @@ pub(super) type Anchored =
 fn journal_trust(
     cfg: &NodeConfig,
     key: &EnclaveKey,
-    (parent, handed, posted): Anchored,
+    (parent, handed, posted, end): Anchored,
 ) -> anyhow::Result<(crate::log::JournalKey, crate::log::CheckpointDomain, crate::log::journal::frontier::Anchors)> {
     let vault = parent.filter(|parent| parent.has_checkpoint).map(|parent| (parent.seq, parent.root));
     let handed = handed.map(|head| head.root.parse().map(|root| (head.seq, root))).transpose();
     let handed = handed.context("the sealed keys' final checkpoint has a root that is no hash")?;
     let checkpoints: Vec<_> = vault.into_iter().chain(handed).collect();
-    let named = checkpoints.iter().map(|(seq, _)| *seq).chain(posted.map(|head| head.seq)).max();
+    let ends: Vec<_> =
+        end.map(|end| (crate::log::Offset { seq: end.seq, index: end.index }, end.link)).into_iter().collect();
+    let named = checkpoints.iter().map(|(seq, _)| *seq).chain(posted.map(|head| head.seq));
+    let named = named.chain(ends.iter().map(|(at, _)| at.seq)).max();
     let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
-    Ok((key.journal_mac_key(), domain, crate::log::journal::frontier::Anchors { checkpoints, named }))
+    Ok((key.journal_mac_key(), domain, crate::log::journal::frontier::Anchors { checkpoints, named, ends }))
 }
 
 /// Cuts the log's tail past the last entry this enclave wrote and verifies (`log::journal::frontier`), before anything
@@ -329,17 +337,18 @@ pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchore
 /// Error cases:
 /// - the read ended unauthenticated (`EndUnauthenticated`)
 fn authenticate_read(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchored, log: &ReplayedLog) -> anyhow::Result<()> {
-    authenticate_tail(cfg, key, anchored, log.replayed.origin.tail())
+    authenticate_tail(cfg, key, anchored, (log.replayed.origin.tail(), log.replayed.origin.end()))
 }
 
-/// `authenticate_read` of a read that ended at `tail`, as a promoted member's rebuilt replica's.
+/// `authenticate_read` of a read that ended at `tail`, its last entry's offset and the seal link after it being `end`,
+/// as a promoted member's rebuilt replica's.
 /// Error cases:
 /// - as `authenticate_read`
 pub(super) fn authenticate_tail(
     cfg: &NodeConfig,
     key: &EnclaveKey,
     anchored: Anchored,
-    tail: &crate::sequencer::origin::tail::Tail,
+    (tail, end): (&crate::sequencer::origin::tail::Tail, Option<(crate::log::Offset, alloy::primitives::B256)>),
 ) -> anyhow::Result<()> {
     let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
     let own = crate::log::journal::frontier::Own {
@@ -348,7 +357,7 @@ pub(super) fn authenticate_tail(
         pq: key.pq_public_key(),
         domain,
     };
-    crate::log::journal::frontier::authenticate_end(tail, &own, &anchors)
+    crate::log::journal::frontier::authenticate_end(tail, end, &own, &anchors)
         .inspect_err(|e| error!(alert = "log_tail_unauthenticated", "refusing to serve: {e:#}"))
         .map_err(anyhow::Error::from)
 }

@@ -59,3 +59,23 @@ fn attested_replay_refuses_a_tail_no_attested_signer_authenticated() {
         assert_eq!(replayed.checkpoint_signers.len(), 2);
     }
 }
+
+/// `--signer` takes the key of the attestation naming its enclave, and is refused, naming it, when several
+/// attestations name none: the first's key would be held to another enclave's seals.
+#[test]
+fn a_signer_none_of_several_attestations_names_is_refused() {
+    let attested = |byte: u8| crate::VerifiedAttestation {
+        release_name: "test-release".into(),
+        enclave_address: AccountId([byte; 20]),
+        pq_public_key: None,
+        config_name: "node.toml".into(),
+        tls_public_key_sha256: [byte; 32],
+    };
+    let verified = [attested(1), attested(2)];
+    let named = replay_signer(Some(AccountId([2; 20])), (None, false), &verified).unwrap();
+    assert_eq!(named.map(|(signer, _)| signer), Some(AccountId([2; 20])));
+    let refused = replay_signer(Some(AccountId([3; 20])), (None, false), &verified).unwrap_err();
+    assert!(refused.to_string().contains(&AccountId([3; 20]).to_string()), "{refused:#}");
+    // One attestation is the audit's to reconcile with `--signer` (`reconcile_signer`).
+    assert!(replay_signer(Some(AccountId([3; 20])), (None, false), &verified[..1]).is_ok());
+}

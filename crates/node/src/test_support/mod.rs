@@ -19,15 +19,17 @@ pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_
 pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
-pub use journal::{end_with_mac, final_checkpoint, forge_command, is_journal, last_written, without_journal};
+pub use journal::{
+    end_with_mac, final_checkpoint, forge_command, is_journal, last_written, sealed_ticks, without_journal,
+};
 pub use operator::{
     DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,
 };
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
-    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer,
-    strip_checkpoint_seal, strip_journal, substitute_pq_key, unprefixed, upper_case, upper_case_seal,
+    drop_last_checkpoint, drop_last_checkpoint_domain, rewrite_command, rewrite_last_checkpoint_signer, strip_journal,
+    strip_last_checkpoint_seal, substitute_pq_key, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;

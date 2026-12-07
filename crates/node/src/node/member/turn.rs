@@ -22,9 +22,7 @@ use crate::checkpoints::{CheckpointChain, ScheduledTurn, View};
 use crate::handover::tail::{Taken, take_tail};
 use crate::history::HistoryPlan;
 use crate::history::derived::RowsStore;
-use crate::history::marks::Retentions;
-use crate::history::marks::fold::MarkFold;
-use crate::history::marks::follow::Following;
+use crate::history::marks::{Retentions, fold::MarkFold, follow::Following};
 use crate::log::{CheckpointDomain, MANIFEST};
 use crate::node::member::standby::{Kept, Standby};
 use crate::node::member::{Member, PostedHead, Replica, Sampling, Turn};
@@ -149,6 +147,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 }
                 Ok(Kept::Follow) => {}
                 Err(e) if e.downcast_ref::<Stopping>().is_some() => return Ok(Turn::Stop),
+                Err(e) if crate::node::member::standby::unauthenticated_tail(&e) => return Err(e),
                 Err(e) => warn!("the promoted member did not start: {e:#}"),
             }
             let holding = self.holding().await;

@@ -73,6 +73,7 @@ impl Fold {
             requires_checkpoint_gate: replay.requires_checkpoint_gate,
             access_failed_since: None,
             sealed_by: replay.origin.cover().sealed_by().clone(),
+            pq_keys: replay.origin.cover().keys().iter().map(|(signer, key)| (*signer, key.to_base64())).collect(),
         };
         let (links, approved, access) = (replay.recent.clone(), replay.approved.clone(), replay.access_alerts.clone());
         Ok(Self { state, links, authorized, approved, access, at_checkpoint })
@@ -155,10 +156,11 @@ impl Fold {
         Ok(())
     }
 
-    /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, or a
-    /// `pq` seal, its signer's last seal then being the command it names; a MAC or a `signer` entry folds nothing.
+    /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, a `pq`
+    /// seal, its signer's last seal then being the command it names, or a `signer` entry, its signer's key then being
+    /// the one it carries; a MAC folds nothing.
     /// Error cases:
-    /// - as `withdrawal` and `checkpoint`
+    /// - as `withdrawal` and `checkpoint`, or a `signer` entry's key does not decode
     pub(crate) fn entry(&mut self, entry: &crate::log::LogEntry) -> anyhow::Result<()> {
         use crate::log::LogEntry;
         match entry {
@@ -168,7 +170,12 @@ impl Fold {
                 self.state.sealed_by.insert(seal.signer, seal.seq);
                 Ok(())
             }
-            LogEntry::Command(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => Ok(()),
+            // Encoded as the replay's cover encodes the key it decoded, so the two folds carry the same bytes.
+            LogEntry::Signer(signer) => {
+                self.state.pq_keys.insert(signer.signer, signer.key()?.to_base64());
+                Ok(())
+            }
+            LogEntry::Command(_) | LogEntry::Mac(_) => Ok(()),
         }
     }
 

@@ -71,7 +71,7 @@ async fn a_forged_tail_an_anchor_names_fails_closed_and_changes_nothing() {
     let dir = written("frontier-anchored", 3).await;
     let forged = forge_command(&dir);
     let before = std::fs::read(newest(&dir)).unwrap();
-    let anchors = Anchors { checkpoints: Vec::new(), named: Some(forged) };
+    let anchors = Anchors { named: Some(forged), ..Anchors::default() };
     let refused = with_own(|own| recover_tail(&dir, own, &anchors)).unwrap_err();
     let refused = refused.downcast::<TailUnauthenticated>().expect("an unauthenticated tail");
     assert_eq!(refused.named, Some(forged));
@@ -111,8 +111,8 @@ async fn a_log_from_before_the_journal_fails_closed_unless_an_anchored_checkpoin
     forge_command(&dir);
     let refused = with_own(|own| recover_tail(&dir, own, &Anchors::default())).unwrap_err();
     assert!(refused.downcast::<TailUnauthenticated>().is_ok(), "a legacy log with no anchor");
-    let anchors =
-        Anchors { checkpoints: vec![(checkpoint.seq, checkpoint.root.parse().unwrap())], named: Some(checkpoint.seq) };
+    let checkpoints = vec![(checkpoint.seq, checkpoint.root.parse().unwrap())];
+    let anchors = Anchors { checkpoints, named: Some(checkpoint.seq), ..Anchors::default() };
     let cut = with_own(|own| recover_tail(&dir, own, &anchors)).expect("the anchored checkpoint is a place to start");
     assert_eq!(cut.map(|cut| cut.entries), Some(1), "the forged command after it");
     assert!(

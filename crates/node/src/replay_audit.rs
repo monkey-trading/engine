@@ -253,9 +253,11 @@ pub fn audit(
 }
 
 /// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s, none with `--classical-only`, or,
-/// with `--attestation`, that of the attestation naming `--signer`'s enclave, else the first's.
+/// with `--attestation`, that of the attestation naming `--signer`'s enclave, else the only one's, which the audit then
+/// refuses for naming another enclave (`reconcile_signer`).
 /// Error cases:
 /// - `--signer` with neither `--pq-key`, `--classical-only` nor `--attestation`, or a key file that is no ML-DSA-65 key
+/// - `--signer` that none of several attestations names
 pub fn replay_signer(
     signer: Option<AccountId>,
     (pq_key, classical_only): (Option<&Path>, bool),
@@ -263,7 +265,11 @@ pub fn replay_signer(
 ) -> anyhow::Result<Option<(AccountId, crate::sequencer::Expected)>> {
     use crate::sequencer::Expected;
     let Some(signer) = signer else { return Ok(None) };
-    let named = verified.iter().find(|attested| attested.enclave_address == signer).or(verified.first());
+    let named = match verified.iter().find(|attested| attested.enclave_address == signer) {
+        Some(named) => Some(named),
+        None if verified.len() <= 1 => verified.first(),
+        None => anyhow::bail!("--signer {signer} is the enclave of none of the {} attestations", verified.len()),
+    };
     let expected = match (pq_key, classical_only, named) {
         (_, _, Some(attested)) => attested.pq_public_key.clone().map_or(Expected::Classical, Expected::Key),
         (Some(file), false, None) => {

@@ -14,7 +14,9 @@ use crate::tee::EnclaveKey;
 use crate::test_support::capture_alerts;
 use crate::test_support::{SEGMENT_COMMANDS, log_entries, scratch_dir};
 
+mod confirms;
 mod fetch;
+mod keys;
 mod local;
 mod refused;
 mod vault_root;

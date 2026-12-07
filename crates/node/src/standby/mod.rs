@@ -39,7 +39,7 @@ mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
 mod cut;
-pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut, provisional_from};
+pub(crate) use cut::{cut_marked, cut_to_seal, finish as finish_cut, provisional_tail};
 mod follow;
 use chain::{Chain, rollback_of};
 pub(crate) use follow::ReplicaRefused;
@@ -264,7 +264,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
             }
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
-                if let Some(seq) = provisional_from(dir, operator.enclave)? {
+                if let Some(seq) = provisional_tail(dir, operator.enclave) {
                     drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
                     (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;

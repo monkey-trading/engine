@@ -129,7 +129,8 @@ async fn a_directory_of_both_formats_splits_at_the_snapshots_that_carry_the_repl
 
 /// A log whose first part a release from before the seals wrote and whose rest its successor sealed: the snapshots
 /// of the first part carry no seals and encode their replay state as that release did, with no field for them, those
-/// of the rest carry each signer's last seal, and every boundary of a replay in ranges agrees with the log's fold.
+/// of the rest carry each signer's last seal and ML-DSA key, and every boundary of a replay in ranges agrees with the
+/// log's fold.
 #[tokio::test]
 async fn snapshots_before_and_after_the_seals_split_the_log_as_one_history() {
     use engine_core::command::Command;
@@ -158,7 +159,10 @@ async fn snapshots_before_and_after_the_seals_split_the_log_as_one_history() {
     let logged = Logged { log, snapshots };
     let carries = |file: &PathBuf| {
         let snapshot: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        snapshot["carried"].get("sealed_by").is_some()
+        let (sealed, keyed) =
+            (snapshot["carried"].get("sealed_by").is_some(), snapshot["carried"].get("pq_keys").is_some());
+        assert_eq!(sealed, keyed, "a snapshot carries a signer's seal without its key, or a key with no seal");
+        sealed
     };
     let carried: Vec<bool> = logged.files().iter().map(carries).collect();
     assert!(carried.first() == Some(&false) && carried.last() == Some(&true), "{carried:?}");
