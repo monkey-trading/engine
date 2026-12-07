@@ -83,6 +83,7 @@ fn caller<C, S>(chain: C, sending: S, sends: Arc<Sends>) -> Caller<C, S> {
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends,
+        keys: Default::default(),
     }
 }
 

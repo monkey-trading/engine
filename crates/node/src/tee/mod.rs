@@ -283,27 +283,23 @@ impl EnclaveKey {
         self.sign_digest(digest)
     }
 
+    /// A log head's pair over its `digest`: ML-DSA-65 first, hedged, over `engine.hybrid.v1 ‖ digest`, then ECDSA over
+    /// the digest bound to the ML-DSA half's keccak-256 (`log_heads::hybrid_head_digest`), so the ECDSA half covers the
+    /// ML-DSA half and no relayer can post the head with another.
+    /// Error cases:
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    #[expect(clippy::disallowed_methods, reason = "a log head's ECDSA half, which binds its ML-DSA half")]
+    pub(crate) fn sign_log_head(&self, digest: [u8; 32]) -> anyhow::Result<HybridSignature> {
+        let pq = self.sign_pq(digest)?;
+        let bound = crate::log_heads::hybrid_head_digest(digest, crate::log_heads::pq_hash(&pq)?);
+        Ok(HybridSignature { ecdsa: self.sign_digest(bound), pq })
+    }
+
     /// Signs the state root after `seq`, for the vault on `chain_id` that will store it: the historical v1
     /// digest, which no vault takes, signed only by a node with no `[checkpoints]`.
     #[expect(clippy::disallowed_methods, reason = "a v1 checkpoint, which no vault takes")]
     pub fn sign_checkpoint(&self, chain_id: u64, vault: &[u8; 20], seq: u64, root: &[u8; 32]) -> String {
         self.sign_digest(checkpoint_digest(chain_id, vault, seq, root))
-    }
-
-    /// Signs the newest released log head for the LogHeads companion contract (#541), naming the
-    /// previously accepted head it extends (`None` for the first post of the signer epoch).
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid log heads (#1601)")]
-    pub(crate) fn sign_log_head(
-        &self,
-        chain_id: u64,
-        vault: &[u8; 20],
-        epoch: u64,
-        seq: u64,
-        link: &[u8; 32],
-        parent: Option<(u64, B256)>,
-    ) -> String {
-        let (parent_seq, parent_link) = parent.unwrap_or((0, B256::ZERO));
-        self.sign_digest(log_head_digest(chain_id, vault, epoch, seq, link, parent_seq, &parent_link.0))
     }
 
     /// Signs an atomic extension of the exact prior vault commitment with both halves, as the vault's

@@ -683,7 +683,12 @@ and whether the schedule still lists the key as promotable. It also reads the po
 pins its copy to, and the vault's signer epoch, under which it holds the operator's ML-DSA key. The operator's standby renewal reads whether the schedule still lists its standby
 key. A member's liveness caller also reads once for each head its stream brings while the chain's
 newest head is old enough to relay. That happens only while the operator's own posts fail, so the
-counts leave it out.
+counts leave it out. Before it records a head on chain that its stream did not bring, the caller checks
+the head's ML-DSA signature: it reads the vault's key for the epoch, the head and its stored hash, and
+each provider finds the blocks stamped with the head's posting time, by a few dozen headers, and reads the
+head's post there with one `eth_getLogs` and its transaction. The trading server checks a head the same
+way before it freezes on it or refuses to start below it. The stream brings the operator's heads before
+they land, so the counts leave these reads out too.
 
 The liveness rule's member list also reads, for each attestation of a member's promotable standby key
 whose quote verifies, that candidate's registered release and the release's approval, at the same
@@ -797,8 +802,12 @@ Trading continues, but no withdrawal is authorised until posting resumes.
 
 With `[log_heads]`, the same endpoint also funds a second relayer, `log_heads.relayer`, which posts
 only the log heads. It must differ from the checkpoint relayer, whose nonce tracking assumes that it
-alone uses its account. The second relayer's failures raise `log_head_read_failed` or
-`log_head_post_failed` as Warnings, and the poster retries. Checkpoints and trading are unaffected,
+alone uses its account. Each head carries the enclave's ML-DSA-65 signature, 3,309 bytes of
+calldata, which costs about 75,000 gas more than a head without it. A head that binds a turn or
+latches an assignment also has the signature verified on chain, about 1.6 million gas more, one to
+three times a day. While a turn names the operator, the relayer posts about 1,234 heads a day, so it
+spends about 0.002 ether a day more at 0.02 gwei than before. The second relayer's failures raise
+`log_head_read_failed` or `log_head_post_failed` as Warnings, and the poster retries. Checkpoints and trading are unaffected,
 but while posts fail, the part of the log that could be cut back undetected is the whole unposted
 tail. A rotating trading server, one with `operator.rotation_enabled`, must have `[log_heads]`. It
 raises `log_head_stalled` after two posting intervals without an advance, not three, because its

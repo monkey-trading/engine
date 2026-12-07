@@ -3,10 +3,12 @@
 //! thousand MONKEY, a close adopts them, and a turn is drawn for B. The node, the enclave holding the
 //! vault's signing key, takes B's turn; its host stops it, keeps a copy of its log, lets it sequence on,
 //! then restarts it from the copy, so it sequences a second history over the same seqs. The enclave's
-//! key signs an `engine.log-head.v2` head of each history at one seq, binding B's assignment, the first
-//! lands on `LogHeads` as B's heartbeat, and an account with no role submits both to the real
-//! `FaultProof`. It checks:
-//! 1. `FaultProven` names B, and the custody watcher mirrors it into the real sequencer;
+//! key signs an `engine.log-head.v2` head of each history at one seq with both halves of its hybrid
+//! signature, binding B's assignment, the first lands on `LogHeads` as B's heartbeat, and an account with
+//! no role submits both to the real `FaultProof`. It checks:
+//! 1. a pair whose second head carries the first's ML-DSA half, its ECDSA half signed over that as a forger
+//!    of the ECDSA key alone would, proves nothing (`InvalidPqSignature`); the pair as signed proves the
+//!    fault, `FaultProven` names B, and the custody watcher mirrors it into the real sequencer;
 //! 2. the next distribution cuts B's part of the operator's share by the haircut's average over its
 //!    time in office, starting at the penalty, the withheld part going to stakers;
 //! 3. the next epoch's cut is smaller, as the haircut falls linearly, and once it has decayed a later
@@ -63,11 +65,12 @@ sol! {
     function checkpointSigner() external view returns (address);
     function witness() external returns (bool);
     function promote() external returns (uint64, uint16);
-    struct Evidence { ProvenHead head; bytes signature; uint256 revision; }
+    struct Evidence { ProvenHead head; bytes signature; bytes pqSignature; uint256 revision; }
     function prove(uint64 epoch, Evidence a, Evidence b) external returns (address);
-    function postV2(ProvenHead head, bytes signature) external;
+    function postV2(ProvenHead head, bytes signature, bytes pqSignature) external;
     event FaultProven(address indexed member, uint64 indexed turn, uint16 position, uint64 signerEpoch, uint64 seq);
     error InvalidSigner();
+    error InvalidPqSignature();
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
 }
 
@@ -208,8 +211,16 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     let a = enclave_head(&heads, keys, enclave(link_a, stamp_a), reached, (&signing, chain.vault, epoch)).await;
     let other = enclave_head(&heads, keys, enclave(link_b, stamp_b), reached, (&signing, chain.vault, epoch)).await;
     assert_eq!((a.0.turn, a.0.position, a.0.release), (turn, assignment.position, releases[1]));
-    let heartbeat = postV2Call { head: abi(&a.0), signature: a.1.clone() };
+    let heartbeat = postV2Call { head: abi(&a.0), signature: a.1.clone(), pqSignature: a.2.clone() };
     chain.send(chain.accounts[5], log_heads, heartbeat.abi_encode()).await;
+    // The other head with the first head's ML-DSA half, its ECDSA half bound to it, as a forger of the ECDSA key
+    // alone would sign it.
+    let bound = crate::log_heads::hybrid_head_digest(other.0.digest(31337, chain.vault, epoch), keccak256(&a.2).0);
+    let forged = (other.0, signing.sign_digest(bound).parse().unwrap(), a.2.clone());
+    let call = proveCall { epoch, a: evidence(&a, 0), b: evidence(&forged, 0) };
+    let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
+    assert_eq!(reverted.as_ref(), InvalidPqSignature {}.abi_encode().as_slice());
+    println!("PASS: a pair with one head's ML-DSA half forged proves nothing");
     let call = proveCall { epoch, a: evidence(&a, 0), b: evidence(&other, 0) };
     let receipt = chain.send(chain.accounts[7], fault_proof, call.abi_encode()).await;
     let proven = receipt.inner.logs().iter().find_map(|log| FaultProven::decode_log(&log.inner).ok());
@@ -237,7 +248,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
         let expected = average_haircut(since, from.max(taken_at), to);
         assert!(cut.abs_diff(expected) <= 2, "cut {cut} bps against an average haircut of {expected} bps: {events:?}");
         // The stakers share the rest of the excess: only the pro-rata dust of three stakers is left.
-        assert!(excess(&events) - allocated(&events) <= 3, "the withheld part goes to stakers: {events:?}");
+        assert!(unallocated(&events) <= 3, "the withheld part goes to stakers: {events:?}");
         cuts.push(cut);
         println!(
             "PASS: the close cut B's part by {cut} bps ({withheld} of {}), the haircut's average",
@@ -281,13 +292,13 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     // The same head over another history, signed by the promoted standby key under the new epoch.
     let mut discarded = a.0;
     discarded.head.link = keccak256(b"the promoted member's history");
-    let discarded = (discarded, key.sign_digest(discarded.digest(31337, chain.vault, promoted)).parse().unwrap());
+    let discarded = signed(discarded, key, chain.vault, promoted);
     for under in [epoch, promoted] {
         let call = proveCall { epoch: under, a: evidence(&a, 0), b: evidence(&discarded, 0) };
         let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
         assert_eq!(reverted.as_ref(), InvalidSigner {}.abi_encode().as_slice(), "under epoch {under}");
     }
-    let resigned = (a.0, key.sign_digest(a.0.digest(31337, chain.vault, promoted)).parse().unwrap());
+    let resigned = signed(a.0, key, chain.vault, promoted);
     let call = proveCall { epoch: promoted, a: evidence(&resigned, 0), b: evidence(&discarded, 0) };
     let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
     let unbound = EpochNotBound { epoch: promoted, turn: later, position: a.0.position };
@@ -390,7 +401,7 @@ async fn enclave_head(
     released: Released,
     reached: Millis,
     (key, vault, epoch): (&EnclaveKey, Address, u64),
-) -> (HeadV2, Bytes) {
+) -> Signed {
     // As the poster does: the signer epoch's posted head, the parent a head extends (none here),
     // then the turn read at the block it was agreed at.
     let (posted_epoch, parent) = heads.posted().await.unwrap();
@@ -410,13 +421,22 @@ async fn enclave_head(
         epoch,
     };
     let head = next(&turn, bound, Some(keys), inputs).expect("a head to sign");
-    let signature = key.sign_digest(head.digest(31337, vault, epoch)).parse().unwrap();
-    (head, signature)
+    signed(head, key, vault, epoch)
+}
+
+/// A head with both halves of its signature: ECDSA, and ML-DSA-65, each as `LogHeads` and `prove` take it.
+type Signed = (HeadV2, Bytes, Bytes);
+
+/// `head` signed by `key` with both halves under `epoch` of `vault`, as the enclave's poster signs it.
+fn signed(head: HeadV2, key: &EnclaveKey, vault: Address, epoch: u64) -> Signed {
+    let signature = key.sign_log_head(head.digest(31337, vault, epoch)).unwrap();
+    let pq = crate::log_heads::pq_bytes(&signature.pq).unwrap();
+    (head, signature.ecdsa.parse().unwrap(), pq.into())
 }
 
 /// A signed head as `prove` takes it, naming the assignment's revision at `revision`.
-fn evidence((head, signature): &(HeadV2, Bytes), revision: u64) -> Evidence {
-    Evidence { head: abi(head), signature: signature.clone(), revision: U256::from(revision) }
+fn evidence((head, signature, pq): &Signed, revision: u64) -> Evidence {
+    Evidence { head: abi(head), signature: signature.clone(), pqSignature: pq.clone(), revision: U256::from(revision) }
 }
 
 /// `head` as `prove` takes it.
@@ -468,22 +488,12 @@ fn average_haircut(since: Millis, from: Millis, to: Millis) -> u128 {
     (integral / (to - from) as i128) as u128
 }
 
-/// What a close allocated, and the excess it measured.
-fn allocated(events: &[Event]) -> u128 {
+/// What a close measured as its excess and did not allocate.
+fn unallocated(events: &[Event]) -> u128 {
     events
         .iter()
         .find_map(|event| match event {
-            Event::DistributionEpochClosed { allocated, .. } => Some(allocated.0),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no epoch closed: {events:?}"))
-}
-
-fn excess(events: &[Event]) -> u128 {
-    events
-        .iter()
-        .find_map(|event| match event {
-            Event::DistributionEpochClosed { excess, .. } => Some(excess.0),
+            Event::DistributionEpochClosed { allocated, excess, .. } => Some(excess.0 - allocated.0),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no epoch closed: {events:?}"))

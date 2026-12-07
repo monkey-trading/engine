@@ -841,7 +841,14 @@ an index: load only the rule whose hint matches the current action.
   on a log the posted head does not hold, freezing sequencing when a posted head overtakes it or
   names another prefix at a seq it retains (`log_rollback`); the check is per signer epoch, so a standby takeover dropping the outgoing
   key's tail is not refused, while a key `setSigner` reinstalls is checked against the newest head of
-  its earlier epochs. Minute-scale liveness (#595, `liveness/`): while a turn names the operator the
+  its earlier epochs. From #1601 each head is signed as a pair, ML-DSA-65 first and the ECDSA half over the
+  digest bound to its keccak-256 (`log_heads/hybrid.rs`, `EnclaveKey::sign_log_head`), the post carrying both;
+  a posted head is acted on, by a freeze, the start's check (which binds to the epoch's verified head instead),
+  a member's pin of the posted head or its liveness caller's record of a chain head, only once its ML-DSA half,
+  read from its post's transaction by the keccak-256 `LogHeads` stores (`custody/quorum/head_half.rs`), verifies
+  under the epoch's key (`log_heads/pq.rs`, Critical `log_head_pq_invalid` otherwise), and a member's caller
+  sends `verifyHead` for the newest head before a promotion (`liveness/caller/heads.rs`). Minute-scale liveness
+  (#595, `liveness/`): while a turn names the operator the
   poster posts `engine.log-head.v2` heads (`log_heads/v2.rs`) twice per heartbeat interval,
   held through a benchmark-sync hold or trusted-time halt; with another member in the turn's set the
   operator's rule (`liveness/operator.rs`) asks the members' handover endpoints for their copies'

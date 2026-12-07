@@ -19,18 +19,19 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 
 use super::submission::{Reserve, SubmissionStore};
-use super::{HEAD_GAS_FLOOR, Head, HeadV2, HeadsChain, PostOutcome, TurnHeads};
+use super::{HEAD_GAS_FLOOR, Head, HeadV2, HeadsChain, PostOutcome, TurnHeads, is_v2_head_call};
 use crate::config::{CheckpointSection, LogHeadsSection, redact};
 use crate::custody::VaultReader;
 use crate::custody::{Quorum, QuorumBlock, VaultRpc};
 use crate::liveness::chain::LivenessDomain;
 use crate::log::CheckpointDomain;
 use crate::standby_key::chain::StandbyDomain;
+use crate::tee::HybridSignature;
 
 // The LogHeads contract's ABI, as `contracts/src/LogHeads.sol` declares it, and the vault's signer
 // history, as `contracts/src/Vault.sol` declares it.
 sol! {
-    function post(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes signature) external;
+    function post(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes signature, bytes pqSignature) external;
     function heads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
     function signerAtEpoch(uint64 epoch) external view returns (address signer);
 }
@@ -69,14 +70,14 @@ pub(crate) struct StartupHeads {
 /// through the epochs before it while `signer` signed them, to the newest head one holds, all at the
 /// agreed block: `setSigner` starts a new, empty epoch even when it reinstalls the same key, whose
 /// earlier heads still bind this log. Each step is a vault signer change, so the walk is as long as
-/// that key's unbroken run of epochs.
+/// that key's unbroken run of epochs. The newest is checked under `key`, the signer's ML-DSA key
+/// (`pq::start_check`).
 /// Error cases:
-/// - identity admission or a quorum read fails, or an answer does not decode
-pub(crate) async fn startup_heads<R: VaultReader + Sync>(
+/// - identity admission or a quorum read fails, or an answer does not decode, or as `pq::start_check`
+pub(crate) async fn startup_heads<R: VaultReader + Send + Sync>(
     quorum: &Quorum<R>,
-    contract: Address,
-    vault: Address,
-    signer: Address,
+    (contract, vault): (Address, Address),
+    (signer, key): (Address, Option<&engine_wire::PqPublicKey>),
     chain_id: u64,
 ) -> anyhow::Result<StartupHeads> {
     let identity = quorum.identity().await?;
@@ -101,6 +102,7 @@ pub(crate) async fn startup_heads<R: VaultReader + Sync>(
             newest = (held.seq > 0).then_some((epoch, Head { seq: held.seq, link: held.link }));
         }
     }
+    let newest = super::pq::start_check(&QuorumBlock::at(quorum, at).await?, (contract, vault), newest, key).await?;
     Ok(StartupHeads { epoch: posted.epoch, current, newest })
 }
 
@@ -176,9 +178,13 @@ impl HeadsRpc {
     /// `startup_heads` for this deployment's contract, vault, and chain.
     /// Error cases:
     /// - as `startup_heads`
-    pub(crate) async fn startup_heads(&self, signer: Address) -> anyhow::Result<StartupHeads> {
+    pub(crate) async fn startup_heads(
+        &self,
+        signer: Address,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<StartupHeads> {
         let vault = Address::from(self.domain.vault.0);
-        startup_heads(&self.quorum, self.contract, vault, signer, self.domain.chain_id).await
+        startup_heads(&self.quorum, (self.contract, vault), (signer, key), self.domain.chain_id).await
     }
 
     /// Bounds requests and redacts transport credentials from their errors.
@@ -226,23 +232,12 @@ impl HeadsRpc {
         Ok(TransactionRequest { gas: Some(gas), ..tx })
     }
 
-    /// The exact signed call at `nonce`. The endpoint fills the gas price and the poster
-    /// re-estimates the gas limit on each send, so relaying it again is the same call at the same
-    /// nonce: the identical transaction when neither moved, else a same-nonce replacement.
-    fn post_request(
-        &self,
-        head: Head,
-        parent: Option<Head>,
-        signature: &str,
-        nonce: u64,
-    ) -> anyhow::Result<TransactionRequest> {
-        signed_call(self.contract, self.relayer, self.domain.chain_id, head, parent, signature, nonce)
-    }
-
-    /// The pending send's own call, rebuilt from the reservation: rebroadcasting it repeats that
-    /// call at its nonce, never a newer head. A known pending v1 head is rebroadcast until it mines or
-    /// the endpoint drops it (the dropped case reconciles at once, see `pending_due`); a pending v2
-    /// head is replaced instead (see `send`).
+    /// The pending send's own call, as the reservation holds it: rebroadcasting it repeats that call at its
+    /// nonce, never a newer head. A known pending v1 head is rebroadcast until it mines or the endpoint drops
+    /// it (the dropped case reconciles at once, see `pending_due`); a pending v2 head is replaced instead (see
+    /// `send`). The endpoint fills the gas price and the poster re-estimates the gas limit on each send, so
+    /// relaying it again is the same call at the same nonce: the identical transaction when neither moved,
+    /// else a same-nonce replacement.
     fn rebroadcast_request(&self, pending: &super::submission::Reservation) -> anyhow::Result<TransactionRequest> {
         rebroadcast_call(self.contract, self.relayer, self.domain.chain_id, pending)
     }
@@ -303,19 +298,16 @@ async fn bounded_store<T: Send + 'static>(
 
 /// The pending send's own call: the reserved head's bytes at the reserved nonce, whatever newer
 /// head this attempt was made for.
+/// Error cases:
+/// - the reservation holds no call
 fn rebroadcast_call(
     contract: Address,
     relayer: Address,
     chain_id: u64,
     pending: &super::submission::Reservation,
 ) -> anyhow::Result<TransactionRequest> {
-    if let Some(calldata) = &pending.calldata {
-        return Ok(raw_call(contract, relayer, chain_id, calldata.to_vec(), pending.nonce));
-    }
-    let (_, head) = pending.head.context("a pending reservation carries its head")?;
-    let signature = pending.signature.as_deref().context("a pending reservation carries its call")?;
-    let parent = (pending.parent_seq != 0).then_some(Head { seq: pending.parent_seq, link: pending.parent_link });
-    signed_call(contract, relayer, chain_id, head, parent, signature, pending.nonce)
+    let calldata = pending.calldata.as_ref().context("a pending reservation carries its call")?;
+    Ok(raw_call(contract, relayer, chain_id, calldata.to_vec(), pending.nonce))
 }
 
 /// `calldata` to `contract` from `relayer` at `nonce`.
@@ -324,29 +316,21 @@ fn raw_call(contract: Address, relayer: Address, chain_id: u64, calldata: Vec<u8
     TransactionRequest { chain_id: Some(chain_id), ..tx }
 }
 
-/// The exact signed `post` call at `nonce`.
-fn signed_call(
-    contract: Address,
-    relayer: Address,
-    chain_id: u64,
-    head: Head,
-    parent: Option<Head>,
-    signature: &str,
-    nonce: u64,
-) -> anyhow::Result<TransactionRequest> {
+/// The `post` call of a v1 head extending `parent` (`None` for the first post of the signer epoch) with both
+/// halves of its signature.
+/// Error cases:
+/// - the ECDSA half is not hex, or the ML-DSA half not base64
+pub(crate) fn v1_calldata(head: Head, parent: Option<Head>, signature: &HybridSignature) -> anyhow::Result<Vec<u8>> {
     let (parent_seq, parent_link) = parent.map(|parent| (parent.seq, parent.link)).unwrap_or((0, B256::ZERO));
-    let tx = TransactionRequest::default().to(contract).from(relayer).nonce(nonce).input(
-        postCall {
-            seq: head.seq,
-            link: head.link,
-            parentSeq: parent_seq,
-            parentLink: parent_link,
-            signature: signature.parse()?,
-        }
-        .abi_encode()
-        .into(),
-    );
-    Ok(TransactionRequest { chain_id: Some(chain_id), ..tx })
+    Ok(postCall {
+        seq: head.seq,
+        link: head.link,
+        parentSeq: parent_seq,
+        parentLink: parent_link,
+        signature: signature.ecdsa.parse()?,
+        pqSignature: super::pq_bytes(&signature.pq)?.into(),
+    }
+    .abi_encode())
 }
 
 impl HeadsChain for HeadsRpc {
@@ -357,11 +341,18 @@ impl HeadsChain for HeadsRpc {
         posted(&self.quorum, self.contract, self.domain.chain_id).await
     }
 
-    /// Relays the v1 call of `head`, `parent` and `signature` (see `send`).
+    /// Relays the v1 call of `head`, `parent` and both halves of `signature` (see `send`).
     /// Error cases:
-    /// - as `send`
-    async fn post(&self, epoch: u64, head: Head, parent: Option<Head>, signature: &str) -> anyhow::Result<PostOutcome> {
-        self.send(epoch, head, parent, signature, None).await
+    /// - as `send`, or a half does not decode
+    async fn post(
+        &self,
+        epoch: u64,
+        head: Head,
+        parent: Option<Head>,
+        signature: &HybridSignature,
+    ) -> anyhow::Result<PostOutcome> {
+        let calldata = v1_calldata(head, parent, signature)?;
+        self.send(epoch, head, parent, &signature.ecdsa, calldata).await
     }
 
     /// The turn naming the operator, read at the block the posted head is agreed at.
@@ -399,18 +390,37 @@ impl HeadsChain for HeadsRpc {
         }))
     }
 
+    /// The verdict on `head` under `key` (`pq::verdict`), at the block the quorum agrees `head` is signer epoch
+    /// `epoch`'s newest posted head.
+    /// Error cases:
+    /// - as `pq::verdict`, or the agreed head is another
+    async fn verdict(
+        &self,
+        epoch: u64,
+        head: Head,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<super::pq::Verdict> {
+        let (posted, at) = self.quorum.posted_head(self.contract).await?;
+        ensure!(
+            posted.epoch == epoch && posted.head == Some((head.seq, head.link)),
+            "the posted log head moved before its ML-DSA half was checked"
+        );
+        let (vault, block) = (Address::from(self.domain.vault.0), QuorumBlock::at(&self.quorum, at).await?);
+        super::pq::verdict(&block, (self.contract, vault), (epoch, head), key).await
+    }
+
     /// Relays a v2 head's `postV2` call as `post` relays a v1 head's.
     /// Error cases:
-    /// - as `post`, or the signature is not hex
-    async fn post_v2(&self, epoch: u64, head: &HeadV2, signature: &str) -> anyhow::Result<PostOutcome> {
-        let calldata = head.calldata(signature)?;
-        self.send(epoch, head.head, head.parent, signature, Some(calldata)).await
+    /// - as `post`
+    async fn post_v2(&self, epoch: u64, head: &HeadV2, signature: &HybridSignature) -> anyhow::Result<PostOutcome> {
+        let calldata = head.calldata(&signature.ecdsa, &signature.pq)?;
+        self.send(epoch, head.head, head.parent, &signature.ecdsa, calldata).await
     }
 }
 
 impl HeadsRpc {
-    /// Reserves the relayer nonce durably, then relays the exact signed call: `calldata` when given,
-    /// otherwise the v1 call of `head`, `parent` and `signature`. A send pending at the outstanding
+    /// Reserves the relayer nonce durably, then relays the exact signed call `calldata`, a v1 head's or a v2
+    /// head's, which carries `head`, `parent` and `signature`, its ECDSA half. A send pending at the outstanding
     /// nonce waits out an in-memory bound — twice the posting interval, or for a v2 head one
     /// heartbeat interval, from when this process stored it, never from the host-written file — then its stored hash is reconciled against the chain:
     /// unknown (dropped, or planted by the host) it is cleared so this or a newer head re-sends at the
@@ -426,20 +436,21 @@ impl HeadsRpc {
         head: Head,
         parent: Option<Head>,
         signature: &str,
-        calldata: Option<Vec<u8>>,
+        calldata: Vec<u8>,
     ) -> anyhow::Result<PostOutcome> {
+        let v2 = is_v2_head_call(&calldata);
         let latest = self.relayer_nonce(BlockNumberOrTag::Latest).await?;
         let now =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
         let store = self.submissions.clone();
         let reserve = move || store.reserve(latest, epoch, head, now);
         let mut reservation = match bounded_store(&self.store_slot, self.timeout, reserve).await? {
-            Reserve::Pending(_) if !self.pending_action(calldata.is_some()) => return Ok(PostOutcome::Waiting),
+            Reserve::Pending(_) if !self.pending_action(v2) => return Ok(PostOutcome::Waiting),
             Reserve::Pending(mut pending) => {
                 let hash = pending.tx_hash.context("a pending reservation carries its hash")?;
-                if pending.calldata.is_some() {
+                if pending.calldata.as_ref().is_some_and(|call| is_v2_head_call(call)) {
                     info!(nonce = pending.nonce, %hash, "replacing the pending heartbeat at its nonce with a fresh head");
-                } else if self.transaction_known(hash).await? {
+                } else if pending.calldata.is_some() && self.transaction_known(hash).await? {
                     let tx = self.rebroadcast_request(&pending)?;
                     let tx = self.with_gas(tx, 0).await?;
                     let _: B256 = self.deadline(self.client.request("eth_sendTransaction", (tx,))).await?;
@@ -469,14 +480,11 @@ impl HeadsRpc {
         // broadcast: the record never names a nonce in flight without the call that may land at
         // it, whatever a crash in the broadcast window leaves unanswered.
         reservation.signature = Some(signature.to_string());
-        reservation.calldata = calldata.clone().map(Into::into);
+        reservation.calldata = Some(calldata.clone().into());
         reservation.stored_at = now;
         self.persist_update(reservation.clone()).await?;
-        let floor = if calldata.is_some() { HEAD_GAS_FLOOR } else { 0 };
-        let tx = match calldata {
-            Some(calldata) => raw_call(self.contract, self.relayer, self.domain.chain_id, calldata, reservation.nonce),
-            None => self.post_request(head, parent, signature, reservation.nonce)?,
-        };
+        let floor = if v2 { HEAD_GAS_FLOOR } else { 0 };
+        let tx = raw_call(self.contract, self.relayer, self.domain.chain_id, calldata, reservation.nonce);
         let tx = self.with_gas(tx, floor).await?;
         let hash: B256 = self.deadline(self.client.request("eth_sendTransaction", (tx,))).await?;
         reservation.tx_hash = Some(hash);

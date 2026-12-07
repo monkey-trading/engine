@@ -41,7 +41,7 @@ async fn a_relayed_head_carries_gas_for_a_turns_first_head_whatever_its_estimate
     };
     let endpoint = Endpoint::new(&checkpoints, &liveness, 31_337).unwrap();
     let head = signed(1, 8);
-    endpoint.send(DOMAIN.log_heads, head.head.calldata(&head.signature).unwrap()).await.unwrap();
+    endpoint.send(DOMAIN.log_heads, head.calldata().unwrap()).await.unwrap();
     endpoint.send(DOMAIN.standby.schedule, witnessCall {}.abi_encode()).await.unwrap();
     let gas: Vec<_> = sent.lock().unwrap().iter().map(|tx| tx["gas"].as_str().unwrap().to_string()).collect();
     assert_eq!(gas, [format!("{HEAD_GAS_FLOOR:#x}"), format!("{:#x}", 143_750)], "a head's floor, a witness's quarter");

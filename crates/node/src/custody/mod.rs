@@ -37,10 +37,10 @@ mod mock_frontier;
 pub(crate) mod pending;
 use crate::custody::evm::DepositWatcher;
 mod quorum;
-pub(crate) use crate::custody::quorum::Quorum;
 pub(crate) use crate::custody::quorum::retry::until_answered;
 #[cfg(test)]
 pub(crate) use crate::custody::quorum::retry::{BUDGET as RETRY_BUDGET, TooFewAnswers};
+pub(crate) use crate::custody::quorum::{PostedHalf, Quorum};
 mod operators;
 #[cfg(test)]
 pub(crate) use operators::tests as tests_support;

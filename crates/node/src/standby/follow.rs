@@ -225,7 +225,7 @@ pub(super) async fn follow_until(
                 // signature against the followed enclave.
                 if let Some(head) = bare_head(&text) {
                     if let Some(link) = link {
-                        signed_head(link, head, cfg, followed)?;
+                        signed_head(link, head, cfg, (followed, signer))?;
                         frames += 1;
                     }
                     continue;
@@ -241,7 +241,7 @@ pub(super) async fn follow_until(
             }
             if value.get("type").and_then(serde_json::Value::as_str) == Some("log_head") {
                 if let Some(link) = link {
-                    signed_head(link, value, cfg, followed)?;
+                    signed_head(link, value, cfg, (followed, signer))?;
                 }
                 continue;
             }
@@ -333,29 +333,27 @@ pub(super) fn bare_head(text: &str) -> Option<serde_json::Value> {
     (value.get("type").and_then(serde_json::Value::as_str) == Some("log_head")).then_some(value)
 }
 
-/// Takes a signed head the operator's stream carried, a message tagged `log_head`, once its signature
-/// recovers to the followed enclave over its digest: a head no key the vault names signed is refused.
+/// Takes a signed head the operator's stream carried, a message tagged `log_head`, once both halves of its
+/// signature are `signer`'s over its digest, the identity the follower holds for the followed enclave's frames:
+/// a head no key the vault names signed, or whose ML-DSA half that identity's key did not sign, is refused.
 /// Error cases:
-/// - the message is no signed head, or its signature does not recover to the followed enclave
+/// - the message is no signed head, `signer` is not the followed enclave, or a half is not `signer`'s
 pub(super) fn signed_head(
     link: &Copy,
     mut value: serde_json::Value,
     cfg: &NodeConfig,
-    followed: &Followed,
+    (followed, signer): (&Followed, &Signer),
 ) -> anyhow::Result<()> {
     // The tag names the message; the signed head is the rest of it.
     if let Some(message) = value.as_object_mut() {
         message.remove("type");
     }
     let signed: SignedHead = serde_json::from_value(value).context("a log_head message is no signed head")?;
+    anyhow::ensure!(signer.address() == followed.enclave.0, "the heads' identity is not the followed enclave");
     let vault = cfg.custody.vault.parse::<AccountId>().context("custody.vault")?;
     let digest = signed.head.digest(cfg.custody.chain_id, alloy::primitives::Address::from(vault.0), signed.epoch);
-    let signature: engine_core::eip712::Signature = signed.signature.parse().context("a signed head's signature")?;
-    anyhow::ensure!(
-        engine_core::eip712::recover(&engine_core::eip712::B256::from(digest), &signature) == Some(followed.enclave),
-        "a signed head does not recover to the followed enclave {}",
-        followed.enclave
-    );
+    crate::log_heads::verify_head_pair(signer, digest, &signed.signature, &signed.pq_signature)
+        .with_context(|| format!("a signed head is not the followed enclave {}'s", followed.enclave))?;
     link.saw(signed.epoch, signed.head.head);
     link.signed_head(signed);
     Ok(())

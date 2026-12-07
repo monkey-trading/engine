@@ -11,7 +11,7 @@ use alloy::primitives::{Address, B256, U256, keccak256};
 use engine_wire::{PqPublicKey, Signer};
 use serde_json::{Value, json};
 
-use crate::log_heads::{Head, HeadV2, Hold};
+use crate::log_heads::{Head, HeadV2, Hold, hybrid_head_digest, verify_head_pair};
 use crate::tee::EnclaveKey;
 
 const CHAIN_ID: u64 = 31_337;
@@ -36,6 +36,8 @@ fn the_vectors_digests_are_the_ones_the_node_signs_and_both_halves_verify() {
         let bound = hybrid_head_digest(digest, keccak256(&pq).0);
         assert_eq!(ecdsa, key.sign_digest(bound), "ECDSA signs the digest bound to the ML-DSA half, deterministically");
         assert!(ml_dsa_verifies(&signer, digest, &pq), "{name}'s ML-DSA half verifies over its digest");
+        let pq = engine_wire::encode_pq_signature(&pq);
+        verify_head_pair(&signer, digest, &ecdsa, &pq).unwrap_or_else(|e| panic!("{name}'s pair: {e:#}"));
     }
     let latching_pq = bytes(&vector["latching"]["pqSignature"]);
     let (_, conflicting) = digests()[3];
@@ -47,8 +49,8 @@ fn the_vectors_digests_are_the_ones_the_node_signs_and_both_halves_verify() {
 fn write_the_hybrid_log_head_vector() {
     let key = key();
     let signed = |digest: [u8; 32]| {
-        let pq = decoded(&key.sign_hybrid(digest).unwrap().pq);
-        let ecdsa = key.sign_digest(hybrid_head_digest(digest, keccak256(&pq).0));
+        let pair = key.sign_log_head(digest).unwrap();
+        let (pq, ecdsa) = (decoded(&pair.pq), pair.ecdsa);
         json!({
             "digest": hex32(digest),
             "signature": ecdsa,
@@ -88,11 +90,6 @@ fn path() -> std::path::PathBuf {
 }
 
 // ── Helpers ──
-
-/// `LogHeads.hybridHeadDigest`: the digest a head's ECDSA half signs, `digest` bound to its ML-DSA half's keccak-256.
-fn hybrid_head_digest(digest: [u8; 32], pq_hash: [u8; 32]) -> [u8; 32] {
-    keccak256([&b"engine.log-head.hybrid.v1"[..], &digest, &pq_hash].concat()).0
-}
 
 /// Whether `pq` is `signer`'s ML-DSA-65 half over `digest`: checked as `verify_hybrid` checks a pair whose ECDSA half
 /// the test key signs over `digest` itself, so only the ML-DSA half decides.

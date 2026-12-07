@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::sol_types::SolCall;
-use anyhow::{bail, ensure};
+use anyhow::{Context as _, bail, ensure};
 use engine_core::types::AccountId;
 
 use crate::handover::quorum::{namedOperatorCall, namedOperatorReturn};
@@ -16,6 +16,9 @@ use crate::liveness::chain::{
     setOfReturn, skipDueAtCall,
 };
 use crate::liveness::unowned::headReleaseCall;
+use crate::log_heads::pq::{
+    pqCommitmentsCall, pqCommitmentsReturn, signerPqAtEpochCall, verifiedHeadsCall, verifiedHeadsReturn,
+};
 use crate::standby_key::chain::{
     AgreedBlock, CandidateReturn, StandbyChain, StandbyDomain, TurnReturn, candidateOfCall, checkpointSignerCall,
     heldTurnCall, promotableCall, registryCall, releaseApprovedCall, releaseOwnerCall, scheduleCall, signerEpochCall,
@@ -85,6 +88,12 @@ pub(crate) struct ChainState {
     /// A turn, and what the seed receiver holds for it: its relayed seed, its fallback's block hash and
     /// the block its first fix landed in; every other turn has a relayed seed.
     pub seed: (u64, B256, B256, u64),
+    /// The epoch's PQ key id, zero for one that checks ECDSA alone; the stored head's digest and the keccak-256 of
+    /// the ML-DSA half its post carried; and that half as its post's transaction holds it, `None` for a post no
+    /// provider returns.
+    pub pq: (B256, B256, B256, Option<Vec<u8>>),
+    /// The epoch's verified head: seq and posted-at.
+    pub verified: (u64, u64),
 }
 
 /// A chain whose latest block's answers a test sets.
@@ -128,6 +137,8 @@ impl Default for ChainState {
             failing: Vec::new(),
             switch: true,
             seed: (0, B256::ZERO, B256::ZERO, 0),
+            pq: (B256::ZERO, B256::ZERO, B256::ZERO, None),
+            verified: (0, 0),
         }
     }
 }
@@ -185,6 +196,18 @@ impl AgreedBlock for FakeBlock<'_> {
             *answers -= 1;
         }
         answer(&chain, to, &data).map(Bytes::from)
+    }
+
+    /// The posted half the state holds, or none returned.
+    async fn posted_half(
+        &self,
+        _contract: Address,
+        _head: (u64, u64),
+        _posted_at: u64,
+        _pq_hash: B256,
+    ) -> anyhow::Result<crate::custody::PostedHalf> {
+        let half = self.0.0.lock().unwrap().pq.3.clone();
+        half.map(crate::custody::PostedHalf::Found).context("no provider returned the head's post")
     }
 }
 
@@ -294,6 +317,19 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
         fallbackBlockCall::abi_encode_returns(&U256::from(if turn == chain.seed.0 { chain.seed.3 } else { 0 }))
     } else if to == REGISTRY && is::<keyHolderCall>(data) {
         keyHolderCall::abi_encode_returns(&chain.named.0)
+    } else if to == VAULT && is::<signerPqAtEpochCall>(data) {
+        signerPqAtEpochCall::abi_encode_returns(&chain.pq.0)
+    } else if to == LOG_HEADS && is::<pqCommitmentsCall>(data) {
+        pqCommitmentsCall::abi_encode_returns(&pqCommitmentsReturn { digest: chain.pq.1, pqHash: chain.pq.2 })
+    } else if to == LOG_HEADS && is::<verifiedHeadsCall>(data) {
+        let (seq, posted_at) = chain.verified;
+        verifiedHeadsCall::abi_encode_returns(&verifiedHeadsReturn {
+            seq,
+            link: B256::from(U256::from(seq)),
+            signedAt: 0,
+            boundBlock: 0,
+            postedAt: posted_at,
+        })
     } else if to == LOG_HEADS && is::<headReleaseCall>(data) {
         headReleaseCall::abi_encode_returns(&chain.head_release)
     } else if to == LOG_HEADS && is::<headsCall>(data) {

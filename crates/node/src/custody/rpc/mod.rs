@@ -28,7 +28,7 @@ use tracing::debug;
 use crate::config::{EvmCustodySection, FinalityTag, SecretUrl, redact};
 use crate::custody::chain::BlockLink;
 use crate::custody::evm::{
-    BlockRef, Finality, GovernanceRecord, PostedHead, StakingEvent, VaultDeposit, VaultIdentity, VaultReader,
+    BlockRef, Finality, GovernanceRecord, HeadPost, PostedHead, StakingEvent, VaultDeposit, VaultIdentity, VaultReader,
     VaultRecord,
 };
 
@@ -69,6 +69,7 @@ sol! {
 }
 
 mod decode;
+mod heads;
 pub(super) use decode::decode_count;
 mod record;
 mod staking;
@@ -326,16 +327,18 @@ impl VaultReader for VaultRpc {
     /// Error cases:
     /// - a call fails or times out, or an answer does not decode
     async fn log_head(&self, contract: Address, at: BlockRef) -> anyhow::Result<PostedHead> {
-        let block = BlockId::hash_canonical(at.hash);
-        let epoch = signerEpochCall::abi_decode_returns(
-            &self.call(signerEpochCall {}.abi_encode(), block).await.context("reading the vault's signer epoch")?,
-        )
-        .context("decoding the vault's signer epoch")?;
-        let request = TransactionRequest::default().to(contract).input(headsCall { epoch }.abi_encode().into());
-        let out: Bytes = self.deadline("eth_call", self.client.request("eth_call", (request, block))).await?;
-        let returned = headsCall::abi_decode_returns(&out).context("decoding the log-head contract's head")?;
-        // Seq 0 is the unattested empty log: the contract initializes to it and nothing posts it.
-        Ok(PostedHead { epoch, head: (returned.seq > 0).then_some((returned.seq, returned.link)) })
+        self.read_log_head(contract, at).await
+    }
+
+    /// A log head's posts in blocks `from..=to` (`heads`).
+    async fn head_posts(
+        &self,
+        contract: Address,
+        head: (u64, u64),
+        from: u64,
+        to: u64,
+    ) -> anyhow::Result<Vec<HeadPost>> {
+        self.read_head_posts(contract, head, from, to).await
     }
 
     /// The head block's height and hash.

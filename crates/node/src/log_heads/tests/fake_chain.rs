@@ -1,10 +1,27 @@
 //! A fake chain for the poster's tests: the posted head, epoch, and failures the test drives,
 //! enforcing the contract's chaining rule (a post must extend the held head of its epoch and
-//! beat its seq) so the poster's parent tracking is tested against the rule it answers to.
+//! beat its seq) so the poster's parent tracking is tested against the rule it answers to, and refusing a
+//! post unless both halves of its signature are the test key's over the head's digest, as `LogHeads` refuses
+//! a head it verifies, so every poster test holds the poster to signing the pair.
 
 use std::sync::{Arc, Mutex};
 
+use alloy::primitives::{Address, B256};
+
 use crate::log_heads::{Head, HeadV2, HeadsChain, Hold, PostOutcome, TurnHeads};
+use crate::tee::{EnclaveKey, HybridSignature};
+
+/// The poster tests' deployment: chain 1, vault 0x0202…02 (`spawn`'s domain).
+const CHAIN_ID: u64 = 1;
+const VAULT: [u8; 20] = [2; 20];
+
+/// Whether `signature` is the test key's pair over a head of digest `digest`, its ECDSA half bound to its ML-DSA half.
+fn signed_by_the_test_key(digest: [u8; 32], signature: &HybridSignature) -> anyhow::Result<()> {
+    let key = EnclaveKey::test_key();
+    let signer = engine_wire::Signer::hybrid(key.address(), key.pq_public_key().clone());
+    crate::log_heads::verify_head_pair(&signer, digest, &signature.ecdsa, &signature.pq)
+        .map_err(|e| anyhow::anyhow!("InvalidSigner: the head's pair is not the enclave's: {e:#}"))
+}
 
 #[derive(Default)]
 struct FakeState {
@@ -38,6 +55,12 @@ struct FakeState {
     turn_latency: std::time::Duration,
     /// How many turn reads there were.
     turn_reads: usize,
+    /// The posted heads, by signer epoch and seq, whose ML-DSA half the fake's check finds forged; every other is
+    /// signed.
+    forged: std::collections::BTreeSet<(u64, u64)>,
+    /// Checks of a head's ML-DSA half that fail to read, and every check made.
+    verdict_failures: usize,
+    verdicts: usize,
     /// Refuse every v2 send, as an endpoint that cannot pay for gas would.
     fail_v2: bool,
     /// Answer the next v2 sends with `Waiting`, as a send pending at the relayer's nonce would.
@@ -115,6 +138,21 @@ impl FakeChain {
 
     /// The quorum comes to see `posted` for the current epoch, as inclusion or another relayer's
     /// copy landing would.
+    /// The posted head at `seq` of signer epoch `epoch` carries an ML-DSA half that does not verify.
+    pub(super) fn forge(&self, epoch: u64, seq: u64) {
+        self.0.lock().unwrap().forged.insert((epoch, seq));
+    }
+
+    /// The next `count` checks of a posted head's ML-DSA half fail to read.
+    pub(super) fn fail_next_verdicts(&self, count: usize) {
+        self.0.lock().unwrap().verdict_failures = count;
+    }
+
+    /// How many checks of a posted head's ML-DSA half the poster made.
+    pub(super) fn verdicts(&self) -> usize {
+        self.0.lock().unwrap().verdicts
+    }
+
     pub(super) fn set_posted(&self, posted: Head) {
         let mut state = self.0.lock().unwrap();
         state.posted_epoch = state.epoch;
@@ -179,8 +217,12 @@ impl HeadsChain for FakeChain {
         epoch: u64,
         head: Head,
         parent: Option<Head>,
-        _signature: &str,
+        signature: &HybridSignature,
     ) -> anyhow::Result<PostOutcome> {
+        let (parent_seq, parent_link) = parent.map_or((0, B256::ZERO), |parent| (parent.seq, parent.link));
+        let digest =
+            crate::tee::log_head_digest(CHAIN_ID, &VAULT, epoch, head.seq, &head.link.0, parent_seq, &parent_link.0);
+        signed_by_the_test_key(digest, signature)?;
         let mut state = self.0.lock().unwrap();
         assert_eq!(epoch, state.epoch, "the signature's epoch must be the chain's current one");
         state.post_attempts += 1;
@@ -221,7 +263,27 @@ impl HeadsChain for FakeChain {
         Ok(self.0.lock().unwrap().turn)
     }
 
-    async fn post_v2(&self, epoch: u64, head: &HeadV2, _signature: &str) -> anyhow::Result<PostOutcome> {
+    async fn verdict(
+        &self,
+        epoch: u64,
+        head: Head,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::log_heads::pq::Verdict> {
+        assert_eq!(key, Some(EnclaveKey::test_key().pq_public_key()), "a head is checked under the poster's own key");
+        let mut state = self.0.lock().unwrap();
+        state.verdicts += 1;
+        if state.verdict_failures > 0 {
+            state.verdict_failures -= 1;
+            anyhow::bail!("no provider returned the post's transaction");
+        }
+        Ok(match state.forged.contains(&(epoch, head.seq)) {
+            true => crate::log_heads::pq::Verdict::Forged("its ML-DSA half does not verify".into()),
+            false => crate::log_heads::pq::Verdict::Signed,
+        })
+    }
+
+    async fn post_v2(&self, epoch: u64, head: &HeadV2, signature: &HybridSignature) -> anyhow::Result<PostOutcome> {
+        signed_by_the_test_key(head.digest(CHAIN_ID, Address::from(VAULT), epoch), signature)?;
         let mut state = self.0.lock().unwrap();
         let turn = state.turn.ok_or_else(|| anyhow::anyhow!("UseV1"))?;
         anyhow::ensure!(!state.fail_v2, "the endpoint refused the send");

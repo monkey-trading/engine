@@ -79,7 +79,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         };
         // The posted head is pinned as the replay passes it, so a rebuilt replica still holds it.
         let posted = match &self.heads {
-            Some(heads) => heads.posted_head().await.ok().flatten().map(|head| (head.seq, head.link)),
+            Some(heads) => heads.posted_head().await.ok().flatten().map(|(_, head)| (head.seq, head.link)),
             None => None,
         };
         let archive = operator
@@ -246,11 +246,13 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // The keys bring the last verified head only then, so the read cannot start at the range's in-office turn.
         let own = [turn.candidate].into();
         let reassigned = crate::node::log_check::read_reassigned(&self.vault, (turn.turn, None), None, &own).await?;
+        // The operator's ML-DSA key, which the start checks the newest posted head under.
+        let key = crate::standby::operator_key::held_key(&self.operator_keys, prepared.signer);
         let read = Ready::read(
             self.cfg,
             &self.start,
             &self.metrics,
-            prepared.signer,
+            (prepared.signer, key.as_ref()),
             follower.replica(),
             (turn, prepared.generation),
             self.time.sample(),

@@ -724,7 +724,10 @@ history. A dedicated relayer posts each head to the `LogHeads` contract. The con
 head's signer against the vault's `checkpointSigner` and `signerEpoch`, and keeps the highest
 sequence number for each signer epoch, which is the period during which one signer is installed in
 the vault. Each post names the previously accepted head it extends, so a longer divergent copy
-cannot replace the anchor without containing it.
+cannot replace the anchor without containing it. Each head carries an ML-DSA-65 signature beside its
+ECDSA one, which the contract checks on chain only where a head does more than move the heartbeat
+clock, and the trading server and the members check off chain
+([post-quantum cryptography](#post-quantum-cryptography)).
 
 The digest reads each instruction's seal as the 65 bytes that its signature holds, however a copy
 writes them, so a copy of the log holds its writer's digest. A trading server takes a copy of another
@@ -772,12 +775,16 @@ holds instructions rebuilds its replica by a whole replay, as every later start 
 
 Before a restarted trading server writes anything, it reads the posted head through the custody RPC
 quorum. It refuses to start on a log that lacks that head, and raises the Critical alert
-`log_rollback`, naming the missing range or the sequence number whose digest differs. A start from a
+`log_rollback`, naming the missing range or the sequence number whose digest differs. It first checks
+the head's ML-DSA signature, read from the transaction that posted it. A head whose signature fails
+refuses no start: the trading server raises the Critical alert `log_head_pq_invalid` and checks its
+log against the signer epoch's newest head whose ML-DSA signature `LogHeads` verified instead. A start from a
 snapshot at or past the posted head hashes the instructions after the head, through the snapshot's
 checkpoint, onto the head's digest, and requires the digest the snapshot certifies: a match proves
 the snapshot's history holds the head, and none of the log before the head is read. A posted head
 that overtakes the running trading server, at a higher sequence number or with another digest at a
-sequence number it retains, freezes sequencing.
+sequence number it retains, freezes sequencing once its ML-DSA signature verifies. One whose signature
+fails freezes nothing and raises `log_head_pq_invalid`.
 
 Known limits:
 
@@ -2191,6 +2198,22 @@ pair holds while either half holds.
   `promotion_start_refused`. The copy
   must also stand as a whole replay of it would, each of the outgoing signer's runs covered by its seals and the copy
   ending on its clean seal, or the promotion is refused the same way.
+- **Log heads and fault proofs.** A log head's ML-DSA-65 signature signs its digest under the text
+  `engine.hybrid.v1`, and its ECDSA signature signs that digest bound to the ML-DSA signature's keccak-256,
+  so no relayer can post, relay or prove a real head with another ML-DSA signature. `LogHeads` checks the
+  ECDSA signature on every head and stores the ML-DSA signature's keccak-256 with the head's digest. It checks
+  the ML-DSA signature against the signer epoch's ML-DSA key, which the vault records, only for a head that
+  binds the epoch to an assignment, latches an assignment, changes the release the key holder is read from,
+  or is the epoch's first head signed since the latest turn drawn while the registry named its own operator
+  began. Anyone can verify any other head later (`verifyHead`) against the stored hash. Each verified head becomes the
+  epoch's verified head, which names the key holder and is the head a promotion or skip fixes, so a head
+  whose ML-DSA signature was never verified moves neither. A member's liveness caller verifies the newest
+  head before it promotes, so the promotion fixes that one. Every other head moves only the heartbeat
+  clock on its ECDSA signature. Off chain, the trading server checks each head's ML-DSA signature, read from
+  the transaction that posted it, before it freezes on the head or refuses to start below it, and each
+  member's liveness caller checks it before it records the head as one its copy has seen. A head whose
+  signature fails is never acted on and raises the Critical alert `log_head_pq_invalid`. `FaultProof`
+  checks both signatures of both heads.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third
@@ -2199,11 +2222,12 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave makes is ECDSA alone: the checkpoints of a server with no vault
-  to post them to, log heads, daily snapshots and recovery caches, and standby keys' vouches and
+  to post them to, daily snapshots and recovery caches, and standby keys' vouches and
   registrations. A quantum computer that recovered the enclave's secp256k1 key could
   forge each of them.
 - A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
-  withdrawals on ECDSA alone, and `engine replay` reports them so.
+  withdrawals on ECDSA alone, and `engine replay` reports them so. Its log heads are checked by ECDSA
+  alone too, on chain and off.
 - `engine replay --custody-config` holds the signer's key from `--pq-key` and the keys the log's
   `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported unchecked, not
   refused; the vault checked them when it took them.
@@ -2213,6 +2237,12 @@ Known limits:
   id, so its admissions are ECDSA alone, unless that key is the address of a log's operator whose
   ML-DSA-65 key id the log records. A quantum computer that recovered such a key
   from its public key could forge what it signs.
+- A quantum computer that recovered the enclave's secp256k1 key could post log heads that only move the
+  heartbeat clock, which `LogHeads` takes on their ECDSA signature. It could keep an assignment beating,
+  or overtake the honest heads, block the operator's posts and force a promotion or the governance
+  fallback. Such a head names no key holder, latches nothing, enters no fault proof and is fixed by no
+  promotion, and every trading server and member that reads it acts on nothing it says. It risks
+  liveness, never funds.
 - A client may show a frame before a chain point confirms it, and a follower's copy takes each entry
   as its frame's ECDSA signature verifies, since nothing waits for a point. A connection that ends,
   or fails, after its last chain point leaves the frames since then confirmed by ECDSA alone: from an
@@ -2614,7 +2644,8 @@ Whether a drawn or skipped-to member received the keys is the key holder's choic
 refusals never move one member ahead of another. The search runs from the current position through
 every member of the set, so a promotion is refused only when no member qualifies.
 
-The key holder is the candidate that owns the release which signed the signer epoch's newest head.
+The key holder is the candidate that owns the release which signed the signer epoch's newest verified
+head, one whose ML-DSA signature `LogHeads` checked.
 The registry binds each release to one candidate for good. The deployment's release belongs to the
 deployment's operator, and any other release belongs to the first candidate that the timelock
 approves it for or installs on it. A release that its candidate has moved off therefore still names
@@ -2767,7 +2798,7 @@ Known limits:
   records the earlier holder as having held the turn's keys. One head of the silent member that lands
   makes it the key holder, and a promotion then passes it. The member took a turn it was entitled to,
   and the chain cannot observe an off-chain handover, so a take with no head is not counted against it.
-- A newest head whose release belongs to no candidate leaves the key holder unknown. Skips and
+- A newest verified head whose release belongs to no candidate leaves the key holder unknown. Skips and
   promotions are then refused with `KeyHolderUnknown`, which a member's liveness caller pages as
   `liveness_key_holder_unknown`, until a member takes the keys, or until the
   timelock approves that release for the candidate whose enclave runs it. Only the timelock can cause
@@ -2778,8 +2809,8 @@ Known limits:
 
 Anyone can submit to `FaultProof` two `engine.log-head.v2` heads, signed under one signer epoch and
 binding the same turn, position and release, that name different digests at one sequence number.
-`FaultProof` checks both against that epoch's signer and the schedule's assignment, once per
-assignment. It also requires that the assignment held office under that epoch: `LogHeads` must have
+`FaultProof` checks both heads' ECDSA and ML-DSA signatures against that epoch's signer and its ML-DSA
+key, and both against the schedule's assignment, once per assignment. It also requires that the assignment held office under that epoch: `LogHeads` must have
 accepted a head of the epoch binding the assignment while it was the turn's current one. A key of
 an epoch that ended before the assignment took office, or began after it left, therefore names no
 one. The engine then cuts the assigned member's operator share by a haircut that starts at the

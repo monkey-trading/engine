@@ -1,4 +1,4 @@
-//! The fake chain's signer history and earlier epochs' log heads, answered as `contract_call`s.
+//! The fake chain's signer history, with no ML-DSA keys, and earlier epochs' log heads, answered as `contract_call`s.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +16,7 @@ pub(in crate::custody::tests) const LOG_HEADS: Address = Address::repeat_byte(0x
 sol! {
     function heads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
     function signerAtEpoch(uint64 epoch) external view returns (address signer);
+    function signerPqAtEpoch(uint64 epoch) external view returns (bytes32);
 }
 
 /// Each epoch's signer and, for the epochs before the current one, the head it holds; and every
@@ -27,8 +28,8 @@ pub(in crate::custody::tests) struct Epochs {
 }
 
 impl Epochs {
-    /// The return data of the vault's `signerAtEpoch` or the LogHeads contract's `heads` called on
-    /// `to` at `at`.
+    /// The return data of the vault's `signerAtEpoch` or `signerPqAtEpoch`, or the LogHeads contract's `heads`,
+    /// called on `to` at `at`.
     /// Error cases:
     /// - any other call, or one on another contract
     pub(super) fn answer(&mut self, at: BlockRef, to: Address, data: &[u8]) -> anyhow::Result<Bytes> {
@@ -38,6 +39,10 @@ impl Epochs {
             self.reads.push((at.number, call.epoch));
             let signer = self.by_epoch.get(&call.epoch).map_or(Address::ZERO, |(signer, _)| *signer);
             return Ok(signerAtEpochCall::abi_encode_returns(&signer).into());
+        }
+        // No epoch holds an ML-DSA key: a start checks its newest head on ECDSA alone (#1602).
+        if signerPqAtEpochCall::abi_decode(data).is_ok() && to == VAULT {
+            return Ok(signerPqAtEpochCall::abi_encode_returns(&B256::ZERO).into());
         }
         if let Ok(call) = headsCall::abi_decode(data)
             && to == LOG_HEADS

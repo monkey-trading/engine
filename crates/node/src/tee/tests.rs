@@ -27,14 +27,19 @@ fn log_head_signature_matches_the_contract_vector_byte_for_byte() {
     let mut parent_link = [0u8; 32];
     parent_link[31] = 0x29;
     assert_eq!(key.address_hex(), "0xcf03dd0a894ef79cb5b601a43c4b25e3ae4c67ed");
-    let parent = Some((41u64, B256::from(parent_link)));
+    let digest = log_head_digest(31337, &vault, 7, 42, &link, 41, &parent_link);
+    // The digest is the contract's: its known answer over it.
     assert_eq!(
-        key.sign_log_head(31337, &vault, 7, 42, &link, parent),
+        key.sign_digest(digest),
         "0xe6fb2b7d4ce26a25aa0997e2e550785451f8aa52a66a0b3f5f81092acd9f1162753bcfa3ee2e0626\
          ab9261097d77d213d96d3498c5dc6d99ddfbd4d6d1865dfa1b"
     );
-    let digest = log_head_digest(31337, &vault, 7, 42, &link, 41, &parent_link);
-    assert_eq!(&recover(digest, &key.sign_log_head(31337, &vault, 7, 42, &link, parent)), key.key.verifying_key());
+    // The poster signs a head with both halves, its ECDSA half bound to its ML-DSA half.
+    let signature = key.sign_log_head(digest).unwrap();
+    let bound = crate::log_heads::hybrid_head_digest(digest, crate::log_heads::pq_hash(&signature.pq).unwrap());
+    assert_eq!(&recover(bound, &signature.ecdsa), key.key.verifying_key());
+    let signer = engine_wire::Signer::hybrid(key.address(), key.pq_public_key().clone());
+    crate::log_heads::verify_head_pair(&signer, digest, &signature.ecdsa, &signature.pq).unwrap();
     // The domain separates heads from checkpoints and withdrawals over the same values.
     assert_ne!(digest, checkpoint_digest(31337, &vault, 42, &link));
     assert_ne!(digest, checkpoint_digest_v2(31337, &vault, 42, &link, Default::default()));

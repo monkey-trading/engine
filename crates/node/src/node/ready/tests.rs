@@ -211,7 +211,7 @@ async fn a_certificate_store_that_does_not_open_refuses_before_the_member_connec
         set: 1,
         source: None,
     };
-    let read = Ready::read(&cfg, &start, &Metrics::new(), signer, follower.replica(), (&turn, 0), sample).await;
+    let read = Ready::read(&cfg, &start, &Metrics::new(), (signer, None), follower.replica(), (&turn, 0), sample).await;
     let err = read.err().expect("a start whose certificate does not open read on");
     assert!(format!("{err:#}").contains("has format 2"), "{err:#}");
 }
@@ -259,7 +259,7 @@ async fn read_member(cfg: &NodeConfig, signer: AccountId, follower: &Follower) -
     };
     let start = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
     let sample = std::future::ready(Err(anyhow::anyhow!("the start went on to sample time")));
-    Ready::read(cfg, &start, &Metrics::new(), signer, follower.replica(), (&turn, 0), sample).await.err()
+    Ready::read(cfg, &start, &Metrics::new(), (signer, None), follower.replica(), (&turn, 0), sample).await.err()
 }
 
 /// `cfg` with its custody providers on a stand-in whose staking contract holds `epoch_secs` and the

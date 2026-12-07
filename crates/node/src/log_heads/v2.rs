@@ -2,8 +2,11 @@
 //! heartbeat. Beside v1's `(seq, link, parent)` it binds the turn assignment whose keys the enclave
 //! holds, its release and the assignment's generation, the stamp the log holds at `seq`, the signing
 //! time (trusted time's lower bound), the hold it is signed under, the member whose enclave confirmed
-//! holding the log through `seq`, and, for a held head, a recent block. `LogHeads.postV2` checks the
-//! signature against the vault's signer in its current epoch, whoever relays the head.
+//! holding the log through `seq`, and, for a held head, a recent block. Each head is signed with both
+//! halves of the enclave's hybrid signature. `LogHeads.postV2` checks the ECDSA half against the vault's
+//! signer in its current epoch, whoever relays the head, and the ML-DSA half only for a head that binds an
+//! epoch, latches an assignment or moves what the key holder is read from; it stores the ML-DSA half's
+//! keccak-256 for every head, which off-chain checkers verify the posted half against.
 
 use std::time::Duration;
 
@@ -39,14 +42,18 @@ sol! {
         uint64 blockNumber;
         bytes32 blockHash;
     }
-    function postV2(HeadV2Call head, bytes signature) external;
+    function postV2(HeadV2Call head, bytes signature, bytes pqSignature) external;
 }
 
-/// The least gas limit a v2 head is sent with. A turn's first head writes the latch and `boundUnder` and
-/// costs about 224,000 gas against about 115,000 before its turn is in effect, so an estimate taken on a
-/// block before the boundary and sent after it would run out of gas at the estimate plus its margin. Unused
-/// gas is refunded, so the floor costs nothing on the heads that need less.
-pub(crate) const HEAD_GAS_FLOOR: u64 = 300_000;
+/// The least gas limit a v2 head is sent with. A turn's first head writes the latch and `boundUnder` and has
+/// its ML-DSA half verified on chain: about 1,920,000 gas cold (`contracts/snapshots/LogHeads.json`), with
+/// about 75,000 more of the transaction's own and its calldata's, against about 160,000 for a head that is
+/// not verified. An estimate taken on a block before the boundary and sent after it would run out of gas at
+/// the estimate plus its margin, as would one taken before the head that a release change or a promotion's
+/// first head verifies. The verifier is given at most 2,000,000 (`PqVerifier.VERIFY_GAS`); the floor leaves the
+/// 63/64 each call forwards on top of it. Unused gas is refunded, so the floor costs nothing on the heads that
+/// need less.
+pub(crate) const HEAD_GAS_FLOOR: u64 = 2_600_000;
 
 /// Whether `data` is a `postV2` call.
 pub(crate) fn is_v2_head_call(data: &[u8]) -> bool {
@@ -103,15 +110,28 @@ pub(crate) struct HeadV2 {
     pub block_hash: B256,
 }
 
-/// A v2 head with the epoch it was signed under and its signature: what the signed stream carries
-/// and what a follower relays.
+/// A v2 head with the epoch it was signed under and both halves of its signature: what the signed stream
+/// carries and what a follower relays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SignedHead {
     pub epoch: u64,
     pub head: HeadV2,
-    /// 65-byte `r || s || v`, 0x hex.
+    /// The ECDSA half: 65-byte `r || s || v`, 0x hex.
     pub signature: String,
+    /// The ML-DSA-65 half over `engine.hybrid.v1 ‖ digest`, standard base64; absent from the alpha deployment's
+    /// heads, which its release signs with ECDSA alone.
+    #[serde(default)]
+    pub pq_signature: String,
+}
+
+impl SignedHead {
+    /// The `postV2` call that relays this head.
+    /// Error cases:
+    /// - a half does not decode
+    pub(crate) fn calldata(&self) -> anyhow::Result<Vec<u8>> {
+        self.head.calldata(&self.signature, &self.pq_signature)
+    }
 }
 
 /// What a read shows of the turn naming the operator, for a v2 head.
@@ -353,10 +373,10 @@ impl HeadV2 {
         keccak256(packed).0
     }
 
-    /// The `postV2` call carrying this head and `signature`.
+    /// The `postV2` call carrying this head, `signature`, its ECDSA half, and `pq_signature`, its ML-DSA half.
     /// Error cases:
-    /// - the signature is not hex
-    pub(crate) fn calldata(&self, signature: &str) -> anyhow::Result<Vec<u8>> {
+    /// - the ECDSA half is not hex, or the ML-DSA half not base64
+    pub(crate) fn calldata(&self, signature: &str, pq_signature: &str) -> anyhow::Result<Vec<u8>> {
         let (parent_seq, parent_link) = self.parent.map_or((0, B256::ZERO), |parent| (parent.seq, parent.link));
         let head = HeadV2Call {
             seq: self.head.seq,
@@ -374,7 +394,8 @@ impl HeadV2 {
             blockNumber: self.block_number,
             blockHash: self.block_hash,
         };
-        Ok(postV2Call { head, signature: signature.parse()? }.abi_encode())
+        Ok(postV2Call { head, signature: signature.parse()?, pqSignature: super::pq_bytes(pq_signature)?.into() }
+            .abi_encode())
     }
 }
 
@@ -464,13 +485,16 @@ mod tests {
     }
 
     #[test]
-    fn the_call_carries_the_head_and_the_signature() {
+    fn the_call_carries_the_head_and_both_halves() {
         let h = head();
         let signature = format!("0x{}", "ab".repeat(65));
-        let call = postV2Call::abi_decode(&h.calldata(&signature).unwrap()).unwrap();
+        let pq = engine_wire::encode_pq_signature(&[0xcd; engine_wire::PQ_SIGNATURE_BYTES]);
+        let call = postV2Call::abi_decode(&h.calldata(&signature, &pq).unwrap()).unwrap();
         assert_eq!((call.head.seq, call.head.parentSeq, call.head.hold), (9, 7, 2));
         assert_eq!((call.head.turn, call.head.position, call.head.generation), (20_400, 3, 5));
         assert_eq!(call.head.confirmer, Address::repeat_byte(0x44));
         assert_eq!(call.signature.len(), 65);
+        assert_eq!(call.pqSignature.as_ref(), [0xcd; engine_wire::PQ_SIGNATURE_BYTES]);
+        assert!(h.calldata(&signature, "not base64!").is_err(), "an ML-DSA half that does not decode is refused");
     }
 }

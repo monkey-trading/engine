@@ -211,7 +211,12 @@ pub(super) fn held(seq: u64) -> crate::log_heads::SignedHead {
         block_number: 10,
         block_hash: alloy::primitives::B256::repeat_byte(1),
     };
-    crate::log_heads::SignedHead { epoch: 1, head, signature: format!("0x{}", "11".repeat(65)) }
+    crate::log_heads::SignedHead {
+        epoch: 1,
+        head,
+        signature: format!("0x{}", "11".repeat(65)),
+        pq_signature: engine_wire::encode_pq_signature(&[0x22; engine_wire::PQ_SIGNATURE_BYTES]),
+    }
 }
 
 /// Serves the API for `node` on a free local port, with signed heartbeats every `heartbeat`.

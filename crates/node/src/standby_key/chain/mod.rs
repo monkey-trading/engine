@@ -15,7 +15,9 @@ use engine_core::types::AccountId;
 use crate::liveness::chain::rotationStateCall;
 
 mod registration;
+mod vouching;
 pub(crate) use registration::{registered_release, registration_at, release_approved, release_owner};
+pub(crate) use vouching::vouch_view;
 
 /// The reason a promotion's assignment records, as `OperatorSchedule.PROMOTED` declares it.
 const PROMOTED: u8 = 2;
@@ -127,6 +129,22 @@ pub(crate) trait AgreedBlock: Send + Sync {
         to: Address,
         data: Bytes,
     ) -> impl Future<Output = anyhow::Result<Bytes>> + Send;
+
+    /// The ML-DSA half that log head `seq` of signer epoch `epoch` at `contract`, posted at block time `posted_at`,
+    /// carried, by its keccak-256 `pq_hash` (`Quorum::posted_half`), at or before the block. A block that cannot read
+    /// it refuses.
+    /// Error cases:
+    /// - no provider shows the half, and fewer than a strict majority show its post without one
+    fn posted_half(
+        &self,
+        contract: Address,
+        head: (u64, u64),
+        posted_at: u64,
+        pq_hash: B256,
+    ) -> impl Future<Output = anyhow::Result<crate::custody::PostedHalf>> + Send {
+        let _ = (contract, head, posted_at, pq_hash);
+        async { anyhow::bail!("this block does not read log-head posts") }
+    }
 }
 
 /// The contracts a standby key is attested and vouched for: the chain, the vault, its registry, and
@@ -191,19 +209,6 @@ impl Promotion {
     pub(crate) fn same(&self, other: &Promotion) -> bool {
         Self { at: 0, block: 0, carried: 0, ..*self } == Self { at: 0, block: 0, carried: 0, ..*other }
     }
-}
-
-/// What a vouch for a candidate's standby key depends on, at the latest agreed block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct VouchView {
-    /// The candidate's registered release, `None` while it is not registered.
-    pub release: Option<B256>,
-    /// Whether the timelock has approved that release for the candidate.
-    pub approved: bool,
-    /// The vault's current signer.
-    pub signer: AccountId,
-    /// Whether the schedule lists the vouching enclave's own standby key as promotable.
-    pub own_promotable: bool,
 }
 
 impl StandbyDomain {
@@ -426,19 +431,6 @@ pub(crate) async fn may_vouch(
         && call(block, "standby_promotable", domain.schedule, promotableCall { candidate: holder }).await? == voucher)
 }
 
-/// `candidate`'s registration, its release's approval, the vault's signer, and whether the schedule
-/// lists `own`, the vouching enclave's standby key, as promotable, all at the latest agreed block.
-/// Error cases:
-/// - a read fails
-pub(crate) async fn vouch_view(
-    chain: &impl StandbyChain,
-    domain: &StandbyDomain,
-    candidate: AccountId,
-    own: Option<AccountId>,
-) -> anyhow::Result<VouchView> {
-    vouch_view_at(&chain.latest().await?, domain, candidate, own).await
-}
-
 /// The turn in effect at the latest agreed block when the schedule names `candidate` for it in
 /// `generation`, which a promotion of `turn` in that generation is carried into; `turn` otherwise.
 /// Error cases:
@@ -453,30 +445,6 @@ pub(crate) async fn carried_turn(
     let named = found._1;
     let carried = found.turn != 0 && named.candidate == Address::from(candidate.0) && named.generation == generation;
     Ok(if carried { found.turn } else { turn })
-}
-
-/// `vouch_view`, at `block`.
-/// Error cases:
-/// - a read fails
-pub(crate) async fn vouch_view_at(
-    block: &impl AgreedBlock,
-    domain: &StandbyDomain,
-    candidate: AccountId,
-    own: Option<AccountId>,
-) -> anyhow::Result<VouchView> {
-    let (release, approved) = registration_at(block, domain, candidate).await?;
-    let signer = call(block, "standby_signer", domain.vault, checkpointSignerCall {}).await?;
-    let own_promotable = match own {
-        Some(own) => {
-            let own = Address::from(own.0);
-            let holder = call(block, "standby_holder", domain.schedule, standbyHolderCall { key: own }).await?;
-            !holder.is_zero()
-                && call(block, "standby_promotable", domain.schedule, promotableCall { candidate: holder }).await?
-                    == own
-        }
-        None => false,
-    };
-    Ok(VouchView { release, approved, signer: AccountId(signer.0.0), own_promotable })
 }
 
 /// `request` made at `block` under `operation`, its return decoded.

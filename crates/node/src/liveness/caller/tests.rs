@@ -16,6 +16,7 @@ const TEST_POLL: Duration = Duration::from_millis(50);
 const SLOT_READ: Duration = Duration::from_secs(15);
 
 mod gas;
+mod pq;
 
 /// A call sent: where to, and its data.
 type SentCall = (Address, Vec<u8>);
@@ -191,6 +192,7 @@ async fn the_caller_witnesses_promotes_and_relays_from_its_own_account() {
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let task = tokio::spawn(caller.run());
     tokio::time::sleep(TEST_POLL).await;
@@ -199,7 +201,7 @@ async fn the_caller_witnesses_promotes_and_relays_from_its_own_account() {
     assert!(calls.contains(&(DOMAIN.standby.schedule, witnessCall {}.abi_encode())), "{calls:?}");
     assert!(calls.contains(&(DOMAIN.standby.schedule, promoteCall {}.abi_encode())));
     assert!(calls.contains(&(DOMAIN.standby.schedule, skipCall {}.abi_encode())), "{calls:?}");
-    let relayed = relay.head.calldata(&relay.signature).unwrap();
+    let relayed = relay.calldata().unwrap();
     assert!(calls.contains(&(DOMAIN.log_heads, relayed)), "the stream's head goes to LogHeads");
 }
 
@@ -222,6 +224,7 @@ async fn a_head_the_stream_brings_once_the_chains_is_stale_is_relayed_at_once() 
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let reads = || *sent.balance_reads.lock().unwrap();
     let task = tokio::spawn(caller.run());
@@ -231,7 +234,7 @@ async fn a_head_the_stream_brings_once_the_chains_is_stale_is_relayed_at_once() 
     copy.signed_head(newer.clone());
     tokio::time::sleep(TEST_POLL).await;
     assert_eq!(reads(), 2, "read at once");
-    let relayed = newer.head.calldata(&newer.signature).unwrap();
+    let relayed = newer.calldata().unwrap();
     assert!(sent.calls.lock().unwrap().contains(&(DOMAIN.log_heads, relayed)), "and relayed");
     // The chain takes a head; the read at 15 s sees it fresh, and a head the stream brings then waits.
     chain.set(|chain| chain.head = (8, 1_000, time));
@@ -262,6 +265,7 @@ async fn a_head_turning_stale_by_the_clock_between_reads_wakes_the_caller() {
         poll: TEST_POLL,
         clock: clock.clone(),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let reads = || *sent.balance_reads.lock().unwrap();
     let task = tokio::spawn(caller.run());
@@ -277,7 +281,7 @@ async fn a_head_turning_stale_by_the_clock_between_reads_wakes_the_caller() {
     tokio::time::sleep(TEST_POLL).await;
     task.abort();
     assert_eq!(reads(), 2, "read at once");
-    let relayed = newer.head.calldata(&newer.signature).unwrap();
+    let relayed = newer.calldata().unwrap();
     assert!(sent.calls.lock().unwrap().contains(&(DOMAIN.log_heads, relayed)), "and relayed");
 }
 
@@ -295,6 +299,7 @@ async fn a_caller_below_its_minimum_balance_pages_once_until_funded() {
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let task = tokio::spawn(caller.run());
     // Reads at 0, 15 and 30 s find it unfunded.
@@ -327,6 +332,7 @@ async fn a_caller_whose_endpoint_fails_pages_once_until_a_call_goes_through() {
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let task = tokio::spawn(caller.run());
     // Reads at 0, 15 and 30 s find the endpoint down.
@@ -356,6 +362,7 @@ async fn a_call_the_chain_would_refuse_is_not_sent() {
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let task = tokio::spawn(caller.run());
     tokio::time::sleep(TEST_POLL * 2).await;
@@ -382,6 +389,7 @@ async fn a_head_on_chain_at_another_link_than_the_copy_holds_stops_its_confirmat
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     };
     let task = tokio::spawn(caller.run());
     tokio::time::sleep(TEST_POLL * 2).await;
@@ -415,7 +423,7 @@ pub(crate) fn signed(epoch: u64, seq: u64) -> SignedHead {
         block_number: 0,
         block_hash: B256::ZERO,
     };
-    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)) }
+    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)), pq_signature: pq_signature() }
 }
 
 fn unowned_caller(chain: Arc<FakeChain>, sent: &Sent) -> Caller<Arc<FakeChain>, Sent> {
@@ -428,6 +436,7 @@ fn unowned_caller(chain: Arc<FakeChain>, sent: &Sent) -> Caller<Arc<FakeChain>, 
         poll: TEST_POLL,
         clock: Arc::new(crate::clock::test_clock::TestClock::at(0)),
         sends: Arc::default(),
+        keys: Default::default(),
     }
 }
 
@@ -480,4 +489,9 @@ async fn a_refusal_for_another_reason_pages_nothing() {
     tokio::time::sleep(SLOT_READ * 5 / 2).await;
     task.abort();
     assert_eq!(std::iter::from_fn(|| alerts.try_recv().ok()).count(), 0);
+}
+
+/// An ML-DSA half of the right length, which the stand-in chains here never verify.
+pub(crate) fn pq_signature() -> String {
+    engine_wire::encode_pq_signature(&[0x22; engine_wire::PQ_SIGNATURE_BYTES])
 }

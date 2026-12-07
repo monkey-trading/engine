@@ -101,6 +101,17 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for ReaderBlock<'_, R> {
     async fn call(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         self.reader.quorum.call_as(operation, self.at, to, data).await
     }
+
+    /// The posted ML-DSA half, read at or before the block (`Quorum::posted_half`).
+    async fn posted_half(
+        &self,
+        contract: Address,
+        head: (u64, u64),
+        posted_at: u64,
+        pq_hash: B256,
+    ) -> anyhow::Result<crate::custody::PostedHalf> {
+        self.reader.quorum.posted_half(contract, head, posted_at, self.at, pq_hash).await
+    }
 }
 
 /// A block `quorum` agreed on for an earlier read, with its agreed header's time: more calls at the
@@ -143,6 +154,17 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for QuorumBlock<'_, R> {
     /// - no quorum
     async fn call(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         self.quorum.call_as(operation, self.at, to, data).await
+    }
+
+    /// The posted ML-DSA half, read at or before the block (`Quorum::posted_half`).
+    async fn posted_half(
+        &self,
+        contract: Address,
+        head: (u64, u64),
+        posted_at: u64,
+        pq_hash: B256,
+    ) -> anyhow::Result<crate::custody::PostedHalf> {
+        self.quorum.posted_half(contract, head, posted_at, self.at, pq_hash).await
     }
 }
 

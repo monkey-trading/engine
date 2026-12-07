@@ -179,12 +179,37 @@ pub trait VaultReader {
         async { anyhow::bail!("this reader does not read the log-head contract") }
     }
 
+    /// The posts of log head `seq` of signer epoch `epoch` that the LogHeads contract at `contract` recorded in blocks
+    /// `from..=to` (`HeadPosted` and `HeadPostedV2`), each with the keccak-256 of the ML-DSA half its event names and
+    /// the input of the transaction that made it, `None` where the endpoint does not return the transaction. A reader
+    /// that cannot read them refuses.
+    /// Error cases:
+    /// - the log read fails or times out, or a log does not decode
+    fn head_posts(
+        &self,
+        contract: Address,
+        (epoch, seq): (u64, u64),
+        from: u64,
+        to: u64,
+    ) -> impl Future<Output = anyhow::Result<Vec<HeadPost>>> + Send {
+        let _ = (contract, epoch, seq, from, to);
+        async { anyhow::bail!("this reader does not read log-head posts") }
+    }
+
     /// The chain's latest block: its height and hash. A reader that cannot read it refuses.
     /// Error cases:
     /// - the request fails or times out, or the endpoint has no head
     fn latest_block(&self) -> impl Future<Output = anyhow::Result<(u64, B256)>> + Send {
         async { anyhow::bail!("this reader does not read the latest block") }
     }
+}
+
+/// One post of a log head: the keccak-256 of the ML-DSA half its event names, and the input of its transaction, `None`
+/// where the endpoint does not return the transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadPost {
+    pub pq_hash: B256,
+    pub input: Option<Bytes>,
 }
 
 /// The vault's current signer epoch and, for it, the newest head the LogHeads contract holds.

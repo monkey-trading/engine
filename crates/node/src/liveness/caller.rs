@@ -12,6 +12,9 @@
 //!   read for and relayed at once: the next read, a quarter of an interval on, could come after its
 //!   signing time has left the head tolerance.
 //!
+//! It records the chain's head as one its copy has seen only once the head's ML-DSA half is the vault's signer's, and
+//! before a promotion makes the chain's newest head the epoch's verified head, which the promotion fixes (`heads`).
+//!
 //! The same account fixes turn fallbacks for the node's whole life (`liveness::fallback`), one call at a
 //! time with these (`Sends`).
 //!
@@ -51,6 +54,9 @@ use crate::liveness::read_every;
 use crate::liveness::unowned::{KeyHolderRefused, head_release, names_unknown_key_holder};
 use crate::log_heads::{HEAD_GAS_FLOOR, Head, SignedHead, is_v2_head_call};
 use crate::standby_key::chain::StandbyChain;
+
+mod heads;
+use heads::{ChainHeads, Checked};
 
 /// How often the caller reads until a read shows the heartbeat interval: a failed first read must not
 /// wait out a long configured interval.
@@ -108,6 +114,8 @@ pub(crate) struct Caller<C, S> {
     pub clock: std::sync::Arc<dyn crate::clock::Clock>,
     /// Held for each send, shared with the member's fallback fixer, which sends from the same account.
     pub sends: std::sync::Arc<Sends>,
+    /// The ML-DSA key the member holds for the vault's signer, which a chain head's half is checked under.
+    pub keys: crate::standby::HeldKeys,
 }
 
 impl Endpoint {
@@ -191,6 +199,7 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         // When the last read's head turns stale for a relay, and that read's block time: a head the stream
         // brings from then on is read for at once, by the later of that block time and the clock.
         let mut stale_at: Option<(u64, u64)> = None;
+        let mut heads = ChainHeads::new(self.keys.clone());
         loop {
             let woken = tokio::select! {
                 _ = poll.tick() => false,
@@ -233,12 +242,17 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                 self.copy.saw(head.epoch, head.head.head);
             }
             // The head on chain is checked too: a copy holding another link at its seq confirms
-            // nothing under the epoch, whichever history the stream carries.
+            // nothing under the epoch, whichever history the stream carries; a head whose ML-DSA half is
+            // not the signer's says nothing.
+            let signed = self.copy.signed();
+            heads.read(&view);
             if view.head.link != B256::ZERO {
-                self.copy.saw(view.epoch, Head { seq: view.head.seq, link: view.head.link });
+                let head = Head { seq: view.head.seq, link: view.head.link };
+                if heads.check(&self.chain, &self.domain, &view, (head, signed.as_ref())).await == Checked::Signed {
+                    self.copy.saw(view.epoch, head);
+                }
             }
             let now = u64::try_from(self.clock.now_ms() / 1000).unwrap_or(0);
-            let signed = self.copy.signed();
             let decided = calls(&view, signed.clone(), now);
             debug!(
                 block_time = view.time,
@@ -275,11 +289,14 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
     /// estimates resolves. A skip or promotion refused with `KeyHolderUnknown` pages
     /// `liveness_key_holder_unknown` for `epoch`'s newest head's release, until one is not refused.
     async fn send(&self, call: &Call, epoch: u64, (unfunded, failing, unowned): (&mut bool, &mut bool, &mut bool)) {
+        if matches!(call, Call::Promote) {
+            self.verify_newest(epoch).await;
+        }
         let (to, data) = match call {
             Call::Witness => (self.domain.standby.schedule, witnessCall {}.abi_encode()),
             Call::Promote => (self.domain.standby.schedule, promoteCall {}.abi_encode()),
             Call::Skip => (self.domain.standby.schedule, skipCall {}.abi_encode()),
-            Call::Relay(signed) => match signed.head.calldata(&signed.signature) {
+            Call::Relay(signed) => match signed.calldata() {
                 Ok(data) => (self.domain.log_heads, data),
                 Err(e) => {
                     warn!("a signed head from the stream does not encode: {e:#}");
@@ -329,6 +346,29 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                     );
                 }
             }
+        }
+    }
+}
+
+impl<C: StandbyChain, S: Sending> Caller<C, S> {
+    /// Makes signer epoch `epoch`'s newest head on chain its verified head before a promotion fixes the verified
+    /// head (`heads::verify_newest`), when it is not; a newest head whose half fails is refused by the chain's estimate
+    /// and the verified head stands, so the promotion goes on either way.
+    async fn verify_newest(&self, epoch: u64) {
+        let signed = self.copy.signed();
+        let read = async {
+            let block = self.chain.latest().await?;
+            heads::verify_newest(&block, &self.domain, epoch, signed.as_ref()).await
+        };
+        let read: BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> = Box::pin(read);
+        match read.await {
+            Ok(Some(data)) => match self.sending.send(self.domain.log_heads, data).await {
+                Ok(Some(hash)) => info!(epoch, %hash, "verifying the epoch's newest head before the promotion"),
+                Ok(None) => debug!(epoch, "the chain refuses the newest head's ML-DSA half: the verified head stands"),
+                Err(e) => debug!(epoch, "verifying the newest head before the promotion failed: {e:#}"),
+            },
+            Ok(None) => {}
+            Err(e) => debug!(epoch, "reading the newest head before the promotion failed: {e:#}"),
         }
     }
 }

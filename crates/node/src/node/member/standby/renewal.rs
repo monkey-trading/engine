@@ -118,6 +118,7 @@ impl Renewal {
             vouching,
             // It starts no caller nor link: it only registers the replacement key.
             sends: Arc::default(),
+            operator_keys: Default::default(),
             clock: Arc::new(crate::clock::SystemClock),
         };
         let quoting = Quoting { provider: tee.0, processor: tee.1.as_deref(), kds_base: &tee.2 };

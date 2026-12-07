@@ -258,6 +258,10 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
                 poll: crate::config::default_liveness_read_interval(),
                 clock: clock.clone(),
                 sends: Arc::default(),
+                keys: crate::standby::operator_key::held_for_test(
+                    engine_core::types::AccountId(signing.address()),
+                    signing.pq_public_key().clone(),
+                ),
             };
             tokio::spawn(caller.run())
         })

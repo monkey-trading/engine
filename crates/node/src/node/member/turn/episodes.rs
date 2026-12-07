@@ -1,12 +1,14 @@
 //! The alerts a member raises while it follows. Each pages once per episode, and its resolution
 //! repeats the fields it paged with, so the router ends the episode it opened: a step of following
 //! that keeps failing pages Critical `member_follow_blocked` once it has failed `PERSISTS` polls in a
-//! row, and the stream's failures, a replica that refuses an entry, and evidence that the operator
-//! rolled its log back page at once.
+//! row, and the stream's failures, a replica that refuses an entry, evidence that the operator
+//! rolled its log back, and a posted log head whose ML-DSA half fails page at once.
 
 use std::collections::BTreeMap;
 
 use tracing::{error, info, warn};
+
+use crate::log_heads::Head;
 
 /// How many polls in a row a step must fail before it pages: one failure is a stint's hiccup, more is
 /// an outage the member's next turn may not survive.
@@ -53,6 +55,9 @@ pub(crate) struct Episodes {
     rolled_back: Option<String>,
     /// The seq and link of the posted head the open posted-head `operator_log_rollback` episode names.
     posted_rollback: Option<(u64, String)>,
+    /// The last posted head, with its signer epoch, whose ML-DSA half the member checked, and whether it verified:
+    /// a forged one's `log_head_pq_invalid` episode stays open while it is the posted head.
+    checked: Option<((u64, Head), bool)>,
 }
 
 impl Episodes {
@@ -142,6 +147,49 @@ impl Episodes {
             "the operator's posted log head names another history than this member's copy holds at its seq"
         );
         self.posted_rollback = Some((seq, link));
+    }
+
+    /// What the check of `posted`'s ML-DSA half found, if it is the last head checked.
+    pub(crate) fn checked(&self, posted: (u64, Head)) -> Option<bool> {
+        self.checked.filter(|(checked, _)| *checked == posted).map(|(_, signed)| signed)
+    }
+
+    /// Records the check of `posted`'s ML-DSA half: `forged` says why it failed, which pages Critical
+    /// `log_head_pq_invalid` once while the head stands.
+    pub(crate) fn head_checked(&mut self, posted: (u64, Head), forged: Option<&str>) {
+        self.posted_now(Some(posted));
+        if let Some(why) = forged
+            && self.checked(posted).is_none()
+        {
+            let (epoch, head) = posted;
+            error!(
+                alert = "log_head_pq_invalid",
+                epoch,
+                seq = head.seq,
+                link = %head.link,
+                "the posted log head at seq {} carries an ML-DSA half that is not the operator's ({why}): its ECDSA \
+                 half was forged; this member acts on nothing it says",
+                head.seq
+            );
+        }
+        self.checked = Some((posted, forged.is_none()));
+    }
+
+    /// `posted` is the newest posted head, or none is: ends the `log_head_pq_invalid` episode of a forged head
+    /// that is no longer it.
+    pub(crate) fn posted_now(&mut self, posted: Option<(u64, Head)>) {
+        if let Some(((epoch, forged), false)) = self.checked
+            && Some((epoch, forged)) != posted
+        {
+            self.checked = None;
+            info!(
+                alert_resolved = "log_head_pq_invalid",
+                epoch,
+                seq = forged.seq,
+                link = %forged.link,
+                "the forged log head is no longer the epoch's posted head"
+            );
+        }
     }
 
     /// The latest posted head is one the copy holds, or none is posted: ends the posted-head

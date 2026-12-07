@@ -471,6 +471,7 @@ mod recovery;
 
 mod rollback;
 
+mod pq;
 mod recovery_binding;
 mod submission;
 mod vector;

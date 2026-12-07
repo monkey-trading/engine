@@ -95,6 +95,38 @@ async fn a_contradicting_posted_head_pages_once_and_resolves_on_a_held_one() {
     }
 }
 
+/// A posted head the copy contradicts whose ML-DSA half fails pages `log_head_pq_invalid` once, and never
+/// `operator_log_rollback`, and a later posted head the copy holds ends the episode.
+#[tokio::test]
+async fn a_forged_posted_head_pages_its_ml_dsa_half_once_and_no_rollback() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let fixture = Fixture::start("member-posted-forged", true).await;
+    let operator = fixture.operator(true).await;
+    fixture.registry.name(&operator.host);
+    fixture.time.set(FIRST + 1);
+    let held = crate::sequencer::replay_path(&fixture.log).unwrap().prefix_ring;
+    let (seq, later) = (3, 5);
+    let forged = Head { seq, link: B256::repeat_byte(0x99) };
+    fixture.heads.1.lock().unwrap().push(forged);
+    *fixture.heads.0.lock().unwrap() = Some(forged);
+    let mut member = fixture.member();
+    let drive = async {
+        let paged = next(&mut alerts, "log_head_pq_invalid").await;
+        assert_eq!(paged["seq"], seq.to_string());
+        operator.wait_for_connections(operator.connections() + 2).await;
+        *fixture.heads.0.lock().unwrap() = Some(Head { seq: later, link: held.prefix_at(later).unwrap() });
+        let ended = next(&mut resolved, "log_head_pq_invalid").await;
+        assert_eq!(ended["seq"], paged["seq"]);
+        let pages: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+        let named = |name: &str| pages.iter().filter(|alert| alert["alert"] == name).count();
+        assert_eq!((named("log_head_pq_invalid"), named("operator_log_rollback")), (0, 0), "{pages:?}");
+    };
+    tokio::select! {
+        _ = member.until_turn() => panic!("the member stopped following"),
+        () = drive => {}
+    }
+}
+
 /// The next line on `lines` naming `alert`, as a page's `alert` or a resolution's `alert_resolved`.
 pub(super) async fn next(lines: &mut tokio::sync::mpsc::UnboundedReceiver<Alert>, alert: &str) -> Alert {
     crate::test_support::wait_for(alert, async {

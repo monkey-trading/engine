@@ -280,7 +280,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             None => None,
         };
         let posted = match &self.heads {
-            Some(heads) => heads.posted_head().await?,
+            Some(heads) => heads.posted_head().await?.map(|(_, head)| head),
             None => None,
         };
         let head = crate::log_heads::Head { seq: promotion.head_seq, link: promotion.head_link };
