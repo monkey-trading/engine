@@ -182,7 +182,7 @@ impl Node {
                 None,
             ),
         };
-        let mut cfg = dev_config();
+        let mut cfg = setup::scenario_config();
         cfg.custody.provider = CustodyProvider::Evm;
         cfg.custody.vault = format!("{:#x}", chain.vault);
         let mut operator = Operator { vault: AccountId(chain.vault.into()), ..cfg.operator().unwrap() };
@@ -246,7 +246,7 @@ impl Node {
         });
         // As a boot does: the replay feeds the dashboard record and checks the history index; a
         // member's replica brings both, and nothing replays.
-        let mut history_cfg = dev_config();
+        let mut history_cfg = setup::scenario_config();
         history_cfg.node.log_dir = dir.clone();
         history_cfg.history.dir = dir.join("history");
         history_cfg.custody.chain_id = 31337;
@@ -489,6 +489,6 @@ impl Node {
 
 mod http;
 mod setup;
-pub(super) use setup::{carry_config, custody_section, emission_budget};
+pub(super) use setup::{carry_config, custody_section, emission_budget, scenario_config};
 mod stamps;
 pub(super) use stamps::Stamps;

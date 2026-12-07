@@ -164,11 +164,20 @@ pub(super) fn start_ms(chain: &Chain) -> Millis {
     chain.carry.as_ref().map_or(T0_SECS as Millis * 1000, |(_, _, at)| *at)
 }
 
+/// The dev config with an operator that names no ML-DSA-65 key, as `config/anvil.toml`'s names none: the registry's
+/// elections, installations and turns the scenarios run name an admin address alone, which a log refuses once it
+/// records the operator's key id, so the operator signs with ECDSA alone and its logs stay at `V107`.
+pub(in crate::custody::tests::election_scenario) fn scenario_config() -> NodeConfig {
+    let mut cfg = crate::test_support::dev_config();
+    cfg.operator.pq_public_key = None;
+    cfg
+}
+
 /// The config a node whose fresh log carries the state `chain.carry` names starts under, its log and custody
 /// cursors in `dir`: EVM custody over the chain, and the scenario genesis with `[genesis.carry]`.
 pub(in crate::custody::tests::election_scenario) fn carry_config(chain: &Chain, dir: &std::path::Path) -> NodeConfig {
     let (source, file, _) = chain.carry.clone().expect("the chain names a carry");
-    let mut cfg = crate::test_support::dev_config();
+    let mut cfg = scenario_config();
     cfg.custody.provider = crate::config::CustodyProvider::Evm;
     cfg.custody.vault = format!("{:#x}", chain.vault);
     cfg.custody = custody_section(chain, dir, cfg.custody);

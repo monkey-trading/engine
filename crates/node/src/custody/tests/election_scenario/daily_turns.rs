@@ -162,7 +162,7 @@ async fn scenario() {
     // Deposits and orders pass a signed screening source, which each holder's node runs with in turn.
     let operator = engine_core::auth::Operator {
         vault: AccountId(chain.vault.into()),
-        ..crate::test_support::dev_config().operator().unwrap()
+        ..super::node::scenario_config().operator().unwrap()
     };
     let source = Source::start(clock.clone(), operator).await;
     let sealed = (members[0].seal(keys, generation), Some(source));

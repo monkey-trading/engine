@@ -14,7 +14,6 @@ use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use engine_core::Fixed;
-use engine_core::auth::Operator;
 use engine_core::command::{AdminCommand, OrderKind, OrderRequest, WithdrawalRequest};
 use engine_core::eip712;
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
@@ -27,6 +26,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::admin;
 use crate::clock::now_ms;
+use crate::config::NodeConfig;
 use crate::exit::{ExitSubject, exit_bundle};
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
@@ -35,7 +35,7 @@ use crate::sequencer::withdrawal_scenario::rpc::{
     Chain, approveCall, balanceOfCall, latestSeqCall, mintCall, monkeyCall,
 };
 use crate::sequencer::withdrawal_scenario::services::Services;
-use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT, dev_config};
+use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT};
 
 sol! {
     function cloneInitCodeHash() external view returns (bytes32);
@@ -273,7 +273,8 @@ async fn refused(node: &mut Node, factory: &SubAccountFactory, other: Pins, name
 async fn start_emissions(node: &Node) -> anyhow::Result<EmissionSchedule> {
     let chain = &node.chain;
     chain.govern_target(chain.minter, setVaultCall { next: chain.vault }.abi_encode()).await?;
-    let operator = Operator { chain_id: 31_337, vault: AccountId(chain.vault.into()), ..dev_config().operator()? };
+    // The operator the node's config names, `config/anvil.toml`'s, signs as its log records it: with ECDSA alone.
+    let operator = NodeConfig::load(&node.config)?.operator()?;
     let nonce = next_nonce(&node.client, operator.address).await?;
     // The minter's period budget, 1 MONKEY.
     let schedule = EmissionSchedule { start_ms: now_ms() + 2_000, period_budget: TokenUnits(10u128.pow(18)) };
