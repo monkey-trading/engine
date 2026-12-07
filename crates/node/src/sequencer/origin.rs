@@ -137,9 +137,9 @@ impl Origin {
         self.cover.expect(signer, expected)
     }
 
-    /// Takes a `signer` entry (`Cover::signer`).
+    /// Takes a `signer` entry, its key a candidate (`Cover::signer`).
     /// Error cases:
-    /// - its key is not the one the identity expects
+    /// - its key does not decode
     pub(crate) fn signer_key(&mut self, entry: &SignerKey) -> anyhow::Result<()> {
         self.cover.signer(entry)
     }
@@ -155,13 +155,16 @@ impl Origin {
         if self.copy && self.first_untrusted.is_some() {
             return Ok(());
         }
-        let verified = self.cover.key_for(seal).map(|key| match &mut self.seals {
-            Seals::Every(Some(ahead)) => ahead.verify_pq(seal, &key),
-            Seals::Every(None) => seal.verify(&key),
-            Seals::RunEnds(runs) => {
-                runs.defer_pq(seal, key);
-                Ok(())
-            }
+        let verified = self.cover.key_for(seal).map(|key| {
+            let verified = match &mut self.seals {
+                Seals::Every(Some(ahead)) => ahead.verify_pq(seal, &key),
+                Seals::Every(None) => seal.verify(&key),
+                Seals::RunEnds(runs) => {
+                    runs.defer_pq(seal, key.clone());
+                    Ok(())
+                }
+            };
+            (key, verified)
         });
         self.cover.seal(seal, self.domain, verified)
     }
@@ -180,6 +183,11 @@ impl Origin {
     ) -> anyhow::Result<()> {
         let base = base.map(|(prefix, ts)| crate::sequencer::journal::Sealable { seq, link: self.link, prefix, ts });
         self.cover.resume(seq, base, sealed_by, keys)
+    }
+
+    /// Takes the candidate keys the snapshot a replay goes on from carries (`Cover::resume_candidates`).
+    pub(crate) fn resume_candidates(&mut self, candidates: Vec<(AccountId, engine_wire::PqPublicKey)>) {
+        self.cover.resume_candidates(candidates);
     }
 
     /// Records the cumulative prefix after the command last taken, which a seal over it names.

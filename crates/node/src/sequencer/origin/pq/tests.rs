@@ -1,4 +1,5 @@
 use super::*;
+use crate::log::SignerKey;
 use crate::tee::EnclaveKey;
 
 fn domain() -> CheckpointDomain {
@@ -61,7 +62,10 @@ impl Log {
 
     /// Takes `seal`, verified under the log's key as a replay with its identity would.
     fn take(&mut self, seal: &PqSeal) -> anyhow::Result<()> {
-        let verified = self.cover.key_for(seal).map(|key| seal.verify(&key));
+        let verified = self.cover.key_for(seal).map(|key| {
+            let verified = seal.verify(&key);
+            (key, verified)
+        });
         self.cover.seal(seal, Some(domain()), verified)?;
         self.previous = Some(seal.seq);
         Ok(())
@@ -171,8 +175,10 @@ fn a_classical_identity_requires_no_seal() {
     log.command().unwrap();
     let coverage = log.cover.finish().unwrap();
     assert_eq!(coverage.to_string(), "PQ cover not required: the identities given name no ML-DSA key");
-    let refused = log.signer_entry().unwrap_err();
-    assert!(format!("{refused:#}").contains("names none of"), "{refused:#}");
+    // A `signer` entry is a candidate the classical identity never adopts, and conflicts with nothing.
+    log.signer_entry().unwrap();
+    log.seal().unwrap();
+    assert!(log.cover.keys().is_empty(), "a classical signer's key was adopted");
 }
 
 #[test]
@@ -186,9 +192,12 @@ fn an_expected_id_takes_the_key_from_the_signer_entry_and_requires_it() {
     log.signer_entry().unwrap();
     log.take(&seal).unwrap();
     assert!(log.cover.coverage().checked);
+    // An entry with another id is a candidate the identity never takes: the seal has no key to verify under.
     let mut other = Log::new(Some(Expected::KeyId([1; 32])));
-    let refused = other.signer_entry().unwrap_err();
-    assert!(format!("{refused:#}").contains("not the expected"), "{refused:#}");
+    other.signer_entry().unwrap();
+    other.command().unwrap();
+    let refused = other.seal().unwrap_err();
+    assert!(format!("{refused:#}").contains("no ML-DSA key to verify under"), "{refused:#}");
 }
 
 #[test]
@@ -198,10 +207,12 @@ fn a_seal_that_names_another_link_prefix_or_signature_is_refused() {
     let good = log.sealed(0);
     let mut link = good.clone();
     link.link = B256::from([9; 32]);
-    assert!(format!("{:#}", log.cover.seal(&link, Some(domain()), Some(Ok(()))).unwrap_err()).contains("seal link"));
+    let key = log.key.pq_public_key().clone();
+    let verified = || Some((key.clone(), Ok(())));
+    assert!(format!("{:#}", log.cover.seal(&link, Some(domain()), verified()).unwrap_err()).contains("seal link"));
     let mut prefix = good.clone();
     prefix.prefix = B256::from([9; 32]);
-    assert!(format!("{:#}", log.cover.seal(&prefix, Some(domain()), Some(Ok(()))).unwrap_err()).contains("prefix"));
+    assert!(format!("{:#}", log.cover.seal(&prefix, Some(domain()), verified()).unwrap_err()).contains("prefix"));
     let mut forged = good.clone();
     forged.signature = EnclaveKey::generate().sign_pq(good.digest()).unwrap();
     assert!(log.take(&forged).is_err(), "another key's signature");
@@ -328,7 +339,7 @@ fn a_resumed_replay_verifies_the_next_seal_under_the_key_its_snapshot_carries() 
 
 /// A key a snapshot carries must meet the identity the replay expects of its signer, whether that is set before the
 /// replay goes on from the snapshot or after: another key, a key with another id, and any key for a classical signer
-/// are refused, the expected key stands, and a later `signer` entry with another key is refused.
+/// are refused, the expected key stands, and a later `signer` entry with another key is no candidate at all.
 #[test]
 fn a_carried_key_meets_the_identity_expected_before_or_after_the_resume() {
     let key = EnclaveKey::test_key().pq_public_key().clone();
@@ -358,6 +369,61 @@ fn a_carried_key_meets_the_identity_expected_before_or_after_the_resume() {
     }
     let mut log = Log::new(None);
     resume(&mut log).unwrap();
-    let refused = log.cover.signer(&SignerKey::of(log.signer(), &other)).unwrap_err();
-    assert!(format!("{refused:#}").contains("two ML-DSA keys"), "{refused:#}");
+    log.cover.signer(&SignerKey::of(log.signer(), &other)).unwrap();
+    assert_eq!(log.cover.keys().get(&log.signer()), Some(&key), "the adopted key moved");
+    assert!(log.cover.candidates().is_empty(), "a signer with a key adopted took a candidate");
+}
+
+/// A `signer` entry gives only a candidate key: a planted one, before or after the genuine entry, waits beside it and
+/// never blocks it; the genuine key is adopted once a seal of its signer verifies under it, which drops the planted one;
+/// and a candidate for a signer that never seals is never adopted, never reported as cover, and conflicts with no
+/// expectation set later.
+#[test]
+fn a_planted_candidate_waits_beside_the_genuine_key_and_is_never_adopted() {
+    let planted = EnclaveKey::generate().pq_public_key().clone();
+    let standby = AccountId([0x5a; 20]);
+    for planted_first in [true, false] {
+        let mut log = Log::new(None);
+        let plant = |log: &mut Log| log.cover.signer(&SignerKey::of(log.signer(), &planted)).unwrap();
+        log.cover.signer(&SignerKey::of(standby, &planted)).unwrap();
+        if planted_first {
+            plant(&mut log);
+        }
+        log.signer_entry().unwrap();
+        if !planted_first {
+            plant(&mut log);
+        }
+        log.command().unwrap();
+        log.seal().unwrap_or_else(|e| panic!("planted first: {planted_first}: {e:#}"));
+        assert_eq!(
+            log.cover.keys().get(&log.signer()),
+            Some(log.key.pq_public_key()),
+            "the genuine key was not adopted"
+        );
+        assert_eq!(log.cover.candidates().iter().map(|(by, _)| *by).collect::<Vec<_>>(), [standby], "candidates left");
+        assert!(!log.cover.keys().contains_key(&standby), "a key no seal verified under was adopted");
+        let genuine = EnclaveKey::generate().pq_public_key().clone();
+        assert!(log.cover.expect(standby, Expected::Key(genuine)), "a candidate conflicted with an expectation");
+    }
+    // Under an expected id, only a candidate with that id is tried.
+    let mut log = Log::new(Some(Expected::KeyId(EnclaveKey::test_key().pq_public_key().key_id())));
+    log.signer_entry().unwrap();
+    log.cover.signer(&SignerKey::of(log.signer(), &planted)).unwrap();
+    log.command().unwrap();
+    log.seal().unwrap();
+    assert!(log.cover.coverage().checked);
+}
+
+/// The candidates waiting at a snapshot's checkpoint go on with the replay from it, so a seal after it adopts the key
+/// whose `signer` entry came before it, as a whole replay does.
+#[test]
+fn a_resumed_replay_adopts_a_candidate_its_snapshot_carries() {
+    let mut log = Log::new(None);
+    (log.seq, log.previous) = (10, None);
+    log.cover.resume(9, None, Default::default(), Default::default()).unwrap();
+    let planted = EnclaveKey::generate().pq_public_key().clone();
+    log.cover.resume_candidates([(log.signer(), log.key.pq_public_key().clone()), (log.signer(), planted)]);
+    log.command().unwrap();
+    log.seal().unwrap();
+    assert_eq!(log.cover.keys().get(&log.signer()), Some(log.key.pq_public_key()));
 }

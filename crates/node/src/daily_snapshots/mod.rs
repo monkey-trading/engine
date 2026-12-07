@@ -10,9 +10,10 @@
 //! `manifest.jsonl` lists one line per snapshot. With `[archive]`, each goes to the bucket as it is published, and
 //! the host keeps its copy for `local_window` (`upload`); the manifest lists it still, and a reader of one the host
 //! no longer holds reads it from the bucket. The replay state a snapshot carries holds each signer's last `pq` seal
-//! through its checkpoint (`Carried::sealed_by`) and its ML-DSA key from the `signer` entries before it
-//! (`Carried::pq_keys`), each left out of the encoding while empty: a node format change, no protocol version, which
-//! leaves a state from before the seals encoded byte for byte as it was.
+//! through its checkpoint (`Carried::sealed_by`), the ML-DSA key a seal of its verified under from the `signer` entries
+//! before it (`Carried::pq_keys`), and the candidate keys waiting there (`Carried::pq_candidates`), each left out of the
+//! encoding while empty: a node format change, no protocol version, which leaves a state from before the seals encoded
+//! byte for byte as it was.
 
 mod bucket;
 pub(crate) use bucket::{SnapshotBucket, snapshots_prefix};

@@ -2044,10 +2044,15 @@ pair holds while either half holds.
   a member or the chain already holds changes.
 - **What requires the log's seals.** `engine replay`, the node's recovery, a member's replica and a standby require
   the seals of a signer whose identity they hold from outside the log names an ML-DSA key: a v2 attestation, the
-  node's own key, `--pq-key`, a standby's `pq_key_id`, or a member's attested key. A `signer` entry gives a key only
-  under that identity's id, and so does the replay state of a daily snapshot a replay goes on from, which carries
-  each signer's key from the `signer` entries before its checkpoint; a snapshot that carries a signer's last seal but
-  not its key is refused, and the whole log replays. From the signer's first seal on, each of its runs of commands
+  node's own key, `--pq-key`, a standby's `pq_key_id`, or a member's attested key. A `signer` entry gives only a
+  candidate key, and under an expected id only one with that id: a replay adopts it once a seal of its signer's own
+  run verifies under it, and drops that signer's other candidates then. A candidate no seal verifies under is never
+  adopted, conflicts with no identity and is never counted as cover, and several wait at once, so a `signer` line a
+  host puts where nothing binds the log's lines, an archive's or a mirror's copy, the part of a log before the
+  enclave's first MAC, or a copy another signer wrote, blocks no genuine key and gives none of its own. The replay
+  state of a daily snapshot a replay goes on from carries each signer's adopted key and the candidates waiting at its
+  checkpoint, the adopted keys held to the identity expected; a snapshot that carries a signer's last seal but not its
+  key is refused, and the whole log replays. From the signer's first seal on, each of its runs of commands
   that ends before the log's end must end on a seal, its runs before its first seal are covered by that seal, and a
   whole replay refuses runs that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore
   a refusal, never a downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the
@@ -2134,10 +2139,15 @@ Known limits:
 - A journal MAC binds only the lines of the enclave's own runs of writes. The lines of a log before its first MAC,
   as a release's from before the journal wrote them, and of a copy another signer wrote before this enclave took it
   at a promotion or a takeover, but for those since the copy's last MAC that a promotion's sealed end binds, are
-  bound on disk by the commands' seals and links alone. A host that puts a `signer` line there for a signer the
-  replay holds no identity for has the replay take that key, as an audit takes one. So does an archive or a mirror
-  that a member or a standby backfills its copy from, for the entries after the daily snapshot its replica starts
-  from, whose signature binds the keys before its checkpoint.
+  bound on disk by the commands' seals and links alone, as are those of an archive or a mirror. A `signer` line a host
+  puts there is a candidate key that no seal verifies under, so it is never adopted; a host that also replaces a
+  signer's seals with its own, signed under its key, has that key adopted for a signer the replay holds no identity
+  for, as an audit given no identity takes it.
+- A read of the log that begins at a daily snapshot's or a recovery cache's checkpoint, when no segment within three
+  before it on the host holds a MAC, as after the local window removed them or behind a batch longer than three
+  segments, cannot know the lines its first MAC binds: that MAC binds nothing the read checks, so a line the host puts
+  between the checkpoint and it stands. The enclave's first MAC after such a start on a log from before the journal
+  binds no lines either.
 - A promotion drops up to about 5 seconds of the failed operator's acknowledged commands under flow, and about a
   second when it is quiet: those after its last seal that no command separates from the command it names, which its
   successor could not show the operator's key covered.

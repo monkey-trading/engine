@@ -343,6 +343,7 @@ fn a_refused_copy_set_aside_earlier_is_never_replaced() {
     }
 }
 
+mod planted;
 mod refresh;
 mod snapshot;
 

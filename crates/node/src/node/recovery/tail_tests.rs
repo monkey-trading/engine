@@ -211,3 +211,35 @@ async fn a_tail_put_back_after_the_cut_ending_on_a_seal_is_refused() {
     let (log, _) = read_log_and_history_observe(&cfg, None, |_| {}).await.expect("the next start cuts it");
     assert!(log.replayed.engine.last_seq() < Some(last), "the batch ending on the seal is cut");
 }
+
+/// A member that takes the turn's keys and restarts on its own copy, which its follower's writer wrote entry by entry
+/// as the stream gave them and cut into segments of its own, verifies the previous holder's MACs, made under the same
+/// journal key, over the copy's bytes: the start passes on a copy that holds the holder's lines byte for byte, and
+/// refuses one that spells a line of the holder's otherwise, one byte apart.
+#[tokio::test]
+async fn a_member_restarted_on_its_copy_verifies_the_previous_holders_macs_over_its_bytes() {
+    let holder = config("recovery-tail-holder");
+    let node = TestSequencer::start_sealing_every_batch(&holder.node.log_dir, 1024);
+    for _ in 0..40 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let member = config("recovery-tail-member");
+    let (manifest, _) = tokio::sync::watch::channel(crate::log::Manifest::default());
+    let read = crate::log::SegmentedLog::open(&member.node.log_dir, |_| Ok(())).unwrap();
+    let mut copy = read.into_writer(3, manifest).unwrap();
+    for entry in log_entries(&holder.node.log_dir) {
+        copy.append(&entry).unwrap();
+    }
+    copy.sync().unwrap();
+    drop(copy);
+    let (log, _) = read_log_and_history_observe(&member, None, |_| {}).await.expect("the byte-for-byte copy starts");
+    assert_eq!(log.replayed.engine.last_seq(), Some(last_command(&holder.node.log_dir)));
+    crate::test_support::respell_first_seal(&member.node.log_dir);
+    let (_guard, mut alerts) = capture_alerts();
+    let refused = read_log_and_history_observe(&member, None, |_| {}).await.err().expect("a copy one byte apart");
+    let ended = refused.downcast_ref::<EndUnauthenticated>().unwrap_or_else(|| panic!("{refused:#}"));
+    assert!(ended.to_string().contains("does not verify"), "{ended}");
+    let page = alerts.try_recv().expect("the refusal pages");
+    assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
+}
