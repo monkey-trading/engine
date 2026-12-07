@@ -11,8 +11,8 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::spread_tier::SpreadTier;
 use engine_core::types::MarketId;
 
-use crate::common::BTC;
 use crate::common::launch_book::{Book, Mix, NamedCounts, build, price_command};
+use crate::common::{BTC, harness_pq_public};
 use crate::report::timed;
 use crate::support::{accounts, finish, held, report, report_accepted, roll_to};
 
@@ -29,11 +29,17 @@ const ORDERS: usize = 2_500_000;
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
-    let before = ProtocolVersion::V106;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V107, "move `before` to the version one back");
+    let before = ProtocolVersion::V107;
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V108, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);
+    // `V108` activates only over the operator's recorded ML-DSA-65 key id, which the node records in the same batch,
+    // untimed here as it is no part of the activation's cost.
+    let address = book.h.engine.operator().expect("the book's operator").address;
+    let pq_key_id = harness_pq_public().key_id();
+    let events = book.apply(Command::Admin(AdminCommand::SetOperatorPqKey { address, pq_key_id }));
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
     let (events, us) =
         timed(|| book.apply(Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST })));
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
