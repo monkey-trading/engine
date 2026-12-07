@@ -112,20 +112,35 @@ fn samples_agreed_from_servers_of_mixed_radii_settle_within_50ms_in_an_hour() {
 
 #[test]
 fn after_a_gap_the_clock_set_afresh_settles_within_50ms_in_ten_minutes_or_half_an_hour_once_its_rate_is_lost() {
-    // Twenty minutes with no sample keep the samples the rate is fitted across; four hours lose them, and
-    // five minutes of samples must fit it again.
-    let gaps = [(Duration::from_secs(20 * 60), HOUR / 6), (Duration::from_secs(4 * 3_600), HALF_HOUR)];
+    // Twenty minutes with no sample keep the samples the rate is fitted across, and some the agreed times
+    // are taken across; an hour keeps only the former; four hours lose both, and five minutes of samples
+    // must fit the rate again.
+    let gaps = [
+        (Duration::from_secs(20 * 60), HOUR / 6),
+        (Duration::from_secs(3_600), HOUR / 6),
+        (Duration::from_secs(4 * 3_600), HALF_HOUR),
+    ];
     for ((gap, settle), fast_ppm) in gaps.into_iter().flat_map(|gap| RATES_PPM.map(|ppm| (gap, ppm))) {
+        // True time's departure from the guest's monotonic time's rate, which an hour of samples fits.
+        let guest_ppb = -(i128::from(fast_ppm) * PPB) / (1_000_000 + i128::from(fast_ppm));
         for start in START_SHARES_MS {
             let guest = Guest::new(start, fast_ppm);
+            let run = format!("{gap:?}, {fast_ppm}ppm, {start}ms");
             let sample = |host: &TestClock, _| honest_sample(host, 0);
             guest.errors(Rounds::Shares, 0..HOUR, sample);
-            // The next sample sets the clock half a second past its midpoint.
+            let fitted = line(&guest.clock).rate_ppb;
+            assert!((fitted - guest_ppb).abs() <= 100_000, "{run}: fitted {fitted}ppb before the gap");
+            // The next sample sets the clock half a second past its midpoint, keeping the rate across a gap
+            // shorter than the window it is fitted across and losing it across a longer one.
             guest.host.advance(gap);
             let set = guest.errors(Rounds::Shares, HOUR..HOUR + 1, sample);
             let line = line(&guest.clock);
-            let run = format!("{gap:?}, {fast_ppm}ppm, {start}ms");
             assert_eq!((line.at, line.slew_ppb), (guest.host.instant(), 0), "{run}: slewed");
+            if gap < RATE_WINDOW {
+                assert!((line.rate_ppb - guest_ppb).abs() <= 100_000, "{run}: rate {}ppb kept", line.rate_ppb);
+            } else {
+                assert_eq!(line.rate_ppb, 0, "{run}: a rate kept from samples older than its window");
+            }
             assert!(set[0] <= 600, "{run}: set {}ms from true time", set[0]);
             let errors = guest.errors(Rounds::Shares, HOUR + 1..HOUR + 1 + settle + HOUR / 6, sample);
             let worst = worst(&errors[settle as usize..]);

@@ -208,10 +208,15 @@ fn a_correction_starts_where_the_clock_reads_when_it_takes_effect_not_where_it_w
     clock.sampled(&honest_sample(&host.0, 0));
     host.0.advance(Duration::from_secs(10));
     let (before, read) = (line(&clock), host.instant());
+    let ticks = host.1.load(Ordering::SeqCst);
     clock.sampled(&honest_sample(&host.0, 2_000));
+    // A correction reads monotonic time once to be worked out, once to start, and twice after it starts, so
+    // it starts at the second reading after `read`; one started where it was worked out would start at the
+    // first. A reading added anywhere fails the count rather than letting that pass.
+    assert_eq!(host.1.load(Ordering::SeqCst) - ticks, 4, "monotonic time read otherwise: recount the readings");
     let after = line(&clock);
     assert_ne!(after.slew_ppb, 0, "no correction");
-    assert!(after.at > read + Duration::from_millis(1), "it started where it was worked out");
+    assert_eq!(after.at, read + Duration::from_millis(2), "it started where it was worked out");
     assert_eq!(after.ns, before.ns_at(after.at), "it started off the clock's course");
 }
 

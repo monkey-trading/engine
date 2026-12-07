@@ -73,7 +73,7 @@ const SLEW_TIME: Duration = Duration::from_secs(60);
 /// on a guest 0.2% off true time's rate to sweep the second three times.
 const AGREED_SPAN: Duration = Duration::from_secs(30 * 60);
 /// The most samples the agreed times are taken across, so their cost, which grows with the square of
-/// their number, stays small under the clock's lock: the span's rounds ten seconds apart.
+/// their number, keeps a sample's work small: the span's rounds ten seconds apart.
 const MAX_AGREED: usize = 180;
 /// The fastest slew: 0.25%. With `MAX_RATE_PPB`, the clock stays within 0.75% of monotonic time's
 /// rate, inside the 1% by which the pace of sequenced time gives way (`clock::StampPace`).
