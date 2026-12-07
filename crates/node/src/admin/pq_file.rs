@@ -130,8 +130,13 @@ pub(crate) fn keygen(out: &Path, passphrase_file: Option<&Path>) -> anyhow::Resu
     write_new(out, &text)?;
     println!("wrote {}, owner-only; keep it and its passphrase apart, each backed up", out.display());
     println!("ML-DSA-65 key id: {}", key.public_key().key_id());
-    println!("operator.pq_public_key = \"{}\"", BASE64.encode(key.public_key().as_bytes()));
+    println!("{}", config_line(key.public_key()));
     Ok(())
+}
+
+/// The line that names `public` inside a config's `[operator]` table, as `pq-keygen` prints it.
+fn config_line(public: &PqPublicKey) -> String {
+    format!("pq_public_key = \"{}\"", BASE64.encode(public.as_bytes()))
 }
 
 /// The ML-DSA-65 key in the file at `path`, decrypted under `passphrase`.

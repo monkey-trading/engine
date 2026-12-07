@@ -29,10 +29,11 @@ computer that recovered the secp256k1 key from its public key therefore still co
   `operator.pq_public_key` records the id when it activates protocol V108, in the same batch of
   instructions, because V108 cannot activate before the id is recorded. It records the id only
   beside its configuration's own address, and only while no rotation is pending, so it waits for a
-  pending rotation to take effect first. It records the id at no moment that an election,
-  installation or turn takes effect at, and never while the log runs daily turns. Where votes govern
-  activations and no daily turns run, it records the id right before the passed vote's V108
-  activation applies. A new log records the id with the operator at genesis. A configuration that names no ML-DSA-65 key activates no protocol
+  pending rotation to take effect first. It lets any election, installation or turn that has come
+  due take effect first, with an instruction of its own, and never records the id while the log runs
+  daily turns. Where votes govern activations and no daily turns run, it records the id right before
+  the passed vote's V108 activation applies. A new log records the id with the operator at genesis.
+  A configuration that names no ML-DSA-65 key activates no protocol
   version after V107. The configurations in [config/release/](../../config/release) and
   [production-node.toml](production-node.toml) name none, so the deployments that run them sign
   with the secp256k1 key alone.
@@ -87,7 +88,7 @@ them without the passphrase. A wrong passphrase and an altered file are refused 
 
    The command writes `operator-pq.json` readable by you alone, and refuses to overwrite a file that
    exists. It prints three lines: where it wrote the file, the key's id after `ML-DSA-65 key id:`,
-   and the line `operator.pq_public_key = "…"` that a configuration takes. It refuses a passphrase
+   and the line `pq_public_key = "…"` that a configuration's `[operator]` table takes. It refuses a passphrase
    shorter than 12 characters, and two entries that differ.
 
 3. Back up the file and the passphrase before anything names the key, as
@@ -327,7 +328,9 @@ effect.
 `rotate-operator` names the new pair: an address and the new ML-DSA-65 key's id. The rotation
 takes effect seven days after it is logged, and the old pair then signs nothing. The address can
 stay the same, which replaces only the ML-DSA-65 key. The engine refuses `rotate-operator` while
-operator rotation is on, and while daily turns name the operator.
+operator rotation is on, and while daily turns name the operator. Until the log records the
+operator's id, a rotation names an address alone: `engine admin` and the trading server both refuse
+`--new-pq-key-file` then, and nothing reaches the log.
 
 1. Write the new key file, as [Generate the key](#generate-the-key) describes, to a new path such
    as `operator-pq-new.json`, and back it up before step 2.

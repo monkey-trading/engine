@@ -112,3 +112,26 @@ fn the_published_dev_key_file_holds_the_dev_configs_ml_dsa_key() {
     let configured = crate::test_support::dev_config().operator_pq_key().unwrap().expect("dev.toml names the key");
     assert_eq!(*key.public_key(), configured);
 }
+
+/// The line `pq-keygen` prints, put inside a config's `[operator]` table in place of the key there, loads and names the
+/// new key; the dotted `operator.pq_public_key` there would name a table the section does not have, and does not load.
+#[test]
+fn the_printed_config_line_loads_inside_the_operator_table() {
+    let key = PqKey::from_seed(&[7; 32]).unwrap();
+    let line = config_line(key.public_key());
+    let dev = std::fs::read_to_string(crate::test_support::DEV_CONFIG).unwrap();
+    let named = dev.lines().find(|text| text.starts_with("pq_public_key = ")).expect("the dev config names a key");
+    let dir = crate::test_support::scratch_dir("pq-keygen-config-line");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (what, pasted, loads) in
+        [("the printed line", line.clone(), true), ("a dotted key", format!("operator.{line}"), false)]
+    {
+        let path = dir.join(format!("{loads}.toml"));
+        std::fs::write(&path, dev.replace(named, &pasted)).unwrap();
+        let loaded = crate::config::NodeConfig::load(&path);
+        assert_eq!(loaded.is_ok(), loads, "{what}: {:?}", loaded.as_ref().err());
+        if let Ok(cfg) = loaded {
+            assert_eq!(cfg.operator().unwrap().pq_key_id, Some(key.public_key().key_id()), "{what}");
+        }
+    }
+}

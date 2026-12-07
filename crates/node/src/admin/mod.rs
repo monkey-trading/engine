@@ -374,6 +374,7 @@ impl AdminArgs {
 /// - the node cannot be reached in time, or refuses the request (see `call`)
 /// - a staking config whose epoch or cooldown is not the staking contract's, a staking contract the
 ///   registry did not deploy, or one that cannot be read (see `staking::check`)
+/// - a rotation naming an ML-DSA-65 key id while the log records none for the operator
 /// - the engine rejects the command
 /// - for the publisher worker, its alert routes or outbox cannot start, or stop
 pub async fn run(args: AdminArgs, env: KeyEnv) -> anyhow::Result<AdminRequest> {
@@ -454,6 +455,13 @@ async fn run_configured(
     let path = format!("/v1/accounts/{}/nonce", operator.address);
     let input::NonceView { next_nonce } = call(&node, Method::GET, &path, None).await?;
     let identity = recorded_identity(&node, &operator).await?;
+    // As the node refuses it: the release before would read the rotation without the id, signed by no key.
+    if matches!(command, AdminCommand::RotateOperator { pq_key_id: Some(_), .. }) && identity.pq_key_id.is_none() {
+        bail!(
+            "the log records no ML-DSA-65 key id for the operator yet, so a rotation names an address alone: leave out \
+             --new-pq-key-file"
+        );
+    }
     let req = signer.sign_admin(&identity, command, next_nonce, clock() + EXPIRES_IN_MS).await?;
     println!("{}", serde_json::to_string(&req)?);
     let events = submit(&node, &req).await?;

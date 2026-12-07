@@ -180,12 +180,13 @@ pub(super) async fn run(
     }
 }
 
-/// Reserves every sequential publisher timeout and the three bounded calls to the node.
+/// Reserves every sequential publisher timeout and the four bounded calls to the node: the operator's nonce, the
+/// benchmark state, the identity the log records and the submission.
 /// Error cases:
 /// - publisher count or the complete millisecond budget overflows
 fn fetch_budget(timeout: Duration, publishers: usize) -> anyhow::Result<Millis> {
     let publishers = u32::try_from(publishers).context("benchmark publisher count overflows")?;
-    let node_calls = CALL_TIMEOUT.checked_mul(3).context("benchmark node-call budget overflows")?;
+    let node_calls = CALL_TIMEOUT.checked_mul(4).context("benchmark node-call budget overflows")?;
     let total = timeout
         .checked_mul(publishers)
         .and_then(|downloads| downloads.checked_add(node_calls))
@@ -224,10 +225,10 @@ mod tests {
 
     #[test]
     fn benchmark_fetch_budget_covers_every_publisher_and_node_call() {
-        assert_eq!(fetch_budget(Duration::from_secs(20), 5).unwrap(), 130_000);
-        assert_eq!(fetch_budget(Duration::from_secs(2), 2).unwrap(), 34_000);
-        assert_eq!(fetch_budget(Duration::from_nanos(1), 1).unwrap(), 30_001);
-        assert_eq!(fetch_budget(Duration::ZERO, 0).unwrap(), 30_000);
+        assert_eq!(fetch_budget(Duration::from_secs(20), 5).unwrap(), 140_000);
+        assert_eq!(fetch_budget(Duration::from_secs(2), 2).unwrap(), 44_000);
+        assert_eq!(fetch_budget(Duration::from_nanos(1), 1).unwrap(), 40_001);
+        assert_eq!(fetch_budget(Duration::ZERO, 0).unwrap(), 40_000);
     }
 
     #[test]
@@ -235,7 +236,7 @@ mod tests {
         let now = stamp("2026-10-19T23:00:00+01:00");
         let budget = fetch_budget(Duration::from_secs(2), 2).unwrap();
         let delay = preflight_delay(&london(), now, budget).unwrap();
-        assert_eq!(delay, Duration::from_secs(23 * 3600 - 34));
+        assert_eq!(delay, Duration::from_secs(23 * 3600 - 44));
         assert_eq!(now + i64::try_from(delay.as_millis()).unwrap() + budget, stamp("2026-10-20T22:00:00+01:00"));
     }
 

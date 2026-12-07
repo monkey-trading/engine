@@ -37,6 +37,7 @@ mod election;
 mod launch_scenario;
 mod launch_values;
 mod notice;
+mod pair_rotation;
 mod queued_payouts;
 mod status_notice;
 mod tls;

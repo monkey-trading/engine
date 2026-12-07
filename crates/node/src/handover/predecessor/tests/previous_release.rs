@@ -86,22 +86,20 @@ mod previous {
     /// An admin request, with the one command these tests sign.
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
-    #[expect(dead_code, reason = "read as the release before reads it")]
     pub(super) struct AdminRequest {
         pub command: AdminCommand,
         pub auth: RequestAuth,
     }
 
+    /// The release before's commands take no `deny_unknown_fields`: it reads a field it does not know as absent.
     #[derive(Debug, Deserialize)]
-    #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-    #[expect(dead_code, reason = "read as the release before reads it")]
+    #[serde(tag = "action", rename_all = "snake_case")]
     pub(super) enum AdminCommand {
         RotateOperator { address: AccountId },
     }
 
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
-    #[expect(dead_code, reason = "read as the release before reads it")]
     pub(super) struct RequestAuth {
         pub nonce: u64,
         pub expires_at: Millis,
@@ -195,8 +193,10 @@ async fn a_bundle_signed_with_no_ml_dsa_key_reads_as_the_release_before_reads_it
 }
 
 /// `engine admin` signs with the ECDSA half alone for a log recording no ML-DSA-65 key id, as a node on the release
-/// before answers `/v1/operator`, even holding a key file, and the request reads as that release reads it; one carrying
-/// the ML-DSA-65 half, or a rotation naming an ML-DSA-65 key id, does not.
+/// before answers `/v1/operator`, even holding a key file, and the request reads as that release reads it, its signature
+/// recovering the operator over the command as that release encodes it. One carrying the ML-DSA-65 half does not read.
+/// A rotation naming an ML-DSA-65 key id reads with the id dropped, so its signature recovers another key: the node and
+/// `engine admin` keep it out of a log that records no id (`api::admin`, `admin::run`).
 #[tokio::test]
 async fn an_admin_request_for_a_log_recording_no_ml_dsa_key_reads_as_the_release_before_reads_it() {
     let key = operator_key();
@@ -207,19 +207,29 @@ async fn an_admin_request_for_a_log_recording_no_ml_dsa_key_reads_as_the_release
     let pair = AdminCommand::RotateOperator { address: next, pq_key_id: Some(B256::repeat_byte(7)) };
     let (plain, hybrid) =
         (AdminSigner::from_key(key.clone(), None), AdminSigner::from_key(key.clone(), Some(PqKey::twin(&key))));
+    // Whether the release before reads the request, and recovers the operator from it.
     let cases = [
-        ("a key file alone", plain.sign_admin(&classical, rotation.clone(), 1, 1_000).await, true),
+        ("a key file alone", plain.sign_admin(&classical, rotation.clone(), 1, 1_000).await, Some(true)),
         (
             "both key files, for a log recording no id",
             hybrid.sign_admin(&classical, rotation.clone(), 1, 1_000).await,
-            true,
+            Some(true),
         ),
-        ("both key files, for a log recording the id", hybrid.sign_admin(&recorded, rotation, 1, 1_000).await, false),
-        ("a rotation naming an ML-DSA-65 key id", plain.sign_admin(&classical, pair, 1, 1_000).await, false),
+        ("both key files, for a log recording the id", hybrid.sign_admin(&recorded, rotation, 1, 1_000).await, None),
+        ("a rotation naming an ML-DSA-65 key id", plain.sign_admin(&classical, pair, 1, 1_000).await, Some(false)),
     ];
-    for (what, request, read) in cases {
+    let domain = eip712::domain(classical.chain_id, classical.vault);
+    for (what, request, recovers) in cases {
         let json = serde_json::to_string(&request.unwrap()).unwrap();
         let parsed = serde_json::from_str::<previous::AdminRequest>(&json);
-        assert_eq!(parsed.is_ok(), read, "{what}: {json}");
+        assert_eq!(parsed.is_ok(), recovers.is_some(), "{what}: {json}");
+        let Ok(previous::AdminRequest { command: previous::AdminCommand::RotateOperator { address }, auth }) = parsed
+        else {
+            continue;
+        };
+        let read = AdminCommand::RotateOperator { address, pq_key_id: None };
+        let digest = eip712::admin_hash(&domain, &read, auth.nonce, auth.expires_at);
+        let signer = eip712::recover(&digest, &auth.signature);
+        assert_eq!(signer == Some(classical.address), recovers == Some(true), "{what}: recovers {signer:?}");
     }
 }

@@ -432,11 +432,12 @@ an index: load only the rule whose hint matches the current action.
   admin commands, the workers, secret bundles, as `SecretsBundle` typed data, and admissions each signed with both
   halves, which the enclave requires of an operator whose id it expects (`secrets/bundle.rs`, `handover/admission.rs`),
   and a bundle from a key file with no ML-DSA-65 key over its classical digest; every admin command signed with the
-  identity `GET /v1/operator`'s `pq_key_id` says the log records, ECDSA alone until it records one (`admin/call.rs`);
+  identity `GET /v1/operator`'s `pq_key_id` says the log records, ECDSA alone until it records one (`admin/call.rs`),
+  and until then a rotation naming an ML-DSA-65 key id refused before the log, by the tool and `api/admin.rs`;
   a holder's challenge asks for an admission's ML-DSA-65 half only under a config naming the key, so with none in use
   the release before reads every message this one sends it (`handover/predecessor/tests/previous_release.rs`); the
   node activates `V108` only under a config naming the key, recording its id beside the config's own address once no
-  rotation is pending, at a stamp no handover comes due at and never while the log runs daily turns
+  rotation is pending, after a `Tick` at its stamp applies the handovers due there, never while the log runs daily turns
   (`sequencer::turns::runs_daily_turns`, which a start under a config naming the key refuses on a log recording no
   id), ahead of any benchmark hold, and where votes govern the activation only right before the vote's
   (`sequencer/required/hybrid.rs`); a release moving a classical bundle into a config naming the key refuses it,

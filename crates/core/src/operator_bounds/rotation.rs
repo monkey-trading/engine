@@ -104,6 +104,13 @@ impl Engine {
             && self.operator.is_some_and(|operator| operator.pq_key_id.is_some())
     }
 
+    /// Whether a command stamped `ts` may first refuse a handover whose time has come, as one is refused from `V108` once
+    /// the operator's ML-DSA-65 key id is recorded (`refuses_address_only_handovers`): a waiting election, a pending
+    /// rotation or a turn is due. The node stamps a `Tick` first then, so a refusal's event stays out of a client's reply.
+    pub fn handover_refusal_may_be_due(&self, ts: Millis) -> bool {
+        self.refuses_address_only_handovers() && (self.due_waiting_key(ts).is_some() || self.due_key(ts).is_some())
+    }
+
     /// Hands the operator's role to the pending rotation's address once it is due (see
     /// `Engine::due_rotation`), before the command stamped `ts` is authorised, so the old key signs
     /// nothing from then. From `V88` the waiting elections whose time has come are then seated, and

@@ -9,7 +9,7 @@ use crate::admin::{HexKey, KeyEnv, Passphrase};
 use crate::test_support::{DEV_CONFIG, dev_config};
 
 /// The published passphrase of `config/dev-operator-pq.json`, which `config/test-keys.toml` gives.
-const DEV_PQ_PASSPHRASE: &str = "published dev passphrase";
+pub const DEV_PQ_PASSPHRASE: &str = "published dev passphrase";
 
 /// The dev operator's keys as `engine admin` reads them: the published key 0x4242…42, and the published
 /// ML-DSA-65 key in `config/dev-operator-pq.json` under its published passphrase, which `config/dev.toml` names.

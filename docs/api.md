@@ -2352,7 +2352,8 @@ refuses with 401 `invalid signature` a request that carries no `pq`, a `pq` that
 signature by that key, or any `pq` while the log records no id. A `pq` whose values are not base64
 of those lengths does not match the request, and is refused with 422. The engine checks both signatures again when it applies the
 command, so a replay of the log refuses the same requests. `rotate_operator` names the new key's
-`address` and, once the log records the id, the new ML-DSA-65 key's `pq_key_id`.
+`address` and, once the log records the id, the new ML-DSA-65 key's `pq_key_id`. Before then the server
+refuses a `rotate_operator` that names a `pq_key_id` with 400, and it never reaches the log.
 
 The operator may list a market or change its specification, change the trading settings after
 notice, publish benchmark rates, raise a market's stress level, make one market or every market

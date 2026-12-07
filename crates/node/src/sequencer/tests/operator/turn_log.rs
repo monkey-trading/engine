@@ -25,14 +25,14 @@ pub(crate) fn turn_log_under(
     (dir, clock, turn, address(INSTALLED_SEED))
 }
 
-/// `turn_log`, on a log under `V108` recording the dev config's operator with its ML-DSA-65 key's id, whose own
-/// address the set names and the turn is drawn for: the log's directory, the clock, the turn and that address.
-pub(crate) fn hybrid_turn_log(name: &str) -> (PathBuf, Arc<TestClock>, u64, AccountId) {
+/// `turn_log_under`, on a log under `V108` recording the dev config's operator with its ML-DSA-65 key's id, whose set
+/// names `member` and whose turn is drawn for it, an hour before the turn's boundary: the log's directory, the clock and
+/// the turn.
+pub(crate) fn hybrid_turn_log(name: &str, member: AccountId) -> (PathBuf, Arc<TestClock>, u64) {
     let operator = dev_config().operator().unwrap();
     let (dir, clock) = staked_log_recording(name, (Some(FRONTIER), None), operator, |_| {});
-    let turn = draw_turn(&dir, &clock, (operator, operator.address), &[], None);
-    clock.advance(Duration::from_millis((boundary(turn).unwrap() + 1_000 - clock.now_ms()) as u64));
-    (dir, clock, turn, operator.address)
+    let turn = draw_turn(&dir, &clock, (operator, member), &[], None);
+    (dir, clock, turn)
 }
 
 /// Turns rotation on in the log in `dir`, which records `recorded`, mirrors a set naming `member` with `others`, and,

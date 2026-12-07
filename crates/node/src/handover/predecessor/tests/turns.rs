@@ -10,6 +10,7 @@ use engine_core::auth::Operator;
 use engine_core::eip712::B256;
 
 use crate::checkpoints::{HandoverSource, ScheduledTurn};
+use crate::clock::Clock;
 use crate::handover::admission::Admission;
 use crate::handover::assigned::tests::skip;
 use crate::handover::assigned::{Assigned, Reason};
@@ -316,7 +317,11 @@ async fn after_an_unconfirmed_handover_the_next_turns_member_is_admitted_under_t
 async fn an_own_turns_member_on_a_log_recording_the_operators_ml_dsa_key_needs_both_halves_of_its_pair() {
     for latest in [false, true] {
         let name = format!("handover-turn-hybrid-{latest}");
-        let (dir, clock, turn, key) = hybrid_turn_log(&format!("{name}-log"));
+        let key = dev_config().operator().unwrap().address;
+        let (dir, clock, turn) = hybrid_turn_log(&format!("{name}-log"), key);
+        clock.advance(Duration::from_millis(
+            (engine_core::turns::boundary(turn).unwrap() + 1_000 - clock.now_ms()) as u64,
+        ));
         let sequencer = recover_turns(&dir, clock, dev_config().operator().unwrap(), B256::repeat_byte(1));
         let (engine, requests) = mpsc::channel(16);
         let _run = tokio::spawn(sequencer.run(requests));

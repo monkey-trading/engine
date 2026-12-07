@@ -7,8 +7,8 @@
 //! protocol activation run no catch-up, so they drain nothing.
 //!
 //! A client command whose stamp passes a due rollover, MONKEY period close, epoch close or epoch end the notes have yet
-//! to accrue to takes a `Tick` at its own stamp first, so the mass event's events sit in the `Tick`'s entry and the
-//! client's reply holds only its own.
+//! to accrue to, or from `V108` a handover the operator's pair refuses, takes a `Tick` at its own stamp first, so the
+//! mass event's or the refusal's events sit in the `Tick`'s entry and the client's reply holds only its own.
 
 use anyhow::{Result, bail};
 use engine_core::command::Command;
@@ -41,7 +41,8 @@ impl Sequencer {
             // write, say): refuse the command itself, like an unadmitted stamp.
             return Ok(None);
         }
-        if !snapshot && !activation && carries_reply(&cmd) && self.engine.mass_event_due(ts) {
+        let due = self.engine.mass_event_due(ts) || self.engine.handover_refusal_may_be_due(ts);
+        if !snapshot && !activation && carries_reply(&cmd) && due {
             self.stamp_once(ts, Command::Tick)?;
             if self.stopped() {
                 return Ok(None);

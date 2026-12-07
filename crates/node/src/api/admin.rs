@@ -13,6 +13,10 @@ use crate::checkpoints::emission_budget::check_budget;
 use crate::config::{is_published_operator, is_published_pq_key};
 use crate::custody::StakingTermsRefused;
 
+/// Why a rotation naming an ML-DSA-65 key id stays out of a log that records no id for the operator yet.
+pub(crate) const PAIR_ROTATION_TOO_EARLY: &str =
+    "a rotation names an ML-DSA-65 key id only once the log records the operator's";
+
 /// Sequences an admin command the operator signed and returns the events it produced, ending in
 /// `admin_applied` or `admin_rejected`. A request stays out of the log unless the operator may send
 /// its command, it carries the signature of the operator, or of a pending rotation's key once it is
@@ -26,6 +30,7 @@ use crate::custody::StakingTermsRefused;
 ///   command, nonce, and expiry
 /// - with a real enclave, a rotation to a published test key, or a request signed by a published
 ///   test key other than the configured one, as an election may name
+/// - a rotation naming an ML-DSA-65 key id while the log records none for the operator
 /// - an emission schedule whose period budget is not the one the configured minter's MONKEY cap was
 ///   derived from
 /// - a nonce other than the operator's next
@@ -69,6 +74,12 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         return Err(ApiError::Unauthorized("invalid signature"));
     };
     Span::current().record("id", display(operator.address));
+    // Before the log records the operator's ML-DSA-65 key id, a rotation names an address alone: the engine refuses the
+    // id, spending the nonce, and the release before reads the command without it, signed by no key, spending none.
+    if matches!(req.command, AdminCommand::RotateOperator { pq_key_id: Some(_), .. }) && operator.pq_key_id.is_none() {
+        debug!("admin request refused: a rotation naming an ML-DSA-65 key id before the log records one");
+        return Err(ApiError::BadRequest(PAIR_ROTATION_TOO_EARLY.into()));
+    }
     // An election can name any key, and a real enclave takes no admin command from a published one;
     // the configured key is checked at config load.
     if operator.address != s.operator.address

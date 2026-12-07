@@ -20,13 +20,15 @@ fn a_classical_log_records_the_configs_ml_dsa_key_id_with_the_activation_that_ne
     assert_eq!(engine.operator().copied(), Some(classical));
     let written = commands(&log_entries(&dir)).len();
 
-    // The next start, naming the key, records its id and activates `V108` at the next seqs.
+    // The next start, naming the key, records its id and activates `V108` at the next seqs, after a `Tick` at the same
+    // stamp applies whatever handover is due by then.
     recover_as(&dir, operator).unwrap().activate_protocol().unwrap();
     let entries = log_entries(&dir);
     let cmds = commands(&entries);
     assert_eq!(
         cmds[written..],
         [
+            Command::Tick,
             Command::Admin(AdminCommand::SetOperatorPqKey { address: operator.address, pq_key_id }),
             Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST }),
         ]
@@ -249,11 +251,89 @@ fn a_start_naming_the_key_refuses_a_log_that_runs_daily_turns_and_records_no_id(
 
 // A node naming the key starts after a gap past the times of two elections: the first names the key in effect, and
 // the second, another address, waits behind it, so no rotation is pending, yet the second hands the key over before
-// the next command. The id is not recorded at that stamp, where the handover would move the key from under it, and
-// the log stays at `V107` under the address the handover gives the key.
+// the next command. The `Tick` ahead of the record applies it, so the id is not recorded, and the log stays at `V107`
+// under the address the handover gives the key.
 #[test]
 fn no_id_is_recorded_at_a_stamp_a_waiting_election_hands_the_key_over_at() {
-    let (dir, clock) = staked_log("pq-key-due-election", Some(FRONTIER));
+    let (dir, clock, next) = waiting_elections("pq-key-due-election", 60_000);
+    let operator = dev_config().operator().unwrap();
+    let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
+    assert_eq!(seq.engine.due_key(clock.now_ms()).map(|due| due.address), Some(next), "the second is due");
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.activate_protocol().unwrap();
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    let classical = crate::test_support::classical_dev_operator();
+    assert_eq!(seq.engine.operator(), Some(&Operator { address: next, ..classical }));
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V107);
+    assert!(!recorded_pq_key(&dir));
+}
+
+// The same start with the second election not yet due: no handover is due at the record's stamp, but seating the first
+// leaves the second's pending there, which the id may not be recorded beside. The `Tick` ahead of the record seats it,
+// so the id is not recorded, the node goes on, and the log stays at `V107` with the second's rotation pending.
+#[test]
+fn no_id_is_recorded_at_a_stamp_that_leaves_an_elections_rotation_pending() {
+    let (dir, clock, next) = waiting_elections("pq-key-pending-election", 86_400_000);
+    let operator = dev_config().operator().unwrap();
+    let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
+    assert_eq!(seq.engine.due_key(clock.now_ms()), None, "the second is not due");
+    assert_eq!(seq.engine.operator_bounds().rotation, None, "no rotation is pending");
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.activate_protocol().unwrap();
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    assert_eq!(seq.engine.operator_bounds().rotation.map(|rotation| rotation.address), Some(next));
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V107);
+    assert!(!recorded_pq_key(&dir));
+}
+
+// From `V108` a turn naming another member is refused when it comes due. The client request that comes first after its
+// boundary takes a `Tick` at its own stamp ahead of it, which carries the refusal, so the client's reply holds only its
+// own events.
+#[test]
+fn a_due_turns_refusal_stays_out_of_a_clients_reply() {
+    let (dir, clock, turn) = hybrid_turn_log("pq-key-refusal-reply", address(INSTALLED_SEED));
+    let mut seq = recover_installed(&dir, clock.clone(), dev_config().operator().unwrap(), None).unwrap();
+    // A `Tick` a second before the boundary takes every catch-up and mass event due by then, so only the refusal is due
+    // when the request comes a second after it.
+    let at = boundary(turn).unwrap();
+    clock.advance(Duration::from_millis((at - 1_000 - clock.now_ms()) as u64));
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    clock.advance(Duration::from_millis(2_000));
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let now = clock.now_ms();
+    assert!(!seq.engine.mass_event_due(now) && !seq.engine.catch_up_pending(now), "only the refusal is due");
+    assert!(seq.engine.handover_refusal_may_be_due(now));
+    let cancel = Command::CancelOrder { account: AccountId([9; 20]), order_id: 1, auth: None };
+    let events = seq.sequence(cancel.clone()).unwrap().expect("admitted");
+    assert!(!events.is_empty() && !events.iter().any(|event| matches!(event, Event::TurnRefused { .. })), "{events:?}");
+    seq.flush().unwrap();
+    let entries = log_entries(&dir);
+    let logged: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            LogEntry::Command(logged) => {
+                Some((logged.sequenced.cmd.clone(), logged.events.clone().unwrap_or_default()))
+            }
+            _ => None,
+        })
+        .collect();
+    let [.., (tick, refused), (last, _)] = logged.as_slice() else { panic!("two commands are logged") };
+    assert_eq!((tick, last), (&Command::Tick, &cancel));
+    assert!(
+        refused.iter().any(|event| matches!(event, Event::TurnRefused { turn: t, .. } if *t == turn)),
+        "{refused:?}"
+    );
+}
+
+// ── Helpers ──
+
+/// A staked log under the dev config's ECDSA key alone, with rotation on and two elections mirrored, the first naming
+/// the key in effect and the second, another address, `second_after` after it and waiting behind it; the staking
+/// mirror's frontier past the first's time and the clock two minutes past it: the log's directory, the clock and the
+/// second's address.
+fn waiting_elections(name: &str, second_after: Millis) -> (PathBuf, Arc<TestClock>, AccountId) {
+    let (dir, clock) = staked_log(name, Some(FRONTIER));
     let classical = crate::test_support::classical_dev_operator();
     let mut seq = recover_installed(&dir, clock.clone(), classical, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
@@ -261,18 +341,12 @@ fn no_id_is_recorded_at_a_stamp_a_waiting_election_hands_the_key_over_at() {
     let next = address(INSTALLED_SEED);
     let election = |epoch: u64, admin_key, effective_at| {
         let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
-        Command::ElectOperator(RegistryElection {
-            epoch,
-            candidate,
-            admin_key,
-            effective_at,
-            block: 11 + epoch,
-            chain_ref,
-        })
+        let block = 11 + epoch;
+        Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref })
     };
     let switch =
         Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
-    for cmd in [switch, election(1, classical.address, first_at), election(2, next, first_at + 60_000)] {
+    for cmd in [switch, election(1, classical.address, first_at), election(2, next, first_at + second_after)] {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
     }
@@ -284,24 +358,13 @@ fn no_id_is_recorded_at_a_stamp_a_waiting_election_hands_the_key_over_at() {
         Command::StakingProgress { block: 14, block_hash: B256::repeat_byte(2), block_time, named_turn: None };
     seq.sequence(progress).unwrap().expect("admitted");
     seq.flush().unwrap();
-    drop(seq);
-
-    let operator = dev_config().operator().unwrap();
-    let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
-    assert_eq!(seq.engine.due_key(clock.now_ms()).map(|due| due.address), Some(next), "the second is due");
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    seq.activate_protocol().unwrap();
-    seq.sequence(Command::Tick).unwrap().expect("admitted");
-    assert_eq!(seq.engine.operator(), Some(&Operator { address: next, ..classical }));
-    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V107);
-    assert!(
-        !commands(&log_entries(&dir))
-            .iter()
-            .any(|cmd| matches!(cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. })))
-    );
+    (dir, clock, next)
 }
 
-// ── Helpers ──
+/// Whether the log in `dir` records the operator's ML-DSA-65 key id.
+fn recorded_pq_key(dir: &Path) -> bool {
+    commands(&log_entries(dir)).iter().any(|cmd| matches!(cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. })))
+}
 
 /// A sequencer recovered from the log in `dir` with signed requests, under `operator`, stamping on `clock`, with
 /// trusted time.

@@ -17,7 +17,9 @@ pub use alerts::{capture_alerts, capture_alerts_and_resolutions, capture_alerts_
 pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
-pub use operator::{classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env};
+pub use operator::{
+    DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,
+};
 pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{

@@ -28,16 +28,16 @@ pub(crate) fn latest_for(operator: Operator) -> ProtocolVersion {
     if operator.pq_key_id.is_some() { ProtocolVersion::LATEST } else { BEFORE_HYBRID }
 }
 
-/// `SetOperatorPqKey` with `operator`'s ML-DSA-65 key id, to stamp at `ts`, while the log records `operator`'s own
-/// address with no id and no rotation is pending, which the engine requires so that the pair never splits; `None`
-/// otherwise, as for a successor's config whose address no handover has yet given the key. `None` too while a handover
-/// is due at `ts`, which applies before the record and may move the key, and while the log runs daily turns
-/// (`runs_daily_turns`), whose handovers the id would refuse.
-pub(super) fn pq_key_record(engine: &Engine, operator: Operator, ts: Millis) -> Option<Command> {
+/// `SetOperatorPqKey` with `operator`'s ML-DSA-65 key id, while the log records `operator`'s own address with no id and
+/// no rotation is pending, which the engine requires so that the pair never splits; `None` otherwise, as for a
+/// successor's config whose address no handover has yet given the key, and while the log runs daily turns
+/// (`runs_daily_turns`), whose handovers the id would refuse. The engine applies the handovers due by a command's stamp
+/// first, which may move the key or leave a rotation pending, so the record is built from the state they leave
+/// (`Sequencer::record_pq_key`).
+fn pq_key_record(engine: &Engine, operator: Operator) -> Option<Command> {
     let (recorded, pq_key_id) = (engine.operator()?, operator.pq_key_id?);
     let pairs = recorded.pq_key_id.is_none() && recorded.address == operator.address;
-    let settled =
-        engine.operator_bounds().rotation.is_none() && engine.due_key(ts).is_none() && !runs_daily_turns(engine);
+    let settled = engine.operator_bounds().rotation.is_none() && !runs_daily_turns(engine);
     let address = operator.address;
     (pairs && settled).then_some(Command::Admin(AdminCommand::SetOperatorPqKey { address, pq_key_id }))
 }
@@ -65,9 +65,7 @@ impl Sequencer {
         {
             return Ok(());
         }
-        if let Some(record) = pq_key_record(&self.engine, self.operator, ts)
-            && !self.stamp_hybrid(ts, record)?
-        {
+        if !self.record_pq_key(ts)? {
             return Ok(());
         }
         // With no id recorded, the activation stops before the version that needs it, as the log already is.
@@ -77,6 +75,26 @@ impl Sequencer {
             }
         }
         Ok(())
+    }
+
+    /// Records the config's ML-DSA-65 key id at `ts` when the log can take it there (`pq_key_record`): first a `Tick` at
+    /// the same stamp applies the handovers due by then, and the record is built from what they leave, so that nothing
+    /// due at its own stamp moves the key or leaves a rotation pending before it applies. Whether the sequencer went on
+    /// stamping, as a frozen or fenced one stamps nothing.
+    /// Error cases:
+    /// - the log cannot be written
+    /// - the engine refuses the record
+    fn record_pq_key(&mut self, ts: Millis) -> anyhow::Result<bool> {
+        if pq_key_record(&self.engine, self.operator).is_none() {
+            return Ok(true);
+        }
+        if !self.stamp_hybrid(ts, Command::Tick)? {
+            return Ok(false);
+        }
+        match pq_key_record(&self.engine, self.operator) {
+            Some(record) => self.stamp_hybrid(ts, record),
+            None => Ok(true),
+        }
     }
 
     /// Stamps `cmd`, the id's record or its activation, at `ts`: whether it was stamped, as a frozen or fenced
@@ -94,7 +112,7 @@ impl Sequencer {
     }
 
     /// Before a passed vote's `command` that activates `HYBRID_OPERATOR_FROM` or later, on a log that records no
-    /// ML-DSA-65 key id, records the config's (`pq_key_record`), so that the id and the version arrive together. With
+    /// ML-DSA-65 key id, records the config's (`record_pq_key`), so that the id and the version arrive together. With
     /// none to record, the vote's activation is refused for want of it.
     /// Error cases:
     /// - the log cannot be written
@@ -106,11 +124,8 @@ impl Sequencer {
     ) -> anyhow::Result<()> {
         let activates =
             matches!(command, AdminCommand::ActivateProtocol { version } if *version >= HYBRID_OPERATOR_FROM);
-        let Some(record) = pq_key_record(&self.engine, self.operator, ts).filter(|_| activates) else { return Ok(()) };
-        if let Some(events) = self.stamp(ts, record)?
-            && let Some(reason) = rejection(&events)
-        {
-            bail!("recording the operator's ML-DSA-65 key id: rejected: {reason}");
+        if activates {
+            self.record_pq_key(ts)?;
         }
         Ok(())
     }
@@ -138,6 +153,6 @@ mod tests {
         let now = clock.now_ms();
         assert!(engine.operator_bounds().rotation.is_none() && engine.due_key(now).is_none());
         assert!(runs_daily_turns(&engine));
-        assert_eq!(pq_key_record(&engine, operator, now), None);
+        assert_eq!(pq_key_record(&engine, operator), None);
     }
 }

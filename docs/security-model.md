@@ -203,11 +203,12 @@ of its choosing. The bounds are:
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
   that activates V108, and V108 does not activate before the id is recorded. The engine records the
   id only beside the address it names, and only while that is the operator in effect with no
-  rotation pending, so the two halves never belong to different keys. It records the id at no stamp
-  that a handover comes due at, since the handover applies first and may move the key, and never
-  while the log runs daily turns. Where votes govern the activation and no daily turns run, the
-  trading server records the id right before the vote's activation applies. A configuration that names no ML-DSA-65 key
-  activates no version after V107. The trading server refuses to start on a log that records another
+  rotation pending, so the two halves never belong to different keys. The trading server first
+  applies, with a command of its own at the same time, any handover that has come due, which may move
+  the key or leave a rotation pending, and records the id from the state that leaves; it never
+  records the id while the log runs daily turns. Where votes govern the activation and no daily
+  turns run, it records the id right before the vote's activation applies. A configuration that
+  names no ML-DSA-65 key activates no version after V107. The trading server refuses to start on a log that records another
   id for the configuration's address, on a log past V107 under a configuration that names no
   ML-DSA-65 key, and, under a configuration that names one, on a log that runs daily turns and
   records no id.
@@ -216,7 +217,9 @@ of its choosing. The bounds are:
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
   signs nothing. Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, an
   address and a nonzero ML-DSA-65 key id, other than the pair in effect, so a rotation can keep the
-  address and replace only the ML-DSA-65 key. No handover then clears the id. From V108, an
+  address and replace only the ML-DSA-65 key. Before the log records the id, the trading server keeps
+  a rotation that names an ML-DSA-65 key id out of the log, where the release before would read it
+  without the id. No handover then clears the id. From V108, an
   election, an installation or a daily turn that names another address alone is refused when it
   comes due, with the event `election_refused`, `installation_refused` or `turn_refused`, each of
   several that come due at once with its own event, in order. The pair in
