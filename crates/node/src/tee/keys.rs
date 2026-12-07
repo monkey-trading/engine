@@ -111,13 +111,22 @@ pub(crate) struct SealedCertificate {
     pub chain: Vec<String>,
 }
 
-/// An end of a log: its last entry's offset and the command seal chain's link after it.
+/// An end of a log: its last entry's offset, the command seal chain's link after it, and the digest of the lines since
+/// the last `mac` line or the start of its segment through it (`log::journal::lines`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SealedEnd {
     pub seq: u64,
     pub index: u32,
     pub link: alloy::primitives::B256,
+    pub lines: alloy::primitives::B256,
+}
+
+impl SealedEnd {
+    /// Its last entry's offset.
+    pub(crate) fn offset(&self) -> crate::log::Offset {
+        crate::log::Offset { seq: self.seq, index: self.index }
+    }
 }
 
 /// A signer's identity as a promotion confirmed it: its address and ML-DSA-65 public key in standard base64, or none
@@ -346,7 +355,7 @@ mod tests {
         assert_eq!(restored.log_check, keys.log_check);
         // So does a promotion's end.
         assert!(encoded.get("promotion_end").is_none(), "a set with no promotion end names one: {encoded}");
-        keys.promotion_end = Some(SealedEnd { seq, index: 2, link });
+        keys.promotion_end = Some(SealedEnd { seq, index: 2, link, lines: link });
         let restored: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
         assert_eq!(restored.promotion_end, keys.promotion_end);
         // And the outgoing signer's identity, its ML-DSA-65 key or none.

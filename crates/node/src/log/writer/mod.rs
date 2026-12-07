@@ -328,6 +328,11 @@ impl LogWriter {
         self.last
     }
 
+    /// The lines read and appended since the last `mac` line, which the next journal MAC binds (`journal::lines`).
+    pub(crate) fn lines(&self) -> &crate::log::journal::lines::Lines {
+        &self.lines
+    }
+
     /// Publishes the manifest on `manifest` from now on, starting with the one published so far: a
     /// follower's writer, which published to no reader, becomes the sequencer's, or a member link's.
     pub(crate) fn publish_on(&mut self, manifest: watch::Sender<Manifest>) {

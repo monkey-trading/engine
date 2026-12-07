@@ -19,6 +19,19 @@ impl Replay {
         Ok(())
     }
 
+    /// Holds every `mac` line in a run of this enclave's writes to `journal` (`Origin::hold_journal`): its own
+    /// recovery's replay. A replay that goes on from a checkpoint it stands past, `at`, takes it into the runs first.
+    pub(in crate::sequencer) fn hold_journal(
+        &mut self,
+        journal: crate::log::journal::frontier::OwnJournal,
+        at: Option<(crate::log::Offset, &crate::log::LogEntry)>,
+    ) {
+        self.origin.hold_journal(journal);
+        if let Some((offset, entry)) = at {
+            self.origin.journal(entry, Some(offset));
+        }
+    }
+
     /// Pins only independently accepted checkpoints within the finalized recovery anchor.
     /// Error cases:
     /// - an authority lies beyond the trusted prefix, or duplicate identities conflict
@@ -29,6 +42,9 @@ impl Replay {
         self.signer_epochs = history.epochs;
         if let Some(key) = history.own_pq {
             self.expect_own(key)?;
+        }
+        if let Some(journal) = history.own_journal {
+            self.hold_journal(*journal, None);
         }
         ensure!(
             self.signer_epochs.iter().all(|(epoch, signer)| *epoch > 0 && signer.0 != [0; 20]),

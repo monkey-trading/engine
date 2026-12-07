@@ -4,6 +4,7 @@
 use std::io::Write as _;
 
 use engine_core::command::{Command, Sequenced};
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 
 use crate::log::command_seal::{checkpoint_link, command_link};
@@ -67,29 +68,55 @@ pub fn forge_command(dir: &std::path::Path) -> u64 {
     last.seq + 1
 }
 
-/// Ends the log in `dir` with a journal MAC under the test key's journal key, at the offset it takes over the seal
-/// link the log's chain gives there, as the enclave ends a batch: a log a test rewrote then ends where the enclave's
-/// own recovery keeps every entry, for what the test checks after it. It reads the segments the host holds, from a
-/// checkpoint in them on when a start from a snapshot removed the log's first ones.
+/// Makes every journal MAC of the log in `dir` again under the test key's journal key, over its offset, the seal link
+/// before it and the lines since the MAC before it as they now stand (`log::journal::lines`), relisting each segment
+/// that changes, and ends the log with one more, as the enclave ends a batch: a log a test rewrote then holds MACs the
+/// enclave's own recovery verifies, as only a holder of the journal key could make, and ends where that recovery keeps
+/// every entry, for what the test checks after it. It reads the segments the host holds, and when a start from a
+/// snapshot removed the log's first ones, makes MACs only from a checkpoint in them on, where the seal link is known,
+/// and a MAC whose lines it cannot know over none.
 pub fn end_with_mac(dir: &std::path::Path) {
-    let (mut link, mut at) = (engine_core::eip712::B256::ZERO, None);
-    let held = crate::log::list_segments(dir).unwrap().into_iter().flat_map(|(_, path)| {
+    use crate::log::journal::lines::Lines;
+    let key = EnclaveKey::test_key().journal_mac_key();
+    let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+    let (mut link, mut at) = (B256::ZERO, None);
+    let files = crate::log::list_segments(dir).unwrap();
+    let log_starts = files.first().is_some_and(|(seq, _)| *seq == 0);
+    let (mut lines, mut linked) = if log_starts { (Lines::from_start(), true) } else { (Lines::default(), false) };
+    for (_, path) in &files {
         let bytes = std::fs::read(path).unwrap();
-        let lines: Vec<Vec<u8>> = bytes.split_inclusive(|byte| *byte == b'\n').map(<[u8]>::to_vec).collect();
-        lines.into_iter().filter_map(|line| serde_json::from_slice::<LogEntry>(&line).ok())
-    });
-    for entry in held {
-        at = Some(crate::log::offset_of(at, &entry).unwrap());
-        match &entry {
-            LogEntry::Command(command) => link = command_link(link, command).unwrap(),
-            LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint).unwrap(),
-            _ => {}
+        let mut made = Vec::with_capacity(bytes.len());
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let entry = serde_json::from_slice::<LogEntry>(line).ok().filter(|_| line.ends_with(b"\n"));
+            let Some(entry) = entry else {
+                lines.take(line, false);
+                made.extend_from_slice(line);
+                continue;
+            };
+            let offset = crate::log::offset_of(at, &entry).unwrap();
+            at = Some(offset);
+            let line = match &entry {
+                LogEntry::Mac(_) if linked => {
+                    let mac = key.entry(domain, offset, link, lines.digest().unwrap_or(B256::ZERO));
+                    [serde_json::to_vec(&LogEntry::Mac(mac)).unwrap(), b"\n".to_vec()].concat()
+                }
+                _ => line.to_vec(),
+            };
+            match &entry {
+                LogEntry::Command(command) => link = command_link(link, command).unwrap(),
+                LogEntry::Checkpoint(checkpoint) => (link, linked) = (checkpoint_link(checkpoint).unwrap(), true),
+                _ => {}
+            }
+            lines.take(&line, matches!(entry, LogEntry::Mac(_)));
+            made.extend(line);
+        }
+        if made != bytes {
+            super::rewrite::relist(dir, &path.file_name().unwrap().to_string_lossy(), &made);
         }
     }
     let at = at.expect("an entry").next();
-    let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
-    let mac = EnclaveKey::test_key().journal_mac_key().entry(domain, at, link);
-    let newest = crate::log::list_segments(dir).unwrap().pop().expect("a segment").1;
+    let mac = key.entry(domain, at, link, lines.digest().unwrap_or(B256::ZERO));
+    let newest = files.last().expect("a segment").1.clone();
     let mut file = std::fs::OpenOptions::new().append(true).open(newest).unwrap();
     writeln!(file, "{}", serde_json::to_string(&LogEntry::Mac(mac)).unwrap()).unwrap();
 }

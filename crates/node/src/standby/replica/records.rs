@@ -10,16 +10,24 @@ use engine_core::types::AccountId;
 
 use crate::history::derived::RowsStore;
 use crate::history::marks::fold::MarkFold;
+use crate::log::journal::frontier::OwnJournal;
 use crate::log_check::answer::CheckedHeads;
 use crate::sequencer::replay::LiveReplay;
 use crate::stats::Stats;
 
 /// What a replica records as it applies entries: the dashboard record, the folded marks, the checkpoints it
-/// verified and the store of each command's derived rows; and the signers whose ML-DSA keys it expects before it
-/// reads the copy, as a promotion's rebuild holds the outgoing signer's seals to its live replica's key, and a
-/// promoted member's restart its own and the outgoing signer's to the keys it sealed (`Expect`).
-pub(crate) type Records =
-    (Option<Stats>, Option<Rc<RefCell<MarkFold>>>, Option<CheckedHeads>, Option<Arc<RowsStore>>, Vec<Expect>);
+/// verified and the store of each command's derived rows; the signers whose ML-DSA keys it expects before it reads
+/// the copy, as a promotion's rebuild holds the outgoing signer's seals to its live replica's key, and a promoted
+/// member's restart its own and the outgoing signer's to the keys it sealed (`Expect`); and the journal a promoted
+/// member's restart holds the MACs of its own writes in the copy to (`LiveReplay::hold_journal`).
+pub(crate) type Records = (
+    Option<Stats>,
+    Option<Rc<RefCell<MarkFold>>>,
+    Option<CheckedHeads>,
+    Option<Arc<RowsStore>>,
+    Vec<Expect>,
+    Option<OwnJournal>,
+);
 /// A signer and the ML-DSA key a replica expects of it (`LiveReplay::expect`).
 pub(crate) type Expect = (AccountId, Option<engine_wire::PqPublicKey>);
 
@@ -30,11 +38,14 @@ pub(crate) type Expect = (AccountId, Option<engine_wire::PqPublicKey>);
 /// - the replica's expectation of a signer's key does not stand on what it took before it read the copy
 pub(super) fn recording_from(
     mut replica: LiveReplay,
-    (stats, marks, checked, rows, expect): &Records,
+    (stats, marks, checked, rows, expect, journal): &Records,
     record: Option<crate::stats::Record>,
 ) -> anyhow::Result<LiveReplay> {
     for (signer, key) in expect {
         ensure!(replica.expect(*signer, key.clone()), "the replica took {signer}'s seals under another key");
+    }
+    if let Some(journal) = journal {
+        replica.hold_journal(journal.clone());
     }
     match (stats, record) {
         (Some(stats), Some(record)) => {

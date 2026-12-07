@@ -15,6 +15,23 @@ impl LiveReplay {
         self.replay.origin.expect(signer, key.map_or(Expected::Classical, Expected::Key))
     }
 
+    /// Holds every `mac` line in a run of this enclave's writes to `journal` (`Origin::hold_journal`): a promoted
+    /// member's restart, which replays its own writes from its copy.
+    pub(crate) fn hold_journal(&mut self, journal: crate::log::journal::frontier::OwnJournal) {
+        self.replay.origin.hold_journal(journal);
+    }
+
+    /// Takes `entry`, read at `at`, which the replica stands past, into the runs of this enclave's writes
+    /// (`Origin::journal`): a snapshot's checkpoint.
+    pub(crate) fn journal_at(&mut self, at: crate::log::Offset, entry: &crate::log::LogEntry) {
+        self.replay.origin.journal(entry, Some(at));
+    }
+
+    /// The first `mac` line in a run of this enclave's writes that did not verify (`Origin::journal_broken`).
+    pub(crate) fn journal_broken(&self) -> Option<crate::log::Offset> {
+        self.replay.origin.journal_broken()
+    }
+
     /// The last command a verified seal names with no command between them: where a promotion goes on from, once
     /// the copy's signer seals.
     pub(crate) fn clean(&self) -> Option<crate::sequencer::journal::Sealable> {

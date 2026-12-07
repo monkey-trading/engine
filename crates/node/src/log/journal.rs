@@ -6,8 +6,9 @@
 //!   after it, which never does, so it covers every command before it in the log by keccak-256 and SHA-256 second
 //!   preimage resistance. Each names its signer's seal before it, so a seal the host strips breaks the next one.
 //! - A `mac` entry (`JournalMac`) ends every batch the enclave writes: a 128-bit HMAC-SHA256 under a key derived
-//!   from the journal key, over its own place in the log and the link after the entry before it. Only the enclave
-//!   holds the key, so its recovery can tell its own writes from a tail the host appended.
+//!   from the journal key, over its own place in the log, the link after the entry before it and the SHA-256 of every
+//!   line's bytes since the `mac` line before it, that line included (`lines`). Only the enclave holds the key, so its
+//!   recovery can tell its own writes, every line of them, from a tail the host appended or a line it changed.
 //! - A `signer` entry (`SignerKey`) carries a signer's ML-DSA-65 public key, before its first seal in each segment.
 //!   A verifier takes it only under the key id it expects from outside the log.
 
@@ -48,12 +49,26 @@ pub struct PqSeal {
     pub signature: String,
 }
 
-/// A journal MAC over the entry's own place in the log and the link after the entry before it, as hex.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A journal MAC over the entry's own place in the log, the link after the entry before it and the lines since the
+/// `mac` line before it, as hex.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JournalMac {
     pub tag: String,
+    /// The digest of the lines before it that the read that parsed it found (`lines::Lines`), if it knew them: no part
+    /// of the entry, which two equal tags make equal.
+    #[serde(skip)]
+    pub(crate) lines: Option<B256>,
 }
+
+impl PartialEq for JournalMac {
+    /// Equal tags, whatever reads found them.
+    fn eq(&self, other: &Self) -> bool {
+        self.tag == other.tag
+    }
+}
+
+impl Eq for JournalMac {}
 
 /// A signer's ML-DSA-65 public key, in standard base64.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,8 +99,9 @@ impl JournalKey {
         Self(sha2::Digest::finalize(hash).into())
     }
 
-    /// The HMAC over a `mac` entry's input: the tag, the deployment, the entry's offset and `link`.
-    fn mac(&self, domain: CheckpointDomain, at: Offset, link: B256) -> hmac::Hmac<sha2::Sha256> {
+    /// The HMAC over a `mac` entry's input: the tag, the deployment, the entry's offset, `link`, and `lines`, the digest of
+    /// the lines since the `mac` line before it.
+    fn mac(&self, domain: CheckpointDomain, at: Offset, link: B256, lines: B256) -> hmac::Hmac<sha2::Sha256> {
         let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::digest::KeyInit>::new_from_slice(&self.0)
             .expect("HMAC takes a key of any length");
         mac.update(JOURNAL_TAG);
@@ -94,18 +110,28 @@ impl JournalKey {
         mac.update(&at.seq.to_be_bytes());
         mac.update(&at.index.to_be_bytes());
         mac.update(&link.0);
+        mac.update(&lines.0);
         mac
     }
 
-    /// The `mac` entry at `at`, after an entry whose link is `link`.
-    pub(crate) fn entry(&self, domain: CheckpointDomain, at: Offset, link: B256) -> JournalMac {
-        JournalMac { tag: hex::encode(&self.mac(domain, at, link).finalize().into_bytes()[..MAC_BYTES]) }
+    /// The `mac` entry at `at`, after an entry whose link is `link` and lines whose digest is `lines`.
+    pub(crate) fn entry(&self, domain: CheckpointDomain, at: Offset, link: B256, lines: B256) -> JournalMac {
+        let tag = hex::encode(&self.mac(domain, at, link, lines).finalize().into_bytes()[..MAC_BYTES]);
+        JournalMac { tag, lines: Some(lines) }
     }
 
-    /// Whether `mac`, read at `at`, is this key's over `link` in `domain`, compared in constant time.
-    pub(crate) fn verifies(&self, mac: &JournalMac, domain: CheckpointDomain, at: Offset, link: B256) -> bool {
+    /// Whether `mac`, read at `at`, is this key's over `link` and the lines whose digest is `lines` in `domain`,
+    /// compared in constant time.
+    pub(crate) fn verifies(
+        &self,
+        mac: &JournalMac,
+        domain: CheckpointDomain,
+        at: Offset,
+        link: B256,
+        lines: B256,
+    ) -> bool {
         let Ok(tag) = hex::decode(&mac.tag) else { return false };
-        tag.len() == MAC_BYTES && self.mac(domain, at, link).verify_truncated_left(&tag).is_ok()
+        tag.len() == MAC_BYTES && self.mac(domain, at, link, lines).verify_truncated_left(&tag).is_ok()
     }
 }
 
@@ -155,6 +181,7 @@ impl SignerKey {
 }
 
 pub(crate) mod frontier;
+pub(crate) mod lines;
 #[cfg(test)]
 mod scenario;
 

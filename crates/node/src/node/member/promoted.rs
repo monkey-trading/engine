@@ -95,20 +95,22 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             warn!(?source, "the copy refused a source's entries for the gap: asking the others on a rebuilt replica");
             refused.insert(source);
             (follower, stats, history, marks) =
-                Box::pin(self.open_admitting(None, (None, expect.clone()), &keep)).await?;
+                Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await?;
         }
         // The copy stands only under the outgoing signer's identity as a follower of this member checked it: a replica
         // that took its key from the copy's own entries is built again expecting it, and must then stand under it.
         let confirmed = match confirm_outgoing(follower.replica(), &self.operator_keys) {
-            Ok(Some(confirmed)) => match Box::pin(self.open_admitting(None, (None, vec![confirmed]), &keep)).await {
-                Ok(rebuilt) => {
-                    (follower, stats, history, marks) = rebuilt;
-                    confirm_outgoing(follower.replica(), &self.operator_keys).and_then(|again| {
-                        again.map_or(Ok(()), |_| Err(anyhow::anyhow!("the rebuilt replica expects no key")))
-                    })
+            Ok(Some(confirmed)) => {
+                match Box::pin(self.open_admitting(None, (None, vec![confirmed], None), &keep)).await {
+                    Ok(rebuilt) => {
+                        (follower, stats, history, marks) = rebuilt;
+                        confirm_outgoing(follower.replica(), &self.operator_keys).and_then(|again| {
+                            again.map_or(Ok(()), |_| Err(anyhow::anyhow!("the rebuilt replica expects no key")))
+                        })
+                    }
+                    Err(e) => Err(e.context("the copy does not stand under the key a follower of this member checked")),
                 }
-                Err(e) => Err(e.context("the copy does not stand under the key a follower of this member checked")),
-            },
+            }
             confirmed => confirmed.map(drop),
         };
         if let Err(e) = confirmed {
@@ -122,7 +124,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
             drop((follower, stats, history, marks));
             crate::standby::cut_to_seal(&self.cfg.node.log_dir, clean.seq)?;
-            (follower, stats, history, marks) = Box::pin(self.open_admitting(None, (None, expect), &keep)).await?;
+            (follower, stats, history, marks) =
+                Box::pin(self.open_admitting(None, (None, expect, None), &keep)).await?;
             // The copy read again from disk holds exactly the commands the live replica held under that seal.
             let (last, link) = (follower.replica().last_seq(), follower.replica().head_link());
             anyhow::ensure!(
@@ -155,12 +158,14 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         Record::new(candidate, standby.address(), promotion, tip + 1).write(&dir)?;
         let keys = standby.into_keys().await?;
         // A restart before this member's first write finds no journal MAC of its own in the copy, which may end in a
-        // listed segment none can follow: the copy's end as its replica verified it is sealed with the keys instead,
-        // in the reseal, the write after which a restart resumes the promotion, so the restart keeps the copy. The
-        // outgoing signer's identity, which no entry of the copy binds, is sealed beside it for every restart.
+        // listed segment none can follow: the copy's end as its replica verified it, with the lines its writer took
+        // since the last MAC, is sealed with the keys instead, in the reseal, the write after which a restart resumes
+        // the promotion, so the restart keeps the copy. The outgoing signer's identity, which no entry of the copy
+        // binds, is sealed beside it for every restart. Lines a read could not know (`journal::lines`) bind nothing.
         if let Some((at, link)) = follower.replica().end() {
             let sealed = identity.as_ref().map(|(signer, key)| SealedIdentity::of(*signer, key.as_ref()));
-            keys.end_promotion_at(SealedEnd { seq: at.seq, index: at.index, link }, sealed);
+            let lines = follower.lines().unwrap_or(B256::ZERO);
+            keys.end_promotion_at(SealedEnd { seq: at.seq, index: at.index, link, lines }, sealed);
         }
         // Resealed before the first command, so a restart opens the key as the turn's keys only.
         let store = keys.reseal(promotion.generation)?;
@@ -277,14 +282,19 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let (expecting, identity) = restart_expects(&store.keys(), record.key)?;
         // A copy that does not replay under them is refused for good, as a tail an anchor names is; a copy that cannot
         // be read (`log::unreadable`), a failed read of the chain and a stop are not.
-        let mut opened = match Box::pin(self.open_admitting(None, (Some(record.key), expecting), &keep)).await {
+        // Its own writes in the copy, from the sealed end on, are held to its journal again as the replica reads them.
+        let journal = crate::node::recovery::own_journal(self.cfg, &store.keys().enclave_key()?, anchored.3)?;
+        let admitting = (Some(record.key), expecting, Some(journal));
+        let mut opened = match Box::pin(self.open_admitting(None, admitting, &keep)).await {
             Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {
                 return Err(refuse_copy(e));
             }
             opened => opened?,
         };
-        let (key, replica) = (store.keys().enclave_key()?, opened.0.replica());
-        crate::node::recovery::authenticate_tail(self.cfg, &key, anchored, (replica.tail(), replica.end()))?;
+        let (key, replica, lines) = (store.keys().enclave_key()?, opened.0.replica(), opened.0.lines());
+        let (tail, end, broken) = (replica.tail(), replica.end(), replica.journal_broken());
+        let read = crate::log::journal::frontier::ReadEnd { tail, end, lines, broken };
+        crate::node::recovery::authenticate_tail(self.cfg, &key, anchored, &read)?;
         // This key's runs before its first seal are outstanding after a crash, so the cover is settled but not finished.
         covered(&mut opened.0, identity.as_ref(), false).map_err(refuse_copy)?;
         if let Some(missing) = missing(opened.0.replica(), &promotion) {

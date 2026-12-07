@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use engine_core::eip712::B256;
 
-use crate::log::{CheckpointDomain, LogEntry, Offset, offset_of};
+use crate::log::{LogEntry, Offset, offset_of};
 use crate::sequencer::pipeline::Staged;
 use crate::sequencer::{Sequencer, StreamBody, StreamMsg};
 
@@ -32,6 +32,8 @@ pub(in crate::sequencer) enum Held {
     Command { line: Vec<u8>, link: B256, message: Arc<StreamMsg> },
     /// Another entry, as its stream message carries it.
     Entry(Arc<StreamMsg>),
+    /// A `mac` at `at` after the seal link `link`, made over the held lines once they are appended.
+    Mac { at: Offset, link: B256 },
     /// The end of a batch, with what it releases but its sync.
     BatchEnd(Box<Staged>),
 }
@@ -120,6 +122,19 @@ impl Sequencer {
         Ok(offset)
     }
 
+    /// Holds a `mac` at `at` after the seal link `link`, for the release to make over the held lines.
+    /// Error cases:
+    /// - no hold, or one that holds no command yet, or `at` is not the offset after the held entries
+    pub(in crate::sequencer) fn hold_mac(&mut self, at: Offset, link: B256) -> anyhow::Result<()> {
+        let placeholder = LogEntry::Mac(crate::log::JournalMac { tag: String::new(), lines: None });
+        let offset = self.held_offset(&placeholder)?;
+        ensure!(offset == at, "the held journal MAC for {at} stands at {offset}");
+        if let Some(hold) = self.journal.hold.as_mut() {
+            hold.held.push(Held::Mac { at, link });
+        }
+        Ok(())
+    }
+
     /// Holds an entry's stream `message`.
     pub(in crate::sequencer) fn hold_entry(&mut self, message: Arc<StreamMsg>) {
         if let Some(hold) = self.journal.hold.as_mut() {
@@ -160,7 +175,6 @@ impl Sequencer {
     pub(super) fn release_hold(&mut self, hold: Hold) -> anyhow::Result<()> {
         #[cfg(test)]
         self.journal.hold_waits.push(self.clock.instant().saturating_duration_since(hold.began));
-        let domain = CheckpointDomain { chain_id: self.chain_id, vault: self.vault };
         let (mut link, mut macced) = (hold.link, false);
         self.journal.after_sealed = None;
         for held in hold.held {
@@ -169,10 +183,10 @@ impl Sequencer {
                     if !macced
                         && self.log.starts_segment(line.len() as u64)
                         && let Some(at) = self.log.last_offset().map(Offset::next)
-                        && let Some(key) = self.journal.key.as_ref()
+                        && self.journal.key.is_some()
                     {
-                        let mac = key.entry(domain, at, link);
-                        self.record_direct(LogEntry::Mac(mac))?;
+                        let mac = self.mac_at(at, link)?;
+                        self.record_direct(mac)?;
                     }
                     let offset = self.log.append_command_line(message.offset.seq, &line)?;
                     ensure!(offset == message.offset, "a held command took {offset}, not {}", message.offset);
@@ -187,6 +201,12 @@ impl Sequencer {
                     ensure!(offset == message.offset, "a held entry took {offset}, not {}", message.offset);
                     macced = matches!(message.body, StreamBody::Mac(_));
                     self.outbox.push(message);
+                }
+                Held::Mac { at, link: after } => {
+                    let mac = self.mac_at(at, after)?;
+                    let offset = self.record_direct(mac)?;
+                    ensure!(offset == at, "a held journal MAC took {offset}, not {at}");
+                    macced = true;
                 }
                 Held::BatchEnd(staged) => {
                     let release = self.release_staged(*staged)?;

@@ -80,7 +80,7 @@ impl Follower {
             domain,
             enclave,
             signers,
-            (stats, None, None, None, Vec::new()),
+            (stats, None, None, None, Vec::new(), None),
             (None, &[]),
             None,
             observe,
@@ -430,6 +430,11 @@ impl Follower {
         posted: Option<u64>,
     ) -> anyhow::Result<ReplayedLog> {
         self.replica.into_promoted_log(self.writer, parent, signer, posted)
+    }
+
+    /// The digest of the copy's lines through its last one (`log::journal::lines`), as its writer took them, if known.
+    pub(crate) fn lines(&self) -> Option<B256> {
+        self.writer.lines().digest()
     }
 
     /// The copy as a recovered log, its writer open at its end (see `LiveReplay::into_log`).

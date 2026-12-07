@@ -46,6 +46,15 @@ impl LogSource {
         }
     }
 
+    /// The digest of the lines through the log's last one (`log::journal::lines`), as its read or its writer took
+    /// them, if known.
+    pub(crate) fn lines(&self) -> Option<alloy::primitives::B256> {
+        match self {
+            Self::Read(log) => log.lines().digest(),
+            Self::Live(writer) => writer.lines().digest(),
+        }
+    }
+
     /// The replay's commitments (see `SegmentedLog::manifest_view`); a follower's writer publishes
     /// its own.
     pub(crate) fn manifest_view(&self) -> Manifest {

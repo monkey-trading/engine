@@ -20,22 +20,23 @@ fn seal(key: &EnclaveKey) -> PqSeal {
 }
 
 #[test]
-fn a_mac_verifies_only_at_its_own_offset_over_its_link_in_its_deployment_under_its_key() {
+fn a_mac_verifies_only_at_its_own_offset_over_its_link_and_lines_in_its_deployment_under_its_key() {
     let key = JournalKey::derive(&[9; 32]);
-    let (at, link) = (Offset { seq: 5, index: 2 }, B256::from([3; 32]));
-    let mac = key.entry(domain(), at, link);
+    let (at, link, lines) = (Offset { seq: 5, index: 2 }, B256::from([3; 32]), B256::from([5; 32]));
+    let mac = key.entry(domain(), at, link, lines);
     assert_eq!(mac.tag.len(), 2 * MAC_BYTES, "a 128-bit tag in hex");
-    assert!(key.verifies(&mac, domain(), at, link));
-    assert!(!key.verifies(&mac, domain(), at.next(), link), "moved to another index");
-    assert!(!key.verifies(&mac, domain(), Offset { seq: 6, index: 2 }, link), "moved to another seq");
-    assert!(!key.verifies(&mac, domain(), at, B256::from([4; 32])), "over another link");
+    assert!(key.verifies(&mac, domain(), at, link, lines));
+    assert!(!key.verifies(&mac, domain(), at.next(), link, lines), "moved to another index");
+    assert!(!key.verifies(&mac, domain(), Offset { seq: 6, index: 2 }, link, lines), "moved to another seq");
+    assert!(!key.verifies(&mac, domain(), at, B256::from([4; 32]), lines), "over another link");
+    assert!(!key.verifies(&mac, domain(), at, link, B256::from([6; 32])), "over other lines");
     let other = CheckpointDomain { chain_id: 1, ..domain() };
-    assert!(!key.verifies(&mac, other, at, link), "in another deployment");
-    assert!(!JournalKey::derive(&[8; 32]).verifies(&mac, domain(), at, link), "under another journal key");
-    let short = JournalMac { tag: mac.tag[..30].to_owned() };
-    assert!(!key.verifies(&short, domain(), at, link), "a truncated tag");
-    let garbled = JournalMac { tag: "zz".repeat(MAC_BYTES) };
-    assert!(!key.verifies(&garbled, domain(), at, link), "a tag that is not hex");
+    assert!(!key.verifies(&mac, other, at, link, lines), "in another deployment");
+    assert!(!JournalKey::derive(&[8; 32]).verifies(&mac, domain(), at, link, lines), "under another journal key");
+    let short = JournalMac { tag: mac.tag[..30].to_owned(), lines: None };
+    assert!(!key.verifies(&short, domain(), at, link, lines), "a truncated tag");
+    let garbled = JournalMac { tag: "zz".repeat(MAC_BYTES), lines: None };
+    assert!(!key.verifies(&garbled, domain(), at, link, lines), "a tag that is not hex");
 }
 
 #[test]

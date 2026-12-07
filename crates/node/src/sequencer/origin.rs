@@ -47,6 +47,9 @@ pub(crate) struct Origin {
     tail: tail::Tail,
     /// The offset of the read's last entry and the seal link after it, if it applied one.
     end: Option<(Offset, B256)>,
+    /// This enclave's journal, for its own recovery's replay, and where the read stands in its writes (`journal`).
+    journal: Option<crate::log::journal::frontier::OwnJournal>,
+    run: crate::log::journal::frontier::Run,
 }
 
 impl Origin {
@@ -198,10 +201,34 @@ impl Origin {
         Ok(())
     }
 
-    /// Notes `entry`, applied at `at`, the replay's last command being `last`, as where its read ends (`tail::Tail`).
+    /// Notes `entry`, applied at `at`, the replay's last command being `last`, as where its read ends (`tail::Tail`),
+    /// and in this enclave's writes (`journal`).
     pub(crate) fn ended_with(&mut self, entry: &LogEntry, at: Option<Offset>, last: Option<u64>) {
+        self.journal(entry, at);
         self.tail = tail::Tail::after(entry, at, self.link, last);
         self.end = at.map(|at| (at, self.link));
+    }
+
+    /// Holds every `mac` line in a run of this enclave's writes from here on to `journal` (`frontier::Run`): its own
+    /// recovery's replay, which reads again what the start's walk read, and the segments before it the walk did not.
+    pub(crate) fn hold_journal(&mut self, journal: crate::log::journal::frontier::OwnJournal) {
+        self.journal = Some(journal);
+    }
+
+    /// Takes `entry`, read at `at` and applied or stood past, the seal link after it being the replay's, into the runs
+    /// of this enclave's writes (`frontier::Run`), when the replay holds its journal.
+    pub(crate) fn journal(&mut self, entry: &LogEntry, at: Option<Offset>) {
+        let (Some(journal), Some(at)) = (&self.journal, at) else { return };
+        let link = self.link;
+        self.run.take(entry, at, journal.signer, |mac| journal.macs(mac, at, link));
+        if journal.ends.contains(&(at, link)) {
+            self.run.at_end();
+        }
+    }
+
+    /// The first `mac` line in a run of this enclave's writes that did not verify (`frontier::Run`).
+    pub(crate) fn journal_broken(&self) -> Option<Offset> {
+        self.run.broken()
     }
 
     /// Where the replay's read ended.

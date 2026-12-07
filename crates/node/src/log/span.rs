@@ -34,10 +34,12 @@ pub(super) fn span(
     let (mut manifest, _) = Manifest::read(dir)?;
     let files = pair(dir, &mut manifest, files.to_vec(), false)?;
     let first = first_read(&manifest, &files, Some(from))?;
-    let (mut last, mut open) = (None, None);
+    // A range's read holds no journal to check its MACs against, so it seeds no lines (`journal::lines`).
+    let (mut last, mut open, mut lines) = (None, None, crate::log::journal::lines::Lines::default());
     for (at, (first_seq, path, listed)) in files.iter().enumerate().skip(first) {
-        let segment = Segment::read(*first_seq, path, listed.as_ref(), &mut last, &mut |entry| visit(at, entry))
-            .with_context(|| format!("segment {}", path.display()))?;
+        let segment =
+            Segment::read(*first_seq, path, listed.as_ref(), (&mut last, &mut lines), &mut |entry| visit(at, entry))
+                .with_context(|| format!("segment {}", path.display()))?;
         match listed {
             Some(listed) => ensure!(
                 segment.info() == *listed,

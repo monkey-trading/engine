@@ -318,6 +318,7 @@ async fn a_recovery_under_a_promoted_key_passes_the_outgoing_keys_unaccepted_che
             checkpoints: vec![authority],
             epochs,
             own_pq: None,
+            own_journal: None,
         })?;
         entries.iter().try_for_each(|entry| replay.apply(entry))?;
         anyhow::Ok(replay)

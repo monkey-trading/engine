@@ -178,6 +178,46 @@ pub fn swap_seals_for_signer_entries(dir: &std::path::Path, signer: engine_core:
     }
 }
 
+/// Puts `entry` before the last command of the oldest segment of the log in `dir` that holds one after its first line,
+/// every other line keeping its bytes and every later entry its offset and seal link, and relists that segment: a host
+/// that put a key of its own among the enclave's writes, before the newest segments a start's walk reads. Returns that
+/// segment's first seq.
+pub fn plant_signer_entry(dir: &std::path::Path, entry: &crate::log::SignerKey) -> u64 {
+    let last = |lines: &[&[u8]]| lines.iter().rposition(|line| matches!(entry_of(line), Some(LogEntry::Command(_))));
+    plant(dir, entry, last).expect("no segment holds a command after its first line")
+}
+
+/// Puts `entry` before the command at `seq` of the log in `dir`, as `plant_signer_entry` does, unless that command
+/// starts its segment or is not there. Returns whether it did.
+pub fn plant_signer_entry_before(dir: &std::path::Path, entry: &crate::log::SignerKey, seq: u64) -> bool {
+    let at_seq = |lines: &[&[u8]]| {
+        lines
+            .iter()
+            .position(|line| matches!(entry_of(line), Some(LogEntry::Command(command)) if command.sequenced.seq == seq))
+    };
+    plant(dir, entry, at_seq).is_some()
+}
+
+/// Puts `entry` before the line `at` finds in the oldest segment of the log in `dir` where it finds one after the
+/// segment's first line, and relists that segment; returns the segment's first seq.
+fn plant(dir: &std::path::Path, entry: &crate::log::SignerKey, at: impl Fn(&[&[u8]]) -> Option<usize>) -> Option<u64> {
+    let planted = [serde_json::to_vec(&LogEntry::Signer(entry.clone())).unwrap(), b"\n".to_vec()].concat();
+    for (seq, path) in crate::log::list_segments(dir).unwrap() {
+        let bytes = std::fs::read(&path).unwrap();
+        let mut lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+        let Some(at) = at(&lines).filter(|at| *at > 0) else { continue };
+        lines.insert(at, &planted);
+        relist(dir, &path.file_name().unwrap().to_string_lossy(), &lines.concat());
+        return Some(seq);
+    }
+    None
+}
+
+/// The entry `line` holds, if it holds one.
+fn entry_of(line: &[u8]) -> Option<LogEntry> {
+    serde_json::from_slice(line).ok()
+}
+
 /// Gives every `signer` entry of the log in `dir` `forger`'s ML-DSA key and signs every `pq` seal again with it, under
 /// the same signers, every other line keeping its bytes, and relists its segments: a host that substituted the key.
 pub fn substitute_pq_key(dir: &std::path::Path, forger: &crate::tee::EnclaveKey) {
@@ -205,8 +245,8 @@ pub fn substitute_pq_key(dir: &std::path::Path, forger: &crate::tee::EnclaveKey)
 }
 
 /// Removes the `pq` seal right before the last checkpoint of the log in `dir`, the log's last seal, every other line
-/// keeping its bytes, relists its segment and ends the log with the test key's journal MAC again, as its stripped
-/// line moved the MAC after it; returns the checkpoint's seq. A host that stripped a run end's seal that no later
+/// keeping its bytes, relists its segment and makes the log's journal MACs again with the test key's, as its stripped
+/// line moved the MAC after it and changed the lines it binds (`end_with_mac`); returns the checkpoint's seq. A host that stripped a run end's seal that no later
 /// seal names as its previous, so only the run-end rule of an identity that requires the signer's seals refuses it.
 pub fn strip_last_checkpoint_seal(dir: &std::path::Path) -> u64 {
     // Read from the segments the host holds, which a start from a snapshot need not hold from the log's start.
@@ -295,7 +335,7 @@ fn segment_of(dir: &std::path::Path, seq: u64) -> String {
 }
 
 /// Writes `bytes` as the segment `file` of the log in `dir`, and lists it under them if it is listed.
-fn relist(dir: &std::path::Path, file: &str, bytes: &[u8]) {
+pub(super) fn relist(dir: &std::path::Path, file: &str, bytes: &[u8]) {
     std::fs::write(dir.join(file), bytes).unwrap();
     let mut listings: Vec<SegmentInfo> = std::fs::read_to_string(dir.join(MANIFEST))
         .unwrap_or_default()

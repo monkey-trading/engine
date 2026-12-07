@@ -242,7 +242,7 @@ fn rotation_requires_accepted_historical_signers_and_reissues_with_the_current_e
         })
         .collect();
     let epochs = BTreeMap::from([(1, AccountId(node.seq.key.address())), (2, signer)]);
-    let authorities = SignerHistory { checkpoints, epochs: epochs.clone(), own_pq: None };
+    let authorities = SignerHistory { checkpoints, epochs: epochs.clone(), own_pq: None, own_journal: None };
     let parent = crate::log::CheckpointParent { has_checkpoint: true, seq: cp.seq, root: cp.root.parse().unwrap() };
     let domain = node.domain();
     assert!(Sequencer::read_log_with_trust(&node.dir, Some(domain), Some(signer), |_| {}).is_err());
@@ -279,6 +279,7 @@ fn rotation_requires_accepted_historical_signers_and_reissues_with_the_current_e
     drop(recovered);
     let mut history = SignerHistory {
         own_pq: None,
+        own_journal: None,
         checkpoints: log_entries(&node.dir)
             .into_iter()
             .filter_map(|entry| match entry {

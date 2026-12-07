@@ -101,7 +101,8 @@ fn newest_segment(dir: &Path) -> anyhow::Result<Option<u64>> {
 /// - the segment cannot be read, differs from its listing, holds an invalid entry, or does not start
 ///   with the command for `first_seq`
 fn last_in(first_seq: u64, path: &Path, listed: Option<&SegmentInfo>) -> anyhow::Result<Option<Checkpoint>> {
-    let segment = Segment::read(first_seq, path, listed, &mut None, &mut |_| Ok(()))
+    let unread = &mut crate::log::journal::lines::Lines::default();
+    let segment = Segment::read(first_seq, path, listed, (&mut None, unread), &mut |_| Ok(()))
         .with_context(|| format!("segment {}", path.display()))?;
     if let Some(listed) = listed {
         ensure!(
