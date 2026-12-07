@@ -10,6 +10,7 @@ mod guaranteed;
 mod journal;
 mod operator;
 mod ports;
+mod promoted;
 mod readers;
 mod rewrite;
 mod scratch;
@@ -30,7 +31,7 @@ pub use readers::{marks_reader, stats};
 pub use rewrite::{
     cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, replace_last_seal, rewrite_command,
     rewrite_last_checkpoint_signer, strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key,
-    unprefixed, upper_case, upper_case_seal,
+    swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;

@@ -275,10 +275,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // The replica holds the outgoing signer's entries and seals to the identity the promotion confirmed and sealed
         // with the keys, which neither the end nor a MAC binds, never to the copy's own `signer` entries.
         let (expecting, identity) = restart_expects(&store.keys(), record.key)?;
-        // A copy that does not replay under them is refused for good, as a tail an anchor names is; a failed read and
-        // a stop are not.
+        // A copy that does not replay under them is refused for good, as a tail an anchor names is; a copy that cannot
+        // be read (`log::unreadable`), a failed read of the chain and a stop are not.
         let mut opened = match Box::pin(self.open_admitting(None, (Some(record.key), expecting), &keep)).await {
-            Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() => return Err(refuse_copy(e)),
+            Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {
+                return Err(refuse_copy(e));
+            }
             opened => opened?,
         };
         let (key, replica) = (store.keys().enclave_key()?, opened.0.replica());

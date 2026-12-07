@@ -113,13 +113,116 @@ async fn a_member_restarted_in_the_operators_outage_holds_the_key_it_sealed() {
     // The restart: the standby seal opens, and no follower reaches the operator.
     let sealed = StandbyKeys::reopened_for_test(&sealing, LAUNCH, CONFIG).held_operator_key().expect("a sealed key");
     let held = crate::standby::HeldKeys::default();
-    assert!(restore(&held, &sealed, 1).unwrap(), "held again under the epoch it was checked under");
+    assert!(restore(&held, &sealed, 1, false).unwrap(), "held again under the epoch it was checked under");
     let unexpecting = Follower::open(&log, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
     assert_eq!(confirm_outgoing(unexpecting.replica(), &held).unwrap(), Some((signer, Some(key.clone()))));
     let expect = crate::standby::held_expect(&held).into_iter().collect();
     assert_eq!(confirm_outgoing(opened(&log, expect).unwrap().replica(), &held).unwrap(), None, "expected at once");
     // A sealed key whose signer epoch the vault has moved past is dropped.
     let stale = crate::standby::HeldKeys::default();
-    assert!(!restore(&stale, &sealed, 2).unwrap(), "an epoch moved past");
+    assert!(!restore(&stale, &sealed, 2, false).unwrap(), "an epoch moved past");
     assert_eq!(held_key(&stale, signer), None);
+    // Unless that epoch is the one this member's own pending promotion opened, its standby key the vault's signer.
+    let promoting = crate::standby::HeldKeys::default();
+    assert!(restore(&promoting, &sealed, 2, true).unwrap(), "the member's own promotion's epoch");
+    assert_eq!(held_key(&promoting, signer), Some(key));
+    assert!(!restore(&crate::standby::HeldKeys::default(), &sealed, 3, true).unwrap(), "an epoch past that one");
+}
+
+/// A promoted member's restart, once the promoted key has written, holds the outgoing signer's runs to that signer's
+/// seals: a host that put a copy of its genuine `signer` entry in place of each of its `pq` seals, every entry keeping
+/// its offset and every link its value, passes the frontier, which the promoted key's MAC ends, the sealed end and the
+/// replay, but not the outgoing signer's cover.
+#[tokio::test]
+async fn a_restart_after_the_promoted_keys_first_write_holds_the_outgoing_signers_runs_to_its_seals() {
+    use crate::log::journal::frontier::{Anchors, Own, authenticate_end, recover_tail};
+    let dir = scratch_dir("promoted-restart-written");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    let (signer, key) = sealed_copy(&log).await;
+    let vault = log_entries(&log).into_iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let vault = vault.expect("the outgoing signer's last checkpoint");
+    // The promotion seals the copy's end and the identity it confirmed with the keys it reseals, and starts.
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let promoted = std::sync::Arc::new(keys.signing_for_test());
+    let own = AccountId(promoted.address());
+    let follower = expecting(&log, Some(key.clone()));
+    let (at, link) = follower.replica().end().expect("the copy's end");
+    let identity = crate::tee::keys::SealedIdentity::of(signer, Some(&key));
+    keys.end_promotion_at(crate::tee::keys::SealedEnd { seq: at.seq, index: at.index, link }, Some(identity));
+    drop(keys.reseal(PROMOTION.generation).unwrap());
+    let parent =
+        crate::log::CheckpointParent { has_checkpoint: true, seq: vault.seq, root: vault.root.parse().unwrap() };
+    let replayed = follower.into_promoted_log(Some(parent), own, None).unwrap();
+    // Its first write: a command, made durable.
+    let node = TestSequencer::promoted(&log, replayed, promoted.clone(), parent);
+    node.submit(Command::Tick).await;
+    node.stop().await;
+    crate::test_support::swap_seals_for_signer_entries(&log, signer);
+    // The restart's checks, under the keys it resealed.
+    let sealer = MockSealer { launch_digest: LAUNCH };
+    let reopened = KeyStore::open(&sealing, &sealer, CONFIG, PROMOTION.generation).unwrap().expect("resealed keys");
+    let end = reopened.keys().promotion_end.expect("the sealed end");
+    let journal = promoted.journal_mac_key();
+    let walk = Own { key: &journal, signer: own, pq: promoted.pq_public_key(), domain: DOMAIN };
+    let ends = vec![(crate::log::Offset { seq: end.seq, index: end.index }, end.link)];
+    let anchors = Anchors { checkpoints: vec![(vault.seq, vault.root.parse().unwrap())], ..Anchors::default() };
+    let anchors = Anchors { named: Some(end.seq), ends, ..anchors };
+    assert_eq!(recover_tail(&log, &walk, &anchors).unwrap(), None, "the frontier keeps the copy");
+    let (expects, outgoing) = restart_expects(&reopened.keys(), own).unwrap();
+    let mut restarted = restarted(&log, own, expects).expect("the copy replays under both identities");
+    let read = (restarted.replica().tail(), restarted.replica().end());
+    authenticate_end(read.0, read.1, &walk, &anchors).expect("its read ends on the promoted key's MAC");
+    let refused = covered(&mut restarted, outgoing.as_ref(), false).unwrap_err();
+    assert!(format!("{refused:#}").contains(&signer.to_string()), "{refused:#}");
+}
+
+/// The replica a promoted member's restart builds of the copy in `dir`, which the test key's signer and then
+/// `promoted` sealed, expecting the identities in `expects`.
+/// Error cases:
+/// - the copy does not replay under them
+fn restarted(
+    dir: &std::path::Path,
+    promoted: AccountId,
+    expects: Vec<crate::standby::Expect>,
+) -> anyhow::Result<Follower> {
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let records = (None, None, None, None, expects);
+    let (workers, signers) = (crate::log::ReplayWorkers::available(), [signer, promoted].into());
+    let pins = (None, &[][..]);
+    Follower::open_pinned(dir, SEGMENT_COMMANDS, workers, DOMAIN, signer, signers, records, pins, None, |_| Ok(()))
+}
+
+/// A promoted member's restart stops on a complete line in its copy that is no entry, which reading the copy again
+/// refuses again, and tries again on a segment it cannot read: the frontier's scan and the replica's open tell the two
+/// apart alike (`log::classify`, `log::unreadable`).
+#[tokio::test]
+async fn a_restart_stops_on_a_malformed_entry_and_retries_an_unreadable_segment() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::log::journal::frontier::{Anchors, Own, recover_tail};
+    use crate::node::member::standby::unauthenticated_tail;
+    let dir = scratch_dir("promoted-restart-malformed");
+    let (signer, key) = sealed_copy(&dir).await;
+    let writer = EnclaveKey::test_key();
+    let journal = writer.journal_mac_key();
+    let walk = Own { key: &journal, signer, pq: writer.pq_public_key(), domain: DOMAIN };
+    let newest = crate::log::list_segments(&dir).unwrap().pop().expect("a segment").1;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&newest).unwrap();
+    file.write_all(b"{\"entry\":\"command\"}\n").unwrap();
+    drop(file);
+    let refused = recover_tail(&dir, &walk, &Anchors::default()).unwrap_err();
+    assert!(unauthenticated_tail(&refused), "the frontier stops the member: {refused:#}");
+    let refused = opened(&dir, vec![(signer, Some(key.clone()))]).err().expect("the replica refuses the line");
+    assert!(!crate::log::unreadable(&refused), "the open refuses it for good: {refused:#}");
+    // A segment the host does not let it read is tried again.
+    std::fs::set_permissions(&newest, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let failed = recover_tail(&dir, &walk, &Anchors::default()).unwrap_err();
+    assert!(!unauthenticated_tail(&failed), "the frontier retries: {failed:#}");
+    let failed = opened(&dir, vec![(signer, Some(key))]).err().expect("the replica cannot read the segment");
+    assert!(crate::log::unreadable(&failed), "the open retries: {failed:#}");
+    std::fs::set_permissions(&newest, std::fs::Permissions::from_mode(0o644)).unwrap();
 }

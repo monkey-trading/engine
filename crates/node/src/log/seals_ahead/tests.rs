@@ -298,19 +298,26 @@ fn a_seal_the_two_reads_find_in_another_order_is_checked_in_place() {
     std::thread::spawn(move || {
         let mut ahead =
             SealsAhead::start(&path, 0, B256::default(), workers(2), Default::default()).expect("the threads start");
-        let mut moved: Option<PqSeal> = None;
+        let (mut moved, mut moved_in_place): (Option<PqSeal>, u64) = (None, 0);
         for ((seq, seal, link), next) in commands.into_iter().zip(seals) {
             ahead.verify(seq, &seal, link).unwrap();
             if let Some(moved) = moved.replace(next) {
+                let before = ahead.in_place;
                 ahead.verify_pq(&moved, &pq).unwrap();
+                moved_in_place += ahead.in_place - before;
             }
         }
+        let (in_place, taken) = (ahead.in_place, ahead.taken_ahead());
         ahead.verify_pq(&moved.expect("a last seal"), &pq).unwrap();
-        let _ = done.send(ahead.in_place);
+        let last = (ahead.in_place - in_place) + (ahead.taken_ahead() - taken);
+        let _ = done.send((moved_in_place, last));
     });
-    let in_place = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
-    // The last seal follows its command in both reads, so its verdict is the workers'.
-    assert_eq!(in_place, 199, "each seal moved past a command was checked in place");
+    let (moved_in_place, last) =
+        finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the replay finished");
+    assert_eq!(moved_in_place, 199, "each seal moved past a command was checked in place");
+    // The last seal follows its command in both reads: its verdict is the workers' when the reader queued its pairing
+    // first (`take_pq` never waits for one), else it is checked in place, and either way it gets exactly one.
+    assert_eq!(last, 1, "the last seal got exactly one verdict");
 }
 
 /// `count` sealed commands, each followed by its signer's `pq` seal, the first by its `signer` entry.

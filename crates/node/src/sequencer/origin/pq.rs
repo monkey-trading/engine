@@ -389,13 +389,18 @@ impl Cover {
     /// Error cases:
     /// - a signer that requires its seals ended runs before the log's end that no seal of its covers
     pub(crate) fn finish(&self) -> anyhow::Result<Coverage> {
-        if let Some((signer, (first, last))) = self.awaiting.iter().next() {
-            bail!(
-                "seqs {first} to {last} by {signer} end before the log does and no pq seal of {signer} covers them: its \
-                 seals were removed, or the log is not its"
-            );
+        if let Some((signer, runs)) = self.awaiting.iter().next() {
+            return Err(uncovered(signer, *runs));
         }
         Ok(self.coverage())
+    }
+
+    /// `finish` for `signer` alone, for a replay whose other signers' runs may still be outstanding, as a promoted
+    /// member's restart holds its own key's before its first seal.
+    /// Error cases:
+    /// - `signer` requires its seals and ended runs before the log's end that no seal of its covers
+    pub(crate) fn finish_for(&self, signer: &AccountId) -> anyhow::Result<()> {
+        self.awaiting.get(signer).map_or(Ok(()), |runs| Err(uncovered(signer, *runs)))
     }
 
     /// The cover so far, for a replay that goes on.
@@ -427,6 +432,15 @@ impl Cover {
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
         self.sealed_by.contains_key(signer) || self.keys.contains_key(signer)
     }
+}
+
+/// The refusal of `signer`'s ended runs, the first and last seqs of which are `first` and `last`, that no seal of its
+/// covers.
+fn uncovered(signer: &AccountId, (first, last): (u64, u64)) -> anyhow::Error {
+    anyhow::anyhow!(
+        "seqs {first} to {last} by {signer} end before the log does and no pq seal of {signer} covers them: its seals \
+         were removed, or the log is not its"
+    )
 }
 
 /// Whether `key` meets `expected`, the identity expected of `signer` from outside the log: the expected key itself,

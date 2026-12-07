@@ -289,13 +289,14 @@ impl Standby {
 
     /// Holds again in `held`, while it holds nothing, the operator key a follower of this member checked and the standby
     /// keys sealed before a restart, unless the vault's signer epoch at the latest block the custody quorum agrees on
-    /// has moved past it (`operator_key::restore`). Whether it did.
+    /// has moved past it but to the epoch this member's own promotion opened, whose signer is its standby key
+    /// (`operator_key::restore`). Whether it did.
     /// Error cases:
-    /// - the epoch cannot be read, or the sealed key does not decode
+    /// - the signer or the epoch cannot be read, or the sealed key does not decode
     pub(in crate::node::member) async fn restore_held(&self, held: &crate::standby::HeldKeys) -> anyhow::Result<bool> {
         let Some(sealed) = self.keys.held_operator_key() else { return Ok(false) };
-        let epoch = crate::standby::operator_key::signer_epoch(&self.chain, self.domain.vault).await?;
-        crate::standby::operator_key::restore(held, &sealed, epoch)
+        let (signer, epoch) = crate::standby::operator_key::signer_and_epoch(&self.chain, self.domain.vault).await?;
+        crate::standby::operator_key::restore(held, &sealed, epoch, signer == self.address())
     }
 
     /// Restarts the member link and the liveness caller once either has ended or panicked, with

@@ -302,9 +302,10 @@ fn journal_trust(
 
 /// Cuts the log's tail past the last entry this enclave wrote and verifies (`log::journal::frontier`), before anything
 /// replays it, unless an anchor outside the log (`Anchored`) names a later seq. Then it changes nothing and refuses
-/// to serve under Critical `log_tail_unauthenticated`.
+/// to serve under Critical `log_tail_unauthenticated`, as it does for a line the enclave never writes.
 /// Error cases:
-/// - the log cannot be read or cut, or its unauthenticated tail is anchored (`TailUnauthenticated`)
+/// - the log cannot be read or cut, its unauthenticated tail is anchored (`TailUnauthenticated`), or a line it reads
+///   is malformed (`LogMalformed`)
 pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchored) -> anyhow::Result<()> {
     use crate::log::journal::frontier::{Own, TailUnauthenticated};
     let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
@@ -320,7 +321,7 @@ pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchore
             );
             Ok(())
         }
-        Err(e) if e.is::<TailUnauthenticated>() => {
+        Err(e) if e.is::<TailUnauthenticated>() || e.is::<crate::log::LogMalformed>() => {
             error!(alert = "log_tail_unauthenticated", "refusing to serve: {e:#}");
             Err(e)
         }

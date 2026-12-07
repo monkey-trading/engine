@@ -48,7 +48,7 @@ the copy's last command stands as it did before the seals. With no identity chec
 its copy again under the key a follower of it checked, and refuses the promotion, under Critical
 `promotion_start_refused`, when it holds none; the next promotion passes it. A member seals the key its followers
 checked with its standby keys, so a member restarted while the operator is down still holds it, until the vault's
-signer epoch moves past it.
+signer epoch moves past it to an epoch other than the one the member's own promotion opened.
 
 From step 1 to step 5, the vault accepts no checkpoint and no withdrawal is authorised. The vault's
 `exitPeriod`, 14 days at launch, counts from the last checkpoint throughout. The 3 days of the
