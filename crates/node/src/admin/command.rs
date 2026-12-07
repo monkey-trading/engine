@@ -135,8 +135,8 @@ impl AdminAction {
                 };
                 AdminCommand::AnnounceListing { market, notice }
             }
-            AdminAction::RotateOperator { address, pq_public_key } => {
-                let pq_key_id = pq_public_key.map(|file| pq_file::read_public_key(&file)).transpose()?;
+            AdminAction::RotateOperator { address, new_pq_key_file, .. } => {
+                let pq_key_id = new_pq_key_file.map(|file| pq_file::read_public_key(&file)).transpose()?;
                 AdminCommand::RotateOperator { address, pq_key_id: pq_key_id.map(|key| key.key_id()) }
             }
             AdminAction::InitEmissions { start, period_budget } => {

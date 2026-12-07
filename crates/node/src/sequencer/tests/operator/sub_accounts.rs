@@ -11,7 +11,7 @@ fn factory(byte: u8) -> SubAccountFactory {
     SubAccountFactory { factory: AccountId([byte; 20]), init_code_hash: B256::repeat_byte(byte) }
 }
 
-fn governance() -> GovernanceConfig {
+pub(super) fn governance() -> GovernanceConfig {
     GovernanceConfig { vote: AccountId([0x5f; 20]), restriction_ttl_ms: 3_600_000 }
 }
 
@@ -108,7 +108,7 @@ fn voted_v94(name: &str) -> (PathBuf, Arc<TestClock>, Sequencer) {
 
 /// Passes `proposal`, activating `version`, and applies it at the first command past its notice; the commands the
 /// log holds after it.
-fn pass_activation(
+pub(super) fn pass_activation(
     dir: &Path,
     clock: &Arc<TestClock>,
     seq: &mut Sequencer,

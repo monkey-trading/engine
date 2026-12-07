@@ -49,10 +49,9 @@ fn a_handover_the_operators_ml_dsa_key_refuses_raises_a_warning_naming_its_key()
     let (candidate, admin_key) = (engine_core::types::AccountId([1; 20]), engine_core::types::AccountId([2; 20]));
     let reason = "it names an admin key with no ML-DSA-65 key id".to_owned();
     alert_on(&Event::ElectionRefused { epoch: 3, candidate, admin_key, reason: reason.clone() });
-    alert_on(&Event::InstallationRefused { candidate, admin_key, reason: reason.clone() });
-    alert_on(&Event::RotationRefused { admin_key, reason });
-    for name in ["election_refused", "installation_refused", "rotation_refused"] {
+    alert_on(&Event::InstallationRefused { candidate, admin_key, reason });
+    for name in ["election_refused", "installation_refused"] {
         assert_eq!(logs.warnings(name), 1, "{name}");
     }
-    assert_eq!(logs.count(&format!("admin_key={admin_key}")), 3);
+    assert_eq!(logs.count(&format!("admin_key={admin_key}")), 2);
 }

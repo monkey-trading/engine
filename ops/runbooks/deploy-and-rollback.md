@@ -874,7 +874,11 @@ file below.
    bundle encrypted to `B`. `B` accepts it only under the signature of the operator that `B`'s
    configuration names. If the move fails, `B` raises `secret_missing`, and you deliver the secrets
    to `B` yourself, as [Secrets](key-recovery.md#secrets) describes. `A` refuses to move the secrets
-   while rotation is on, and a bundle signed before an operator rotation does not move.
+   while rotation is on, and a bundle signed before an operator rotation does not move. When `B` is
+   the first release whose configuration names `operator.pq_public_key`, `B` refuses `A`'s bundle,
+   which the secp256k1 key alone signed, and `secret_missing` says so: deliver the bundle to `B`
+   again with `--pq-key-file`, as
+   [Name the key in a configuration](operator-pq-key.md#name-the-key-in-a-configuration) describes.
 
    **Admit `B`'s enclave.** `A` hands `B` neither the secrets nor the keys until an admission of
    `B`'s standby key is in `B`'s sealing directory. With rotation off, the operator key that `A`'s

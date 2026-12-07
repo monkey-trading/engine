@@ -35,6 +35,7 @@ impl Sequencer {
         }
         while let Some(due) = self.engine.due_change(ts) {
             let voted = VotedChange { proposal: due.proposal, command: due.command.clone() };
+            self.record_before_vote(ts, &voted.command)?;
             let proposal = voted.proposal;
             let Some(events) = self.stamp(ts, Command::ApplyProposal(Box::new(voted)))? else { return Ok(()) };
             match admin_outcome(&events) {

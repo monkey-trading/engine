@@ -117,7 +117,8 @@ pub(super) async fn run(
                         let batch = benchmarks::snapshot(settings, &client, &state, state.date_at(now)).await?;
                         let expires_at = checked_horizon(clock(), EXPIRES_IN_MS)?;
                         let command = AdminCommand::SetBenchmarkRates(batch);
-                        let req = signer.sign_admin(operator, command, next_nonce, expires_at).await?;
+                        let identity = crate::admin::recorded_identity(node, operator).await?;
+                        let req = signer.sign_admin(&identity, command, next_nonce, expires_at).await?;
                         let events = submit(node, &req).await?;
                         if let Some(reason) = events.iter().find_map(|event| match event {
                             Event::AdminRejected { reason } => Some(reason),

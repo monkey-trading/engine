@@ -190,22 +190,28 @@ of its choosing. The bounds are:
   signature under the key whose id the log records, never under a key that the instruction alone
   names. It refuses as an invalid signature an instruction with the ECDSA signature alone, with
   another key's ML-DSA-65 signature, or with an ML-DSA-65 signature while the log records no id.
-  The trading server refuses the same instructions before the log. A secrets bundle, and an
-  admission by the operator key that the log records, need both signatures in the same way.
+  The trading server refuses the same instructions before the log. A secrets bundle needs both
+  signatures in the same way, and so does an admission that the log's own operator signs for a
+  successor, as at an upgrade while rotation is off. An admission by a registry operator's or a
+  turn's admin key needs its ECDSA signature alone, because the registry names no ML-DSA-65 key.
 - A trading server records the id from its configuration's `operator.pq_public_key` in the batch
-  that activates V108, and V108 does not activate before the id is recorded. A configuration that
-  names no ML-DSA-65 key activates no version after V107. The trading server refuses to start on a
-  log that records another id than its configuration names, and on a log past V107 under a
-  configuration that names no ML-DSA-65 key.
+  that activates V108, and V108 does not activate before the id is recorded. The engine records the
+  id only beside the address it names, and only while that is the operator in effect with no
+  rotation pending, so the two halves never belong to different keys. Where votes govern the
+  activation, the trading server records the id right before the vote's activation applies. A
+  configuration that names no ML-DSA-65 key activates no version after V107. The trading server
+  refuses to start on a log that records another id for the configuration's address, and on a log
+  past V107 under a configuration that names no ML-DSA-65 key.
 - A client request that carries an ML-DSA-65 signature is refused as an invalid signature, and uses
   no nonce, because no account key has an ML-DSA-65 half.
 - A new operator key takes effect seven days after its rotation is logged, and the old key then
   signs nothing. Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, an
   address and a nonzero ML-DSA-65 key id, other than the pair in effect, so a rotation can keep the
-  address and replace only the ML-DSA-65 key. No handover then clears the id. An election, an
-  installation, a daily turn, or a rotation logged before the id, that names another address alone
-  is refused when it comes due, with the event `election_refused`, `installation_refused`,
-  `turn_refused` or `rotation_refused`, and the pair in effect stays.
+  address and replace only the ML-DSA-65 key. No handover then clears the id. From V108, an
+  election, an installation or a daily turn that names another address alone is refused when it
+  comes due, with the event `election_refused`, `installation_refused` or `turn_refused`. The pair in
+  effect stays, and so do the seated candidate and its time in office. No signed rotation that names
+  an address alone can be pending then, because the id is not recorded while a rotation is pending.
 - No holding time pays a lower profit fee than at launch. The base fee moves only between its launch
   value and one and a half times that value. The fee curve moves only to one that is at or above the
   launch curve at every holding time, and that reaches its base rate within 30 minutes at most. Each

@@ -455,12 +455,6 @@ pub enum Event {
         admin_key: AccountId,
         reason: String,
     },
-    /// A signed rotation from before the log recorded the operator's ML-DSA-65 key id (`V108`), naming another
-    /// address alone, whose time came: it does not take over, and the key in effect and its id stay.
-    RotationRefused {
-        admin_key: AccountId,
-        reason: String,
-    },
     /// From `V51`, a rotation set the operator schedule adopted, mirrored; it takes effect on chain at `effective_at`.
     RotationSetAdopted {
         set: u32,

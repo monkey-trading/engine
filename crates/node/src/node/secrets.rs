@@ -22,6 +22,7 @@ use tracing::{error, info, warn};
 use crate::config::{ApiKey, NamedSecret, NodeConfig, SecretName, SecretUse, Values, VenueConnection};
 use crate::feeds::venue::{Credentials, OAuthClient};
 use crate::handover::fetch_secrets;
+use crate::handover::secrets::{CLASSICAL_BUNDLE, ClassicalBundle};
 use crate::node::keys::{KeyStart, attestor_for, sealer};
 use crate::secrets::{Authority, Listener, SignedBundle};
 use crate::tee::clock::GuestClock;
@@ -85,6 +86,8 @@ struct Moving<'a> {
     failures: u32,
     /// Whether the keys' handover may go on: see `unsettled`.
     settled: bool,
+    /// Whether the last attempt found the running release's bundle signed with ECDSA alone (`ClassicalBundle`).
+    classical: bool,
 }
 
 impl Delivered {
@@ -208,7 +211,7 @@ pub(crate) async fn startup(
         // A new release has asked for what it lacks, and a prompt answer is the ordinary upgrade.
         let asked = moving.as_ref().is_none_or(|moving| moving.failures > 0 || moving.settled);
         if !raised && asked && !lacking.is_empty() {
-            report_missing(store.current().as_ref(), &named);
+            report_missing(store.current().as_ref(), &named, moving.as_ref().is_some_and(|moving| moving.classical));
             raised = true;
         }
         match &mut moving {
@@ -223,7 +226,7 @@ pub(crate) async fn startup(
     // Whatever else is connected finishes on its own deadlines, its receipt included.
     serving.detach_all();
     // From what this start runs: a delivery still connected may already have sealed a newer one.
-    report_missing(held.as_ref(), &named);
+    report_missing(held.as_ref(), &named, false);
     let version = held.as_ref().map(|signed| signed.bundle.version);
     let values = held.map(|signed| signed.bundle.secrets).unwrap_or_default();
     cfg.deliver_urls(&values).context("setting the delivered keys")?;
@@ -270,7 +273,7 @@ fn lacks_required(store: &SecretStore, named: &[NamedSecret]) -> Vec<NamedSecret
 }
 
 /// Raises `secret_missing` for each field whose secret `held` lacks, and resolves it for each it holds.
-fn report_missing(held: Option<&SignedBundle>, named: &[NamedSecret]) {
+fn report_missing(held: Option<&SignedBundle>, named: &[NamedSecret], classical: bool) {
     for field in named {
         let (secret, field_name) = (&field.name, &field.field);
         if held.is_some_and(|signed| signed.bundle.secrets.contains_key(secret)) {
@@ -284,7 +287,8 @@ fn report_missing(held: Option<&SignedBundle>, named: &[NamedSecret]) {
             SecretUse::SeedRelay => "the seed relayer stays off",
             SecretUse::Archive => "uploads to the log archive stay off, and the host keeps every segment",
         };
-        error!(alert = "secret_missing", %secret, field = %field_name, "no delivered bundle holds this secret: {effect}");
+        let why = if classical { format!(": {CLASSICAL_BUNDLE}") } else { String::new() };
+        error!(alert = "secret_missing", %secret, field = %field_name, "no delivered bundle holds this secret: {effect}{why}");
     }
 }
 
@@ -300,8 +304,19 @@ impl<'a> Moving<'a> {
     ) -> Self {
         let mut retry = interval_at(Instant::now() + PREDECESSOR_RETRY, PREDECESSOR_RETRY);
         retry.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut moving =
-            Self { cfg, address, start, store, operator, named, retry, attempt: None, failures: 0, settled: false };
+        let mut moving = Self {
+            cfg,
+            address,
+            start,
+            store,
+            operator,
+            named,
+            retry,
+            attempt: None,
+            failures: 0,
+            settled: false,
+            classical: false,
+        };
         moving.attempt = Some(moving.attempt());
         moving
     }
@@ -353,6 +368,7 @@ impl<'a> Moving<'a> {
             }
             Err(e) => {
                 warn!(predecessor = address, "taking the running release's secrets failed: {e:#}");
+                self.classical = e.downcast_ref::<ClassicalBundle>().is_some();
                 self.failures += 1;
                 self.settled |= self.failures >= PREDECESSOR_ATTEMPTS;
             }

@@ -334,10 +334,11 @@ pub enum AdminCommand {
     /// Records the operator whose signed admin commands apply from `V8`, with its ML-DSA-65 key's id when it names
     /// one. A log records it once.
     SetOperator(Operator),
-    /// Records the id of the operator's ML-DSA-65 key, the second half of the pair that signs every admin command
-    /// from then on, which `V108`'s activation needs first. The node alone sequences it, from its config, beside
-    /// that activation. A log records it once; later the id moves only with the key, by `RotateOperator`.
+    /// Records the id of the operator's ML-DSA-65 key, which `V108`'s activation needs first, beside `address`, the
+    /// operator in effect's with no rotation pending. The node alone sequences it, from its config, beside that
+    /// activation. A log records it once; later the id moves only with the key, by `RotateOperator`.
     SetOperatorPqKey {
+        address: AccountId,
         pq_key_id: B256,
     },
     /// Gives parameters set before `V11`, which do not weigh markouts by notional, the node's

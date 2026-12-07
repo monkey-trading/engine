@@ -59,13 +59,16 @@ impl ReplayedLog {
         let same_domain =
             |recorded: &Operator| (recorded.chain_id, recorded.vault) == (cfg.operator.chain_id, cfg.operator.vault);
         // The config's key is the successor's, on this deployment, when a pending rotation (a promoted or elected
-        // standby's), an election still to take effect (from `V88`, waiting or the last behind them), a daily turn
+        // standby's, with its ML-DSA-65 key when it names one), an election still to take effect (from `V88`, waiting or the last behind them), a daily turn
         // assigned to it (before or after it applies) or a promotion names it.
         let turns = engine.daily_turns();
         let turn_member = cfg.promoted_operator == Some(cfg.operator.address)
             || turns.assigned.values().chain(&turns.in_effect).any(|turn| turn.admin_key == cfg.operator.address);
         let named_successor = (turn_member
-            || engine.operator_bounds().rotation.is_some_and(|rotation| rotation.address == cfg.operator.address)
+            || engine.operator_bounds().rotation.is_some_and(|rotation| {
+                rotation.address == cfg.operator.address
+                    && rotation.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
+            })
             || engine.awaited_election_keys().any(|key| key == cfg.operator.address))
             && engine.operator().is_some_and(same_domain);
         // So does the key the finalised registry installed while rotation is off, before the log's
@@ -77,8 +80,17 @@ impl ReplayedLog {
             Operator { pq_key_id: None, ..*recorded } == Operator { pq_key_id: None, ..cfg.operator }
                 && recorded.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
         };
+        // The exemptions above cover another address, never another ML-DSA-65 key for the recorded one: a config naming
+        // that address names its recorded key, or the pair a pending rotation hands over to.
+        let pending = engine.operator_bounds().rotation.map(|rotation| (rotation.address, rotation.pq_key_id));
+        let other_pq_key = |recorded: &Operator| {
+            recorded.address == cfg.operator.address
+                && recorded.pq_key_id.is_some_and(|id| cfg.operator.pq_key_id != Some(id))
+                && pending != Some((cfg.operator.address, cfg.operator.pq_key_id))
+        };
         if let Some(recorded) = engine.operator().filter(|recorded| {
-            !same_key(recorded) && !named_successor && !((rotated || installed) && same_domain(recorded))
+            other_pq_key(recorded)
+                || (!same_key(recorded) && !named_successor && !((rotated || installed) && same_domain(recorded)))
         }) {
             bail!("the log records operator {recorded:?}, but the config gives {:?}", cfg.operator);
         }

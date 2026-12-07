@@ -410,18 +410,20 @@ impl Engine {
 
     /// Hands the operator's role to the due turn's key (see `due_turn`), before the command stamped
     /// `ts` is authorised, so the previous turn's key signs nothing from then. Earlier assignments
-    /// it supersedes are dropped. Once the operator's ML-DSA-65 key id is recorded, one naming another address
-    /// is refused (`refuse_due_turn`).
+    /// it supersedes are dropped. From `V108`, once the operator's ML-DSA-65 key id is recorded, one naming another
+    /// address is refused (`refuse_due_turn`).
     pub(crate) fn apply_due_turn(&mut self, ts: Millis, events: &mut Vec<Event>) {
         let Some(due) = self.due_turn(ts) else { return };
+        let refusing = self.refuses_address_only_handovers();
         // `V8` on always records an operator, and `V51` is later.
         let operator = self.operator.as_mut().expect("V51 records an operator");
-        if operator.pq_key_id.is_some() && operator.address != due.admin_key {
+        if refusing && operator.address != due.admin_key {
             self.refuse_due_turn(due, events);
             return;
         }
         if operator.address != due.admin_key {
-            operator.address = due.admin_key;
+            // Before `V108` a turn's address alone moves the key with no ML-DSA-65 key, as the pair it names.
+            (operator.address, operator.pq_key_id) = (due.admin_key, None);
             self.operator_bounds.rotations += 1;
         }
         self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);

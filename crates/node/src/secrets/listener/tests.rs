@@ -2,13 +2,18 @@
 //! bounds on connections, and the authority a following member's listener answers under.
 
 use engine_core::auth::Operator;
-use engine_core::command::Command;
+use engine_core::command::{AdminCommand, Command};
 use engine_core::eip712::B256;
 use engine_core::election::RegistryInstallation;
 use engine_core::event::Event;
+use engine_core::operator_bounds::NOTICE_MS;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::types::Millis;
 use k256::ecdsa::SigningKey;
 
 use super::*;
+use crate::log::CheckpointDomain;
+use crate::secrets::SignedBundle;
 use crate::secrets::tests::{CONFIG, Enclave, RELEASE, config, domain_of, full, operator_key};
 use crate::sequencer::tests::operator::{recover_turns, turn_log};
 use crate::tee::MockAttestor;
@@ -261,6 +266,48 @@ impl Authority {
     /// Error cases:
     /// - the sequencer has stopped
     pub(crate) async fn admits(&self, signer: AccountId) -> anyhow::Result<bool> {
-        Ok(self.admitted(signer).await?.is_some())
+        Ok(!self.admitted(signer).await?.is_empty())
     }
+}
+
+// On a log that records the operator's ML-DSA-65 key id, a delivery needs both halves of the pair in effect, and a
+// bundle signed with ECDSA alone is refused. A rotation that keeps the address and names another ML-DSA-65 key
+// brings its pair in once it is due, before a command applies it, whichever pair the node's config names.
+#[tokio::test]
+async fn a_hybrid_log_takes_deliveries_from_the_pair_in_effect_and_a_due_rotations() {
+    let mut h = crate::common::genesis::node_genesis(ProtocolVersion::V107, crate::common::start());
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let recorded = *h.engine.operator().expect("an operator");
+    let domain = CheckpointDomain { chain_id: recorded.chain_id, vault: recorded.vault };
+    let key = SigningKey::from_slice(&[crate::common::OPERATOR_SEED; 32]).unwrap();
+    assert_eq!(recorded.pq_key_id, Some(crate::admin::PqKey::twin(&key).public_key().key_id()));
+    let next_pq = crate::admin::PqKey::from_seed(&[0x52; 32]).unwrap();
+    let next = Operator { pq_key_id: Some(next_pq.public_key().key_id()), ..recorded };
+    let by_next =
+        full(1, "a").sign_with(domain, &crate::admin::AdminSigner::from_key(key.clone(), Some(next_pq))).await;
+    let by_next = by_next.unwrap();
+    // Whether `signed` reaches a node whose config names `configured`, at `at`.
+    let delivers = |engine: &engine_core::Engine, signed: &SignedBundle, configured: Operator, at: Millis| {
+        let admitted = log_admits(engine, recorded.address, configured, None, Some(at));
+        check_delivery(signed, domain, recorded.address, &admitted)
+    };
+
+    let classical = full(1, "a").sign_classical(domain, &key);
+    let refused = delivers(&h.engine, &classical, recorded, h.ts).unwrap_err();
+    assert!(format!("{refused:#}").contains("carries no ML-DSA-65 signature"), "{refused:#}");
+    delivers(&h.engine, &full(1, "a").sign(domain, &key), recorded, h.ts).unwrap();
+    assert!(delivers(&h.engine, &by_next, recorded, h.ts).is_err());
+
+    let rotation = AdminCommand::RotateOperator { address: recorded.address, pq_key_id: next.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    let due = h.ts + NOTICE_MS;
+    for configured in [recorded, next] {
+        assert_eq!(log_admits(&h.engine, recorded.address, configured, None, Some(due - 1)), [recorded]);
+        assert!(delivers(&h.engine, &by_next, configured, due - 1).is_err(), "the new pair before it is due");
+        assert_eq!(log_admits(&h.engine, recorded.address, configured, None, Some(due)), [recorded, next]);
+        delivers(&h.engine, &by_next, configured, due).unwrap();
+        delivers(&h.engine, &full(1, "a").sign(domain, &key), configured, due).unwrap();
+    }
+    assert!(log_admits(&h.engine, AccountId([7; 20]), recorded, None, Some(due)).is_empty());
 }

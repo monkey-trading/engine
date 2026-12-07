@@ -81,19 +81,24 @@ fn keygen_writes_an_owner_only_file_and_never_overwrites() {
     assert!(format!("{err:#}").contains("never overwrites"), "{err:#}");
 }
 
-/// `rotate-operator --pq-public-key` reads a key file's public key without its passphrase, or a file of base64.
+/// `rotate-operator --new-pq-key-file` names the key a key file holds, without its passphrase, and proves the operator
+/// holds it by opening it and signing: a file of the public key alone, or a wrong passphrase, proves nothing.
 #[test]
-fn a_public_key_reads_from_a_key_file_or_base64() {
+fn a_rotation_names_a_key_file_that_opens_and_signs() {
     let dir = crate::test_support::scratch_dir("pq-file-public");
     std::fs::create_dir_all(&dir).unwrap();
     let path = write_for_test(dir.as_path(), [0x42; 32], "a dev passphrase");
     let expected = PqKey::from_seed(&[0x42; 32]).unwrap().public_key().clone();
     assert_eq!(read_public_key(&path).unwrap(), expected);
+    let passphrase = dir.as_path().join("passphrase");
+    std::fs::write(&passphrase, "a dev passphrase\n").unwrap();
+    assert_eq!(prove_possession(&path, Some(&passphrase)).unwrap(), expected.key_id());
+    std::fs::write(&passphrase, "another passphrase\n").unwrap();
+    assert!(format!("{:#}", prove_possession(&path, Some(&passphrase)).unwrap_err()).contains("passphrase is wrong"));
     let text = dir.as_path().join("key.pub");
     std::fs::write(&text, format!("{}\n", BASE64.encode(expected.as_bytes()))).unwrap();
-    assert_eq!(read_public_key(&text).unwrap(), expected);
-    std::fs::write(&text, "not a key").unwrap();
     assert!(read_public_key(&text).is_err());
+    assert!(prove_possession(&text, Some(&passphrase)).is_err());
 }
 
 /// The published dev key file opens under its published passphrase to the ML-DSA-65 key whose seed is 32 bytes of

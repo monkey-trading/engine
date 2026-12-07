@@ -61,7 +61,10 @@ async fn set_against(skip_reads: u64, reject_in_events: bool) -> (anyhow::Result
         reject_in_events,
     });
     let operator = dev_config().operator().unwrap();
+    // The log records the dev operator's ML-DSA-65 key id, so the worker signs with both halves.
+    let recorded = json!({ "pq_key_id": operator.pq_key_id });
     let app = Router::new()
+        .route("/v1/operator", get(move || std::future::ready(Json(recorded.clone()))))
         .route("/v1/accounts/{address}/nonce", get(nonce))
         .route("/v1/admin", post(admin))
         .with_state(stand.clone());

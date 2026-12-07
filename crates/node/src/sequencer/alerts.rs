@@ -265,9 +265,6 @@ pub(super) fn alert_on(event: &Event) {
         Event::InstallationRefused { candidate, admin_key, reason } => {
             warn!(alert = "installation_refused", %candidate, %admin_key, "an installation keeps the key in effect: {reason}");
         }
-        Event::RotationRefused { admin_key, reason } => {
-            warn!(alert = "rotation_refused", %admin_key, "a signed rotation keeps the key in effect: {reason}");
-        }
         Event::TurnTakenRejected { reason } => {
             warn!(alert = "turn_take_refused", "this node's TurnTaken was refused: {reason}");
         }

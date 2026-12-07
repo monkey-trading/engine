@@ -13,6 +13,7 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
+use alloy::primitives::keccak256;
 use anyhow::{Context, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -157,17 +158,28 @@ pub(crate) fn read(path: &Path, passphrase: &Passphrase) -> anyhow::Result<PqKey
     Ok(key)
 }
 
-/// The public key a key file names, read without its passphrase, or the one a file of base64 holds, as
-/// `rotate-operator --pq-public-key` takes either.
+/// The public key a key file names, read without its passphrase, as `rotate-operator --new-pq-key-file` names it.
 /// Error cases:
-/// - the file cannot be read, or is neither
+/// - the file cannot be read, or is not a key file (see `parse`)
 pub(crate) fn read_public_key(path: &Path) -> anyhow::Result<PqPublicKey> {
-    if let Ok(file) = parse(path) {
-        return public_key(&file);
-    }
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let bytes = BASE64.decode(text.trim()).ok().and_then(|bytes| PqPublicKey::from_bytes(&bytes));
-    bytes.with_context(|| format!("{} is neither a key file nor base64 of an ML-DSA-65 public key", path.display()))
+    public_key(&parse(path)?)
+}
+
+/// The id of the ML-DSA-65 key in the key file `path`, once the key opens under its passphrase, `passphrase_file`'s
+/// first line or else the terminal's, and signs a digest that its public key verifies: a rotation names only a key
+/// the operator holds, since no handover could replace a pair nobody can open.
+/// Error cases:
+/// - the passphrase cannot be read, or the file does not open under it (see `read`)
+/// - the key's signature does not verify, which a sound key file never gives
+pub(crate) fn prove_possession(path: &Path, passphrase_file: Option<&Path>) -> anyhow::Result<B256> {
+    let passphrase = match passphrase_file {
+        Some(file) => Passphrase::from_file(file)?,
+        None => Passphrase::prompt(&format!("passphrase of the new key {}: ", path.display()))?,
+    };
+    let key = read(path, &passphrase).with_context(|| format!("opening {}", path.display()))?;
+    let (digest, id) = (keccak256(b"engine.operator-pq-key.possession"), key.public_key().key_id());
+    ensure!(key.sign(digest)?.verifies(id, digest), "the key in {} does not verify its own signature", path.display());
+    Ok(id)
 }
 
 /// `seed` encrypted for `public` under `passphrase` at scrypt cost `(log_n, r, p)`, as the file's JSON.

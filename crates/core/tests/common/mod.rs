@@ -174,9 +174,9 @@ impl Harness {
             Command::ApplyProposal(voted) => activates(&voted.command),
             _ => false,
         };
-        if hybrid && self.engine.operator().is_some_and(|operator| operator.pq_key_id.is_none()) {
+        if let Some(operator) = self.engine.operator().filter(|operator| hybrid && operator.pq_key_id.is_none()) {
             let pq_key_id = client::harness_pq_public().key_id();
-            self.admin(AdminCommand::SetOperatorPqKey { pq_key_id });
+            self.admin(AdminCommand::SetOperatorPqKey { address: operator.address, pq_key_id });
         }
     }
 

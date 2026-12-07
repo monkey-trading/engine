@@ -13,9 +13,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, ensure};
-use engine_core::Engine;
 use engine_core::auth::Operator;
-use engine_core::types::{AccountId, Millis};
+use engine_core::types::AccountId;
 use hpke::{Kem, Serializable};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -39,6 +38,9 @@ use crate::tee::Attestor;
 use crate::tee::sealing::Platform;
 use crate::tee::secrets::{Replaced, SecretStore};
 use crate::trusted_time::TrustedClock;
+
+mod admits;
+use admits::{check_delivery, log_admits};
 
 /// How long the accept loop waits after a failed accept, such as a full file table.
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
@@ -106,14 +108,17 @@ struct Deliveries {
 }
 
 impl Authority {
-    /// The operator, with any ML-DSA-65 key id the bundle must verify under too, whose address `signer` is, if it
-    /// may deliver now. An untrusted clock leaves a pending rotation not yet due: the host's clock must not bring a
-    /// key in early, and the recorded key still delivers.
+    /// The operators whose address `signer` is that may deliver now, each with any ML-DSA-65 key id the bundle must
+    /// verify under too: the pair in effect, and while a handover is due the pair it moves to, which may keep the
+    /// address and name another ML-DSA-65 key. An untrusted clock leaves a pending rotation not yet due: the host's
+    /// clock must not bring a key in early, and the recorded key still delivers.
     /// Error cases:
     /// - the sequencer has stopped
-    pub(crate) async fn admitted(&self, signer: AccountId) -> anyhow::Result<Option<Operator>> {
+    pub(crate) async fn admitted(&self, signer: AccountId) -> anyhow::Result<Vec<Operator>> {
         match self {
-            Authority::Configured(configured) => Ok((signer == configured.address).then_some(*configured)),
+            Authority::Configured(configured) => {
+                Ok(Vec::from_iter((signer == configured.address).then_some(*configured)))
+            }
             Authority::Log { tx, configured, installed, trusted } => {
                 let tx = tx.upgrade().ok_or_else(|| anyhow!("the node is stopping"))?;
                 let (now, configured, installed) = (trusted.now_ms(), *configured, *installed);
@@ -413,9 +418,7 @@ impl Deliveries {
         let authority = authority.borrow().clone();
         let admitted =
             timeout(MESSAGE_TIMEOUT, authority.admitted(signer)).await.context("the sequencer did not answer")??;
-        let operator =
-            admitted.with_context(|| format!("the bundle is signed by {signer}, not the operator key in effect"))?;
-        signed.check_signed_by(self.domain, &operator)?;
+        check_delivery(&signed, self.domain, signer, &admitted)?;
         ensure!(
             self.provider == TeeProvider::Mock || !is_published_operator(signer)?,
             "the bundle is signed by a published test key"
@@ -448,46 +451,6 @@ impl Deliveries {
         let _permit = self.quotes.acquire().await.expect("the quote limit is never closed");
         evidence::produce(&quoting, self.attestor.as_ref(), &self.platform, report_data).await
     }
-}
-
-/// The operator whose address `signer` is that may deliver to a node whose config names `configured`, by `engine`'s
-/// log at trusted time `now` (`Authority::Log`), if one may.
-fn log_admits(
-    engine: &Engine,
-    signer: AccountId,
-    configured: Operator,
-    installed: Option<RegistryOperator>,
-    now: Option<Millis>,
-) -> Option<Operator> {
-    let recorded = engine.operator().copied().unwrap_or(configured);
-    let (configured_pair, configured) = (configured, configured.address);
-    // Under elections each operator's secrets are its own, so a key the registry
-    // elects reaches into no other operator's enclave. That narrowing holds only
-    // while an election that governs the key is in force: one still handing the
-    // key over (the pending rotation is its), or one whose key the log records.
-    // An election the log moved on from is historical and narrows nothing, and
-    // with none recorded the key the log records stays in effect. A pending
-    // rotation to this node's own key names this node's operator the successor,
-    // as recovery reads it: during a promotion's notice the outgoing key still
-    // signs admin commands, but it reaches into no successor's enclave. So do an
-    // election still to take effect that names this node's key, waiting or the
-    // last behind them, and the registry's installation of this node's key,
-    // before the log's scan passes it.
-    // From `V88` the elections the last waits behind govern as the last does.
-    let election = engine.operator_election();
-    let governing = engine.election_governs_key();
-    // Under daily turns each member's node takes its own operator's delivery only, for as long as the
-    // turns hand the keys between members: drawn turns stand after rotation is turned off, until an
-    // installation ends them.
-    let turns = engine.rotation_by_election() && !engine.daily_turns().sets.is_empty();
-    let own_key_only = (election.rotation_enabled && governing)
-        || turns
-        || engine.operator_bounds().rotation.is_some_and(|r| r.address == configured)
-        || engine.awaited_election_keys().any(|key| key == configured)
-        || installed.and_then(|seated| seated.unscanned(engine)) == Some(configured);
-    let due = now.and_then(|now| engine.due_operator(now)).filter(|due| due.address == signer);
-    let admitted = if own_key_only { configured_pair } else { recorded };
-    (signer == admitted.address).then_some(admitted).or(due.filter(|_| !own_key_only))
 }
 
 #[cfg(test)]

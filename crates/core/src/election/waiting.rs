@@ -5,7 +5,8 @@
 
 use crate::election::{Election, SeatedCandidate};
 use crate::engine::Engine;
-use crate::operator_bounds::PendingRotation;
+use crate::event::Event;
+use crate::operator_bounds::{PendingRotation, election_refused};
 use crate::types::{AccountId, Millis};
 
 impl Engine {
@@ -14,7 +15,7 @@ impl Engine {
     /// the staking mirror's finalised frontier has reached, or `Some(None)` when that key is the one in
     /// effect. `None` while no waiting election's time has come, so `due_rotation` reads the pending
     /// rotation as before `V88`.
-    pub(super) fn due_waiting_key(&self, ts: Millis) -> Option<Option<PendingRotation>> {
+    pub(crate) fn due_waiting_key(&self, ts: Millis) -> Option<Option<PendingRotation>> {
         let due = |election: &&Election| self.taken_effect_by(election, ts);
         self.operator_election.waiting.first().filter(due)?;
         let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
@@ -33,19 +34,34 @@ impl Engine {
     pub(crate) fn advance_waiting_elections(&mut self, ts: Millis) {
         let waiting = &self.operator_election.waiting;
         let taken = waiting.iter().take_while(|election| self.taken_effect_by(election, ts)).count();
-        let Some(seated) = taken.checked_sub(1).and_then(|latest| waiting.get(latest).copied()) else { return };
-        self.operator_election.waiting = self.operator_election.waiting.split_off(taken);
-        self.operator_election.seated =
-            Some(SeatedCandidate { candidate: seated.candidate, admin_key: seated.admin_key });
+        if taken == 0 {
+            return;
+        }
         let operator = self.operator.expect("an election is recorded beside an operator");
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address was refused
+        // when its time came (`refused_due_elections`): its candidate takes no seat, and it is not handed over to again.
+        let refusing = self.refuses_address_only_handovers();
+        let refused = |election: &Election| refusing && election.admin_key != operator.address;
+        if let Some(seated) = waiting[..taken].iter().rev().find(|election| !refused(election)) {
+            self.operator_election.seated =
+                Some(SeatedCandidate { candidate: seated.candidate, admin_key: seated.admin_key });
+        }
+        self.operator_election.waiting = self.operator_election.waiting.split_off(taken);
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
-        // Once the operator's ML-DSA-65 key id is recorded, an election whose time has come was refused, not seated
-        // with its key, and is not handed over to again.
-        let refused = |next: &Election| operator.pq_key_id.is_some() && self.taken_effect_by(next, ts);
-        let operator = operator.address;
+        let refused = |next: &Election| refused(next) && self.taken_effect_by(next, ts);
         self.operator_bounds.rotation = next
-            .filter(|next| !next.cancelled && next.admin_key != operator && !refused(next))
+            .filter(|next| !next.cancelled && next.admin_key != operator.address && !refused(next))
             .map(|next| PendingRotation { address: next.admin_key, effective_at: next.effective_at, pq_key_id: None });
+    }
+
+    /// The refusals of the elections whose time has come by `ts`, the waiting ones in turn and the last behind them,
+    /// that name another address than the operator's: once its ML-DSA-65 key id is recorded none hands the key over.
+    pub(crate) fn refused_due_elections(&self, ts: Millis) -> Vec<Event> {
+        let operator = self.operator.map(|operator| operator.address);
+        let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
+        let due =
+            elections.filter(|election| !election.cancelled).take_while(|election| self.taken_effect_by(election, ts));
+        due.filter(|election| Some(election.admin_key) != operator).map(election_refused).collect()
     }
 
     /// Whether an election governs the operator key: one handing it over, as the pending rotation is

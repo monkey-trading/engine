@@ -50,6 +50,7 @@ pub use crate::operator_bounds::notices::{NOTICE_USE_MS, lapse_of};
 pub(crate) mod rollover;
 mod rotation;
 pub use rotation::PendingRotation;
+pub(crate) use rotation::{ZERO_ID, election_refused};
 
 /// How long before a rate change or an operator rotation takes effect it is logged: seven days.
 pub const NOTICE_MS: Millis = 7 * 24 * 60 * 60 * 1000;

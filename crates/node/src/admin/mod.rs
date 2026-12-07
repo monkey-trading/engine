@@ -13,7 +13,7 @@ mod benchmark_feed;
 mod benchmark_watch;
 mod binary_vol;
 mod call;
-pub(crate) use call::{NodeApi, call, submit};
+pub(crate) use call::{NodeApi, call, recorded_identity, submit};
 mod command;
 mod input;
 mod keys;
@@ -233,14 +233,18 @@ pub enum AdminAction {
         effective_at: DateTime<Utc>,
     },
     /// Rotate the operator key to the key at `address` (from V35), and, once the log records the operator's
-    /// ML-DSA-65 key, to the ML-DSA-65 key `--pq-public-key` holds, which may replace that half alone. The old pair
+    /// ML-DSA-65 key, to the ML-DSA-65 key in `--new-pq-key-file`, which may replace that half alone. The old pair
     /// signs nothing from seven days after the rotation is logged; sign later commands with `--rotated` and the
     /// new pair.
     RotateOperator {
         address: AccountId,
-        /// A file holding the new ML-DSA-65 public key in base64, as `pq-keygen` prints it.
+        /// The new ML-DSA-65 key's file, as `pq-keygen` wrote it. The command opens it under its passphrase and
+        /// checks the key signs, so that the rotation names a key the operator holds.
         #[arg(long)]
-        pq_public_key: Option<PathBuf>,
+        new_pq_key_file: Option<PathBuf>,
+        /// A file whose first line is the new key file's passphrase, read in place of the terminal.
+        #[arg(long, requires = "new_pq_key_file")]
+        new_pq_passphrase_file: Option<PathBuf>,
     },
     /// Write a new ML-DSA-65 key for the operator into `out`, encrypted under a passphrase the terminal asks for
     /// twice (or `--pq-passphrase-file` holds), and print its public key, for `operator.pq_public_key`, and its id.
@@ -418,8 +422,10 @@ async fn run_configured(
     cfg: NodeConfig,
 ) -> anyhow::Result<AdminRequest> {
     let (signer, operator) = args.signer(&cfg, env).await?;
-    if let AdminAction::RotateOperator { address, pq_public_key } = &args.action {
-        let pq_key_id = pq_public_key.as_deref().map(pq_file::read_public_key).transpose()?.map(|key| key.key_id());
+    if let AdminAction::RotateOperator { address, new_pq_key_file, new_pq_passphrase_file } = &args.action {
+        let new_pq = new_pq_key_file.as_deref();
+        let pq_key_id =
+            new_pq.map(|file| pq_file::prove_possession(file, new_pq_passphrase_file.as_deref())).transpose()?;
         cfg.refuse_rotation_to_test_key(*address, pq_key_id)?;
     }
     let node = NodeApi { url: args.node, pin: args.pin.context("--pin is required for this command")? };
@@ -439,7 +445,8 @@ async fn run_configured(
     }
     let path = format!("/v1/accounts/{}/nonce", operator.address);
     let input::NonceView { next_nonce } = call(&node, Method::GET, &path, None).await?;
-    let req = signer.sign_admin(&operator, command, next_nonce, clock() + EXPIRES_IN_MS).await?;
+    let identity = recorded_identity(&node, &operator).await?;
+    let req = signer.sign_admin(&identity, command, next_nonce, clock() + EXPIRES_IN_MS).await?;
     println!("{}", serde_json::to_string(&req)?);
     let events = submit(&node, &req).await?;
     println!("{}", serde_json::to_string(&events)?);

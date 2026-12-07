@@ -1,7 +1,7 @@
-//! Once the operator's ML-DSA-65 key id is recorded, a handover to another address that names no ML-DSA-65 key id
-//! is refused when it comes due, whether it was pending from before the activation or mirrored after it: a signed
-//! rotation, an election, waiting ones included, an installation and a turn. The key in effect and its id stay,
-//! and the pair still signs.
+//! From `V108`, once the operator's ML-DSA-65 key id is recorded, a handover to another address that names no
+//! ML-DSA-65 key id is refused when it comes due: an election, waiting ones included, an installation and a turn,
+//! assigned before the activation or after it. The key in effect and its id stay, and the pair still signs. No signed
+//! rotation is refused so: `V108` cannot activate over a pending one.
 
 use engine_core::command::{AdminCommand, Command};
 use engine_core::election::{RegistryElection, RegistryInstallation};
@@ -22,37 +22,50 @@ const REGISTRY_NOTICE_MS: Millis = NOTICE_MS + DAY_MS;
 /// The seeds of the admin keys the handovers name.
 const FIRST_SEED: u8 = 0x66;
 const SECOND_SEED: u8 = 0x68;
+/// The candidate an election seats under the incumbent's key before the activation.
+const INCUMBENT: AccountId = AccountId([0x77; 20]);
 const REASON: &str = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded";
 
+// No signed rotation naming an address alone is ever refused when due: `V108` cannot activate over one pending, as
+// the id it needs is not recorded while a rotation is pending, and once the id is recorded a rotation names a pair.
 #[test]
-fn a_signed_rotation_to_an_address_alone_pending_across_the_activation_is_refused_when_due() {
+fn v108_cannot_activate_over_a_pending_address_only_rotation_and_does_once_it_applies() {
     let mut h = at_v107();
     let next = key(FIRST_SEED);
-    assert_eq!(
-        h.operate(AdminCommand::RotateOperator { address: next, pq_key_id: None }).first(),
-        Some(&Event::AdminApplied)
-    );
-    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let rotation = AdminCommand::RotateOperator { address: next, pq_key_id: None };
+    assert_eq!(h.operate(rotation).first(), Some(&Event::AdminApplied));
+    let pq_key_id = harness_pq_public().key_id();
+    let record = |address| Command::Admin(AdminCommand::SetOperatorPqKey { address, pq_key_id });
+    let activation = Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let refusals = [
+        "an ML-DSA-65 key id is not recorded while a rotation is pending",
+        "protocol V108 needs the operator's ML-DSA-65 key id recorded first",
+    ];
+    for (cmd, reason) in [record(operator().address), activation.clone()].into_iter().zip(refusals) {
+        assert_eq!(crate::rejection(&crate::raw(&mut h, cmd)), reason);
+    }
+    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V107);
+
+    // Once the rotation applies, the id records beside the address it gave the key, and `V108` activates.
     h.advance(NOTICE_MS);
-    let events = h.cmd(Command::Tick);
-    assert_eq!(events.first(), Some(&Event::RotationRefused { admin_key: next, reason: REASON.into() }), "{events:?}");
-    kept(&mut h);
-    assert_eq!(signed_by(&mut h, FIRST_SEED), Some(Event::AdminRejected { reason: "invalid signature".into() }));
-    // Refused once: the handover is gone.
-    assert!(h.engine.operator_bounds().rotation.is_none());
-    assert!(!h.cmd(Command::Tick).iter().any(|event| matches!(event, Event::RotationRefused { .. })));
+    h.cmd(Command::Tick);
+    assert_eq!(h.engine.operator().map(|operator| operator.address), Some(next));
+    for cmd in [record(next), activation] {
+        assert_eq!(crate::raw(&mut h, cmd).first(), Some(&Event::AdminApplied));
+    }
+    assert_eq!(h.engine.protocol_version(), ProtocolVersion::V108);
 }
 
 #[test]
 fn a_waiting_election_and_the_one_behind_it_are_each_refused_at_their_time() {
     let mut h = rotating();
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
     // The first election waits for its time; the registry elects a second the mirror reaches before the first's
     // frontier, which waits behind it (`V88`).
     let first_at = h.ts + REGISTRY_NOTICE_MS;
     elect(&mut h, 1, FIRST_SEED, first_at);
     let now = h.ts;
     finalised(&mut h, now);
-    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
     h.advance_to(first_at + 60_000);
     let second_at = first_at + REGISTRY_NOTICE_MS;
     elect(&mut h, 2, SECOND_SEED, second_at);
@@ -86,6 +99,47 @@ fn a_waiting_election_and_the_one_behind_it_are_each_refused_at_their_time() {
 }
 
 #[test]
+fn elections_due_together_are_each_refused_and_the_incumbents_candidate_keeps_its_seat() {
+    let mut h = rotating();
+    // An election naming the key in effect seats its candidate under the incumbent's key.
+    let seated_at = h.ts + REGISTRY_NOTICE_MS;
+    let incumbent = RegistryElection {
+        epoch: 1,
+        candidate: INCUMBENT,
+        admin_key: operator().address,
+        effective_at: seated_at,
+        block: h.log.len() as u64,
+        chain_ref: "0xelect:1".into(),
+    };
+    assert!(matches!(h.cmd(Command::ElectOperator(incumbent)).last(), Some(Event::OperatorElected { .. })));
+    h.advance_to(seated_at);
+    finalised(&mut h, seated_at);
+    h.cmd(Command::Tick);
+    assert_eq!(h.engine.operator_candidate(), Some(INCUMBENT));
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+
+    // Two elections, the first waiting behind the second, whose times both come by one command: each is refused,
+    // in turn, and the operator's share and time in office stay with the incumbent's candidate.
+    assert_eq!(
+        due_together(&mut h, [(2, FIRST_SEED), (3, SECOND_SEED)]),
+        [refusal(2, FIRST_SEED), refusal(3, SECOND_SEED)]
+    );
+    kept(&mut h);
+    assert_eq!(h.engine.operator_candidate(), Some(INCUMBENT));
+    let before = served(&h, INCUMBENT);
+    h.advance(60_000);
+    assert!(!h.cmd(Command::Tick).iter().any(|event| matches!(event, Event::ElectionRefused { .. })));
+    assert!(served(&h, INCUMBENT) > before, "the incumbent's candidate serves on");
+    for other in [operator().address, candidate(FIRST_SEED), candidate(SECOND_SEED)] {
+        assert_eq!(served(&h, other), 0, "{other} serves no time");
+    }
+    // When the later one names the key in effect, only the first is refused, and the later one's candidate is seated.
+    assert_eq!(due_together(&mut h, [(4, FIRST_SEED), (5, OPERATOR_SEED)]), [refusal(4, FIRST_SEED)]);
+    kept(&mut h);
+    assert_eq!(h.engine.operator_candidate(), Some(candidate(OPERATOR_SEED)));
+}
+
+#[test]
 fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
     let mut h = Harness::staking(f("1000000"), DAY_MS, 3 * DAY_MS);
     install_expect(&mut h, ceilings());
@@ -113,14 +167,7 @@ fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
 #[test]
 fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     let mut h = rotating();
-    let members = [FIRST_SEED, SECOND_SEED]
-        .into_iter()
-        .map(|seed| SetMember { candidate: candidate(seed), admin_key: key(seed), weight: TokenUnits(50) })
-        .collect();
-    let set_at = h.ts + NOTICE_MS + 60_000;
-    let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
-    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at: set_at, quorum: true, members, block, chain_ref };
-    assert!(matches!(h.cmd(Command::AdoptRotationSet(set)).last(), Some(Event::RotationSetAdopted { .. })));
+    let set_at = adopt_set(&mut h);
     // Mirrored before the set takes effect, so votes do not yet govern the activation.
     let turn = (0..).find(|turn| boundary(*turn).unwrap() > set_at + DAY_MS).unwrap();
     h.advance_to(set_at - 60_000);
@@ -137,6 +184,22 @@ fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     assert!(h.engine.daily_turns().assigned.is_empty());
 }
 
+#[test]
+fn before_the_activation_a_turn_naming_another_address_moves_the_key_without_the_recorded_id() {
+    let mut h = rotating();
+    let set_at = adopt_set(&mut h);
+    let turn = (0..).find(|turn| boundary(*turn).unwrap() > set_at + DAY_MS).unwrap();
+    h.advance_to(set_at - 60_000);
+    assert!(matches!(assign(&mut h, turn, FIRST_SEED).last(), Some(Event::TurnAssigned { .. })));
+    // The id is recorded, but `V108` is not active, as when its activation is refused after the id.
+    h.admin(crate::set_pq(harness_pq_public().key_id()));
+    h.advance_to(boundary(turn).unwrap());
+    let events = h.cmd(Command::Tick);
+    assert!(!events.iter().any(|event| matches!(event, Event::TurnRefused { .. })), "{events:?}");
+    let moved = h.engine.operator().map(|operator| (operator.address, operator.pq_key_id));
+    assert_eq!(moved, Some((key(FIRST_SEED), None)));
+}
+
 // ── Helpers ──
 
 /// A staking harness at `V107` with rotation on and no set, so the operator activates the next version itself.
@@ -147,6 +210,42 @@ fn rotating() -> Harness {
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
     h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
     h
+}
+
+/// Mirrors two elections, of the candidates and keys the `(epoch, seed)` pairs name, the first waiting behind the
+/// second, then reaches both their times in one command, returning its refusals.
+fn due_together(h: &mut Harness, [(first, first_seed), (second, second_seed)]: [(u64, u8); 2]) -> Vec<Event> {
+    let first_at = h.ts + REGISTRY_NOTICE_MS;
+    elect(h, first, first_seed, first_at);
+    elect(h, second, second_seed, first_at + 60_000);
+    h.advance_to(first_at + 60_000);
+    finalised(h, first_at + 60_000);
+    h.cmd(Command::Tick).into_iter().filter(|event| matches!(event, Event::ElectionRefused { .. })).collect()
+}
+
+/// The refusal of the election at `epoch` of the candidate and key `seed` names.
+fn refusal(epoch: u64, seed: u8) -> Event {
+    Event::ElectionRefused { epoch, candidate: candidate(seed), admin_key: key(seed), reason: REASON.into() }
+}
+
+/// Adopts set 1, of the members `FIRST_SEED` and `SECOND_SEED` name, in effect a notice and a minute on, and returns
+/// when.
+fn adopt_set(h: &mut Harness) -> Millis {
+    let members = [FIRST_SEED, SECOND_SEED]
+        .into_iter()
+        .map(|seed| SetMember { candidate: candidate(seed), admin_key: key(seed), weight: TokenUnits(50) })
+        .collect();
+    let set_at = h.ts + NOTICE_MS + 60_000;
+    let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
+    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at: set_at, quorum: true, members, block, chain_ref };
+    assert!(matches!(h.cmd(Command::AdoptRotationSet(set)).last(), Some(Event::RotationSetAdopted { .. })));
+    set_at
+}
+
+/// The time `account` has served in office in the open staking epoch.
+fn served(h: &Harness, account: AccountId) -> Millis {
+    let office = h.engine.staking().and_then(|staking| staking.office.as_ref()).expect("time in office counts");
+    office.served.get(&account).copied().unwrap_or(0)
 }
 
 /// Asserts the harness operator's pair is still in effect, and signs.

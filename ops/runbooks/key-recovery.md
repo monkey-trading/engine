@@ -248,9 +248,9 @@ rotation off, and with no election waiting to take effect, the old key signs the
    ```
 
    Once the log records the operator's ML-DSA-65 key id, a rotation names a pair, and the engine
-   refuses one that names an address alone. Add `--pq-public-key <new key file>` after the address,
-   where `<new key file>` is the ML-DSA-65 key file that `pq-keygen` wrote for the new pair, and
-   sign with both halves of the pair in effect. To replace only the ML-DSA-65 key, keep the address
+   refuses one that names an address alone. Add `--new-pq-key-file <new key file>` after the
+   address, where `<new key file>` is the ML-DSA-65 key file that `pq-keygen` wrote for the new
+   pair, whose passphrase the command asks for, and sign with both halves of the pair in effect. To replace only the ML-DSA-65 key, keep the address
    in effect, as [Rotating to a replacement key](operator-pq-key.md#rotating-to-a-replacement-key)
    describes.
 
@@ -336,8 +336,8 @@ Use this section when no copy of the operator key remains. Keep two copies of th
 places, so that this does not happen. For a pair, that holds for each half, and for the ML-DSA-65
 key file's passphrase.
 
-Once the log records the operator's ML-DSA-65 key id, neither path below can seat a new key. The
-engine refuses an installation or an election that names an admin key without an ML-DSA-65 key id,
+Once the log activates V108 with the operator's ML-DSA-65 key id, neither path below can seat a new
+key. The engine refuses an installation or an election that names an admin key without an ML-DSA-65 key id,
 under `installation_refused` or `election_refused`, and on V108 every installation and election
 names none. Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then leaves the
 log with no key that can sign an administrative instruction. The recovery is a backup, as

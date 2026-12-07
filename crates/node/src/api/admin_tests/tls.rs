@@ -1,5 +1,5 @@
-//! `engine admin` against a live node over TLS: the IPv6 literal target and the pinned-key
-//! refusal.
+//! `engine admin` against a live node over TLS: the IPv6 literal target, the pinned-key refusal, and the identity
+//! it signs with.
 
 use super::*;
 
@@ -23,4 +23,21 @@ async fn engine_admin_refuses_a_node_whose_tls_key_is_not_the_pinned_one() {
     let err = admin::run_with_clock(Cli::try_parse_from(argv).unwrap().args, key, || NOW).await.unwrap_err();
     assert!(format!("{err:#}").contains("not the pinned one"), "{err:#}");
     assert!(admin_entries(&node.entries()).is_empty());
+}
+
+// `engine admin` signs with the identity the log records: the ECDSA key alone until the log records the operator's
+// ML-DSA-65 key id, though the config names the key, since the engine refuses an ML-DSA-65 half it expects none of,
+// and both halves once it does.
+#[tokio::test]
+async fn engine_admin_signs_with_the_ecdsa_key_alone_until_the_log_records_the_id() {
+    for (node, hybrid) in
+        [(Node::classical("cli-classical").await, false), (Node::start_on("cli-hybrid", true).await, true)]
+    {
+        let url = format!("https://{}", node.serve().await);
+        let key = crate::test_support::dev_operator_env();
+        let args = node.args(&url, &["set-reduce-only", "true", "--market", "1"]);
+        let request = admin::run_with_clock(args, key, || NOW).await.unwrap();
+        assert_eq!(request.auth.pq.is_some(), hybrid);
+        assert!(replay(&node.entries()).unwrap().engine.markets()[&1].reduce_only, "hybrid {hybrid}");
+    }
 }

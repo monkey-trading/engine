@@ -177,6 +177,11 @@ impl Bundle {
 }
 
 impl SignedBundle {
+    /// Whether this bundle carries an ML-DSA-65 half over its typed data, as an operator with an ML-DSA-65 key signs.
+    pub fn carries_pq(&self) -> bool {
+        self.typed && self.pq.is_some()
+    }
+
     /// The key whose ECDSA signature this bundle carries for `domain`.
     /// Error cases:
     /// - the signature is malformed or recovers no key

@@ -343,7 +343,6 @@ pub fn every_event() -> Vec<Event> {
             reason: "no ML-DSA-65 key id".into(),
         },
         Event::InstallationRefused { candidate: account, admin_key: account, reason: "no ML-DSA-65 key id".into() },
-        Event::RotationRefused { admin_key: account, reason: "no ML-DSA-65 key id".into() },
         Event::RotationSetAdopted { set: 1, epoch: 3, effective_at: 1_793_000_000_000 },
         Event::TurnAssigned {
             turn: 20_754,

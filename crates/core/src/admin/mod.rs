@@ -215,11 +215,11 @@ impl Engine {
                     return Err("the operator is already recorded".into());
                 }
                 if operator.pq_key_id == Some(crate::eip712::B256::ZERO) {
-                    return Err("an ML-DSA-65 key id is nonzero".into());
+                    return Err(crate::operator_bounds::ZERO_ID.into());
                 }
                 self.operator = Some(*operator);
             }
-            AdminCommand::SetOperatorPqKey { pq_key_id } => self.set_operator_pq_key(*pq_key_id)?,
+            AdminCommand::SetOperatorPqKey { address, pq_key_id } => self.set_operator_pq_key(*address, *pq_key_id)?,
             AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. } => {
                 let starts_finality = version.supports_deposit_finality() && !self.deposit_finality_enabled();
                 let migration = matches!(cmd, AdminCommand::ActivateCustodyFinality { .. });

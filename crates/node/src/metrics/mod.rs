@@ -380,9 +380,6 @@ impl Metrics {
             Event::InstallationRefused { .. } => {
                 rejection("installation_refused", "other");
             }
-            Event::RotationRefused { .. } => {
-                rejection("rotation_refused", "other");
-            }
             Event::TurnTakenRejected { .. } => {
                 rejection("turn_take_refused", "other");
             }

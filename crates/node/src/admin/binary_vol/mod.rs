@@ -222,7 +222,8 @@ impl<C: Fn() -> Millis> Signer<'_, C> {
         let NonceView { next_nonce } = call(self.node, Method::GET, &path, None).await?;
         let expires_at = (self.clock)().checked_add(EXPIRES_IN_MS).context("signing time overflows")?;
         let command = AdminCommand::SetBinaryVol(VolChange { underlying: market, level_bps });
-        let request = self.admin.sign_admin(self.operator, command, next_nonce, expires_at).await?;
+        let identity = crate::admin::recorded_identity(self.node, self.operator).await?;
+        let request = self.admin.sign_admin(&identity, command, next_nonce, expires_at).await?;
         let events = submit(self.node, &request).await?;
         if let Some(reason) = events.iter().find_map(|event| match event {
             Event::AdminRejected { reason } => Some(reason),

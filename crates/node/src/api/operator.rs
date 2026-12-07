@@ -5,6 +5,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use engine_core::Engine;
+use engine_core::eip712::B256;
 use engine_core::election::Election;
 use engine_core::operator_bounds::PendingRotation;
 use engine_core::turns::{SetMember, TurnAssignment};
@@ -24,6 +25,9 @@ pub(super) struct OperatorView {
     /// The key whose signed admin commands apply now: the one the log records, or before it records
     /// one, the configured key.
     operator: AccountId,
+    /// From `V108`, the id of the ML-DSA-65 key the log records beside `operator`, which signs every admin command
+    /// with it; `None` while the log records none.
+    pq_key_id: Option<B256>,
     /// The key that takes over at its `effective_at`, by an election or, while rotation is off, a
     /// signed rotation.
     pending_rotation: Option<PendingRotation>,
@@ -113,6 +117,7 @@ pub(super) async fn operator(
                 let view = |assignment: TurnAssignment| TurnView { taken: taken(&assignment), assignment };
                 OperatorView {
                     operator: e.operator().map_or(configured, |operator| operator.address),
+                    pq_key_id: e.operator().and_then(|operator| operator.pq_key_id),
                     pending_rotation: e.operator_bounds().rotation,
                     rotation_enabled: e.operator_election().rotation_enabled,
                     last_election: e.operator_election().last,

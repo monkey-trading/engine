@@ -385,7 +385,7 @@ impl Engine {
     pub fn due_operator(&self, ts: Millis) -> Option<Operator> {
         let operator = self.operator?;
         let due = self.due_key(ts)?;
-        let refused = operator.pq_key_id.is_some() && due.pq_key_id.is_none();
+        let refused = self.refuses_address_only_handovers() && due.pq_key_id.is_none();
         (!refused).then_some(Operator { address: due.address, pq_key_id: due.pq_key_id, ..operator })
     }
 
@@ -399,7 +399,11 @@ impl Engine {
             return;
         }
         let Some(last) = self.operator_election.last.filter(|last| !last.cancelled) else { return };
-        if self.has_taken_effect(&last) {
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address is refused,
+        // and its candidate takes no seat.
+        let refused = self.refuses_address_only_handovers()
+            && self.operator.is_some_and(|operator| operator.address != last.admin_key);
+        if self.has_taken_effect(&last) && !refused {
             let seated = SeatedCandidate { candidate: last.candidate, admin_key: last.admin_key };
             self.operator_election.seated = Some(seated);
         }

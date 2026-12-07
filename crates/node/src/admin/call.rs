@@ -1,7 +1,9 @@
 //! `engine admin`'s calls to a node's API: HTTP/1.1 over TLS pinned to the node's attested key.
 
 use anyhow::{Context, bail};
+use engine_core::auth::Operator;
 use engine_core::command::AdminRequest;
+use engine_core::eip712::B256;
 use engine_core::event::Event;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -17,6 +19,30 @@ use crate::admin::{CALL_TIMEOUT, input, tls};
 pub(crate) struct NodeApi {
     pub url: Uri,
     pub pin: [u8; 32],
+}
+
+/// What `GET /v1/operator` says of the operator in effect, as far as signing needs it.
+#[derive(serde::Deserialize)]
+struct OperatorRead {
+    pq_key_id: Option<B256>,
+}
+
+/// `operator` as the node's log has it now, the identity every admin command is signed with: with its ML-DSA-65 key
+/// id once the log records the operator's, and with none before, as the engine refuses an ML-DSA-65 half it expects
+/// none of.
+/// Error cases:
+/// - see `call`
+/// - the log records an id, and `operator` names none: the signer holds no ML-DSA-65 key file
+pub(crate) async fn recorded_identity(node: &NodeApi, operator: &Operator) -> anyhow::Result<Operator> {
+    let OperatorRead { pq_key_id } = call(node, Method::GET, "/v1/operator", None).await?;
+    match (pq_key_id, operator.pq_key_id) {
+        (None, _) => Ok(Operator { pq_key_id: None, ..*operator }),
+        (Some(id), None) => bail!(
+            "the log records the operator's ML-DSA-65 key {id}, which signs every command beside the ECDSA key: pass \
+             --pq-key-file, or set OPERATOR_PQ_KEY_FILE"
+        ),
+        (Some(_), Some(_)) => Ok(*operator),
+    }
 }
 
 /// Posts a signed admin request to the node and returns the events it produced.

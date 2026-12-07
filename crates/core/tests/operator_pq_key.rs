@@ -30,7 +30,7 @@ fn v108_activates_only_once_the_operators_ml_dsa_key_id_is_recorded() {
 
     let pq_key_id = harness_pq_public().key_id();
     let events = raw(&mut h, Command::Admin(set_pq(B256::ZERO)));
-    assert_eq!(rejection(&events), "an ML-DSA-65 key id is nonzero");
+    assert_eq!(rejection(&events), "an ML-DSA-65 key id must be nonzero");
     // The operator cannot sign the id in: the node alone records it, from its config.
     let signed = Client { expires_at: h.ts + 60_000, ..Client::operator() }.admin(0, set_pq(pq_key_id));
     assert_eq!(rejection(&h.cmd(signed)), "the operator may not send this command");
@@ -41,6 +41,21 @@ fn v108_activates_only_once_the_operators_ml_dsa_key_id_is_recorded() {
     );
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
     assert_eq!(h.engine.operator().and_then(|operator| operator.pq_key_id), Some(pq_key_id));
+}
+
+#[test]
+fn the_ml_dsa_key_id_pairs_only_with_the_operator_in_effect_and_no_rotation_pending() {
+    let mut h = at_v107();
+    let pq_key_id = harness_pq_public().key_id();
+    let next = Client::new(0x66).account;
+    let other = AdminCommand::SetOperatorPqKey { address: next, pq_key_id };
+    let reason = rejection(&raw(&mut h, Command::Admin(other)));
+    assert!(reason.starts_with("the ML-DSA-65 key id pairs with"), "{reason}");
+    let events = h.operate(AdminCommand::RotateOperator { address: next, pq_key_id: None });
+    assert_eq!(events.first(), Some(&Event::AdminApplied));
+    let reason = rejection(&raw(&mut h, Command::Admin(set_pq(pq_key_id))));
+    assert_eq!(reason, "an ML-DSA-65 key id is not recorded while a rotation is pending");
+    assert_eq!(h.engine.operator().and_then(|operator| operator.pq_key_id), None);
 }
 
 #[test]
@@ -216,7 +231,7 @@ pub(crate) fn rejection(events: &[Event]) -> String {
 }
 
 fn set_pq(pq_key_id: B256) -> AdminCommand {
-    AdminCommand::SetOperatorPqKey { pq_key_id }
+    AdminCommand::SetOperatorPqKey { address: operator().address, pq_key_id }
 }
 
 /// The digest `signer` signs `command` over with `nonce`.

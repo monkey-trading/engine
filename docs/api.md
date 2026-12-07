@@ -1976,6 +1976,7 @@ that the engine enforces.
 | Field | Meaning |
 | --- | --- |
 | `operator` | The key whose signed administrative commands apply now. |
+| `pq_key_id` | The id of the ML-DSA-65 key that the log records beside `operator`, which signs every administrative command with it, or `null` while the log records none. A command carries an ML-DSA-65 signature only while this is set. |
 | `pending_rotation` | A key that takes over at its `effective_at`, with its ML-DSA-65 key's id in `pq_key_id` when the rotation names one, or `null`. |
 | `rotation_enabled` | Whether the operator registry's elections and daily turns choose the operator. |
 | `last_election` | The registry's last election, or `null`. |

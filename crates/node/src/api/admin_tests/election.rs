@@ -84,7 +84,7 @@ async fn the_operator_route_reports_the_key_its_pending_rotation_and_the_last_el
         (
             StatusCode::OK,
             serde_json::json!({
-                "operator": operator, "pending_rotation": null, "rotation_enabled": false, "last_election": null,
+                "operator": operator, "pq_key_id": null, "pending_rotation": null, "rotation_enabled": false, "last_election": null,
                 "rotation_set": null, "next_rotation_set": null, "turn": null, "next_turn": null, "turns": no_turns(),
                 "enclave": enclave,
             })
@@ -101,6 +101,7 @@ async fn the_operator_route_reports_the_key_its_pending_rotation_and_the_last_el
             StatusCode::OK,
             serde_json::json!({
                 "operator": operator,
+                "pq_key_id": null,
                 "pending_rotation": { "address": elected, "effective_at": effective_at },
                 "rotation_enabled": true,
                 "last_election": {

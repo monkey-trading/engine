@@ -448,7 +448,6 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::ElectionRejected { .. }
         | Event::ElectionRefused { .. }
         | Event::InstallationRefused { .. }
-        | Event::RotationRefused { .. }
         | Event::RotationSetAdopted { .. }
         | Event::TurnAssigned { .. }
         | Event::TurnRefused { .. }

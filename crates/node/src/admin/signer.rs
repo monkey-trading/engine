@@ -128,8 +128,9 @@ impl AdminSigner {
         Ok(Signed { ecdsa, pq })
     }
 
-    /// `command` signed for `operator`'s domain, with `nonce`, to expire at `expires_at`: both halves when the
-    /// signer has an ML-DSA-65 key.
+    /// `command` signed for `operator`'s domain, with `nonce`, to expire at `expires_at`: both halves when `operator`
+    /// names an ML-DSA-65 key id, as the log records it (`recorded_identity`), and the ECDSA half alone when it names
+    /// none, which the engine requires.
     /// Error cases:
     /// - see `sign_typed`
     pub(crate) async fn sign_admin(
@@ -142,6 +143,7 @@ impl AdminSigner {
         let domain = eip712::domain(operator.chain_id, operator.vault);
         let (separator, struct_hash) = eip712::admin_typed_hashes(&domain, &command, nonce, expires_at);
         let Signed { ecdsa, pq } = self.sign_typed(separator, struct_hash).await?;
+        let pq = pq.filter(|_| operator.pq_key_id.is_some());
         Ok(AdminRequest { command, auth: RequestAuth { nonce, expires_at, signature: ecdsa, pq } })
     }
 }
