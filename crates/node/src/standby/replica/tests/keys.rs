@@ -16,7 +16,7 @@ async fn a_substituted_ml_dsa_key_is_refused_once_the_checked_key_is_expected() 
         Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer(), [signer()].into(), None, |_| {}).unwrap();
     assert!(follower.replica().seals(&signer()), "the copy holds the signer's seals");
     assert!(!follower.replica.expect(signer(), Some(checked.clone())), "the checked key stood on substituted seals");
-    let records = (None, None, None, None, vec![(signer(), Some(checked))]);
+    let records = (None, None, None, None, vec![(signer(), Some(checked))], None);
     let refused = Follower::open_pinned(
         &dir,
         SEGMENT_COMMANDS,

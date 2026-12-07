@@ -76,6 +76,7 @@ impl Building {
                     offset == *at && matches!(entry, LogEntry::Checkpoint(held) if held == checkpoint),
                     "the copy holds another entry at {at} than the snapshot's checkpoint"
                 );
+                self.replica.journal_at(offset, entry);
                 self.toward = None;
                 Ok(())
             }
@@ -130,7 +131,7 @@ impl Follower {
             match Self::open_with(copy, ids.clone(), &mut prepare, posted, observing) {
                 Ok(mut follower) => {
                     info!(seq, snapshot = %path.display(), %signer, "built the replica from a daily snapshot");
-                    let (_, _, _, rows, _) = records;
+                    let (_, _, _, rows, ..) = records;
                     let now = follower.replica().engine().now();
                     follower.rows_before = rows.clone().and_then(|store| RowsBefore::start(dir, (seq, now), store));
                     return Ok(follower);

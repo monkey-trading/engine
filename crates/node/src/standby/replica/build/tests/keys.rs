@@ -12,7 +12,7 @@ async fn a_snapshot_built_replica_refuses_a_suffix_under_a_substituted_key() {
     crate::test_support::substitute_pq_key(&dir, &EnclaveKey::generate());
     let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
     let checked = EnclaveKey::test_key().pq_public_key().clone();
-    let records = (None, None, None, None, vec![(signer(), Some(checked))]);
+    let records = (None, None, None, None, vec![(signer(), Some(checked))], None);
     let built = Follower::open_pinned(
         &dir,
         SEGMENT_COMMANDS,

@@ -217,6 +217,13 @@ pub(super) async fn read_log_and_history_authorities(
         .inspect_err(|e| error!(alert = "log_heads_startup_failed", "refusing to serve: {e:#}"))?;
     let capture = pending.as_ref().and_then(crate::log_heads::setup::Pending::posted);
     recover_tail(cfg, key, (parent, handed.clone(), capture, None))?;
+    // Every replay of this enclave's own log holds the MACs in its runs of writes to its journal.
+    let journal = own_journal(cfg, key, None)?;
+    let authorities = async |from| {
+        let mut history = authorities(from).await?;
+        history.own_journal = Some(Box::new(journal.clone()));
+        anyhow::Ok(history)
+    };
     if cfg.snapshots.is_some() {
         // Snapshot recovery replays the authenticated suffix only and attaches no marks sink, so the
         // cache keeps the rows it imported and the provider backfill gives the depth they lack.
@@ -228,7 +235,7 @@ pub(super) async fn read_log_and_history_authorities(
         if prefix_pass && let Some(start) = start.take() {
             chosen = start.await;
         }
-        let trust = (signer, Some(key.pq_public_key().clone()));
+        let trust = (signer, Some(key.pq_public_key().clone()), Some(journal.clone()));
         let cached =
             Sequencer::read_paired_cache(cfg, trust, parent, Some(stats), capture, chosen.as_ref(), &mut observe)
                 .inspect_err(recovery_failed)?;
@@ -292,10 +299,9 @@ fn journal_trust(
     let handed = handed.map(|head| head.root.parse().map(|root| (head.seq, root))).transpose();
     let handed = handed.context("the sealed keys' final checkpoint has a root that is no hash")?;
     let checkpoints: Vec<_> = vault.into_iter().chain(handed).collect();
-    let ends: Vec<_> =
-        end.map(|end| (crate::log::Offset { seq: end.seq, index: end.index }, end.link)).into_iter().collect();
+    let ends: Vec<_> = end.map(|end| (end.offset(), end.link, end.lines)).into_iter().collect();
     let named = checkpoints.iter().map(|(seq, _)| *seq).chain(posted.map(|head| head.seq));
-    let named = named.chain(ends.iter().map(|(at, _)| at.seq)).max();
+    let named = named.chain(ends.iter().map(|(at, ..)| at.seq)).max();
     let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
     Ok((key.journal_mac_key(), domain, crate::log::journal::frontier::Anchors { checkpoints, named, ends }))
 }
@@ -332,24 +338,41 @@ pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchore
     }
 }
 
+/// This enclave's journal, which its own recovery's replay holds every MAC in a run of its writes to, from the end
+/// `end` the sealed keys name, if any (`frontier::OwnJournal`).
+/// Error cases:
+/// - the config's vault is no address
+pub(super) fn own_journal(
+    cfg: &NodeConfig,
+    key: &EnclaveKey,
+    end: Option<crate::tee::keys::SealedEnd>,
+) -> anyhow::Result<crate::log::journal::frontier::OwnJournal> {
+    let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
+    let ends = end.map(|end| (end.offset(), end.link)).into_iter().collect();
+    let signer = AccountId(key.address());
+    Ok(crate::log::journal::frontier::OwnJournal { key: key.journal_mac_key(), domain, signer, ends })
+}
+
 /// Requires the replay's own read of the log to have ended where this enclave's journal or an anchor authenticates
-/// it (`frontier::authenticate_end`): the host may write the log between the cut and the replay. Otherwise it refuses
-/// to serve under Critical `log_tail_unauthenticated`, and the next start cuts the tail again.
+/// it, with every MAC in a run of its writes verified (`frontier::authenticate_end`): the host may write the log
+/// between the cut and the replay. Otherwise it refuses to serve under Critical `log_tail_unauthenticated`, and the
+/// next start cuts the tail again.
 /// Error cases:
 /// - the read ended unauthenticated (`EndUnauthenticated`)
 fn authenticate_read(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchored, log: &ReplayedLog) -> anyhow::Result<()> {
-    authenticate_tail(cfg, key, anchored, (log.replayed.origin.tail(), log.replayed.origin.end()))
+    let origin = &log.replayed.origin;
+    let (tail, end, lines, broken) = (origin.tail(), origin.end(), log.log.lines(), origin.journal_broken());
+    authenticate_tail(cfg, key, anchored, &crate::log::journal::frontier::ReadEnd { tail, end, lines, broken })
 }
 
-/// `authenticate_read` of a read that ended at `tail`, its last entry's offset and the seal link after it being `end`,
-/// as a promoted member's rebuilt replica's.
+/// `authenticate_read` of a read that ended at `read`, as a promoted member's rebuilt replica's.
 /// Error cases:
 /// - as `authenticate_read`
 pub(super) fn authenticate_tail(
     cfg: &NodeConfig,
     key: &EnclaveKey,
     anchored: Anchored,
-    (tail, end): (&crate::sequencer::origin::tail::Tail, Option<(crate::log::Offset, alloy::primitives::B256)>),
+    read: &crate::log::journal::frontier::ReadEnd<'_>,
 ) -> anyhow::Result<()> {
     let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
     let own = crate::log::journal::frontier::Own {
@@ -358,7 +381,7 @@ pub(super) fn authenticate_tail(
         pq: key.pq_public_key(),
         domain,
     };
-    crate::log::journal::frontier::authenticate_end(tail, end, &own, &anchors)
+    crate::log::journal::frontier::authenticate_end(read, &own, &anchors)
         .inspect_err(|e| error!(alert = "log_tail_unauthenticated", "refusing to serve: {e:#}"))
         .map_err(anyhow::Error::from)
 }

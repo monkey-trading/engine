@@ -304,15 +304,17 @@ and the end of the copy its sealed keys name, which the log must reach. Then the
 host's copy no longer authenticates them, so the server refuses and changes nothing. The alert's message names the last
 entry the enclave verified, the log's last entry and the anchor's sequence number. A message that says `the log changed
 after its tail was checked` comes after the replay: the replay's own read of the log ended where nothing the enclave
-holds authenticates it, or short of a promoted member's sealed end. A promoted member's restart also refuses a copy
-that does not stand under the outgoing operator's identity that its sealed keys name.
+holds authenticates it, or short of a promoted member's sealed end. A message that says `the host changed the log's
+lines` also comes after the replay: a journal MAC among the enclave's own writes, anywhere in the log the replay read,
+does not verify over the lines before it, so a line was put there, removed or changed. A promoted member's restart also
+refuses a copy that does not stand under the outgoing operator's identity that its sealed keys name.
 
 1. Do not start the trading server again, and keep the disk as it is.
 2. If the message says that no journal MAC of this enclave's stands in the log, check whether this release was started
    directly on a log that an earlier release wrote. That is never supported: the log must reach a release with the
    PQ-covered log through a handover, as [Know before you start](deploy-and-rollback.md#know-before-you-start)
    describes. Start the earlier release again on the log, then hand over.
-3. Otherwise the host changed the log's tail, or lost it, after the enclave wrote it. Get the log from a member's copy
+3. Otherwise the host changed the log's tail or its lines, or lost them, after the enclave wrote them. Get the log from a member's copy
    or the archive, as [A log the posted head does not hold](#a-log-the-posted-head-does-not-hold) describes for a
    truncated log, and check it with `engine replay` under the enclave's key before you put it back.
 4. Call the owner before you start the server on a replaced log.

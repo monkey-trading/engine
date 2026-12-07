@@ -107,6 +107,7 @@ impl LogWriter {
         self.unsynced = true;
         self.appended += 1;
         self.appended_bytes += line.len() as u64;
+        self.lines.take(line, matches!(appended, Appended::Mac));
         out.push(line);
         if let Appended::Checkpoint(checkpoint) = appended {
             segment.checkpoints.push(CheckpointLocator {

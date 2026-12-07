@@ -160,6 +160,7 @@ fn a_new_key_refuses_old_key_checkpoints_the_vault_never_accepted() {
     let signer = AccountId(EnclaveKey::generate().address());
     let history = |through: u64| SignerHistory {
         own_pq: None,
+        own_journal: None,
         checkpoints: checkpoints
             .iter()
             .filter(|cp| cp.seq <= through)

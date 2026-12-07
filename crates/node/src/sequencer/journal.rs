@@ -407,15 +407,18 @@ impl Sequencer {
         }
     }
 
-    /// Ends what has been appended with a `mac` over the link after it, at the offset it takes, when an entry has been
-    /// appended since the last.
+    /// Ends what has been appended with a `mac` over the link after it and the lines since the last, at the offset it
+    /// takes, when an entry has been appended since the last. While a hold stands, the `mac` is held after the held
+    /// lines, and made over them as the hold's release appends them.
     /// Error cases:
     /// - the log cannot be written
     fn append_mac(&mut self) -> anyhow::Result<()> {
         if self.journal.hold.as_ref().is_some_and(|hold| !hold.holds_command()) && self.journal.unmacced {
             self.settle_hold()?;
         }
-        let Some(key) = self.journal.key.as_ref().filter(|_| self.journal.unmacced) else { return Ok(()) };
+        if self.journal.key.is_none() || !self.journal.unmacced {
+            return Ok(());
+        }
         let last = match &self.journal.hold {
             Some(hold) => hold.last(),
             None => self.log.last_offset().filter(|_| self.log.takes_non_command()),
@@ -423,10 +426,27 @@ impl Sequencer {
         let Some(at) = last.map(crate::log::Offset::next) else {
             return Ok(());
         };
-        let mac = key.entry(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, at, self.command_link);
-        let offset = self.record(LogEntry::Mac(mac))?;
-        ensure!(offset == at, "the journal MAC for {at} was appended at {offset}");
+        if self.journal.hold.is_some() {
+            self.hold_mac(at, self.command_link)?;
+        } else {
+            let mac = self.mac_at(at, self.command_link)?;
+            let offset = self.record(mac)?;
+            ensure!(offset == at, "the journal MAC for {at} was appended at {offset}");
+        }
         self.journal.unmacced = false;
         Ok(())
+    }
+
+    /// The `mac` entry at `at`, after an entry whose seal link is `link`, over the lines the log has taken since its
+    /// last `mac` line or the start of its segment (`journal::lines`): every line the writer has appended, or its
+    /// recovery read, since then. Those are unknown only when that read began in a segment whose predecessor this host
+    /// lacks and met no `mac` line, as in a log from before the journal that the local window trimmed: the MAC then
+    /// binds none, verifies for no reader, and the next binds the lines from it.
+    /// Error cases:
+    /// - the sequencer writes no journal
+    pub(super) fn mac_at(&self, at: crate::log::Offset, link: B256) -> anyhow::Result<LogEntry> {
+        let key = self.journal.key.as_ref().context("a journal MAC with no journal key")?;
+        let lines = self.log.lines().digest().unwrap_or(B256::ZERO);
+        Ok(LogEntry::Mac(key.entry(CheckpointDomain { chain_id: self.chain_id, vault: self.vault }, at, link, lines)))
     }
 }

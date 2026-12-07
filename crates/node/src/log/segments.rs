@@ -85,6 +85,8 @@ pub struct SegmentedLog {
     pub(super) catalog_domain: Option<CatalogDomain>,
     /// Recovery resumed the catalog from a cache's boundary, past which the log lost a tail.
     pub(super) catalog_rewound: bool,
+    /// The lines read since the last `mac` line, which a writer from this read goes on from (`journal::lines`).
+    pub(super) lines: crate::log::journal::lines::Lines,
 }
 
 /// Appends entries to the segment directory, buffered until `flush`.
@@ -136,6 +138,8 @@ pub struct LogWriter {
     /// The open segment as it stood right after its last checkpoint, while only journal MACs follow it: the batch
     /// that wrote the checkpoint ends with its MAC, and a cache captured later stands at the checkpoint.
     pub(super) at_checkpoint: Option<crate::log::ActivePrefix>,
+    /// The lines since the last `mac` line, read and appended, which the next journal MAC binds (`journal::lines`).
+    pub(super) lines: crate::log::journal::lines::Lines,
     /// File syncs since the writer opened, for sync-budget assertions in tests.
     #[cfg(test)]
     pub(super) syncs: usize,
@@ -315,6 +319,7 @@ impl SegmentedLog {
             handed: 0,
             listing_unsettled: false,
             at_checkpoint: None,
+            lines: self.lines,
             #[cfg(test)]
             syncs: 0,
             #[cfg(test)]
@@ -344,11 +349,13 @@ impl Segment {
     /// - a non-blank line is not a valid entry, or the first entry is not the command for
     ///   `first_seq`
     /// - `visit` fails
+    ///
+    /// `lines` takes each complete line, and each `mac` entry carries the digest of the lines before it.
     pub(super) fn read(
         first_seq: u64,
         path: &Path,
         listed: Option<&SegmentInfo>,
-        last: &mut Option<Offset>,
+        (last, lines): (&mut Option<Offset>, &mut crate::log::journal::lines::Lines),
         visit: &mut impl FnMut(LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let input: Box<dyn BufRead> = match listed {
@@ -362,7 +369,11 @@ impl Segment {
                 segment.torn = line.len() as u64;
                 return Ok(());
             }
-            let entry = parse_line(n, line)?;
+            let mut entry = parse_line(n, line)?;
+            let before = lines.take(line, matches!(entry, Some(LogEntry::Mac(_))));
+            if let Some(LogEntry::Mac(mac)) = &mut entry {
+                mac.lines = before;
+            }
             if let Some(entry) = &entry
                 && segment.commands == 0
             {

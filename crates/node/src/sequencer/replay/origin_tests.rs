@@ -140,6 +140,7 @@ fn legacy_staking_references_need_genuine_seals_before_writable_recovery() {
     };
     let history = crate::checkpoints::SignerHistory {
         own_pq: None,
+        own_journal: None,
         epochs: [(1, signer), (2, current_signer)].into(),
         checkpoints: rotated
             .iter()

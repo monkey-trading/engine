@@ -101,6 +101,9 @@ async fn a_suffix_breaking_the_parent_chain_to_the_finalized_checkpoint_serves_n
     assert!(cached(whole, finalized.clone()).await.is_some(), "an unbroken chain serves the cache");
     let repeated = [&lines[..=at], &lines[at..]].concat().concat();
     fs::write(&newest, repeated).unwrap();
+    // The journal's MACs made again over the lines as they now stand, as only the enclave could: the start's walk would
+    // otherwise refuse the repeated line before any cache is read.
+    crate::test_support::end_with_mac(dir);
     assert_eq!(cached(copy, finalized).await, None, "a repeated finalized checkpoint serves no cache");
 }
 

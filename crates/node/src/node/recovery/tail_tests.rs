@@ -1,6 +1,7 @@
 //! A start's hold on its log's tail, as the start wires it (`recover_tail`, `authenticate_read`): a tail the enclave did
 //! not write is cut while no anchor names it, and refused, changing nothing, once one does; a tail the host writes
-//! after the cut is refused by the replay that reads it; and commands forged ahead of a genuine seal are refused.
+//! after the cut is refused by the replay that reads it, as is a line the host put among the enclave's writes before
+//! the segments the walk reads; and commands forged ahead of a genuine seal are refused.
 
 use std::path::Path;
 
@@ -133,6 +134,80 @@ async fn commands_forged_ahead_of_a_genuine_seal_are_refused() {
         command.seal = Some(EnclaveKey::test_key().seal_command(domain, forged));
     });
     crate::log::truncate::truncate_after_command(&cfg.node.log_dir, seq).unwrap();
+    // A forger that could make the journal's MACs, as only the enclave can: the MACs would cut the rewritten command
+    // before the replay reads it, which binds the command's bytes as the seal does not.
+    crate::test_support::end_with_mac(&cfg.node.log_dir);
     let refused = read_log_and_history_observe(&cfg, None, |_| {}).await.err().expect("the forged command refused");
     assert!(format!("{refused:#}").contains(&format!("the pq seal of seq {seq}")), "{refused:#}");
+}
+
+/// A `signer` line the host put among the enclave's writes in a segment before those the start's walk reads, which a
+/// replay would take as the key of a signer it holds no identity for, is refused by the replay that reads it: the MAC
+/// after it, in a run of the enclave's writes, does not verify over the lines before it.
+#[tokio::test]
+async fn a_line_planted_before_the_walks_segments_is_refused_by_the_replay() {
+    let cfg = config("recovery-tail-planted");
+    written(&cfg, 40).await;
+    let segments = crate::log::list_segments(&cfg.node.log_dir).unwrap();
+    let planted =
+        crate::log::SignerKey::of(engine_core::types::AccountId([0x5d; 20]), EnclaveKey::generate().pq_public_key());
+    let segment = crate::test_support::plant_signer_entry(&cfg.node.log_dir, &planted);
+    let newest = segments.iter().rev().take(crate::log::journal::frontier::SEGMENTS).map(|(seq, _)| *seq).min();
+    assert!(newest.is_some_and(|newest| segment < newest), "planted before the walk's segments");
+    let (_guard, mut alerts) = capture_alerts();
+    let refused = read_log_and_history_observe(&cfg, None, |_| {}).await.err().expect("the planted line refused");
+    let ended = refused.downcast_ref::<EndUnauthenticated>().unwrap_or_else(|| panic!("{refused:#}"));
+    assert!(ended.to_string().contains("does not verify"), "{ended}");
+    let page = alerts.try_recv().expect("the refusal pages");
+    assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
+}
+
+/// A tail the host puts back after the cut, ending on one of the enclave's seals that no MAC of its own follows, with a
+/// line of the host's before that seal, is refused by the replay that reads it: a seal binds the commands before it,
+/// not the lines since the MAC before it, so a read that ends on one does not stand; and the next start cuts it.
+#[tokio::test]
+async fn a_tail_put_back_after_the_cut_ending_on_a_seal_is_refused() {
+    let cfg = config("recovery-tail-seal-end");
+    let node = TestSequencer::start_sealing_every_batch(&cfg.node.log_dir, 1024);
+    for _ in 0..800 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    // The newest segment through its last seal, as a crash before the MAC after it leaves it, with a line of the host's
+    // before that seal.
+    let newest = crate::log::list_segments(&cfg.node.log_dir).unwrap().pop().expect("a segment").1;
+    let bytes = std::fs::read(&newest).unwrap();
+    let mut lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+    let entry = |line: &[u8]| serde_json::from_slice::<LogEntry>(line).ok();
+    assert!(matches!(lines.pop().and_then(entry), Some(LogEntry::Mac(_))), "the log ends on the batch's MAC");
+    let seal = lines.iter().rposition(|line| matches!(entry(line), Some(LogEntry::Pq(_)))).expect("the batch's seal");
+    let command = lines.iter().rposition(|line| matches!(entry(line), Some(LogEntry::Command(_)))).unwrap();
+    assert!(command < seal, "the seal follows the batch's last command");
+    let last = match entry(lines[command]) {
+        Some(LogEntry::Command(command)) => command.sequenced.seq,
+        _ => unreachable!("a command"),
+    };
+    let planted =
+        crate::log::SignerKey::of(engine_core::types::AccountId([0x5f; 20]), EnclaveKey::generate().pq_public_key());
+    let planted = [serde_json::to_vec(&LogEntry::Signer(planted)).unwrap(), b"\n".to_vec()].concat();
+    lines.truncate(seal + 1);
+    lines.insert(seal, &planted);
+    let put_back = lines.concat();
+    let (_guard, mut alerts) = capture_alerts();
+    // After the start's walk, as the replay reads its first entry.
+    let mut written = false;
+    let observe = |_: &LogEntry| {
+        if !written {
+            std::fs::write(&newest, &put_back).unwrap();
+            written = true;
+        }
+    };
+    let refused = read_log_and_history_observe(&cfg, None, observe).await.err().expect("a tail ending on a seal");
+    let ended = refused.downcast_ref::<EndUnauthenticated>().unwrap_or_else(|| panic!("{refused:#}"));
+    assert!(ended.to_string().contains(&format!("a pq seal of seq {last}")), "{ended}");
+    let page = alerts.try_recv().expect("the refusal pages");
+    assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
+    // The next start cuts the batch the MAC before it does not bind.
+    let (log, _) = read_log_and_history_observe(&cfg, None, |_| {}).await.expect("the next start cuts it");
+    assert!(log.replayed.engine.last_seq() < Some(last), "the batch ending on the seal is cut");
 }
