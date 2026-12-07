@@ -11,9 +11,9 @@ use crate::load_scenario::{MISSES, Run, Window, storage};
 /// every window and over the windows the runner's storage did not cover (`storage::covered`), in which
 /// it is allowed its share of misses, as the soak allows. An excuse can only pass a budget the tolerance
 /// fails, never fail one it passes. Every window keeps its place, so a breach names its own window; a
-/// run whose every window the storage covered, and that broke the tolerance, measured nothing. A budget
-/// the storage's excuses touched, left with fewer than `MIN_JUDGED` windows to judge, is neither failed
-/// nor passed (see `inconclusive`).
+/// run whose every window the storage covered, and that broke the tolerance, measured nothing and is
+/// inconclusive. A budget the storage's excuses touched, left with fewer than `MIN_JUDGED` windows to
+/// judge, is neither failed nor passed (see `inconclusive`).
 pub(super) fn failed(run: &Run) -> Vec<String> {
     assess(run).0
 }
@@ -46,14 +46,10 @@ fn assess(run: &Run) -> (Vec<String>, bool) {
         if tolerate(&breaches(false), MISSES).is_empty() {
             continue;
         }
+        // Every window excused or beside a stall: nothing was measured, which says nothing either way.
         if judged == 0 {
-            return (
-                vec![format!(
-                    "the runner's storage stalled in or beside all {} windows, so none was judged",
-                    run.windows.len()
-                )],
-                false,
-            );
+            unsure = true;
+            continue;
         }
         let excused = run.windows.len() - judged;
         let over = tolerate(&breaches(true), share);
@@ -166,7 +162,7 @@ mod tests {
     }
 
     /// A tail may miss its bar in two of five windows, or in its share of those the runner's storage
-    /// did not excuse: one of three. A run whose every window the storage excused fails.
+    /// did not excuse: one of three. A run whose every window the storage excused is inconclusive.
     #[test]
     fn a_window_the_storage_excused_is_not_judged_and_the_rest_keep_their_share_of_misses() {
         let tail = Breach { budget: "order_to_fill_us", quantile: "p99", figure: 250_000.0, bar: 36_000.0 };
@@ -184,7 +180,8 @@ mod tests {
         let none_excused = Run { windows: windows(&[true, true, true, false, false]), ..run("launch_flow", false) };
         assert_eq!(failed(&none_excused).len(), 1, "three misses in five windows, as before");
         let all = Run { windows: vec![excused; 5], ..run("launch_flow", false) };
-        assert!(failed(&all).iter().any(|why| why.contains("none was judged")), "{:?}", failed(&all));
+        assert!(failed(&all).is_empty(), "{:?}", failed(&all));
+        assert!(inconclusive(&all));
     }
 
     /// Excusing a window never fails a budget the tolerance passes over every window, and a breach in a
@@ -231,13 +228,22 @@ mod tests {
         assert!(judged(&[leg("x.EEE"), leg("x.EEE")]).iter().all(|run| failed(run).is_empty()));
     }
 
-    /// With every window excused or beside one that is, nothing was measured, as before: the leg runs
-    /// again and fails if the second run measures nothing either.
+    /// With every window excused or beside a stall nothing was measured: the leg runs again and, if
+    /// the second run measures nothing either, is not failed (#1633). One breach in a judged window
+    /// still fails.
     #[test]
-    fn a_leg_with_one_window_left_beside_the_stalls_runs_again_and_fails_if_nothing_is_measured() {
-        let none = leg("EEEEx");
-        assert!(wanted(&[], &none));
-        assert!(failed(&none).iter().any(|why| why.contains("none was judged")));
+    fn a_leg_with_no_window_left_to_judge_is_inconclusive_on_both_runs() {
+        for pattern in ["EEEEE", "EEEEx"] {
+            let none = leg(pattern);
+            assert!(storage::covered(&none.windows).iter().all(|covered| *covered), "{pattern}");
+            assert!(failed(&none).is_empty(), "{:?}", failed(&none));
+            assert!(inconclusive(&none));
+            assert!(wanted(&[], &none), "runs again");
+            assert!(!wanted(&[leg(pattern)], &none), "only once");
+            assert_eq!(play_legs(&[leg(pattern), leg(pattern)]), 0, "the second run does not fail it");
+        }
+        assert!(!failed(&leg("E.xxx")).is_empty(), "a real breach in judged windows still fails");
+        assert!(!inconclusive(&leg("E.xxx")));
     }
 
     /// Four windows measured, three over their bar: enough to judge, and past the one miss they allow.
