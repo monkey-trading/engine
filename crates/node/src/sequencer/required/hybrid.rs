@@ -41,8 +41,8 @@ pub(super) fn pq_key_record(engine: &Engine, operator: Operator) -> Option<Comma
 impl Sequencer {
     /// Records the config's ML-DSA-65 key id and activates the version that needs it, once the log can take them
     /// (`pq_key_record`) and the start's activation is done: as when a handover has given the config's address the key,
-    /// or a pending rotation has applied. The node issues both itself, so neither waits behind a benchmark hold. While
-    /// votes govern the activation, the vote's carries the id (`record_before_vote`).
+    /// or a pending rotation has applied. Both wait while a benchmark hold waits on a due rollover, since the id's
+    /// catch-up would pay it. While votes govern the activation, the vote's carries the id (`record_before_vote`).
     /// Error cases:
     /// - the log cannot be written
     /// - the engine refuses either command
@@ -51,7 +51,10 @@ impl Sequencer {
         if !self.required.is_empty() || self.engine.protocol_version() >= latest || latest < HYBRID_OPERATOR_FROM {
             return Ok(());
         }
-        if self.engine.protocol_version() < BEFORE_HYBRID
+        // The id applies as an admin command, whose catch-up would pay a due rollover before the hold's snapshot.
+        let held = self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts);
+        if held
+            || self.engine.protocol_version() < BEFORE_HYBRID
             || self.engine.governed_at(&AdminCommand::ActivateProtocol { version: latest }, ts)
         {
             return Ok(());

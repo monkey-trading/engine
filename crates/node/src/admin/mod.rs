@@ -422,12 +422,17 @@ async fn run_configured(
     cfg: NodeConfig,
 ) -> anyhow::Result<AdminRequest> {
     let (signer, operator) = args.signer(&cfg, env).await?;
-    if let AdminAction::RotateOperator { address, new_pq_key_file, new_pq_passphrase_file } = &args.action {
-        let new_pq = new_pq_key_file.as_deref();
-        let pq_key_id =
-            new_pq.map(|file| pq_file::prove_possession(file, new_pq_passphrase_file.as_deref())).transpose()?;
-        cfg.refuse_rotation_to_test_key(*address, pq_key_id)?;
-    }
+    // A rotation names the key whose possession it proved, from one read of its file.
+    let rotation = match &args.action {
+        AdminAction::RotateOperator { address, new_pq_key_file, new_pq_passphrase_file } => {
+            let new_pq = new_pq_key_file.as_deref();
+            let pq_key_id =
+                new_pq.map(|file| pq_file::prove_possession(file, new_pq_passphrase_file.as_deref())).transpose()?;
+            cfg.refuse_rotation_to_test_key(*address, pq_key_id)?;
+            Some(AdminCommand::RotateOperator { address: *address, pq_key_id })
+        }
+        _ => None,
+    };
     let node = NodeApi { url: args.node, pin: args.pin.context("--pin is required for this command")? };
     if let AdminAction::SyncBenchmarks { watch } = args.action {
         return benchmark_feed::run(&cfg, &node, &signer, &operator, clock, watch).await;
@@ -439,7 +444,10 @@ async fn run_configured(
         AdminAction::InitStaking { secrets_file, .. } => secrets_file.clone(),
         _ => None,
     };
-    let command = args.action.command()?;
+    let command = match rotation {
+        Some(rotation) => rotation,
+        None => args.action.command()?,
+    };
     if let AdminCommand::InitStaking(staking) = &command {
         staking::check(cfg, secrets_file.as_deref(), staking).await?;
     }

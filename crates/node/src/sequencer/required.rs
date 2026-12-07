@@ -364,9 +364,11 @@ impl Sequencer {
             let mut stamped = false;
             let mut cmds = cmds.into_iter();
             while let Some(cmd) = cmds.next() {
-                // The operator's ML-DSA-65 key id goes with the activation it precedes, which votes may govern.
+                // The operator's ML-DSA-65 key id waits with the activation it precedes, which votes may govern. It
+                // applies as an admin command, whose catch-up would pay a due rollover before the hold's snapshot, so
+                // a hold keeps it, and the activation behind it, in order.
                 let pq_key = matches!(&cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. }));
-                let activation = cmd.is_dated_rate_activation() || pq_key;
+                let activation = cmd.is_dated_rate_activation();
                 if self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts) && !activation {
                     self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
                     self.required.extend(queued);

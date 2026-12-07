@@ -145,6 +145,7 @@ pub(crate) async fn fetch_secrets(
     let format = Format::of_holder(challenge.kem)?;
     let key_set = requested_key_set(challenge.key_set)?;
     let signatures = Signatures::of_holder(challenge.signatures)?;
+    let reads_pq = challenge.admission_pq;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -154,6 +155,7 @@ pub(crate) async fn fetch_secrets(
         .context("the predecessor's challenge is not 32 bytes of hex")?;
     let request = request_report_data_in(format, domain, &challenge, &public, &cfg.file_sha256);
     let Signed { request, standby, standby_signature, admission } = signed(domain, request, requester, signatures)?;
+    let admission = admission.map(|admission| admission.for_holder(reads_pq));
     let evidence = evidence::produce_with(&quoting, attestor, &platform, request, Some(&collateral)).await?;
     let message = Request {
         public_key: hex::encode(&public),

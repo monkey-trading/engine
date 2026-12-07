@@ -22,6 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use engine_core::eip712::B256;
 use engine_core::hybrid::PqPublicKey;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::admin::signer::PqKey;
 
@@ -40,9 +41,9 @@ const MIN_PASSPHRASE_CHARS: usize = 12;
 /// The most a key file may hold.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-/// A passphrase. `Debug` hides it.
+/// A passphrase, cleared from memory when dropped. `Debug` hides it.
 #[derive(Clone)]
-pub struct Passphrase(String);
+pub struct Passphrase(Zeroizing<String>);
 
 /// The key file, as written.
 #[derive(Serialize, Deserialize)]
@@ -81,7 +82,7 @@ impl fmt::Debug for Passphrase {
 impl Passphrase {
     /// `text`, as `OPERATOR_PQ_PASSPHRASE` holds it.
     pub fn new(text: String) -> Self {
-        Self(text)
+        Self(Zeroizing::new(text))
     }
 
     /// The passphrase in `path`'s first line.
@@ -89,16 +90,16 @@ impl Passphrase {
     /// - the file cannot be read
     pub(crate) fn from_file(path: &Path) -> anyhow::Result<Self> {
         let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut line = String::new();
+        let mut line = Zeroizing::new(String::new());
         BufReader::new(file).read_line(&mut line).with_context(|| format!("reading {}", path.display()))?;
-        Ok(Self(line.trim_end_matches(['\r', '\n']).to_owned()))
+        Ok(Self::new(line.trim_end_matches(['\r', '\n']).to_owned()))
     }
 
     /// The passphrase typed at the terminal after `prompt`, without echo.
     /// Error cases:
     /// - there is no terminal, or it cannot be read
     pub(crate) fn prompt(prompt: &str) -> anyhow::Result<Self> {
-        terminal::read_hidden(prompt).map(Self)
+        terminal::read_hidden(prompt).map(Self::new)
     }
 }
 
@@ -114,7 +115,7 @@ pub(crate) fn keygen(out: &Path, passphrase_file: Option<&Path>) -> anyhow::Resu
         None => {
             let first = Passphrase::prompt("passphrase for the new ML-DSA-65 key: ")?;
             let again = Passphrase::prompt("the same passphrase again: ")?;
-            ensure!(first.0 == again.0, "the two passphrases differ");
+            ensure!(*first.0 == *again.0, "the two passphrases differ");
             first
         }
     };
@@ -122,8 +123,8 @@ pub(crate) fn keygen(out: &Path, passphrase_file: Option<&Path>) -> anyhow::Resu
         passphrase.0.chars().count() >= MIN_PASSPHRASE_CHARS,
         "the passphrase has fewer than {MIN_PASSPHRASE_CHARS} characters"
     );
-    let mut seed = [0u8; 32];
-    SystemRandom::new().fill(&mut seed).map_err(|_| anyhow::anyhow!("the random source failed"))?;
+    let mut seed = Zeroizing::new([0u8; 32]);
+    SystemRandom::new().fill(&mut *seed).map_err(|_| anyhow::anyhow!("the random source failed"))?;
     let key = PqKey::from_seed(&seed)?;
     let text = encrypt(&seed, key.public_key(), &passphrase, (KEYGEN_LOG_N, KEYGEN_R, KEYGEN_P))?;
     write_new(out, &text)?;
@@ -148,11 +149,12 @@ pub(crate) fn read(path: &Path, passphrase: &Passphrase) -> anyhow::Result<PqKey
     );
     let key = derive(passphrase, &hex_bytes(salt, "salt")?, (*log_n, *r, *p))?;
     let nonce: [u8; NONCE_LEN] = hex_bytes(&file.nonce, "nonce")?.try_into().map_err(|_| anyhow::anyhow!("nonce"))?;
-    let mut sealed = hex_bytes(&file.ciphertext, "ciphertext")?;
+    let mut sealed = Zeroizing::new(hex_bytes(&file.ciphertext, "ciphertext")?);
     let seed = key
         .open_in_place(Nonce::assume_unique_for_key(nonce), aad(&public), &mut sealed)
         .map_err(|_| anyhow::anyhow!("the passphrase is wrong, or the file was altered"))?;
-    let seed: [u8; 32] = seed.try_into().map_err(|_| anyhow::anyhow!("the file holds no 32-byte seed"))?;
+    let seed: Zeroizing<[u8; 32]> =
+        Zeroizing::new(seed.try_into().map_err(|_| anyhow::anyhow!("the file holds no 32-byte seed"))?);
     let key = PqKey::from_seed(&seed)?;
     ensure!(*key.public_key() == public, "the file's seed does not derive the public key it names");
     Ok(key)
@@ -195,8 +197,8 @@ pub(crate) fn encrypt(
     let (mut salt, mut nonce) = ([0u8; 32], [0u8; NONCE_LEN]);
     random.fill(&mut salt).and_then(|()| random.fill(&mut nonce)).map_err(|_| anyhow::anyhow!("random source"))?;
     let key = derive(passphrase, &salt, (log_n, r, p))?;
-    let mut sealed = seed.to_vec();
-    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad(public), &mut sealed)
+    let mut sealed = Zeroizing::new(seed.to_vec());
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad(public), &mut *sealed)
         .map_err(|_| anyhow::anyhow!("AES-256-GCM failed"))?;
     let file = KeyFile {
         format: FORMAT.to_owned(),
@@ -204,7 +206,7 @@ pub(crate) fn encrypt(
         key_id: public.key_id(),
         kdf: Scrypt { log_n, r, p, salt: hex::encode(salt) },
         nonce: hex::encode(nonce),
-        ciphertext: hex::encode(sealed),
+        ciphertext: hex::encode(&*sealed),
     };
     Ok(format!("{}\n", serde_json::to_string_pretty(&file).context("encoding the key file")?))
 }
@@ -236,9 +238,9 @@ fn public_key(file: &KeyFile) -> anyhow::Result<PqPublicKey> {
 /// - the cost is not one scrypt takes
 fn derive(passphrase: &Passphrase, salt: &[u8], (log_n, r, p): (u8, u32, u32)) -> anyhow::Result<LessSafeKey> {
     let params = scrypt::Params::new(log_n, r, p).map_err(|e| anyhow::anyhow!("scrypt cost: {e}"))?;
-    let mut key = [0u8; 32];
-    scrypt::scrypt(passphrase.0.as_bytes(), salt, &params, &mut key).map_err(|e| anyhow::anyhow!("scrypt: {e}"))?;
-    let key = UnboundKey::new(&AES_256_GCM, &key).map_err(|_| anyhow::anyhow!("an AES-256 key"))?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    scrypt::scrypt(passphrase.0.as_bytes(), salt, &params, &mut *key).map_err(|e| anyhow::anyhow!("scrypt: {e}"))?;
+    let key = UnboundKey::new(&AES_256_GCM, &*key).map_err(|_| anyhow::anyhow!("an AES-256 key"))?;
     Ok(LessSafeKey::new(key))
 }
 
@@ -286,6 +288,7 @@ mod terminal {
     #[cfg(unix)]
     pub(super) fn read_hidden(prompt: &str) -> anyhow::Result<String> {
         use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+        use zeroize::Zeroizing;
         let tty = OpenOptions::new().read(true).write(true).open("/dev/tty").context(
             "no terminal to ask for the passphrase on: pass --pq-passphrase-file or set OPERATOR_PQ_PASSPHRASE_FILE",
         )?;
@@ -295,7 +298,7 @@ mod terminal {
         tcsetattr(&tty, SetArg::TCSANOW, &hidden).context("turning the terminal's echo off")?;
         let read = (|| {
             write!(&tty, "{prompt}")?;
-            let mut line = String::new();
+            let mut line = Zeroizing::new(String::new());
             BufReader::new(&tty).read_line(&mut line)?;
             writeln!(&tty)?;
             std::io::Result::Ok(line)

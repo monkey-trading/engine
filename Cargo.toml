@@ -136,6 +136,8 @@ webpki-roots = "1"
 # checked with p384 and rsa, not this crate's ring-backed `verify`, which does not build for the
 # browser.
 x509-parser = "0.18"
+# Clears the operator's ML-DSA-65 seed, its key file's derived key and its passphrase from memory.
+zeroize = "1.9"
 # The log archive's compression: libzstd's reference format, which common tools read. Without its
 # legacy formats and dictionary builder.
 zstd = { version = "0.14", default-features = false }

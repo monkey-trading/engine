@@ -259,6 +259,35 @@ async fn with_rotation_on_only_the_named_operators_admin_key_admits_a_successor_
     assert_eq!(answer.await.unwrap(), 1, "sequencing stopped once");
 }
 
+/// A registry naming the log's own operator address, by its address alone, answers with the pair the log records:
+/// that key's ECDSA half alone, or with another ML-DSA-65 key's half, admits nothing.
+#[tokio::test]
+async fn a_registry_naming_the_log_operator_admits_only_with_both_halves_of_its_recorded_pair() {
+    let mut exchange = Exchange::start("handover-named-hybrid").await;
+    exchange.make_upgrade_current();
+    exchange.rotation.latest.store(true, Ordering::SeqCst);
+    exchange.rotation.finalized.store(true, Ordering::SeqCst);
+    let named = Named { admin_key: exchange.operator(), release: exchange.upgrade().id() };
+    exchange.majority.reads.lock().unwrap().named = Some(Some(named));
+    let hybrid = exchange.admission(&operator_key());
+    let other_pq = Admission { pq: exchange.admission(&key(0x77).0).pq, ..hybrid.clone() };
+    let cases = [
+        ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),
+        ("another key's ML-DSA-65 half", other_pq, "ML-DSA-65 signature is not key"),
+    ];
+    for (what, admission, refusal) in cases {
+        exchange.send_admission(Some(admission));
+        let err = exchange.take().await.err().unwrap_or_else(|| panic!("{what}: the keys moved"));
+        assert!(format!("{err:#}").contains(refusal), "{what}: {err:#}");
+        exchange.assert_kept(what);
+    }
+    exchange.send_admission(Some(hybrid));
+    let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
+    let answer = exchange.answer_drain(Ok(head));
+    exchange.take().await.expect("the enclave both halves admitted took the keys");
+    assert_eq!(answer.await.unwrap(), 1, "sequencing stopped once");
+}
+
 /// Once its sequencer is gone, a stopped holder still admits by the operator key its log held at the stop.
 #[tokio::test]
 async fn a_stopped_holder_admits_by_the_operator_key_its_log_held_at_the_stop() {
@@ -294,23 +323,33 @@ async fn a_stopped_holder_admits_by_the_operator_key_its_log_held_at_the_stop() 
 /// not read: the successor sends it no standby signature and no admission. One from before hybrid signatures names
 /// none, and reads the standby key's ECDSA half and an admission from before the ML-DSA-65 id alone: the
 /// successor sends it the ECDSA half, and no admission naming the id. One with them gets the hybrid signature and
-/// the admission naming the id, and no ECDSA half alone.
+/// the admission naming the id, and no ECDSA half alone; the admission carries its ML-DSA-65 half only to a holder
+/// that reads one, and to one from before it only the fields that holder's admission has.
 #[tokio::test]
 async fn a_successor_signs_its_request_only_as_the_holders_challenge_asks() {
     let exchange = Exchange::start("handover-older-holder").await;
     let (requester, platform) = (exchange.requester(), Platform { launch_digest: UPGRADE, policy: 0, tcb: 0 });
     let collateral = crate::handover::evidence::CollateralCache::new(Duration::from_secs(60));
+    let hybrid = Some(crate::handover::SIGNATURES);
     let cases = [
-        ("a holder from before the standby check", false, None, &[][..]),
-        ("a holder from before hybrid signatures", true, None, &["standby_signature"][..]),
+        ("a holder from before the standby check", false, None, false, &[][..]),
+        ("a holder from before hybrid signatures", true, None, false, &["standby_signature"][..]),
         (
-            "a holder with hybrid signatures",
+            "a holder from before the admission's ML-DSA-65 half",
             true,
-            Some(crate::handover::SIGNATURES),
+            hybrid,
+            false,
+            &["signatures", "standby", "admission"][..],
+        ),
+        (
+            "a holder reading the admission's ML-DSA-65 half",
+            true,
+            hybrid,
+            true,
             &["signatures", "standby", "admission"][..],
         ),
     ];
-    for (what, asks, signatures, sent) in cases {
+    for (what, asks, signatures, admission_pq, sent) in cases {
         let holder = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = holder.local_addr().unwrap().to_string();
         let asked = tokio::spawn(async move {
@@ -323,6 +362,7 @@ async fn a_successor_signs_its_request_only_as_the_holders_challenge_asks() {
                     kem: Some(KEM_ID),
                     key_set: Some(crate::handover::KEY_SET_FORMAT),
                     signatures,
+                    admission_pq,
                 },
             )
             .await
@@ -343,6 +383,16 @@ async fn a_successor_signs_its_request_only_as_the_holders_challenge_asks() {
         let request = asked.await.unwrap();
         for field in ["signatures", "standby", "standby_signature", "admission"] {
             assert_eq!(request.get(field).is_some(), sent.contains(&field), "{what}: {field}");
+        }
+        if let Some(admission) = request.get("admission").and_then(|admission| admission.as_object()) {
+            let mut fields: Vec<_> = admission.keys().map(String::as_str).collect();
+            fields.sort_unstable();
+            let expected = if admission_pq {
+                &["key", "pq", "pq_key_id", "release", "signature"][..]
+            } else {
+                &["key", "pq_key_id", "release", "signature"][..]
+            };
+            assert_eq!(fields, expected, "{what}");
         }
     }
 }

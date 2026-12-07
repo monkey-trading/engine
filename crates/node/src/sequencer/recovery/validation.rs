@@ -80,13 +80,16 @@ impl ReplayedLog {
             Operator { pq_key_id: None, ..*recorded } == Operator { pq_key_id: None, ..cfg.operator }
                 && recorded.pq_key_id.is_none_or(|id| cfg.operator.pq_key_id == Some(id))
         };
-        // The exemptions above cover another address, never another ML-DSA-65 key for the recorded one: a config naming
-        // that address names its recorded key, or the pair a pending rotation hands over to.
+        // The exemptions above cover another address, never another ML-DSA-65 key: a config naming the recorded address
+        // names its recorded key, and one naming a pending rotation's address names that rotation's, unless it names
+        // the other pair of the two.
         let pending = engine.operator_bounds().rotation.map(|rotation| (rotation.address, rotation.pq_key_id));
         let other_pq_key = |recorded: &Operator| {
-            recorded.address == cfg.operator.address
-                && recorded.pq_key_id.is_some_and(|id| cfg.operator.pq_key_id != Some(id))
-                && pending != Some((cfg.operator.address, cfg.operator.pq_key_id))
+            let config = (cfg.operator.address, cfg.operator.pq_key_id);
+            let named = config == (recorded.address, recorded.pq_key_id) || pending == Some(config);
+            let recorded_key = recorded.address == config.0 && recorded.pq_key_id.is_some();
+            let pending_key = pending.is_some_and(|(address, id)| address == config.0 && id.is_some());
+            !named && (recorded_key || pending_key)
         };
         if let Some(recorded) = engine.operator().filter(|recorded| {
             other_pq_key(recorded)

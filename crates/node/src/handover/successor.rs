@@ -183,6 +183,7 @@ pub(super) async fn ask(
     let format = Format::of_holder(challenge.kem)?;
     let key_set = requested_key_set(challenge.key_set)?;
     let signatures = Signatures::of_holder(challenge.signatures)?;
+    let reads_pq = challenge.admission_pq;
     let (secret, public) = OneTimeKey::generate(format);
     // A holder from before the standby check reads neither field, and refuses a request with one.
     let requester = requester.filter(|_| challenge.standby);
@@ -202,6 +203,7 @@ pub(super) async fn ask(
         None => request,
     };
     let Signed { request, standby, standby_signature, admission } = signed(domain, request, requester, signatures)?;
+    let admission = admission.map(|admission| admission.for_holder(reads_pq));
     let evidence = evidence::produce_with(&quoting, attestor, platform, request, Some(&collateral)).await?;
     let config_sha256 = hex::encode(cfg.file_sha256);
     let request_message = Request {

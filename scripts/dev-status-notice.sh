@@ -175,7 +175,9 @@ stop_node() {
 }
 
 # `engine admin` as the operator.
-operate() { OPERATOR_KEY="$operator_key" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@"; }
+# The dev config names the published ML-DSA-65 key, whose file and passphrase the repository publishes.
+operate() { OPERATOR_KEY="$operator_key" OPERATOR_PQ_KEY_FILE="$root/config/dev-operator-pq.json" \
+  OPERATOR_PQ_PASSPHRASE="published dev passphrase" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@"; }
 
 # GET /v1/notice with a fresh challenge, checked with `engine verify-response`; prints the body.
 read_notice() {

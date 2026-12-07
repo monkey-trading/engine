@@ -42,7 +42,9 @@ computer that recovered the secp256k1 key from its public key therefore still co
   address alone. From V108, the engine refuses each one that names another address when it comes
   due, keeps the pair in effect, and raises a Warning: `election_refused`, `installation_refused` or
   `turn_refused`. The candidate seated before a refused election keeps its seat, its share and its
-  time in office. [Alerts](alerts.md) says what to do for each.
+  time in office. A refused installation still ends the drawn turns and unseats the elected
+  candidate, as the registry does on chain, and the operator's share then follows the operator's
+  address until an election seats a candidate. [Alerts](alerts.md) says what to do for each.
 - **Signing before the log records the id.** Until the log records the id, the engine takes the
   secp256k1 signature alone and refuses an ML-DSA-65 signature. `engine admin` and the workers read
   `pq_key_id` from `GET /v1/operator` before each instruction, and sign with the ML-DSA-65 key only

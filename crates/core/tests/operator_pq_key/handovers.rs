@@ -164,6 +164,101 @@ fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
     assert!(h.engine.operator_election().installed.is_some(), "the registry's installation stays recorded");
 }
 
+// A refused installation hands over no key, but its mirror follows the registry on chain, which ends the drawn turns
+// and supersedes the elections whatever the engine does with the key: the turns end, the seated candidate is
+// unseated, and once rotation returns the operator's share follows the operator's address.
+#[test]
+fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_chain() {
+    let mut h = rotating();
+    let seated_at = h.ts + REGISTRY_NOTICE_MS;
+    let incumbent = RegistryElection {
+        epoch: 1,
+        candidate: INCUMBENT,
+        admin_key: operator().address,
+        effective_at: seated_at,
+        block: h.log.len() as u64,
+        chain_ref: "0xelect:1".into(),
+    };
+    assert!(matches!(h.cmd(Command::ElectOperator(incumbent)).last(), Some(Event::OperatorElected { .. })));
+    h.advance_to(seated_at);
+    finalised(&mut h, seated_at);
+    h.cmd(Command::Tick);
+    assert_eq!(h.engine.operator_candidate(), Some(INCUMBENT));
+    let set_at = adopt_set(&mut h);
+    let turn = (0..).find(|turn| boundary(*turn).unwrap() > set_at + DAY_MS).unwrap();
+    h.advance_to(set_at - 60_000);
+    assert!(matches!(assign(&mut h, turn, FIRST_SEED).last(), Some(Event::TurnAssigned { .. })));
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+
+    let switch = |h: &mut Harness, enabled: bool| {
+        let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
+        h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref })
+    };
+    assert!(matches!(switch(&mut h, false).last(), Some(Event::RotationSwitched { .. })));
+    let block = h.log.len() as u64;
+    let installation = RegistryInstallation {
+        candidate: candidate(SECOND_SEED),
+        admin_key: key(SECOND_SEED),
+        block,
+        chain_ref: "0xinstall:2".into(),
+    };
+    assert!(matches!(h.cmd(Command::InstallOperator(installation)).last(), Some(Event::OperatorInstalled { .. })));
+    assert!(h.engine.daily_turns().assigned.is_empty() && h.engine.daily_turns().in_effect.is_none());
+    assert_eq!(h.engine.operator_candidate(), None);
+    h.advance(NOTICE_MS);
+    let events = h.cmd(Command::Tick);
+    assert!(events.iter().any(|event| matches!(event, Event::InstallationRefused { .. })), "{events:?}");
+    kept(&mut h);
+
+    assert!(matches!(switch(&mut h, true).last(), Some(Event::RotationSwitched { .. })));
+    let before = (served(&h, operator().address), served(&h, INCUMBENT));
+    h.advance(60_000);
+    h.cmd(Command::Tick);
+    assert!(served(&h, operator().address) > before.0, "the share follows the operator's address");
+    assert_eq!(served(&h, INCUMBENT), before.1, "the unseated candidate serves no more");
+}
+
+// From `V108` the incumbent whose own turn is in effect keeps the office when the next turn, naming another member, is
+// refused, so no day's share is lost; and when its own later turn and another member's after it come due at one
+// command, its own applies and the other is refused.
+#[test]
+fn a_refused_turn_leaves_the_incumbent_in_office_and_its_own_earlier_due_turn_applies() {
+    let mut h = rotating();
+    let set_at = adopt_set(&mut h);
+    let first = (0..).find(|turn| boundary(*turn).unwrap() > set_at + DAY_MS).unwrap();
+    h.advance_to(set_at - 60_000);
+    for (turn, seed) in
+        [(first, OPERATOR_SEED), (first + 1, FIRST_SEED), (first + 2, OPERATOR_SEED), (first + 3, SECOND_SEED)]
+    {
+        assert!(matches!(assign(&mut h, turn, seed).last(), Some(Event::TurnAssigned { .. })));
+    }
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    h.advance_to(boundary(first).unwrap());
+    h.cmd(Command::Tick);
+    let taken = h.cmd(Command::TurnTaken { turn: first, release: alloy_primitives::B256::repeat_byte(1) });
+    assert!(matches!(taken.last(), Some(Event::TurnTaken { .. })), "{taken:?}");
+
+    h.advance_to(boundary(first + 1).unwrap());
+    let events = h.cmd(Command::Tick);
+    assert!(
+        events.iter().any(|event| matches!(event, Event::TurnRefused { turn, .. } if *turn == first + 1)),
+        "{events:?}"
+    );
+    let before = served(&h, candidate(OPERATOR_SEED));
+    h.advance(60_000);
+    h.cmd(Command::Tick);
+    assert!(served(&h, candidate(OPERATOR_SEED)) > before, "the incumbent serves on past its turn's end");
+
+    h.advance_to(boundary(first + 3).unwrap());
+    let events = h.cmd(Command::Tick);
+    assert!(
+        events.iter().any(|event| matches!(event, Event::TurnRefused { turn, .. } if *turn == first + 3)),
+        "{events:?}"
+    );
+    assert_eq!(h.engine.daily_turns().in_effect.map(|turn| turn.turn), Some(first + 2));
+    kept(&mut h);
+}
+
 #[test]
 fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     let mut h = rotating();
@@ -228,10 +323,10 @@ fn refusal(epoch: u64, seed: u8) -> Event {
     Event::ElectionRefused { epoch, candidate: candidate(seed), admin_key: key(seed), reason: REASON.into() }
 }
 
-/// Adopts set 1, of the members `FIRST_SEED` and `SECOND_SEED` name, in effect a notice and a minute on, and returns
+/// Adopts set 1, of the members `OPERATOR_SEED`, the harness operator's key, `FIRST_SEED` and `SECOND_SEED` name, in effect a notice and a minute on, and returns
 /// when.
 fn adopt_set(h: &mut Harness) -> Millis {
-    let members = [FIRST_SEED, SECOND_SEED]
+    let members = [OPERATOR_SEED, FIRST_SEED, SECOND_SEED]
         .into_iter()
         .map(|seed| SetMember { candidate: candidate(seed), admin_key: key(seed), weight: TokenUnits(50) })
         .collect();
@@ -242,10 +337,12 @@ fn adopt_set(h: &mut Harness) -> Millis {
     set_at
 }
 
-/// The time `account` has served in office in the open staking epoch.
+/// The time `account` has served in office in the open staking epoch, and past its end for later closes.
 fn served(h: &Harness, account: AccountId) -> Millis {
     let office = h.engine.staking().and_then(|staking| staking.office.as_ref()).expect("time in office counts");
-    office.served.get(&account).copied().unwrap_or(0)
+    let later: Millis =
+        office.later.iter().filter(|stint| stint.account == account).map(|stint| stint.to - stint.from).sum();
+    office.served.get(&account).copied().unwrap_or(0) + later
 }
 
 /// Asserts the harness operator's pair is still in effect, and signs.

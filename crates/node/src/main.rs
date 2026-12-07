@@ -450,7 +450,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Admin(args) => {
-            let env = KeyEnv::read(|name| std::env::var(name).ok());
+            let env = KeyEnv::read(|name| std::env::var_os(name));
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(admin::dispatch(args, env))
         }
         Cmd::CtWatch(args) => {

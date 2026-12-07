@@ -48,7 +48,9 @@ fn a_peer_naming_x_wing_passes_and_any_other_is_refused_naming_what_each_side_sp
 async fn a_successor_from_before_x_wing_cannot_read_a_holders_challenge() {
     let exchange = Exchange::start("handover-kem-challenge").await;
     let mut stream = TcpStream::connect(&exchange.address).await.unwrap();
-    let challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    let mut challenge: serde_json::Value = receive(&mut stream).await.unwrap();
+    // A field later than its era's, which it refuses as well, is set aside to show the one this test is about.
+    challenge.as_object_mut().unwrap().remove("admission_pq");
     assert_eq!(challenge["kem"], KEM_ID);
     let unread = serde_json::from_value::<frozen::Challenge>(challenge).unwrap_err().to_string();
     assert!(unread.contains("unknown field `kem`"), "{unread}");
@@ -191,6 +193,7 @@ async fn a_successor_refuses_a_holder_naming_another_kem_and_sends_it_nothing() 
                 kem: Some(0x0020),
                 key_set: Some(crate::handover::KEY_SET_FORMAT),
                 signatures: Some(crate::handover::SIGNATURES),
+                admission_pq: true,
             };
             send(&mut stream, &challenge).await.unwrap();
             receive::<Request>(&mut stream).await.is_ok()

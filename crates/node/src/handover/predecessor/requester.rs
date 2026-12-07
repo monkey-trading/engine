@@ -50,10 +50,21 @@ impl<C: CheckpointChain> Predecessor<C> {
                 hex::encode(release.id())
             );
             let who = "the registry's operator".to_owned();
-            return Ok(Answers { who, admin_key: named.admin_key, pq_key_id: None, standby: None });
+            let pq_key_id = self.recorded_pq_key_id(named.admin_key).await?;
+            return Ok(Answers { who, admin_key: named.admin_key, pq_key_id, standby: None });
         }
         let Operator { address: admin_key, pq_key_id, .. } = self.log_operator().await?;
         Ok(Answers { who: "this log's operator".to_owned(), admin_key, pq_key_id, standby: None })
+    }
+
+    /// The ML-DSA-65 key id an admission by `admin_key` must carry: the one the log records when `admin_key` is the
+    /// log's operator address, as the registry or a turn names it by its address alone, so that the operator's ECDSA
+    /// half alone admits nothing.
+    /// Error cases:
+    /// - the log's operator cannot be read (see `log_operator`)
+    pub(super) async fn recorded_pq_key_id(&self, admin_key: AccountId) -> anyhow::Result<Option<B256>> {
+        let operator = self.log_operator().await?;
+        Ok(operator.pq_key_id.filter(|_| operator.address == admin_key))
     }
 
     /// The operator this release's log records, with its ML-DSA-65 key's id once recorded: from the sequencer while

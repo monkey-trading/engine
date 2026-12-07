@@ -418,6 +418,13 @@ impl Engine {
         // `V8` on always records an operator, and `V51` is later.
         let operator = self.operator.as_mut().expect("V51 records an operator");
         if refusing && operator.address != due.admin_key {
+            // An earlier due turn naming the operator's own address still applies, before the later one is refused.
+            let own = operator.address;
+            let applies = |turn: &&TurnAssignment| turn.applies_at <= ts && turn.admin_key == own;
+            if let Some(earlier) = self.daily_turns.assigned.values().rev().find(applies).copied() {
+                self.daily_turns.in_effect = Some(earlier);
+                self.daily_turns.refused.retain(|turn, _| *turn >= earlier.turn);
+            }
             self.refuse_due_turn(due, events);
             return;
         }

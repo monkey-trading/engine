@@ -89,6 +89,18 @@ fn after_a_rotation_a_start_takes_no_other_ml_dsa_key_for_the_recorded_address_b
     drop(recover_on(&dir, successor, &clock).expect("the pending rotation's pair"));
     let err = recover_on(&dir, other, &clock).err().expect("a pair no rotation names");
     assert!(format!("{err:#}").contains("the log records operator"), "{err:#}");
+
+    // So does a rotation to another address, after the earlier one: its successor's config names its key.
+    let mut seq = recover_on(&dir, next, &clock).unwrap();
+    let third_key = SigningKey::from_slice(&[0x77; 32]).unwrap();
+    let third = Operator { address: address(0x77), pq_key_id: Some(twin_id(&third_key)), ..next };
+    let rotation = AdminCommand::RotateOperator { address: third.address, pq_key_id: third.pq_key_id };
+    assert_eq!(outcome(&mut seq, &clock, INSTALLED_SEED, rotation), Event::AdminApplied);
+    seq.flush().unwrap();
+    drop(seq);
+    drop(recover_on(&dir, third, &clock).expect("the pending rotation's successor"));
+    let err = recover_on(&dir, Operator { pq_key_id: Some(B256::repeat_byte(0x99)), ..third }, &clock).err();
+    assert!(format!("{:#}", err.expect("another key for the successor")).contains("the log records operator"));
 }
 
 // A successor whose config names its pair starts while an address-only rotation to it is pending: no id is recorded
@@ -170,10 +182,12 @@ fn where_votes_govern_the_id_is_recorded_right_before_the_votes_activation() {
     assert_eq!(seq.engine.operator(), Some(&operator));
 }
 
-// A node upgraded to a config naming the key, starting over an unpaid rollover, records the id and activates `V108`
-// ahead of the benchmark hold, as it issues both itself; a snapshot signed with both halves then ends the hold.
+// A node upgraded to a config naming the key, starting over an unpaid rollover, holds the id and the activation
+// behind the benchmark hold with every other command: the id applies with a catch-up that would pay the rollover
+// before the snapshot. The snapshot, signed with the ECDSA key alone as the log records no id yet, pays it and ends
+// the hold, and the id and the activation follow, in order.
 #[test]
-fn an_upgrade_over_an_unpaid_rollover_activates_the_hybrid_key_before_its_benchmark_hold() {
+fn an_upgrade_over_an_unpaid_rollover_records_the_hybrid_key_only_after_its_benchmark_hold() {
     let (dir, clock) = staked_log("pq-key-over-rollover", Some(FRONTIER));
     let operator = dev_config().operator().unwrap();
     let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
@@ -182,12 +196,28 @@ fn an_upgrade_over_an_unpaid_rollover_activates_the_hybrid_key_before_its_benchm
     seq.wait_for_benchmarks().unwrap();
     seq.activate_protocol().unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.sequence(Command::Tick).unwrap();
     assert!(seq.benchmark_sync, "the rollover waits for a snapshot");
-    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
-    assert_eq!(seq.engine.operator(), Some(&operator));
-    let events = seq.sequence(snapshot(&seq, &clock, RECORDED_SEED)).unwrap().expect("admitted");
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V107, "the id and the activation wait behind the hold");
+    assert_eq!(seq.engine.next_rollover(), Some(next), "no rollover is paid before the snapshot");
+
+    let classical = Operator { pq_key_id: None, ..operator };
+    let state = seq.engine.benchmark_state();
+    let as_of = seq.engine.benchmark_date(clock.now_ms());
+    let batch = AdminCommand::SetBenchmarkRates(BenchmarkBatch { as_of, checked: state.required, rates: Vec::new() });
+    let key = SigningKey::from_slice(&[RECORDED_SEED; 32]).unwrap();
+    let nonce = seq.engine.next_request_nonce(operator.address);
+    let snapshot = sign(&key, &classical, batch, nonce, clock.now_ms() + 60_000);
+    let events = seq.sequence(Command::SignedAdmin(Box::new(snapshot))).unwrap().expect("admitted");
     assert!(events.contains(&Event::AdminApplied), "{events:?}");
     assert!(!seq.benchmark_sync);
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
+    assert_eq!(seq.engine.operator(), Some(&operator));
+    seq.flush().unwrap();
+    let written = commands(&log_entries(&dir));
+    let at = written.iter().position(|cmd| matches!(cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. })));
+    let at = at.expect("the id is recorded");
+    assert!(matches!(written[at + 1], Command::Admin(AdminCommand::ActivateProtocol { .. })), "{:?}", &written[at..]);
 }
 
 // ── Helpers ──

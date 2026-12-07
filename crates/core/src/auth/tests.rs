@@ -1,6 +1,7 @@
 use k256::ecdsa::SigningKey;
 
 use super::*;
+use crate::hybrid::{PqPublicKey, PqSignature};
 
 /// Under `Eip712` a request names the key its signature recovers to, the account's or any other,
 /// and a signature that recovers none or a missing one is refused; under `Unsigned` only an
@@ -23,4 +24,8 @@ fn a_requests_signer_is_the_key_its_signature_recovers_to() {
     assert_eq!(signed.signer(Some(&unsigned), hash), Err(Reject::InvalidSignature));
     assert_eq!(ClientAuth::Unsigned.signer(None, hash), Ok(None));
     assert_eq!(ClientAuth::Unsigned.signer(Some(&auth), hash), Err(Reject::InvalidSignature));
+    // A request carrying an ML-DSA-65 part is refused, however its ECDSA signature reads: no account key has one.
+    let public_key = PqPublicKey::from_bytes(&[1; 1952]).expect("1,952 bytes");
+    let pq = Some(PqAuth { public_key, signature: PqSignature::from_bytes(&[1; 3309]).expect("3,309 bytes") });
+    assert_eq!(signed.signer(Some(&RequestAuth { pq, ..auth }), hash), Err(Reject::InvalidSignature));
 }

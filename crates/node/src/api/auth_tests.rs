@@ -74,6 +74,15 @@ async fn a_signed_order_fills_and_a_reused_or_ahead_nonce_stays_out_of_the_log()
     altered["qty"] = "0.2".into();
     let (status, body) = node.post("/v1/orders", altered).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
+    // An order carrying an ML-DSA-65 part, which no account key has, is refused before its nonce, signature or not.
+    let mut hybrid = signed_order(&client, 1, "0.1");
+    let pq = engine_core::hybrid::PqAuth {
+        public_key: engine_core::hybrid::PqPublicKey::from_bytes(&[1; 1952]).unwrap(),
+        signature: engine_core::hybrid::PqSignature::from_bytes(&[1; 3309]).unwrap(),
+    };
+    hybrid["auth"]["pq"] = serde_json::to_value(pq).unwrap();
+    let (status, body) = node.post("/v1/orders", hybrid).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
 
     // Only the first order reached the log, and the log replays under the rules it recorded.
     let entries = node.entries();

@@ -123,6 +123,12 @@ impl Requester {
 }
 
 impl Admission {
+    /// This admission as a holder reads it: with its ML-DSA-65 half when the holder's challenge says it reads one
+    /// (`Challenge::admission_pq`), and without it for a holder from before it, which refuses the field.
+    pub(crate) fn for_holder(self, reads_pq: bool) -> Self {
+        if reads_pq { self } else { Self { pq: None, ..self } }
+    }
+
     /// `key`, with the ML-DSA-65 key whose id is `pq_key_id`, of an enclave running `release`, admitted by
     /// `signer` for `domain`: by both halves of a signer with an ML-DSA-65 key.
     /// Error cases:

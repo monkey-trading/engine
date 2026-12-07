@@ -30,6 +30,11 @@ pub(super) struct Challenge {
     /// and a successor from before them refuses a challenge that names them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) signatures: Option<u32>,
+    /// Whether the holder reads an admission's ML-DSA-65 half (`Admission::pq`). A holder from before it sends none,
+    /// and refuses an admission that carries one, so a successor sends the ECDSA half alone, which such a holder,
+    /// whose log records no ML-DSA-65 key id, requires alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) admission_pq: bool,
 }
 
 impl Challenge {
@@ -42,6 +47,7 @@ impl Challenge {
             kem: Some(super::KEM_ID),
             key_set: Some(super::KEY_SET_FORMAT),
             signatures: Some(super::SIGNATURES),
+            admission_pq: true,
         }
     }
 }

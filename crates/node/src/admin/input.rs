@@ -55,14 +55,16 @@ impl fmt::Display for HexKey {
 
 impl KeyEnv {
     /// The keys `var` reads from the environment: `OPERATOR_KEY_FILE`, `OPERATOR_KEY`, `OPERATOR_PQ_KEY_FILE`,
-    /// `OPERATOR_PQ_PASSPHRASE_FILE` and `OPERATOR_PQ_PASSPHRASE`.
-    pub fn read(var: impl Fn(&str) -> Option<String>) -> Self {
+    /// `OPERATOR_PQ_PASSPHRASE_FILE` and `OPERATOR_PQ_PASSPHRASE`. A path is taken as the platform gives it; a key or
+    /// passphrase that is not UTF-8 counts as unset.
+    pub fn read(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let text = |name: &str| var(name).and_then(|value| value.into_string().ok());
         Self {
             key_file: var("OPERATOR_KEY_FILE").map(PathBuf::from),
-            key: var("OPERATOR_KEY").map(HexKey),
+            key: text("OPERATOR_KEY").map(HexKey),
             pq_key_file: var("OPERATOR_PQ_KEY_FILE").map(PathBuf::from),
             pq_passphrase_file: var("OPERATOR_PQ_PASSPHRASE_FILE").map(PathBuf::from),
-            pq_passphrase: var("OPERATOR_PQ_PASSPHRASE").map(Passphrase::new),
+            pq_passphrase: text("OPERATOR_PQ_PASSPHRASE").map(Passphrase::new),
         }
     }
 }

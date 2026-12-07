@@ -210,8 +210,11 @@ of its choosing. The bounds are:
   address and replace only the ML-DSA-65 key. No handover then clears the id. From V108, an
   election, an installation or a daily turn that names another address alone is refused when it
   comes due, with the event `election_refused`, `installation_refused` or `turn_refused`. The pair in
-  effect stays, and so do the seated candidate and its time in office. No signed rotation that names
-  an address alone can be pending then, because the id is not recorded while a rotation is pending.
+  effect stays, and so do the seated candidate and its time in office. A refused installation still
+  ends the drawn turns and unseats the elected candidate, as the registry does on chain, and the
+  operator's share then follows the operator's address until an election seats a candidate. No
+  signed rotation that names an address alone can be pending then, because the id is not recorded
+  while a rotation is pending.
 - No holding time pays a lower profit fee than at launch. The base fee moves only between its launch
   value and one and a half times that value. The fee curve moves only to one that is at or above the
   launch curve at every holding time, and that reaches its base rate within 30 minutes at most. Each

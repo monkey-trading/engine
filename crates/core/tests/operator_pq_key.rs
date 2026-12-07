@@ -9,6 +9,7 @@ mod handovers;
 
 use common::{BTC, Client, Harness, f, harness_pq_auth, harness_pq_public, operator};
 use engine_core::Engine;
+use engine_core::access::{AccessPolicy, EligibilityClass, EligibilityRequest};
 use engine_core::auth::RequestAuth;
 use engine_core::command::{AdminCommand, AdminRequest, Command, Sequenced};
 use engine_core::eip712::{self, B256};
@@ -117,6 +118,24 @@ fn a_client_request_carrying_an_ml_dsa_part_is_refused_and_spends_no_nonce() {
     let events = h.cmd(client.cancel(0, 9));
     assert_eq!(events, vec![Event::OrderRejected { account, client_id: 0, reason: Reject::UnknownOrder }]);
     assert_eq!(h.engine.next_request_nonce(client.account), 1);
+
+    // So is an eligibility declaration carrying one, which the same declaration with ECDSA alone passes.
+    let policy = AccessPolicy { source: common::close_spread::source_key(), max_age_ms: 60_000 };
+    h.admin(AdminCommand::SetAccessPolicy(policy));
+    let declaration = |h: &mut Harness, pq: bool| {
+        let (nonce, expires_at) = (h.engine.next_request_nonce(client.account), h.ts + 60_000);
+        let class = EligibilityClass::Professional;
+        let hash = eip712::eligibility_hash(&client.domain, client.account, class, nonce, expires_at);
+        let signature = eip712::sign(&client.key, &hash);
+        let auth = RequestAuth { nonce, expires_at, signature, pq: pq.then(|| harness_pq_auth(hash)) };
+        let request = EligibilityRequest { account: client.account, class, auth };
+        let evidence = common::close_spread::evidence(h, hash, Some(client.account), None);
+        h.cmd(Command::AttestEligibility { request, evidence })
+    };
+    let refused = Event::EligibilityRejected { account, reason: Reject::InvalidSignature };
+    assert_eq!(declaration(&mut h, true), [refused]);
+    let attested = Event::EligibilityAttested { account, class: EligibilityClass::Professional };
+    assert_eq!(declaration(&mut h, false), [attested]);
 }
 
 #[test]

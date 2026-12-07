@@ -1,9 +1,10 @@
-//! The operator's share's view of the turns: who holds the office, and until when.
+//! The operator's share's view of the turns: who holds the office, and until when. From `V108`, once the
+//! operator's ML-DSA-65 key id is recorded, a turn that would be refused ends no office.
 
 use super::turn_end;
 use crate::engine::Engine;
 use crate::protocol::ProtocolVersion;
-use crate::turns::TurnReason;
+use crate::turns::{TurnAssignment, TurnReason};
 use crate::types::{AccountId, Millis};
 
 impl Engine {
@@ -24,16 +25,30 @@ impl Engine {
         // From `V71` a promotion holds the office until the next turn applies, whichever side of its
         // turn's end it was mirrored on, as the schedule keeps naming it while no later turn is drawn.
         let promoted = self.protocol_version >= ProtocolVersion::V71 && in_effect.reason == TurnReason::Promotion;
-        let until = if promoted { self.first_turn_applies_at() } else { turn_end(in_effect.turn) };
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, so does any member, since a turn naming
+        // another address is refused and the member keeps the key until a turn that applies.
+        let holds = promoted || self.refuses_address_only_handovers();
+        let until = if holds { self.first_turn_applies_at() } else { turn_end(in_effect.turn) };
         Some(taken.then_some((in_effect.candidate, until)))
     }
 
     /// From `V53`, when the first accepted turn waiting to apply does, which ends the office of the
     /// account in it before any turn is in effect, and from `V71` that of a promotion; `Millis::MAX` before `V53` or with none waiting.
+    /// From `V108`, once the operator's ML-DSA-65 key id is recorded, a turn naming another address does not count, as it
+    /// is refused when it comes due and hands nothing over.
     pub(crate) fn first_turn_applies_at(&self) -> Millis {
         if self.protocol_version < ProtocolVersion::V53 {
             return Millis::MAX;
         }
-        self.daily_turns.assigned.values().map(|assigned| assigned.applies_at).min().unwrap_or(Millis::MAX)
+        let (refusing, operator) =
+            (self.refuses_address_only_handovers(), self.operator.map(|operator| operator.address));
+        let applies = |assigned: &&TurnAssignment| !refusing || Some(assigned.admin_key) == operator;
+        self.daily_turns
+            .assigned
+            .values()
+            .filter(applies)
+            .map(|assigned| assigned.applies_at)
+            .min()
+            .unwrap_or(Millis::MAX)
     }
 }

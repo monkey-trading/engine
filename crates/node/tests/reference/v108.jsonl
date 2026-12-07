@@ -8426,7 +8426,7 @@
 {"entry":"command","seq":7657,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891944510001}]}
 {"entry":"command","seq":7658,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891946910001}]}
 {"entry":"command","seq":7659,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891949310001}]}
-{"entry":"checkpoint","seq":7659,"root":"0xb40ccb803b02f8bc8adde9940d04a29eb0cc98f1699fa29aa5778962b0d64da0","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7659,"root":"0x80e755ed1daaea0c6684c11eba5ff4b26ea54e832d1f5d4ae8f84945bd7ac9e2","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7660,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891951710001}]}
 {"entry":"command","seq":7661,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891954110001}]}
 {"entry":"command","seq":7662,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891956510001}]}
@@ -8437,7 +8437,7 @@
 {"entry":"command","seq":7667,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891968510001}]}
 {"entry":"command","seq":7668,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891970910001}]}
 {"entry":"command","seq":7669,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891973310001}]}
-{"entry":"checkpoint","seq":7669,"root":"0xea6dabf4826236713487db39dba414d3ac390156cec560b2dd8df93f6fdd0eec","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7669,"root":"0x4e1f015409e6e9a13cd29374cb15476cb9d8aaa82c2d3236858cc2bd368bd4d8","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7670,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891975710001}]}
 {"entry":"command","seq":7671,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891978110001}]}
 {"entry":"command","seq":7672,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891980510001}]}
@@ -8448,7 +8448,7 @@
 {"entry":"command","seq":7677,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891992510001}]}
 {"entry":"command","seq":7678,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891994910001}]}
 {"entry":"command","seq":7679,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891997310001}]}
-{"entry":"checkpoint","seq":7679,"root":"0x7920ee0e2634840b4257bd6cc7399b1b1589263a79846d439e632cc1638e8875","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7679,"root":"0xffe3188080efa33e24e01a462267fdf00b131d39dc72eee7a9f6bcf54e1e2d29","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7680,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1891999710001}]}
 {"entry":"command","seq":7681,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892002110001}]}
 {"entry":"command","seq":7682,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892004510001}]}
@@ -8459,7 +8459,7 @@
 {"entry":"command","seq":7687,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892016510001}]}
 {"entry":"command","seq":7688,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892018910001}]}
 {"entry":"command","seq":7689,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892021310001}]}
-{"entry":"checkpoint","seq":7689,"root":"0x463aa11016410c2db49a5a9b66714ae1e11bffc551178dba6277e51008cb8466","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7689,"root":"0x9e00bf38161eef049876a87d78ed0a070b21645c724b36ba520cd68b07859543","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7690,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892023710001}]}
 {"entry":"command","seq":7691,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892026110001}]}
 {"entry":"command","seq":7692,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892028510001}]}
@@ -8470,7 +8470,7 @@
 {"entry":"command","seq":7697,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892040510001}]}
 {"entry":"command","seq":7698,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892042910001}]}
 {"entry":"command","seq":7699,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892045310001}]}
-{"entry":"checkpoint","seq":7699,"root":"0x98e49a17d9e0151e9fd65e91e40bb647382877a80d134e11d4b5173f045d56ed","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7699,"root":"0x893b82ea5691d3f0c49c513f3466456ba64b0636e8ed8b7725de32c206ac531c","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7700,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892047710001}]}
 {"entry":"command","seq":7701,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892050110001}]}
 {"entry":"command","seq":7702,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892052510001}]}
@@ -8481,7 +8481,7 @@
 {"entry":"command","seq":7707,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892064510001}]}
 {"entry":"command","seq":7708,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892066910001}]}
 {"entry":"command","seq":7709,"ts":1892068200000,"cmd":{"type":"tick"},"events":[{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-14","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1891976400000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-15","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892062800000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"}]}
-{"entry":"checkpoint","seq":7709,"root":"0xd4231ca62e5bea0bd228b8282c9186607466f361e840752a5ab000089b48d432","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7709,"root":"0x2ba32cc13f0f888fbfafdefa54faf296ed0935ffdebc5436322cd67288ee0d4c","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7710,"ts":1892068200000,"cmd":{"type":"install_operator","candidate":"0xdddddddddddddddddddddddddddddddddddddddd","admin_key":"0x26177d43a30027c3f21f297ae5a2e46fab1eadf0","block":108000002,"chain_ref":"0xinstall:108"},"events":[{"type":"operator_installed","candidate":"0xdddddddddddddddddddddddddddddddddddddddd","admin_key":"0x26177d43a30027c3f21f297ae5a2e46fab1eadf0","effective_at":1892673000000}]}
 {"entry":"command","seq":7711,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"installation_refused","candidate":"0xdddddddddddddddddddddddddddddddddddddddd","admin_key":"0x26177d43a30027c3f21f297ae5a2e46fab1eadf0","reason":"it names an admin key with no ML-DSA-65 key id, and the operator's is recorded"},{"type":"emission_period_closed","period":164450,"budget":"15625000000000000","allocated":"0","cancelled":"15625000000000000"},{"type":"emission_periods_cancelled","first":164451,"last":165457,"cancelled":"15734375000000000000"},{"type":"catch_up_deferred","due":1892071110001}]}
 {"entry":"command","seq":7712,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892073510001}]}
@@ -8492,7 +8492,7 @@
 {"entry":"command","seq":7717,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892085510001}]}
 {"entry":"command","seq":7718,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892087910001}]}
 {"entry":"command","seq":7719,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892090310001}]}
-{"entry":"checkpoint","seq":7719,"root":"0x0108c79f92b6ff9fea4a1eaf920be162ba34bfd04f1e81cd8dd1bef24f12e07a","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7719,"root":"0x7d5f4cf55672ee926d55ab099fb5999c04c9922802afd9745ade2202d281e33f","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7720,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892092710001}]}
 {"entry":"command","seq":7721,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892095110001}]}
 {"entry":"command","seq":7722,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892097510001}]}
@@ -8503,7 +8503,7 @@
 {"entry":"command","seq":7727,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892109510001}]}
 {"entry":"command","seq":7728,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892111910001}]}
 {"entry":"command","seq":7729,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892114310001}]}
-{"entry":"checkpoint","seq":7729,"root":"0x883de293efa9f9ce25cb3e3929d883b00cdb35b39ae67d0cfe23e00e62edcc23","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7729,"root":"0x15c36d175d1458bdc0714c7b04cdb69df59e86b22539f77fd6b4f4c5499e9779","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7730,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892116710001}]}
 {"entry":"command","seq":7731,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892119110001}]}
 {"entry":"command","seq":7732,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892121510001}]}
@@ -8514,7 +8514,7 @@
 {"entry":"command","seq":7737,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892133510001}]}
 {"entry":"command","seq":7738,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892135910001}]}
 {"entry":"command","seq":7739,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892138310001}]}
-{"entry":"checkpoint","seq":7739,"root":"0x3981d6cea4f5c19ee7d03e8b11b9dbc85745594d33f59f4ef4fdb9d195561f46","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7739,"root":"0x4d550230b1e72f57820a391dede95b6342367e27620f62016eaa7701f16ebfb0","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7740,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892140710001}]}
 {"entry":"command","seq":7741,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892143110001}]}
 {"entry":"command","seq":7742,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892145510001}]}
@@ -8525,7 +8525,7 @@
 {"entry":"command","seq":7747,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892157510001}]}
 {"entry":"command","seq":7748,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892159910001}]}
 {"entry":"command","seq":7749,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892162310001}]}
-{"entry":"checkpoint","seq":7749,"root":"0x154a5befb86e7825f22017e0403cd7d70ebe703d035e1279b31de24a14432c38","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7749,"root":"0xfffcaf48d10654fed475bf546fa94f66dcf23e2dcaad5ec367a63b2c0fb01864","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7750,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892164710001}]}
 {"entry":"command","seq":7751,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892167110001}]}
 {"entry":"command","seq":7752,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892169510001}]}
@@ -8536,7 +8536,7 @@
 {"entry":"command","seq":7757,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892181510001}]}
 {"entry":"command","seq":7758,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892183910001}]}
 {"entry":"command","seq":7759,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892186310001}]}
-{"entry":"checkpoint","seq":7759,"root":"0xb44f8e0500a7f952ae948ad98e38a90c51c6ff3ea291223819135d2758328116","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7759,"root":"0x635cd308aa701cbcb6971fdd0714699561fd98ba96fa15b0e151642a8492089f","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7760,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892188710001}]}
 {"entry":"command","seq":7761,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892191110001}]}
 {"entry":"command","seq":7762,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892193510001}]}
@@ -8547,7 +8547,7 @@
 {"entry":"command","seq":7767,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892205510001}]}
 {"entry":"command","seq":7768,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892207910001}]}
 {"entry":"command","seq":7769,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892210310001}]}
-{"entry":"checkpoint","seq":7769,"root":"0xfabf46a2aef87774c8b799c3631d758088af9e4325ab23213a05c9d9898df3ad","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7769,"root":"0x51bbf45dcc058cffce7fa3fcd5e12968889edf93ce1a1960d6c061c1bcd27b61","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7770,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892212710001}]}
 {"entry":"command","seq":7771,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892215110001}]}
 {"entry":"command","seq":7772,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892217510001}]}
@@ -8558,7 +8558,7 @@
 {"entry":"command","seq":7777,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892229510001}]}
 {"entry":"command","seq":7778,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892231910001}]}
 {"entry":"command","seq":7779,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892234310001}]}
-{"entry":"checkpoint","seq":7779,"root":"0x338b52e8503d239fcbee006b4a9c3eb0ef574948e0657719a46da45dad481bc3","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7779,"root":"0x5e5efc661c4c9682eb7e54dd4a6fe5273bad79702c4b6a0da87f1640b50d2293","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7780,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892236710001}]}
 {"entry":"command","seq":7781,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892239110001}]}
 {"entry":"command","seq":7782,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892241510001}]}
@@ -8569,7 +8569,7 @@
 {"entry":"command","seq":7787,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892253510001}]}
 {"entry":"command","seq":7788,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892255910001}]}
 {"entry":"command","seq":7789,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892258310001}]}
-{"entry":"checkpoint","seq":7789,"root":"0xa44193c00d32287624a42111706355705f688ce9c248b3414dacf6c9a061ce92","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7789,"root":"0x0aa62900dff93dfdd187e83184a4304668d00b507067461ad7bebb36d87b6777","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7790,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892260710001}]}
 {"entry":"command","seq":7791,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892263110001}]}
 {"entry":"command","seq":7792,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892265510001}]}
@@ -8580,7 +8580,7 @@
 {"entry":"command","seq":7797,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892277510001}]}
 {"entry":"command","seq":7798,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892279910001}]}
 {"entry":"command","seq":7799,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892282310001}]}
-{"entry":"checkpoint","seq":7799,"root":"0x8444a4d0427df9a627cf0a3eff0d719cae3cec07ddb7b3a59efe49446dc5a5c3","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7799,"root":"0x6b431170daf74c5890eee088e5d5c1faf286fa138800700a744b75bd1cd95ea2","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7800,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892284710001}]}
 {"entry":"command","seq":7801,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892287110001}]}
 {"entry":"command","seq":7802,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892289510001}]}
@@ -8591,7 +8591,7 @@
 {"entry":"command","seq":7807,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892301510001}]}
 {"entry":"command","seq":7808,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892303910001}]}
 {"entry":"command","seq":7809,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892306310001}]}
-{"entry":"checkpoint","seq":7809,"root":"0xbb0cf2c8000f57d6021da47695ed8c3a397abc237e6279e2c0f854c8dc96f015","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7809,"root":"0xf33fdddcd739f324bd399b784dda9f94d0b9c1f193ba9c82e067a8e4b3ca4477","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7810,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892308710001}]}
 {"entry":"command","seq":7811,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892311110001}]}
 {"entry":"command","seq":7812,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892313510001}]}
@@ -8602,7 +8602,7 @@
 {"entry":"command","seq":7817,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892325510001}]}
 {"entry":"command","seq":7818,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892327910001}]}
 {"entry":"command","seq":7819,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892330310001}]}
-{"entry":"checkpoint","seq":7819,"root":"0x72217b89ad05d58f81c6a40804f8b1e061a49ca6bd9c1a1890e3749c97cd35d9","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7819,"root":"0x4bf2d3c34b772f1c7afcb75ee51361d4fbb4f033d81db92848d37e0ba326fb91","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7820,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892332710001}]}
 {"entry":"command","seq":7821,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892335110001}]}
 {"entry":"command","seq":7822,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892337510001}]}
@@ -8613,7 +8613,7 @@
 {"entry":"command","seq":7827,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892349510001}]}
 {"entry":"command","seq":7828,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892351910001}]}
 {"entry":"command","seq":7829,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892354310001}]}
-{"entry":"checkpoint","seq":7829,"root":"0xbc93c17d7bb6a98fa2fd5dee03d2d184cb648a6c59afe11ebf37af11e4f813f2","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7829,"root":"0xa9bb42292ec8f13535a436ca80c4c71556379dd442234bb3af949ee5928a17df","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7830,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892356710001}]}
 {"entry":"command","seq":7831,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892359110001}]}
 {"entry":"command","seq":7832,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892361510001}]}
@@ -8624,7 +8624,7 @@
 {"entry":"command","seq":7837,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892373510001}]}
 {"entry":"command","seq":7838,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892375910001}]}
 {"entry":"command","seq":7839,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892378310001}]}
-{"entry":"checkpoint","seq":7839,"root":"0x0928fdbd92a9a562d053efe9639d3bd9f523ee65e257e112b797a5339005174c","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7839,"root":"0x599740b486988b30cecaf521cadee2a375fab878d42aefee39fc3fbe7812a79f","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7840,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892380710001}]}
 {"entry":"command","seq":7841,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892383110001}]}
 {"entry":"command","seq":7842,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892385510001}]}
@@ -8635,7 +8635,7 @@
 {"entry":"command","seq":7847,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892397510001}]}
 {"entry":"command","seq":7848,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892399910001}]}
 {"entry":"command","seq":7849,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892402310001}]}
-{"entry":"checkpoint","seq":7849,"root":"0x89c635381e2fc624a460e0138e5325ae4b5bc1fcbdd3577d5d45d774f428d495","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7849,"root":"0xbf84c528cdabe86d5a2f9e69eb324201e40c998e6f3ed4d4fa9293d55e7a1d8a","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7850,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892404710001}]}
 {"entry":"command","seq":7851,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892407110001}]}
 {"entry":"command","seq":7852,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892409510001}]}
@@ -8646,7 +8646,7 @@
 {"entry":"command","seq":7857,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892421510001}]}
 {"entry":"command","seq":7858,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892423910001}]}
 {"entry":"command","seq":7859,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892426310001}]}
-{"entry":"checkpoint","seq":7859,"root":"0x2a355f6db8565f9e27fb706ff91a4b5a6537ef4f641cd2101320e9e19eeaefbc","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7859,"root":"0x97354865b38f5cfb431c6132c6e0bb0cd95bc1c9c25b6e9fca9f0675b635126e","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7860,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892428710001}]}
 {"entry":"command","seq":7861,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892431110001}]}
 {"entry":"command","seq":7862,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892433510001}]}
@@ -8657,7 +8657,7 @@
 {"entry":"command","seq":7867,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892445510001}]}
 {"entry":"command","seq":7868,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892447910001}]}
 {"entry":"command","seq":7869,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892450310001}]}
-{"entry":"checkpoint","seq":7869,"root":"0x03f2a04709df7a278b42518aedb357e470f94aee741c2fe08dea4d9206fd1e38","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7869,"root":"0x0a75843ed973b656bbb835cbde84f8746fb990a2598a26e4a3157189615052d8","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7870,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892452710001}]}
 {"entry":"command","seq":7871,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892455110001}]}
 {"entry":"command","seq":7872,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892457510001}]}
@@ -8668,7 +8668,7 @@
 {"entry":"command","seq":7877,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892469510001}]}
 {"entry":"command","seq":7878,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892471910001}]}
 {"entry":"command","seq":7879,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892474310001}]}
-{"entry":"checkpoint","seq":7879,"root":"0x1f0cc6f11d756e69a9e1afee3fca8200838ee145f46aeb8efb920b8f5f023a57","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7879,"root":"0x0d7576bb34a43c5c8cf495c1da69c73b34be47b8514ee02f80b24ad083815ec3","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7880,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892476710001}]}
 {"entry":"command","seq":7881,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892479110001}]}
 {"entry":"command","seq":7882,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892481510001}]}
@@ -8679,7 +8679,7 @@
 {"entry":"command","seq":7887,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892493510001}]}
 {"entry":"command","seq":7888,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892495910001}]}
 {"entry":"command","seq":7889,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892498310001}]}
-{"entry":"checkpoint","seq":7889,"root":"0xb51d440c663b1ceb1308d8b5c4e5752c45944a856e2c53f83abcfa4e839ab8c7","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7889,"root":"0x07472efe0e3bb10524765539031393a0c1615d400a7abfc61d623bce25d94228","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7890,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892500710001}]}
 {"entry":"command","seq":7891,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892503110001}]}
 {"entry":"command","seq":7892,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892505510001}]}
@@ -8690,7 +8690,7 @@
 {"entry":"command","seq":7897,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892517510001}]}
 {"entry":"command","seq":7898,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892519910001}]}
 {"entry":"command","seq":7899,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892522310001}]}
-{"entry":"checkpoint","seq":7899,"root":"0xcf640b7ea4ea06600420c43fb9d9c31181d2ff5345eebf2a6a5c00cf819c6445","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7899,"root":"0xe46c7b044ea9d1dcf7e1040f263dc1982c6c203ed844866d103ed426750754a8","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7900,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892524710001}]}
 {"entry":"command","seq":7901,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892527110001}]}
 {"entry":"command","seq":7902,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892529510001}]}
@@ -8701,7 +8701,7 @@
 {"entry":"command","seq":7907,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892541510001}]}
 {"entry":"command","seq":7908,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892543910001}]}
 {"entry":"command","seq":7909,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892546310001}]}
-{"entry":"checkpoint","seq":7909,"root":"0xfd8af590cd0cb86cc96f81e1cd83008557a75af29cde259a5df973895717e606","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7909,"root":"0xaa15a414b44aa7cc4479d2011006348395d80608feb584183e9c4a1887085335","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7910,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892548710001}]}
 {"entry":"command","seq":7911,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892551110001}]}
 {"entry":"command","seq":7912,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892553510001}]}
@@ -8712,7 +8712,7 @@
 {"entry":"command","seq":7917,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892565510001}]}
 {"entry":"command","seq":7918,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892567910001}]}
 {"entry":"command","seq":7919,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892570310001}]}
-{"entry":"checkpoint","seq":7919,"root":"0xc61de6274914de95b325ba6c334a7997d3631ae62ef89f9f352fd385b0d66662","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7919,"root":"0xba42834f9c8dae0568d14e44e06b50647483e3c96c1007257ee25d3d92110733","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7920,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892572710001}]}
 {"entry":"command","seq":7921,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892575110001}]}
 {"entry":"command","seq":7922,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892577510001}]}
@@ -8723,7 +8723,7 @@
 {"entry":"command","seq":7927,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892589510001}]}
 {"entry":"command","seq":7928,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892591910001}]}
 {"entry":"command","seq":7929,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892594310001}]}
-{"entry":"checkpoint","seq":7929,"root":"0xadbd92bdf36cc037b5d19552e99b768e8aa209905704f95934dda87e2140ffb2","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7929,"root":"0x906a38529efd94bf61f2788ba3f2d40592e32a85db52dda4c837271c775c101c","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7930,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892596710001}]}
 {"entry":"command","seq":7931,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892599110001}]}
 {"entry":"command","seq":7932,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892601510001}]}
@@ -8734,7 +8734,7 @@
 {"entry":"command","seq":7937,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892613510001}]}
 {"entry":"command","seq":7938,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892615910001}]}
 {"entry":"command","seq":7939,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892618310001}]}
-{"entry":"checkpoint","seq":7939,"root":"0x50655cb708eba329720e18ee5dbdeadaf529748d0d65850b2dbc92a47d556d16","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7939,"root":"0x5b4fd6e5679fc782f0170a2694f794db13a7e46d64225802026ff6532656d076","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7940,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892620710001}]}
 {"entry":"command","seq":7941,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892623110001}]}
 {"entry":"command","seq":7942,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892625510001}]}
@@ -8745,7 +8745,7 @@
 {"entry":"command","seq":7947,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892637510001}]}
 {"entry":"command","seq":7948,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892639910001}]}
 {"entry":"command","seq":7949,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892642310001}]}
-{"entry":"checkpoint","seq":7949,"root":"0xf79cf4bc557557a6e00cbcd1a04b821d5265c67554448f47ec512ed786763d50","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7949,"root":"0x6941a0d765ba0bcfe6c21b72a56599418eee08386db04298fcc2c256232f66d8","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7950,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892644710001}]}
 {"entry":"command","seq":7951,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892647110001}]}
 {"entry":"command","seq":7952,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892649510001}]}
@@ -8756,7 +8756,7 @@
 {"entry":"command","seq":7957,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892661510001}]}
 {"entry":"command","seq":7958,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892663910001}]}
 {"entry":"command","seq":7959,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892666310001}]}
-{"entry":"checkpoint","seq":7959,"root":"0x40a464182b992f924baec849597d08dc9620dba491eb312c0a99f8411677e44d","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7959,"root":"0xa79fcf116eaccba2df57f9db43838f152a05f2dc174ffba20dcdc887b23c26a4","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7960,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892668710001}]}
 {"entry":"command","seq":7961,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892671110001}]}
 {"entry":"command","seq":7962,"ts":1892673000000,"cmd":{"type":"tick"},"events":[{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-16","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892149200000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"market_opened","market":3},{"type":"market_opened","market":16},{"type":"market_opened","market":21},{"type":"market_opened","market":31},{"type":"market_closed","market":3},{"type":"market_closed","market":16},{"type":"market_closed","market":21},{"type":"market_closed","market":31},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-17","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892235600000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-18","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892322000000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-19","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892408400000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-20","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892494800000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-21","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892581200000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"},{"type":"benchmark_rate_observed","benchmark":"SOFR","effective_date":"2026-10-30","rollover_date":"2029-12-22","stale":true},{"type":"benchmark_rate_missing","benchmark":"Sofr","markets":[19]},{"type":"financing_applied","at":1892667600000,"span":86400000,"positions":43,"accounts":35,"net":"681.043968864","root":"0x7c090681e8bccfbfecc7f7ecdc892e4d9f18d4078542a201467bd2e08f048f7e"}]}
@@ -8767,7 +8767,7 @@
 {"entry":"command","seq":7967,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892683110001}]}
 {"entry":"command","seq":7968,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892685510001}]}
 {"entry":"command","seq":7969,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892687910001}]}
-{"entry":"checkpoint","seq":7969,"root":"0x45d6b1ee5fdb7a0172e142c12b33c687cdd8e6323294bc7ab5bf8353d31e38c8","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7969,"root":"0x724eae1705720897bad823e85542566e0f2f1371caf367044fcf8571a05b468f","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7970,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892690310001}]}
 {"entry":"command","seq":7971,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892692710001}]}
 {"entry":"command","seq":7972,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892695110001}]}
@@ -8778,7 +8778,7 @@
 {"entry":"command","seq":7977,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892707110001}]}
 {"entry":"command","seq":7978,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892709510001}]}
 {"entry":"command","seq":7979,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892711910001}]}
-{"entry":"checkpoint","seq":7979,"root":"0x58ccea3f0fa3e9c6044c8b99826a7ee14a25539a170c25cc9542e54590a12f91","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7979,"root":"0xd72a836d1d5739e624a5d1aa9744a4a77ce692873e647c9d933be068171c0602","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7980,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892714310001}]}
 {"entry":"command","seq":7981,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892716710001}]}
 {"entry":"command","seq":7982,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892719110001}]}
@@ -8789,7 +8789,7 @@
 {"entry":"command","seq":7987,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892731110001}]}
 {"entry":"command","seq":7988,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892733510001}]}
 {"entry":"command","seq":7989,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892735910001}]}
-{"entry":"checkpoint","seq":7989,"root":"0x44d7c1e9a6f4930a8bf8d3ed4c8157b504088e26188a00347ca41891ccd4df51","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7989,"root":"0x3fd20c48d4a3036ccc4b28695ec318fabbb22c91e9a19ca8ac915fbeefe2526b","signature":"0x","signer":"0x"}
 {"entry":"command","seq":7990,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892738310001}]}
 {"entry":"command","seq":7991,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892740710001}]}
 {"entry":"command","seq":7992,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892743110001}]}
@@ -8800,7 +8800,7 @@
 {"entry":"command","seq":7997,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892755110001}]}
 {"entry":"command","seq":7998,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892757510001}]}
 {"entry":"command","seq":7999,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892759910001}]}
-{"entry":"checkpoint","seq":7999,"root":"0xf573897da084bc2f1b61e98302cde11971450ce67ab3b2e955fb0c803f9802e3","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":7999,"root":"0x24c34f2733252c54e2c527de670b014a33f49d65a19b27859ef699ca357e6b5f","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8000,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892762310001}]}
 {"entry":"command","seq":8001,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892764710001}]}
 {"entry":"command","seq":8002,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892767110001}]}
@@ -8811,7 +8811,7 @@
 {"entry":"command","seq":8007,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892779110001}]}
 {"entry":"command","seq":8008,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892781510001}]}
 {"entry":"command","seq":8009,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892783910001}]}
-{"entry":"checkpoint","seq":8009,"root":"0x9fbf4994fecc2839e7492922f2d4f2a9e4290d1923d78884142fb0f5985008ac","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8009,"root":"0x719c210dc79f5d7f60eeddcbd7f6d6a4aed6171dc2dbc5f8e8a45c7cebe61a28","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8010,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892786310001}]}
 {"entry":"command","seq":8011,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892788710001}]}
 {"entry":"command","seq":8012,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892791110001}]}
@@ -8822,7 +8822,7 @@
 {"entry":"command","seq":8017,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892803110001}]}
 {"entry":"command","seq":8018,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892805510001}]}
 {"entry":"command","seq":8019,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892807910001}]}
-{"entry":"checkpoint","seq":8019,"root":"0x394991d65f763e0a4fb028b5d31979421d3f1007c973d8af214faaad52a7ab73","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8019,"root":"0xaba5f282dd2c057432b8ee0417ed73c843f7994be8b66643ab08f0a99423f2b4","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8020,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892810310001}]}
 {"entry":"command","seq":8021,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892812710001}]}
 {"entry":"command","seq":8022,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892815110001}]}
@@ -8833,7 +8833,7 @@
 {"entry":"command","seq":8027,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892827110001}]}
 {"entry":"command","seq":8028,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892829510001}]}
 {"entry":"command","seq":8029,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892831910001}]}
-{"entry":"checkpoint","seq":8029,"root":"0xe07f4ba26d0e292309cf0d6932d93a4253a249e40c121625d7d36a9ec47a047d","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8029,"root":"0x8cfc4622795063aae3e723808fc415e8a2827f63d621f873f80e2db99cbfaf6a","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8030,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892834310001}]}
 {"entry":"command","seq":8031,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892836710001}]}
 {"entry":"command","seq":8032,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892839110001}]}
@@ -8844,7 +8844,7 @@
 {"entry":"command","seq":8037,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892851110001}]}
 {"entry":"command","seq":8038,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892853510001}]}
 {"entry":"command","seq":8039,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892855910001}]}
-{"entry":"checkpoint","seq":8039,"root":"0x6c9698e3a9398edf9440fe4e4c4b504f557c856c8ecaf38e307ac5a4ca7d2b8a","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8039,"root":"0xb67f87c5e5d3c44e43243eb0d9eab6ea7160d264d91e3985b8862705126ef899","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8040,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892858310001}]}
 {"entry":"command","seq":8041,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892860710001}]}
 {"entry":"command","seq":8042,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892863110001}]}
@@ -8855,7 +8855,7 @@
 {"entry":"command","seq":8047,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892875110001}]}
 {"entry":"command","seq":8048,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892877510001}]}
 {"entry":"command","seq":8049,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892879910001}]}
-{"entry":"checkpoint","seq":8049,"root":"0xa89b91231c289e63236fb6896ea86f865cd0994d61b32337c66e9e0f2946149d","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8049,"root":"0x51ee5319876d4d42793289c33c9f2366dc9552cbd2ba7b89db0a517202cb5e07","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8050,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892882310001}]}
 {"entry":"command","seq":8051,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892884710001}]}
 {"entry":"command","seq":8052,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892887110001}]}
@@ -8866,7 +8866,7 @@
 {"entry":"command","seq":8057,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892899110001}]}
 {"entry":"command","seq":8058,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892901510001}]}
 {"entry":"command","seq":8059,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892903910001}]}
-{"entry":"checkpoint","seq":8059,"root":"0x72f8ecf3b38ce3b7e9b568b23f745cf35c122c9781c42856ec48245dba219d9a","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8059,"root":"0x05b5578574e561d8704e53dbde56ce4c3139a5b556b53b28a2e3b3d4c885e980","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8060,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892906310001}]}
 {"entry":"command","seq":8061,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892908710001}]}
 {"entry":"command","seq":8062,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892911110001}]}
@@ -8877,7 +8877,7 @@
 {"entry":"command","seq":8067,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892923110001}]}
 {"entry":"command","seq":8068,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892925510001}]}
 {"entry":"command","seq":8069,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892927910001}]}
-{"entry":"checkpoint","seq":8069,"root":"0x124aea7fc88af907d326b5b18e79aa513bd9433df6fe48036f9fdc6021b70ea6","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8069,"root":"0xc5c5c507d9c887659d93948662a6b1f9fbbb3391938234b0ad7fda44642829b4","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8070,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892930310001}]}
 {"entry":"command","seq":8071,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892932710001}]}
 {"entry":"command","seq":8072,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892935110001}]}
@@ -8888,7 +8888,7 @@
 {"entry":"command","seq":8077,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892947110001}]}
 {"entry":"command","seq":8078,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892949510001}]}
 {"entry":"command","seq":8079,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892951910001}]}
-{"entry":"checkpoint","seq":8079,"root":"0x2f8eef16d5d98bfa7cd931912e92e6695e68c8d83c77a5efd71319d2f86ebd91","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8079,"root":"0x0c76d18526c5d8a32bb1d01f85f60e10b4846a785e3646305e7706a9b8a1d472","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8080,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892954310001}]}
 {"entry":"command","seq":8081,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892956710001}]}
 {"entry":"command","seq":8082,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892959110001}]}
@@ -8899,7 +8899,7 @@
 {"entry":"command","seq":8087,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892971110001}]}
 {"entry":"command","seq":8088,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892973510001}]}
 {"entry":"command","seq":8089,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892975910001}]}
-{"entry":"checkpoint","seq":8089,"root":"0xe18fe94a04b97bc3649e325d98261ce1190c1bc5cd482125b4d94c4a652bdb7e","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8089,"root":"0x470685cf7897606d2131b024bfb2b158663ddf0f7dc6b3e80279bcdc8874eb55","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8090,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892978310001}]}
 {"entry":"command","seq":8091,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892980710001}]}
 {"entry":"command","seq":8092,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892983110001}]}
@@ -8910,7 +8910,7 @@
 {"entry":"command","seq":8097,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892995110001}]}
 {"entry":"command","seq":8098,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892997510001}]}
 {"entry":"command","seq":8099,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1892999910001}]}
-{"entry":"checkpoint","seq":8099,"root":"0xd4d04641759d396b2502cc03cd89d68a39715f887359a44d723f9c2284ea9618","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8099,"root":"0x419ea3a79deaacdc325463b5083a6139f4122c82bfe26e2f175ab38de5c47062","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8100,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893002310001}]}
 {"entry":"command","seq":8101,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893004710001}]}
 {"entry":"command","seq":8102,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893007110001}]}
@@ -8921,7 +8921,7 @@
 {"entry":"command","seq":8107,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893019110001}]}
 {"entry":"command","seq":8108,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893021510001}]}
 {"entry":"command","seq":8109,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893023910001}]}
-{"entry":"checkpoint","seq":8109,"root":"0x97f237b0f594723be9d71ed981155533099bde910d100cb1be4a90f675b16480","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8109,"root":"0x244fc2779ef3424bd049170cf4b03389d18cf97bff2c10475427047aeb7474a7","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8110,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893026310001}]}
 {"entry":"command","seq":8111,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893028710001}]}
 {"entry":"command","seq":8112,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893031110001}]}
@@ -8932,7 +8932,7 @@
 {"entry":"command","seq":8117,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893043110001}]}
 {"entry":"command","seq":8118,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893045510001}]}
 {"entry":"command","seq":8119,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893047910001}]}
-{"entry":"checkpoint","seq":8119,"root":"0x11ef78d0031db546b7b457b04c426c028c164838a1969e620595858360320433","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8119,"root":"0xfe8855e739edcb7f554c2d43b971c828a9b50814f3e9eeb8a31e56d8d3d2a4de","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8120,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893050310001}]}
 {"entry":"command","seq":8121,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893052710001}]}
 {"entry":"command","seq":8122,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893055110001}]}
@@ -8943,7 +8943,7 @@
 {"entry":"command","seq":8127,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893067110001}]}
 {"entry":"command","seq":8128,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893069510001}]}
 {"entry":"command","seq":8129,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893071910001}]}
-{"entry":"checkpoint","seq":8129,"root":"0x2b8dcc7d1cda3feaa00e2a2a3f974bb94930d835ac2a2f451484572a76cb0831","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8129,"root":"0xe39cf9a7fdb14f32629663c50e9818fff969fa905c35a0378a51adc7b4aa1bda","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8130,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893074310001}]}
 {"entry":"command","seq":8131,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893076710001}]}
 {"entry":"command","seq":8132,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893079110001}]}
@@ -8954,7 +8954,7 @@
 {"entry":"command","seq":8137,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893091110001}]}
 {"entry":"command","seq":8138,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893093510001}]}
 {"entry":"command","seq":8139,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893095910001}]}
-{"entry":"checkpoint","seq":8139,"root":"0x16bd566844c58f4ca1ceb11ef7bfb4662223b56f9540489d6f6b08a1d8e83677","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8139,"root":"0x011870df09d5e4c2144ae04d0b6ab8c0997e5fc933e7442a518e678faa839c2b","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8140,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893098310001}]}
 {"entry":"command","seq":8141,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893100710001}]}
 {"entry":"command","seq":8142,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893103110001}]}
@@ -8965,7 +8965,7 @@
 {"entry":"command","seq":8147,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893115110001}]}
 {"entry":"command","seq":8148,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893117510001}]}
 {"entry":"command","seq":8149,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893119910001}]}
-{"entry":"checkpoint","seq":8149,"root":"0xcceb231bec7aa032000970b4ce135180ea10aeb1528b466660016ada3cfe234a","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8149,"root":"0x336059a8de314a258c10ebb7cb9b5226ff8d0b7c9cefbe7522774e9753942e04","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8150,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893122310001}]}
 {"entry":"command","seq":8151,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893124710001}]}
 {"entry":"command","seq":8152,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893127110001}]}
@@ -8976,7 +8976,7 @@
 {"entry":"command","seq":8157,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893139110001}]}
 {"entry":"command","seq":8158,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893141510001}]}
 {"entry":"command","seq":8159,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893143910001}]}
-{"entry":"checkpoint","seq":8159,"root":"0xf82c7798070ffdd9a8519b25d234120a92ef89270fe90cdde61eb68b726c7db2","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8159,"root":"0x84b11042d382a7299c5d1e3421100958c5ce778b8df64ff6d108de3aa23681d6","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8160,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893146310001}]}
 {"entry":"command","seq":8161,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893148710001}]}
 {"entry":"command","seq":8162,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893151110001}]}
@@ -8987,7 +8987,7 @@
 {"entry":"command","seq":8167,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893163110001}]}
 {"entry":"command","seq":8168,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893165510001}]}
 {"entry":"command","seq":8169,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893167910001}]}
-{"entry":"checkpoint","seq":8169,"root":"0x5748a2182e50333dc3aa3cacf935a7a53d2ca03c8ebcb4759c856e38f1be28ae","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8169,"root":"0x434fb924b8b0710de7cc1021b63c8eb713dccc071cce5de87e43143363abe81e","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8170,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893170310001}]}
 {"entry":"command","seq":8171,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893172710001}]}
 {"entry":"command","seq":8172,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893175110001}]}
@@ -8998,7 +8998,7 @@
 {"entry":"command","seq":8177,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893187110001}]}
 {"entry":"command","seq":8178,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893189510001}]}
 {"entry":"command","seq":8179,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893191910001}]}
-{"entry":"checkpoint","seq":8179,"root":"0x76ddaf5b7c073cf2a80f634239a854a51a995961c5f2427e98903aeebef93ec7","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8179,"root":"0xa4e70e0947b8ad4563ed2bc745795b13ce89c2a6b0feb0e621fc9eb18c558ba5","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8180,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893194310001}]}
 {"entry":"command","seq":8181,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893196710001}]}
 {"entry":"command","seq":8182,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893199110001}]}
@@ -9009,7 +9009,7 @@
 {"entry":"command","seq":8187,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893211110001}]}
 {"entry":"command","seq":8188,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893213510001}]}
 {"entry":"command","seq":8189,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893215910001}]}
-{"entry":"checkpoint","seq":8189,"root":"0x3e0be3fa328d87651dd56aec2935495d9dd0e22012242a14b1e30bcd9a9d2286","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8189,"root":"0xf0313e99346690d12c2e28bbee7d2e6ef319713cdb000b53d9fa093c33ac8ce8","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8190,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893218310001}]}
 {"entry":"command","seq":8191,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893220710001}]}
 {"entry":"command","seq":8192,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893223110001}]}
@@ -9020,7 +9020,7 @@
 {"entry":"command","seq":8197,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893235110001}]}
 {"entry":"command","seq":8198,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893237510001}]}
 {"entry":"command","seq":8199,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893239910001}]}
-{"entry":"checkpoint","seq":8199,"root":"0xde916fd9fa6f5b472fe1e2aa362b3dce88d8e94754a3b401126b07c2359b9923","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8199,"root":"0xefee699ebaed475c14db51262d3b8e816c23c299b07ba2578879ec05acb164a3","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8200,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893242310001}]}
 {"entry":"command","seq":8201,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893244710001}]}
 {"entry":"command","seq":8202,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893247110001}]}
@@ -9031,7 +9031,7 @@
 {"entry":"command","seq":8207,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893259110001}]}
 {"entry":"command","seq":8208,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893261510001}]}
 {"entry":"command","seq":8209,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893263910001}]}
-{"entry":"checkpoint","seq":8209,"root":"0xfa3475807f246473feb7ca7c9b6839b13c1ccb8e6b124f4e812db386da6072d5","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8209,"root":"0xf5e4ed3356b9bca9b3412042d2f43980fedac08a9dfcb92334c023bd221e0cb9","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8210,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893266310001}]}
 {"entry":"command","seq":8211,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893268710001}]}
 {"entry":"command","seq":8212,"ts":1893277800000,"cmd":{"type":"tick"},"events":[{"type":"catch_up_deferred","due":1893271110001}]}
@@ -9042,10 +9042,10 @@
 {"entry":"command","seq":8217,"ts":1893277800000,"cmd":{"type":"signed_admin","command":{"action":"set_binary_vol","underlying":1,"level_bps":4500},"auth":{"nonce":1,"expires_at":1893277860000,"signature":"0x56cb16f416af04924ab4855dd2a84073036a82f266c00058f3799e3d7e72e31b1c70fb0e1c2e6f518212aea4078d5ac447debd10a73af4729a4d26ec74a4c0171b","pq":{"public_key":"7PsRFhGWPSzUstuyn3fXgkSm2Z5YKqP4j0BqKsYY6lSNtF3qc6RzC6xKyWNmJk3m/Vb8liMuH5Eet2Fu3maTpN3r6gO7FDunClMw4EHmpvryXlwgF+aHLiAvZ69rUPHdxmSSOZRhVBqCWRRoKEH+ekzwG44KC5H17a6b88kxlW27+Mcn9HzntwwcWVbAMFE4Tn4bPLoAAgucAxk6Hb6M5XesZuPS7eLlwXuVSgNE0ROP5dODrXSh3xzP7jMewvJlKiVR1kuPMCYev1nbTbAX/PhmuYYTTtTG4NWHhfktmUcs2b0+Ra+jhH1qK03jJ8I8lVDsr5WZaii4Z47grDDvNcPI98qqatNG8w7wF9qmc8+KpNeo6DoZeoUtofuftIvE5jU4sGQ5k1iCybfcCQnm1aact7Aa0mGF24MiBfR131rlaamnnGcASCt9aTFQUZxLkSffjF2iuRLgAXIEQU3gNUa2A4ku0vcEX3Mmlfzu4PtwYVFMbJpG7chI3v1xasKxizaYSwee4U6cbrnuW80anU5TmZZGzFwP9Zw5r9pkCn1BQHw+WoQ17EiJF9XGgY3JTaJ9z5iKLaFYFu63o7AndYo2fKxDy2t+b4OAx/VpiqMUjkY3z3ro2yRmLyc2ZKV2ENz58mJQhUsuStSVL8omNfNg1oBH0nx1a/kS4IPaRLwlL9KEbvWKTOLqnXNBFqCOLE6PLd2TJ43ZkreUGvtBu9tzNpdsR9MWirXrtU/NJaRMk86y+zmVhcIVQBitXdVEggXGcjFZ41fC6S/b7UL6GpUy8YF5OroyOpFcya9YJDAx8q6bcsvA3ZTW+PKs90yLrPgsn94tIUeR4J82NgyEgQ8ZUzmqom41yodZh4goBrfXwkRPZqimob2IMTubkwf5ncgb90SeNnaKY5urKX9w73UHqkEaLmpTqzJnFebS2uEjsaPRHK8wp/0EYbeWQImva0bMmEL9jY30pSdTzxVz9uA9GXseguvrP1YMPmYKMmOUreDV0Vvxa2ECHJqfAL6PFqDD5Jm57Nfwu7q6nyaHy4p7hgcPX7QYdZr4YVh72YBf1rFieINP5hkSaNs/mHV/9CrjfS/bV5xotx0nLWlY7Ekz1Ml5/M5ua5QqX+z8nakCyfNECzbQJ5jLDSylaZSmfEgijxsuY+iEI9NlwFhqXe4QQh00wlWNRyt9ZIbZxxbhKqIRDbzD5fezogJ5emHd+fuLeiK5o//rCunDYfvtxqoN+fjJQ2GjxYnRHd7v6ZL9h4TYGtuDlpxfRdY7TwoYh+fM4wwE8CZv8wTWVCJ3hRFNWlY2vsOJmH1+/uDk7mjw1uIha0v97JOuXN0Lssk5tsyYD1U+xA7awmdKZcdUn1K0u8XslkDDYlCtScdnU12aoRaq326HxMSFX8vK2mU6HkxfQpBHLGKIlbA6H33BKglpvNuSFBKE16Dg6R7UmhZSTieak4BvAKqWw0B/FIjo0LNwqnFUfVlB0WlVAfZHmhm6/JizQHyizsEigVMX49Gr4RwaYbsWvhNKJUquYBAmLqjhgp/BxTCFHYzXiUtrZvwIzEYK3MmQDxxPz5ERkbce+FHJVG3lBuGQPK2kSzefub1foGeItehgyRv7bhdOcPT8M9W76wnuca4oRcMXq4vToOkcK4rfn96ayY4C7kE2NSQ84B+ct1BQ7RNpTmCdWkcWbwfx9NjinpCQYWXVKNlzDpn2+9qEF6WIMVLTXtMFfHShVjvmVdPZR+sgwhH8IP0YSX8S53kdY31LwyqQroRHvtj7m+04WIQHZn1+YB/SdIpU8HX0tUIOJtiVyuHg+hGCGmNQw2yMdkh5mpIdM2W1HZGvow0a1oDw3kLg7RpGoqy/GqOz5cg3Ya2tzMMft+aEgflmaf5dv2PWXkBBl3FXUmAzMOJu799ZNhovCisPh9d39KAuiMi+/JIRX3ylYrJf/uuzBwX5uxIeX3A5rxiUS90cVuMzPRGBW3jFIrojh5kEYBDVL2OTGr9kHJrD+16hW4/QVhLYVks5iHv+VmNQaPec4if7Gaz0iADgoLSxirs4zJ9TkcSUGwekg+eBk9HxQPXuxo7rncr9cXglFcl6+oS9x14ZLaggdDXH6XtEF2dgKzoJwKdsLmtE6B78q8vFomJPTZ+m8Ijwm6o7RvTwBI54LGqJxe7dnOhudffmb26o8BC/gXt4/xerd4klgAoXpqUEYXDrjlnq8c3toLJ/3YKA0SxbsU+VOCiBu2ENtOPYQXMgGN3DINMoQT++c4XYoMxZPxLvaL2A2+1w6AanJ3YKaiN8X+UwDKGsiQVbbPzx1N1heA1Rj2rBSeZIgvJdTpN5AhsawNeQYiI12F2CEspxLx5sm/tw0xmkGuqaWnjElsWIE1CVVKf8RZ0Qlq5GSO/wzu+f1KUPr+rtjvqM0xSpvAAmkTjChldRogyObHpVQtKs0DOVPfTmbHCoNZ58fh/32mzqKrhzzehPfsj2TWF7ucsOybrZe1KKeiAhajawZUoX0Xu1jEzUo71hBTQqReov7c+mtv/GL5h/Z4D608zFMmA1Ke78wUuJlih3yajn/DNyCtsSCud/kOSzin9JAdUsef61815vpUxAj+4=","signature":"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"}}},"events":[{"type":"admin_applied"}]}
 {"entry":"command","seq":8218,"ts":1893277800000,"cmd":{"type":"prices","market":1,"quotes":[{"source":"venue0","mid":"79025.641399826","ts":1893277800000},{"source":"venue1","mid":"79025.641399826","ts":1893277800000}]},"events":[{"type":"binary_listed","market":1073741884,"underlying":1,"kind":"weekly","strike":"66125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741885,"underlying":1,"kind":"weekly","strike":"68125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741886,"underlying":1,"kind":"weekly","strike":"70125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741887,"underlying":1,"kind":"weekly","strike":"72125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741888,"underlying":1,"kind":"weekly","strike":"74125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741889,"underlying":1,"kind":"weekly","strike":"76125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741890,"underlying":1,"kind":"weekly","strike":"78125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741891,"underlying":1,"kind":"weekly","strike":"80125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741892,"underlying":1,"kind":"weekly","strike":"82125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741893,"underlying":1,"kind":"weekly","strike":"84125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741894,"underlying":1,"kind":"weekly","strike":"86125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741895,"underlying":1,"kind":"weekly","strike":"88125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741896,"underlying":1,"kind":"weekly","strike":"90125","expiry_ms":1893744000000},{"type":"binary_listed","market":1073741897,"underlying":1,"kind":"daily","strike":"77000","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741898,"underlying":1,"kind":"daily","strike":"77250","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741899,"underlying":1,"kind":"daily","strike":"77500","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741900,"underlying":1,"kind":"daily","strike":"77750","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741901,"underlying":1,"kind":"daily","strike":"78000","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741902,"underlying":1,"kind":"daily","strike":"78250","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741903,"underlying":1,"kind":"daily","strike":"78500","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741904,"underlying":1,"kind":"daily","strike":"78750","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741905,"underlying":1,"kind":"daily","strike":"79000","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741906,"underlying":1,"kind":"daily","strike":"79250","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741907,"underlying":1,"kind":"daily","strike":"79500","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741908,"underlying":1,"kind":"daily","strike":"79750","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741909,"underlying":1,"kind":"daily","strike":"80000","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741910,"underlying":1,"kind":"daily","strike":"80250","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741911,"underlying":1,"kind":"daily","strike":"80500","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741912,"underlying":1,"kind":"daily","strike":"80750","expiry_ms":1893312000000},{"type":"binary_listed","market":1073741913,"underlying":1,"kind":"daily","strike":"81000","expiry_ms":1893312000000}]}
 {"entry":"command","seq":8219,"ts":1893277800000,"cmd":{"type":"attest_eligibility","request":{"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","class":"professional","auth":{"nonce":0,"expires_at":1893277860000,"signature":"0xd553c6ce81d64fd282f003eec99773205367a8430de049257d5107d8ab78dfb836800e135aec5d6e6671174e64c0b91c4f8fee6e318b8c96778b6194ee81586c1c"}},"evidence":{"result":"screened","source":"0xae72a48c1a36bd18af168541c53037965d26e4a8","observed_at":1893277800000,"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","payer":null,"jurisdiction":"allowed","account_status":"clear","payer_status":"clear","signature":"0x9d160a9a688a809ad7b0daf0a8c0a7d0c9405013cd183a2a19bdec9d0df9c5f548093e597720120f6da61e8e0e505d4bbb8cccdf06fd8fc173544f5d350239811b"}},"events":[{"type":"eligibility_attested","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","class":"professional"}]}
-{"entry":"checkpoint","seq":8219,"root":"0xf255829ad1033aa5b6afecb976bea856bdca99bcb938f30fdfbb2d57821dcf1e","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8219,"root":"0x003519be0af1cd784650b6a67379d6f60c87257428d2377b12b85ae2b9e0d446","signature":"0x","signer":"0x"}
 {"entry":"command","seq":8220,"ts":1893277800000,"cmd":{"type":"access_deposit","deposit":{"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","payer":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","amount":"100000","chain_ref":"0xfund:8220"},"evidence":{"result":"screened","source":"0xae72a48c1a36bd18af168541c53037965d26e4a8","request_hash":"0xd37ee73e66c1079e12394da88b7f8968e90b1662667fe3059ba536b4cc46b568","observed_at":1893277800000,"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","payer":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","jurisdiction":"allowed","account_status":"clear","payer_status":"clear","signature":"0xfa838090ff181d65fc46cc1cd2bdf4647c1bdecaafbbd44d92ac16d2436e9a872ae1f12fd82708928e6626570d833885271c19d202c7cb93d184e274806e24fb1c"}},"events":[{"type":"deposited","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","amount":"100000"}]}
 {"entry":"command","seq":8221,"ts":1893277800000,"cmd":{"type":"access_order","request":{"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","client_id":7,"market":1073741905,"side":"buy","qty":"25","kind":{"kind":"market","quoted":"0.533","max_slippage_bps":null},"reduce_only":false,"auth":{"nonce":1,"expires_at":1893277860000,"signature":"0xfecdd93b00ac2688de98381d91dc14cae96e93ef00f7b9fd4e191cfee354495c710dde3209fc62be5d580ab097bb3888eb50ce070260321fa0220b77180b8c1b1b"}},"evidence":{"result":"screened","source":"0xae72a48c1a36bd18af168541c53037965d26e4a8","observed_at":1893277800000,"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","payer":null,"jurisdiction":"allowed","account_status":"clear","payer_status":"clear","signature":"0x9d160a9a688a809ad7b0daf0a8c0a7d0c9405013cd183a2a19bdec9d0df9c5f548093e597720120f6da61e8e0e505d4bbb8cccdf06fd8fc173544f5d350239811b"}},"events":[{"type":"order_accepted","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","client_id":7,"order_id":403},{"type":"binary_filled","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","market":1073741905,"side":"buy","qty":"25","price":"0.533","cash":"-13.325","held":"25"}]}
 {"entry":"command","seq":8222,"ts":1893277800000,"cmd":{"type":"access_order","request":{"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","client_id":7,"market":1073741906,"side":"sell","qty":"10","kind":{"kind":"market","quoted":"0.35","max_slippage_bps":null},"reduce_only":false,"auth":{"nonce":2,"expires_at":1893277860000,"signature":"0xe2f2a1db01dea16a32e148f16d2fe776613b2d317d863ebf37e26fded3550360380bf5f0cc79792c930ba4329b5cbda9582288112b5eee67f62495f1eeca98f61b"}},"evidence":{"result":"screened","source":"0xae72a48c1a36bd18af168541c53037965d26e4a8","observed_at":1893277800000,"account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","payer":null,"jurisdiction":"allowed","account_status":"clear","payer_status":"clear","signature":"0x9d160a9a688a809ad7b0daf0a8c0a7d0c9405013cd183a2a19bdec9d0df9c5f548093e597720120f6da61e8e0e505d4bbb8cccdf06fd8fc173544f5d350239811b"}},"events":[{"type":"order_accepted","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","client_id":7,"order_id":404},{"type":"binary_filled","account":"0xd722f0c1a90d654d3dff81e348e0319729d4da84","market":1073741906,"side":"sell","qty":"10","price":"0.35","cash":"-6.5","held":"-10"}]}
 {"entry":"command","seq":8223,"ts":1893277800000,"cmd":{"type":"staking_progress","block":108000003,"block_hash":"0x9393939393939393939393939393939393939393939393939393939393939393"},"events":[]}
 {"entry":"command","seq":8224,"ts":1893277800001,"cmd":{"type":"tick"},"events":[{"type":"emission_period_closed","period":166466,"budget":"15625000000000000","allocated":"0","cancelled":"15625000000000000"}]}
-{"entry":"checkpoint","seq":8224,"root":"0xc630342e4ec81ff3fd795a0b9c95e1403e2d6121c0bcfbeb8056cfd59cde5c22","signature":"0x","signer":"0x"}
+{"entry":"checkpoint","seq":8224,"root":"0x43e9e1c34351ddb33c4f7ec871747dfbf385e91fdd9733249bea65cbe441a547","signature":"0x","signer":"0x"}
