@@ -259,6 +259,43 @@ fn a_refused_turn_leaves_the_incumbent_in_office_and_its_own_earlier_due_turn_ap
     kept(&mut h);
 }
 
+// From `V108` turns due at one command are each taken in turn order, as each would have been at its own boundary: each
+// naming another member is refused with its own event, its set kept for its promotion, and one naming the operator's
+// own address takes effect.
+#[test]
+fn turns_due_together_are_each_refused_or_take_effect_in_turn_order() {
+    let mut h = rotating();
+    let set_at = adopt_set(&mut h);
+    let first = (0..).find(|turn| boundary(*turn).unwrap() > set_at + DAY_MS).unwrap();
+    h.advance_to(set_at - 60_000);
+    let seeds = [(first, FIRST_SEED), (first + 1, SECOND_SEED), (first + 2, FIRST_SEED), (first + 3, OPERATOR_SEED)];
+    for (turn, seed) in seeds {
+        assert!(matches!(assign(&mut h, turn, seed).last(), Some(Event::TurnAssigned { .. })));
+    }
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 });
+    let refused = |events: Vec<Event>| -> Vec<(u64, AccountId)> {
+        let refusal = |event: Event| match event {
+            Event::TurnRefused { turn, admin_key, reason, .. } if reason == REASON => Some((turn, admin_key)),
+            _ => None,
+        };
+        events.into_iter().filter_map(refusal).collect()
+    };
+
+    // A gap in sequencing spans two boundaries: both turns, naming other members, are refused, the earlier first.
+    h.advance_to(boundary(first + 1).unwrap());
+    assert_eq!(refused(h.cmd(Command::Tick)), [(first, key(FIRST_SEED)), (first + 1, key(SECOND_SEED))]);
+    assert_eq!(h.engine.daily_turns().refused.keys().copied().collect::<Vec<_>>(), [first, first + 1]);
+    assert_eq!(h.engine.daily_turns().in_effect, None);
+    kept(&mut h);
+
+    // Another member's turn, then the operator's own: the first is refused, and the second takes effect.
+    h.advance_to(boundary(first + 3).unwrap());
+    assert_eq!(refused(h.cmd(Command::Tick)), [(first + 2, key(FIRST_SEED))]);
+    assert_eq!(h.engine.daily_turns().in_effect.map(|turn| turn.turn), Some(first + 3));
+    assert!(h.engine.daily_turns().assigned.is_empty() && h.engine.daily_turns().refused.is_empty());
+    kept(&mut h);
+}
+
 #[test]
 fn a_turn_assigned_before_the_activation_is_refused_at_its_boundary() {
     let mut h = rotating();

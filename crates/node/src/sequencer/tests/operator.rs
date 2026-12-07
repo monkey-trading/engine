@@ -370,9 +370,18 @@ fn staked_log_with(
     policy: Option<AccessPolicy>,
     change: impl FnOnce(&mut crate::config::Genesis),
 ) -> (PathBuf, Arc<TestClock>) {
+    staked_log_recording(name, (frontier, policy), crate::test_support::classical_dev_operator(), change)
+}
+
+/// `staked_log_with`, whose operator is `recorded`.
+fn staked_log_recording(
+    name: &str,
+    (frontier, policy): (Option<Millis>, Option<AccessPolicy>),
+    recorded: Operator,
+    change: impl FnOnce(&mut crate::config::Genesis),
+) -> (PathBuf, Arc<TestClock>) {
     let dir = scratch_dir(name);
     let clock = Arc::new(TestClock::at(START));
-    let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_installed_under(&dir, clock.clone(), recorded, None, policy).unwrap();
     seq.activate_protocol().unwrap();
     let mut genesis = dev_config().genesis;
@@ -454,4 +463,4 @@ mod pq_key;
 mod queued;
 mod sub_accounts;
 mod turn_log;
-pub(crate) use turn_log::{recover_turns, turn_log, turn_log_under};
+pub(crate) use turn_log::{hybrid_turn_log, recover_turns, turn_log, turn_log_under};

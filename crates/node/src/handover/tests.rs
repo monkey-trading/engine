@@ -466,7 +466,7 @@ async fn challenging(
         let (mut stream, _) = predecessor.accept().await.unwrap();
         tokio::time::sleep(delay).await;
         let before = fetches.load(std::sync::atomic::Ordering::SeqCst);
-        send(&mut stream, &Challenge::of_this_release(CHALLENGE)).await.unwrap();
+        send(&mut stream, &Challenge::of_this_release(CHALLENGE, true)).await.unwrap();
         let request: Request = receive(&mut stream).await.unwrap();
         (before, fetches.load(std::sync::atomic::Ordering::SeqCst), request)
     });

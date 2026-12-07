@@ -1,6 +1,7 @@
 //! Why a turn is refused: at its mirror, a key no set gave notice of or a turn already over; and when it comes due,
 //! once the log records the operator's ML-DSA-65 key id (`V108`), a turn naming another admin key, which carries no
-//! ML-DSA-65 key id, which keeps the key in effect and its id.
+//! ML-DSA-65 key id, which keeps the key in effect and its id. Turns due together are each taken, or refused, in turn
+//! order.
 
 use crate::engine::Engine;
 use crate::event::Event;
@@ -9,10 +10,35 @@ use crate::turns::{TurnAssignment, TurnReason, turn_end};
 use crate::types::{AccountId, Millis};
 
 impl Engine {
-    /// Refuses `due`, the turn whose time has come, as `TurnRefused`: it and the assignments before it are dropped,
-    /// the turn in effect stays, and from `V72` its set is kept for the turn's promotion, as at a mirror's refusal.
-    pub(super) fn refuse_due_turn(&mut self, due: TurnAssignment, events: &mut Vec<Event>) {
+    /// From `V108`, once the operator's ML-DSA-65 key id is recorded, takes each due turn up to `due`, the latest, in
+    /// turn order, as each would have been taken at its own time: one naming the operator's address takes effect, the
+    /// pair kept, and one naming another is refused (`refuse_due_turn`), each with its own event. The assignments up
+    /// to `due` are then dropped.
+    pub(super) fn apply_due_turns_keeping_the_pair(
+        &mut self,
+        due: TurnAssignment,
+        ts: Millis,
+        events: &mut Vec<Event>,
+    ) {
+        // `V8` on always records an operator, and `V51` is later.
+        let own = self.operator.expect("V51 records an operator").address;
+        let assigned = self.daily_turns.assigned.range(..=due.turn).map(|(_, assigned)| *assigned);
+        let due_turns: Vec<TurnAssignment> = assigned.filter(|assigned| assigned.applies_at <= ts).collect();
+        for turn in due_turns {
+            if turn.admin_key == own {
+                self.daily_turns.in_effect = Some(turn);
+                // A turn in effect supersedes the refused ones before it.
+                self.daily_turns.refused.retain(|refused, _| *refused >= turn.turn);
+            } else {
+                self.refuse_due_turn(turn, events);
+            }
+        }
         self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
+    }
+
+    /// Refuses `due`, a turn whose time has come, as `TurnRefused`: the turn in effect stays, and from `V72` its set is
+    /// kept for the turn's promotion, as at a mirror's refusal.
+    fn refuse_due_turn(&mut self, due: TurnAssignment, events: &mut Vec<Event>) {
         // The schedule can promote a turn no later turn in effect superseded, from the set that drew it.
         let promotable = self.daily_turns.in_effect.is_none_or(|in_effect| in_effect.turn <= due.turn);
         if self.protocol_version >= ProtocolVersion::V72 && promotable {

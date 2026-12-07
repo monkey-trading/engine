@@ -60,7 +60,7 @@ pub(super) fn log_admits(
     // Under daily turns each member's node takes its own operator's delivery only, for as long as the
     // turns hand the keys between members: drawn turns stand after rotation is turned off, until an
     // installation ends them.
-    let turns = engine.rotation_by_election() && !engine.daily_turns().sets.is_empty();
+    let turns = crate::sequencer::turns::runs_daily_turns(engine);
     let own_key_only = (election.rotation_enabled && governing)
         || turns
         || engine.operator_bounds().rotation.is_some_and(|r| r.address == configured && r.address != recorded.address)

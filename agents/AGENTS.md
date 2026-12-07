@@ -430,12 +430,17 @@ an index: load only the rule whose hint matches the current action.
   `ledger/hid.rs`), and once the config names `operator.pq_public_key` the ML-DSA-65 half from its passphrase-encrypted
   file, scrypt and AWS-LC's AES-256-GCM, which `engine admin pq-keygen` writes (`admin/pq_file.rs`, `admin/signer.rs`);
   admin commands, the workers, secret bundles, as `SecretsBundle` typed data, and admissions each signed with both
-  halves, which the enclave requires of an operator whose id it expects (`secrets/bundle.rs`, `handover/admission.rs`);
-  every admin command signed with the identity `GET /v1/operator`'s `pq_key_id` says the log records, ECDSA alone
-  until it records one (`admin/call.rs`); the node activates `V108` only under a config naming the key, recording its
-  id beside the config's own address once no rotation is pending, ahead of any benchmark hold, and where votes govern
-  the activation only right before the vote's (`sequencer/required/hybrid.rs`); a release moving a classical bundle
-  into a config naming the key refuses it, naming the hybrid delivery, `handover/secrets.rs`), the REST API with the
+  halves, which the enclave requires of an operator whose id it expects (`secrets/bundle.rs`, `handover/admission.rs`),
+  and a bundle from a key file with no ML-DSA-65 key over its classical digest; every admin command signed with the
+  identity `GET /v1/operator`'s `pq_key_id` says the log records, ECDSA alone until it records one (`admin/call.rs`);
+  a holder's challenge asks for an admission's ML-DSA-65 half only under a config naming the key, so with none in use
+  the release before reads every message this one sends it (`handover/predecessor/tests/previous_release.rs`); the
+  node activates `V108` only under a config naming the key, recording its id beside the config's own address once no
+  rotation is pending, at a stamp no handover comes due at and never while the log runs daily turns
+  (`sequencer::turns::runs_daily_turns`, which a start under a config naming the key refuses on a log recording no
+  id), ahead of any benchmark hold, and where votes govern the activation only right before the vote's
+  (`sequencer/required/hybrid.rs`); a release moving a classical bundle into a config naming the key refuses it,
+  naming the hybrid delivery, `handover/secrets.rs`), the REST API with the
   operator's admin
   route, the browser-origin allowlist (`api.allowed_origins`, in `api/origin.rs`), the
   `/v1/session-keys` registration and revocation a session key trades under (from `V41`), admission before a first deposit (`api/state.rs`: a never-credited account may declare, then manage its session keys, each within the fresh-account budgets in `limits/`, set by `[api.fresh_accounts]` apart from `api.per_ip` and `api.per_account` and capped in a production build (`config/fresh_accounts.rs`), with a declaration from an account with a pending deposit exempt from both, and nothing else; declarations hold at most half the API's screening slots), from `V66` a credited account's per-account and session-key buckets at its volume tier's request rate, read from the API's engine copy (`ApiState::read`), the bursts set in `[api.request_bursts]` as seconds of that rate and capped in a production build (`config/request_bursts.rs`), and a 429 naming the tier and its rate (`limits/`), `/v1/orders/oco` (from `V99`, `api/actions.rs`: two resting legs on one nonce and one screening, a slot of the screening reserve when both only reduce a position the account holds), `/v1/orders/cancel-all` and `/v1/positions/close-all` (from `V44`), `/v1/positions/levels` and an order's `take_profit` and `stop_loss` (from `V79`, `api/actions.rs`), screened and admitted as close-all is, `/v1/sub-accounts` and `/v1/transfers` (from `V94`, `api/sub_accounts.rs`), signed by the owner's wallet key, a sub-account's requests admitted on its owner's signature and screened as its owner (`ApiState::admit_screened`), the client address from a trusted pass-through proxy's PROXY protocol v2 header (`[api.proxy_protocol]`, in `tls/proxy.rs`), account proofs, exit proofs, MONKEY entitlement proofs, and MONKEY distribution proofs, and the resumable WebSocket stream (TLS from an attested in-enclave key, on aws-lc-rs with the X25519MLKEM768 key exchange first (`tls/provider.rs`), taken from any client that lists it (`Acceptors::hybrid`), and alone for `engine admin`, `engine ct-watch`'s reads and every link between trading servers (`standby/tls.rs`, and `standby::archive::ArchiveClient` for archive reads, whose mirror and bucket reads, and the command line's, take it first),

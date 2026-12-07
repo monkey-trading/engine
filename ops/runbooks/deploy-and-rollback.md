@@ -184,6 +184,19 @@ needs its own approval, and an approval for one step does not cover the next.
     both halves from then on. An earlier member's attestation names no ML-DSA-65 key, so until it
     upgrades its statuses count on its promotable key's ECDSA half alone, under that Warning, and not
     at all while it has no promotable key.
+- **The release that brings in the operator's hybrid admin key changes nothing on the wire until an
+  ML-DSA-65 key is in use.** Its holder asks for an admission's ML-DSA-65 half only when its
+  configuration names `operator.pq_public_key`, and `engine admin` adds that half to an instruction,
+  an admission or a secrets bundle only with `--pq-key-file`. `deliver-secrets` on a Ledger signs the
+  bundle as typed data, which the release before cannot read either.
+  - While no configuration names the key, and secrets are delivered from a key file without
+    `--pq-key-file`, a member on the release before takes a turn from this one, and a rollback to the
+    release before follows [Roll back](#roll-back) as any other.
+  - Once a configuration names the key, the release before cannot read that holder's challenge, nor a
+    bundle or an admission that carries the ML-DSA-65 half. **A rollback to the release before then goes
+    through [New keys](key-recovery.md#new-keys), never a `predecessor` file**, with the secrets
+    delivered again by the release before's `engine admin`. Once the log records the key's id, it
+    activates V108, which the release before cannot replay, so no rollback to it is possible.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.

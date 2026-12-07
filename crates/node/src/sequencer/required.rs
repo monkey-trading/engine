@@ -25,8 +25,8 @@ use crate::trusted_time::Sample;
 pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
 mod hybrid;
-use hybrid::{BEFORE_HYBRID, pq_key_record};
-pub(crate) use hybrid::{HYBRID_OPERATOR_FROM, latest_for};
+use hybrid::BEFORE_HYBRID;
+pub(crate) use hybrid::latest_for;
 
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it
@@ -200,7 +200,9 @@ impl Sequencer {
         cmds.extend(fault_proof);
         // So is the sub-account factory, which waits at the stamp for `SUB_ACCOUNTS_FROM`.
         cmds.extend(self.sub_account_factory_record());
-        if cmds.is_empty() {
+        // With nothing else to record, the operator's ML-DSA-65 key id and its version still follow at the start's
+        // stamp (`activate_hybrid_operator`).
+        if cmds.is_empty() && self.engine.protocol_version() >= latest_for(self.operator) {
             return Ok(());
         }
         info!(version = ?latest_for(self.operator), seq = self.next_seq, "activating protocol");
@@ -364,19 +366,13 @@ impl Sequencer {
             let mut stamped = false;
             let mut cmds = cmds.into_iter();
             while let Some(cmd) = cmds.next() {
-                // The operator's ML-DSA-65 key id waits with the activation it precedes, which votes may govern. It
-                // applies as an admin command, whose catch-up would pay a due rollover before the hold's snapshot, so
-                // a hold keeps it, and the activation behind it, in order.
-                let pq_key = matches!(&cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. }));
                 let activation = cmd.is_dated_rate_activation();
                 if self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts) && !activation {
                     self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
                     self.required.extend(queued);
                     return Ok(());
                 }
-                let hybrid = AdminCommand::ActivateProtocol { version: HYBRID_OPERATOR_FROM };
-                if matches!(&cmd, Command::Admin(admin) if self.engine.governed_at(if pq_key { &hybrid } else { admin }, ts))
-                {
+                if matches!(&cmd, Command::Admin(admin) if self.engine.governed_at(admin, ts)) {
                     info!(seq = self.next_seq, ?cmd, "votes govern, so this waits for a passed vote");
                     continue;
                 }
@@ -437,7 +433,8 @@ pub(super) fn refuse_other_contracts(
 }
 
 /// The commands that record `client_auth` and `operator` and activate the latest protocol version,
-/// whichever `engine` lacks: for an operator naming no ML-DSA-65 key id, the last before `HYBRID_OPERATOR_FROM`.
+/// whichever `engine` lacks: the last before `HYBRID_OPERATOR_FROM` for an operator naming no ML-DSA-65 key id, or for a
+/// log recording its operator with none.
 pub(super) fn activation_commands(
     engine: &Engine,
     client_auth: &ClientAuth,
@@ -462,13 +459,11 @@ fn activation_commands_for(
     if engine.operator().is_none() {
         cmds.push(Command::Admin(AdminCommand::SetOperator(operator)));
     }
-    // A log that recorded the operator without its ML-DSA-65 key's id records it with the activation that needs it,
-    // once it can (`pq_key_record`), and until then stays before that activation; a new log records it with the
-    // operator.
-    let record = pq_key_record(engine, operator).filter(|_| version >= HYBRID_OPERATOR_FROM);
+    // A log that recorded the operator without its ML-DSA-65 key's id stays before the version that needs it, which
+    // follows the id's record at a stamp the log can take it at (`activate_hybrid_operator`); a new log records the id
+    // with the operator.
     let unrecorded = engine.operator().is_some_and(|recorded| recorded.pq_key_id.is_none());
-    let version = if unrecorded && record.is_none() { version.min(BEFORE_HYBRID) } else { version };
-    cmds.extend(record);
+    let version = if unrecorded { version.min(BEFORE_HYBRID) } else { version };
     if engine.protocol_version() < version {
         let command = if version.supports_deposit_finality() && !engine.deposit_finality_enabled() {
             AdminCommand::ActivateCustodyFinality { version, legacy_deposits }

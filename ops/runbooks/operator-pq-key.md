@@ -29,9 +29,10 @@ computer that recovered the secp256k1 key from its public key therefore still co
   `operator.pq_public_key` records the id when it activates protocol V108, in the same batch of
   instructions, because V108 cannot activate before the id is recorded. It records the id only
   beside its configuration's own address, and only while no rotation is pending, so it waits for a
-  pending rotation to take effect first. Where votes govern activations, it records the id right
-  before the passed vote's V108 activation applies. A new log records the id with the operator at
-  genesis. A configuration that names no ML-DSA-65 key activates no protocol
+  pending rotation to take effect first. It records the id at no moment that an election,
+  installation or turn takes effect at, and never while the log runs daily turns. Where votes govern
+  activations and no daily turns run, it records the id right before the passed vote's V108
+  activation applies. A new log records the id with the operator at genesis. A configuration that names no ML-DSA-65 key activates no protocol
   version after V107. The configurations in [config/release/](../../config/release) and
   [production-node.toml](production-node.toml) name none, so the deployments that run them sign
   with the secp256k1 key alone.
@@ -54,8 +55,9 @@ computer that recovered the secp256k1 key from its public key therefore still co
   operator signs, as [Deliver secrets and sign admissions](#deliver-secrets-and-sign-admissions)
   describes.
 - **What a start checks.** The trading server refuses to start, with `log_recovery_failed`, on a
-  log that records another id than its configuration names, and on a log past V107 under a
-  configuration that names no ML-DSA-65 key.
+  log that records another id than its configuration names, on a log past V107 under a
+  configuration that names no ML-DSA-65 key, and under a configuration that names one, on a log that
+  runs daily turns and records no id.
 
 ## Generate the key
 
@@ -100,7 +102,9 @@ newest protocol version is V108.** From the activation on, the engine refuses ev
 installation and turn that names another admin key, so the operator's key stays with the operator
 in effect. Such a deployment takes V108 together with the protocol version that carries the
 registry's ML-DSA-65 admin keys. Until then, a passed vote to activate V108 is refused, because no
-configuration of the deployment names a key whose id the log could record.
+configuration of the deployment names a key whose id the log could record. A trading server whose
+configuration names the key refuses to start on a log that runs daily turns and records no id, and
+names this section.
 
 1. Add the line that `pq-keygen` printed to the configuration's `[operator]` table, beside
    `public_key`.
@@ -223,7 +227,9 @@ key id. Before the trading server has recovered its log, that operator is the on
 configuration names. Afterwards, it is the pair that the log records, or the pair of a rotation that
 is due. A bundle signed with ECDSA alone is taken only for an operator without an id. A bundle moved
 to a new release is held to the operator that the new release's configuration names, in the same
-way.
+way. Without `--pq-key-file`, a key file signs the bundle as the release before signs one, so that
+release reads it after a rollback; on a Ledger, the bundle is typed data, which only this release
+reads.
 
 `sign-admission` signs with both halves when you pass the key file with `--pq-key-file`. A holder of
 the enclave's keys requires both when the key that answers for the successor is the operator key

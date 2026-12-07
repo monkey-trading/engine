@@ -54,7 +54,7 @@ impl Exchange {
     }
 
     /// Has the successor send `admission` as it is, or none.
-    fn send_admission(&self, admission: Option<Admission>) {
+    pub(super) fn send_admission(&self, admission: Option<Admission>) {
         *self.requesting.admitter.lock().unwrap() = None;
         *self.requesting.admission.lock().unwrap() = admission;
     }

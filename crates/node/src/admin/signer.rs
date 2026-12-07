@@ -128,6 +128,16 @@ impl AdminSigner {
         Ok(Signed { ecdsa, pq })
     }
 
+    /// The key file's ECDSA half alone over `digest`, for a signer with no ML-DSA-65 key; `None` for one with an
+    /// ML-DSA-65 key, which signs typed data with both halves, or on a Ledger, which signs typed data alone.
+    #[expect(clippy::disallowed_methods, reason = "a key file's ECDSA half, for an operator with no ML-DSA-65 key")]
+    pub(crate) fn sign_classical(&self, digest: B256) -> Option<Signature> {
+        match (&self.ecdsa, &self.pq) {
+            (Ecdsa::Key(key), None) => Some(eip712::sign(key, &digest)),
+            _ => None,
+        }
+    }
+
     /// `command` signed for `operator`'s domain, with `nonce`, to expire at `expires_at`: both halves when `operator`
     /// names an ML-DSA-65 key id, as the log records it (`recorded_identity`), and the ECDSA half alone when it names
     /// none, which the engine requires.

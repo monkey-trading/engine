@@ -6,8 +6,9 @@
 //!
 //! `engine admin` signs a bundle as EIP-712 typed data, `SecretsBundle`, under the deployment's domain, whose
 //! `contents` is the keccak of the tagged encoding a bundle was first signed over (`digest`), so a Ledger can sign
-//! it; an operator with an ML-DSA-65 key signs the same digest with it too (`hybrid`). A bundle from before signs
-//! that keccak alone, and only an operator without an ML-DSA-65 key may have signed one.
+//! it; an operator with an ML-DSA-65 key signs the same digest with it too (`hybrid`). A key file with no ML-DSA-65
+//! key signs that keccak alone, as every bundle was signed before, so that the release before reads it; only an
+//! operator without an ML-DSA-65 key may have signed such a bundle.
 
 use std::fmt;
 use std::path::Path;
@@ -114,10 +115,17 @@ impl Bundle {
         (eip712::domain(domain.chain_id, domain.vault).separator(), typed.eip712_hash_struct())
     }
 
-    /// This bundle under `signer`'s signature over its typed data: both halves for a signer with an ML-DSA-65 key.
+    /// This bundle under `signer`'s signature. A signer with an ML-DSA-65 key signs its typed data with both halves,
+    /// and a Ledger signs the typed data too, as it signs nothing else. A key file with no ML-DSA-65 key signs `digest`
+    /// alone, as a bundle was signed before the typed data: the release before reads such a bundle and cannot parse a
+    /// typed one, so a rollback to it takes a bundle delivered while no ML-DSA-65 key is in use.
     /// Error cases:
     /// - the signer cannot sign (see `AdminSigner::sign_typed`)
     pub async fn sign_with(self, domain: CheckpointDomain, signer: &AdminSigner) -> anyhow::Result<SignedBundle> {
+        if let Some(signature) = signer.sign_classical(self.digest(domain)) {
+            let signature = format!("0x{}", hex::encode(signature));
+            return Ok(SignedBundle { bundle: self, signature, typed: false, pq: None });
+        }
         let (separator, struct_hash) = self.typed_hashes(domain);
         let signed = signer.sign_typed(separator, struct_hash).await?;
         let signature = format!("0x{}", hex::encode(signed.ecdsa));

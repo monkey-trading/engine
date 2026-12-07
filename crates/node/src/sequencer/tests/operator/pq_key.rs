@@ -1,8 +1,9 @@
 //! The operator's ML-DSA-65 key at a node: a config naming it activates `V108`, recording its id beside the config's
 //! own address once no rotation is pending, in the activation's batch, later for a successor, ahead of a benchmark
-//! hold, and where votes govern only right before the vote's activation; a config naming none stops at `V107`. A start
-//! refuses another id for the address the log records, other than a pending rotation's, and a log past `V107` under
-//! a config naming none, writing nothing.
+//! hold, and where votes govern only right before the vote's activation, never at a stamp a handover comes due at;
+//! a config naming none stops at `V107`. A start refuses another id for the address the log records, other than a
+//! pending rotation's, a log past `V107` under a config naming none, and, under one naming the key, a log that runs
+//! daily turns and records no id, writing nothing.
 
 use super::*;
 
@@ -133,8 +134,10 @@ fn a_successor_records_its_ml_dsa_key_only_once_a_rotation_gives_it_the_key() {
     assert_eq!(seq.engine.operator(), Some(&successor));
 }
 
-// Where votes govern the activation, a node naming the key records nothing in its own activation: it records the
-// id right before the passed vote's `V108` applies, in the same step.
+// Where votes govern the activation and no daily turn can hand the key over, a node naming the key records nothing in
+// its own activation: it records the id right before the passed vote's `V108` applies, in the same step. Votes govern
+// while a set with members is in effect and a drawn turn names the operator, here one its mirror refused, so they
+// govern on once rotation's switch is off, with no turn assigned.
 #[test]
 fn where_votes_govern_the_id_is_recorded_right_before_the_votes_activation() {
     let dir = scratch_dir("pq-key-voted");
@@ -163,6 +166,16 @@ fn where_votes_govern_the_id_is_recorded_right_before_the_votes_activation() {
     super::sub_accounts::pass_activation(&dir, &clock, &mut seq, 3, ProtocolVersion::V107);
     let now = seq.engine.now();
     super::governance::adopt_set(&mut seq, now);
+    let ended = (0..).take_while(|turn| boundary(turn + 1).unwrap() <= now).last().expect("a turn has ended");
+    let (candidate, admin_key) = (AccountId([0xc1; 20]), AccountId([0xa1; 20]));
+    let (reason, block, chain_ref) = (TurnReason::Draw, 20, "0x14:0".to_owned());
+    let late = RegistryTurn { turn: ended, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
+    let events = seq.sequence(Command::AssignTurn(late)).unwrap().expect("admitted");
+    assert!(matches!(events.last(), Some(Event::TurnRefused { .. })), "{events:?}");
+    let off =
+        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 21, chain_ref: "0x15:0".into() };
+    seq.sequence(off).unwrap().expect("admitted");
+    assert!(!crate::sequencer::turns::runs_daily_turns(&seq.engine));
     seq.flush().unwrap();
     drop(seq);
 
@@ -218,6 +231,74 @@ fn an_upgrade_over_an_unpaid_rollover_records_the_hybrid_key_only_after_its_benc
     let at = written.iter().position(|cmd| matches!(cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. })));
     let at = at.expect("the id is recorded");
     assert!(matches!(written[at + 1], Command::Admin(AdminCommand::ActivateProtocol { .. })), "{:?}", &written[at..]);
+}
+
+// Daily turns hand the key between members by an address alone, which a log recording the id would refuse, and a
+// turn coming due at the record's own stamp would move the key first: a start under a config naming the key refuses a
+// log that runs them and records no id, naming the runbook's section, and writes nothing; the config naming none starts.
+#[test]
+fn a_start_naming_the_key_refuses_a_log_that_runs_daily_turns_and_records_no_id() {
+    let (dir, clock, _, _) = turn_log("pq-key-daily-turns");
+    let written = log_entries(&dir).len();
+    let operator = dev_config().operator().unwrap();
+    let err = recover_installed(&dir, clock.clone(), operator, None).err().expect("a config naming the key");
+    assert!(format!("{err:#}").contains("operator-pq-key.md#name-the-key-in-a-configuration"), "{err:#}");
+    assert_eq!(log_entries(&dir).len(), written);
+    drop(recover_installed(&dir, clock, Operator { pq_key_id: None, ..operator }, None).expect("a config naming none"));
+}
+
+// A node naming the key starts after a gap past the times of two elections: the first names the key in effect, and
+// the second, another address, waits behind it, so no rotation is pending, yet the second hands the key over before
+// the next command. The id is not recorded at that stamp, where the handover would move the key from under it, and
+// the log stays at `V107` under the address the handover gives the key.
+#[test]
+fn no_id_is_recorded_at_a_stamp_a_waiting_election_hands_the_key_over_at() {
+    let (dir, clock) = staked_log("pq-key-due-election", Some(FRONTIER));
+    let classical = crate::test_support::classical_dev_operator();
+    let mut seq = recover_installed(&dir, clock.clone(), classical, None).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let first_at = clock.now_ms() + NOTICE_MS + 3_600_000;
+    let next = address(INSTALLED_SEED);
+    let election = |epoch: u64, admin_key, effective_at| {
+        let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
+        Command::ElectOperator(RegistryElection {
+            epoch,
+            candidate,
+            admin_key,
+            effective_at,
+            block: 11 + epoch,
+            chain_ref,
+        })
+    };
+    let switch =
+        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
+    for cmd in [switch, election(1, classical.address, first_at), election(2, next, first_at + 60_000)] {
+        let events = seq.sequence(cmd).unwrap().expect("admitted");
+        assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
+    }
+    assert_eq!(seq.engine.operator_bounds().rotation, None, "the first election names the key in effect");
+    clock.advance(Duration::from_millis((first_at + 120_000 - clock.now_ms()) as u64));
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let block_time = Some(first_at + 60_000);
+    let progress =
+        Command::StakingProgress { block: 14, block_hash: B256::repeat_byte(2), block_time, named_turn: None };
+    seq.sequence(progress).unwrap().expect("admitted");
+    seq.flush().unwrap();
+    drop(seq);
+
+    let operator = dev_config().operator().unwrap();
+    let mut seq = recover_installed(&dir, clock.clone(), operator, None).unwrap();
+    assert_eq!(seq.engine.due_key(clock.now_ms()).map(|due| due.address), Some(next), "the second is due");
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    seq.activate_protocol().unwrap();
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    assert_eq!(seq.engine.operator(), Some(&Operator { address: next, ..classical }));
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::V107);
+    assert!(
+        !commands(&log_entries(&dir))
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Admin(AdminCommand::SetOperatorPqKey { .. })))
+    );
 }
 
 // ── Helpers ──

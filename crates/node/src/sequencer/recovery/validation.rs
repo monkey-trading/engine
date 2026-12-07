@@ -97,6 +97,18 @@ impl ReplayedLog {
         }) {
             bail!("the log records operator {recorded:?}, but the config gives {:?}", cfg.operator);
         }
+        // Daily turns hand the operator key between members by its address alone, which a log recording the operator's
+        // ML-DSA-65 key id refuses: a node records no id on such a log, so a config naming the key has none to record.
+        if cfg.operator.pq_key_id.is_some()
+            && engine.operator().is_some_and(|recorded| recorded.pq_key_id.is_none())
+            && crate::sequencer::turns::runs_daily_turns(engine)
+        {
+            bail!(
+                "the config names operator.pq_public_key, but the log runs daily turns, which name an admin key by its \
+                 address alone: name no ML-DSA-65 key in this deployment's config \
+                 (ops/runbooks/operator-pq-key.md#name-the-key-in-a-configuration)"
+            );
+        }
         // A log past the version the config's operator activates was signed with an ML-DSA-65 key this config does
         // not name.
         if engine.protocol_version() > crate::sequencer::required::latest_for(cfg.operator) {

@@ -2,11 +2,13 @@
 //! operator key, whether it took the keys at the boundary or holds the next turn too. The engine runs
 //! no catch-up in it, so it is stamped alone, ahead of any catch-up `Tick`, and behind a benchmark
 //! hold too. With sealed keys it waits until they are sealed in the generation the finalised schedule
-//! holds for the turn, sealing them there first when the schedule names this release in a new one.
+//! holds for the turn, sealing them there first when the schedule names this release in a new one. Also whether
+//! the log runs daily turns at all.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use engine_core::Engine;
 use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::turns::DailyTurns;
@@ -130,6 +132,14 @@ pub(crate) fn untaken(turns: &DailyTurns, operator: AccountId) -> Vec<u64> {
         .filter(|assigned| assigned.admin_key == operator && taken != Some((assigned.turn, assigned.position)))
         .map(|assigned| assigned.turn)
         .collect()
+}
+
+/// Whether the log runs daily turns, which hand the operator key between members by an admin address alone: rotation is
+/// on, or drawn turns still stand, and a rotation set is recorded. A log recording the operator's ML-DSA-65 key id
+/// refuses each such handover to another address, so the node records no id on such a log
+/// (`required::hybrid::pq_key_record`), and a start under a config naming the key refuses one that records none.
+pub(crate) fn runs_daily_turns(engine: &Engine) -> bool {
+    engine.rotation_by_election() && !engine.daily_turns().sets.is_empty()
 }
 
 #[cfg(test)]

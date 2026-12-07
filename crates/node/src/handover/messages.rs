@@ -30,24 +30,27 @@ pub(super) struct Challenge {
     /// and a successor from before them refuses a challenge that names them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) signatures: Option<u32>,
-    /// Whether the holder reads an admission's ML-DSA-65 half (`Admission::pq`). A holder from before it sends none,
-    /// and refuses an admission that carries one, so a successor sends the ECDSA half alone, which such a holder,
-    /// whose log records no ML-DSA-65 key id, requires alone.
+    /// Whether the holder may require an admission's ML-DSA-65 half (`Admission::pq`): named by a holder whose config
+    /// names the operator's ML-DSA-65 key, as only such a holder's log records the key's id. A holder from before it
+    /// refuses an admission that carries the half, and one whose config names no such key requires none: to either, a
+    /// successor sends the ECDSA half alone. A successor from before it refuses a challenge that names it, so a holder
+    /// names it only when it may need it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) admission_pq: bool,
 }
 
 impl Challenge {
     /// This release's challenge over `nonce`: asking for the standby key's signature, under X-Wing, for keys of
-    /// `KEY_SET_FORMAT`, in hybrid signatures.
-    pub(super) fn of_this_release(nonce: [u8; 32]) -> Self {
+    /// `KEY_SET_FORMAT`, in hybrid signatures, and for an admission's ML-DSA-65 half when `admission_pq`, as a holder
+    /// whose config names the operator's ML-DSA-65 key asks.
+    pub(super) fn of_this_release(nonce: [u8; 32], admission_pq: bool) -> Self {
         Self {
             nonce: hex::encode(nonce),
             standby: true,
             kem: Some(super::KEM_ID),
             key_set: Some(super::KEY_SET_FORMAT),
             signatures: Some(super::SIGNATURES),
-            admission_pq: true,
+            admission_pq,
         }
     }
 }

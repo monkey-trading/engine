@@ -85,6 +85,10 @@ pub(crate) struct Predecessor<C = CheckpointRpc> {
     /// The custody quorum, which must read what `vault`, the single checkpoint endpoint, reads of the
     /// release and the rotation switch an admission rests on (`handover::quorum`).
     quorum: Arc<dyn ReleaseQuorum>,
+    /// Whether its challenge asks for an admission's ML-DSA-65 half (`Challenge::admission_pq`): the config names the
+    /// operator's ML-DSA-65 key, without which its log records no key id, as a start refuses a log recording one under
+    /// a config naming none.
+    admission_pq: bool,
 }
 
 /// How one connection ended.
@@ -143,6 +147,7 @@ impl Predecessor {
             tail_evidence: Default::default(),
             assignments: crate::handover::assigned::for_config(cfg, "handover_assignments")?,
             quorum: Arc::new(crate::custody::ReleaseReader::connect(&cfg.custody)?),
+            admission_pq: asks_admission_pq(cfg)?,
         }))
     }
 }
@@ -448,6 +453,15 @@ impl<C: CheckpointChain> Predecessor<C> {
         let reply = Reply::Confirmed { signature: acknowledged.ecdsa, pq_signature: Some(acknowledged.pq) };
         send(stream, &reply).await
     }
+}
+
+/// Whether a holder under `cfg` asks for an admission's ML-DSA-65 half (`Challenge::admission_pq`): its config names
+/// the operator's ML-DSA-65 key. Only such a config records the key's id, and a start refuses a log past `V107` under
+/// one naming none, so a holder under any other requires no such half, and its challenge reads as the release before's.
+/// Error cases:
+/// - the config's operator does not parse (see `NodeConfig::operator`)
+pub(super) fn asks_admission_pq(cfg: &NodeConfig) -> anyhow::Result<bool> {
+    Ok(cfg.operator()?.pq_key_id.is_some())
 }
 
 /// Refuses the request with `reason`, which the successor reports.

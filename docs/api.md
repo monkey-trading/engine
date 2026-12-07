@@ -1989,7 +1989,8 @@ that the engine enforces.
 | `signer` | The vault's signer epoch and the key it names, where the server reads them. |
 
 The turn history takes `before`, a seq from a previous page's `next`, and `limit`, from 1 to 100,
-with a default of 20.
+with a default of 20. Each record is one mirrored assignment. A turn that the engine refused when it
+came due keeps its record, with `refused` set and `applies_at` null.
 
 `GET /v1/operators` lists the operator registry's approved candidates, at most 100, in registration
 order. Each candidate gives its address, `admin_key`, `enclave`, `self_bond`, `release`,

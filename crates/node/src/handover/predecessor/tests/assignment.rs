@@ -393,6 +393,7 @@ pub(super) async fn listener_over(
         tail_evidence: Default::default(),
         assignments: Some(exchange.assignments.clone()),
         retained_operator: std::sync::Mutex::new(None),
+        admission_pq: true,
     };
     (listener, drains)
 }
