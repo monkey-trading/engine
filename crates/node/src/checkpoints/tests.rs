@@ -187,7 +187,10 @@ fn signed_parent_metadata_cannot_be_rewritten_by_the_relayer() {
     let mut cp = checkpoint(&key, 10, [3; 32]);
     cp.parent = Some(crate::log::CheckpointParent { has_checkpoint: true, seq: 5, root: [7; 32].into() });
     let domain = cp.domain.unwrap();
-    cp.signature = key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, cp.seq, &[3; 32], cp.parent.unwrap());
+    (cp.signature, cp.pq_signature) = key
+        .sign_checkpoint_v2(domain.chain_id, &domain.vault.0, cp.seq, &[3; 32], cp.parent.unwrap())
+        .unwrap()
+        .fields();
     signature::verify_domain(&cp, domain).unwrap();
     for mutation in 0..4 {
         let mut altered = cp.clone();
@@ -332,8 +335,12 @@ pub(super) fn checkpoint(key: &EnclaveKey, seq: u64, root: [u8; 32]) -> Checkpoi
         seq,
         root: format!("0x{}", hex::encode(root)),
         signer: key.address_hex(),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, Default::default()),
+        signature: key
+            .sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, Default::default())
+            .unwrap()
+            .ecdsa,
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: true,
     }
 }
@@ -392,26 +399,32 @@ async fn public_relayer_advanced_prefix_reconciles_against_its_own_accounting() 
     first.checkpoint.signer = key.address_hex();
     let domain = first.checkpoint.domain.unwrap();
     let root = first.checkpoint.root.parse::<engine_core::eip712::B256>().unwrap();
-    first.checkpoint.signature = key.sign_checkpoint_v2(
-        domain.chain_id,
-        &domain.vault.0,
-        first.checkpoint.seq,
-        &root.0,
-        first.checkpoint.parent.unwrap(),
-    );
+    (first.checkpoint.signature, first.checkpoint.pq_signature) = key
+        .sign_checkpoint_v2(
+            domain.chain_id,
+            &domain.vault.0,
+            first.checkpoint.seq,
+            &root.0,
+            first.checkpoint.parent.unwrap(),
+        )
+        .unwrap()
+        .fields();
     let mut second = first.clone();
     second.checkpoint.seq += 1;
     second.checkpoint.parent =
         Some(crate::log::CheckpointParent { has_checkpoint: true, seq: first.checkpoint.seq, root });
     second.liabilities += Fixed::from_int(10);
     second.deposits += 1;
-    second.checkpoint.signature = key.sign_checkpoint_v2(
-        domain.chain_id,
-        &domain.vault.0,
-        second.checkpoint.seq,
-        &root.0,
-        second.checkpoint.parent.unwrap(),
-    );
+    (second.checkpoint.signature, second.checkpoint.pq_signature) = key
+        .sign_checkpoint_v2(
+            domain.chain_id,
+            &domain.vault.0,
+            second.checkpoint.seq,
+            &root.0,
+            second.checkpoint.parent.unwrap(),
+        )
+        .unwrap()
+        .fields();
     let mut poster = poster;
     poster.signer = AccountId(key.address());
     {
@@ -448,8 +461,10 @@ async fn publicly_relayed_work_beyond_the_full_worker_queue_is_recognized() {
         work.checkpoint.seq += offset;
         work.checkpoint.signer = key.address_hex();
         work.checkpoint.parent = Some(parent);
-        work.checkpoint.signature =
-            key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, work.checkpoint.seq, &root.0, parent);
+        work.checkpoint.signature = key
+            .sign_checkpoint_v2(domain.chain_id, &domain.vault.0, work.checkpoint.seq, &root.0, parent)
+            .unwrap()
+            .ecdsa;
         work.liabilities += Fixed::from_int(offset as i64);
         parent = crate::log::CheckpointParent { has_checkpoint: true, seq: work.checkpoint.seq, root };
         registry.lock().unwrap().insert(work.checkpoint.seq, work.clone());

@@ -39,7 +39,6 @@ use crate::sequencer::withdrawal_scenario::handover::upgrade::upgrade_with_rotat
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, Node, free_port, write_config};
 use crate::sequencer::withdrawal_scenario::rpc::{
     Chain, latestSeqCall, operatorInEffectCall, rotationEnabledCall, setEnclaveCall, setReleaseCall, setRotationCall,
-    setSignerCall,
 };
 use crate::sequencer::withdrawal_scenario::standby::{pay_b, rotation_and_staking};
 use crate::sequencer::withdrawal_scenario::{
@@ -146,14 +145,14 @@ pub(super) async fn elected_operator_takes_over() -> anyhow::Result<()> {
     // A new-key start serves only its attestation until the timelock installs the enclave, so the
     // spawn and the full-API wait are separate.
     node.spawn_keys(Some("new-key"), Some(A_DIGEST)).await?;
-    let a_enclave = {
+    let (a_enclave, a_pq) = {
         let client = Client::new(a_port, vault)?;
         wait_attestation(&client, &mut node, "a").await?
     };
     node.chain
         .impersonate_send(operator, node.chain.registry, setEnclaveCall { enclave: a_enclave }.abi_encode())
         .await?;
-    node.chain.govern(setSignerCall { signer: a_enclave }.abi_encode()).await?;
+    node.chain.install_signer(engine_core::types::AccountId(a_enclave.into()), &a_pq).await?;
     node.wait_api().await?;
     node.wait_withdrawals_enabled(0).await?;
 
@@ -368,15 +367,21 @@ fn spawn_release(
     ChildProcess::spawn(std::env::current_exe()?, &args, &log, &env, Some(dir))
 }
 
-/// Polls the attestation route until the node serves one, returning the enclave address; the
+/// Polls the attestation route until the node serves one, returning the enclave address and its ML-DSA key; the
 /// one-off `new-key` start serves nothing else until the timelock installs it.
-async fn wait_attestation(client: &Client, node: &mut Node, who: &str) -> anyhow::Result<Address> {
+async fn wait_attestation(
+    client: &Client,
+    node: &mut Node,
+    who: &str,
+) -> anyhow::Result<(Address, engine_wire::PqPublicKey)> {
     timeout(LOADED_WAIT, async {
         loop {
             if let Ok(value) = client.get("/v1/attestation").await {
                 let enclave: Address =
                     value["enclave_address"].as_str().context("attested enclave")?.parse().context("enclave")?;
-                return anyhow::Ok(enclave);
+                let pq = value["pq_public_key"].as_str().context("attested ML-DSA key")?;
+                let pq = engine_wire::PqPublicKey::from_base64(pq).context("attested ML-DSA key")?;
+                return anyhow::Ok((enclave, pq));
             }
             node.services.check()?;
             node.chain.check()?;

@@ -99,8 +99,9 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
         "the verifier previews {previewed} for the served proof, whose equity is {served_equity}"
     );
     node.stop().await?;
-    // Draining may post one more checkpoint; the exit proves against whichever the vault holds last.
-    let posted = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
+    // Draining may post one more checkpoint; the exit proves against whichever the vault holds last, which the
+    // vault took with both halves under its signer pair.
+    let posted = crate::sequencer::withdrawal_scenario::flows::hybrid_checkpoint(&node).await?.seq;
     node.chain.deposit(late.address(), 20, false).await?;
 
     let log = node.dir.join("log");

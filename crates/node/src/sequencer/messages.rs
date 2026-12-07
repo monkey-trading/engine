@@ -290,6 +290,11 @@ pub struct SignedWithdrawal {
     pub chain_id: u64,
     pub vault: AccountId,
     pub signature: String,
+    /// The ML-DSA-65 half over `engine.hybrid.v1 ‖ digest`, in base64, which the vault's `withdraw` takes
+    /// beside `signature` (`tee::EnclaveKey::sign_payout`); absent from authorizations signed before the
+    /// vault took the pair and from the historical pre-V22 form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -183,6 +183,15 @@ pub(crate) trait CheckpointChain: Send + Sync {
             .collect()
     }
 
+    /// Reads each epoch's PQ key id at the already pinned finalized block, in query order: zero for an
+    /// epoch a promotion began.
+    /// Error cases:
+    /// - the adapter reads no PQ key ids, or the query exceeds its work bound
+    async fn epoch_pq_ids(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        let _ = (at, epochs);
+        anyhow::bail!("this checkpoint chain reads no PQ key ids")
+    }
+
     /// Relays a signed checkpoint. Receipt loss is safe: the next state read detects the post.
     /// Error cases:
     /// - submission fails, times out, or reverts

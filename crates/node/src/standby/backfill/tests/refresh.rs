@@ -188,7 +188,11 @@ pub(super) fn resign_checkpoints(dir: &Path, file: &str, key: &EnclaveKey) {
             let domain = checkpoint.domain.unwrap_or(DOMAIN);
             let root: [u8; 32] = hex::decode(checkpoint.root.trim_start_matches("0x")).unwrap().try_into().unwrap();
             checkpoint.signature = match checkpoint.parent {
-                Some(parent) => key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, checkpoint.seq, &root, parent),
+                Some(parent) => {
+                    key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, checkpoint.seq, &root, parent)
+                        .unwrap()
+                        .ecdsa
+                }
                 None => key.sign_checkpoint(domain.chain_id, &domain.vault.0, checkpoint.seq, &root),
             };
             checkpoint.signer = key.address_hex();

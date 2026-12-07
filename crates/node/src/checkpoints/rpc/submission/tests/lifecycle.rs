@@ -362,9 +362,10 @@ async fn new_signer_reuses_publicly_obsolete_reservation_with_the_same_nonce_fen
         seq: 11,
         root: format!("0x{}", "22".repeat(32)),
         signer: new.address_hex(),
-        signature: new.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, 11, &[0x22; 32], parent),
+        signature: new.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, 11, &[0x22; 32], parent).unwrap().ecdsa,
         parent: Some(parent),
         domain: Some(domain()),
+        pq_signature: None,
         deferred_withdrawals: true,
     };
     chain.post(&successor).await.unwrap();
@@ -439,9 +440,10 @@ fn signed_successor(key: &EnclaveKey, previous: &Checkpoint, seq: u64) -> Checkp
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &root, parent),
+        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &root, parent).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain()),
+        pq_signature: None,
         deferred_withdrawals: true,
     }
 }

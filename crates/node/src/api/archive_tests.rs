@@ -147,6 +147,7 @@ fn tick_snapshot() -> Job {
         signature: String::new(),
         signer: format!("0x{}", hex::encode([1; 20])),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     let engine = Encoding::Encoded(serde_json::to_string(&engine).unwrap());

@@ -11,6 +11,7 @@ mod journal;
 mod operator;
 mod ports;
 mod promoted;
+pub(crate) mod pq_stack;
 mod readers;
 mod rewrite;
 mod scratch;

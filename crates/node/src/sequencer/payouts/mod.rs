@@ -314,8 +314,7 @@ impl Sequencer {
         }
         let batch = releases.len();
         for (key, approval, authorization) in releases {
-            let mut withdrawal = self.unsigned_payout(approval, authorization);
-            withdrawal.signature = self.key.sign_payout(&withdrawal)?;
+            let withdrawal = self.signed_payout(approval, authorization)?;
             self.record(LogEntry::Withdrawal(withdrawal.clone()))?;
             let gate = self.gate.as_mut().expect("checkpoint gate exists");
             let payout = gate.payouts.get_mut(&key).expect("pending payout exists");
@@ -435,18 +434,28 @@ impl Sequencer {
             .map(|(_, expires_at)| expires_at)
     }
 
-    /// Builds the common stream/log representation before the enclave signs it.
-    fn unsigned_payout(&self, approval: WithdrawalApproval, authorization: Authorization) -> SignedWithdrawal {
-        SignedWithdrawal {
+    /// The stream and log's authorization of `approval` under `authorization`, signed with both halves the
+    /// vault's `withdraw` takes, as every issue and reissue is.
+    /// Error cases:
+    /// - the authorization fields cannot form a valid vault digest, or signing fails
+    fn signed_payout(
+        &self,
+        approval: WithdrawalApproval,
+        authorization: Authorization,
+    ) -> anyhow::Result<SignedWithdrawal> {
+        let mut withdrawal = SignedWithdrawal {
             account: approval.account,
             amount: approval.amount,
             nonce: approval.nonce,
             chain_id: self.chain_id,
             vault: self.vault,
             signature: String::new(),
+            pq_signature: None,
             approved_seq: Some(approval.approved_seq),
             authorization: Some(authorization),
-        }
+        };
+        (withdrawal.signature, withdrawal.pq_signature) = self.key.sign_payout(&withdrawal)?.fields();
+        Ok(withdrawal)
     }
 
     /// Builds a simulated typed payout for mock custody after the approval is synced.
@@ -480,8 +489,7 @@ impl Sequencer {
             checkpoint_root: proof.root,
             siblings: proof.siblings,
         };
-        let mut withdrawal = self.unsigned_payout(approval, authorization);
-        withdrawal.signature = self.key.sign_payout(&withdrawal)?;
+        let withdrawal = self.signed_payout(approval, authorization)?;
         self.record(LogEntry::Withdrawal(withdrawal))?;
         self.note_signed((approval.account, approval.nonce));
         self.sync_log(true)

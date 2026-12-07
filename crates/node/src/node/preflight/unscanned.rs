@@ -183,9 +183,10 @@ async fn old_funded_anchor(name: &str) -> (NodeConfig, CheckpointParent) {
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(state_root)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &state_root, parent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &state_root, parent).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: true,
     };
     // The current writer prevents this publication; the low-level fixture preserves the older writer's behavior.

@@ -139,6 +139,7 @@ pub(super) fn unheld(seq: u64, root: B256, signer: AccountId, domain: Option<Che
         signature: String::new(),
         signer: format!("0x{}", hex::encode(signer.0)),
         domain,
+        pq_signature: None,
         deferred_withdrawals: true,
     }
 }

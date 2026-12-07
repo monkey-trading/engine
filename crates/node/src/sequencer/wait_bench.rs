@@ -256,12 +256,9 @@ fn checkpoint_parts() {
             report(&format!("checkpoint_whole_{mode}_changed={changed}"), whole);
         }
     }
-    let root = [7; 32];
-    let signs = (0..200)
-        .map(|_| {
-            time(|| rig.seq.key.sign_checkpoint_v2(31337, &[0; 20], 1, &root, rig.seq.gate.as_ref().unwrap().parent)).0
-        })
-        .collect();
+    let (root, parent) = ([7; 32], rig.seq.gate.as_ref().unwrap().parent);
+    let sign = || rig.seq.key.sign_checkpoint_v2(31337, &[0; 20], 1, &root, parent).unwrap();
+    let signs = (0..200).map(|_| time(sign).0).collect();
     report("checkpoint_signature", signs);
     let (encoding, bytes) = time(|| serde_json::to_string(&rig.seq.engine).unwrap().len());
     println!("WAIT snapshot_engine_encoding samples=1 us={encoding} bytes={bytes}");

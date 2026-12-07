@@ -309,6 +309,7 @@ pub(super) fn fixture(label: &str) -> (SnapshotSection, EnclaveKey, Snapshot) {
         signature: key.sign_checkpoint(31337, &vault.0, 0, &root),
         domain: Some(crate::log::CheckpointDomain { chain_id: 31337, vault }),
         parent: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     let snapshot = Snapshot {

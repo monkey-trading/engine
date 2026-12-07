@@ -60,7 +60,8 @@ fn extending(reads: impl Fn(&VaultState, &Work) -> Vec<(View, VaultState)>, pers
     let parent = CheckpointParent { has_checkpoint: true, seq: 4, root: [4; 32].into() };
     let domain = work.checkpoint.domain.unwrap();
     work.checkpoint.parent = Some(parent);
-    work.checkpoint.signature = key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 5, &[3; 32], parent);
+    (work.checkpoint.signature, work.checkpoint.pq_signature) =
+        key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 5, &[3; 32], parent).unwrap().fields();
     poster.chain.state.lock().unwrap().checkpoint = Some((4, root_4()));
     let vault = poster.chain.state.lock().unwrap().clone();
     let reads = Mutex::new(reads(&vault, &work).into());

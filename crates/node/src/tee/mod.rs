@@ -13,12 +13,12 @@
 //! connections". Every signed digest carries a domain tag, the chain id and vault it is meant for,
 //! and a sequence number or nonce, so no signature can be replayed in another context.
 //!
-//! `sign_hybrid` signs an API answer, and a stream frame at a chain point, with both keys;
-//! `sign_chained` signs a frame between chain points with ECDSA alone, since the next point's ML-DSA
-//! half covers it, and `seal_command` a command, which the log's next `pq` seal covers (`sign_pq`).
-//! Every other signature here is ECDSA alone until the feature named at its site makes it hybrid;
-//! `crates/node/clippy.toml` refuses any new caller of the classical primitives outside the hybrid
-//! signer.
+//! `sign_hybrid` signs an API answer, a stream frame at a chain point, a checkpoint the vault takes and a
+//! withdrawal authorization with both keys; `sign_chained` signs a frame between chain points with ECDSA
+//! alone, since the next point's ML-DSA half covers it, and `seal_command` a command, which the log's next
+//! `pq` seal covers (`sign_pq`). Every other signature here is ECDSA alone, for the reason or until the
+//! feature named at its site; `crates/node/clippy.toml` refuses any new caller of the classical primitives
+//! outside the hybrid signer.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,6 +84,13 @@ pub struct MockAttestor;
 /// Write the report data to `inblob`, read the quote from `outblob`.
 pub struct ConfigfsTsm {
     root: PathBuf,
+}
+
+impl HybridSignature {
+    /// The halves as a log entry's `signature` and `pq_signature` fields hold them.
+    pub(crate) fn fields(self) -> (String, Option<String>) {
+        (self.ecdsa, Some(self.pq))
+    }
 }
 
 impl Attestor for MockAttestor {
@@ -276,8 +283,9 @@ impl EnclaveKey {
         self.sign_digest(digest)
     }
 
-    /// Signs the state root after `seq`, for the vault on `chain_id` that will store it.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until on-chain ML-DSA (#1600)")]
+    /// Signs the state root after `seq`, for the vault on `chain_id` that will store it: the historical v1
+    /// digest, which no vault takes, signed only by a node with no `[checkpoints]`.
+    #[expect(clippy::disallowed_methods, reason = "a v1 checkpoint, which no vault takes")]
     pub fn sign_checkpoint(&self, chain_id: u64, vault: &[u8; 20], seq: u64, root: &[u8; 32]) -> String {
         self.sign_digest(checkpoint_digest(chain_id, vault, seq, root))
     }
@@ -298,17 +306,19 @@ impl EnclaveKey {
         self.sign_digest(log_head_digest(chain_id, vault, epoch, seq, link, parent_seq, &parent_link.0))
     }
 
-    /// Signs an atomic extension of the exact prior vault commitment.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until on-chain ML-DSA (#1600)")]
-    pub fn sign_checkpoint_v2(
+    /// Signs an atomic extension of the exact prior vault commitment with both halves, as the vault's
+    /// `postCheckpoint` takes them: ECDSA, then ML-DSA under its signer epoch's PQ key.
+    /// Error cases:
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    pub(crate) fn sign_checkpoint_v2(
         &self,
         chain_id: u64,
         vault: &[u8; 20],
         seq: u64,
         root: &[u8; 32],
         parent: crate::log::CheckpointParent,
-    ) -> String {
-        self.sign_digest(checkpoint_digest_v2(chain_id, vault, seq, root, parent))
+    ) -> anyhow::Result<HybridSignature> {
+        self.sign_hybrid(checkpoint_digest_v2(chain_id, vault, seq, root, parent))
     }
 
     /// Signs journal integrity only; this signature grants no custody authority. A command's seal is an element
@@ -323,7 +333,7 @@ impl EnclaveKey {
     }
 
     /// Preserves the historical pre-V22 withdrawal bytes for replay of earlier logs.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until on-chain ML-DSA (#1600)")]
+    #[expect(clippy::disallowed_methods, reason = "the historical pre-V22 bytes, which no vault pays")]
     pub fn sign_withdrawal(
         &self,
         chain_id: u64,
@@ -335,12 +345,16 @@ impl EnclaveKey {
         self.sign_digest(withdrawal_digest(chain_id, vault, account, amount, nonce))
     }
 
-    /// Signs a whole-USDC payout only after the caller has verified its durable approval boundary.
+    /// Signs a whole-USDC payout with both halves, as the vault's `withdraw` takes them, only after the
+    /// caller has verified its durable approval boundary.
     /// Error cases:
     /// - the authorization fields cannot form a valid vault digest
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until on-chain ML-DSA (#1600)")]
-    pub(crate) fn sign_payout(&self, withdrawal: &crate::sequencer::SignedWithdrawal) -> anyhow::Result<String> {
-        Ok(self.sign_digest(crate::withdrawals::digest(withdrawal)?.0))
+    /// - AWS-LC fails to sign, as on a failure of its random source
+    pub(crate) fn sign_payout(
+        &self,
+        withdrawal: &crate::sequencer::SignedWithdrawal,
+    ) -> anyhow::Result<HybridSignature> {
+        self.sign_hybrid(crate::withdrawals::digest(withdrawal)?.0)
     }
 
     /// 65-byte `r || s || v` with `v` in {27, 28}, as `ecrecover` expects. The classical primitive:

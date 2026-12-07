@@ -140,6 +140,7 @@ impl CheckpointRpc {
             seq: call.seq,
             root: format!("{:#x}", call.root),
             signature: format!("{:#x}", call.signature),
+            pq_signature: (!call.pqSignature.is_empty()).then(|| engine_wire::encode_pq_signature(&call.pqSignature)),
             // A placeholder the caller replaces from the checkpoint it judges this call to serve.
             signer: String::new(),
             domain: Some(self.domain),

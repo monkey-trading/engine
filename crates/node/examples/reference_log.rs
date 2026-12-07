@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
                     chain_id,
                     vault,
                     signature,
+                    pq_signature: None,
                     approved_seq: None,
                     authorization: None,
                 }),
@@ -87,6 +88,7 @@ fn main() -> anyhow::Result<()> {
                     signature,
                     signer,
                     domain: None,
+                    pq_signature: None,
                     deferred_withdrawals: false,
                 }),
             )?;

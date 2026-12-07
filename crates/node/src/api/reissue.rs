@@ -293,6 +293,7 @@ mod tests {
             chain_id: 31_337,
             vault: AccountId([3; 20]),
             signature: String::new(),
+            pq_signature: None,
             approved_seq: Some(3),
             authorization: Some(authorization),
         };

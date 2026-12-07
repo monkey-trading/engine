@@ -20,6 +20,7 @@ use super::{
 };
 use crate::checkpoints::scenario::{Anvil, deploy, transact};
 use crate::config::FinalityTag;
+use crate::tee::EnclaveKey;
 
 /// The handover endpoint a candidate registers when its scenario runs no listener.
 const UNSERVED_ENDPOINT: &str = "127.0.0.1:9443";
@@ -116,7 +117,7 @@ impl Chain {
     /// Starts Anvil with its genesis at `T0_SECS` and the quorum's proxies, and deploys a mock USDC,
     /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key` the operator
     /// in effect.
-    pub(super) async fn start(enclave: Address, deployer_key: Address) -> Self {
+    pub(super) async fn start(enclave: &EnclaveKey, deployer_key: Address) -> Self {
         Self::launch(enclave, deployer_key, DEPLOYER_DIGEST, FinalityTag::Latest).await
     }
 
@@ -124,14 +125,14 @@ impl Chain {
     /// finalising each block once two more follow it (`finalize`), which the staking mirror and the
     /// vault's readers wait for.
     pub(super) async fn start_with_trailing_finality(
-        enclave: Address,
+        enclave: &EnclaveKey,
         operator_key: Address,
         digest: [u8; 48],
     ) -> Self {
         Self::launch(enclave, operator_key, digest, FinalityTag::Finalized).await
     }
 
-    async fn launch(enclave: Address, deployer_key: Address, digest: [u8; 48], release_tag: FinalityTag) -> Self {
+    async fn launch(enclave: &EnclaveKey, deployer_key: Address, digest: [u8; 48], release_tag: FinalityTag) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // One slot per epoch: Anvil's finalized block is two below its head.
         let trailing: &[&str] = if release_tag == FinalityTag::Finalized { &["--slots-in-an-epoch", "1"] } else { &[] };
@@ -160,13 +161,11 @@ impl Chain {
         let timelock = (delay, vec![from], vec![from], Address::ZERO).abi_encode_params();
         let governance = deploy(&provider, from, "TimelockController.sol/TimelockController.json", &timelock).await;
         let schedule = crate::test_support::DEV_EXIT_SCHEDULE;
-        let vault = deploy(
-            &provider,
-            from,
-            "Vault.sol/Vault.json",
-            &(usdc, enclave, governance, from, schedule.0, schedule.1, schedule.2).abi_encode(),
-        )
-        .await;
+        let (signer_pq, pq_verifier) =
+            crate::checkpoints::scenario::deploy_pq(&provider, from, enclave.pq_public_key()).await;
+        let signer = Address::from(enclave.address());
+        let args = (usdc, signer, signer_pq, pq_verifier, governance, from, schedule.0, schedule.1, schedule.2);
+        let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
         // parameter; it caps MONKEY at 525,600, above the scenario's stakes.
         let schedule = (governance, U256::from(10).pow(U256::from(19)), U256::from(EMISSIONS_START_SECS)).abi_encode();

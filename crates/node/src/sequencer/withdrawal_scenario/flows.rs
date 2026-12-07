@@ -19,7 +19,7 @@ use crate::sequencer::withdrawal_scenario::Barrier;
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::node::Node;
 use crate::sequencer::withdrawal_scenario::rpc::{
-    WithdrawalPaid, balanceOfCall, latestSeqCall, totalWithdrawnCall, usedNoncesCall,
+    WithdrawalPaid, balanceOfCall, checkpointSignerPqCall, latestSeqCall, totalWithdrawnCall, usedNoncesCall,
 };
 use crate::sequencer::{SignedWithdrawal, replay_path_with_trust};
 use crate::test_support::LOADED_WAIT;
@@ -77,6 +77,20 @@ pub(super) async fn payments_and_crashes() -> anyhow::Result<()> {
     let mut bytes = invalid.signature.to_vec();
     bytes[0] ^= 1;
     invalid.signature = bytes.into();
+    node.chain.refuses(invalid.abi_encode()).await?;
+    // The ML-DSA half is checked too: altered, stripped or a checkpoint's, it is refused.
+    let mut invalid = node.chain.claim(&first)?;
+    let mut bytes = invalid.pqSignature.to_vec();
+    bytes[100] ^= 1;
+    invalid.pqSignature = bytes.into();
+    node.chain.refuses(invalid.abi_encode()).await?;
+    let mut invalid = node.chain.claim(&first)?;
+    invalid.pqSignature = Default::default();
+    node.chain.refuses(invalid.abi_encode()).await?;
+    let checkpoint = hybrid_checkpoint(&node).await?;
+    let mut invalid = node.chain.claim(&first)?;
+    invalid.pqSignature =
+        crate::sequencer::withdrawal_scenario::rpc::pq_bytes(checkpoint.pq_signature.as_deref())?.into();
     node.chain.refuses(invalid.abi_encode()).await?;
 
     let interrupted = node.client.withdrawal(&trader, "11").await?;
@@ -353,6 +367,34 @@ pub(super) async fn pay(node: &Node, signed: &SignedWithdrawal) -> anyhow::Resul
         "Vault payment event does not identify the stream approval"
     );
     Ok(())
+}
+
+/// The newest checkpoint the vault took, which carries both halves under the vault's signer pair: the vault's
+/// epoch holds the node's ML-DSA key id, and the log's entry at the vault's latest seq verifies under it.
+/// Error cases:
+/// - the vault holds another key id, the log lacks the checkpoint, or either half does not verify
+pub(super) async fn hybrid_checkpoint(node: &Node) -> anyhow::Result<crate::log::Checkpoint> {
+    let key_id = crate::test_support::pq_stack::key_id(&node.chain.signer_pq);
+    ensure!(
+        node.chain.read(node.chain.vault, checkpointSignerPqCall {}).await? == key_id,
+        "the vault holds another key id"
+    );
+    let posted = node.chain.read(node.chain.vault, latestSeqCall {}).await?;
+    let checkpoint = entries(&node.dir.join("log"))?
+        .into_iter()
+        .find_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) if checkpoint.seq == posted => Some(checkpoint),
+            _ => None,
+        })
+        .context("the log lacks the checkpoint the vault took")?;
+    let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(node.chain.vault.into()) };
+    let root: B256 = checkpoint.root.parse()?;
+    let parent = checkpoint.parent.context("a posted checkpoint names its parent")?;
+    let digest = crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, posted, &root.0, parent);
+    let signer = engine_wire::Signer::hybrid(node.chain.signer.0, node.chain.signer_pq.clone());
+    engine_wire::verify_hybrid(&signer, &digest, &checkpoint.signature, checkpoint.pq_signature.as_deref())
+        .context("the checkpoint the vault took")?;
+    Ok(checkpoint)
 }
 
 /// Checks exact globally visible queue order and remaining reservations.

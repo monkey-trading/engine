@@ -164,7 +164,7 @@ mod tests {
         let vault = named.clone();
         let connect = move || {
             let named = vault.load(Ordering::SeqCst);
-            let unregistered = Unregistered { vault_signer: AccountId([0xbb; 20]), superseded: false };
+            let unregistered = Unregistered { vault_signer: AccountId([0xbb; 20]), superseded: false, pq: None };
             async move { if named { Ok(None) } else { Err(unregistered.into()) } }
         };
         let waiting = {
@@ -229,7 +229,7 @@ mod tests {
         };
         let attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
         let superseded =
-            || async { Err(Unregistered { vault_signer: AccountId([0xbb; 20]), superseded: true }.into()) };
+            || async { Err(Unregistered { vault_signer: AccountId([0xbb; 20]), superseded: true, pq: None }.into()) };
         let ended = timeout(Duration::from_secs(5), wait(&cfg, "0x01", &tls.acceptors, &attestation, superseded)).await;
         assert!(matches!(ended.expect("the member waited").unwrap(), Registered::Superseded));
         std::net::TcpListener::bind(cfg.node.listen).expect("a superseded member served its attestation");

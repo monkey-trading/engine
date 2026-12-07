@@ -109,6 +109,7 @@ fn pending(
                 signature: key.sign_checkpoint(domain.chain_id, &domain.vault.0, 1, &root),
                 signer: key.address_hex(),
                 domain: Some(domain),
+                pq_signature: None,
                 deferred_withdrawals: true,
             }))
             .unwrap();
@@ -123,6 +124,7 @@ fn pending(
             chain_id: domain.chain_id,
             vault: domain.vault,
             signature: key.sign_withdrawal(domain.chain_id, &domain.vault.0, TRADER, Fixed::from_int(40), nonce),
+            pq_signature: None,
             approved_seq: deferred.then_some(1),
             authorization: None,
         },

@@ -146,6 +146,18 @@ fn a_public_key_is_1952_bytes_named_by_its_keccak() {
 }
 
 #[test]
+fn a_signature_decodes_to_its_3309_bytes_and_nothing_else_does() {
+    let signature: Vec<u8> = (0..PQ_SIGNATURE_BYTES).map(|n| n as u8).collect();
+    let text = encode_pq_signature(&signature);
+    assert_eq!(decode_pq_signature(&text), Ok(signature.clone()));
+    let short = encode_pq_signature(&signature[1..]);
+    let long = encode_pq_signature(&[&signature[..], &[0]].concat());
+    for bad in [short, long, format!("*{}", &text[1..]), format!("0x{}", hex::encode(&signature)), String::new()] {
+        assert_eq!(decode_pq_signature(&bad), Err(Error::MalformedPqSignature));
+    }
+}
+
+#[test]
 fn the_hybrid_tag_is_no_other_digests_tag() {
     for tag in [RESPONSE_TAG, FRAME_TAG] {
         assert!(!HYBRID_TAG.starts_with(tag) && !tag.starts_with(HYBRID_TAG));

@@ -381,6 +381,7 @@ fn sealed(key: &EnclaveKey, seqs: std::ops::Range<u64>, every: u64) -> Vec<LogEn
                 signature: String::new(),
                 signer: key.address_hex(),
                 domain: Some(DOMAIN),
+                pq_signature: None,
                 deferred_withdrawals: false,
             };
             link = checkpoint_link(&checkpoint).unwrap();

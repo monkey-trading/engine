@@ -15,14 +15,15 @@ use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
 
-use crate::log::CheckpointDomain;
-
+mod claims;
+mod pq;
 pub(super) mod registry;
-use crate::sequencer::SignedWithdrawal;
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, free_port};
 use crate::tee::EnclaveKey;
 use crate::test_support::LOADED_WAIT;
 use crate::test_support::dev_config;
+use crate::test_support::pq_stack::{PqStack, deploy_pq_stack};
+pub(crate) use pq::pq_bytes;
 
 sol! {
     struct Withdrawal {
@@ -53,7 +54,7 @@ sol! {
         string apiHostname;
         string handoverEndpoint;
     }
-    function withdraw(Withdrawal withdrawal, uint64 checkpointSeq, bytes32[] siblings, bytes signature) external;
+    function withdraw(Withdrawal withdrawal, uint64 checkpointSeq, bytes32[] siblings, bytes signature, bytes pqSignature) external;
     function mint(address to, uint256 amount) external;
     function approve(address spender, uint256 amount) external returns (bool);
     function deposit(uint256 amount) external returns (uint256);
@@ -67,15 +68,9 @@ sol! {
     function pauseWithdrawals() external;
     function retireSigner() external;
     function signerEpoch() external view returns (uint64);
-    function setSigner(address signer) external;
-    function postCheckpoint(
-        uint64 seq,
-        bytes32 root,
-        bool hasParent,
-        uint64 parentSeq,
-        bytes32 parentRoot,
-        bytes signature
-    ) external;
+    function setSigner(address signer, bytes32 signerPq) external;
+    function checkpointSignerPq() external view returns (bytes32);
+    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature, bytes pqSignature) external;
     function setPauses(bool depositsPaused, bool withdrawalsPaused) external;
     function setCurrentRelease(bytes launchDigest, bytes32 configHash) external;
     function currentRelease() external view returns (bytes32);
@@ -120,6 +115,10 @@ pub(super) struct Chain {
     pub payer: Address,
     pub funder: Address,
     pub signer: engine_core::types::AccountId,
+    /// The ML-DSA-65 key of `signer`, whose id the vault's signer epoch holds.
+    pub signer_pq: engine_wire::PqPublicKey,
+    /// The ML-DSA-65 stack the vault reads `signer_pq`'s blob through.
+    pub pq: PqStack,
     /// The operator registry the standby scenario deploys and the vault follows.
     pub registry: Address,
     /// The log-head contract and the funded relayer account a rotating node posts through.
@@ -194,6 +193,8 @@ impl Chain {
             registry: Address::ZERO,
             log_heads: (Address::ZERO, Address::ZERO),
             signer: engine_core::types::AccountId(key.address()),
+            signer_pq: key.pq_public_key().clone(),
+            pq: PqStack { key_store: Address::ZERO, verifier: Address::ZERO },
             mining,
             client,
             _anvil: anvil,
@@ -212,9 +213,12 @@ impl Chain {
                 &(U256::from(1), vec![deployer], vec![Address::ZERO], Address::ZERO).abi_encode_params(),
             )
             .await?;
+        chain.pq = deploy_pq_stack(async |code| chain.create(deployer, code).await).await?;
+        let signer_pq = chain.store_key(key.pq_public_key()).await?;
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
-        let vault = (chain.token, Address::from(key.address()), chain.timelock, deployer, exit.0, exit.1, exit.2);
-        chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode()).await?;
+        let (signer, verifier) = (Address::from(key.address()), chain.pq.verifier);
+        let vault = (chain.token, signer, signer_pq, verifier, chain.timelock, deployer, exit.0, exit.1, exit.2);
+        chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode_params()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
         // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,
         // deployed after it, at the credit tag.
@@ -249,7 +253,21 @@ impl Chain {
     /// Error cases:
     /// - submission, receipt polling, or the inclusion deadline fails
     async fn transact(&self, from: Address, to: Option<Address>, data: Vec<u8>) -> anyhow::Result<TransactionReceipt> {
-        let mut transaction = json!({"from":from,"data":format!("0x{}",hex::encode(data)),"gas":"0xb71b00"});
+        self.transact_with_gas(from, to, data, 12_000_000).await
+    }
+
+    /// `transact` with a gas limit of `gas`.
+    /// Error cases:
+    /// - see `transact`
+    pub(super) async fn transact_with_gas(
+        &self,
+        from: Address,
+        to: Option<Address>,
+        data: Vec<u8>,
+        gas: u64,
+    ) -> anyhow::Result<TransactionReceipt> {
+        let data = format!("0x{}", hex::encode(data));
+        let mut transaction = json!({"from":from,"data":data,"gas":format!("{gas:#x}")});
         if let Some(to) = to {
             transaction["to"] = json!(to);
         }
@@ -293,8 +311,15 @@ impl Chain {
         let mut code =
             hex::decode(value["bytecode"]["object"].as_str().context("creation bytecode")?.trim_start_matches("0x"))?;
         code.extend_from_slice(args);
+        self.create(from, code).await.with_context(|| format!("deploying {artifact}"))
+    }
+
+    /// Deploys `code`, creation bytecode with its constructor's arguments.
+    /// Error cases:
+    /// - the creation reverts
+    async fn create(&self, from: Address, code: Vec<u8>) -> anyhow::Result<Address> {
         let receipt = self.transact(from, None, code).await?;
-        ensure!(receipt.status(), "local deployment reverted: {artifact}");
+        ensure!(receipt.status(), "local deployment reverted");
         receipt.contract_address.context("creation receipt omitted its address")
     }
 
@@ -421,44 +446,6 @@ impl Chain {
             "duplicate payment transaction did not revert atomically"
         );
         Ok(())
-    }
-
-    /// Encodes the authorization received from the actual public WebSocket stream.
-    /// Error cases:
-    /// - typed authorization, approval sequence, or signature is malformed
-    pub fn claim(&self, signed: &SignedWithdrawal) -> anyhow::Result<withdrawCall> {
-        self.claim_from(signed, self.signer)
-    }
-
-    /// `claim`, verifying the authorization against `signer` instead of the deployment's first
-    /// signer: a reissue under a new signer epoch pays under the new key.
-    /// Error cases:
-    /// - typed authorization, approval sequence, or signature is malformed
-    pub(crate) fn claim_from(
-        &self,
-        signed: &SignedWithdrawal,
-        signer: engine_core::types::AccountId,
-    ) -> anyhow::Result<withdrawCall> {
-        crate::withdrawals::verify(
-            signed,
-            CheckpointDomain { chain_id: 31337, vault: engine_core::types::AccountId(self.vault.into()) },
-            signer,
-        )?;
-        let auth = signed.authorization.as_ref().context("stream authorization")?;
-        Ok(withdrawCall {
-            withdrawal: Withdrawal {
-                account: Address::from(signed.account.0),
-                amount: crate::withdrawals::token_units(signed.amount)?,
-                nonce: signed.nonce,
-                approvedSeq: signed.approved_seq.context("approval seq")?,
-                signerEpoch: auth.signer_epoch,
-                issuedAt: auth.issued_at,
-                expiresAt: auth.expires_at,
-            },
-            checkpointSeq: auth.checkpoint_seq,
-            siblings: auth.siblings.clone(),
-            signature: hex::decode(signed.signature.trim_start_matches("0x"))?.into(),
-        })
     }
 }
 

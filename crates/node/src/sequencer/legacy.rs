@@ -82,6 +82,7 @@ impl Sequencer {
             chain_id: self.chain_id,
             vault: self.vault,
             signature,
+            pq_signature: None,
             approved_seq: None,
             authorization: None,
         }))?;

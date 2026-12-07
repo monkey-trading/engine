@@ -44,8 +44,8 @@ pub use frames::{
 };
 mod hybrid;
 pub use hybrid::{
-    HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, encode_pq_signature, pq_message,
-    verify_hybrid, verify_pq,
+    HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, decode_pq_signature, encode_pq_signature,
+    pq_message, verify_hybrid, verify_pq,
 };
 
 /// The response digest's domain tag.

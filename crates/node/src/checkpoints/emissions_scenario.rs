@@ -235,7 +235,10 @@ impl Scenario {
             &(U256::from(1), vec![accounts[0]], vec![Address::ZERO], Address::ZERO).abi_encode_params(),
         )
         .await;
-        let args = vault_args(usdc, Address::from(key.address()), governance, accounts[0]);
+        let (signer_pq, pq_verifier) =
+            crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], key.pq_public_key()).await;
+        let signer = (Address::from(key.address()), signer_pq, pq_verifier);
+        let args = vault_args(usdc, signer, governance, accounts[0]);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
         // The minter's emission schedule is the one the scenario initialises the engine with.
@@ -490,8 +493,14 @@ fn entitlements(engine: &Engine) -> [u128; 2] {
     [ALICE, BOB].map(|account| engine.entitlement(account).0)
 }
 
-/// The Vault's constructor arguments: token, signer, governance, guardian, and a thirty-day exit.
-fn vault_args(usdc: Address, signer: Address, governance: Address, guardian: Address) -> Vec<u8> {
+/// The Vault's constructor arguments: token, the signer pair and the `PqVerifier`, governance, guardian, and a
+/// thirty-day exit.
+fn vault_args(
+    usdc: Address,
+    (signer, signer_pq, pq_verifier): (Address, alloy::primitives::B256, Address),
+    governance: Address,
+    guardian: Address,
+) -> Vec<u8> {
     let schedule = crate::test_support::DEV_EXIT_SCHEDULE;
-    (usdc, signer, governance, guardian, schedule.0, schedule.1, schedule.2).abi_encode()
+    (usdc, signer, signer_pq, pq_verifier, governance, guardian, schedule.0, schedule.1, schedule.2).abi_encode_params()
 }

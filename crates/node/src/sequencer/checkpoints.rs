@@ -316,15 +316,13 @@ impl Sequencer {
             return Ok(());
         }
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
+        let (signature, pq_signature) = self.checkpoint_signatures(seq, &root)?;
         let cp = Checkpoint {
             parent: self.gate.as_ref().map(|gate| gate.parent),
             seq,
             root: format!("0x{}", hex::encode(root)),
-            signature: if let Some(gate) = &self.gate {
-                self.key.sign_checkpoint_v2(self.chain_id, &self.vault.0, seq, &root, gate.parent)
-            } else {
-                self.key.sign_checkpoint(self.chain_id, &self.vault.0, seq, &root)
-            },
+            signature,
+            pq_signature,
             signer: self.key.address_hex(),
             domain: Some(crate::log::CheckpointDomain { chain_id: self.chain_id, vault: self.vault }),
             deferred_withdrawals: self.gate.is_some(),
@@ -481,6 +479,7 @@ impl Sequencer {
                 chain_id: self.chain_id,
                 vault: self.vault,
                 signature,
+                pq_signature: None,
                 approved_seq: Some(seq),
                 authorization: None,
             }))?;
@@ -495,6 +494,7 @@ mod handover;
 pub(crate) use handover::HandoverGate;
 mod hold_back;
 pub(super) mod publish;
+mod sign;
 
 #[cfg(test)]
 mod accounting_tests;

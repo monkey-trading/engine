@@ -98,6 +98,7 @@ fn recovering_a_completed_archive_waits_for_a_command_before_appending_a_checkpo
         signature: key.sign_checkpoint(31337, &[0; 20], 0, &root),
         signer: key.address_hex(),
         domain: Some(CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) }),
+        pq_signature: None,
         deferred_withdrawals: true,
     }))
     .unwrap();

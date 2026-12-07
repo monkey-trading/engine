@@ -316,9 +316,10 @@ fn successor(work: &Work) -> Work {
         seq: 6,
         root: format!("0x{}", hex::encode(root)),
         signer: key.address_hex(),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 6, &root, parent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 6, &root, parent).unwrap().ecdsa,
         domain: Some(domain),
         parent: Some(parent),
+        pq_signature: None,
         deferred_withdrawals: true,
     };
     Work { checkpoint, ..work.clone() }

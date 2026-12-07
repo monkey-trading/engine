@@ -1,0 +1,266 @@
+//! `engine replay --custody-config`'s check of the log's ML-DSA halves against the vault's signer epochs:
+//! each v2 checkpoint entry, and each typed payout, under the PQ key id the vault records for the epoch that
+//! signs it (`signerPqAtEpoch`), with the key `--pq-key` names for the `--signer` and each key a `signer` entry
+//! of the log carries, which the id, its keccak-256, binds. A checkpoint the vault has not
+//! taken yet, past its finalized one, is checked under the epoch in force, as the vault will check it; an earlier
+//! one under the epochs of its signer's address; a payout under the epoch its authorization names. An entry an
+//! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
+//! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
+//! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::path::Path;
+
+use anyhow::{Context, bail, ensure};
+use engine_core::eip712::B256;
+use engine_core::types::AccountId;
+use engine_wire::{PqPublicKey, Signer};
+use tracing::debug;
+
+use crate::checkpoints::{APPROVAL_PAGE_SIZE, CheckpointChain, View};
+use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry};
+use crate::sequencer::SignedWithdrawal;
+
+/// What the check found: the entries whose halves verify, those whose key the replay does not hold, those
+/// in epochs with no PQ key, and the newest checkpoint's verdict.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PqReport {
+    pub verified: usize,
+    pub unchecked: usize,
+    pub classical: usize,
+    pub newest: Option<Newest>,
+}
+
+/// The newest checkpoint entry's verdict: its seq, the signer epochs it was checked under, and the verdict.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Newest {
+    pub seq: u64,
+    pub epochs: Vec<u64>,
+    pub verdict: Verdict,
+}
+
+/// An entry's ML-DSA half under the vault's epochs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Both halves verify, the ML-DSA one under the key with this id.
+    Verified([u8; 32]),
+    /// The replay holds no key for this id, which an epoch requires.
+    Unchecked([u8; 32]),
+    /// The epoch holds no PQ key: ECDSA alone, as the vault checks it.
+    NoPqKey,
+}
+
+/// An entry the check reads: a v2 checkpoint, a typed payout, or a signer's ML-DSA key.
+enum Entry {
+    Checkpoint(Checkpoint),
+    Payout(SignedWithdrawal),
+    Key(PqPublicKey),
+}
+
+/// The vault's signer epochs at one finalized block: each epoch's signer and PQ key id.
+pub(super) struct Epochs {
+    pub(super) rows: BTreeMap<u64, (AccountId, [u8; 32])>,
+    pub(super) current: u64,
+    /// The vault's finalized checkpoint seq, past which a checkpoint is checked under the epoch in force.
+    pub(super) accepted: Option<u64>,
+}
+
+impl fmt::Display for PqReport {
+    /// The counts, then the newest checkpoint's verdict.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ML-DSA halves: {} verified under the vault's keys, {} unchecked, {} in epochs with no PQ key",
+            self.verified, self.unchecked, self.classical
+        )?;
+        let Some(newest) = &self.newest else { return Ok(()) };
+        let epochs = newest.epochs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        write!(f, "\nnewest checkpoint: seq {}, signer epoch {epochs}: ", newest.seq)?;
+        match newest.verdict {
+            Verdict::Verified(id) => write!(f, "both halves verify under ML-DSA key id 0x{}", hex::encode(id)),
+            Verdict::Unchecked(id) => write!(f, "ML-DSA unchecked: no key for id 0x{}", hex::encode(id)),
+            Verdict::NoPqKey => f.write_str("the epoch holds no PQ key; ECDSA alone"),
+        }
+    }
+}
+
+impl Epochs {
+    /// The epochs a checkpoint signed by `signer` at `seq` may be checked under: the one in force for one past
+    /// the vault's finalized checkpoint from its signer, else every epoch of its signer's address.
+    pub(super) fn of_checkpoint(&self, seq: u64, signer: AccountId) -> Vec<u64> {
+        let current = self.rows.get(&self.current).is_some_and(|(at, _)| *at == signer);
+        if current && self.accepted.is_none_or(|accepted| seq > accepted) {
+            return vec![self.current];
+        }
+        self.rows.iter().filter(|(_, (at, _))| *at == signer).map(|(epoch, _)| *epoch).collect()
+    }
+}
+
+/// Checks every v2 checkpoint entry and typed payout in the log at `path` against the vault's signer epochs at
+/// its finalized block, under `key`, the `signer`'s ML-DSA key, and the keys the log's `signer` entries carry.
+/// Error cases:
+/// - the vault cannot be read at a finalized block, or holds no PQ key ids, as a vault from before the pair
+/// - `key`'s id is the PQ key id of no epoch of `signer`, and each of its epochs holds one
+/// - the log cannot be read, or an entry's signer holds no epoch, or an entry lacks the ML-DSA half an epoch
+///   requires, or its half verifies under none of the keys it may be signed under, all held
+pub(super) async fn check(
+    path: &Path,
+    chain: &impl CheckpointChain,
+    domain: CheckpointDomain,
+    (signer, key): (AccountId, &PqPublicKey),
+) -> anyhow::Result<PqReport> {
+    let epochs = read_epochs(chain).await?;
+    // An epoch a promotion began holds no key to hold `key` to.
+    ensure!(
+        epochs.rows.values().any(|(at, id)| *at == signer && [key.key_id(), [0; 32]].contains(id)),
+        "--pq-key's ML-DSA key id 0x{} is not the PQ key id of any signer epoch of {signer}",
+        hex::encode(key.key_id())
+    );
+    let entries = entries(path)?;
+    let mut keys = BTreeMap::from([(key.key_id(), key.clone())]);
+    keys.extend(entries.iter().filter_map(|entry| match entry {
+        Entry::Key(key) => Some((key.key_id(), key.clone())),
+        _ => None,
+    }));
+    let mut report = PqReport { verified: 0, unchecked: 0, classical: 0, newest: None };
+    for entry in entries {
+        let (name, seq, rows, verdict) = match &entry {
+            Entry::Key(_) => continue,
+            Entry::Checkpoint(cp) => {
+                let address: AccountId = cp.signer.parse().context("checkpoint signer")?;
+                let rows = epochs.of_checkpoint(cp.seq, address);
+                let name = format!("the checkpoint at seq {}", cp.seq);
+                let digest = checkpoint_digest(cp, domain)?;
+                let found = verdict(&name, &select(&epochs, &rows, address)?, &keys, (address, digest), signed(cp))?;
+                (name, Some(cp.seq), rows, found)
+            }
+            Entry::Payout(payout) => {
+                let auth = payout.authorization.as_ref().context("a typed payout's authorization")?;
+                let name = format!("the authorization of {}'s nonce {}", payout.account, payout.nonce);
+                let digest = crate::withdrawals::digest(payout)?.0;
+                let rows = vec![auth.signer_epoch];
+                let signed = (payout.signature.as_str(), payout.pq_signature.as_deref());
+                let found =
+                    verdict(&name, &select(&epochs, &rows, auth.signer)?, &keys, (auth.signer, digest), signed)?;
+                (name, None, rows, found)
+            }
+        };
+        debug!(entry = %name, ?verdict, "ML-DSA half checked");
+        match verdict {
+            Verdict::Verified(_) => report.verified += 1,
+            Verdict::Unchecked(_) => report.unchecked += 1,
+            Verdict::NoPqKey => report.classical += 1,
+        }
+        if let Some(seq) = seq
+            && report.newest.as_ref().is_none_or(|newest| newest.seq < seq)
+        {
+            report.newest = Some(Newest { seq, epochs: rows, verdict });
+        }
+    }
+    Ok(report)
+}
+
+/// The vault's signer epochs, every one of them, with their signers and PQ key ids, at one finalized block.
+/// Error cases:
+/// - the observation, or a page of signers or ids, cannot be read
+async fn read_epochs(chain: &impl CheckpointChain) -> anyhow::Result<Epochs> {
+    let at = chain.observe(View::Finalized, &[]).await?;
+    at.validate(&[])?;
+    let evidence = at.lifecycle.as_ref().context("the vault's signer epochs need a pinned finalized block")?;
+    let all: Vec<u64> = (1..=evidence.signer_epoch).collect();
+    let mut rows = BTreeMap::new();
+    for page in all.chunks(APPROVAL_PAGE_SIZE) {
+        let signers = chain.epoch_signers(&at, page).await?;
+        let ids = chain.epoch_pq_ids(&at, page).await?;
+        ensure!(signers.len() == page.len() && ids.len() == page.len(), "the vault answered another page");
+        rows.extend(page.iter().zip(signers.into_iter().zip(ids)).map(|(epoch, row)| (*epoch, row)));
+    }
+    Ok(Epochs { rows, current: evidence.signer_epoch, accepted: at.state.checkpoint.as_ref().map(|(seq, _)| *seq) })
+}
+
+/// The ids of `epochs`, each of which must be `address`'s.
+/// Error cases:
+/// - `epochs` is empty, or names an epoch the vault does not hold or holds for another signer
+fn select(all: &Epochs, epochs: &[u64], address: AccountId) -> anyhow::Result<Vec<[u8; 32]>> {
+    ensure!(!epochs.is_empty(), "{address} signed it, and no signer epoch of the vault is {address}'s");
+    epochs
+        .iter()
+        .map(|epoch| match all.rows.get(epoch) {
+            Some((signer, id)) if *signer == address => Ok(*id),
+            _ => bail!("signer epoch {epoch} of the vault is not {address}'s"),
+        })
+        .collect()
+}
+
+/// The verdict on an entry signed by `address` over `digest`, with `signed`'s halves, under the PQ key ids
+/// `ids` of the epochs it may be signed under: an epoch with no key admits ECDSA alone.
+/// Error cases:
+/// - an epoch requires an ML-DSA half and the entry has none
+/// - its half verifies under none of the keys it may be signed under, all held, and no epoch admits ECDSA alone
+fn verdict(
+    name: &str,
+    ids: &[[u8; 32]],
+    keys: &BTreeMap<[u8; 32], PqPublicKey>,
+    (address, digest): (AccountId, [u8; 32]),
+    (ecdsa, pq): (&str, Option<&str>),
+) -> anyhow::Result<Verdict> {
+    let required: BTreeSet<[u8; 32]> = ids.iter().copied().filter(|id| *id != [0; 32]).collect();
+    let ecdsa_alone = ids.contains(&[0; 32]);
+    let Some(&first) = required.first() else { return Ok(Verdict::NoPqKey) };
+    let Some(pq) = pq else {
+        ensure!(ecdsa_alone, "{name} carries no ML-DSA half, which ML-DSA key id 0x{} requires", hex::encode(first));
+        return Ok(Verdict::NoPqKey);
+    };
+    for id in &required {
+        if let Some(key) = keys.get(id)
+            && engine_wire::verify_hybrid(&Signer::hybrid(address.0, key.clone()), &digest, ecdsa, Some(pq)).is_ok()
+        {
+            return Ok(Verdict::Verified(*id));
+        }
+    }
+    if let Some(unheld) = required.iter().find(|id| !keys.contains_key(*id)) {
+        return Ok(Verdict::Unchecked(*unheld));
+    }
+    ensure!(ecdsa_alone, "{name}'s ML-DSA half does not verify under ML-DSA key id 0x{}", hex::encode(first));
+    Ok(Verdict::NoPqKey)
+}
+
+/// A checkpoint's halves.
+fn signed(cp: &Checkpoint) -> (&str, Option<&str>) {
+    (cp.signature.as_str(), cp.pq_signature.as_deref())
+}
+
+/// The vault digest a v2 checkpoint's halves sign, in `domain`.
+/// Error cases:
+/// - the root is malformed
+fn checkpoint_digest(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<[u8; 32]> {
+    let root: B256 = cp.root.parse().context("checkpoint root")?;
+    let parent = cp.parent.context("a v2 checkpoint names its parent")?;
+    Ok(crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent))
+}
+
+/// The log's v2 checkpoints, typed payouts and signers' ML-DSA keys, in log order: from a directory's segments
+/// several at once, parsing only what are not commands (`log::uncommanded`), or from a single file. A `signer`
+/// entry whose key does not parse gives none, as the replay that precedes this check refuses it.
+/// Error cases:
+/// - the log cannot be read
+fn entries(path: &Path) -> anyhow::Result<Vec<Entry>> {
+    let keep = |entry| match entry {
+        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(Entry::Checkpoint(cp)),
+        LogEntry::Withdrawal(payout) if payout.authorization.is_some() => Some(Entry::Payout(payout)),
+        LogEntry::Signer(signer) => PqPublicKey::from_base64(&signer.pq_public_key).ok().map(Entry::Key),
+        _ => None,
+    };
+    if path.is_dir() {
+        let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        return log::uncommanded(path, jobs, keep);
+    }
+    let mut kept = Vec::new();
+    log::read_file(path, |entry| {
+        kept.extend(keep(entry));
+        Ok(())
+    })?;
+    Ok(kept)
+}

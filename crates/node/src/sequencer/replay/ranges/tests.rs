@@ -57,6 +57,7 @@ fn each_range_starts_from_the_checkpoint_and_state_the_one_before_ends_in() {
             signature: "0x01".into(),
             signer: "0x02".into(),
             domain: None,
+            pq_signature: None,
             deferred_withdrawals: false,
         };
         Boundary { checkpoint, state: [state; 32], carried: None }
@@ -91,6 +92,7 @@ fn a_failed_range_from_a_snapshot_the_range_before_does_not_end_at_blames_the_sn
             signature: "0x01".into(),
             signer: "0x02".into(),
             domain: None,
+            pq_signature: None,
             deferred_withdrawals: false,
         },
         state: [state; 32],
@@ -141,6 +143,7 @@ fn a_ranges_custody_activation_lists_the_first_ranges_ledger() {
             signature: "0x01".into(),
             signer: "0x02".into(),
             domain: None,
+            pq_signature: None,
             deferred_withdrawals: false,
         },
         state: [1; 32],

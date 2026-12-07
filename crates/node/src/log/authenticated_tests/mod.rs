@@ -72,6 +72,7 @@ pub(crate) fn checkpoint(seq: u64) -> LogEntry {
         signature: "11".repeat(65),
         signer: "22".repeat(20),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     })
 }

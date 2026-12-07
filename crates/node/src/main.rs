@@ -77,7 +77,8 @@ enum Cmd {
         /// `--pq-key` or `--attestation`, or `--classical-only` for the alpha. Signed withdrawals need one.
         #[arg(long)]
         signer: Option<AccountId>,
-        /// The `--signer`'s ML-DSA-65 key in base64, as `/v1/attestation` serves it: its `pq` seals must cover the log.
+        /// The `--signer`'s ML-DSA-65 key in base64, as `/v1/attestation` serves it: its `pq` seals must cover the log,
+        /// and with `--custody-config` the log's ML-DSA halves are checked against the vault's signer epochs.
         #[arg(long, requires = "signer", conflicts_with_all = ["classical_only", "attestation"])]
         pq_key: Option<PathBuf>,
         /// Verify historical signers against this deployment's finalized vault history.
@@ -346,7 +347,8 @@ fn main() -> anyhow::Result<()> {
             let snapshots = snapshots.map(|snapshots| snapshots.local(log.path())).transpose()?;
             let jobs = jobs.unwrap_or_else(engine_node::default_jobs);
             let ranges = snapshots.as_ref().map(|snapshots| (snapshots.path().to_owned(), jobs));
-            let mut replayed = audit(log.path(), ranges, seals, custody_config, (signer, domain), &verified)?;
+            let (mut replayed, pq) =
+                audit(log.path(), ranges, seals, custody_config, (signer, domain), &verified)?;
             if !verified.is_empty() {
                 ensure_signers_verified(&replayed.checkpoint_signers, &verified)?;
                 for attested in &verified {
@@ -382,6 +384,7 @@ fn main() -> anyhow::Result<()> {
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
             println!("{}", replayed.coverage);
+            pq.iter().for_each(|pq| println!("{pq}"));
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);
             }

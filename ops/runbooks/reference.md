@@ -495,9 +495,11 @@ every key the vault checks then must already be in the replacement's store.
    checkpoint message with that parent, whose fields
    [the API reference's stream section](../../docs/api.md#the-stream) gives. With its seq, root, whether it has a
    parent, and the parent's seq and root as `$SEQ`, `$ROOT`, `$HAS_PARENT` (`01` for true, `00` for false),
-   `$PARENT_SEQ` and `$PARENT_ROOT`, and its ML-DSA signature in hex as `$PQ_SIGNATURE`:
+   `$PARENT_SEQ` and `$PARENT_ROOT`, and its ML-DSA signature, the message's `pq_signature` in base64, as
+   `$PQ_BASE64`:
 
    ```shell
+   PQ_SIGNATURE=0x$(base64 -d <<< "$PQ_BASE64" | xxd -p | tr -d '\n')
    DIGEST=$(cast keccak $(cast concat-hex $(cast from-utf8 engine.checkpoint.v2) $(printf '%016x' $(cast chain-id --rpc-url $RPC)) $VAULT $(printf '%016x' $SEQ) $ROOT $HAS_PARENT $(printf '%016x' $PARENT_SEQ) $PARENT_ROOT))
    KEY_ID=$(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC)
    BAD=${PQ_SIGNATURE:0:200}$(printf '%02x' $(( 0x${PQ_SIGNATURE:200:2} ^ 1 )))${PQ_SIGNATURE:202}
@@ -619,7 +621,18 @@ anyone can replay them.
 `replay` verifies every checkpoint's root and signature. To pin the signer as well, add
 `--signer $SIGNER --pq-key pq-key`, with the key file step 2 of [The trading server's attested key and its
 pin](#the-trading-servers-attested-key-and-its-pin) writes; `--signer` alone is refused. For a log whose signer has changed, give one `--attestation` and `--release`
-pair for each signer, in order. For the alpha deployment, whose releases from before the hybrid
+pair for each signer, in order. To check the signer history and each checkpoint's and authorisation's
+ML-DSA half against the vault's signer epochs too, add the trading server's node configuration:
+
+```shell
+$ENGINE replay --log archive --custody-config <node config> --signer $SIGNER --pq-key pq-key
+```
+
+It prints, after the PQ cover, a line counting the ML-DSA halves that verify under the vault's keys, those
+under an epoch's key that neither `--pq-key` nor the log's `signer` entries give, and those in an epoch a
+promotion began, which holds no ML-DSA key, then the newest checkpoint's verdict: `newest checkpoint: seq <seq>,
+signer epoch <epoch>: both halves verify under ML-DSA key id <id>`. A half that is missing or does not verify
+under its epoch's key fails the replay, naming its seq. For the alpha deployment, whose releases from before the hybrid
 identity attest v1 bundles, add `--classical-only`. Never add it for another deployment, whose
 attestations are v2 bundles: the flag lets a server drop its ML-DSA key by serving an earlier
 attestation of the same address.

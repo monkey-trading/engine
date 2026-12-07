@@ -2081,6 +2081,16 @@ pair holds while either half holds.
     and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
     upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on
     ECDSA alone, under Warning `handover_classical_signatures`.
+- **Checkpoints and withdrawal authorizations.** The enclave signs each checkpoint it posts to the
+  vault, and each withdrawal authorization, issued or reissued, on both halves: ECDSA over the vault's
+  digest, and ML-DSA-65 over the text `engine.hybrid.v1` and the digest. The vault records each signer
+  epoch's pair, the enclave's address and its ML-DSA-65 key's id, and takes a checkpoint or pays a
+  withdrawal only when the ECDSA signature recovers the epoch's address and then the ML-DSA signature
+  verifies under the epoch's key, as [the vault's governance](#the-vaults-governance) describes. A
+  trading server refuses to start under a vault whose signer epoch names its address with another key
+  id, as `signer_unregistered`. `engine replay --custody-config` with the signer's key from `--pq-key`
+  checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, refuses one that
+  fails or is missing, and reports the newest checkpoint's verdict.
 - **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every
   administrative instruction, every secrets bundle that the operator delivers, and every admission
   by the operator key that the log records carry an ML-DSA-65 signature beside the ECDSA one, and
@@ -2184,10 +2194,15 @@ pair holds while either half holds.
 
 Known limits:
 
-- Every other signature that the enclave makes is ECDSA alone: checkpoints, withdrawal
-  authorizations, log heads, daily snapshots and recovery caches, and standby keys' vouches and
+- Every other signature that the enclave makes is ECDSA alone: the checkpoints of a server with no vault
+  to post them to, log heads, daily snapshots and recovery caches, and standby keys' vouches and
   registrations. A quantum computer that recovered the enclave's secp256k1 key could
   forge each of them.
+- A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
+  withdrawals on ECDSA alone, and `engine replay` reports them so.
+- `engine replay --custody-config` holds the signer's key from `--pq-key` and the keys the log's
+  `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported unchecked, not
+  refused; the vault checked them when it took them.
 - On a log that records no ML-DSA-65 key id for the operator, such as the alpha deployment's, the
   operator signs administrative instructions, secrets bundles and admissions with ECDSA alone. The
   admin key of a daily turn, or of the operator that the registry names, carries no ML-DSA-65 key

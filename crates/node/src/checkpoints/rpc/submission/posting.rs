@@ -237,11 +237,16 @@ fn behind_reservation(chain_nonce: u64, reserved_nonce: u64) -> String {
     format!("relayer nonce {chain_nonce} is behind its reservation at {reserved_nonce}")
 }
 
-/// Encodes the exact enclave-authorized vault call.
+/// Encodes the exact enclave-authorized vault call, with the ML-DSA half as its bytes, or none for a
+/// checkpoint that carries none, which only a signer epoch with no PQ key takes.
 /// Error cases:
-/// - a parent, root, or signature is absent or malformed
+/// - a parent, root, or either signature is absent or malformed
 pub(super) fn checkpoint_input(cp: &Checkpoint) -> anyhow::Result<Vec<u8>> {
     let parent = cp.parent.context("legacy checkpoint cannot be posted to a v2 vault")?;
+    let pq_signature = match &cp.pq_signature {
+        Some(pq) => engine_wire::decode_pq_signature(pq).context("checkpoint's ML-DSA signature is malformed")?,
+        None => Vec::new(),
+    };
     Ok(postCheckpointCall {
         seq: cp.seq,
         root: cp.root.parse()?,
@@ -249,6 +254,7 @@ pub(super) fn checkpoint_input(cp: &Checkpoint) -> anyhow::Result<Vec<u8>> {
         parentSeq: parent.seq,
         parentRoot: parent.root.0.into(),
         signature: cp.signature.parse()?,
+        pqSignature: pq_signature.into(),
     }
     .abi_encode())
 }

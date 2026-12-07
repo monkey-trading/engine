@@ -403,10 +403,11 @@ async fn reserved_signature_missing_from_recovered_log_refuses_before_history_mu
     let checkpoint = crate::log::Checkpoint {
         seq: 10,
         root: format!("0x{}", "12".repeat(32)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 10, &[0x12; 32], parent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 10, &[0x12; 32], parent).unwrap().ecdsa,
         signer: key.address_hex(),
         parent: Some(parent),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: true,
     };
     let poster = poster(

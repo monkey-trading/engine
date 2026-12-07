@@ -331,9 +331,10 @@ fn parented_checkpoint(
         seq,
         root: format!("0x{}", hex::encode(root)),
         signer: key.address_hex(),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent).unwrap().ecdsa,
         domain: Some(domain),
         parent: Some(parent),
+        pq_signature: None,
         deferred_withdrawals: true,
     }));
     CheckpointParent { has_checkpoint: true, seq, root: root.into() }

@@ -74,7 +74,7 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let deployer = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let (key_a, key_b) = (SigningKey::from_slice(&[0x55; 32]).unwrap(), SigningKey::from_slice(&[0x56; 32]).unwrap());
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, address(&deployer)).await;
     let mut node = Node::start(&chain, enclave).await;
     let [a, b, c, d] = [chain.accounts[2], chain.accounts[3], chain.accounts[4], chain.accounts[5]];
 

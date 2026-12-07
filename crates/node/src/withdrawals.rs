@@ -114,6 +114,7 @@ pub(crate) mod tests {
             chain_id: vector["chainId"].as_u64().unwrap(),
             vault: vector["verifyingContract"].as_str().unwrap().parse().unwrap(),
             signature: vector["signature"].as_str().unwrap().to_owned(),
+            pq_signature: None,
             approved_seq: Some(number("approvedSeq")),
             authorization: Some(Authorization {
                 signer: vector["signer"].as_str().unwrap().parse().unwrap(),

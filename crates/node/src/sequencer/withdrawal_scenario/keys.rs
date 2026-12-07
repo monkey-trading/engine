@@ -21,9 +21,7 @@ use crate::log::LogEntry;
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, gate_admits};
-use crate::sequencer::withdrawal_scenario::rpc::{
-    Chain, setSignerCall, signerEpochCall, totalWithdrawnCall, usedNoncesCall,
-};
+use crate::sequencer::withdrawal_scenario::rpc::{Chain, signerEpochCall, totalWithdrawnCall, usedNoncesCall};
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::sequencer::withdrawal_scenario::{
     CHILD_ALERTS, CHILD_CONFIG, CHILD_FEED, CHILD_KEYS, CHILD_LAUNCH_DIGEST, CHILD_TEST,
@@ -98,8 +96,8 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     ensure!(signer != chain.signer, "new keys reused the published development key");
     let attestation_only = Client::new(old.logged_port(&[ATTESTATION_UP])?.context("attestation port")?, chain.vault)?;
     ensure!(attestation_only.get("/v1/markets").await.is_err(), "a node the vault does not name served its API");
-    chain.govern(setSignerCall { signer: Address::from(signer.0) }.abi_encode()).await?;
-    chain.signer = signer;
+    chain.install_signer(signer, &identity.1).await?;
+    (chain.signer, chain.signer_pq) = (signer, identity.1.clone());
     old.ready().await?;
     let epoch = chain.read(chain.vault, signerEpochCall {}).await?;
 

@@ -782,7 +782,12 @@ an index: load only the rule whose hint matches the current action.
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
-  and collateral reconciliation, distributions paid included (`checkpoints/`), at most one signed checkpoint on its way to
+  and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault takes and each
+  withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
+  `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
+  signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
+  with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
+  `signerPqAtEpoch` and printing the newest checkpoint's verdict (`replay_audit/pq.rs`), at most one signed checkpoint on its way to
   finality at a time (`sequencer/checkpoints/hold_back.rs`), with strict signature replay and startup checks
   against the vault's finalized commitment before history writes, plus authenticated withdrawal
   authorization replay, bounded finalized claim polling, immutable signer-epoch history independent
@@ -1470,6 +1475,8 @@ an index: load only the rule whose hint matches the current action.
   left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
   tests it on a scratch repository and `release.yaml`'s draft-release step with `gh` stubbed;
+  `dev-pq-stack.sh`, sourced by the Anvil scenarios that deploy a vault, which deploys the ML-DSA-65 stack before it
+  (the node's scenario tests do so through `test_support::pq_stack`);
   `dev-vault-deposits.sh`, the vault deposit and RPC quorum dev scenarios on Anvil, with
   `dev-rpc-proxy.py` providing three local fault-injection endpoints and `dev-alert-audit.py`
   judging its node log's alerts (a provider Warning, or a missed Roughtime round's `trusted_time_no_sample`, that clears within a bounded window passes); `dev-metrics-alerts.sh`,

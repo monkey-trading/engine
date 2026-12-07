@@ -17,6 +17,14 @@ fn sign(node: &mut Node, evidence: &LifecycleEvidence) -> SignedWithdrawal {
     node.signed.try_recv().expect("an authorization was signed")
 }
 
+/// Holds `withdrawal` to both halves the vault's `withdraw` checks, under the node's hybrid identity.
+fn assert_both_halves(node: &Node, withdrawal: &SignedWithdrawal) {
+    let signer = engine_wire::Signer::hybrid(node.seq.key.address(), node.seq.key.pq_public_key().clone());
+    let digest = crate::withdrawals::digest(withdrawal).unwrap().0;
+    let pq = withdrawal.pq_signature.as_deref();
+    engine_wire::verify_hybrid(&signer, &digest, &withdrawal.signature, pq).expect("both halves verify");
+}
+
 #[test]
 fn an_unsigned_then_signed_then_reissued_approval_reads_its_latest_authorization() {
     let mut node = Node::new("payouts-read-lifecycle");
@@ -53,6 +61,10 @@ fn an_unsigned_then_signed_then_reissued_approval_reads_its_latest_authorization
     assert_ne!(third, second);
     let read = node.seq.account_payouts(TRADER, None, ALL);
     assert_eq!(read.payouts[0].withdrawal.as_ref(), Some(&third), "a reissue replaces the read");
+    // Every authorization, a rotation's and a request's reissue included, carries both halves.
+    for withdrawal in [&first, &second, &third] {
+        assert_both_halves(&node, withdrawal);
+    }
 }
 
 #[test]

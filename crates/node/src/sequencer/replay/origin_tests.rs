@@ -31,6 +31,7 @@ fn only_an_independently_authorized_checkpoint_covers_a_legacy_tick() {
             signature: signer.sign_checkpoint(domain.chain_id, &domain.vault.0, 0, &root),
             signer: signer.address_hex(),
             domain: Some(domain),
+            pq_signature: None,
             deferred_withdrawals: false,
         };
         let result = replay.apply(&LogEntry::Checkpoint(checkpoint));
@@ -55,9 +56,10 @@ fn a_parent_refusal_cannot_clear_uncovered_command_origin() {
         parent: Some(divergent),
         seq: 0,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 0, &root, divergent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 0, &root, divergent).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: true,
     };
     assert!(replay.apply(&LogEntry::Checkpoint(checkpoint)).is_err());

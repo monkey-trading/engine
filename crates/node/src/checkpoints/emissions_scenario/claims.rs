@@ -23,7 +23,7 @@ use crate::test_support::ANVIL_CONFIG;
 
 sol! {
     function retireSigner() external;
-    function setSigner(address signer) external;
+    function setSigner(address signer, bytes32 signerPq) external;
     function schedule(address target, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay) external;
     function execute(address target, uint256 value, bytes payload, bytes32 predecessor, bytes32 salt) external payable;
 }
@@ -144,7 +144,9 @@ impl Scenario {
 
     /// The timelock installs the node's own key in a new signer epoch.
     pub(super) async fn install_signer(&self) {
-        self.govern(self.vault, setSignerCall { signer: self.key.address().into() }.abi_encode()).await;
+        let signer_pq = crate::test_support::pq_stack::key_id(self.key.pq_public_key());
+        self.govern(self.vault, setSignerCall { signer: self.key.address().into(), signerPq: signer_pq }.abi_encode())
+            .await;
     }
 
     /// The timelock calls `target` with `payload`, scheduled and executed past its one-second delay.

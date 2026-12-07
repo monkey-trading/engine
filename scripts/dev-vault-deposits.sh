@@ -176,7 +176,7 @@ for _ in $(seq 1 50); do
 done
 [[ -n "$anvil_up" ]] || fail "anvil did not come up"
 
-step "Deploy the mock USDC, the vault and the MONKEY minter"
+step "Deploy the mock USDC, the ML-DSA-65 stack, the vault and the MONKEY minter"
 cd "$root/contracts"
 # `--constructor-args` takes every argument after it, so the contract and its arguments go last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
@@ -186,10 +186,14 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[$trader]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
+# So does the ML-DSA stack's, account 6.
+source "$root/scripts/dev-pq-stack.sh"
+deploy_pq_stack "$(key 6)"
 # The guardian is the timelock's proposer, as the deployment's multisig is. The exit period, claim
-# window and deposit staleness are thirty days each, past anything this waits for.
-vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$governance" "$trader" \
-  2592000 2592000 2592000)"
+# window and deposit staleness are thirty days each, past anything this waits for. The trader stands in
+# for the signer, whose checkpoints this config posts none of, under the placeholder PQ key id.
+vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" \
+  "$governance" "$trader" 2592000 2592000 2592000)"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
 # development values, not approved production parameters.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \

@@ -97,7 +97,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     );
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = SigningKey::from_slice(&[0x42; 32]).unwrap();
-    let mut chain = Chain::start(Address::from(signing.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&signing, address(&deployer)).await;
     // `witness` reads Arbitrum's block number, which an `ArbSys` stand-in at 0x64 answers from Anvil's.
     let stand_in = deploy(&chain.provider, chain.accounts[0], "ChainArbSys.sol/ChainArbSys.json", &[]).await;
     let code: Bytes = chain.provider.request("eth_getCode", (stand_in, "latest")).await.unwrap();
