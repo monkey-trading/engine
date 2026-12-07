@@ -15,6 +15,7 @@ needs its own approval, and an approval for one step does not cover the next.
 - [Prepare a release](#prepare-a-release)
 - [Deploy the contracts](#deploy-the-contracts)
 - [Deploy the rotation contracts](#deploy-the-rotation-contracts)
+- [Move the registry to the first release](#move-the-registry-to-the-first-release)
 - [First deployment](#first-deployment)
 - [Upgrade to a new release](#upgrade-to-a-new-release)
 - [If the handover does not finish](#if-the-handover-does-not-finish)
@@ -368,19 +369,22 @@ Use this procedure once, before the first deployment. **Changes the live system.
 approve each deployment. The constructor values are in
 [production-deployment.toml](production-deployment.toml).
 
-**Plan the addresses after step 1, before step 2.** Step 4 records the first release's configuration
-hash in the registry, and that configuration names the vault, the minter, the registry, its staking
-contract and the contracts that [Deploy the rotation contracts](#deploy-the-rotation-contracts)
-deploys. Deploy those eight contracts on Arbitrum from one deployer account that sends nothing else in
-between, in this order: the vault, the minter, the registry, the log heads, the seed receiver, the
-operator schedule, the parameter vote and the fault proof. `<deployer>` is that account's Foundry
-keystore name. Compute the eight addresses in that order from the account's address and its next
-nonce:
+**Plan the addresses after step 1, before step 2.** The first release's configuration names the
+vault, the minter, the registry, its staking contract, the registry lens and the contracts that
+[Deploy the rotation contracts](#deploy-the-rotation-contracts) deploys, so each address must be
+known before the release is prepared. The release itself does not exist when the registry deploys:
+step 4 gives the registry a placeholder release, and
+[Move the registry to the first release](#move-the-registry-to-the-first-release) replaces it.
+Deploy the nine contracts on Arbitrum from one deployer account that sends nothing else in between,
+in this order: the vault, the minter, the registry, the log heads, the seed receiver, the operator
+schedule, the parameter vote, the fault proof and the registry lens. `<deployer>` is that account's
+Foundry keystore name. Compute the nine addresses in that order from the account's address and its
+next nonce:
 
 ```shell
 DEPLOYER=$(cast wallet address --account <deployer>)
 NONCE=$(cast nonce $DEPLOYER --rpc-url $RPC)
-for i in 0 1 2 3 4 5 6 7; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
+for i in 0 1 2 3 4 5 6 7 8; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
 ```
 
 The minter deploys the MONKEY token itself, at `cast compute-address <minter address> --nonce 1`, and
@@ -394,6 +398,8 @@ mirrors no turn.
 - `custody.vault`, `custody.evm.minter` and `custody.evm.staking.registry.contract`;
 - `custody.evm.staking.contract`, the staking contract;
 - `log_heads.contract`, and `seed_relay.receiver` and `seed_relay.relay`;
+- `custody.evm.staking.registry.lens`, the registry lens, through which `GET /v1/operators` reads the
+  operator list and without which that route answers 404;
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
 - `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
@@ -453,7 +459,8 @@ again before the registry records it.**
      `epochSeconds_`, with which the registry deploys the `Staking` contract;
    - the timelock;
    - the initial operator, which is the operator's admin key that `operator.public_key` names, with
-     the launch digest and the configuration hash of the first release;
+     a placeholder launch digest and configuration hash, since the first release does not exist yet
+     (see below);
    - the parameters in force, which are the launch values that
      [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists;
    - the lowest and the highest value that the timelock may later set for each parameter, which
@@ -461,7 +468,23 @@ again before the registry records it.**
 
    The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and
    with `ZeroAddress` when the initial admin key is zero. It reverts with `InvalidBounds` when the
-   bounds are not valid, and with `ParameterOutOfBounds` when a parameter lies outside them.
+   bounds are not valid, and with `ParameterOutOfBounds` when a parameter lies outside them. It
+   reverts with `InvalidLaunchDigest` unless the launch digest is 48 bytes long.
+
+   The registry records the release of its initial operator, and its candidate identity is the admin
+   key's own address. Give it a placeholder release that no enclave runs, derived from public
+   phrases so that nobody chose it:
+
+   ```shell
+   PLACEHOLDER_DIGEST=0x$(cast keccak 'registry placeholder digest' | cut -c3-)$(cast keccak 'registry placeholder digest tail' | cut -c3-34)
+   PLACEHOLDER_CONFIG_HASH=$(cast keccak 'registry placeholder configuration')
+   ```
+
+   The digest is 48 bytes, as a launch measurement is. While rotation is off, the placeholder
+   changes nothing: the vault names its own release, which
+   [First deployment](#first-deployment) sets. The registry's operator release must equal the
+   vault's before rotation turns on, and
+   [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
 
 5. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as
@@ -495,8 +518,8 @@ again before the registry records it.**
 Use this procedure once, after [Deploy the contracts](#deploy-the-contracts) and before
 [First deployment](#first-deployment). Several operators take daily turns from launch, and the turns
 need six more contracts: the log heads, the seed receiver and relay, the operator schedule, the
-parameter vote and the fault proof. **Changes the live system.** The owner must approve each
-deployment and each timelock call. The constructor values are in
+parameter vote and the fault proof. The registry lens follows them. **Changes the live system.** The
+owner must approve each deployment and each timelock call. The constructor values are in
 [production-deployment.toml](production-deployment.toml). Rotation stays off throughout, and the
 timelock turns it on later, as
 [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)
@@ -639,11 +662,104 @@ already names.
    `governance_record_mismatch`, before it records either in its log, and a running one stalls its custody
    watcher before it mirrors anything from either.
 
+8. **Deploy the registry lens** on Arbitrum, naming the registry. The lens is a read-only view over
+   the registry and its staking contract, with no owner and no state of its own. The trading server
+   reads it through `custody.evm.staking.registry.lens` to serve `GET /v1/operators`. It is last in
+   the deployer's order, so that its address is the one that
+   [Deploy the contracts](#deploy-the-contracts) planned.
+
+   **Changes the live system.** The owner must approve the deployment.
+
+   ```shell
+   forge create src/RegistryLens.sol:RegistryLens --rpc-url $RPC --account <deployer> --broadcast --constructor-args $REGISTRY
+   ```
+
+   Set `LENS` to the address that the command prints, which must be the planned one, and check it:
+
+   ```shell
+   cast call $LENS 'registry()(address)' --rpc-url $RPC
+   cast call $LENS 'staking()(address)' --rpc-url $RPC
+   ```
+
+   The first command prints `$REGISTRY`, and the second prints `custody.evm.staking.contract`.
+
 **How to tell it is resolved.** The registry names the schedule, the schedule's governance record
-names the parameter vote and the fault proof, every contract is at the address that the release's
-configuration names, every check above prints what it should, and checks 2 to 5
+names the parameter vote and the fault proof, the lens names the registry, every contract is at the
+address that the release's configuration names, every check above prints what it should, and checks 2 to 5
 in [Variables and checks](seed-relay.md#variables-and-checks) pass. The relayer's checks there need
 a running trading server, so they wait for the first deployment.
+
+## Move the registry to the first release
+
+Use this procedure once, after [Prepare a release](#prepare-a-release) has built the first release
+and before [First deployment](#first-deployment) names it on the vault. The registry deployed with
+the placeholder release of step 4 in [Deploy the contracts](#deploy-the-contracts), and before the
+timelock turns rotation on, the registry's operator release must be the first release's, the one the
+vault names. **Changes the live system.** The owner must approve the timelock call.
+
+The timelock installs the first release on the initial operator with `installOperator`. Registering
+the operator as a candidate and moving its candidacy with `setRelease` is the other way, and it
+needs a self-bond: `register` locks the candidate's staked MONKEY, which nobody holds before the
+first release emits it, unless the registry's minimum self-bond is zero, as staging's is. Use
+`installOperator` for production.
+
+1. Take the first release's values from its manifest, as step 1 of
+   [First deployment](#first-deployment) does, and set them:
+
+   ```shell
+   DIGEST=0x...                                   # measurement.json: launch_digest (48 bytes)
+   CONFIG_HASH=0x$(sha256sum node.toml | cut -d' ' -f1)
+   ADMIN_KEY=0x...                                # the address of operator.public_key
+   ```
+
+   Confirm that the release belongs to no other candidate, which makes the call revert `ReleaseTaken`:
+
+   ```shell
+   cast call $REGISTRY 'releaseOwner(bytes32)(address)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
+   ```
+
+   The command prints the zero address.
+
+2. Through the timelock, as
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   describes, call `installOperator` on the registry, with the admin key's own address as the
+   candidate, since that is the initial operator's candidate identity:
+
+   ```shell
+   TARGET=$REGISTRY
+   DATA=$(cast calldata 'installOperator(address,address,bytes,bytes32)' $ADMIN_KEY $ADMIN_KEY $DIGEST $CONFIG_HASH)
+   ```
+
+   **Changes the live system.** The owner must approve this contract call, and the multisig signs
+   the schedule and the execute.
+
+   The call reverts with `UnauthorizedGovernance` unless the timelock makes it, with `RotationActive`
+   while rotation is on, with `TurnsPending` while a drawn turn of the registry's schedule runs, with
+   `InvalidLaunchDigest` unless the digest is 48 bytes, with `ZeroAddress` for a zero candidate or
+   key, and with `ReleaseTaken` for a release another candidate owns. It keeps the initial operator's
+   key. The engine mirrors an installation as a rotation only when it names another key than the
+   one in effect.
+
+3. Confirm the registry's release:
+
+   ```shell
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)
+   ```
+
+   The third field of the first command's output equals the second command's output. Once step 1 of
+   [First deployment](#first-deployment) has named the release on the vault, it also equals the
+   vault's `currentRelease()`, which
+   [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)
+   requires of every `setRotation(true)`.
+
+The call waits out the timelock's delay like any other. To spend one delay instead of two, schedule it
+in one batch with step 1 of [First deployment](#first-deployment), as
+[Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+describes.
+
+**How to tell it is resolved.** The registry's operator release is the first release's. If the
+first release changes before First deployment, call `installOperator` again with the new values.
 
 ## First deployment
 
@@ -653,7 +769,8 @@ Before step 1, complete and check each of the following:
 
 - The contracts are deployed and wired as [Deploy the contracts](#deploy-the-contracts) and
   [Deploy the rotation contracts](#deploy-the-rotation-contracts) describe, with the vault's signer
-  still a placeholder. Check the values against the chain, where `$STAKING`
+  still a placeholder, and the registry names the first release, as
+  [Move the registry to the first release](#move-the-registry-to-the-first-release) describes. Check the values against the chain, where `$STAKING`
   is `custody.evm.staking.contract`:
 
   ```shell
@@ -698,7 +815,8 @@ Before step 1, complete and check each of the following:
    cast call $VAULT 'releaseGeneration()(uint64)' --rpc-url $RPC
    ```
 
-   The first two commands print the same hash, and the generation has risen by one. Wait until the
+   The first two commands print the same hash, which is also the third field of the registry's
+   `operatorInEffect()`, and the generation has risen by one. Wait until the
    block holding the execute is `finalized`, about 15 minutes after its batch is posted, as
    [Chain finality](reference.md#chain-finality) describes. The trading server reads the release at
    that block.
@@ -1153,8 +1271,9 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       registration with a bond of 0, its API name and its handover endpoint on the host's bridge.
       Sub-step 2 approved the releases, and the members stake in sub-step 8. A's candidate account
       is its admin key, which is the registry's initial operator.
-   4. Move A's candidacy to its release with `setRelease`. Check that the release in
-      `operatorInEffect()` equals the vault's `currentRelease()`.
+   4. Move A's candidacy to its release with `setRelease`, which replaces the placeholder release that
+      the registry deployed with. Check that the release in `operatorInEffect()` equals the vault's
+      `currentRelease()`.
    5. Have the timelock turn rotation on with `setRotation(true)`, then call the vault's
       `syncRelease()`.
    6. Run [First deployment](#first-deployment) for A from its step 2, with A's `staging.toml` as

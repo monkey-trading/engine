@@ -9,6 +9,7 @@ running trading server a node.
 - [What a member needs](#what-a-member-needs)
 - [Variables and checks](#variables-and-checks)
 - [Deploy the relay and receiver](#deploy-the-relay-and-receiver)
+- [What the relay accepts](#what-the-relay-accepts)
 - [Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
 - [When `seed_relay_fork_unsupported` fires](#when-seed_relay_fork_unsupported-fires)
 - [When `seed_relay_fork_watch_unreadable` fires](#when-seed_relay_fork_watch_unreadable-fires)
@@ -164,6 +165,11 @@ the address the relay will have.
    specification fixes its layout. On mainnet, Electra is `0x05000000`, Fulu `0x06000000` and Gloas
    `0x07000000`. On Sepolia, Electra is `0x90000074`, Fulu `0x90000075` and Gloas `0x90000076`.
 
+   The lists cannot change after deployment, so decide them against the network as it is now, as
+   [What the relay accepts](#what-the-relay-accepts) describes. A network that has already passed
+   the fork an earlier deployment named needs the version it is on in the lists, or the relay
+   refuses every seed.
+
 5. Deploy the operator schedule with this receiver. The schedule reads its seeds, the beacon genesis
    time and the turn length from the receiver.
 
@@ -180,10 +186,51 @@ deployment with the layout its specification gives it.
 A turn length shorter than a day is for development stacks only, and a production build of the
 trading server refuses one.
 
+## What the relay accepts
+
+Use this section before you deploy a relay, and to read an alert that names a fork. `SeedRelay`
+proves a seed only against a beacon state whose `fork.current_version` it lists. It takes its
+versions at deployment, in two lists, the versions with Electra's layout (Electra and Fulu) and the
+versions with Gloas's progressive layout. Nothing adds a version afterwards. `forkLayout(bytes4)`
+prints `1` for a version in the first list, `2` for one in the second and `0` for any other, for
+which the relay reverts `ForkNotAccepted` and no relayer can relay. The relayer reads the layout
+from the relay it is configured for, and hashes only Fulu and Gloas states, so a version of any
+other fork needs a release of the trading server as well as a listing. The layouts are described in
+[The seed relay](../../docs/security-model.md#the-seed-relay).
+
+The relayer proves from the beacon node's finalized state, so the relay must list the version
+that state carries now. To deploy on a network that has passed the fork an earlier relay was built
+for:
+
+1. Read the version of the finalized state, and the fork schedule:
+
+   ```shell
+   curl -sf $BEACON/eth/v1/beacon/states/finalized/fork | jq -r .data.current_version
+   curl -s $BEACON/eth/v1/config/fork_schedule | jq -c '.data[] | {version: .current_version, epoch}'
+   ```
+
+   The first command prints the version to list. The second lists every fork with its activation
+   epoch, so that you list each later fork too whose layout is fixed.
+
+2. List the current version in the list of its layout, and each later fork's version in the list of
+   its own once its specification fixes it. Keep the previous fork's version listed as well, since
+   the finalized state still carries it for about two epochs after an activation.
+
+3. After deploying, check the current version with step 5 of
+   [Variables and checks](#variables-and-checks). It prints `1` or `2`, never `0`.
+
+If the check prints `0` for the version the network is on, the relay was built for an earlier fork.
+A relay that is not yet in use is deployed again, with the receiver, and the planned addresses in
+the release configuration are corrected. One already named by the operator schedule is replaced as
+[Replace the relay and receiver after a fork](#replace-the-relay-and-receiver-after-a-fork)
+describes. In both cases the turns draw from the schedule's fallback until the new receiver holds a
+seed.
+
 ## Replace the relay and receiver after a fork
 
 Use this procedure when Ethereum has forked to a version the relay does not list, once a release of
-the trading server reads the new fork's state. The relay and the receiver are immutable, so a new
+the trading server reads the new fork's state, and when a relay was deployed for an earlier fork
+than the one the network is on. The relay and the receiver are immutable, so a new
 pair replaces them, and the timelock points the operator schedule at the new receiver.
 
 1. Deploy a new receiver and relay as steps 1 to 4 of
@@ -220,7 +267,9 @@ alert's message gives the fork's version, epoch and unix time, and the relay.
    prints `0` for a version the relay refuses.
 
 2. Check whether the fork changes the layout of the beacon state. If it does not, the relay still
-   cannot prove against a version it does not list, so a new pair is needed all the same.
+   cannot prove against a version it does not list, so a new pair is needed all the same. The
+   relay's lists are fixed at deployment, so the fix is always a new relay and receiver, with the
+   versions chosen as [What the relay accepts](#what-the-relay-accepts) describes.
 
 3. Rehearse on staging first, which follows Sepolia's fork before mainnet's: ship a release of the trading
    server that reads the fork's state, and replace the staging relay and receiver as
