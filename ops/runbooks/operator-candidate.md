@@ -339,8 +339,9 @@ registers itself. If it has not registered, the successor finds no endpoint, bec
 cannot start. Do not work around this on a live system. The owner decides how to proceed.**
 
 Registering does not change the release that the registry names for the operator in effect. Until
-that release moves, it is the release that the deployment named, and the vault names it once
-rotation is on. If the two releases differ, turning rotation on makes the vault name another
+that release moves, it is the release that the deployment named, which is a placeholder until
+[Move the registry to the first release](deploy-and-rollback.md#move-the-registry-to-the-first-release)
+installs the first one, and the vault names it once rotation is on. If the two releases differ, turning rotation on makes the vault name another
 release, and the running trading server's keys no longer open on a restart, which raises
 `release_superseded`.
 
