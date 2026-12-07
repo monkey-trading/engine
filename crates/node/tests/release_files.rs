@@ -85,10 +85,11 @@ const DEPLOYMENT: [&str; 40] = [
 /// Values each deployment sets for itself when its config holds them: a later release's recovery caches
 /// pin the enclave its own running release attests.
 const DEPLOYMENT_IF_SET: [&str; 1] = ["snapshots.trusted_signers"];
-/// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the
-/// SEV-SNP host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which
-/// a rotation-set member leaves out, and the host's proxy in front of its guests' APIs.
-const STAGING: [&str; 4] = ["tee.cpu_models", "operator.rotation_enabled", "snapshots.", "api.proxy_protocol."];
+/// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the SEV-SNP
+/// host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which a
+/// rotation-set member leaves out, the host's proxy in front of its guests' APIs, and its trusted clock's debug log.
+const STAGING: [&str; 5] =
+    ["tee.cpu_models", "operator.rotation_enabled", "snapshots.", "api.proxy_protocol.", "logging.level"];
 /// Staging's TCB[SNP] floor, one below AMD's while the SEV-SNP host's firmware reports 0x1C.
 const STAGING_SNP_FLOOR: u8 = 0x1C;
 /// What each member of a rotation set sets for itself (operator-candidate.md, "The candidate's
