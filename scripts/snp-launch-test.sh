@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks the QEMU command scripts/snp-launch.sh builds, with --dry-run, on a fixture image: the launch
 # flags image/README.md gives for an SEV-SNP host, taken from measurement.json, a guest on a TAP device,
-# and the refusals of an image whose files do not match its SHA256SUMS, of a measurement without Secure
-# TSC, of a vCPU count that would change the launch digest, and of a TAP device with a forward or without
-# a MAC. Needs jq and sha256sum; touches nothing outside a temporary directory.
+# the benchmark guest's with and without a log disk, and the refusals of an image whose files do not
+# match its SHA256SUMS, of a measurement without Secure TSC, of a vCPU count that would change the launch
+# digest, and of a TAP device with a forward or without a MAC. Needs jq and sha256sum; touches nothing
+# outside a temporary directory.
 #
 # Usage: scripts/snp-launch-test.sh
 
@@ -83,6 +84,13 @@ bench[19]="$work/bench.cpio.gz"
 bench[27]=user,id=net0
 check "the benchmark guest's initramfs and vCPUs" "$(printf '%q ' "${bench[@]}")" \
   "$launch" --dry-run --memory 16G --initrd "$work/bench.cpio.gz" --smp 8 "$image" "$work/data.img"
+# Given a log disk, the benchmark guest attaches it as the second disk, as the image's own launch does.
+bench_log=("${readme[@]}")
+bench_log[5]=8
+bench_log[19]="$work/bench.cpio.gz"
+bench_log[31]=user,id=net0
+check "the benchmark guest's log disk" "$(printf '%q ' "${bench_log[@]}")" \
+  "$launch" --dry-run --memory 16G --initrd "$work/bench.cpio.gz" --smp 8 "$image" "$work/data.img" "$work/log.img"
 
 # A guest on the host's TAP device, with an address of its own, as staging's guests run.
 tap=("${readme[@]}")
@@ -99,6 +107,8 @@ refused "a malformed forward" "--forward takes" "$launch" --dry-run --forward 80
 refused "a missing data disk" "no data disk" "$launch" --dry-run "$image" "$work/missing.img" "$work/log.img"
 refused "a missing log disk" "no log disk" "$launch" --dry-run "$image" "$work/data.img" "$work/missing.img"
 refused "no log disk" "usage:" "$launch" --dry-run "$image" "$work/data.img"
+refused "a missing log disk with --initrd" "no log disk" \
+  "$launch" --dry-run --initrd "$work/bench.cpio.gz" "$image" "$work/data.img" "$work/missing.img"
 
 echo "altered" >> "$image/vmlinuz"
 refused "a kernel that is not the image's" "do not match its SHA256SUMS" "$launch" --dry-run "$image" "$work/data.img" "$work/log.img"
