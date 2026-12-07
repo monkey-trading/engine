@@ -2045,12 +2045,14 @@ pair holds while either half holds.
 - **What requires the log's seals.** `engine replay`, the node's recovery, a member's replica and a standby require
   the seals of a signer whose identity they hold from outside the log names an ML-DSA key: a v2 attestation, the
   node's own key, `--pq-key`, a standby's `pq_key_id`, or a member's attested key. A `signer` entry gives a key only
-  under that identity's id. From the signer's first seal on, each of its runs of commands that ends before the
-  log's end must end on a seal, its runs before its first seal are covered by that seal, and a whole replay refuses
-  runs that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore a refusal, never a
-  downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the cover is unchecked
-  when it was given no identity, and checks only each signer's last seal in full unless `--every-seal` checks each,
-  since the last covers every command before it.
+  under that identity's id, and so does the replay state of a daily snapshot a replay goes on from, which carries
+  each signer's key from the `signer` entries before its checkpoint; a snapshot that carries a signer's last seal but
+  not its key is refused, and the whole log replays. From the signer's first seal on, each of its runs of commands
+  that ends before the log's end must end on a seal, its runs before its first seal are covered by that seal, and a
+  whole replay refuses runs that no seal of their signer ever covers. Stripping a seal or a signer entry is therefore
+  a refusal, never a downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the
+  cover is unchecked when it was given no identity, and checks only each signer's last seal in full unless
+  `--every-seal` checks each, since the last covers every command before it.
 - **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, HMAC-SHA256 truncated to
   128 bits under a key derived from the journal key, over the text `engine.journal.v1`, the chain id, the vault, the
   entry's own place in the log and the seal chain's link before it. Before it replays its log, a start finds the
@@ -2065,15 +2067,22 @@ pair holds while either half holds.
   requires, in the bytes it reads itself, that the log end at one of the enclave's MACs, at one of its seals over
   the last command, at an anchored checkpoint or at the log's start, so a tail the host writes between the cut and
   the replay is refused too; and it holds the enclave's own seals to its key, each of its runs ending on one from
-  its first seal on, a start from a snapshot taking each signer's last seal before it from the snapshot's
-  replay state. A promoted member's restart checks its copy the same way.
+  its first seal on, a start from a snapshot taking each signer's last seal before it, and its key, from the
+  snapshot's replay state. A promoted member's restart checks its copy the same way. Until its first command it has
+  written no MAC there, so the promotion seals the end of the copy it verified, by that entry's offset and the seal
+  link after it, with the keys it reseals; the walk and the replay take the copy through that end as through a MAC
+  of the enclave's own.
 - **Log heads, confirmations and promotions.** A posted log head, the liveness rule's tip and a member's
   confirmation name only a command that a `pq` seal follows with no command between, once the signer seals. A
   promotion goes on from the outgoing signer's last such seal, which keeps every run end in the log sealed: the
   promoted member cuts its copy back to it, dropping the failed operator's commands after it, up to about 5 seconds
   of them under flow and about a second when it is quiet, which the operator acknowledged and no member confirmed.
   The members and standbys holding those commands cut their copies back to the same seal when the promoted
-  member's log does not hold them, and follow on.
+  member's log does not hold them, and follow on. A promotion holds the outgoing signer to the identity its
+  followers checked, never to what the copy alone shows: with its ML-DSA key checked, a copy holding none of its
+  seals is refused, since a host could strip them; with an identity checked that names no ML-DSA key, the copy's
+  tip stands, as before the seals; and with none checked, the copy is built again under the key a follower checked,
+  or the promotion is refused under Critical `promotion_start_refused`.
 - **Libraries.** The enclave signs with AWS-LC, through `aws-lc-rs`, with hedged randomness. Every
   verifier runs RustCrypto's `ml-dsa`, pinned to one version, so the trading server, the command line
   and a browser reach the same verdict on the same bytes. Tests check that both agree with a third

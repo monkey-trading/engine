@@ -525,8 +525,9 @@ an index: load only the rule whose hint matches the current action.
   busy on skipped, its drop waiting at most 2 s, Warning `daily_snapshot_failed`; each carrying, beside the engine, the
   replay state a replay of the log holds after its checkpoint (`sequencer/replay/carried.rs`: the command count, prefix
   and latest links, checkpoint accounting, genesis progress, activations, parameters' seq, every checkpoint's signer and
-  root, turn takings, approvals in payout order with their latest authorizations and deferred approvals), which the stats
-  worker folds beside its copy (`sequencer/replay/fold.rs`, seeded from the replay a start ends with), and the history
+  root, turn takings, approvals in payout order with their latest authorizations and deferred approvals, and each
+  signer's last `pq` seal and ML-DSA key), which the stats worker folds beside its copy (`sequencer/replay/fold.rs`,
+  seeded from the replay a start ends with), and the history
   anchors (`daily_snapshots/history.rs`: the dashboard record at the checkpoint, and the marks cache's chain anchors, as
   the marks task's frozen copy of the cache at the checkpoint holds them, with a Merkle-Patricia root over the copy's
   rows, read back under the key that wrote them, `history/marks/store/frozen/`); each signed by

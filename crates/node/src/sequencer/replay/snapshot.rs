@@ -61,6 +61,7 @@ impl Replay {
     /// Restores required concrete replay facts with fresh external signer and finality authority.
     /// Error cases:
     /// - the cache contradicts its context, deployment, signer, or finalized prefix
+    /// - an ML-DSA key its replay state carries does not decode
     pub(in crate::sequencer) fn from_snapshot(
         engine: Engine,
         snapshot: Snapshot,
@@ -144,13 +145,17 @@ impl Replay {
         // Commands after its checkpoint are checked independently from that checkpoint's link.
         let mut origin = crate::sequencer::origin::Origin::new(Some(domain), trusted_signer);
         origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
-        // Each signer's last seal through the checkpoint, when the cache carries the replay state.
-        let sealed_by = carried.as_ref().map(|carried| carried.sealed_by.clone()).unwrap_or_default();
+        // Each signer's last seal through the checkpoint and its ML-DSA key, when the cache carries the replay state.
+        let (sealed_by, keys) = match &carried {
+            Some(carried) => (carried.sealed_by.clone(), carried.decoded_keys()?),
+            None => Default::default(),
+        };
         origin.resume_cover(
             checkpoint.seq,
             Some((engine_core::eip712::B256::from(context.command_prefix), engine.now())),
             sealed_by,
-        );
+            keys,
+        )?;
         let requires_checkpoint_gate = checkpoint.parent.is_some();
         // The base's prefix is authenticated with the snapshot: with no command after it, a member's
         // status at the base's seq still has a prefix to match.

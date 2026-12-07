@@ -149,10 +149,11 @@ pub fn substitute_pq_key(dir: &std::path::Path, forger: &crate::tee::EnclaveKey)
     }
 }
 
-/// Removes the `pq` seal right before a checkpoint of the log in `dir` after seq `after`, a checkpoint that is not the
-/// log's last, and with `seal_before`, one another seal after `after` precedes, every other line keeping its bytes,
-/// and relists its segment; returns the checkpoint's seq. A host that stripped a run end's seal.
-pub fn strip_checkpoint_seal(dir: &std::path::Path, (after, seal_before): (u64, bool)) -> u64 {
+/// Removes the `pq` seal right before the last checkpoint of the log in `dir`, the log's last seal, every other line
+/// keeping its bytes, relists its segment and ends the log with the test key's journal MAC again, as its stripped
+/// line moved the MAC after it; returns the checkpoint's seq. A host that stripped a run end's seal that no later
+/// seal names as its previous, so only the run-end rule of an identity that requires the signer's seals refuses it.
+pub fn strip_last_checkpoint_seal(dir: &std::path::Path) -> u64 {
     // Read from the segments the host holds, which a start from a snapshot need not hold from the log's start.
     let entries: Vec<LogEntry> = crate::log::list_segments(dir)
         .unwrap()
@@ -163,18 +164,17 @@ pub fn strip_checkpoint_seal(dir: &std::path::Path, (after, seal_before): (u64, 
         .filter_map(|line| serde_json::from_slice(&line).ok())
         .collect();
     let last = entries.iter().rposition(|entry| matches!(entry, LogEntry::Checkpoint(_))).expect("a checkpoint");
-    let found = entries.iter().enumerate().skip(1).find_map(|(at, entry)| {
-        let sealed = entries[..at - 1].iter().any(|entry| matches!(entry, LogEntry::Pq(seal) if seal.seq > after));
-        match (&entries[at - 1], entry) {
-            (LogEntry::Pq(seal), LogEntry::Checkpoint(checkpoint))
-                if seal.seq == checkpoint.seq && checkpoint.seq > after && at != last && (sealed || !seal_before) =>
-            {
-                Some(seal.clone())
+    let LogEntry::Checkpoint(checkpoint) = &entries[last] else { unreachable!("the last checkpoint") };
+    // The checkpoint's seal follows its command, a MAC or more between them.
+    let seal =
+        entries[..last].iter().rev().take_while(|entry| !matches!(entry, LogEntry::Command(_))).find_map(|entry| {
+            match entry {
+                LogEntry::Pq(seal) if seal.seq == checkpoint.seq => Some(seal.clone()),
+                _ => None,
             }
-            _ => None,
-        }
-    });
-    let seal = found.expect("a checkpoint's seal to strip");
+        });
+    let seal = seal.expect("the last checkpoint's command is sealed");
+    assert!(!entries[last..].iter().any(|entry| matches!(entry, LogEntry::Pq(_))), "a seal after the last checkpoint");
     let line = serde_json::to_vec(&LogEntry::Pq(seal.clone())).unwrap();
     for (_, path) in crate::log::list_segments(dir).unwrap() {
         let bytes = std::fs::read(&path).unwrap();
@@ -186,6 +186,9 @@ pub fn strip_checkpoint_seal(dir: &std::path::Path, (after, seal_before): (u64, 
             .collect();
         if kept.len() != bytes.len() {
             relist(dir, &path.file_name().unwrap().to_string_lossy(), &kept);
+            crate::test_support::end_with_mac(dir);
+            let (_, newest) = crate::log::list_segments(dir).unwrap().pop().expect("a segment");
+            relist(dir, &newest.file_name().unwrap().to_string_lossy(), &std::fs::read(&newest).unwrap());
             return seal.seq;
         }
     }

@@ -45,6 +45,8 @@ pub(crate) struct Origin {
     cover: Cover,
     /// Where the replay's read ended (`ended_with`).
     tail: tail::Tail,
+    /// The offset of the read's last entry and the seal link after it, if it applied one.
+    end: Option<(Offset, B256)>,
 }
 
 impl Origin {
@@ -162,16 +164,19 @@ impl Origin {
     }
 
     /// Goes on from the checkpoint at `seq`, a snapshot's, the seals before it unread (`Cover::resume`), its command's
-    /// cumulative prefix and stamp `base` when known, and each signer's last seal through it, `sealed_by`, as the
-    /// snapshot carries them.
+    /// cumulative prefix and stamp `base` when known, and each signer's last seal through it, `sealed_by`, and its
+    /// ML-DSA key, `keys`, as the snapshot carries them.
+    /// Error cases:
+    /// - a key does not meet the identity expected of its signer (`Cover::resume`)
     pub(crate) fn resume_cover(
         &mut self,
         seq: u64,
         base: Option<(B256, engine_core::types::Millis)>,
         sealed_by: std::collections::BTreeMap<AccountId, u64>,
-    ) {
+        keys: std::collections::BTreeMap<AccountId, engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<()> {
         let base = base.map(|(prefix, ts)| crate::sequencer::journal::Sealable { seq, link: self.link, prefix, ts });
-        self.cover.resume(seq, base, sealed_by);
+        self.cover.resume(seq, base, sealed_by, keys)
     }
 
     /// Records the cumulative prefix after the command last taken, which a seal over it names.
@@ -196,11 +201,18 @@ impl Origin {
     /// Notes `entry`, applied at `at`, the replay's last command being `last`, as where its read ends (`tail::Tail`).
     pub(crate) fn ended_with(&mut self, entry: &LogEntry, at: Option<Offset>, last: Option<u64>) {
         self.tail = tail::Tail::after(entry, at, self.link, last);
+        self.end = at.map(|at| (at, self.link));
     }
 
     /// Where the replay's read ended.
     pub(crate) fn tail(&self) -> &tail::Tail {
         &self.tail
+    }
+
+    /// The offset of the read's last entry and the seal link after it: where a promoted member's sealed keys name
+    /// the copy it verified as its own (`frontier::Anchors::ends`).
+    pub(crate) fn end(&self) -> Option<(Offset, B256)> {
+        self.end
     }
 
     /// The commands' cover so far.

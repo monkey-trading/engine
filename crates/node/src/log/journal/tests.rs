@@ -82,15 +82,13 @@ fn a_seal_round_trips_as_a_log_line() {
     assert!(!serde_json::to_string(&first).unwrap().contains("previous"), "a first seal names no previous");
 }
 
+/// A signer entry gives the key it carries; the cover holds it to the identity expected of its signer
+/// (`origin::pq::meets`).
 #[test]
-fn a_signer_entry_gives_its_key_only_under_the_expected_id() {
+fn a_signer_entry_gives_the_key_it_carries() {
     let key = EnclaveKey::test_key();
     let entry = SignerKey::of(AccountId(key.address()), key.pq_public_key());
     assert_eq!(entry.key().unwrap(), *key.pq_public_key());
-    assert_eq!(entry.key_with_id(key.pq_public_key().key_id()).unwrap(), *key.pq_public_key());
-    let other = EnclaveKey::generate();
-    let refused = entry.key_with_id(other.pq_public_key().key_id()).unwrap_err();
-    assert!(format!("{refused:#}").contains("not the expected"), "{refused:#}");
     let garbled = SignerKey { pq_public_key: "AAAA".into(), ..entry };
     assert!(garbled.key().is_err(), "a key that is not 1,952 bytes");
 }

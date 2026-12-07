@@ -161,15 +161,14 @@ pub(crate) fn replay_path_from_observing(
 }
 
 /// Publishes into `snapshots`, signed by `signing`, the daily snapshot a node writes of the log in `dir` at the
-/// checkpoint `pick` names among its checkpoints of a state with custody finality, given how many there are: the
-/// engine and the replay state a whole replay under `signing`'s key holds there, with no history anchors. Its
-/// listing.
+/// checkpoint `pick` names among its checkpoints of a state with custody finality, given their seqs: the engine and
+/// the replay state a whole replay under `signing`'s key holds there, with no history anchors. Its listing.
 #[cfg(test)]
 pub(crate) fn publish_daily_snapshot(
     dir: &Path,
     snapshots: &Path,
     signing: crate::daily_snapshots::Signing,
-    pick: impl FnOnce(usize) -> usize,
+    pick: impl FnOnce(&[u64]) -> usize,
 ) -> crate::daily_snapshots::Listed {
     use crate::snapshot::sealing::Encoding;
     let signer = AccountId(signing.key.address());
@@ -188,11 +187,49 @@ pub(crate) fn publish_daily_snapshot(
         Ok(())
     })
     .expect("the log replays");
-    let (offset, checkpoint, ts, engine, carried) = held.swap_remove(pick(held.len()));
+    let seqs: Vec<u64> = held.iter().map(|(_, checkpoint, ..)| checkpoint.seq).collect();
+    let (offset, checkpoint, ts, engine, carried) = held.swap_remove(pick(&seqs));
     let (engine, carried, history) =
         (Encoding::Encoded(engine), Encoding::Encoded(carried), crate::daily_snapshots::Pending::none());
     let job = crate::daily_snapshots::Job { offset, checkpoint, ts, engine, carried, history, signing };
     crate::daily_snapshots::publish_now(snapshots, job).expect("the snapshot publishes")
+}
+
+/// `publish_daily_snapshot` at the middle one of the checkpoints a `pq` seal follows in their own segment with no
+/// `signer` entry between (`sealed_after_in_segment`): a replay that goes on from it reads that seal with no
+/// `signer` entry before it, as one from a checkpoint in the middle of a segment of a node's log does.
+#[cfg(test)]
+pub(crate) fn publish_mid_segment_snapshot(
+    dir: &Path,
+    snapshots: &Path,
+    signing: crate::daily_snapshots::Signing,
+) -> crate::daily_snapshots::Listed {
+    let sealed = sealed_after_in_segment(dir);
+    publish_daily_snapshot(dir, snapshots, signing, |held| {
+        let fit: Vec<usize> = (0..held.len()).filter(|at| sealed.contains(&held[*at])).collect();
+        assert!(!fit.is_empty(), "no checkpoint of the log is followed by a seal in its own segment");
+        fit[fit.len() / 2]
+    })
+}
+
+/// The seqs of the checkpoints in the completed segments of the log in `dir` that a `pq` seal follows in their own
+/// segment with no `signer` entry between.
+#[cfg(test)]
+fn sealed_after_in_segment(dir: &Path) -> BTreeSet<u64> {
+    let mut sealed = BTreeSet::new();
+    for listed in crate::log::Manifest::load(dir).expect("the manifest").segments.iter() {
+        let mut after = None;
+        let bytes = fs::read(dir.join(&listed.file)).expect("a segment file");
+        for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            match serde_json::from_slice(line).expect("a log entry") {
+                LogEntry::Checkpoint(checkpoint) => after = Some(checkpoint.seq),
+                LogEntry::Signer(_) => after = None,
+                LogEntry::Pq(_) => sealed.extend(after.take()),
+                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) => {}
+            }
+        }
+    }
+    sealed
 }
 
 /// Removes from the log directory `dir` every segment file before the one holding seq `seq`, leaving the manifest

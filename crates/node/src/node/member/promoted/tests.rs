@@ -233,20 +233,77 @@ async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seal
     let held = crate::standby::operator_key::held_for_test(signer, key.clone());
     assert_eq!(confirm_outgoing(follower.replica(), &held).unwrap(), Some((signer, Some(key.clone()))));
     // A replica built expecting the checked key from the start needs no rebuild.
-    let records = (None, None, None, None, Some((signer, Some(key))));
-    let workers = crate::log::ReplayWorkers::available();
-    let (domain, signers) = (DOMAIN, [signer].into());
-    let expecting = Follower::open_pinned(
-        &dir,
-        SEGMENT_COMMANDS,
-        workers,
-        domain,
-        signer,
-        signers,
-        records,
-        (None, &[]),
+    assert_eq!(confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap(), None);
+    // A copy stripped of its seals and signer entries stands only under an identity confirmed classical: under the key
+    // a follower checked, the stripped seals refuse it, and with no identity confirmed nothing tells it from a forgery.
+    crate::test_support::strip_journal(&dir);
+    let refused = confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap_err();
+    assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
+    assert_eq!(
+        confirm_outgoing(expecting(&dir, None).replica(), &none).unwrap(),
         None,
-        |_| Ok(()),
+        "a classical identity's tip is final"
     );
-    assert_eq!(confirm_outgoing(expecting.unwrap().replica(), &none).unwrap(), None);
+    let stripped = Follower::open(&dir, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
+    assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
+}
+
+/// The replica of the copy in `dir` built expecting the test key's signer's ML-DSA key to be `key`, or classical.
+fn expecting(dir: &std::path::Path, key: Option<engine_wire::PqPublicKey>) -> Follower {
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let records = (None, None, None, None, Some((signer, key)));
+    let (workers, signers) = (crate::log::ReplayWorkers::available(), [signer].into());
+    let pins = (None, &[][..]);
+    let built =
+        Follower::open_pinned(dir, SEGMENT_COMMANDS, workers, DOMAIN, signer, signers, records, pins, None, |_| Ok(()));
+    built.unwrap()
+}
+
+/// A promoted member that restarts before its first write keeps the outgoing signer's commands its copy verified past
+/// the vault's checkpoint and the promotion's head: the copy's end is sealed with the keys it reseals, and the
+/// restart's walk takes the copy through that end as through a journal MAC of its own.
+#[tokio::test]
+async fn a_restart_before_the_first_write_keeps_the_copy_its_resealed_keys_name() {
+    use crate::log::journal::frontier::{Anchors, Own, authenticate_end, recover_tail};
+    let dir = scratch_dir("promoted-restart-end");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    // The outgoing signer checkpoints every four commands: the vault holds the checkpoint before its last, and the
+    // promotion's head is at it.
+    let node = TestSequencer::start_sealing_every_batch(&log, 4);
+    for _ in 0..10 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let checkpoints = log_entries(&log).into_iter().filter_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let vault = checkpoints.collect::<Vec<_>>().into_iter().rev().nth(1).expect("two checkpoints");
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let open = || Follower::open(&log, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
+    let follower = open();
+    assert!(follower.replica().last_seq() > Some(vault.seq), "the copy holds commands past the vault's checkpoint");
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let promoted = keys.signing_for_test();
+    let (at, link) = follower.replica().end().expect("the copy's end");
+    keys.end_promotion_at(crate::tee::keys::SealedEnd { seq: at.seq, index: at.index, link });
+    drop(keys.reseal(PROMOTION.generation).unwrap());
+    let sealer = MockSealer { launch_digest: LAUNCH };
+    let reopened = KeyStore::open(&sealing, &sealer, CONFIG, PROMOTION.generation).unwrap().expect("resealed keys");
+    let end = reopened.keys().promotion_end.expect("the copy's end sealed with the keys");
+    // The restart, under the promoted key, which wrote nothing in the copy.
+    let journal = promoted.journal_mac_key();
+    let (signer, pq) = (AccountId(promoted.address()), promoted.pq_public_key());
+    let own = Own { key: &journal, signer, pq, domain: DOMAIN };
+    let unsealed = Anchors { checkpoints: vec![(vault.seq, vault.root.parse().unwrap())], ..Anchors::default() };
+    let unsealed = Anchors { named: Some(vault.seq), ..unsealed };
+    let ends = vec![(crate::log::Offset { seq: end.seq, index: end.index }, end.link)];
+    let sealed = Anchors { named: Some(end.seq), ends, ..unsealed.clone() };
+    assert_eq!(recover_tail(&log, &own, &sealed).unwrap(), None, "the restart keeps the copy through its sealed end");
+    let rebuilt = open();
+    authenticate_end(rebuilt.replica().tail(), rebuilt.replica().end(), &own, &sealed).expect("the read ends there");
+    // Without the sealed end, the walk finds no MAC of the promoted key and cuts back to the vault's checkpoint.
+    let cut = recover_tail(&log, &own, &unsealed).unwrap().expect("a cut");
+    assert_eq!(cut.after.seq, vault.seq, "the cut keeps nothing past the vault's checkpoint");
 }

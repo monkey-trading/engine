@@ -135,7 +135,7 @@ async fn dev_scenario_pq_covered_log() {
     let forged = forge_command(&dir);
     let newest = crate::log::list_segments(&dir).unwrap().pop().unwrap().1;
     let before = std::fs::read(&newest).unwrap();
-    let posted = Anchors { checkpoints: Vec::new(), named: Some(forged) };
+    let posted = Anchors { named: Some(forged), ..Anchors::default() };
     let refused = recover_tail(&dir, &own, &posted).unwrap_err();
     assert!(refused.is::<TailUnauthenticated>(), "{refused:#}");
     assert_eq!(std::fs::read(&newest).unwrap(), before, "the refused start changed the log");

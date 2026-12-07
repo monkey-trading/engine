@@ -40,12 +40,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 Err(e) if e.downcast_ref::<Stopping>().is_some() => return Err(e),
                 // A copy whose tail an anchor names and this enclave's journal does not bind stays refused however
                 // often it is read: the start stops under the Critical `log_tail_unauthenticated` it paged.
-                Err(e)
-                    if e.is::<crate::log::journal::frontier::TailUnauthenticated>()
-                        || e.is::<crate::log::journal::frontier::EndUnauthenticated>() =>
-                {
-                    return Err(e);
-                }
+                Err(e) if unauthenticated_tail(&e) => return Err(e),
                 Err(e) => {
                     // A record that stands unread must not let the member take a turn past it.
                     warn!("checking the promotion record failed, trying again: {e:#}");
@@ -128,4 +123,25 @@ pub(in crate::node::member) enum Kept {
     Start(Box<Start>),
     /// Neither: an earlier promotion is unsettled.
     Wait,
+}
+
+/// Whether a promoted copy's restart was refused for a tail an anchor names and this enclave's journal does not bind
+/// (`TailUnauthenticated`, `EndUnauthenticated`): reading the copy again refuses it again, so the member stops, and the
+/// Critical `log_tail_unauthenticated` it paged leaves the copy to the operator.
+pub(in crate::node::member) fn unauthenticated_tail(e: &anyhow::Error) -> bool {
+    e.is::<crate::log::journal::frontier::TailUnauthenticated>()
+        || e.is::<crate::log::journal::frontier::EndUnauthenticated>()
+}
+
+#[cfg(test)]
+mod tests {
+    /// A refused tail stops the member however the start's layers wrap it; any other failure lets it retry.
+    #[test]
+    fn a_refused_tail_stops_the_member_whatever_wraps_it() {
+        use crate::log::journal::frontier::TailUnauthenticated;
+        let refused = TailUnauthenticated { frontier: None, last: crate::log::Offset::start_of(7), named: Some(9) };
+        let refused = anyhow::Error::from(refused).context("recovering the promoted copy").context("resuming");
+        assert!(super::unauthenticated_tail(&refused), "{refused:#}");
+        assert!(!super::unauthenticated_tail(&anyhow::anyhow!("the vault cannot be read")));
+    }
 }

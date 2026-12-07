@@ -8,7 +8,9 @@
 //! The walk to the frontier starts where the seal chain's link is known: at the log's start, at a checkpoint an
 //! outside anchor names with its root, or at the command one of this enclave's `pq` seals names, whose signature
 //! nobody without its key can make. From there it chains each command's link as a replay does and checks each MAC
-//! at its own offset over the link before it. The replay that follows checks every seal and MAC it keeps.
+//! at its own offset over the link before it, and each end the sealed keys name, at its offset with the link after
+//! it: a promoted member's copy, which it verified before it wrote anything there. The replay that follows checks
+//! every seal and MAC it keeps.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -48,8 +50,11 @@ impl Own<'_> {
 pub(crate) struct Anchors {
     /// Checkpoints, by seq and root: the vault's, and a handover's final one.
     pub checkpoints: Vec<(u64, B256)>,
-    /// The highest seq an anchor names: those checkpoints' and the posted log head's.
+    /// The highest seq an anchor names: those checkpoints', the posted log head's and those ends'.
     pub named: Option<u64>,
+    /// Ends of the log the sealed keys name, by the offset of their last entry and the seal link after it: the copy a
+    /// promoted member verified before its first write, which stands in for a MAC of its own there.
+    pub ends: Vec<(Offset, B256)>,
 }
 
 impl Anchors {
@@ -115,22 +120,29 @@ impl std::fmt::Display for EndUnauthenticated {
 
 impl std::error::Error for EndUnauthenticated {}
 
-/// Requires the end of a replay's read of the log, `tail`, to bind every entry the replay applied to what `own` or
-/// `anchors` authenticate, in the bytes the replay itself read: the log's start, or a snapshot's checkpoint, which
-/// its signature binds; a MAC of `own`'s at its offset over the replay's seal link; a checkpoint an anchor names
-/// with its root, which the replay's state matched; or a seal of `own`'s over the replay's last command, whose seal
-/// link and cumulative prefix the replay matched. The seal link chains every command since the last checkpoint,
-/// whose root binds the state before it, and the prefix every command.
+/// Requires the end of a replay's read of the log, `tail`, its last entry's offset and the seal link after it being
+/// `end`, to bind every entry the replay applied to what `own` or `anchors` authenticate, in the bytes the replay
+/// itself read: the log's start, or a snapshot's checkpoint, which its signature binds; a MAC of `own`'s at its offset
+/// over the replay's seal link; an end the sealed keys name, at its offset with the replay's seal link; a checkpoint an
+/// anchor names with its root, which the replay's state matched; or a seal of `own`'s over the replay's last command,
+/// whose seal link and cumulative prefix the replay matched. The seal link chains every command since the last
+/// checkpoint, whose root binds the state before it, and the prefix every command.
 /// Error cases:
 /// - the read ended anywhere else (`EndUnauthenticated`)
-pub(crate) fn authenticate_end(tail: &Tail, own: &Own<'_>, anchors: &Anchors) -> Result<(), EndUnauthenticated> {
-    let authenticated = match tail {
-        Tail::Start => true,
-        Tail::Mac { at, mac, link } => own.key.verifies(mac, own.domain, *at, *link),
-        Tail::Checkpoint { seq, root } => anchors.names(*seq, root),
-        Tail::Seal(seal) => own.seals(seal),
-        Tail::Other => false,
-    };
+pub(crate) fn authenticate_end(
+    tail: &Tail,
+    end: Option<(Offset, B256)>,
+    own: &Own<'_>,
+    anchors: &Anchors,
+) -> Result<(), EndUnauthenticated> {
+    let authenticated = end.is_some_and(|end| anchors.ends.contains(&end))
+        || match tail {
+            Tail::Start => true,
+            Tail::Mac { at, mac, link } => own.key.verifies(mac, own.domain, *at, *link),
+            Tail::Checkpoint { seq, root } => anchors.names(*seq, root),
+            Tail::Seal(seal) => own.seals(seal),
+            Tail::Other => false,
+        };
     if authenticated { Ok(()) } else { Err(EndUnauthenticated(Box::new(tail.clone()))) }
 }
 
@@ -174,7 +186,7 @@ pub(crate) fn recover_tail(dir: &Path, own: &Own<'_>, anchors: &Anchors) -> anyh
     // A log none of whose entries this enclave wrote is no tail a crash left: one from a release before the journal,
     // unless an anchored checkpoint stands in it.
     let start = start.ok_or_else(|| unauthenticated(None))?;
-    let frontier = walk(&lines, &start, own)?.ok_or_else(|| unauthenticated(None))?;
+    let frontier = walk(&lines, &start, own, anchors)?.ok_or_else(|| unauthenticated(None))?;
     let after = lines[frontier].offset;
     let entries = lines.len() - (frontier + 1);
     if entries == 0 {
@@ -243,11 +255,11 @@ fn start(lines: &[Line], own: &Own<'_>, anchors: &Anchors, whole: bool) -> Optio
     whole.then_some(Start { line: None, link: B256::ZERO })
 }
 
-/// The last line the walk from `start` verifies: `start`'s own, or a later MAC under `own`'s key over the link before
-/// it, at its offset.
+/// The last line the walk from `start` verifies: `start`'s own, a later MAC under `own`'s key over the link before it,
+/// at its offset, or a later line at an end `anchors` names, with the link after it.
 /// Error cases:
 /// - a command's link cannot be computed
-fn walk(lines: &[Line], start: &Start, own: &Own<'_>) -> anyhow::Result<Option<usize>> {
+fn walk(lines: &[Line], start: &Start, own: &Own<'_>, anchors: &Anchors) -> anyhow::Result<Option<usize>> {
     let (mut frontier, mut link) = (start.line, start.link);
     let from = start.line.map_or(0, |line| line + 1);
     for (index, line) in lines.iter().enumerate().skip(from) {
@@ -256,6 +268,9 @@ fn walk(lines: &[Line], start: &Start, own: &Own<'_>) -> anyhow::Result<Option<u
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint)?,
             LogEntry::Mac(mac) if own.key.verifies(mac, own.domain, line.offset, link) => frontier = Some(index),
             LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
+        }
+        if anchors.ends.contains(&(line.offset, link)) {
+            frontier = Some(index);
         }
     }
     Ok(frontier)

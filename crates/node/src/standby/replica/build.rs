@@ -53,7 +53,7 @@ impl Building {
         // A replica from a snapshot answers a boundary check only for a range that starts after the snapshot's
         // checkpoint, since it applied no command before it (`Checked::from`). Its dashboard record goes on from the
         // one the snapshot carries.
-        let mut replica = recording_from(resumed, records, record);
+        let mut replica = recording_from(resumed, records, record)?;
         replica.check_seals_ahead(dir, workers);
         if let Some((seq, link)) = posted {
             replica.pin(seq, link);
@@ -104,7 +104,7 @@ impl Follower {
     pub(super) fn open_starting(
         copy: (&std::path::Path, u64, ReplayWorkers),
         (domain, enclave, signers): (CheckpointDomain, AccountId, BTreeSet<AccountId>),
-        fresh: impl Fn() -> LiveReplay,
+        fresh: impl Fn() -> anyhow::Result<LiveReplay>,
         records: &Records,
         (posted, keep): (Option<(u64, B256)>, &[u64]),
         snapshot: Option<Signed>,
@@ -145,7 +145,7 @@ impl Follower {
             }
         }
         let mut prepare = || -> anyhow::Result<(Building, Option<Offset>)> {
-            let mut replica = fresh();
+            let mut replica = fresh()?;
             replica.check_seals_ahead(copy.0, copy.2);
             Ok((Building { replica, toward: None }, None))
         };

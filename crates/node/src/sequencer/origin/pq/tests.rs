@@ -276,19 +276,88 @@ fn the_enclaves_own_runs_end_on_seals_from_its_first_seal_on() {
 fn a_resumed_replay_holds_the_enclaves_runs_to_the_seals_its_snapshot_carries() {
     let mut log = Log::new(own());
     log.seq = 10;
-    log.cover.resume(9, None, [(log.signer(), 9)].into());
+    log.cover.resume(9, None, [(log.signer(), 9)].into(), Default::default()).unwrap();
     log.command().unwrap();
     let refused = log.cover.checkpoint().unwrap_err();
     assert!(format!("{refused:#}").contains("ends before the log does with no pq seal"), "{refused:#}");
     let mut log = Log::new(own());
     (log.seq, log.previous) = (10, None);
-    log.cover.resume(9, None, [(log.signer(), 9)].into());
+    log.cover.resume(9, None, [(log.signer(), 9)].into(), Default::default()).unwrap();
     log.command().unwrap();
     let refused = log.seal().unwrap_err();
     assert!(format!("{refused:#}").contains("a seal was removed or added"), "{refused:#}");
     let mut log = Log::new(own());
     log.seq = 10;
-    log.cover.resume(9, None, Default::default());
+    log.cover.resume(9, None, Default::default(), Default::default()).unwrap();
     log.command().unwrap();
     log.cover.checkpoint().expect("a run after a snapshot from before the seals passes");
+}
+
+/// A last seal a snapshot carries is the snapshot's signer's to vouch for: an expectation set after a replay went on
+/// from it stands, and the checkpoint's command, which that seal names, stands clean.
+#[test]
+fn an_expectation_stands_on_the_seal_a_snapshot_carries() {
+    let mut log = Log::new(None);
+    let base = Sealable { seq: 9, link: Log::link(9), prefix: Log::prefix(9), ts: 9 };
+    log.cover.resume(9, Some(base), [(log.signer(), 9)].into(), Default::default()).unwrap();
+    assert_eq!(log.cover.clean(), Some(base), "the snapshot's checkpoint stands clean");
+    let own = log.key.pq_public_key().clone();
+    assert!(log.cover.expect(log.signer(), Expected::Own(own)), "the carried seal refused the expectation");
+}
+
+/// A replay that expects a signer's key by its id and goes on from a snapshot reads no `signer` entry before it: the
+/// key the snapshot carries verifies the signer's next seal, and with none carried that seal has no key to verify
+/// under.
+#[test]
+fn a_resumed_replay_verifies_the_next_seal_under_the_key_its_snapshot_carries() {
+    let id = EnclaveKey::test_key().pq_public_key().key_id();
+    let mut log = Log::new(Some(Expected::KeyId(id)));
+    (log.seq, log.previous) = (10, Some(9));
+    let carried = [(log.signer(), log.key.pq_public_key().clone())].into();
+    log.cover.resume(9, None, [(log.signer(), 9)].into(), carried).unwrap();
+    log.command().unwrap();
+    log.seal().expect("the seal after the snapshot verifies under the key it carries");
+    assert!(log.cover.coverage().checked, "the seal after the snapshot was not checked");
+    let mut log = Log::new(Some(Expected::KeyId(id)));
+    (log.seq, log.previous) = (10, Some(9));
+    log.cover.resume(9, None, [(log.signer(), 9)].into(), Default::default()).unwrap();
+    log.command().unwrap();
+    let refused = log.seal().unwrap_err();
+    assert!(format!("{refused:#}").contains("no ML-DSA key to verify under"), "{refused:#}");
+}
+
+/// A key a snapshot carries must meet the identity the replay expects of its signer, whether that is set before the
+/// replay goes on from the snapshot or after: another key, a key with another id, and any key for a classical signer
+/// are refused, the expected key stands, and a later `signer` entry with another key is refused.
+#[test]
+fn a_carried_key_meets_the_identity_expected_before_or_after_the_resume() {
+    let key = EnclaveKey::test_key().pq_public_key().clone();
+    let other = EnclaveKey::generate().pq_public_key().clone();
+    let resume = |log: &mut Log| {
+        let carried = [(log.signer(), key.clone())].into();
+        log.cover.resume(9, None, [(log.signer(), 9)].into(), carried)
+    };
+    let refusals = [
+        (Expected::Key(other.clone()), "is not the expected"),
+        (Expected::Own(other.clone()), "is not the expected"),
+        (Expected::KeyId(other.key_id()), "is not the expected"),
+        (Expected::Classical, "names none of"),
+    ];
+    for (expected, said) in refusals {
+        let refused = resume(&mut Log::new(Some(expected.clone()))).unwrap_err();
+        assert!(format!("{refused:#}").contains(said), "{expected:?}: {refused:#}");
+        let mut after = Log::new(None);
+        resume(&mut after).unwrap();
+        assert!(!after.cover.expect(after.signer(), expected.clone()), "{expected:?} stood on another key");
+    }
+    for expected in [Expected::Key(key.clone()), Expected::Own(key.clone()), Expected::KeyId(key.key_id())] {
+        resume(&mut Log::new(Some(expected.clone()))).unwrap_or_else(|e| panic!("{expected:?}: {e:#}"));
+        let mut after = Log::new(None);
+        resume(&mut after).unwrap();
+        assert!(after.cover.expect(after.signer(), expected.clone()), "{expected:?} did not stand on its own key");
+    }
+    let mut log = Log::new(None);
+    resume(&mut log).unwrap();
+    let refused = log.cover.signer(&SignerKey::of(log.signer(), &other)).unwrap_err();
+    assert!(format!("{refused:#}").contains("two ML-DSA keys"), "{refused:#}");
 }

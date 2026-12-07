@@ -346,6 +346,12 @@ impl StandbyKeys {
         self.file.write(serde_json::to_vec(keys).context("encoding the standby keys")?)
     }
 
+    /// Names `end`, the copy a promoted member verified before its first write, for the reseal to seal with the keys
+    /// (`KeySet::promotion_end`): a restart before that write keeps the copy through it.
+    pub(crate) fn end_promotion_at(&self, end: crate::tee::keys::SealedEnd) {
+        self.lock().promotion_end = Some(end);
+    }
+
     /// The keys, whether or not a panic interrupted an earlier holder: `seal_account` replaces them
     /// whole.
     fn lock(&self) -> MutexGuard<'_, KeySet> {

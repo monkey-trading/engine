@@ -448,6 +448,7 @@ pub(crate) mod attestation;
 pub(crate) mod certificate;
 mod keep;
 pub(super) use keep::Kept;
+pub(in crate::node::member) use keep::unauthenticated_tail;
 mod orphans;
 mod registration;
 pub(crate) mod renewal;

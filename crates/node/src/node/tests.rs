@@ -333,11 +333,13 @@ pub(crate) async fn read_log_and_history_observe(
     // Outside `cfg.history.dir`: refused-startup byte-preservation snapshots cover that dir.
     let scratch = marks_store(cfg)?;
     let key = Arc::new(crate::tee::EnclaveKey::test_key());
+    // The replay holds the enclave's own seals to its key, as `recover`'s signer history does.
+    let own = crate::checkpoints::SignerHistory { own_pq: Some(key.pq_public_key().clone()), ..Default::default() };
     let (log, plan, _pending) = super::read_log_and_history_authorities(
         cfg,
         (&key, None),
         (parent, std::future::ready(None)),
-        async |_| Ok(Default::default()),
+        async |_| Ok(own.clone()),
         &scratch,
         &crate::test_support::stats(),
         &mut observe,

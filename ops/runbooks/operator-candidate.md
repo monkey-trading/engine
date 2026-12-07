@@ -1317,11 +1317,13 @@ seal the promoted server's log contradicts still pages it.
 
 A promoted trading server's restart checks its copy's tail as any start does, from the checkpoint the
 promotion fixed, the vault's latest checkpoint or its own seals, whichever is latest in its copy. It cuts what
-its own journal MACs do not cover, unless the vault's checkpoint, the posted log head or the head the promotion
-fixed names it. Then it refuses under Critical `log_tail_unauthenticated` and stops. A crash between the
-promotion's cut and the server's first MAC leaves the outgoing operator's commands past that checkpoint, which
-the promotion's head names and the server's journal does not yet bind: the restart stops, and the next
-promotion passes it. From its first MAC on, a restart goes on from the copy.
+its own journal MACs do not cover, unless the vault's checkpoint, the posted log head, the head the promotion
+fixed or the copy's end the promotion sealed names it. Then it refuses under Critical `log_tail_unauthenticated`
+and stops. Before its first command, the server writes nothing to its copy, so a restart there finds no MAC of
+its own: the promotion seals the end of the copy it verified with the keys it reseals, in the same write after
+which a restart resumes the promotion, and the restart keeps the copy through that end. A restart never drops
+the outgoing operator's commands that the promotion kept. Only a copy the host cut short of that end refuses the
+restart, and the next promotion passes the server.
 
 The promoted trading server records the promotion in `promotion.json` in the sealing directory. A
 restart resumes from the copy while the chain records the same promotion, and never cuts the copy

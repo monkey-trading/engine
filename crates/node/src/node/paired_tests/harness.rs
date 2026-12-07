@@ -151,6 +151,8 @@ impl Node {
         seq_cfg.checkpoint_every = cfg.node.checkpoint_every;
         seq_cfg.clock = clock.clone();
         seq_cfg.close_spread_ceilings = cfg.genesis.close_spread_ceilings.clone();
+        // Under `[daily_snapshots]`, the caches carry the replay state too, as a node's do.
+        seq_cfg.daily_snapshots = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
         if let Some(genesis) = genesis {
             seq_cfg.genesis = genesis;
         }

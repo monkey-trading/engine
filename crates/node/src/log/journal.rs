@@ -11,7 +11,7 @@
 //! - A `signer` entry (`SignerKey`) carries a signer's ML-DSA-65 public key, before its first seal in each segment.
 //!   A verifier takes it only under the key id it expects from outside the log.
 
-use anyhow::{Context, ensure};
+use anyhow::Context;
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use engine_wire::PqPublicKey;
@@ -151,21 +151,6 @@ impl SignerKey {
     /// - it is not 1,952 bytes of standard base64
     pub(crate) fn key(&self) -> anyhow::Result<PqPublicKey> {
         PqPublicKey::from_base64(&self.pq_public_key).with_context(|| format!("the signer entry of {}", self.signer))
-    }
-
-    /// The key the entry carries, once its id is `id`.
-    /// Error cases:
-    /// - the key does not decode, or its id is another
-    pub(crate) fn key_with_id(&self, id: [u8; 32]) -> anyhow::Result<PqPublicKey> {
-        let key = self.key()?;
-        ensure!(
-            key.key_id() == id,
-            "the signer entry of {} carries ML-DSA key 0x{}, not the expected 0x{}",
-            self.signer,
-            hex::encode(key.key_id()),
-            hex::encode(id)
-        );
-        Ok(key)
     }
 }
 

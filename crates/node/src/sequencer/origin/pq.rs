@@ -8,8 +8,9 @@
 //! commands after the last seal are covered by ECDSA alone: a replay reports how many.
 //!
 //! The identity comes from outside the log: an attestation, the node's own key, a follower's configured or attested
-//! key, or a caller's key. A `signer` entry gives a key only under the id the identity expects; a signer whose
-//! identity names no ML-DSA key is classical, and one the replay was given no identity for is unchecked.
+//! key, or a caller's key. A `signer` entry, or the replay state of a snapshot a replay goes on from, gives a key only
+//! as the identity expects it (`meets`); a signer whose identity names no ML-DSA key is classical, and one the replay
+//! was given no identity for is unchecked.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -63,7 +64,8 @@ struct Run {
 #[derive(Default)]
 pub(crate) struct Cover {
     expected: BTreeMap<AccountId, Expected>,
-    /// Keys the log's `signer` entries carry, each under its signer's expected id, if any.
+    /// Keys the log's `signer` entries carry, or the snapshot a replay went on from (`resume`), each meeting its
+    /// signer's expected identity, if any (`meets`).
     keys: BTreeMap<AccountId, PqPublicKey>,
     /// The commands since the last checkpoint and after the last seal over one of them, oldest first.
     held: VecDeque<Held>,
@@ -89,6 +91,8 @@ pub(crate) struct Cover {
     after: u64,
     /// Seals no expected key verified, since the replay was given no identity for their signers.
     unchecked: u64,
+    /// The signers of those seals: what this replay took of them stands under no key (`expect`).
+    unchecked_by: std::collections::BTreeSet<AccountId>,
     /// The checkpoint a replay that went on from a snapshot started after: a signer's first seal after it names a
     /// previous seal at or before it, which the replay did not read.
     resumed_at: Option<u64>,
@@ -124,18 +128,45 @@ impl std::fmt::Display for Coverage {
 }
 
 impl Cover {
-    /// Goes on from the checkpoint at `seq`, a snapshot's, with no seal before it read; `base`, when known, is its
-    /// command, and `sealed_by` each signer's last seal through it, as the snapshot carries them: such a signer's run
-    /// ends after it need seals and its next seal names that one as its previous.
-    pub(crate) fn resume(&mut self, seq: u64, base: Option<Sealable>, sealed_by: BTreeMap<AccountId, u64>) {
+    /// Goes on from the checkpoint at `seq`, a snapshot's, with no seal or `signer` entry before it read; `base`, when
+    /// known, is its command, `sealed_by` each signer's last seal through it and `keys` each signer's ML-DSA key from
+    /// the `signer` entries before it, as the snapshot carries them: such a signer's run ends after it need seals, its
+    /// next seal names that one as its previous, and its seals verify under that key. A carried key is the snapshot's
+    /// signer's to vouch for, but must meet its signer's expected identity, set now or later (`expect`).
+    /// Error cases:
+    /// - a key does not meet the identity expected of its signer (`meets`)
+    pub(crate) fn resume(
+        &mut self,
+        seq: u64,
+        base: Option<Sealable>,
+        sealed_by: BTreeMap<AccountId, u64>,
+        keys: BTreeMap<AccountId, PqPublicKey>,
+    ) -> anyhow::Result<()> {
+        for (signer, key) in &keys {
+            if let Some(expected) = self.expected.get(signer) {
+                meets(signer, expected, key).context("the ML-DSA key the snapshot carries")?;
+            }
+        }
         self.resumed_at = Some(seq);
         self.base = base;
+        // A seal that names the checkpoint's command, as every checkpoint since the seals follows one, stands clean
+        // there: the snapshot's signer vouches for it, and no command is between them.
+        if base.is_some_and(|base| sealed_by.values().any(|sealed| *sealed == base.seq)) {
+            (self.clean, self.sealed) = (base, base);
+        }
         self.sealed_by = sealed_by;
+        self.keys = keys;
+        Ok(())
     }
 
     /// Each signer's last seal, by the seq it names.
     pub(crate) fn sealed_by(&self) -> &BTreeMap<AccountId, u64> {
         &self.sealed_by
+    }
+
+    /// Each signer's ML-DSA key, from the log's `signer` entries or the snapshot the replay went on from.
+    pub(crate) fn keys(&self) -> &BTreeMap<AccountId, PqPublicKey> {
+        &self.keys
     }
 
     /// Where a log head stands: the last clean seal's command, else the last checkpoint's.
@@ -149,16 +180,14 @@ impl Cover {
     }
 
     /// Expects `signer`'s ML-DSA key as `expected`, and whether what the replay already took of `signer` stands under
-    /// it. A key the replay took from the log's own `signer` entries is provisional and stands only if it is the
-    /// expected one, and a seal it took with no key to verify it under stands under none. One that does not stand
-    /// leaves the expectation unset, for the caller to replay again expecting it from the start.
+    /// it. A key the replay took from the log's own `signer` entries is provisional, and one a snapshot it went on from
+    /// carries (`resume`) must still meet the expectation: either stands only if it meets it (`meets`). A seal it took
+    /// with no key to verify it under stands under none; a last seal a snapshot it went on from carries is the
+    /// snapshot's signer's to vouch for, and stands. One that does not stand leaves the expectation unset, for the
+    /// caller to replay again expecting it from the start.
     pub(crate) fn expect(&mut self, signer: AccountId, expected: Expected) -> bool {
-        let under = self.key(&signer);
-        let stands = match &expected {
-            Expected::Key(key) | Expected::Own(key) => under.is_none_or(|under| under == key),
-            Expected::KeyId(id) => under.is_none_or(|under| under.key_id() == *id),
-            Expected::Classical => under.is_none(),
-        } && (under.is_some() || !self.sealed_by.contains_key(&signer));
+        let stands = self.key(&signer).is_none_or(|key| meets(&signer, &expected, key).is_ok())
+            && !self.unchecked_by.contains(&signer);
         if stands {
             self.expected.insert(signer, expected);
         }
@@ -203,22 +232,14 @@ impl Cover {
         self.key(&seal.signer).cloned()
     }
 
-    /// Takes a `signer` entry: its key, under the id the identity expects.
+    /// Takes a `signer` entry: its key, once it meets the identity expected of its signer (`meets`).
     /// Error cases:
-    /// - the key does not decode, or is not the expected key or id
+    /// - the key does not decode or does not meet the identity, or the replay holds another key for the signer
     pub(crate) fn signer(&mut self, entry: &SignerKey) -> anyhow::Result<()> {
-        let key = match self.expected.get(&entry.signer) {
-            Some(Expected::Key(expected) | Expected::Own(expected)) => {
-                let key = entry.key()?;
-                ensure!(key == *expected, "the signer entry of {} carries another ML-DSA key", entry.signer);
-                key
-            }
-            Some(Expected::KeyId(id)) => entry.key_with_id(*id)?,
-            Some(Expected::Classical) => {
-                bail!("the signer entry of {} carries an ML-DSA key, which its identity names none of", entry.signer)
-            }
-            None => entry.key()?,
-        };
+        let key = entry.key()?;
+        if let Some(expected) = self.expected.get(&entry.signer) {
+            meets(&entry.signer, expected, &key).with_context(|| format!("the signer entry of {}", entry.signer))?;
+        }
         if let Some(known) = self.keys.get(&entry.signer) {
             ensure!(*known == key, "the log carries two ML-DSA keys for {}", entry.signer);
         }
@@ -319,7 +340,10 @@ impl Cover {
             None if self.requires(&seal.signer) => {
                 bail!("{} has no ML-DSA key to verify under: the log carries no signer entry for it", named())
             }
-            None => self.unchecked += 1,
+            None => {
+                self.unchecked += 1;
+                self.unchecked_by.insert(seal.signer);
+            }
         }
         self.sealed_by.insert(seal.signer, seal.seq);
         self.awaiting.remove(&seal.signer);
@@ -397,11 +421,36 @@ impl Cover {
         self.held.back().filter(|held| held.known_prefix).map(|held| held.command)
     }
 
-    /// Whether `signer` has written a seal or a `signer` entry: a follower holds its entries past its last seal as
-    /// provisional from then on, and before then takes them as a release from before the seals wrote them.
+    /// Whether `signer` has written a seal or a `signer` entry, here or before the snapshot the replay went on from: a
+    /// follower holds its entries past its last seal as provisional from then on, and before then takes them as a
+    /// release from before the seals wrote them.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
         self.sealed_by.contains_key(signer) || self.keys.contains_key(signer)
     }
+}
+
+/// Whether `key` meets `expected`, the identity expected of `signer` from outside the log: the expected key itself,
+/// or a key with the expected id, and for a classical identity none at all.
+/// Error cases:
+/// - `key` is another key than the expected one, or its id another than the expected id
+/// - the identity names no ML-DSA key
+fn meets(signer: &AccountId, expected: &Expected, key: &PqPublicKey) -> anyhow::Result<()> {
+    match expected {
+        Expected::Key(expected) | Expected::Own(expected) => ensure!(
+            key == expected,
+            "ML-DSA key 0x{} of {signer} is not the expected 0x{}",
+            hex::encode(key.key_id()),
+            hex::encode(expected.key_id())
+        ),
+        Expected::KeyId(id) => ensure!(
+            key.key_id() == *id,
+            "ML-DSA key 0x{} of {signer} is not the expected 0x{}",
+            hex::encode(key.key_id()),
+            hex::encode(id)
+        ),
+        Expected::Classical => bail!("{signer} has an ML-DSA key, which its identity names none of"),
+    }
+    Ok(())
 }
 
 #[cfg(test)]
