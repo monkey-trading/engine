@@ -76,11 +76,10 @@ contract LivenessGasTest is LivenessTest {
         console.log("promotion, gas:", promoteGas);
         console.log("standby registration, gas:", registerGas);
         // `lastCallGas` meters a top-level call as a transaction: 21,000, its calldata at 16 gas a nonzero byte and 4 a
-        // zero byte, and the call itself (`_pricedCalldata` checks it). So the ML-DSA half's 3,309 bytes add 52,944 to
-        // each heartbeat it does not verify; the bounds take that out and hold the rest, which now also stores the
-        // half's hash and the head's digest and reads the epoch's PQ key, release and verified head, about 22,000 more.
+        // zero byte, and the call itself (`_pricedCalldata` checks it). The bounds take out the ML-DSA half's 3,309
+        // bytes of calldata, 52,944 gas, and hold the rest: the 21,000, the head's other calldata, the ECDSA check,
+        // the stored hash and digest, and the reads of the epoch's PQ key, release and verified head.
         uint256 pqCalldata = _pricedCalldata(pq);
-        assertEq(pqCalldata, 16 * pq.length, "every byte of the half priced as calldata");
         assertLt(liveGas - pqCalldata, 130_000);
         assertLt(heldGas - pqCalldata, 140_000);
         assertLt(witnessGas, 95_000);

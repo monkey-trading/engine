@@ -128,8 +128,9 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @notice An assignment of a turn: its member, the admin key its set adopted, the set and the
     /// reason, and, for a promotion, the standby key it installed, the signer epoch it started, the
-    /// outgoing epoch's latest head and the vault's latest accepted checkpoint, which the promoted
-    /// member's copy must hold; zeros for a draw. `at` is the block time it was made.
+    /// outgoing epoch's latest verified head (`LogHeads.verifiedHeads`) and the vault's latest accepted
+    /// checkpoint, which the promoted member's copy must hold; zeros for a draw. `at` is the block time
+    /// it was made.
     struct Assignment {
         address candidate;
         address adminKey;

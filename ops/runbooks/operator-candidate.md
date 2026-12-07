@@ -1300,8 +1300,10 @@ cast call $SCHEDULE 'heldKeys(uint64,address)(bool)' <turn> <candidate address> 
 
 The promoted trading server first takes what any member holds past its copy. It asks the member that
 confirmed the head, then every other member, and then the outgoing operator's archive. It starts
-sequencing from its copy at once if the copy holds the outgoing epoch's latest head and the vault's
-latest checkpoint that the promotion fixed. `promotion_start_refused` pages a copy that cannot
+sequencing from its copy at once if the copy holds the outgoing epoch's latest verified head
+(`LogHeads.verifiedHeads`) and the vault's latest checkpoint, which the promotion fixed. A head is
+verified once `LogHeads` has checked its ML-DSA signature, and `LogHeads.verifyHead` makes the newest
+posted head the verified one, as a member's liveness caller does before it promotes. `promotion_start_refused` pages a copy that cannot
 start, and the next promotion passes over that member.
 
 Once the outgoing operator's log carries ML-DSA seals, the promoted trading server first cuts its copy
@@ -1383,7 +1385,7 @@ The command prints the window in slots, followed by its minimum and maximum.
 Once the window passes with no latch, anyone's `skip()` names the next listed member in the turn's
 order that has held no assignment of the turn, other than the key holder. The skip creates a new
 generation, with no signer change. The key holder is the candidate whose enclave holds the signer
-epoch's keys. It is the candidate that owns the release which signed the newest head, as the
+epoch's keys. It is the candidate that owns the release which signed the newest verified head, as the
 registry's `releaseOwner` reads it, whatever release that candidate has moved to since. That head
 counts when it was signed since the latest turn drawn while the registry named its own operator
 began. Before such a head, the keys are where the epoch found them. To read the key holder, and that
@@ -1395,7 +1397,7 @@ cast call $SCHEDULE 'registryTurn()(uint64)' --rpc-url $RPC
 ```
 
 The first command prints zero when nothing names a holder. While a turn names the operator, zero
-means that the newest head's release belongs to no candidate, and every skip and promotion then
+means that the newest verified head's release belongs to no candidate, and every skip and promotion then
 reverts with `KeyHolderUnknown`. To read that release and its owner, run:
 
 ```shell
@@ -1411,7 +1413,7 @@ when the timelock approves that release for the candidate whose enclave runs it.
 
 Use this procedure when `liveness_key_holder_unknown` fires. A member's liveness caller estimated a
 skip or promotion that is due, and the schedule refused it with `KeyHolderUnknown`. The alert names
-the newest head's release. While it lasts, no skip or promotion can pass.
+the newest verified head's release. While it lasts, no skip or promotion can pass.
 
 1. Read the release's owner, as the commands above show. The last command prints zero.
 
