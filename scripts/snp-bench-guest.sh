@@ -99,8 +99,9 @@ for field in $(echo "$fields" | tr , ' '); do
   case ${field%=} in
     # Resident memory in KiB.
     rss) out="$out $(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")" ;;
-    # The process's user and system CPU time, every thread's, in clock ticks of 1/100 s, as mm:ss.ss.
-    time) out="$out $(awk '{ s = ($14 + $15) / 100; m = int(s / 60); printf "%d:%05.2f", m, s - m * 60 }' "/proc/$pid/stat")" ;;
+    # The process's user and system CPU time, every thread's, in clock ticks of 1/100 s, as mm:ss.ss, read after
+    # the command name, which may hold spaces.
+    time) out="$out $(sed 's/^.*) //' "/proc/$pid/stat" | awk '{ s = ($12 + $13) / 100; m = int(s / 60); printf "%d:%05.2f", m, s - m * 60 }')" ;;
     *) exit 1 ;;
   esac
 done

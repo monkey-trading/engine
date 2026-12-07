@@ -1051,7 +1051,7 @@ days begin at even hours, so each restart, every two hours from the soak's start
 daily snapshot a few minutes old. The load generator's clients give up once the trading server has been
 unreachable for 7 minutes. A restart from an older snapshot takes longer: in the guest at ten times
 launch flow, one that went on from a snapshot taken 1 hour 44 minutes earlier replayed 1.96 million
-instructions in 412 seconds. A trusted-time fault straight after it kept the clients out past their
+commands in 412 seconds. A trusted-time fault straight after it kept the clients out past their
 limit, which stopped the generator, and every later interval measured nothing.
 
 ### The log's own disk under the soak
@@ -1098,9 +1098,9 @@ host's other guests may run beside it.
 
 2. Feed the recording to both indexes at once, each on its own volume: the index without `[snapshots]`,
    which a release runs, and the authenticated index of `[snapshots]`. Each reads the log nine times, every
-   pass's instructions moved past the last's, under a retention of four days of sequenced time. Four days
+   pass's commands moved past the last's, under a retention of four days of sequenced time. Four days
    of ten times launch flow hold about 52 million account events, as 30 days of launch flow do, so each
-   index reaches its 30-day size while it takes instructions at ten times launch flow's mix:
+   index reaches its 30-day size while it takes commands at ten times launch flow's mix:
 
    ```shell
    HISTORY_BENCH_LOG=$LOG_VOL/rec10x/log HISTORY_LEGACY_STORE=$DATA_VOL/history-legacy.sqlite \
@@ -1116,10 +1116,10 @@ host's other guests may run beside it.
    ```
 
 3. Read the rate at the 30-day size. The index without `[snapshots]` prints a `HISTORY_LEGACY` line every
-   204,800 instructions, with `commands_per_s`, `events_held` and `store_mb`; its 30-day size is reached once
+   204,800 commands, with `commands_per_s`, `events_held` and `store_mb`; its 30-day size is reached once
    `events_held` stops growing. The authenticated index prints a `HISTORY_SCALE` line every 20,480
-   instructions, with `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
-   `events_held`. Ten times launch flow is about 250 instructions a second, so each index keeps up while its
+   commands, with `commands_per_s`, `indexing_us_per_command`, `collection_us_per_command`, `store_mb` and
+   `events_held`. Ten times launch flow is about 250 commands a second, so each index keeps up while its
    rate at that size stays above it.
 
 ## How to tell it is done, and when to escalate
