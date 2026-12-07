@@ -198,6 +198,38 @@ pub fn plant_signer_entry_before(dir: &std::path::Path, entry: &crate::log::Sign
     plant(dir, entry, at_seq).is_some()
 }
 
+/// Puts `entry` right before `target`, an entry of the log in `dir` that does not start its segment, as
+/// `plant_signer_entry` does. Returns whether it did.
+pub fn plant_signer_entry_before_entry(
+    dir: &std::path::Path,
+    entry: &crate::log::SignerKey,
+    target: &LogEntry,
+) -> bool {
+    plant(dir, entry, |lines| lines.iter().position(|line| entry_of(line).as_ref() == Some(target))).is_some()
+}
+
+/// Spells the first `pq` seal of the oldest segment of the log in `dir` that holds one otherwise, a space after its
+/// first comma, which a reader parses as the same entry, and relists that segment: a copy one byte apart from the
+/// writer's. Returns the seq the seal names.
+pub fn respell_first_seal(dir: &std::path::Path) -> u64 {
+    for (_, path) in crate::log::list_segments(dir).unwrap() {
+        let bytes = std::fs::read(&path).unwrap();
+        let mut lines: Vec<Vec<u8>> = bytes.split_inclusive(|byte| *byte == b'\n').map(<[u8]>::to_vec).collect();
+        let Some((at, seq)) = lines.iter().enumerate().find_map(|(at, line)| match entry_of(line) {
+            Some(LogEntry::Pq(seal)) => Some((at, seal.seq)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let comma = lines[at].iter().position(|byte| *byte == b',').expect("a comma");
+        lines[at].insert(comma + 1, b' ');
+        assert_eq!(entry_of(&lines[at]).map(|entry| matches!(entry, LogEntry::Pq(_))), Some(true), "still a seal");
+        relist(dir, &path.file_name().unwrap().to_string_lossy(), &lines.concat());
+        return seq;
+    }
+    panic!("no segment holds a seal")
+}
+
 /// Puts `entry` before the line `at` finds in the oldest segment of the log in `dir` where it finds one after the
 /// segment's first line, and relists that segment; returns the segment's first seq.
 fn plant(dir: &std::path::Path, entry: &crate::log::SignerKey, at: impl Fn(&[&[u8]]) -> Option<usize>) -> Option<u64> {

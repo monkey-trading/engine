@@ -13,6 +13,7 @@ use engine_core::event::Event;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use engine_core::{Engine, Fixed};
+use engine_wire::PqPublicKey;
 
 use crate::log::{Checkpoint, PrefixRing};
 use crate::sequencer::SignedWithdrawal;
@@ -74,6 +75,7 @@ impl Fold {
             access_failed_since: None,
             sealed_by: replay.origin.cover().sealed_by().clone(),
             pq_keys: replay.origin.cover().keys().iter().map(|(signer, key)| (*signer, key.to_base64())).collect(),
+            pq_candidates: replay.origin.cover().candidates().iter().map(|(by, key)| (*by, key.to_base64())).collect(),
         };
         let (links, approved, access) = (replay.recent.clone(), replay.approved.clone(), replay.access_alerts.clone());
         Ok(Self { state, links, authorized, approved, access, at_checkpoint })
@@ -157,8 +159,9 @@ impl Fold {
     }
 
     /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, a `pq`
-    /// seal, its signer's last seal then being the command it names, or a `signer` entry, its signer's key then being
-    /// the one it carries; a MAC folds nothing.
+    /// seal, its signer's last seal then being the command it names and the candidate key it verifies under adopted
+    /// (`adopt`), or a `signer` entry, whose key is then a candidate unless its signer has one adopted; a MAC folds
+    /// nothing.
     /// Error cases:
     /// - as `withdrawal` and `checkpoint`, or a `signer` entry's key does not decode
     pub(crate) fn entry(&mut self, entry: &crate::log::LogEntry) -> anyhow::Result<()> {
@@ -168,14 +171,38 @@ impl Fold {
             LogEntry::Checkpoint(checkpoint) => self.checkpoint(checkpoint),
             LogEntry::Pq(seal) => {
                 self.state.sealed_by.insert(seal.signer, seal.seq);
+                self.adopt(seal);
                 Ok(())
             }
             // Encoded as the replay's cover encodes the key it decoded, so the two folds carry the same bytes.
             LogEntry::Signer(signer) => {
-                self.state.pq_keys.insert(signer.signer, signer.key()?.to_base64());
+                let key = signer.key()?.to_base64();
+                if !self.state.pq_keys.contains_key(&signer.signer) {
+                    let candidates = &mut self.state.pq_candidates;
+                    candidates.retain(|held| *held != (signer.signer, key.clone()));
+                    candidates.push((signer.signer, key));
+                    if candidates.len() > crate::sequencer::origin::pq::CANDIDATES {
+                        candidates.remove(0);
+                    }
+                }
                 Ok(())
             }
             LogEntry::Command(_) | LogEntry::Mac(_) => Ok(()),
+        }
+    }
+
+    /// Adopts, for `seal`'s signer with no key adopted, the newest of its candidate keys that `seal` verifies under, its
+    /// other candidates going, as the replay's cover does once the seal stands (`Cover::seal`).
+    fn adopt(&mut self, seal: &crate::log::PqSeal) {
+        let state = &mut self.state;
+        if state.pq_keys.contains_key(&seal.signer) {
+            return;
+        }
+        let verifies = |key: &String| PqPublicKey::from_base64(key).is_ok_and(|key| seal.verify(&key).is_ok());
+        let candidates = state.pq_candidates.iter().rev().filter(|(by, _)| *by == seal.signer);
+        if let Some((_, key)) = candidates.map(|(by, key)| (*by, key.clone())).find(|(_, key)| verifies(key)) {
+            state.pq_candidates.retain(|(by, _)| *by != seal.signer);
+            state.pq_keys.insert(seal.signer, key);
         }
     }
 

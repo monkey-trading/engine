@@ -68,6 +68,12 @@ pub(crate) struct Carried {
     /// encoding while no signer has given one, as `sealed_by`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pq_keys: BTreeMap<AccountId, String>,
+    /// The candidate keys waiting at the checkpoint, oldest first, in standard base64: `signer` entries no seal of their
+    /// signer has verified under yet, as one a checkpoint falls between and its signer's first seal, which a replay that
+    /// goes on from the checkpoint adopts once that seal verifies under it (`Cover::candidates`). Absent from the
+    /// encoding while none waits, as `sealed_by`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pq_candidates: Vec<(AccountId, String)>,
 }
 
 impl Carried {
@@ -88,6 +94,18 @@ impl Carried {
             Ok((*signer, decoded))
         };
         self.pq_keys.iter().map(decode).collect()
+    }
+
+    /// The candidate keys the state carries, decoded, oldest first.
+    /// Error cases:
+    /// - a key is not 1,952 bytes of standard base64
+    pub(crate) fn decoded_candidates(&self) -> anyhow::Result<Vec<(AccountId, PqPublicKey)>> {
+        let decode = |(signer, key): &(AccountId, String)| {
+            let decoded =
+                PqPublicKey::from_base64(key).with_context(|| format!("a carried candidate ML-DSA key of {signer}"))?;
+            Ok((*signer, decoded))
+        };
+        self.pq_candidates.iter().map(decode).collect()
     }
 
     /// The key that sealed the latest sealed command the links hold.
@@ -198,6 +216,7 @@ impl Replay {
         self.origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
         let base = Some((B256::from(carried.command_prefix.0), engine.now()));
         self.origin.resume_cover(checkpoint.seq, base, carried.sealed_by.clone(), carried.decoded_keys()?)?;
+        self.origin.resume_candidates(carried.decoded_candidates()?);
         let mut takings = carried.takings;
         // The replay verifies no range before the commands after the snapshot's.
         takings.set_applied_from(checkpoint.seq.saturating_add(1));

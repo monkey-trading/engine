@@ -125,7 +125,7 @@ async fn a_snapshot_without_a_sealed_signers_key_gives_way_to_the_whole_copy() {
 
 /// The key a snapshot carries is held to the identity the replay expects: under another key id the replay does not
 /// go on from the snapshot, paged as Warning `snapshot_start_refused`, and the whole copy, whose `signer` entries give
-/// the same key, is refused too.
+/// the same key, a candidate the identity never takes, is refused too: its seals have no key to verify under.
 #[tokio::test]
 async fn a_carried_key_the_replay_does_not_expect_is_refused() {
     let (log, snapshots, listed) = sealed_logged("paths-copy-other-key").await;
@@ -135,7 +135,7 @@ async fn a_carried_key_the_replay_does_not_expect_is_refused() {
     let refused = replay_copy_from(Some(signed(&snapshots, &listed)), &log, DOMAIN, signers(), (workers(), &other))
         .err()
         .expect("the copy replayed under another key id");
-    assert!(format!("{refused:#}").contains("is not the expected"), "{refused:#}");
+    assert!(format!("{refused:#}").contains("no ML-DSA key to verify under"), "{refused:#}");
     let alert = alerts.try_recv().expect("the snapshot's refusal is paged");
     assert_eq!(alert["alert"].as_str(), "snapshot_start_refused");
     assert!(alert["message"].contains("the ML-DSA key the snapshot carries"), "{alert:?}");

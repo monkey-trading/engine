@@ -231,6 +231,57 @@ async fn a_restart_refuses_a_line_planted_among_its_own_writes_after_the_walk() 
     assert!(refused.to_string().contains("does not verify"), "{refused}");
 }
 
+/// A promoted member's restart binds the lines of the copy between its last MAC and the end the promotion sealed by the
+/// promoted key's first MAC, which binds every line since the MAC before it: a line the host put there after the
+/// start's walk is refused by the replay that reads it, though a replica holding no journal reads it to the end.
+#[tokio::test]
+async fn a_restart_refuses_a_line_planted_before_its_sealed_end_after_the_walk() {
+    use crate::log::journal::frontier::{Anchors, Own, authenticate_end, recover_tail};
+    let dir = scratch_dir("promoted-restart-before-end");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    let (signer, key) = sealed_copy(&log).await;
+    // The copy ends past its last MAC, as one whose operator failed before ending its last batch does.
+    let newest = crate::log::list_segments(&log).unwrap().pop().expect("a segment").1;
+    let bytes = std::fs::read(&newest).unwrap();
+    let mut lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+    assert!(matches!(serde_json::from_slice(lines.pop().unwrap()), Ok(LogEntry::Mac(_))), "the copy ended on a MAC");
+    std::fs::write(&newest, lines.concat()).unwrap();
+    let last = log_entries(&log).pop().expect("the copy's last entry");
+    let vault = log_entries(&log).into_iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let vault = vault.expect("the outgoing signer's last checkpoint");
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let promoted = std::sync::Arc::new(keys.signing_for_test());
+    let own = AccountId(promoted.address());
+    let follower = expecting(&log, Some(key.clone()));
+    let end = sealed_end(&follower);
+    let parent =
+        crate::log::CheckpointParent { has_checkpoint: true, seq: vault.seq, root: vault.root.parse().unwrap() };
+    let replayed = follower.into_promoted_log(Some(parent), own, None).unwrap();
+    // Batches of the promoted key's own, each ending with its MAC: the last binds none of the copy's lines.
+    let node = TestSequencer::promoted(&log, replayed, promoted.clone(), parent);
+    for _ in 0..4 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let journal = promoted.journal_mac_key();
+    let walk = Own { key: &journal, signer: own, pq: promoted.pq_public_key(), domain: DOMAIN };
+    let anchors = Anchors { checkpoints: vec![(vault.seq, vault.root.parse().unwrap())], ..Anchors::default() };
+    let anchors = Anchors { named: Some(end.seq), ends: ends_of(&end), ..anchors };
+    assert_eq!(recover_tail(&log, &walk, &anchors).unwrap(), None, "the frontier keeps the copy");
+    // After the walk, right before the copy's last entry, past its last MAC.
+    let planted = crate::log::SignerKey::of(AccountId([0x5b; 20]), EnclaveKey::generate().pq_public_key());
+    assert!(crate::test_support::plant_signer_entry_before_entry(&log, &planted, &last), "the copy's last entry");
+    let expects = vec![(own, Some(promoted.pq_public_key().clone())), (signer, Some(key))];
+    let unheld = restarted(&log, own, expects.clone(), None).expect("the copy replays");
+    authenticate_end(&read_end(&unheld), &walk, &anchors).expect("a read holding no journal ends on a MAC of its own");
+    let held = restarted(&log, own, expects, Some(journal_of(&promoted, &end))).expect("the copy replays");
+    let refused = authenticate_end(&read_end(&held), &walk, &anchors).unwrap_err();
+    assert!(refused.to_string().contains("does not verify"), "{refused}");
+}
+
 /// The replica a promoted member's restart builds of the copy in `dir`, which the test key's signer and then
 /// `promoted` sealed, expecting the identities in `expects` and holding its own writes to `journal`.
 /// Error cases:

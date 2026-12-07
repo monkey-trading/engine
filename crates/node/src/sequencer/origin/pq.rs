@@ -8,9 +8,13 @@
 //! commands after the last seal are covered by ECDSA alone: a replay reports how many.
 //!
 //! The identity comes from outside the log: an attestation, the node's own key, a follower's configured or attested
-//! key, or a caller's key. A `signer` entry, or the replay state of a snapshot a replay goes on from, gives a key only
-//! as the identity expects it (`meets`); a signer whose identity names no ML-DSA key is classical, and one the replay
-//! was given no identity for is unchecked.
+//! key, or a caller's key. A `signer` entry gives only a candidate key, which the cover adopts once a seal of its
+//! signer's own run verifies under it, and with an expected id only one with that id: a line the host put in a part
+//! of the log no MAC of the enclave's binds, an archive's or a copy another signer wrote, is a candidate that never
+//! verifies a seal, so it is never adopted, never conflicts with the identity, and blocks no genuine one, which waits
+//! beside it. A snapshot a replay goes on from carries the keys adopted and the candidates waiting at its checkpoint,
+//! the adopted ones meeting the identity expected (`meets`); a signer whose identity names no ML-DSA key is
+//! classical, and one the replay was given no identity for is unchecked.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -19,7 +23,7 @@ use engine_core::eip712::B256;
 use engine_core::types::{AccountId, Millis};
 use engine_wire::PqPublicKey;
 
-use crate::log::{CheckpointDomain, PqSeal, SignerKey};
+use crate::log::{CheckpointDomain, PqSeal};
 use crate::sequencer::journal::Sealable;
 
 /// What a replay expects of a signer's ML-DSA key, from outside the log.
@@ -41,6 +45,10 @@ pub enum Expected {
 /// a second or so behind its writer, and a log with no seals drops the oldest, which its first seal covers through
 /// the cumulative prefix.
 const HELD: usize = 1 << 16;
+
+/// The most candidate keys the cover holds, the oldest dropped first: a signer writes its `signer` entry right before
+/// its seal, so the genuine one is among the newest when that seal comes.
+pub(crate) const CANDIDATES: usize = 64;
 
 /// A command the cover holds, since the last checkpoint: what a seal over it names, and its sealer.
 #[derive(Clone, Copy, Debug)]
@@ -64,9 +72,12 @@ struct Run {
 #[derive(Default)]
 pub(crate) struct Cover {
     expected: BTreeMap<AccountId, Expected>,
-    /// Keys the log's `signer` entries carry, or the snapshot a replay went on from (`resume`), each meeting its
-    /// signer's expected identity, if any (`meets`).
+    /// Keys adopted: a seal of their signer's verified under each, as a `signer` entry carried it, or the snapshot a
+    /// replay went on from carries it (`resume`), meeting its signer's expected identity, if any (`meets`).
     keys: BTreeMap<AccountId, PqPublicKey>,
+    /// Keys `signer` entries carry that no seal of their signer has verified under yet, oldest first, at most
+    /// `CANDIDATES`, none of a signer with a key adopted.
+    candidates: VecDeque<(AccountId, PqPublicKey)>,
     /// The commands since the last checkpoint and after the last seal over one of them, oldest first.
     held: VecDeque<Held>,
     /// The open run.
@@ -164,7 +175,7 @@ impl Cover {
         &self.sealed_by
     }
 
-    /// Each signer's ML-DSA key, from the log's `signer` entries or the snapshot the replay went on from.
+    /// Each signer's adopted ML-DSA key, from the log's `signer` entries or the snapshot the replay went on from.
     pub(crate) fn keys(&self) -> &BTreeMap<AccountId, PqPublicKey> {
         &self.keys
     }
@@ -227,26 +238,6 @@ impl Cover {
         }
     }
 
-    /// The key a seal of `seal`'s signer is to verify under, for the checks ahead of the replay.
-    pub(crate) fn key_for(&self, seal: &PqSeal) -> Option<PqPublicKey> {
-        self.key(&seal.signer).cloned()
-    }
-
-    /// Takes a `signer` entry: its key, once it meets the identity expected of its signer (`meets`).
-    /// Error cases:
-    /// - the key does not decode or does not meet the identity, or the replay holds another key for the signer
-    pub(crate) fn signer(&mut self, entry: &SignerKey) -> anyhow::Result<()> {
-        let key = entry.key()?;
-        if let Some(expected) = self.expected.get(&entry.signer) {
-            meets(&entry.signer, expected, &key).with_context(|| format!("the signer entry of {}", entry.signer))?;
-        }
-        if let Some(known) = self.keys.get(&entry.signer) {
-            ensure!(*known == key, "the log carries two ML-DSA keys for {}", entry.signer);
-        }
-        self.keys.insert(entry.signer, key);
-        Ok(())
-    }
-
     /// Takes a command at `seq`, sealed by `sealer` in `domain`, whose seal link is `link` and stamp `ts`, ending the
     /// open run first when the command is another signer's or has no seal.
     /// Error cases:
@@ -301,8 +292,8 @@ impl Cover {
         Ok(())
     }
 
-    /// Takes `seal`, whose signature `verified` says verified under the key `key_for` gave, or `None` when no key
-    /// was known to check it under.
+    /// Takes `seal`, whose signature `verified` says verified under the key `key_for` gave, with that key, or `None`
+    /// when no key was known to check it under; a seal that stands adopts that key, when a candidate (`adopt`).
     /// Error cases:
     /// - it names a deployment other than `domain`, a command not since the last checkpoint or not its signer's, a
     ///   link or prefix other than the replay's, or a previous seal other than its signer's last
@@ -311,7 +302,7 @@ impl Cover {
         &mut self,
         seal: &PqSeal,
         domain: Option<CheckpointDomain>,
-        verified: Option<anyhow::Result<()>>,
+        verified: Option<(PqPublicKey, anyhow::Result<()>)>,
     ) -> anyhow::Result<()> {
         let named = || format!("the pq seal of seq {} by {}", seal.seq, seal.signer);
         ensure!(domain.is_none_or(|domain| domain == seal.domain), "{} names another deployment", named());
@@ -336,9 +327,16 @@ impl Cover {
             previous
         );
         match verified {
-            Some(result) => result.with_context(named)?,
+            Some((key, result)) => {
+                result.with_context(named)?;
+                self.adopt(seal.signer, key);
+            }
             None if self.requires(&seal.signer) => {
-                bail!("{} has no ML-DSA key to verify under: the log carries no signer entry for it", named())
+                bail!(
+                    "{} has no ML-DSA key to verify under: the log carries no signer entry for it that meets the identity \
+                     expected of it",
+                    named()
+                )
             }
             None => {
                 self.unchecked += 1;
@@ -430,7 +428,9 @@ impl Cover {
     /// follower holds its entries past its last seal as provisional from then on, and before then takes them as a
     /// release from before the seals wrote them.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
-        self.sealed_by.contains_key(signer) || self.keys.contains_key(signer)
+        self.sealed_by.contains_key(signer)
+            || self.keys.contains_key(signer)
+            || self.candidates.iter().any(|(by, _)| by == signer)
     }
 }
 
@@ -443,29 +443,8 @@ fn uncovered(signer: &AccountId, (first, last): (u64, u64)) -> anyhow::Error {
     )
 }
 
-/// Whether `key` meets `expected`, the identity expected of `signer` from outside the log: the expected key itself,
-/// or a key with the expected id, and for a classical identity none at all.
-/// Error cases:
-/// - `key` is another key than the expected one, or its id another than the expected id
-/// - the identity names no ML-DSA key
-fn meets(signer: &AccountId, expected: &Expected, key: &PqPublicKey) -> anyhow::Result<()> {
-    match expected {
-        Expected::Key(expected) | Expected::Own(expected) => ensure!(
-            key == expected,
-            "ML-DSA key 0x{} of {signer} is not the expected 0x{}",
-            hex::encode(key.key_id()),
-            hex::encode(expected.key_id())
-        ),
-        Expected::KeyId(id) => ensure!(
-            key.key_id() == *id,
-            "ML-DSA key 0x{} of {signer} is not the expected 0x{}",
-            hex::encode(key.key_id()),
-            hex::encode(id)
-        ),
-        Expected::Classical => bail!("{signer} has an ML-DSA key, which its identity names none of"),
-    }
-    Ok(())
-}
+mod keys;
+use keys::meets;
 
 #[cfg(test)]
 mod tests;

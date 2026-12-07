@@ -146,8 +146,8 @@ impl Replay {
         let mut origin = crate::sequencer::origin::Origin::new(Some(domain), trusted_signer);
         origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
         // Each signer's last seal through the checkpoint and its ML-DSA key, when the cache carries the replay state.
-        let (sealed_by, keys) = match &carried {
-            Some(carried) => (carried.sealed_by.clone(), carried.decoded_keys()?),
+        let (sealed_by, keys, candidates) = match &carried {
+            Some(carried) => (carried.sealed_by.clone(), carried.decoded_keys()?, carried.decoded_candidates()?),
             None => Default::default(),
         };
         origin.resume_cover(
@@ -156,6 +156,7 @@ impl Replay {
             sealed_by,
             keys,
         )?;
+        origin.resume_candidates(candidates);
         let requires_checkpoint_gate = checkpoint.parent.is_some();
         // The base's prefix is authenticated with the snapshot: with no command after it, a member's
         // status at the base's seq still has a prefix to match.
