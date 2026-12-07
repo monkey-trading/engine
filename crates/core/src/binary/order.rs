@@ -183,16 +183,12 @@ impl Engine {
         }
         self.house_cash -= cash;
         let market = self.markets.get_mut(&req.market).expect("checked above");
-        // The exit's convention: yes held at entry 0 and no at entry 1.
-        market.client_qty = booking.book.yes - booking.book.no;
-        market.client_cost = -booking.book.no;
+        market.set_strike_book(booking.book);
         if booking.after.qty.is_zero() {
             market.binary_holders.remove(&req.account);
         } else {
             market.binary_holders.insert(req.account);
         }
-        market.binary_yes_paid = booking.book.yes_paid;
-        market.binary_no_paid = booking.book.no_paid;
         self.record_binary(req.account, req.market);
         Ok(BinaryFilled {
             account: req.account,

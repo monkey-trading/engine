@@ -242,12 +242,13 @@ async fn dev_scenario_binary_options_list_trade_refuse_and_settle_through_the_si
     wait_until(&node, daily_expiry - 31 * MINUTE_MS).await;
     let before = node.state.query(move |engine| engine.accounts()[&account].balance).await.unwrap();
     price(&node, BTC, &settle).await;
-    let mut events = Vec::new();
+    let (mut events, mut priced) = (Vec::new(), Vec::new());
     while node.clock.now_ms() < daily_expiry {
-        // The tick at the expiry settles the strikes.
+        // The tick at the expiry settles the strikes; no price does, the one at the expiry included.
         events.extend(tick(&node, 1_000).await);
-        events.extend(price(&node, BTC, &settle).await);
+        priced.extend(price(&node, BTC, &settle).await);
     }
+    assert!(!priced.iter().any(|event| matches!(event, Event::BinarySettled(_))), "{priced:?}");
     let settled: Vec<&BinarySettled> = events
         .iter()
         .filter_map(|event| match event {

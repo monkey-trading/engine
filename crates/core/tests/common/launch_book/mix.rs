@@ -3,6 +3,7 @@
 
 use engine_core::account::Account;
 use engine_core::fixed::Rounding;
+use engine_core::params::Rollover;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Millis};
 use engine_core::volume_tier::TierMargin;
@@ -66,6 +67,8 @@ pub struct Mix {
     pub binaries: bool,
     /// Markets listed with a weekend margin, which the production genesis gives none (`WEEKEND_MARGINS`).
     pub weekend_margins: Vec<(MarketId, i64)>,
+    /// The daily rollover's time in place of the genesis's.
+    pub rollover: Option<Rollover>,
 }
 
 /// The time origin and epoch length a case that closes a period or an epoch sets: the deployment's
@@ -121,6 +124,7 @@ impl Mix {
             always_open: false,
             binaries: false,
             weekend_margins: Vec::new(),
+            rollover: None,
         }
     }
 }

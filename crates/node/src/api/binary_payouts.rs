@@ -1,7 +1,7 @@
 //! `GET /v1/accounts/{address}/binary-payouts/{seq}`: from `V107`, an account's payout at each binary strike the
-//! command at `seq` settled, with the path from its leaf to the root that strike's `binary_settled` logs, so a client
-//! checks the `binary_payout` rows its history lists against the public log without the other holders' rows. The
-//! node answers from the derived rows as the financing read does (`financing::derived_view`).
+//! command at `seq` paid holders of, with the path from its leaf to the root that command's `binary_settled` for the
+//! strike logs, so a client checks the `binary_payout` rows its history lists against the public log without the
+//! other holders' rows. The node answers from the derived rows as the financing read does (`financing::derived_view`).
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -17,7 +17,7 @@ use crate::api::{ApiError, ApiResult, ApiState};
 use crate::history::derived::Derived;
 use crate::log::Offset;
 
-/// An account's payouts at the strikes one command settled.
+/// An account's payouts at the strikes one command paid holders of.
 #[derive(Debug, Serialize)]
 pub struct BinaryPayoutsView {
     pub seq: u64,
@@ -35,11 +35,10 @@ pub struct SettlementView {
     pub proof: Option<BinaryPayoutProof>,
 }
 
-/// `address`'s payout at each strike the command at `seq` settled, with its proofs.
+/// `address`'s payout at each strike the command at `seq` paid holders of, with its proofs.
 /// Error cases:
 /// - the address is malformed
-/// - the command is not durable, settled no strike that anyone held, or its rows are neither kept nor stored as
-///   the log holds them
+/// - the command is not durable, paid no holder, or its rows are neither kept nor stored as the log holds them
 pub async fn binary_payouts(
     State(s): State<ApiState>,
     Path((address, seq)): Path<(String, u64)>,

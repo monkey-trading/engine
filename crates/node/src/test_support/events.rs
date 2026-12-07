@@ -444,6 +444,7 @@ pub fn every_event() -> Vec<Event> {
             holders: 1,
             paid: amount,
             payouts_root: B256::repeat_byte(4),
+            remaining: 2,
         }),
         BinaryPayoutRow { account, market: 1 << 30, qty: amount, payout: amount }.event(),
     ]);

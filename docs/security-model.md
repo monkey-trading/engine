@@ -1454,6 +1454,11 @@ What the engine guarantees:
   to price it. A window missing the index for more than a sixth of its length, or all of it, voids every strike of
   the expiry and refunds each holder what it paid. After the cut-off, 45 minutes before expiry, nothing trades, so
   the operator's level cannot move a price a trader can still deal at.
+- The expiry's holders are paid by the `tick` commands from the expiry, at most 50,000 a command, so a price or an
+  order sequenced while an expiry is being paid waits behind one such batch at most. A strike whose holders are not
+  all paid stays listed, its market counting only the holdings left, and from the first of those ticks it is marked
+  at what a yes contract pays, 1 or 0, so the house's net asset value and the exit value a holding not yet paid at its
+  payout, whichever tick pays it.
 
 Limits:
 
@@ -1478,7 +1483,10 @@ Limits:
 - The vault's exit and the house's net asset value value a held bet at the yes price's mid, not at the price it
   would sell back at, because a holding's position leaf carries one mark and the vault's contract is unchanged. An
   exit happens only after the system has stopped, so the half of the spread between the two cannot be traded
-  against, and the difference is at most that half spread on each contract held.
+  against, and the difference is at most that half spread on each contract held. A void expiry's strikes keep their
+  last mark while their refunds are paid, so an exit from a checkpoint between two of those ticks values a holding not
+  yet refunded at that mark rather than at what its holder paid, and for those few ticks the house's net asset value
+  counts it at that mark too.
 
 ## Senior notes
 

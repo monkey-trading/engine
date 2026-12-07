@@ -39,6 +39,7 @@ pub use params::{
 pub use payouts::{BinaryPayoutProof, BinaryPayoutRow, PayoutsTree};
 pub use reads::{BinaryCapacity, BinaryStanding};
 pub use schedule::{EXPIRY_HOUR, is_expiry, next_expiry};
+pub use settle::MAX_BINARY_PAYOUTS_PER_COMMAND;
 pub use spec::{BINARY_ID_BASE, BinarySpec};
 pub use vol::VolChange;
 

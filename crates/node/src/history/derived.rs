@@ -1,13 +1,14 @@
 //! The rows a command derives and the log does not carry (`Engine::take_derived`): from `V80` a
 //! rollover's `financing` row per position, which its logged `financing_applied` covers, and from `V107` a
-//! settled strike's `binary_payout` row per holder, which its logged `binary_settled` covers. The newest
-//! commands' rows stay in memory (`DerivedRows`): the sequencer keeps each command's as it applies it,
-//! recovery's replay seeds them, the history index takes a command's rows from them, and the financing and
-//! payout reads prove an account's rows against the logged roots from them. They are kept for a week of
-//! rollovers and settlements, so an index that falls behind by up to that, as a rotation member's does between its
-//! turns, or one that restarts, finds them in memory. The history writes each command's rows to disk as
-//! it takes them (`RowsStore`), for its retention, as does a member's replica as it follows, so the reads prove
-//! an older row from there and an index resuming from an older turn finds its rows there.
+//! `binary_payout` row per holder a command pays at a strike's settlement, which its logged `binary_settled` for the
+//! strike covers. The newest commands' rows stay in memory (`DerivedRows`): the sequencer keeps each command's as it
+//! applies it, recovery's replay seeds them, the history index takes a command's rows from them, and the financing
+//! and payout reads prove an account's rows against the logged roots from them. They are kept for the newest
+//! `RETAINED` commands that derive rows, a week of rollovers and settlements while each expiry is paid by one command
+//! and less when an expiry's holders take several, so an index that falls behind by up to that, as a rotation
+//! member's does between its turns, or one that restarts, finds them in memory. The history writes each command's
+//! rows to disk as it takes them (`RowsStore`), for its retention, as does a member's replica as it follows, so the
+//! reads prove an older row from there and an index resuming from an older turn finds its rows there.
 //! A command the index reads back from the log once its rows are gone takes them from that store, or
 //! else from a replay of the log of its own (`Deriver`), from the newest daily snapshot before it the node
 //! holds, or from genesis, which a stop ends and which pages a Warning.
@@ -37,8 +38,9 @@ pub(crate) use start::{apply_logged, engine_from, goes_on};
 mod store;
 pub(crate) use store::RowsStore;
 
-/// How many commands' derived rows stay in memory: a week of daily rollovers and daily settlements, about 21 MB a
-/// rollover at the launch book's 440k positions and 6 MB a settlement at 100k holdings.
+/// How many commands' derived rows stay in memory: a week of daily rollovers and daily settlements while each expiry
+/// is paid by one command, about 21 MB a rollover at the launch book's 440k positions and at most 3 MB a command paying
+/// binary holders, which pays at most `MAX_BINARY_PAYOUTS_PER_COMMAND`, 50k.
 pub(crate) const RETAINED: usize = 16;
 
 /// One command's derived rows, shared without a copy.
