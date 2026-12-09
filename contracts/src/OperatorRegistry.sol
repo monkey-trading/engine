@@ -7,7 +7,9 @@ import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {LogHeads} from "./LogHeads.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
+import {InputRecords} from "./InputRecords.sol";
 import {Staking} from "./Staking.sol";
+import {TurnHolding} from "./TurnHolding.sol";
 
 /// @dev The vault the liveness clock reads: the registry asks it when a checkpoint last posted.
 interface IVault {
@@ -52,8 +54,11 @@ interface IVault {
 /// move the registry to another vault and schedule (`setCustody`). The operator in effect, a candidate
 /// elected and waiting to take effect, and a member holding a turn cannot leave. A candidate registers
 /// an admin key only with that key's EIP-712 authorization, so no one can reserve a key the candidate
-/// advertised before it registers.
-contract OperatorRegistry {
+/// advertised before it registers. A candidate's self-bond counts as the staking contract locks it now, so a
+/// slash of it below the minimum leaves the candidate unqualified. `RotationChanged`, `Elected` and
+/// `OperatorInstalled`, the events the engine mirrors, are counted and hashed as they are emitted
+/// (`InputRecords`). The walk behind `holdsTurn` runs in a `TurnHolding` the registry deploys.
+contract OperatorRegistry is InputRecords {
     /// @notice The election's adjustable values; the timelock changes them within deployment bounds.
     struct Parameters {
         /// @notice Election epoch length, in seconds.
@@ -167,16 +172,11 @@ contract OperatorRegistry {
     uint256 private constant BPS = 10_000;
     uint256 private constant MAX_HOSTNAME_BYTES = 253;
     uint256 private constant MAX_ENDPOINT_BYTES = 512;
-    /// @dev `OperatorSchedule.Turn.reason` for a promotion.
-    uint8 private constant PROMOTED = 2;
-
-    /// @dev How many drawn turns back from the turn in effect `holdsTurn` walks: as far as a member
-    /// taking a turn looks for the keys (the node's `SOURCE_LOOKBACK`), a week of turns no member took,
-    /// past which the governance fallback applies.
-    uint256 private constant HOLDER_LOOKBACK = 7;
-
     /// @notice The staking contract this registry deployed, whose delegations vote.
     Staking public immutable staking;
+
+    /// @notice The contract this registry deployed to walk `holdsTurn`.
+    TurnHolding public immutable turnHolding;
 
     /// @notice The deployment's timelock.
     TimelockController public immutable governance;
@@ -352,6 +352,7 @@ contract OperatorRegistry {
         parameters = parameters_;
         governance = governance_;
         staking = new Staking(monkey_, cooldownSeconds_, epochSeconds_);
+        turnHolding = new TurnHolding();
         bytes32 release = _release(initial.launchDigest, initial.configHash);
         current = Operator(initial.adminKey, initial.adminKey, release, uint64(block.timestamp));
         releaseOwner[release] = initial.adminKey;
@@ -606,6 +607,7 @@ contract OperatorRegistry {
         }
         rotationSwitch = enabled;
         emit RotationChanged(enabled, cancelled);
+        _recordInput(RotationChanged.selector, abi.encode(enabled, cancelled));
     }
 
     /// @notice Sets the parameters, each within the bounds fixed at deployment, and, with a schedule
@@ -641,11 +643,7 @@ contract OperatorRegistry {
         if (pending.effectiveAt != 0) return epoch;
         address winner = _winner(p);
         if (winner == address(0)) return epoch;
-        Candidate storage elected = candidates[winner];
-        uint64 effectiveAt = uint64(block.timestamp + NOTICE + p.finalityMargin);
-        pending = Election(epoch, winner, elected.adminKey, elected.release, effectiveAt, false);
-        source = _source();
-        emit Elected(epoch, winner, elected.adminKey, elected.release, effectiveAt);
+        _elect(epoch, winner, p, false);
     }
 
     /// @notice Promotes the top eligible standby after the liveness timeout: anyone may call once
@@ -674,11 +672,19 @@ contract OperatorRegistry {
         epoch = openEpoch + uint64(elapsed);
         openEpoch = epoch + 1;
         openEpochStart = uint64(block.timestamp);
-        Candidate storage promoted = candidates[standby];
+        _elect(epoch, standby, p, true);
+    }
+
+    /// @dev Makes `candidate` the pending operator from `epoch`, taking effect seven days plus `p`'s finality
+    /// margin from now, a promotion when `promoted`, with the operator it replaces as the handover source.
+    function _elect(uint64 epoch, address candidate, Parameters memory p, bool promoted) private {
+        Candidate storage elected = candidates[candidate];
+        (address adminKey, bytes32 release) = (elected.adminKey, elected.release);
         uint64 effectiveAt = uint64(block.timestamp + NOTICE + p.finalityMargin);
-        pending = Election(epoch, standby, promoted.adminKey, promoted.release, effectiveAt, true);
+        pending = Election(epoch, candidate, adminKey, release, effectiveAt, promoted);
         source = _source();
-        emit Elected(epoch, standby, promoted.adminKey, promoted.release, effectiveAt);
+        emit Elected(epoch, candidate, adminKey, release, effectiveAt);
+        _recordInput(Elected.selector, abi.encode(epoch, candidate, adminKey, release, effectiveAt));
     }
 
     /// @notice Installs `candidate` with `adminKey` as the operator in effect, running the release
@@ -705,6 +711,7 @@ contract OperatorRegistry {
         current = Operator(candidate, adminKey, release, uint64(block.timestamp));
         delete source;
         emit OperatorInstalled(candidate, adminKey, release);
+        _recordInput(OperatorInstalled.selector, abi.encode(candidate, adminKey, release));
     }
 
     /// @notice The operator in effect: the member of the schedule's turn while it names one, else
@@ -771,53 +778,12 @@ contract OperatorRegistry {
     }
 
     /// @notice Whether `candidate` holds a turn of the schedule, or may hold the keys the turn in
-    /// effect's member takes; `deregister` refuses such a member while turns run. Before any turn
-    /// starts, and once the registry has named an operator of its own after the turn in effect ended, a
-    /// member of the last drawn turn holds one. Otherwise, a member that held any assignment of the turn in
-    /// effect or of the last drawn turn; the candidate the release whose enclave holds the keys belongs to
-    /// (`LogHeads.freshRelease`, `releaseOwner`), none while the newest head was signed before
-    /// `registryTurn` began; and, walking back from the turn in effect, the members of the turn drawn
-    /// before each turn that
-    /// may hold the keys: once a head latched that earlier turn's latest assignment, or it is a promotion,
-    /// only its member, and the walk ends; otherwise any member that held an assignment of it, which a take
-    /// before a skip leaves the keys with, the later turn's source among them, and the walk goes on to it,
-    /// since no member took the keys from its source. The walk stops, and the source of the last turn it
-    /// reached may hold the keys, at the first drawn turn, where the registry named an operator of its own
-    /// after the earlier turn ended, by an installation or an election while rotation was off, and
-    /// `HOLDER_LOOKBACK` turns back. False without a schedule.
+    /// effect's member takes; `deregister` refuses such a member while turns run. `TurnHolding.holdsTurn` walks
+    /// the turns. False without a schedule.
     function holdsTurn(address candidate) public view returns (bool) {
         OperatorSchedule turns = schedule;
         if (address(turns) == address(0)) return false;
-        (uint64 turn, OperatorSchedule.Turn memory named) = turns.turnAt(uint64(block.timestamp));
-        if (_held(turns, turns.lastDrawnTurn(), candidate)) return true;
-        if (turn == 0 || _namedAfter(turns, turn)) return false;
-        if (_held(turns, turn, candidate)) return true;
-        LogHeads heads = turns.logHeads();
-        bytes32 release = heads.freshRelease();
-        if (release != 0 && releaseOwner[release] == candidate) return true;
-        for (uint256 back = 0;; ++back) {
-            turn = named.prior;
-            // Short of a stop, the registry named the earlier turn's member at the draw, so the source
-            // held an assignment of it.
-            if (back == HOLDER_LOOKBACK || turn == 0 || _namedAfter(turns, turn)) {
-                return candidate == named.source;
-            }
-            named = turns.turnOf(turn);
-            (uint64 latchedAt,,,,) = heads.latches(turn, named.position);
-            if (latchedAt != 0 || named.reason == PROMOTED) return candidate == named.candidate;
-            if (_held(turns, turn, candidate)) return true;
-        }
-    }
-
-    /// @dev Whether the registry named an operator of its own after `turn` of `turns` ended, by an
-    /// installation or an election while rotation was off.
-    function _namedAfter(OperatorSchedule turns, uint64 turn) private view returns (bool) {
-        return current.since >= turns.boundary(turn + 1);
-    }
-
-    /// @dev Whether `candidate` held any assignment of `turn` in `turns`.
-    function _held(OperatorSchedule turns, uint64 turn, address candidate) private view returns (bool) {
-        return turns.heldTurn(turn, candidate);
+        return turnHolding.holdsTurn(turns, current.since, candidate);
     }
 
     /// @dev `vault_`'s signer, zero once the guardian has retired it.
@@ -1088,10 +1054,11 @@ contract OperatorRegistry {
         return cast != 0 && cast * BPS >= uint256(p.eligibilityBps) * base && _qualified(candidate, p);
     }
 
-    /// @dev Whether registered `candidate`'s release is approved and its self-bond at the minimum under `p`.
+    /// @dev Whether registered `candidate`'s release is approved and the self-bond the staking contract locks for
+    /// it now at the minimum under `p`.
     function _qualified(address candidate, Parameters memory p) private view returns (bool) {
-        Candidate storage registered = candidates[candidate];
-        return registered.bond >= p.minSelfBond && releaseApproved[keccak256(abi.encode(candidate, registered.release))];
+        return staking.lockedBond(candidate) >= p.minSelfBond
+            && releaseApproved[keccak256(abi.encode(candidate, candidates[candidate].release))];
     }
 
     /// @dev Tells the schedule, if one is named, that `candidate` may hold a promotable standby key again.
