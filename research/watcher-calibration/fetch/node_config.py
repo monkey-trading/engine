@@ -1,0 +1,85 @@
+"""Writes the config of the dev node whose log the recordings are compared with.
+
+It is `config/dev.toml` with the crypto markets priced from the live venues exactly as production connects to them
+(`config/release/production.toml`): Coinbase on Advanced Trade and Exchange, Kraken on two connections, BTC-USD,
+ETH-USD and SOL-USD. SOL-USD is added as market 3 on ETH-USD's dev terms, with production's price rule
+(`max_age_ms` 1000, `max_divergence_bps` 25, `min_sources` 2) and close-spread ceiling. The node's own files go
+under `<data dir>`, its API and metrics on ports no other dev node uses, segments of 10,000 commands, and its
+history index keeps two days.
+
+Usage: python -I fetch/node_config.py <config/dev.toml> <out config> <data dir>
+Then:  engine run --config <out config>
+"""
+
+import re
+import sys
+
+CRYPTO = '[{ market = 1, symbol = "%s" }, { market = 2, symbol = "%s" }, { market = 3, symbol = "%s" }]'
+CONNECTIONS = f'''[[feeds.venues.connections]]
+venue = "coinbase"
+url = "wss://advanced-trade-ws.coinbase.com"
+symbols = {CRYPTO % ("BTC-USD", "ETH-USD", "SOL-USD")}
+
+[[feeds.venues.connections]]
+venue = "kraken"
+url = "wss://ws.kraken.com/v2"
+symbols = {CRYPTO % ("BTC/USD", "ETH/USD", "SOL/USD")}
+
+[[feeds.venues.connections]]
+venue = "coinbase_exchange"
+url = "wss://ws-feed.exchange.coinbase.com"
+symbols = {CRYPTO % ("BTC-USD", "ETH-USD", "SOL-USD")}
+
+[[feeds.venues.connections]]
+venue = "kraken"
+url = "wss://ws.kraken.com/v2?connection=2"
+symbols = {CRYPTO % ("BTC/USD", "ETH/USD", "SOL/USD")}
+
+'''
+
+
+def node_config(text: str, data: str) -> str:
+    def sub(pattern, replacement):
+        nonlocal text
+        text, n = re.subn(pattern, replacement, text, count=1, flags=re.M)
+        if n != 1:
+            raise ValueError(f"dev.toml has no line matching {pattern!r}")
+
+    sub(r'^listen = "127.0.0.1:8080"$', 'listen = "127.0.0.1:18480"')
+    sub(r'^log_dir = "data/dev/log"$', f'log_dir = "{data}/log"')
+    sub(r"^segment_commands = 1000$", "segment_commands = 10000")
+    sub(r"^checkpoint_every = 1000$", "checkpoint_every = 10000")
+    sub(r'^dir = "data/dev/history"$', f'dir = "{data}/history"')
+    sub(r'^retention = "365d"$', 'retention = "2d"')
+    sub(r'^listen = "127.0.0.1:9464"$', 'listen = "127.0.0.1:19480"')
+    sub(r'dir = "data/dev/alerts"', f'dir = "{data}/alerts"')
+    sub(r'^provider = "mock" # "venues" streams live quotes from \[feeds.venues\]$', 'provider = "venues"')
+
+    connections = re.search(
+        r'\[\[feeds\.venues\.connections\]\]\nvenue = "coinbase".*?\n\n\[\[feeds\.venues\.connections\]\]\nvenue = "kraken".*?\n\n',
+        text,
+        flags=re.S,
+    )
+    if not connections:
+        raise ValueError("dev.toml's venue connections are not Coinbase then Kraken")
+    text = text[: connections.start()] + CONNECTIONS + text[connections.end() :]
+
+    eth = re.search(r'\[\[genesis\.markets\]\]\nid = 2\nsymbol = "ETH-USD"\n.*?\n\n', text, flags=re.S)
+    if not eth:
+        raise ValueError("dev.toml lists no ETH-USD market 2")
+    sol = eth.group(0).replace('id = 2\nsymbol = "ETH-USD"', 'id = 3\nsymbol = "SOL-USD"')
+    sol = re.sub(r'house_cap_floor = "\d+"', 'house_cap_floor = "100000"', sol)
+    text = text[: eth.end()] + sol + text[eth.end() :]
+
+    ceiling = "[[genesis.close_spread_ceilings]]\nmarket = 2\nmax_close_spread_bps = 30\n\n"
+    if text.count(ceiling) != 1:
+        raise ValueError("dev.toml has no single close-spread ceiling for market 2")
+    return text.replace(ceiling, ceiling + "[[genesis.close_spread_ceilings]]\nmarket = 3\nmax_close_spread_bps = 30\n\n")
+
+
+if __name__ == "__main__":
+    source, out, data = sys.argv[1:4]
+    with open(source) as fh:
+        config = node_config(fh.read(), data)
+    with open(out, "w") as fh:
+        fh.write(config)

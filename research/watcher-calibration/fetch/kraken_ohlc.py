@@ -1,0 +1,56 @@
+"""Saves Kraken's one-minute candles for BTC, ETH and SOL against USD while they are still published.
+
+Kraken's public OHLC endpoint serves only the newest 720 intervals, twelve hours of one-minute candles, so a
+reference rule that reads them cannot look further back (`derive/references.py`). Run every few hours beside the
+recording, this keeps every minute of the recorded week for comparison.
+
+Usage: python -I fetch/kraken_ohlc.py <out dir>
+
+Writes `kraken-ohlc-<pair>-<unix s>.json.gz`, the endpoint's answer as received, once it parses as the documented
+shape: `result[<pair>]` a list of `[time, open, high, low, close, vwap, volume, count]` rows with positive prices.
+"""
+
+import gzip
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+PAIRS = ("XBTUSD", "ETHUSD", "SOLUSD")
+URL = "https://api.kraken.com/0/public/OHLC?pair={pair}&interval=1"
+
+
+def fetch(pair: str) -> bytes:
+    request = urllib.request.Request(URL.format(pair=pair), headers={"User-Agent": "research-recorder"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        body = response.read(16 * 2**20)
+    msg = json.loads(body)
+    if msg.get("error"):
+        raise ValueError(f"{pair}: {msg['error']}")
+    rows = [v for k, v in msg["result"].items() if k != "last"][0]
+    if not rows or any(float(r[1]) <= 0 or float(r[4]) <= 0 or len(r) != 8 for r in rows):
+        raise ValueError(f"{pair}: unexpected rows")
+    return body
+
+
+def main(out: Path):
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = int(time.time())
+    for pair in PAIRS:
+        for attempt in range(5):
+            try:
+                body = fetch(pair)
+                break
+            except (OSError, ValueError, KeyError, IndexError) as error:
+                print(f"{pair}: {error}", file=sys.stderr)
+                time.sleep(10 * (attempt + 1))
+        else:
+            continue
+        with gzip.open(out / f"kraken-ohlc-{pair}-{stamp}.json.gz", "wb") as fh:
+            fh.write(body)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
