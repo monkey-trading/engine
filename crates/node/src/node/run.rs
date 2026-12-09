@@ -133,8 +133,20 @@ pub(crate) async fn run_with_cpu(
                 let chain_read = &mut chain_read;
                 let (metrics, clock) = (metrics.clone(), clock.clone());
                 let start = (&start, &kept);
-                serve_node(&cfg, metrics, clock, &mut routing, cpu, start, &delivered, chain_read, replica, handed)
-                    .await
+                // On the heap, as the node's own future: no frame of the start holds the future of its callee.
+                Box::pin(serve_node(
+                    &cfg,
+                    metrics,
+                    clock,
+                    &mut routing,
+                    cpu,
+                    start,
+                    &delivered,
+                    chain_read,
+                    replica,
+                    handed,
+                ))
+                .await
             },
         )
         .await
