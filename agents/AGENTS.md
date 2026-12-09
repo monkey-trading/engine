@@ -1682,12 +1682,13 @@ an index: load only the rule whose hint matches the current action.
   frames with their chain points at the times they arrived, and refused tampering, replay, gaps, points
   removed past their deadline, a swapped point and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
   the enclave key lifecycle scenario on Anvil (keys only for the vault's current release,
-  registration of new keys, a restart with a withdrawal outstanding, a refused start without the
+  registration of new keys as the signer pair the timelock installs, a restart with a withdrawal outstanding, a refused start without the
   sealed file, an edited config, an upgrade, the superseded release refused, and named again, a second
   copy, the attested ML-DSA key the same throughout);
-  `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal,
+  `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal, on both halves of each signature with an altered,
+  stripped or swapped ML-DSA half refused,
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
-  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, a holder's senior notes included, from the stopped node's
+  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts

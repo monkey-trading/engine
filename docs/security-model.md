@@ -2087,8 +2087,8 @@ pair holds while either half holds.
   epoch's pair, the enclave's address and its ML-DSA-65 key's id, and takes a checkpoint or pays a
   withdrawal only when the ECDSA signature recovers the epoch's address and then the ML-DSA signature
   verifies under the epoch's key, as [the vault's governance](#the-vaults-governance) describes. A
-  trading server refuses to start under a vault whose signer epoch names its address with another key
-  id, as `signer_unregistered`. `engine replay --custody-config` with the signer's key from `--pq-key`
+  trading server whose vault names its address with another key id serves only its attestation, under
+  `signer_unregistered`, as it does for another address, until the timelock installs its pair. `engine replay --custody-config` with the signer's key from `--pq-key`
   checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, refuses one that
   fails or is missing, and reports the newest checkpoint's verdict.
 - **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every

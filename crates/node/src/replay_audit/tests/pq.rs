@@ -28,7 +28,7 @@ async fn each_half_is_held_to_its_epochs_key_and_the_newest_checkpoint_is_report
 #[tokio::test]
 async fn a_stripped_or_swapped_half_refuses_the_replay_naming_its_entry() {
     let second = Fixture::new("audit-pq-seq").parent().seq;
-    let cases: [(&str, fn(&mut Vec<LogEntry>), String); 3] = [
+    let cases: [(&str, Tamper, String); 3] = [
         (
             "stripped",
             |entries| checkpoints(entries).pop().unwrap().pq_signature = None,
@@ -100,6 +100,9 @@ fn a_checkpoint_past_the_vaults_is_held_to_the_epoch_in_force() {
 }
 
 // ── Helpers ──
+
+/// A change to a log's entries.
+type Tamper = fn(&mut [LogEntry]);
 
 async fn check(fixture: &Fixture) -> anyhow::Result<PqReport> {
     pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.current.pq_public_key())).await
