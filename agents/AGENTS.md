@@ -138,7 +138,9 @@ an index: load only the rule whose hint matches the current action.
   after its turn's end applies while no later turn is in effect, and from `V72` the set of a refused draw is kept for it, `tests/daily_turns/late_promotion.rs`; from `V73` a set is forgotten by the staking mirror's completed block time, `tests/daily_turns/lagging_mirror.rs`; the
   development-only `short-turns` feature makes a turn five minutes, its draw lead one turn and a set's
   notice one turn (`turns::TURN_MS`, `tests/short_turns.rs`), and a `production` node build refuses it), MONKEY emissions (`emissions.rs`: fixed ten-minute budgets
-  shared by gross realised loss magnitudes from V43, net before it, halvings, and cumulative entitlements) and MONKEY staking with
+  shared by gross realised loss magnitudes from V43, net before it, halvings, and cumulative entitlements; what it finalises by
+  each time, which the minter's limit reads, in `tests/fixtures/emissions_released.json`, held to the engine by
+  `tests/emissions_released.rs`) and MONKEY staking with
   USDC distributions (`staking.rs`: stake mirroring, V27 authenticated identities and completed scan
   anchors, epoch closes at NAV above a liquidity floor, from `V47` a fifth to the operator in effect while rotation is on, from `V50` split by time in office (`staking/office.rs`), from `V70` cut by a proven fault's haircut, which starts at the recorded penalty and falls linearly to nothing, the withheld part going to stakers (`operator_faults.rs`), from `V75` a client's unfinalised deposit counted as its own cash, reserving only what its reversal would leave unpaid, and an epoch closed only once the mirror's finalised frontier has passed its end, within a day of it, `tests/staking/unfinalised_deposits.rs` and `tests/staking/mirror_frontier.rs`, from `V83` each such epoch closed in turn however late, none skipped, and the operator's share split by time in office to the epoch's end, the next counted from it, `tests/staking/held_closes.rs`, cumulative distributions proven on chain; `Engine::distributable_excess` in `staking/excess.rs` reads what a close would distribute),
   from `V89` bug bounty awards (`awards.rs`: an award approved only by a passed normal vote's `ApproveAward`, at the
@@ -911,12 +913,15 @@ an index: load only the rule whose hint matches the current action.
   The constructor takes the token, the signer, an existing OpenZeppelin timelock with a nonzero
   delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,
-  MONKEY's only minter for good, takes the timelock and the engine's initial MONKEY emission period
-  budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys: `claimEmissions` mints an account's
+  MONKEY's only minter for good, takes the timelock, the engine's initial MONKEY emission period
+  budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys, and the emission schedule's start in seconds:
+  `claimEmissions` mints an account's
   entitlement, proven against a `claimRoot` of the vault the timelock named (`setVault`: a vault under the
   same timelock, moved to another only once the guardian has retired the current one's signer), less what it already minted
   the account across every vault it followed (`test/MonkeyMinter.t.sol`, `test/MonkeyMinterMove.t.sol`
-  and `test/MonkeyMinterInvariant.t.sol`). `src/Staking.sol` holds
+  and `test/MonkeyMinterInvariant.t.sol`), refusing (`PastReleased`) a claim that takes the token's supply past
+  `released(block.timestamp)`, the budgets of the periods ended by then, which `test/MonkeyMinterReleased.t.sol`
+  holds to the engine's `crates/core/tests/fixtures/emissions_released.json`. `src/Staking.sol` holds
   MONKEY staked for USDC distributions, enforces the unstake cooldown — the constructor refuses a
   cooldown shorter than the engine's epoch, the lock-up that prices jumping in just before a
   snapshot — and emits the events the engine mirrors; `claimDistribution` pays an account the USDC
@@ -1411,6 +1416,9 @@ an index: load only the rule whose hint matches the current action.
   a clean restart accepts, a log cut below the posted head is refused with Critical `log_rollback`
   naming the range, and a second copy on the same key posting an overtaking head freezes sequencing;
   `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil;
+  `dev-minter-released.sh`, the minter's limit on released emissions on Anvil: a stand-in vault's root proving more
+  MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
+  pays, and the refused one pays once the periods that release it end;
   `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil;
   `dev-launch-values.sh`, the launch values scenario on Anvil: the vault, token, timelock and staking
   contract deploy from `ops/runbooks/production-deployment.toml`, and the node's `InitEmissions` and
@@ -1665,7 +1673,7 @@ an index: load only the rule whose hint matches the current action.
   production-build tests), the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
-  test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions and
+  test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
   deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
@@ -2163,6 +2171,9 @@ Run from the repo root:
 - MONKEY emissions dev scenario: `./scripts/dev-monkey-emissions.sh` (starts Anvil, deploys the
   vault and the minter with its token, and drives allocation, halving, a restart, and claims through the real
   sequencer, API, and checkpoint worker; needs Anvil, Forge, and installed Soldeer dependencies)
+- Minter's released emissions dev scenario: `./scripts/dev-minter-released.sh` (starts Anvil, deploys the
+  timelock, a stand-in vault (`test/mocks/ClaimRootStandIn.sol`) and the minter, and claims against roots proving
+  more and less than the schedule has released; needs Anvil, Forge, Cast, and installed Soldeer dependencies)
 - MONKEY staking dev scenario: `./scripts/dev-monkey-staking.sh` (starts Anvil, deploys the vault,
   the minter with its token, and the staking contract, and drives staking mirrored into the engine, an epoch above
   the liquidity floor paying pro-rata in USDC against posted checkpoint roots, an unstake through

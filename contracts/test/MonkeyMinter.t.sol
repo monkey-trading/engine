@@ -3,7 +3,6 @@ pragma solidity 0.8.36;
 
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
-import {ERC20Capped} from "@openzeppelin-contracts/token/ERC20/extensions/ERC20Capped.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
@@ -25,6 +24,8 @@ contract GovernedOnly {
 contract MonkeyMinterTest is GovernanceTest {
     uint256 private constant KEY = 0x1234;
     uint256 private constant BUDGET = 1_000_000;
+    /// 2027-01-01T00:00:00Z, the deployment's emissions start.
+    uint256 private constant START = 1_798_761_600;
     uint8 private constant ENTITLEMENT_LEAF = 8;
 
     Vault private vault;
@@ -41,10 +42,13 @@ contract MonkeyMinterTest is GovernanceTest {
     }
 
     function setUp() public {
+        // Past the schedule's last budget, so these tests claim against the whole of it; the bound's
+        // growth over time is `MonkeyMinterReleased.t.sol`'s.
+        vm.warp(START + 128 * 26_280 * 600);
         governance = _deployGovernance();
         vault =
             new Vault(IERC20(address(1)), vm.addr(KEY), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
-        minter = new MonkeyMinter(governance, BUDGET);
+        minter = new MonkeyMinter(governance, BUDGET, START);
         monkey = minter.monkey();
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
         fixture = vm.readFile(string.concat(vm.projectRoot(), "/../crates/core/tests/fixtures/emissions.json"));
@@ -65,25 +69,25 @@ contract MonkeyMinterTest is GovernanceTest {
 
     function testRefusesABudgetOutsideTheEngineRange() public {
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.InvalidPeriodBudget.selector, 0));
-        new MonkeyMinter(governance, 0);
+        new MonkeyMinter(governance, 0, START);
         uint256 max = minter.MAX_PERIOD_BUDGET();
         assertEq(max, type(uint128).max / (2 * 26_280));
         vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.InvalidPeriodBudget.selector, max + 1));
-        new MonkeyMinter(governance, max + 1);
-        assertEq(new MonkeyMinter(governance, max).monkey().cap(), 2 * 26_280 * max);
+        new MonkeyMinter(governance, max + 1, START);
+        assertEq(new MonkeyMinter(governance, max, START).monkey().cap(), 2 * 26_280 * max);
     }
 
     function testRefusesATimelockWithNoCodeOrNoDelay() public {
         vm.expectRevert(MonkeyMinter.InvalidGovernance.selector);
-        new MonkeyMinter(TimelockController(payable(multisig)), BUDGET);
+        new MonkeyMinter(TimelockController(payable(multisig)), BUDGET, START);
         address[] memory roles = new address[](0);
         TimelockController zeroDelay = new TimelockController(0, roles, roles, address(0));
         vm.expectRevert(MonkeyMinter.InvalidGovernance.selector);
-        new MonkeyMinter(zeroDelay, BUDGET);
+        new MonkeyMinter(zeroDelay, BUDGET, START);
     }
 
     function testOnlyTheTimelockNamesAVaultOfItsOwn() public {
-        MonkeyMinter fresh = new MonkeyMinter(governance, BUDGET);
+        MonkeyMinter fresh = new MonkeyMinter(governance, BUDGET, START);
         vm.expectRevert(MonkeyMinter.UnauthorizedGovernance.selector);
         fresh.setVault(vault);
         vm.expectRevert(MonkeyMinter.UnauthorizedGovernance.selector);
@@ -117,7 +121,7 @@ contract MonkeyMinterTest is GovernanceTest {
     }
 
     function testNothingMintsBeforeTheTimelockNamesAVault() public {
-        MonkeyMinter fresh = new MonkeyMinter(governance, BUDGET);
+        MonkeyMinter fresh = new MonkeyMinter(governance, BUDGET, START);
         post(1, leaf(address(this), 5), false, 0, 0);
         vm.expectRevert(MonkeyMinter.VaultNotSet.selector);
         fresh.claimEmissions(address(this), 5, 1, new bytes32[](0));
@@ -229,9 +233,9 @@ contract MonkeyMinterTest is GovernanceTest {
         minter.claimEmissions(first.account, first.entitled, first.seq, first.siblings);
     }
 
-    function testFuzzSingleLeafTreeClaimsUpToTheCap(address account, uint256 entitled) public {
+    function testFuzzSingleLeafTreeClaimsUpToTheWholeSchedule(address account, uint256 entitled) public {
         vm.assume(account != address(0));
-        entitled = bound(entitled, 1, monkey.cap());
+        entitled = bound(entitled, 1, minter.released(block.timestamp));
         post(1, leaf(account, entitled), false, 0, 0);
         minter.claimEmissions(account, entitled, 1, new bytes32[](0));
         assertEq(monkey.balanceOf(account), entitled);
@@ -242,8 +246,10 @@ contract MonkeyMinterTest is GovernanceTest {
     function testAnEntitlementPastTheCapMintsNothing() public {
         address account = makeAddr("account");
         uint256 cap = monkey.cap();
+        uint256 released = minter.released(block.timestamp);
+        assertLt(released, cap, "the whole schedule rounds below the cap");
         post(1, leaf(account, cap + 1), false, 0, 0);
-        vm.expectRevert(abi.encodeWithSelector(ERC20Capped.ERC20ExceededCap.selector, cap + 1, cap));
+        vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.PastReleased.selector, cap + 1, 0, released));
         minter.claimEmissions(account, cap + 1, 1, new bytes32[](0));
         assertEq(minter.emissionsClaimed(account), 0);
     }

@@ -124,8 +124,9 @@ impl Scenario {
                 .abi_encode();
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
-        let budget = (governance, U256::from(DEV_PERIOD_BUDGET)).abi_encode();
-        let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &budget).await;
+        // The minter's emission schedule is the one the scenario initialises the engine with.
+        let schedule = (governance, U256::from(DEV_PERIOD_BUDGET), U256::from(NOW / 1000)).abi_encode();
+        let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await;
         // The timelock names the vault for the minter, past its two-day delay, before anything is staked.
         let set_vault = setVaultCall { next: vault }.abi_encode();
         let (delay, salt) = (U256::from(172_800), B256::ZERO);

@@ -170,7 +170,7 @@ contract ClaimRootsInvariantTest is GovernanceTest {
         governance = _deployGovernance();
         usdc = new MockUSDC();
         vault = new Vault(usdc, vm.addr(0x1234), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
-        minter = new MonkeyMinter(governance, 1e27);
+        minter = new MonkeyMinter(governance, 1e27, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
         monkey = minter.monkey();
         handler = new ClaimRootsHandler(usdc, vault, minter, governance);

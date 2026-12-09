@@ -18,7 +18,7 @@ contract GuardianTest is WithdrawalTest {
     }
 
     function test_PauseRefusesClaimsAtOnceAndLeavesDepositsCheckpointsAndEmissions() public {
-        MonkeyMinter minter = new MonkeyMinter(governance, 1e18);
+        MonkeyMinter minter = new MonkeyMinter(governance, 1e18, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
         Vault.Withdrawal memory withdrawal = _approval(0, 10e6);
         _postApproval(withdrawal);

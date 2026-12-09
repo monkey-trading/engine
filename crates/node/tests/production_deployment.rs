@@ -179,7 +179,8 @@ fn the_runbooks_commands_carry_the_inputs() {
     for command in [&emissions, &staking_command] {
         assert!(runbook.lines().any(|line| line.trim() == command), "the runbook lacks `{command}`");
     }
-    let minter_args = format!("--constructor-args $TIMELOCK {}", minter.period_budget);
+    let start_seconds = start.parse::<DateTime<Utc>>().expect("RFC 3339").timestamp();
+    let minter_args = format!("--constructor-args $TIMELOCK {} {start_seconds}", minter.period_budget);
     assert!(
         runbook.lines().any(|line| line.contains("MonkeyMinter") && line.trim().ends_with(minter_args.as_str())),
         "the runbook's minter deployment lacks `{minter_args}`"

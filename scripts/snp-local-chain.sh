@@ -90,8 +90,10 @@ prepare() {
     --constructor-args 1 "[$proposer]" '[0x0000000000000000000000000000000000000000]' 0x0000000000000000000000000000000000000000)"
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
     --constructor-args "$usdc" "$proposer" "$timelock" "$proposer" 2592000 2592000 2592000)"
-  # The MONKEY period budget, 1 MONKEY, is a development value, not an approved production parameter.
-  minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000)"
+  # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
+  # development values, not approved production parameters.
+  minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000 \
+    "$(cast block latest --field timestamp --rpc-url "$rpc")")"
   cd "$root"
 
   # The operator's admin key: a fresh one, since a node with real attestation refuses the published

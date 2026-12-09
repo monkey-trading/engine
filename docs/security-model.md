@@ -1320,7 +1320,7 @@ Known limits:
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
   vault's signer, the timelock can point the minter at a contract that answers forged roots, and mint
-  up to the cap. While rotation is off, its `setSigner` already lets it install a key that signs
+  the MONKEY that the emission schedule has released and no claim has minted. While rotation is off, its `setSigner` already lets it install a key that signs
   such a root on the vault itself, and turning rotation off takes the timelock's delay.
 - The registry trusts the timelock's choice of vault and schedule. While rotation is off and no drawn
   turn runs, the timelock can pair the vault with a schedule that promotes any key, which `setSigner`
@@ -1337,7 +1337,12 @@ Known limits:
 distributions, against entitlements proven against the root of any recorded checkpoint of the
 signer epoch in force, less what the account has already claimed. The minter proves against the
 roots of the vault it follows, and counts what it has minted each account across every vault it has
-followed, so an entitlement a later vault's log carries mints only what was not minted before. The staking contract holds staked MONKEY, enforces the unstake
+followed, so an entitlement a later vault's log carries mints only what was not minted before. It
+never mints more in total than the emission schedule has released by the block's time: the budget
+of each period that has ended, the most the engine can have allocated by then, from the start and
+the period budget it was deployed with, which `init-emissions` must repeat. A false root that passes
+every check can therefore redirect only MONKEY that is released and not yet claimed, and cannot mint
+stake ahead of the schedule. The staking contract holds staked MONKEY, enforces the unstake
 cooldown, and emits the events that the engine mirrors from finalised blocks. The trading server
 mirrors only the staking contract that the configured registry records as the one it deployed, and
 checks `InitStaking`'s epoch and cooldown against that contract alone, so a configuration cannot name
@@ -1414,6 +1419,13 @@ Known limits:
   rotation is on.
 - An award is paid only by closes that distribute. While the house's net asset value is at or below
   the liquidity floor, or nobody is staked, the queue waits.
+- The minter counts released emissions by the block's time, and the engine allocates them by its
+  sequenced time. A claim of a period's allocation in a block whose time is before that period's end
+  waits for a later block, which happens only while Arbitrum's block time trails the engine's
+  trusted time by more than it takes to post and claim the checkpoint. The trading server does not
+  check that the engine's emission start is the minter's: an earlier one would have every claim wait
+  for the minter's schedule to catch up, and a later one would leave released and unallocated
+  budgets that a false root could mint.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. If
   a strict majority of providers have log backends that lag behind their own header at the window's
   end, and all return the same range without some block's every event, the mirror passes that block.

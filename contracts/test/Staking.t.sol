@@ -31,7 +31,7 @@ contract StakingTest is Test {
         proposers[0] = vm.addr(KEY);
         address[] memory executors = new address[](1);
         TimelockController governance = new TimelockController(2 days, proposers, executors, address(0));
-        minter = new MonkeyMinter(governance, 1e18);
+        minter = new MonkeyMinter(governance, 1e18, 0);
         monkey = minter.monkey();
         staking = new Staking(monkey, COOLDOWN, EPOCH);
     }

@@ -44,7 +44,8 @@ approval, and an approval for one step does not cover the next.
   cap on award payments.
 - **MONKEY claims continue.** `MonkeyMinter` keeps one count of what each account has claimed across
   both vaults. An account that claimed part of its entitlement from the alpha claims the rest from
-  the launch vault's checkpoints, and nothing is minted twice. Claims pause from the retirement of
+  the launch vault's checkpoints, and nothing is minted twice. The minter's limit on the total it
+  mints, the emissions released by the block's time, counts what both vaults' claims minted. Claims pause from the retirement of
   the alpha's signer in step 8 until the launch log's first checkpoint in step 11.
 - **Emission periods before the launch log allocate nothing.** The period that the alpha was in at
   its final checkpoint, and every period until the launch log's first instruction after its genesis,
@@ -115,15 +116,22 @@ export MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
 cast call $MONKEY 'minter()(address)' --rpc-url $RPC
 cast call $STAKING 'monkey()(address)' --rpc-url $RPC
 cast call $MINTER 'vault()(address)' --rpc-url $RPC
+cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC
+cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC
 ```
 
 The first command prints `$MINTER`, the second prints `$MONKEY`, and the third prints
-`$ALPHA_VAULT`.
+`$ALPHA_VAULT`. The fourth prints the `[minter]` value `period_budget` of
+[production-deployment.toml](production-deployment.toml), and the fifth its `start` in seconds since
+the Unix epoch. The minter keeps both for good, and the launch log carries the alpha's emission
+schedule, so both must be the alpha's `init-emissions` values.
 
 **Approval:** the owner, as part of the alpha's deployment.
 
 **If it fails:** if MONKEY's minter is any other address, do not deploy the alpha. The move could
-not keep MONKEY.
+not keep MONKEY. If the minter's budget or start is not the file's, deploy the minter again with the
+file's values, as step 3 of
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes, before the alpha starts.
 
 ## Prepare the launch
 

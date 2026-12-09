@@ -164,9 +164,10 @@ impl Chain {
         )
         .await;
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
-        // parameter; it caps MONKEY at 525,600, above the scenario's stakes.
-        let budget = (governance, U256::from(10).pow(U256::from(19))).abi_encode();
-        let minter = deploy(&provider, from, "MonkeyMinter.sol/MonkeyMinter.json", &budget).await;
+        // parameter; it caps MONKEY at 525,600, above the scenario's stakes. The emission schedule starts
+        // at the chain's genesis, at or before any start the scenarios initialise the engine with.
+        let schedule = (governance, U256::from(10).pow(U256::from(19)), U256::from(T0_SECS)).abi_encode();
+        let minter = deploy(&provider, from, "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await;
         let mut chain = Chain {
             _anvil: anvil,
             _proxies: proxies,

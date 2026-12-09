@@ -25,7 +25,7 @@ contract MonkeyMinterMoveTest is ExitTest {
 
     function setUp() public override {
         super.setUp();
-        minter = new MonkeyMinter(governance, 1e24);
+        minter = new MonkeyMinter(governance, 1e24, EMISSIONS_START);
         monkey = minter.monkey();
         // Before any checkpoint, so the timelock's delay moves no exit timing.
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));

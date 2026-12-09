@@ -36,6 +36,7 @@ sol! {
     function epoch() external view returns (uint256);
     function cooldown() external view returns (uint256);
     function staking() external view returns (address);
+    function emissionsStart() external view returns (uint256);
     struct InitialOperator { address adminKey; bytes launchDigest; bytes32 configHash; }
     struct RegistryParameters {
         uint64 epochLength;
@@ -105,7 +106,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     )
         .abi_encode();
     let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &vault_args).await;
-    let minter_args = (governance, U256::from(budget)).abi_encode();
+    let minter_args = (governance, U256::from(budget), U256::from(start_ms / 1000)).abi_encode();
     let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &minter_args).await;
     let call = |to: Address, input: Vec<u8>| {
         let provider = provider.clone();
@@ -144,6 +145,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     assert_eq!(read(call(governance, getMinDelayCall {}.abi_encode()).await), U256::from(3 * 86_400));
     assert_eq!(read(call(staking, epochCall {}.abi_encode()).await), U256::from(86_400));
     assert_eq!(read(call(staking, cooldownCall {}.abi_encode()).await), U256::from(28 * 86_400));
+    assert_eq!(read(call(minter, emissionsStartCall {}.abi_encode()).await), U256::from(start_ms / 1000));
 
     // The node reads the minter's budget and, through the custody quorum, the staking contract's terms.
     let dir = scratch_dir("launch-values-chain");

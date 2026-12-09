@@ -43,7 +43,7 @@ abstract contract RegistryTest is GovernanceTest {
     function _deployRegistry() internal {
         governance = _deployGovernance();
         vault = new Vault(new MockUSDC(), makeAddr("enclave"), governance, multisig, 7 days, 3 days, 1 days);
-        minter = new MonkeyMinter(governance, 1e24);
+        minter = new MonkeyMinter(governance, 1e24, EMISSIONS_START);
         monkey = minter.monkey();
         registry = new OperatorRegistry(
             monkey,

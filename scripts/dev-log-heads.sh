@@ -134,8 +134,10 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$governance" \
   0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
 # The node reads the emission period budget from the minter's cap. The MONKEY period budget, 1 MONKEY,
-# is a development value, not an approved production parameter.
-minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000)"
+# and the emission schedule's start, the chain's time now, are development values, not approved
+# production parameters.
+minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
+  "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 logheads="$(create src/LogHeads.sol:LogHeads --constructor-args "$vault")"
 cd "$root"
 # The node reads the vault at the finalized tag, which trails Anvil's head by two blocks with one

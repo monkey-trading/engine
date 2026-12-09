@@ -234,8 +234,9 @@ impl Scenario {
         let args = vault_args(usdc, Address::from(key.address()), governance, accounts[0]);
 
         let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &args).await;
-        let budget = (governance, U256::from(DEV_PERIOD_BUDGET)).abi_encode();
-        let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &budget).await;
+        // The minter's emission schedule is the one the scenario initialises the engine with.
+        let schedule = (governance, U256::from(DEV_PERIOD_BUDGET), U256::from(NOW / 1000)).abi_encode();
+        let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await;
         let section: CheckpointSection = toml::from_str(&format!(
             "rpc_url = {url:?}\nrelayer = '{:#x}'\nretry_interval = '40ms'\nrpc_timeout = '2s'",
             accounts[9]

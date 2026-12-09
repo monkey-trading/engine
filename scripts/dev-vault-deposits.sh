@@ -190,8 +190,10 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
 # window and deposit staleness are thirty days each, past anything this waits for.
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$governance" "$trader" \
   2592000 2592000 2592000)"
-# The MONKEY period budget, 1 MONKEY, is a development value, not an approved production parameter.
-minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000)"
+# The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
+# development values, not approved production parameters.
+minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
+  "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 
 export DEV_DEPOSIT_TOPIC="$(cast keccak 'Deposited(uint256,address,address,uint256)')"
 cd "$root"
