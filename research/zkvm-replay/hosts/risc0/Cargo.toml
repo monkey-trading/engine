@@ -1,0 +1,18 @@
+[package]
+name = "zkreplay-host-risc0"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["prove", "std"] }
+serde_json = "1"
+# The guest ELF joined to the kernel RISC Zero 3 runs it under, as `risc0-build` joins them.
+risc0-binfmt = "=3.0.6"
+risc0-zkos-v1compat = "=2.2.3"
+
+[profile.release]
+opt-level = 3

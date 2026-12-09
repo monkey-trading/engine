@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for xcrun while the RISC Zero host builds on a Mac without Xcode's Metal compiler: `metal`
+# and `metallib` write an empty file where `-o` names, and anything else goes to the real xcrun.
+# RISC Zero 3.1.0 proves on the CPU on macOS, its Metal provers commented out, so the empty kernel
+# library is never loaded, and a prover that tried to load it would fail.
+tool=""; out=""; prev=""
+for arg in "$@"; do
+  case "$arg" in metal|metallib) [ -z "$tool" ] && tool="$arg" ;; esac
+  [ "$prev" = "-o" ] && out="$arg"
+  prev="$arg"
+done
+if [ -n "$tool" ] && [ -n "$out" ]; then
+  : > "$out"
+  exit 0
+fi
+exec /usr/bin/xcrun "$@"
