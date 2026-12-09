@@ -82,7 +82,9 @@ async fn dev_scenario_five_minute_turns_hand_over_and_promote() {
 /// - any chain, node or client step, or a behavioural check, fails
 async fn run() -> anyhow::Result<()> {
     ensure!(TURN_SECS == 300, "a short-turns build has five-minute turns, not {TURN_SECS} s");
-    let signing = Arc::new(EnclaveKey::generate());
+    // A's keys, as `KeySet::for_key` seals them: their ML-DSA key is the published development seed's, whose id
+    // the vault is built with.
+    let signing = Arc::new(EnclaveKey::from_secret(&crate::tee::random_secret()));
     let deployer = SigningKey::from_slice(&[0x41; 32])?;
     let mut chain = Chain::start_with_trailing_finality(&signing, address(&deployer), DEPLOYER_DIGEST).await;
     chain.fund(None, U256::from(1_000_000_000_000u64)).await;

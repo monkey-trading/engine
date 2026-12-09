@@ -85,7 +85,9 @@ async fn run() -> anyhow::Result<()> {
         sleep(Duration::from_secs(boundary(turn + 1) + 30 - now)).await;
         turn += 1;
     }
-    let signing = Arc::new(EnclaveKey::generate());
+    // A's keys, as `KeySet::for_key` seals them: their ML-DSA key is the published development seed's, whose id
+    // the vault is built with.
+    let signing = Arc::new(EnclaveKey::from_secret(&crate::tee::random_secret()));
     let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32])?;
     // Each block final once two follow it, as the members' reads of the schedule and the vault wait for.
     let operator = address(&deployer);
