@@ -42,7 +42,8 @@ contract RegistryLens {
     }
 
     /// @notice One listed candidate: its registration, its votes, whether it would count in a close
-    /// now, and its role. `registration` is its registration order.
+    /// now, and its role. `registration` is its registration order, and `bond` the self-bond the staking
+    /// contract locks for it now, which a slash lowers.
     struct Row {
         address candidate;
         address adminKey;
@@ -123,7 +124,7 @@ contract RegistryLens {
                 candidate: candidate,
                 adminKey: registered.adminKey,
                 enclave: registered.enclave,
-                bond: registered.bond,
+                bond: staking.lockedBond(candidate),
                 release: registered.release,
                 registration: registered.registration,
                 apiHostname: registered.apiHostname,
@@ -149,14 +150,14 @@ contract RegistryLens {
         }
     }
 
-    /// @dev Whether `registered`, `candidate`'s registration, has its release approved and its self-bond at
-    /// the minimum under `p`.
+    /// @dev Whether `registered`, `candidate`'s registration, has its release approved and the self-bond the
+    /// staking contract locks for it now at the minimum under `p`, as the registry counts it.
     function _qualified(
         address candidate,
         OperatorRegistry.Candidate memory registered,
         OperatorRegistry.Parameters memory p
     ) private view returns (bool) {
-        return registered.bond >= p.minSelfBond
+        return staking.lockedBond(candidate) >= p.minSelfBond
             && registry.releaseApproved(keccak256(abi.encode(candidate, registered.release)));
     }
 }
