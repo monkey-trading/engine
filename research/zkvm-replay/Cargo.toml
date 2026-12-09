@@ -1,0 +1,49 @@
+[package]
+name = "zkreplay-witness"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# The witness builder and its captures, apart from the repository's workspace. The guests and the
+# zkVM hosts are workspaces of their own, each with its own lockfile.
+[workspace]
+members = [".", "step"]
+exclude = ["guests", "hosts", "build"]
+
+[dependencies]
+engine-core = { path = "build/engine-core" }
+zkreplay-step = { path = "step" }
+hex = "0.4"
+serde_json = "1"
+
+# engine-core's test harness (`build/core-tests/common`), as engine-core's own tests take it.
+[dev-dependencies]
+# The close-out index's counters, as engine-core's own tests turn them on.
+engine-core = { path = "build/engine-core", features = ["closeout-oracle"] }
+alloy-dyn-abi = { version = "1.7.3", default-features = false, features = ["std", "eip712"] }
+anyhow = "1"
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+toml = "0.8"
+k256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+chrono-tz = { version = "0.10", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
+alloy-primitives = { version = "1.7.3", default-features = false, features = ["std", "serde"] }
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+sha3 = "0.10"
+
+[[test]]
+name = "commands"
+path = "tests/commands.rs"
+
+[[test]]
+name = "mass_events"
+path = "build/core-tests/mass_events_benchmark.rs"
+
+# As the repository's dev profile: optimised, and an overflow halts as in the node.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"

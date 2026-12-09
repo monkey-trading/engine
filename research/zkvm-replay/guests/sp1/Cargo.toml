@@ -1,0 +1,21 @@
+[package]
+name = "zkreplay-guest-sp1"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own: the guest builds for SP1's target with SP1's toolchain (`scripts/build-guests.sh`).
+[workspace]
+
+[dependencies]
+sp1-zkvm = "=6.10.0"
+zkreplay-step = { path = "../../step" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+# As the node's release profile: an overflow halts the engine.
+overflow-checks = true
