@@ -39,9 +39,26 @@ class Tier:
     best_price: float  # the first spread bound's share at which the account's first band ends
     margin_floor_bps: int  # the initial requirement's floor; 0 = the market's bands
     discount: float  # the share off the fee's base
+    margin_discount: float = 0.0  # the share off every band of the initial requirement (#1589)
 
 
-TIERS = {0: Tier(0.25, 500, 0.0), 1: Tier(0.5, 200, 0.0), 2: Tier(1.0, 0, 0.10), 3: Tier(2.5, 0, 0.20)}
+DESIGNS = {
+    "launch": {0: Tier(0.25, 500, 0.0), 1: Tier(0.5, 200, 0.0), 2: Tier(1.0, 0, 0.10), 3: Tier(2.5, 0, 0.20)},
+    # #1589: tier 0 trades at each market's own bands, and tiers 1 to 3 earn a discount on them.
+    "discount": {0: Tier(0.25, 0, 0.0), 1: Tier(0.5, 0, 0.0, 0.10), 2: Tier(1.0, 0, 0.10, 0.20), 3: Tier(2.5, 0, 0.20, 0.30)},
+}
+TIERS = dict(DESIGNS["launch"])
+
+
+def use_design(name: str, discounts: dict[int, float] | None = None) -> None:
+    """Sets the tiers the stages price: `launch`'s floors, or `discount`'s bands, whose margin discounts `discounts`
+    ({tier: share}) replaces."""
+    TIERS.clear()
+    TIERS.update(DESIGNS[name])
+    for tier, share in (discounts or {}).items():
+        TIERS[tier] = replace(TIERS[tier], margin_discount=share)
+
+
 CURVE = (10.0, 900.0)  # the full fee held to 10 s, 10% at 15 minutes (#614, 2026-11-13)
 
 
@@ -119,7 +136,8 @@ def straddling_leverage(source_ratio: float, source_max: float, target_max: floa
     what it buys on the source schedule, E[min(L, source_max)] = `source_ratio`, and its mean, E[L].
     `g(c) = E[min(L, c)]` is concave and reaches E[L] at the bin's top, so the chord from source_max
     to the top bounds it from below; `min(L, c) <= c / source_max * min(L, source_max)` and
-    `g(c) <= E[L]` from above. The estimate is the midpoint."""
+    `g(c) <= E[L]` from above. The estimate is the midpoint of the chord's lower bound and
+    the smaller of those upper bounds."""
     if not source_max < target_max < bin_high:
         raise ValueError("the target's maximum must lie between the source's and the bin's top")
     lower = source_ratio + (mean - source_ratio) * (target_max - source_max) / (bin_high - source_max)
@@ -159,13 +177,73 @@ def with_flat_schedule(flow, rate_bps: int, source: list[dict], means: dict, lab
     return replace(flow, sizes=sizes, leverage=leverage)
 
 
+def discounted_bands(margin_tiers: list[dict], discount: float) -> list[dict]:
+    """A market's margin bands with every band's rate `discount` lower."""
+    out = []
+    for t in margin_tiers:
+        bps = round(t["bps"] * (1 - discount), 6)
+        out.append({"bps": int(bps) if bps == int(bps) else bps} | ({"up_to": t["up_to"]} if "up_to" in t else {}))
+    return out
+
+
+def with_discount(flow, source: list[dict], tiers: list[dict], means: dict, labels: list[str]):
+    """`flow` with `capped` profiles for the bands `tiers`, every rate of `source` lowered by one factor, from those of `source`.
+
+    The flow is carried over by margin, so the same margin buys more notional under cheaper bands, at most
+    `1 / (1 - discount)` times as much: each band's cost falls by that factor and the cost of larger positions rises with
+    their size. Leverage: a bin entirely under the old first band's maximum buys what it did, a bin entirely above the new
+    maximum buys the new maximum, a bin between the two buys its mean leverage, and one that straddles the new maximum buys
+    `straddling_leverage`; a bin that buys less than its maximum on the source because its larger positions pay higher bands
+    is held to `1 / (1 - discount)` times what it bought, so those bands' cut is kept at most. Sizes: a position no larger
+    than the old first bound sat at the old maximum or below it, so its notional scales by the change in notional per margin
+    across the kind; a larger one was cut by the old bands, and its margin buys what the new bands give (`banded_notional`)."""
+    from model.flow import banded_notional, margin_for_notional, schedule_key
+
+    key, src = schedule_key(tiers), schedule_key(source)
+    if key == src or any((k, "capped", key) in flow.sizes for k in ("directional", "hedged")):
+        return flow
+    cap, new_cap = 1e4 / source[0]["bps"], 1e4 / tiers[0]["bps"]
+    sizes, leverage = dict(flow.sizes), dict(flow.leverage)
+    for kind in ("directional", "hedged"):
+        old = flow.leverage[(kind, "capped", src)]
+        new = old.copy()
+        for b, label in enumerate(labels):
+            lo, hi = (float(x) for x in label.split("-"))
+            if hi <= cap:
+                continue
+            if lo >= new_cap:
+                new[b] = new_cap
+            elif hi <= new_cap:
+                new[b] = means[(kind, label)]
+            else:
+                new[b] = straddling_leverage(old[b], cap, new_cap, hi, means[(kind, label)])
+            new[b] = min(new[b], old[b] * new_cap / cap)  # the same margin buys at most 1 / (1 - discount) times as much
+        margin = np.array([sum(c.margin_share for c in flow.classes if c.kind == kind and c.bucket == b) for b in range(len(labels))])
+        scale = float((margin * new).sum() / (margin * old).sum())
+        bounds, shares = flow.sizes[(kind, "capped", src)]
+        first = float(source[0]["up_to"]) if "up_to" in source[0] else float("inf")
+        moved = np.where(bounds <= first, bounds * scale, banded_notional(margin_for_notional(bounds, source), tiers))
+        sizes[(kind, "capped", key)] = (np.maximum.accumulate(moved), shares)
+        leverage[(kind, "capped", key)] = new
+    return replace(flow, sizes=sizes, leverage=leverage)
+
+
 def with_tier(markets, flow, specs: list[dict], tier: int, means: dict, labels: list[str]):
     """The cap model's markets and flow for accounts at `tier`: each market's schedule key is its
-    initial-margin bands under the tier's floor, with profiles for any new schedule; the close-out
-    keeps each market's first band (`markets.margin_rate`)."""
+    initial-margin bands under the tier's floor and discount, with profiles for any new schedule; the
+    close-out keeps each market's first band (`markets.margin_rate`)."""
     from model.flow import schedule_key
 
-    floor = TIERS[tier].margin_floor_bps
+    floor, discount = TIERS[tier].margin_floor_bps, TIERS[tier].margin_discount
+    if discount:
+        by_symbol = {s["symbol"]: s for s in specs}
+        keys = []
+        for symbol in markets.symbols:
+            source = by_symbol[symbol]["margin_tiers"]
+            bands = discounted_bands(source, discount)
+            flow = with_discount(flow, source, bands, means, labels)
+            keys.append(schedule_key(bands))
+        return replace(markets, schedule=keys), flow
     if floor == 0:
         return markets, flow
     by_symbol = {s["symbol"]: s for s in specs}

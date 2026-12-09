@@ -11,7 +11,7 @@ its reopening open, per unit of each leg's USD notional at entry, with gap `J` a
 where `pnl` is the leg's price move in USD (`J` for the long, `-J` for the short, times the change
 in the quote currency's USD value for a market quoted in another currency), `s` one fill's spread
 (its first band: each leg stays within the account's best-price size), `m` the tier's initial
-requirement (D5: the market's first band or the tier's floor, whichever is higher), `f` the profit
+requirement (D5: the market's first band, less the tier's discount (#1589), or the tier's floor, whichever is higher), `f` the profit
 fee past the hold curve (the base less the tier's discount; every closure is longer than the curve's
 15 minutes) and `financing` what the leg pays at the rollovers it crosses. The fee is on realised
 PnL at the spread-adjusted fills. The engine admits a fill only if the account's equity after it,
@@ -99,7 +99,7 @@ def pair_rows(bars: np.ndarray, symbols: list[str], specs: dict, fin_long: dict,
             rolls = int(sum(is_rollover(h) for h in range(last + 1, reopen + 1)))
             kind = next(name for name, lo, hi in KINDS if lo <= hours < hi)
             for tier, t in tiers.items():
-                margin = max(first, t.margin_floor_bps) / 1e4
+                margin = max(first * (1 - t.margin_discount), t.margin_floor_bps) / 1e4
                 fee = base_fee * (1 - t.discount)
                 long_leg, long_bad = leg_results(move * g, spread, spread, margin, fee, rolls * fin_long[symbol])
                 short_leg, short_bad = leg_results(-move * g, spread, spread, margin, fee, rolls * fin_short[symbol])
@@ -139,10 +139,11 @@ MARGIN_SWEEP_BPS = (50, 100, 150, 200, 300, 400, 500, 750, 1000)
 def breakeven(bars, symbols, specs, fin_long, fin_short, base_fee: float, best_price_tier, kind: str = "weekend") -> dict:
     """Per market, the pair's payoff a year across closures of `kind` (bps of a leg) at each margin in
     `MARGIN_SWEEP_BPS` (the market's first band where it is higher), at `best_price_tier`'s fee, the
-    least any tier pays; and the smallest of those margins at which the pair no longer pays."""
+    least any tier pays, on the market's own bands whatever discount that tier carries; and the smallest of those margins at
+    which the pair no longer pays."""
     from dataclasses import replace
 
-    tiers = {bps: replace(best_price_tier, margin_floor_bps=bps) for bps in MARGIN_SWEEP_BPS}
+    tiers = {bps: replace(best_price_tier, margin_floor_bps=bps, margin_discount=0.0) for bps in MARGIN_SWEEP_BPS}
     rows = [r for r in pair_rows(bars, symbols, specs, fin_long, fin_short, tiers, base_fee) if r["kind"] == kind]
     years = bars.shape[0] / 8760
     out = {}

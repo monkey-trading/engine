@@ -2,6 +2,8 @@
 
 Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py sweep --tier 0|3        each market alone over the floor grid, at a tier's pricing
+    (add `--design discount`, with --tier 0|1|2|3, for #1589's tiers: tier 0 at each market's own bands and tiers 1 to 3 at
+    10%, 20% and 30% off them, results in `results/discount/`; `--discount 1=0.15` sets another tier's discount)
     python -I run.py joint --tier 0|3 [--flow target]   every candidate floor set together (needs both sweeps)
     python -I run.py propose                 the floor sets that meet each target at both tiers
     python -I run.py total --tier 0|3        the total floor below the proposed floors' sum
@@ -11,6 +13,7 @@ Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py gaps                    paired positions across session gaps
     python -I run.py unprice                 paired positions across unpriced moves at tier 2
     python -I run.py report                  results/report.md
+    python -I run.py discount_report --design discount   results/discount/report.md
 
 Each stage reads committed data and earlier stages' results and is deterministic; each house-model
 stage writes `results/manifest_<stage>[_tier<n>].json` with its scenario, inputs and run time.
@@ -30,6 +33,23 @@ sys.path.insert(0, str(HERE))
 from caps.common import RESULTS  # noqa: E402
 
 PATHS = {"sweep": (2000, 500), "joint": (2000, 25), "total": (2000, 25), "stress": (2000, 25), "sensitivity": (1000, 25), "income": (1000, None)}  # paths, batch paths
+
+
+def set_design(design: str, discounts: dict[int, float]) -> None:
+    """Prices the design's tiers, brackets its tiers and writes to its results directory (`results/discount/` for the margin-discount design)."""
+    global RESULTS
+    from caps import house, pricing
+
+    pricing.use_design(design, discounts)
+    if design == "discount":
+        house.BRACKET = (0, 1, 2, 3)
+        RESULTS = RESULTS / ("discount" + "".join(f"_t{t}d{round(100 * d, 6):g}" for t, d in sorted(discounts.items())))
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        saved = {str(t): pricing.TIERS[t].margin_discount for t in sorted(pricing.TIERS)}
+        path = RESULTS / "discounts.json"
+        if path.exists() and json.loads(path.read_text()) != saved:
+            raise SystemExit(f"{path} records other discounts than this run's")
+        path.write_text(json.dumps(saved))
 
 
 def tier_dir(tier: int) -> Path:
@@ -85,7 +105,7 @@ def stage_joint(args):
     if args.flow == "target":
         flow = target_flow(flow)
     sweeps = {t: house.read_rows(tier_dir(t) / "per_market_sweep.csv") for t in house.BRACKET}
-    lanes = house.candidate_lanes(sweeps, markets.symbols)
+    lanes = house.candidate_lanes(sweeps, markets.symbols, launch=args.design == "discount")
     sc = house.scenario(args.tier, priced, *PATHS["joint"])
     rows = house.joint(sc, markets, bars, flow, lanes, args.workers)
     house.write_rows(tier_dir(args.tier) / joint_name(args.flow), rows)
@@ -112,10 +132,16 @@ def stage_propose(args):
     (RESULTS / "proposal.json").write_text(json.dumps(out, indent=1, default=float))
 
 
+GENESIS_FLOORS = False  # `--floors genesis`: the launch genesis's own market floors in place of the proposal's
+
+
 def proposed_floors(symbols: list[str]):
-    """The proposed market floors: the house-cash measure's choice at 1% (`propose`)."""
+    """The proposed market floors: the house-cash measure's choice at 1% (`propose`), or with `--floors genesis`
+    the launch genesis's own."""
     from caps import house
 
+    if GENESIS_FLOORS:
+        return house.genesis_floors(symbols), {"family": "genesis", "level": 0.0}
     choice = json.loads((RESULTS / "proposal.json").read_text())[f"{PROPOSAL_MEASURE}@{house.TARGET}"]
     if choice is None:
         raise ValueError("no floor set meets the target at both tiers")
@@ -130,11 +156,14 @@ def stage_total(args):
 
     started = time.time()
     bars, flow, markets, priced = house.inputs(args.tier)
+    if args.flow == "target":
+        flow = target_flow(flow)
     floors, choice = proposed_floors(markets.symbols)
     sc = house.scenario(args.tier, priced, *PATHS["total"])
     rows = house.total_sweep(sc, markets, bars, flow, floors, args.workers)
-    house.write_rows(tier_dir(args.tier) / "total.csv", rows)
-    manifest(f"total_tier{args.tier}", args, sc, started, proposal=[choice["family"], choice["level"]])
+    suffix = ("_genesis" if GENESIS_FLOORS else "") + ("" if args.flow == "current" else f"_{args.flow}")
+    house.write_rows(tier_dir(args.tier) / f"total{suffix}.csv", rows)
+    manifest(f"total{suffix}_tier{args.tier}", args, sc, started, proposal=[choice["family"], choice["level"]], flow=args.flow)
 
 
 def stage_stress(args):
@@ -280,6 +309,13 @@ def stage_unprice(args):
             print(r)
 
 
+def stage_discount_report(args):
+    """`results/discount/report.md`: #1589's tiers against the floors, the retained NAV and the loss trigger."""
+    from caps import discount
+
+    print(discount.write(RESULTS)[:2500])
+
+
 def stage_report(args):
     from caps import report
 
@@ -295,15 +331,27 @@ def use_cap():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=["sweep", "joint", "propose", "total", "stress", "sensitivity", "income", "gaps", "unprice", "report"])
-    parser.add_argument("--tier", type=int, choices=(0, 3))
+    parser.add_argument("stage", choices=["sweep", "joint", "propose", "total", "stress", "sensitivity", "income", "gaps", "unprice", "report", "discount_report"])
+    parser.add_argument("--tier", type=int, choices=(0, 1, 2, 3))
+    parser.add_argument("--floors", choices=("proposed", "genesis"), default="proposed", help="the market floors the total stage runs at")
+    parser.add_argument("--design", choices=("launch", "discount"), default="launch")
+    parser.add_argument("--discount", action="append", default=[], metavar="TIER=SHARE", help="a tier's margin discount, over the design's")
     parser.add_argument("--flow", choices=("current", "target"), default="current")
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--paths", type=int, default=None)
     args = parser.parse_args()
     if args.stage in ("sweep", "joint", "total", "stress", "sensitivity", "income") and args.tier is None:
         parser.error(f"{args.stage} needs --tier")
-    RESULTS.mkdir(exist_ok=True)
+    global GENESIS_FLOORS
+    GENESIS_FLOORS = args.floors == "genesis"
+    set_design(args.design, {int(k): float(v) for k, v in (d.split("=") for d in args.discount)})
+    if args.design == "launch" and (args.tier in (1, 2) or args.discount):
+        parser.error("the launch design runs at the two ends, tiers 0 and 3, with no discount: use --design discount")
+    if args.stage == "discount_report" and args.design != "discount":
+        parser.error("discount_report is for the discount design: use --design discount")
+    if args.floors == "genesis" and args.stage != "total":
+        parser.error("--floors genesis is for the total stage")
+    RESULTS.mkdir(parents=True, exist_ok=True)
     globals()[f"stage_{args.stage}"](args)
 
 

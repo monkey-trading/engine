@@ -21,7 +21,7 @@ of the $18.0M they would take without the trigger.
 Amounts are in US dollars. Rates are in basis points, abbreviated to bps. One basis point is one
 hundredth of one percent.
 
-- [Results](#results)
+- [Results](#results), with [margin discounts by tier](#margin-discounts-by-tier)
 - [Method](#method)
 - [Data and sources](#data-and-sources)
 - [Limits](#limits)
@@ -254,6 +254,37 @@ multiplier, and let a spell count a move from before the market's last repricing
 level spreads and quote order, an operator that reopens one $50M pair before each spell loses $0.58M
 on the stress day, and only pairs opened ahead pay. The
 [launch caps study](../launch-caps/README.md) runs the pairs at the engine's level spreads.
+
+### Margin discounts by tier
+
+Every figure above is at each market's own bands and the study's committed close-out rule. Run with
+`--discount` and every account posts margin that much under the bands while its close-out still
+reads the market's own: honest positions take the leverage of the cheaper bands, sit nearer their
+close-out level, and the unpriced pairs post that margin on BTC-USD and ETH-USD. A run that sets a
+discount, 0 included, takes the balance less half the market's requirement as the buffer before a
+close-out, where the committed run takes half the balance, so its 0% row differs from the figures
+above by $0.01M of honest income a day, 0.01 points of hours on target flow and $0.1M of pairs.
+The proposed trigger, the day's marked loss above zero, at 0% to 30% off the bands
+(`results/discount_0/` to `results/discount_30/`), with every account at one discount and on
+target flow:
+
+| Discount | Honest income a day | Hours it fires in | Time at level 2 | Room an attacker has a day | 2025-10-10's pairs opened ahead, under it | With no trigger |
+|---|---|---|---|---|---|---|
+| 0% | $2.19M | 0.89% | 0.65% | $2.2M | $10.6M | $18.0M |
+| 5% | $2.27M | 0.63% | 0.53% | $2.3M | $16.3M | $20.1M |
+| 10% | $2.36M | 0.48% | 0.35% | $2.4M | $20.5M | $24.4M |
+| 15% | $2.45M | 0.83% | 0.66% | $2.4M | $20.3M | $33.3M |
+| 20% | $2.58M | 0.42% | 0.31% | $2.6M | $25.5M | $35.1M |
+| 30% | $2.79M | 0.21% | 0.15% | $2.8M | $29.1M | $47.3M |
+
+The trigger fires in under 1% of hours at every discount, and in fewer at 20% and 30% than with
+none, though not at every step: 15% fires in 0.83% of hours, about the 0% run's 0.89%, so the rate
+is noisy between neighbouring discounts. The house earns more from the extra leverage, and the
+pairs take more: their loss rises by about $0.6M a point from 0% to 30%, not at every step. The
+[launch caps study](../launch-caps/README.md#margin-discounts-by-tier) sets these against the house
+cap floors and the retained NAV. Re-run a discount's stages with
+`run.py honest --flow current --discount 0.3` and the same for `--flow target`, then `stress` for
+each flow and `recommend`, which reads both.
 
 ## Method
 

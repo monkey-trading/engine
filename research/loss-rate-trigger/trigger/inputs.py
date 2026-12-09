@@ -27,6 +27,9 @@ if str(SPREAD) not in sys.path:
 # least any tier pays, as #697's honest share does.
 CURVE = (10.0, 900.0)
 HONEST_TIER = 3
+DISCOUNT = None  # the share off every margin band that honest accounts post margin on, when a run sets one (0 included): close-outs then read
+# the market's own bands, and the buffer is the balance less half that requirement; None keeps the buffer at half the balance
+LAUNCH_CAPS = RESEARCH / "launch-caps"
 STEADY_DAYS = 7  # the cap study's steady state: the mean of the reference venue's last seven full days
 
 
@@ -73,11 +76,42 @@ def cap_flow(target: bool):
     bars, symbols = bars[:, keep], [symbols[i] for i in keep]
     specs = [by_symbol[s] for s in symbols]
     flow = with_genesis_profiles(load(derived), specs)
+    if DISCOUNT:
+        flow = discounted_flow(flow, specs, derived)
     if target:
         with (derived / "papertrade_holding.csv").open() as fh:
             flow = target_flow.target_flow(flow, list(csv.DictReader(fh)))
     open_hours = (bars[:, :, 0] != prices.CLOSED).sum(axis=0) / (bars.shape[0] / prices.WEEK)
     return symbols, bars, flow, load_mix(derived, symbols), np.asarray(open_hours), specs
+
+
+def discounted_flow(flow, specs: list, derived):
+    """`flow` with the profiles of every market's bands `DISCOUNT` lower, as the launch caps study builds them
+    (`caps.pricing.with_discount`)."""
+    import csv
+
+    if str(LAUNCH_CAPS) not in sys.path:
+        sys.path.append(str(LAUNCH_CAPS))
+    from caps import pricing
+
+    with (derived / "papertrade_flow.csv").open() as fh:
+        rows = list(csv.DictReader(fh))
+    labels = sorted({r["leverage_bin"] for r in rows}, key=lambda b: int(b.split("-")[0]))
+    means = pricing.bin_leverage(rows)
+    for spec in specs:
+        flow = pricing.with_discount(flow, spec["margin_tiers"], pricing.discounted_bands(spec["margin_tiers"], DISCOUNT), means, labels)
+    return flow
+
+
+def initial_bands(spec: dict) -> list:
+    """The bands a market's accounts post margin on: the genesis's, less `DISCOUNT`."""
+    if not DISCOUNT:
+        return spec["margin_tiers"]
+    if str(LAUNCH_CAPS) not in sys.path:
+        sys.path.append(str(LAUNCH_CAPS))
+    from caps import pricing
+
+    return pricing.discounted_bands(spec["margin_tiers"], DISCOUNT)
 
 
 def market_flows(symbols, flow, mix, open_hours, specs, daily_margin: float) -> dict:
@@ -89,7 +123,8 @@ def market_flows(symbols, flow, mix, open_hours, specs, daily_margin: float) -> 
 
     out = {}
     for sym, share, hours, spec in zip(symbols, mix, open_hours, specs):
-        key = schedule_key(spec["margin_tiers"])
+        bands = initial_bands(spec)
+        key = schedule_key(bands)
         margin_per_s = daily_margin * share * 7 / hours / 3600
         classes = []
         for c in flow.classes:
@@ -100,8 +135,8 @@ def market_flows(symbols, flow, mix, open_hours, specs, daily_margin: float) -> 
                 mu=mu, sigma=sigma, min_hold_s=max(c.min_hold_s, 1.0) if churn else 3600.0,
                 max_hold_s=3600.0 if churn else np.inf, long_share=c.long_share,
                 leverage=float(flow.leverage[(c.kind, "capped", key)][c.bucket])))
-        sizes = {kind: honest.count_sizes(*flow.sizes[(kind, "capped", key)], spec["margin_tiers"]) for kind in ("directional", "hedged")}
-        out[sym] = honest.MarketFlow(sym, spec["margin_tiers"], spread_tiers(spec), tuple(classes), sizes)
+        sizes = {kind: honest.count_sizes(*flow.sizes[(kind, "capped", key)], bands) for kind in ("directional", "hedged")}
+        out[sym] = honest.MarketFlow(sym, bands, spread_tiers(spec), tuple(classes), sizes, closeout_tiers=spec["margin_tiers"] if DISCOUNT is not None else None)
     return out
 
 

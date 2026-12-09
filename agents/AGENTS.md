@@ -1238,7 +1238,10 @@ an index: load only the rule whose hint matches the current action.
   client's flow; the retained NAV and honest share at that pricing; and paired positions across
   unpriced moves (#549's measure at V52's level spreads, each move from the last repricing, through
   tier-2 accounts, reconciled with #697's and `loss-rate-trigger/`'s) and across session gaps (FX,
-  index and commodity markets, at each tier's leverage). Its `README.md` gives the method, results,
+  index and commodity markets, at each tier's leverage); it also runs the tiers as the owner proposed them
+  on 2026-12-04, tier 0 at each market's own bands and tiers 1 to 3 at 10%, 20% and 30% off them
+  (`--design discount`, `results/discount/`), against the floors, the retained NAV and the level 2 loss
+  trigger. Its `README.md` gives the method, results,
   proposals and how to re-run.
   `portfolio-margin/` (#914, for #913) proposes portfolio margin's offset groups, loadings, factor and
   residual shocks, weekend shocks, tail quantile and horizon and floor share: the cap study's hourly bars
@@ -2310,13 +2313,15 @@ Run from the repo root:
 - Loss-rate trigger research, from a virtualenv outside the repo with
   `research/loss-rate-trigger/requirements.txt`, in `research/loss-rate-trigger/`: `python -I run.py
   <stage>` (`honest --flow current`, `honest --flow target`, `grid`, `stress --flow current`,
-  `stress --flow target`, `latency`, `recommend`, `share`, then `report`), and its tests with
+  `stress --flow target`, `latency`, `recommend`, `share`, then `report`; `--discount 0.3` on `honest`, `stress` and
+  `recommend` for a margin discount), and its tests with
   `python -I -m pytest tests`
 - Launch-cap research (#500), from a virtualenv outside the repo with
   `research/launch-caps/requirements.txt`, in `research/launch-caps/`: `python -I run.py <stage>`
   (`sweep` and `joint` at `--tier 0` and `--tier 3`, the joint also with `--flow target`, `propose`,
-  `total`, `stress`, `sensitivity` and `income` per tier, `gaps`, `unprice`, then `report`; hours of
-  compute, run under `nice`), and its tests with `python -I -m pytest tests`
+  `total`, `stress`, `sensitivity` and `income` per tier, `gaps`, `unprice`, then `report`; the margin-discount design with `--design discount`, tiers 0 to 3, `--floors genesis` for `total`, and
+  `discount_report --design discount` after the trigger study's `honest`, `stress` and `recommend` at `--discount` 0, 0.05, 0.1, 0.15, 0.2
+  and 0.3; hours of compute, run under `nice`), and its tests with `python -I -m pytest tests`
 - Portfolio-margin research (#914), from a virtualenv outside the repo with
   `research/portfolio-margin/requirements.txt`, in `research/portfolio-margin/`: `python -I run.py <stage>`
   (`fetch` and `derive` for the daily history, then `all`, or `horizon`, `comove`, `groups`, `coverage`, `checks`,
