@@ -1331,7 +1331,7 @@ configurations, so replacing one needs a new release.
 
 | Need | Stand-in | Replaced by |
 | --- | --- | --- |
-| Custody providers | Keyless public endpoints: Offchain Labs, Tenderly and thirdweb on Arbitrum Sepolia, and PublicNode, Tenderly and thirdweb on Sepolia for the seed relay | Three keyed providers on each chain |
+| Custody providers | Offchain Labs, keyless, and Tenderly and thirdweb on the owner's staging keys on Arbitrum Sepolia; PublicNode, keyless, and Tenderly and thirdweb on the same keys on Sepolia for the seed relay. Every member receives the keys as `tenderly_key` and `thirdweb_key`. The guests share the host's address, and the keyless limits alone stalled the deposit scan's reads of older blocks. | Three keyed providers on each chain, each operator's own |
 | API names | `a.57-128-216-240.sslip.io`, `b.57-128-216-240.sslip.io` and `c.57-128-216-240.sslip.io`, which sslip.io resolves to the host. sslip.io allows no CAA record. | Names under the owner's domain, with CAA records |
 | Signing endpoint | `relay.57-128-216-240.sslip.io`, on the host | Each operator's own checkpoint endpoint |
 | Screening source | `screen.57-128-216-240.sslip.io`, on the host, which clears every account | The screening provider the owner chooses |

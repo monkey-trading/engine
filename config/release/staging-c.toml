@@ -153,14 +153,15 @@ vault = "0xEeA2015BE251946Dd60eD33738d30C333EEC5a9D"
 
 [custody.evm]
 # At least three providers run by different operators, each serving state back to start_block.
-# Each `{name}` is a key the operator delivers, in the URL's path or query. Staging's are stand-ins until
-# the owner's keyed providers: three keyless public endpoints, each serving eth_getLogs over
-# max_block_range blocks. Tenderly's and thirdweb's serve state back past start_block, and Offchain Labs'
-# only its last 40 minutes or so, so a read of an older block needs the other two to agree.
+# Each `{name}` is a key the operator delivers, in the URL's path or query. Tenderly's and thirdweb's take
+# the owner's staging keys: their keyless limits, shared by every guest on the host, stalled the deposit
+# scan's reads of older blocks. Both serve state back past start_block, and Offchain Labs', keyless, only
+# its last 40 minutes or so, so a read of an older block needs the other two to agree. Each serves
+# eth_getLogs over max_block_range blocks.
 providers = [
   { name = "offchain-labs", rpc_url = "https://sepolia-rollup.arbitrum.io/rpc" },
-  { name = "tenderly", rpc_url = "https://arbitrum-sepolia.gateway.tenderly.co" },
-  { name = "thirdweb", rpc_url = "https://arbitrum-sepolia.rpc.thirdweb.com" },
+  { name = "tenderly", rpc_url = "https://arbitrum-sepolia.gateway.tenderly.co/{tenderly_key}" },
+  { name = "thirdweb", rpc_url = "https://arbitrum-sepolia.rpc.thirdweb.com/{thirdweb_key}" },
 ]
 # The vault's usdc(), the project's mock USDC on Arbitrum Sepolia.
 usdc = "0x12f587A287Ee4FC355616b8B26F3089514da417E"
@@ -279,12 +280,12 @@ fallback_interval = "30s"
 [seed_relay]
 # Proves each daily operator turn's RANDAO seed on Sepolia, Arbitrum Sepolia's parent chain, and relays
 # it to the receiver on Arbitrum Sepolia, which it reads through the custody providers
-# (ops/runbooks/seed-relay.md). Its providers are stand-ins, three keyless public endpoints, until the
-# owner's keyed providers.
+# (ops/runbooks/seed-relay.md). Tenderly's and thirdweb's take the custody providers' keys, and PublicNode's
+# is keyless.
 providers = [
   { name = "publicnode", rpc_url = "https://ethereum-sepolia-rpc.publicnode.com" },
-  { name = "tenderly", rpc_url = "https://sepolia.gateway.tenderly.co" },
-  { name = "thirdweb", rpc_url = "https://sepolia.rpc.thirdweb.com" },
+  { name = "tenderly", rpc_url = "https://sepolia.gateway.tenderly.co/{tenderly_key}" },
+  { name = "thirdweb", rpc_url = "https://sepolia.rpc.thirdweb.com/{thirdweb_key}" },
 ]
 chain_id = 11155111 # Sepolia
 # Signs and funds the relays as relayer, a key apart from the checkpoint relayer's: the staging signing
