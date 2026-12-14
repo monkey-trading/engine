@@ -6,6 +6,12 @@ use std::net::SocketAddr;
 use axum::body::{Body, to_bytes};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
+use engine_core::command::Command;
+use engine_core::emissions::TokenUnits;
+use engine_core::event::Event;
+use engine_core::protocol::ProtocolVersion;
+use engine_core::staking::StakeSlash;
+use engine_core::types::AccountId;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -113,4 +119,28 @@ async fn operators_answer_404_without_a_lens_503_when_stale_and_the_list_while_f
     let (status, headers, body) = get(&serve(stale), "/v1/operators").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(headers.get("retry-after").unwrap(), "5");
+}
+
+/// An address's stake reads whether or not it ever deposited, a slash included, where the account read has nothing.
+#[tokio::test]
+async fn a_stakers_stake_reads_without_a_deposit() {
+    let mut rig = Rig::staking_at(ProtocolVersion::LATEST);
+    let staker = AccountId([0x77; 20]);
+    let (stake, slash) = (
+        Command::Stake { account: staker, amount: TokenUnits(500), block: 1, chain_ref: "0xs:0".into() },
+        Command::Slash(StakeSlash { account: staker, amount: TokenUnits(200), block: 2, chain_ref: "0xs:1".into() }),
+    );
+    rig.apply(T0 + 1_000, stake);
+    assert_eq!(rig.apply(T0 + 2_000, slash), [Event::Slashed { account: staker, amount: TokenUnits(200) }]);
+    let (app, owner) = serve(rig);
+    let (status, _, body) = get(&app, &format!("/v1/accounts/{staker}/stake")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"account": staker.to_string(), "staked": "300"}));
+    let (status, ..) = get(&app, &format!("/v1/accounts/{staker}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the account read covers credited accounts only");
+    let (status, _, body) = get(&app, &format!("/v1/accounts/{}/stake", AccountId([0x78; 20]))).await;
+    assert_eq!((status, &body["staked"]), (StatusCode::OK, &serde_json::json!("0")), "{body}");
+    let (status, ..) = get(&app, "/v1/accounts/nope/stake").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    owner.abort();
 }

@@ -6,7 +6,7 @@
 
 mod access;
 pub(crate) mod account;
-use account::account;
+use account::{account, stake};
 mod actions;
 mod multi;
 use actions::{
@@ -308,6 +308,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/operators", get(operator_list::operators))
         .route("/v1/accounts/{address}", get(account))
         .route("/v1/accounts/{address}/nonce", get(nonce))
+        .route("/v1/accounts/{address}/stake", get(stake))
         .route("/v1/accounts/{address}/eligibility", get(access::eligibility))
         .route("/v1/access/holds/{chain_ref}", get(access::hold))
         .route("/v1/access/pending/{chain_ref}", get(access::pending))

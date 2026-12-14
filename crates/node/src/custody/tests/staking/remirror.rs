@@ -2,6 +2,8 @@
 //! events: the source's registry, schedule, vote and fault events in those blocks neither mirror nor hold the window
 //! for a contract not yet read.
 
+use engine_core::protocol::ProtocolVersion;
+
 use super::*;
 use crate::custody::evm::StakingEventKind;
 
@@ -41,6 +43,29 @@ async fn while_the_stakes_are_mirrored_again_only_the_staking_contracts_events_m
     assert_eq!(cursor.next_block, 4);
     assert_eq!(node.read(move |engine| engine.staked(account)).await, TokenUnits(500));
     let switched = format!("{}:0", B256::repeat_byte(2));
+    assert!(!node.read(move |engine| engine.is_staking_credited(&switched)).await, "the registry event did not mirror");
+    node.stop().await;
+}
+
+/// From `V110` a slash is one of the staking contract's own events: mirrored again, it lowers the stake as the
+/// source's did, so the stakes reach the source's total, while the registry's events in the same window still wait.
+#[tokio::test]
+async fn while_the_stakes_are_mirrored_again_a_slash_mirrors_with_them() {
+    let dir = scratch("staking-remirror-slash");
+    let node = Node::start_confirmed(&dir);
+    init_staking(&node).await;
+    assert_eq!(node.read(|engine| engine.protocol_version()).await, ProtocolVersion::LATEST);
+    let account = AccountId([9; 20]);
+    let slash = StakingEventKind::Slashed { account, amount: 200 };
+    let switch = StakingEventKind::RotationChanged { enabled: true, election_cancelled: false };
+    let events = [staked(1, 1, account, 500), event(2, 2, slash), event(3, 3, switch)];
+
+    let cursor = mirror_window(&node, &events, &dir, true).await.unwrap();
+    assert_eq!(cursor.next_block, 4);
+    assert_eq!(node.read(move |engine| engine.staked(account)).await, TokenUnits(300));
+    let slashed = format!("{}:0", B256::repeat_byte(2));
+    assert!(node.read(move |engine| engine.is_staking_credited(&slashed)).await, "the slash mirrored");
+    let switched = format!("{}:0", B256::repeat_byte(3));
     assert!(!node.read(move |engine| engine.is_staking_credited(&switched)).await, "the registry event did not mirror");
     node.stop().await;
 }

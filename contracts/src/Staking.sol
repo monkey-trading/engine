@@ -29,8 +29,8 @@ interface IDisputeContracts {
 /// mirrors. `UnstakeCompleted` fires only once the cooldown has passed, and the engine keeps the
 /// stake through the cooldown and the snapshot, so exiting stake keeps earning until its mirror
 /// lands: the cooldown is the lock-up that prices jumping in just before a snapshot.
-/// @notice Delegation: a staker delegates chosen amounts of its undelegated stake to any number of
-/// operator candidates, moves amounts between them, and takes amounts back; the operator registry
+/// @notice Delegation: a staker delegates chosen amounts of its undelegated stake to up to
+/// `MAX_DELEGATIONS` operator candidates, moves amounts between them, and takes amounts back; the operator registry
 /// reads each candidate's live vote total when an election epoch closes. New stake is undelegated,
 /// and undelegated stake abstains. `startUnstake` takes undelegated stake first, then reduces the
 /// staker's delegations in proportion, so votes drop at `startUnstake`, though the unstaking amount
@@ -60,9 +60,10 @@ interface IDisputeContracts {
 /// restarts its cooldown. The cooldown must cover at least one distribution epoch: a shorter
 /// lock-up would let stake jump in just before a snapshot and leave before it prices. The deployer
 /// is the registry, which alone locks and releases self-bonds: deploy it only through
-/// `OperatorRegistry`, which creates it. A staker may hold any number of delegations: only an
-/// unstake or a slash larger than its undelegated stake reads them, and `delegate`, `undelegate` and
-/// `redelegate` each touch one or two, so a staker can always shrink its list first. An account's
+/// `OperatorRegistry`, which creates it. A staker holds at most `MAX_DELEGATIONS` delegations: an unstake or a
+/// slash larger than its undelegated stake reduces each of them, and the bound keeps that within a block's gas, so no
+/// staker can make its stake too costly to slash; `delegate`, `undelegate` and `redelegate` each touch one or two. An
+/// account's
 /// reservations are held by at most the dispute contracts that ever reserved on it.
 contract Staking is ReentrancyGuardTransient, InputRecords {
     using SafeERC20 for IERC20;
@@ -80,6 +81,12 @@ contract Staking is ReentrancyGuardTransient, InputRecords {
 
     /// @notice The operator registry that deployed this contract and locks self-bonds.
     address public immutable registry;
+
+    /// @notice The most candidates one account delegates to at once. A slash that reaches delegated stake reduces
+    /// every delegation of the account, so the bound keeps a slash within a block's gas whatever the account chose.
+    /// It is above the registry's candidate list, `OperatorRegistry.CANDIDATE_LIMIT` and the operator in effect's
+    /// place, so a staker can delegate to every listed candidate.
+    uint256 public constant MAX_DELEGATIONS = 128;
 
     struct Unstake {
         uint256 amount;
@@ -203,6 +210,7 @@ contract Staking is ReentrancyGuardTransient, InputRecords {
     error InsufficientUndelegated(uint256 undelegated, uint256 amount);
     error InsufficientDelegation(uint256 delegated, uint256 amount);
     error SameCandidate(address candidate);
+    error TooManyDelegations(uint256 limit);
     error NotDisputeContract(address caller);
     error StillDisputeContract(address holder);
     error InvalidRecipient(address recipient);
@@ -295,7 +303,8 @@ contract Staking is ReentrancyGuardTransient, InputRecords {
     }
 
     /// @notice Delegates `amount` of the caller's undelegated stake to `candidate`, adding to any
-    /// delegation it already holds there. The next election close counts it.
+    /// delegation it already holds there, and refuses a new one past `MAX_DELEGATIONS`. The next election close
+    /// counts it.
     function delegate(address candidate, uint256 amount) external {
         if (candidate == address(0)) revert ZeroAddress();
         if (amount == 0) revert InvalidAmount(amount);
@@ -317,7 +326,8 @@ contract Staking is ReentrancyGuardTransient, InputRecords {
     }
 
     /// @notice Moves `amount` of the caller's delegation to `from` to `to` in one call; the caller's
-    /// delegated stake and the votes' sum stay as they were.
+    /// delegated stake and the votes' sum stay as they were. A move to a candidate the caller does not delegate to yet
+    /// is refused past `MAX_DELEGATIONS`, unless it empties the delegation to `from`.
     function redelegate(address from, address to, uint256 amount) external {
         if (to == address(0)) revert ZeroAddress();
         if (to == from) revert SameCandidate(to);
@@ -628,7 +638,11 @@ contract Staking is ReentrancyGuardTransient, InputRecords {
     /// keeps `delegatedStake`.
     function _add(address account, address candidate, uint256 amount) private {
         uint256 delegation = delegatedTo[account][candidate];
-        if (delegation == 0) delegatedCandidates[account].add(candidate);
+        if (delegation == 0) {
+            EnumerableSet.AddressSet storage candidates = delegatedCandidates[account];
+            if (candidates.length() >= MAX_DELEGATIONS) revert TooManyDelegations(MAX_DELEGATIONS);
+            candidates.add(candidate);
+        }
         delegatedTo[account][candidate] = delegation + amount;
         votes[candidate] += amount;
     }

@@ -5,7 +5,8 @@
 //! guaranteed stop would charge, from `V103` its knock-outs' levels, premiums and margin, with a bear knock-out's
 //! position as its holder sees it (`trader_view`), under a grid in force its portfolio requirement, from `V94` its owner, for a
 //! sub-account, or its sub-accounts, and from `V95` its senior notes, and from `V107` its binary options; and its mirrored
-//! MONKEY stake, which from `V110` a slash lowers.
+//! MONKEY stake, which from `V110` a slash lowers. `GET /v1/accounts/{address}/stake` gives that stake for any address,
+//! credited or not.
 
 use std::collections::BTreeMap;
 
@@ -96,6 +97,14 @@ pub(crate) struct AccountView {
     binaries: BTreeMap<MarketId, binaries::HoldingView>,
 }
 
+/// An address's mirrored MONKEY stake, in base units: its stake and pending unstake in the staking contract until an
+/// unstake completes, less, from `V110`, what slashes took.
+#[derive(Serialize)]
+pub(crate) struct StakeView {
+    account: AccountId,
+    staked: TokenUnits,
+}
+
 /// One of an owner's sub-accounts.
 #[derive(Serialize)]
 pub(crate) struct SubAccountEntry {
@@ -143,6 +152,19 @@ pub(super) async fn account(State(s): State<ApiState>, Path(address): Path<Strin
     Span::current().record("id", display(id));
     let view = s.read(move |e| account_view(e, id)).await?;
     Ok(Json(view.ok_or(ApiError::NotFound)?))
+}
+
+/// `GET /v1/accounts/{address}/stake`: an address's MONKEY stake as the engine mirrors it, whether or not it was ever
+/// credited, so a staker that never deposited reads its stake, and a slash of it, as the account read gives a trader
+/// its `staked`; zero for an address that stakes nothing.
+/// Error cases:
+/// - the address does not parse
+/// - the sequencer has stopped
+pub(super) async fn stake(State(s): State<ApiState>, Path(address): Path<String>) -> ApiResult<StakeView> {
+    let account: AccountId = address.parse().map_err(|e| ApiError::BadRequest(format!("{e}")))?;
+    Span::current().record("id", display(account));
+    let staked = s.read(move |e| e.staked(account)).await?;
+    Ok(Json(StakeView { account, staked }))
 }
 
 /// `account`'s read from `e`, or `None` for an account never credited.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {console} from "forge-std/console.sol";
+
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {RegistryLens} from "../src/RegistryLens.sol";
@@ -14,6 +16,8 @@ contract StakeSlashingTest is SlashingTest {
     address internal staker = makeAddr("staker");
     address internal candidateA = makeAddr("candidate a");
     address internal candidateB = makeAddr("candidate b");
+    /// Arbitrum One's block gas limit.
+    uint256 internal constant ARBITRUM_BLOCK_GAS = 32_000_000;
 
     function setUp() public {
         _deploySlashing();
@@ -266,9 +270,71 @@ contract StakeSlashingTest is SlashingTest {
         assertEq(staking.reserved(staker), 0);
     }
 
-    /// Without a reservation, delegation, unstakes and self-bonds work as they always have: nothing else moves a
-    /// stake without its owner.
-    function test_NoSlashTouchesAnAccountNoDisputeReserved() public {
+    /// An account delegates to at most `MAX_DELEGATIONS` candidates; a move that empties a delegation frees its place.
+    function test_AnAccountDelegatesToAtMostMaxDelegations() public {
+        uint256 max = staking.MAX_DELEGATIONS();
+        _stake(staker, (max + 1) * 2e18);
+        vm.startPrank(staker);
+        for (uint256 i = 0; i < max; ++i) {
+            staking.delegate(_candidateAt(i), 2e18);
+        }
+        staking.delegate(_candidateAt(0), 1e18);
+        vm.expectRevert(abi.encodeWithSelector(Staking.TooManyDelegations.selector, max));
+        staking.delegate(_candidateAt(max), 1e18);
+        vm.expectRevert(abi.encodeWithSelector(Staking.TooManyDelegations.selector, max));
+        staking.redelegate(_candidateAt(1), _candidateAt(max), 1e18);
+        staking.redelegate(_candidateAt(1), _candidateAt(max), 2e18);
+        vm.stopPrank();
+        assertEq(staking.delegationsOf(staker).length, max);
+        assertEq(staking.delegatedTo(staker, _candidateAt(max)), 2e18);
+    }
+
+    /// A slash, and an unstake, of an account that holds the most delegations it may reduces every one of them well
+    /// within Arbitrum's block gas limit, so no account can make its stake or its self-bond too costly to slash.
+    function test_ASlashOfTheMostDelegationsFitsInABlock() public {
+        uint256 max = staking.MAX_DELEGATIONS();
+        // Every unit delegated, so each call reduces every delegation.
+        _candidate(candidateA, max * 10e18, 1);
+        _stake(staker, max * 2e18);
+        vm.startPrank(candidateA);
+        for (uint256 i = 0; i < max; ++i) {
+            staking.delegate(_candidateAt(i), 10e18);
+        }
+        vm.stopPrank();
+        vm.startPrank(staker);
+        for (uint256 i = 0; i < max; ++i) {
+            staking.delegate(_candidateAt(i), 2e18);
+        }
+        vm.stopPrank();
+        assertEq(votes.reserve(candidateA, type(uint256).max), max * 10e18);
+
+        vm.cool(address(staking));
+        faults.slashBond(candidateA, type(uint256).max, recipient);
+        uint256 bondGas = vm.lastCallGas().gasTotalUsed;
+        vm.cool(address(staking));
+        votes.slash(candidateA, staking.reservations(address(votes), candidateA) / 2, recipient);
+        uint256 voteGas = vm.lastCallGas().gasTotalUsed;
+        vm.cool(address(staking));
+        vm.prank(staker);
+        staking.startUnstake(max * 1e18);
+        uint256 unstakeGas = vm.lastCallGas().gasTotalUsed;
+        console.log("slashBond gas over the most delegations:", bondGas);
+        console.log("slash gas over the most delegations:", voteGas);
+        console.log("startUnstake gas over the most delegations:", unstakeGas);
+        assertEq(staking.delegationsOf(candidateA).length, max);
+        assertEq(staking.delegationsOf(staker).length, max);
+        // Each within a fifth of the gas Arbitrum One allows a block.
+        assertLt(bondGas, ARBITRUM_BLOCK_GAS / 5);
+        assertLt(voteGas, ARBITRUM_BLOCK_GAS / 5);
+        assertLt(unstakeGas, ARBITRUM_BLOCK_GAS / 5);
+    }
+
+    function _candidateAt(uint256 i) private pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encode("delegated candidate", i)))));
+    }
+
+    /// A vote's slash takes only from the caller's own reservation: with none, it takes nothing.
+    function test_AVoteSlashNeedsTheCallersOwnReservation() public {
         _stake(staker, 1_000e18);
         vm.expectRevert(abi.encodeWithSelector(Staking.InsufficientReservation.selector, 0, 1));
         votes.slash(staker, 1, recipient);

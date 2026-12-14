@@ -1390,8 +1390,9 @@ vault `isDisputeContract`, and any failure, a vault without that view among them
 therefore follows the registry's custody, and the alpha's vault, which names no dispute contract, slashes nothing.
 A dispute contract reserves stake and pending unstake that no other reservation holds, slashes only what it
 reserved, pending unstake first, and releases the rest. An unstake completes only past its account's reservations.
-A proven fault slashes the member's self-bond from its bonded stake whatever any vote reserved, and the
-reservations shrink to what is left. The registry qualifies a candidate by the self-bond the staking contract locks
+From `V110`, with the launch vault's dispute contracts, a proven fault slashes the member's self-bond from its bonded
+stake whatever any vote reserved, and the reservations shrink to what is left. Until then nothing calls it: the
+alpha's vault names no dispute contract. The registry qualifies a candidate by the self-bond the staking contract locks
 now, so a member slashed below the minimum self-bond stops qualifying. Each slash pays the MONKEY to the recipient
 the dispute contract names and emits `Slashed`. From `V110` the engine mirrors it as it mirrors a completed
 unstake, so the account's stake and the total fall by the slash, and the next close distributes on what is left.
@@ -1413,12 +1414,10 @@ part still in the queue when the exit starts is lost.
 
 Known limits:
 
-- The staking contract keeps each staker's delegations as amounts, with no limit on how many
-  candidates one staker delegates to. An unstake larger than the staker's undelegated stake reduces
-  every delegation in one transaction, so a staker with very many delegations must first take some
-  back, one or two per call, before such an unstake fits in a block.
-- That cost falls only on the staker that chose the delegations, and no one else can add to them. A
-  report that rests on it alone is not a new finding.
+- The staking contract keeps each staker's delegations as amounts, to at most 128 candidates, more than the
+  registry lists. An unstake or a slash larger than the staker's undelegated stake reduces every delegation in one
+  transaction; the bound keeps that to about 2.2 million gas, under a tenth of Arbitrum One's block gas limit, so no
+  staker can make its stake too costly to slash.
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash, and anyone may
   release what they reserved, but a slash they had not finished is lost. A dispute open at a move slashes nothing.
 - Reservations are exclusive: stake one vote reserved does not count again for another vote until it is released.
@@ -2669,7 +2668,8 @@ Known limits:
   number.
 - An answered instruction left out of the published log proves nothing, and neither do censorship
   and delay.
-- No self-bond is slashed.
+- `FaultProof` slashes no self-bond: it only records the fault. From `V110` a self-bond is slashed only by a dispute
+  contract of the vault the registry follows, which the launch vault names; the alpha's vault names none.
 - A fault proven before the log recorded the fault proof contract is credited and cuts nothing.
 
 ## Parameter votes

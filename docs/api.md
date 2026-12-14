@@ -140,6 +140,7 @@ maximum `limit`.
 | GET | `/v1/benchmarks/schedule` | The rollover schedule, for the operator's benchmark worker |
 | GET | `/v1/accounts/{address}` | An account's balance, margin, positions and working orders |
 | GET | `/v1/accounts/{address}/nonce` | A signing key's next nonce |
+| GET | `/v1/accounts/{address}/stake` | An address's MONKEY stake, whether or not it ever deposited |
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
@@ -786,6 +787,7 @@ use.
 | --- | --- | --- |
 | GET | `/v1/accounts/{address}` | An account's balance, margin, positions and working orders |
 | GET | `/v1/accounts/{address}/nonce` | A signing key's next nonce |
+| GET | `/v1/accounts/{address}/stake` | An address's MONKEY stake, whether or not it ever deposited |
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
@@ -825,7 +827,7 @@ prices.
 | `knock_outs` | By market, each knock-out position's `level`, the `premium` it would pay if the level were reached and its `margin`, the most the position can lose, the premium and margin in US dollars and the level in the market's quote currency. Both are held back from `withdrawable` and count in `initial_margin`. Absent while no position is a knock-out. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
 | `binaries` | By strike market, each binary option the account holds: `side` (`yes` or `no`), `contracts`, `paid_per_contract`, `sell_back`, what selling it back pays now (absent while the strike has no quote), and `payout_if_wins`, in US dollars, with the strike's `symbol`, `strike` and `expiry_ms`. A binary is not a position and holds no margin. Absent while the account holds none. |
-| `staked` | The account's MONKEY stake as the server mirrors it from the staking contract, in base units as a decimal string: its stake and its pending unstake until the unstake completes, less what slashes have taken. Absent while zero. |
+| `staked` | The account's MONKEY stake as the server mirrors it from the staking contract, in base units as a decimal string: its stake and its pending unstake until the unstake completes, less what slashes have taken. Absent while zero. `GET /v1/accounts/{address}/stake` gives the same figure for any address, as `{"account": "0x…", "staked": "…"}`, `"0"` for one that stakes nothing, so a staker that never deposited reads its stake and any slash of it there. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
 
