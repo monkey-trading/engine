@@ -14,7 +14,6 @@ use engine_node::ct_watch::{self, CtWatchArgs};
 use engine_node::exit::{ExitSubject, exit_bundle};
 use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
-use engine_node::watch::{self, WatchArgs};
 use engine_node::{
     AnswerArgs, Bundles, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SavedFrames,
     SentRequest, VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
@@ -263,7 +262,7 @@ enum Cmd {
     /// host independent of the node's.
     CtWatch(CtWatchArgs),
     /// Follow the operator's log, replay it, and page when a checkpoint the vault accepted does not match it.
-    Watch(WatchArgs),
+    Watch(engine_node::watch::WatchArgs),
 }
 
 #[derive(Parser)]
@@ -464,7 +463,7 @@ fn main() -> anyhow::Result<()> {
         Cmd::CtWatch(args) => {
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(ct_watch::run(args))
         }
-        Cmd::Watch(args) => watch::run_blocking(args),
+        Cmd::Watch(args) => engine_node::watch::run_blocking(args),
     }
 }
 
