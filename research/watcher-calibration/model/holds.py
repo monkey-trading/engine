@@ -1,11 +1,11 @@
 """Bonds against griefing: what holding withdrawals costs a challenger, and what each hold costs users and the house.
 
-A challenge of an honest checkpoint holds it, and every later checkpoint, until it resolves (#1664), then loses its
-bond (#1675). Under #1675's address-free rule each kind's bond doubles after every lost or inconclusive challenge of
-that kind, protocol-wide, and halves back after 30 days without one; an inconclusive price vote forfeits a share of
-its bond. A griefer buys the longest hold its budget allows across the kinds. Its spend is set against what each hold costs:
-the withdrawals that wait (at a time value) and the flow the house loses while they do. The search over how many
-challenges of each kind a budget buys is exact.
+A challenge of an honest checkpoint holds it, and every later checkpoint, until it resolves (#1664), then loses its bond
+(#1675). Under #1675's address-free rule each kind's bond doubles after every lost or inconclusive challenge of that
+kind, protocol-wide, and halves back after 30 days without one; an inconclusive price vote forfeits a share of its bond.
+A griefer buys the longest hold its budget allows across the kinds. Its spend is set against what each hold costs: the
+withdrawals that wait (at a time value) and the flow the house loses while they do. The search over how many challenges
+of each kind a budget buys is exact.
 
 Each hold's length, for an honest checkpoint:
 - availability: the operator publishes the challenged range at once, in as many transactions as its bytes take, so

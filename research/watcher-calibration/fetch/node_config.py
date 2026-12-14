@@ -3,8 +3,8 @@
 It is `config/dev.toml` with the crypto markets priced from the live venues exactly as production connects to them
 (`config/release/production.toml`): Coinbase on Advanced Trade and Exchange, Kraken on two connections, BTC-USD,
 ETH-USD and SOL-USD. SOL-USD is added as market 3 on ETH-USD's dev terms, with production's price rule
-(`max_age_ms` 1000, `max_divergence_bps` 25, `min_sources` 2) and close-spread ceiling. The node's own files go
-under `<data dir>`, its API and metrics on ports no other dev node uses, segments of 10,000 commands, and its
+(`max_age_ms` 1000, `max_divergence_bps` 25, `min_sources` 2) and ETH-USD's dev close-spread ceiling. The node's own
+files go under `<data dir>`, its API and metrics on ports no other dev node uses, segments of 10,000 commands, and its
 history index keeps two days.
 
 Usage: python -I fetch/node_config.py <config/dev.toml> <out config> <data dir>

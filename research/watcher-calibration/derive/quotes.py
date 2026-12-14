@@ -14,9 +14,9 @@ node's clock and the venues' too.
 
 Usage: python -I derive/quotes.py <node log dir> <out dir> <vantage name>=<recording dir> [...]
 
-Writes `<out>/quotes.npz`: for every (vantage point, market, source) a histogram of the absolute distance in bps
-(`BINS`), the count of exact matches, of quotes stamped on a book change and of quotes the observer had no view of,
-each by hour; and the same for the index.
+Writes `<out>/quotes.npz`: for every (vantage point, market, source) and hour a histogram of the absolute distance
+in bps (`BINS`) and four counts, of quotes, of exact matches, of quotes the observer had no view of and the sum of the
+signed distance in units of 1e-4 bps; and the same for the index.
 """
 
 import gzip
@@ -216,6 +216,13 @@ def views(books, source: str, symbol: str, ts: np.ndarray):
     return mid, age
 
 
+def recorded_span(directory: Path) -> tuple[str, str] | None:
+    """The first and last hour a vantage point recorded any book feed, from its files' names."""
+    hours = sorted(p.name.split("-")[-1].split(".")[0] for feed in ("coinbase", "coinbase_exchange", "kraken")
+                   for p in directory.glob(f"{feed}-*.txt.gz"))
+    return (hours[0], hours[-1]) if hours else None
+
+
 def compare(quotes, vantages: dict[str, Path]):
     hist = defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64))
     counts = defaultdict(lambda: np.zeros(4, dtype=np.int64))  # quotes, exact, no view, signed sum (x1e4)
@@ -224,11 +231,14 @@ def compare(quotes, vantages: dict[str, Path]):
     for (cmd_ms, market, source, ts, mid), index in zip(quotes, indices):
         groups[(hour_of(ts), MARKETS[market], source)].append((cmd_ms, ts, mid, index))
     hours = sorted({h for h, _, _ in groups})
+    spans = {vantage: recorded_span(directory) for vantage, directory in vantages.items()}
     for hour in hours:
         for vantage, directory in vantages.items():
-            books = recording(directory, {hour, hour_before(hour)})
-            if not books:
+            # An hour inside the vantage point's recording with no book is an outage: its quotes count as no view.
+            span = spans[vantage]
+            if span is None or not span[0] <= hour <= span[1]:
                 continue
+            books = recording(directory, {hour, hour_before(hour)})
             for (h, symbol, source), rows in groups.items():
                 if h != hour:
                     continue

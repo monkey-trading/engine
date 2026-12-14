@@ -12,8 +12,8 @@ Arbitrum One read at block 533297970: base fee 0.020 gwei, Ethereum base fee est
 | interval: 20 minutes at 10x flow | 2928 | 5,244,940,000 | 245,149,000 | $151.20 | $2k | $15k |
 | checkpoint v2 ECDSA | 1 | 144,311 | 3,017 | $0.00 | $0.04 | $0.42 |
 | checkpoint v3 ECDSA | 1 | 237,347 | 3,181 | $0.01 | $0.07 | $0.68 |
-| checkpoint v2 hybrid | 1 | 1,875,100 | 5,921 | $0.05 | $0.54 | $5.41 |
-| checkpoint v3 hybrid | 1 | 1,968,140 | 6,086 | $0.06 | $0.57 | $5.67 |
+| checkpoint v2 hybrid | 1 | 1,841,490 | 5,921 | $0.05 | $0.53 | $5.31 |
+| checkpoint v3 hybrid | 1 | 1,934,520 | 6,086 | $0.06 | $0.56 | $5.58 |
 | checkpoint v2 ECDSA, measured, without a parent | 1 | 177,580 | 2,673 | $0.01 | $0.05 | $0.51 |
 | checkpoint v2 ECDSA, measured, with a parent | 1 | 144,357 | 3,063 | $0.00 | $0.04 | $0.42 |
 | checkpoint v2 ECDSA, measured, with a parent | 1 | 144,279 | 3,009 | $0.00 | $0.04 | $0.42 |
@@ -25,12 +25,12 @@ Chance no challenge lands within the window, a proof or replay fault, attack at 
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 2.0e-06 | 2.0e-06 | 2.0e-06 | 2.0e-06 | 2.0e-06 | 5.0e-07 | 0 |
-| 3 watchers, 3 providers each | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 0 |
-| 1 watcher, 3 providers | 0.15% | 0.14% | 0.14% | 0.12% | 9.6e-04 | 6.1e-04 | 2.5e-04 |
-| 2 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.4e-05 | 2.2e-05 | 7.5e-06 |
-| 3 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.3e-05 | 2.1e-05 | 7.5e-06 |
-| 2 watchers, a provider each | 2.5e-06 | 2.5e-06 | 2.5e-06 | 2.0e-06 | 1.5e-06 | 1.0e-06 | 5.0e-07 |
+| 2 watchers, 3 providers each | 3.0e-06 | 2.0e-06 | 2.0e-06 | 1.5e-06 | 1.0e-06 | 0 | 0 |
+| 3 watchers, 3 providers each | 1.0e-06 | 1.0e-06 | 1.0e-06 | 5.0e-07 | 5.0e-07 | 0 | 0 |
+| 1 watcher, 3 providers | 0.15% | 0.15% | 0.14% | 0.13% | 0.10% | 6.6e-04 | 3.1e-04 |
+| 2 watchers, one shared provider | 3.3e-04 | 2.9e-04 | 2.1e-04 | 1.3e-04 | 6.5e-05 | 2.8e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 3.3e-04 | 2.9e-04 | 2.1e-04 | 1.3e-04 | 6.4e-05 | 2.8e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 3.5e-06 | 2.5e-06 | 2.5e-06 | 2.0e-06 | 1.0e-06 | 0 | 0 |
 
 Chance no challenge lands within the window, a proof or replay fault, attack as a provider's outage starts, launch flow:
 
@@ -38,76 +38,76 @@ Chance no challenge lands within the window, a proof or replay fault, attack as 
 |---|---|---|---|---|---|---|---|
 | 2 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 watcher, 3 providers | 0.14% | 0.13% | 0.13% | 0.11% | 8.1e-04 | 5.4e-04 | 2.2e-04 |
-| 2 watchers, one shared provider | 86.70% | 75.88% | 50.11% | 24.15% | 8.21% | 1.82% | 0.28% |
-| 3 watchers, one shared provider | 86.64% | 75.81% | 50.05% | 24.11% | 8.19% | 1.81% | 0.28% |
-| 2 watchers, a provider each | 0.19% | 0.15% | 8.3e-04 | 3.3e-04 | 1.0e-04 | 0 | 0 |
+| 1 watcher, 3 providers | 0.16% | 0.15% | 0.14% | 0.13% | 0.10% | 7.1e-04 | 3.0e-04 |
+| 2 watchers, one shared provider | 86.95% | 75.83% | 50.14% | 24.37% | 8.16% | 1.91% | 0.33% |
+| 3 watchers, one shared provider | 86.89% | 75.76% | 50.10% | 24.36% | 8.16% | 1.91% | 0.33% |
+| 2 watchers, a provider each | 0.13% | 0.12% | 7.0e-04 | 2.8e-04 | 2.5e-05 | 0 | 0 |
 
 Chance no challenge lands within the window, an availability fault, attack at a random time, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 2.1e-05 | 1.0e-05 | 1.0e-05 | 7.0e-06 | 7.0e-06 | 2.5e-06 | 0 |
-| 3 watchers, 3 providers each | 8.5e-06 | 8.5e-06 | 8.5e-06 | 5.5e-06 | 5.5e-06 | 2.0e-06 | 0 |
-| 1 watcher, 3 providers | 0.17% | 0.15% | 0.14% | 0.13% | 0.10% | 6.3e-04 | 2.6e-04 |
-| 2 watchers, one shared provider | 4.1e-04 | 3.6e-04 | 2.7e-04 | 1.5e-04 | 7.5e-05 | 2.5e-05 | 7.5e-06 |
-| 3 watchers, one shared provider | 3.9e-04 | 3.5e-04 | 2.7e-04 | 1.5e-04 | 7.4e-05 | 2.4e-05 | 7.5e-06 |
-| 2 watchers, a provider each | 1.8e-05 | 1.0e-05 | 1.0e-05 | 7.5e-06 | 6.5e-06 | 2.5e-06 | 5.0e-07 |
+| 2 watchers, 3 providers each | 2.1e-05 | 1.3e-05 | 1.2e-05 | 9.0e-06 | 9.0e-06 | 2.5e-06 | 0 |
+| 3 watchers, 3 providers each | 1.1e-05 | 1.1e-05 | 1.1e-05 | 8.0e-06 | 8.0e-06 | 2.5e-06 | 0 |
+| 1 watcher, 3 providers | 0.18% | 0.16% | 0.15% | 0.13% | 0.11% | 6.9e-04 | 3.2e-04 |
+| 2 watchers, one shared provider | 4.1e-04 | 3.7e-04 | 2.6e-04 | 1.5e-04 | 8.1e-05 | 3.1e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 4.0e-04 | 3.7e-04 | 2.6e-04 | 1.5e-04 | 7.9e-05 | 3.1e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 2.2e-05 | 1.4e-05 | 1.3e-05 | 9.5e-06 | 9.0e-06 | 2.5e-06 | 0 |
 
 Chance no challenge lands within the window, an availability fault, attack as a provider's outage starts, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 1.0e-05 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 2 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 watcher, 3 providers | 0.17% | 0.14% | 0.13% | 0.11% | 8.4e-04 | 5.6e-04 | 2.2e-04 |
-| 2 watchers, one shared provider | 96.60% | 86.70% | 57.16% | 26.99% | 8.84% | 1.90% | 0.29% |
-| 3 watchers, one shared provider | 96.56% | 86.64% | 57.07% | 26.99% | 8.84% | 1.90% | 0.28% |
-| 2 watchers, a provider each | 0.23% | 0.20% | 0.11% | 4.3e-04 | 1.0e-04 | 0 | 0 |
+| 1 watcher, 3 providers | 0.19% | 0.16% | 0.15% | 0.13% | 0.11% | 7.2e-04 | 3.2e-04 |
+| 2 watchers, one shared provider | 96.60% | 86.94% | 57.14% | 27.14% | 8.86% | 1.98% | 0.34% |
+| 3 watchers, one shared provider | 96.56% | 86.88% | 57.12% | 27.12% | 8.85% | 1.98% | 0.34% |
+| 2 watchers, a provider each | 0.19% | 0.14% | 9.0e-04 | 4.0e-04 | 5.0e-05 | 0 | 0 |
 
 Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack at a random time, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.7e-04 | 6.9e-05 | 1.8e-05 | 2.5e-06 |
-| 3 watchers, 3 providers each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.7e-04 | 6.8e-05 | 1.8e-05 | 2.5e-06 |
-| 1 watcher, 3 providers | 0.21% | 0.19% | 0.17% | 0.14% | 0.11% | 6.5e-04 | 2.8e-04 |
-| 2 watchers, one shared provider | 8.5e-04 | 7.4e-04 | 5.3e-04 | 2.9e-04 | 1.2e-04 | 3.6e-05 | 1.0e-05 |
-| 3 watchers, one shared provider | 8.5e-04 | 7.4e-04 | 5.2e-04 | 2.8e-04 | 1.1e-04 | 3.4e-05 | 1.0e-05 |
-| 2 watchers, a provider each | 5.6e-04 | 4.8e-04 | 3.1e-04 | 1.7e-04 | 6.0e-05 | 1.7e-05 | 1.5e-06 |
+| 2 watchers, 3 providers each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.6e-04 | 5.9e-05 | 1.7e-05 | 2.5e-06 |
+| 3 watchers, 3 providers each | 5.4e-04 | 4.7e-04 | 3.1e-04 | 1.5e-04 | 5.8e-05 | 1.7e-05 | 2.5e-06 |
+| 1 watcher, 3 providers | 0.21% | 0.19% | 0.17% | 0.14% | 0.11% | 6.8e-04 | 3.2e-04 |
+| 2 watchers, one shared provider | 8.7e-04 | 7.6e-04 | 5.2e-04 | 2.8e-04 | 1.2e-04 | 4.4e-05 | 1.0e-05 |
+| 3 watchers, one shared provider | 8.7e-04 | 7.5e-04 | 5.2e-04 | 2.8e-04 | 1.2e-04 | 4.4e-05 | 1.0e-05 |
+| 2 watchers, a provider each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.6e-04 | 5.9e-05 | 1.7e-05 | 2.5e-06 |
 
 Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack as a provider's outage starts, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 4.7e-04 | 4.3e-04 | 3.3e-04 | 1.4e-04 | 5.0e-05 | 4.0e-05 | 1.0e-05 |
-| 3 watchers, 3 providers each | 4.7e-04 | 4.2e-04 | 3.3e-04 | 1.4e-04 | 6.0e-05 | 4.0e-05 | 1.0e-05 |
-| 1 watcher, 3 providers | 0.21% | 0.20% | 0.18% | 0.15% | 0.12% | 7.8e-04 | 4.0e-04 |
-| 2 watchers, one shared provider | 86.70% | 75.87% | 50.13% | 24.16% | 8.21% | 1.82% | 0.28% |
-| 3 watchers, one shared provider | 86.63% | 75.83% | 50.10% | 24.15% | 8.20% | 1.82% | 0.28% |
-| 2 watchers, a provider each | 0.23% | 0.19% | 0.12% | 7.0e-04 | 1.8e-04 | 2.5e-05 | 0 |
+| 2 watchers, 3 providers each | 5.8e-04 | 5.2e-04 | 2.9e-04 | 7.0e-05 | 5.0e-05 | 1.0e-05 | 0 |
+| 3 watchers, 3 providers each | 5.8e-04 | 5.2e-04 | 2.9e-04 | 7.0e-05 | 5.0e-05 | 1.0e-05 | 0 |
+| 1 watcher, 3 providers | 0.22% | 0.21% | 0.17% | 0.14% | 0.11% | 7.2e-04 | 3.0e-04 |
+| 2 watchers, one shared provider | 86.95% | 75.84% | 50.16% | 24.37% | 8.16% | 1.91% | 0.33% |
+| 3 watchers, one shared provider | 86.89% | 75.78% | 50.12% | 24.36% | 8.16% | 1.91% | 0.33% |
+| 2 watchers, a provider each | 0.19% | 0.17% | 0.10% | 3.3e-04 | 5.0e-05 | 0 | 0 |
 
 Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack as the shared market data's outage starts, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 76.09% | 61.77% | 34.56% | 13.72% | 3.71% | 0.65% | 7.8e-04 |
-| 3 watchers, 3 providers each | 75.99% | 61.73% | 34.53% | 13.71% | 3.71% | 0.65% | 7.8e-04 |
-| 1 watcher, 3 providers | 76.29% | 61.93% | 34.72% | 13.84% | 3.82% | 0.72% | 0.11% |
-| 2 watchers, one shared provider | 75.94% | 61.44% | 34.72% | 13.96% | 3.77% | 0.67% | 8.0e-04 |
-| 3 watchers, one shared provider | 75.89% | 61.38% | 34.69% | 13.97% | 3.77% | 0.67% | 8.0e-04 |
-| 2 watchers, a provider each | 76.06% | 61.59% | 34.53% | 13.88% | 3.68% | 0.71% | 7.7e-04 |
+| 2 watchers, 3 providers each | 76.30% | 61.81% | 34.26% | 13.66% | 3.63% | 0.60% | 8.0e-04 |
+| 3 watchers, 3 providers each | 76.22% | 61.76% | 34.23% | 13.64% | 3.63% | 0.60% | 8.0e-04 |
+| 1 watcher, 3 providers | 76.48% | 61.99% | 34.38% | 13.78% | 3.73% | 0.66% | 0.11% |
+| 2 watchers, one shared provider | 76.31% | 61.84% | 34.28% | 13.67% | 3.64% | 0.61% | 8.0e-04 |
+| 3 watchers, one shared provider | 76.24% | 61.78% | 34.26% | 13.66% | 3.64% | 0.61% | 8.0e-04 |
+| 2 watchers, a provider each | 76.30% | 61.81% | 34.26% | 13.66% | 3.63% | 0.60% | 8.0e-04 |
 
 Chance no challenge lands within the window, a price fault, each watcher on a market data path of its own, attack at a random time, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 8.0e-06 | 7.0e-06 | 5.5e-06 | 4.0e-06 | 3.0e-06 | 1.5e-06 | 0 |
-| 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 watcher, 3 providers | 0.21% | 0.20% | 0.17% | 0.14% | 0.11% | 6.6e-04 | 3.2e-04 |
-| 2 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.4e-05 | 2.1e-05 | 7.5e-06 |
-| 3 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.3e-05 | 2.1e-05 | 7.5e-06 |
-| 2 watchers, a provider each | 6.5e-06 | 6.0e-06 | 5.5e-06 | 4.0e-06 | 3.5e-06 | 2.0e-06 | 5.0e-07 |
+| 2 watchers, 3 providers each | 5.0e-06 | 3.0e-06 | 2.5e-06 | 2.0e-06 | 1.5e-06 | 0 | 0 |
+| 3 watchers, 3 providers each | 1.0e-06 | 1.0e-06 | 1.0e-06 | 5.0e-07 | 5.0e-07 | 0 | 0 |
+| 1 watcher, 3 providers | 0.21% | 0.19% | 0.17% | 0.14% | 0.11% | 6.8e-04 | 3.2e-04 |
+| 2 watchers, one shared provider | 3.3e-04 | 2.9e-04 | 2.1e-04 | 1.3e-04 | 6.6e-05 | 2.8e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 3.3e-04 | 2.9e-04 | 2.1e-04 | 1.3e-04 | 6.4e-05 | 2.8e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 6.5e-06 | 4.0e-06 | 3.0e-06 | 2.5e-06 | 1.5e-06 | 0 | 0 |
 
 Chance no challenge lands within the window, a price fault, each watcher on a market data path of its own, attack as a provider's outage starts, launch flow:
 
@@ -115,33 +115,33 @@ Chance no challenge lands within the window, a price fault, each watcher on a ma
 |---|---|---|---|---|---|---|---|
 | 2 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 watcher, 3 providers | 0.19% | 0.18% | 0.16% | 0.13% | 9.9e-04 | 6.1e-04 | 2.6e-04 |
-| 2 watchers, one shared provider | 86.73% | 75.91% | 50.10% | 24.15% | 8.18% | 1.82% | 0.28% |
-| 3 watchers, one shared provider | 86.64% | 75.86% | 50.06% | 24.14% | 8.20% | 1.82% | 0.28% |
-| 2 watchers, a provider each | 0.23% | 0.18% | 9.6e-04 | 3.3e-04 | 7.5e-05 | 2.5e-05 | 0 |
+| 1 watcher, 3 providers | 0.22% | 0.20% | 0.17% | 0.14% | 0.11% | 7.2e-04 | 3.0e-04 |
+| 2 watchers, one shared provider | 86.95% | 75.83% | 50.14% | 24.37% | 8.16% | 1.91% | 0.33% |
+| 3 watchers, one shared provider | 86.89% | 75.76% | 50.10% | 24.36% | 8.16% | 1.91% | 0.33% |
+| 2 watchers, a provider each | 0.19% | 0.16% | 8.5e-04 | 3.3e-04 | 2.5e-05 | 0 | 0 |
 
 Mean take and the 99.9th percentile take per attack at a 60-minute window, launch vault:
 
 | Watchers | Cap | Mean take | 99.9th percentile |
 |---|---|---|---|
-| 2 watchers, 3 providers each | 5.00% | $7.59 | $0.00 |
-| 2 watchers, 3 providers each | 10.00% | $15.17 | $0.00 |
-| 2 watchers, 3 providers each | 20.00% | $30.34 | $0.00 |
-| 2 watchers, 3 providers each | 33.00% | $50.07 | $0.00 |
+| 2 watchers, 3 providers each | 5.00% | $5.69 | $0.00 |
+| 2 watchers, 3 providers each | 10.00% | $11.38 | $0.00 |
+| 2 watchers, 3 providers each | 20.00% | $22.76 | $0.00 |
+| 2 watchers, 3 providers each | 33.00% | $37.55 | $0.00 |
 | 3 watchers, 3 providers each | 5.00% | $1.90 | $0.00 |
 | 3 watchers, 3 providers each | 10.00% | $3.79 | $0.00 |
 | 3 watchers, 3 providers each | 20.00% | $7.59 | $0.00 |
 | 3 watchers, 3 providers each | 33.00% | $12.52 | $0.00 |
-| 1 watcher, 3 providers | 5.00% | $6k | $3.79M |
-| 1 watcher, 3 providers | 10.00% | $11k | $7.59M |
-| 1 watcher, 3 providers | 20.00% | $20k | $15.17M |
-| 1 watcher, 3 providers | 33.00% | $31k | $25.03M |
-| 2 watchers, one shared provider | 5.00% | $529.12 | $0.00 |
-| 2 watchers, one shared provider | 10.00% | $1k | $0.00 |
+| 1 watcher, 3 providers | 5.00% | $7k | $3.79M |
+| 1 watcher, 3 providers | 10.00% | $12k | $7.59M |
+| 1 watcher, 3 providers | 20.00% | $21k | $15.17M |
+| 1 watcher, 3 providers | 33.00% | $34k | $25.03M |
+| 2 watchers, one shared provider | 5.00% | $479.81 | $0.00 |
+| 2 watchers, one shared provider | 10.00% | $959.63 | $0.00 |
 | 2 watchers, one shared provider | 20.00% | $2k | $0.00 |
 | 2 watchers, one shared provider | 33.00% | $3k | $0.00 |
-| 3 watchers, one shared provider | 5.00% | $523.43 | $0.00 |
-| 3 watchers, one shared provider | 10.00% | $1k | $0.00 |
+| 3 watchers, one shared provider | 5.00% | $476.02 | $0.00 |
+| 3 watchers, one shared provider | 10.00% | $952.04 | $0.00 |
 | 3 watchers, one shared provider | 20.00% | $2k | $0.00 |
 | 3 watchers, one shared provider | 33.00% | $3k | $0.00 |
 | 2 watchers, a provider each | 5.00% | $7.59 | $0.00 |
@@ -624,11 +624,11 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 | proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
 | proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| hourly fill test | launch | crypto | 1.15 bps | $1.62M | 11.40 bps | $8.63M | $0.00 |
-| hourly fill test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| hourly fill test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
-| hourly fill test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
-| hourly fill test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | launch | crypto | joint | $2.79M | joint | $10k | $0.00 |
+| hourly size test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
+| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $6.63M | $0.00 |
+| hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
 | interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $21.56M | $5.42M |
 | interim | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
 | interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
@@ -639,8 +639,8 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 | proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
 | proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| hourly fill test | 10x | crypto | 1.15 bps | $16.20M | 11.40 bps | $8.63M | $0.00 |
-| hourly fill test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| hourly fill test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
-| hourly fill test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
-| hourly fill test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | 10x | crypto | joint | $26.57M | joint | -$77k | $0.00 |
+| hourly size test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
+| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $6.63M | $0.00 |
+| hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |

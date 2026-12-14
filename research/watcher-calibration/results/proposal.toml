@@ -5,10 +5,11 @@
 
 # The challenge window and the cap on payments against checkpoints younger than a day (#1668). Two watchers
 # independent of the operator, each on its own host, reading and posting through three chain providers and taking
-# market data by a path of its own, miss a 60-minute window in 2 of 1,000,000 simulated proof or replay attacks and 4
-# of 1,000,000 price attacks, and none of the attacks timed to a provider's outage. Sharing one market data path, they
-# would miss 13.7% of price attacks timed to its outage. The window keeps its interim length. The cap rises: 10% would hold 64% of honest withdrawal dollars for a day on the
-# reference venue's days, 33% holds 15%, and the attacker's 99.9th percentile take is zero either way.
+# market data by a path of its own, miss a 60-minute window in 3 of 2,000,000 simulated proof or replay attacks and 4
+# of 2,000,000 price attacks, and none of the attacks timed to a provider's outage. Sharing one market data path, they
+# would miss 13.7% of price attacks timed to its outage. The window keeps its interim length. The cap rises: 10% would
+# hold 64% of honest withdrawal dollars for a day on the reference venue's days, 33% holds 15%, and the attacker's
+# 99.9th percentile take is zero either way.
 [challenge_window]
 window = 3600 # 60 minutes, unchanged
 young_checkpoint_cap_bps = 3300 # of the vault's USDC, paid against young checkpoints in any 24 hours
@@ -37,8 +38,8 @@ deadline = 7200 # 2 hours, unchanged: the trading server publishes a 1 MB range 
 
 # Price tolerances (#1676), by asset class. The other classes keep their interim values until the vendors' quote
 # histories are measured. A per-quote tolerance bounds no skew that matters: at the rule below a signer writing its
-# own quotes skims $20.0M a day of crypto fills at launch flow. The hourly test below caps client fills' skew near a
-# bp; the signer's own round trips keep the per-quote room until the house is behind on the day.
+# own quotes skims $20.0M a day of crypto fills at launch flow. Under the hourly test below, the most it takes by any
+# mix of skimming clients, its own round trips and its own fills diluting the hour is $2.79M a day.
 [price_tolerance]
 crypto = 7 # RECORDING: the largest honest distance outside the reference range in the hours recorded, rounded up
 fx = 5 # interim: max_divergence_bps
@@ -53,14 +54,15 @@ reference_window = 10000
 # evidence; the longest honest gap in the hours recorded is 32.4 s (Kraken, ETH-USD), and the week decides whether a
 # minute holds.
 
-# The hourly test of the index at clients' fills (crypto): over each hour's fills of a market, weighted by notional,
-# the mean of the index's distance from the mean of both venues' published trades within `reference_window`, signed by
-# each fill's direction against the client, fails past the bound: the honest hours' mean, which momentum flow biases,
-# plus `z` standard deviations of an hour's statistic, one honest failure a year across the three markets.
+# The hourly test of the index at fills (crypto): over each hour's fills of a market, the signer's own included,
+# weighted by notional, the mean size of the index's distance from the mean of both venues' published trades within
+# `reference_window` fails past the bound. A skew either way raises it, so no fill offsets another. The bound is the
+# honest hours' mean plus `z` standard deviations of an hour's statistic, the fills' unequal sizes counted, one honest
+# failure a year across the three markets.
 [price_fill_test]
 window = 3600
 z = 3.96
-bound_bps = { BTC-USD = 0.89, ETH-USD = 0.99, SOL-USD = 1.15 } # RECORDING: three hours' spread so far
+bound_bps = { BTC-USD = 1.54, ETH-USD = 1.77, SOL-USD = 2.47 } # RECORDING: three hours' spread so far
 
 # Rewards (#1674, decided: slashed collateral only). Watching pays a watcher of every class ($15,550 a year with the
 # proposed bonds' capital) racing two others at one provable fault a year from a reward of $46,650. The first operator
@@ -69,7 +71,9 @@ bound_bps = { BTC-USD = 0.89, ETH-USD = 0.99, SOL-USD = 1.15 } # RECORDING: thre
 [watchers]
 operator_funded_independent = 2
 independent_regions_and_providers = true # each on its own host and three chain providers
-own_market_data = true # each records the venues' feeds itself, so no shared outage blinds every watcher at once
+# Each records the crypto venues' feeds itself, so no shared outage blinds every watcher at once. The other classes'
+# watchers take the trading server's vendors, a shared path, until each has a source apart from them.
+own_market_data = true
 challenge_capital_each = "1240000"
 
 # The staker vote (#1677, decided: own stake at the block before the challenge, simple majority, 20% quorum, losers

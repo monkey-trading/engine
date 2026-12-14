@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -31,11 +32,11 @@ def test_the_take_is_nothing_in_the_window_the_cap_in_the_day_and_everything_aft
     assert list(take) == [0.0, 100.0, 100.0, 100.0, 1000.0]
 
 
-def quiet_setup(**changes):
+def quiet_setup(watchers=(window.Watcher((0,)),), **changes):
     none = window.Outages(0, window.lognormal(1, 0))
     fields = dict(poll_s=10, grace_s=0, commands_per_s=100, replay_per_s=1100, host=none, provider=none,
                   sequencer=none, congestion=none)
-    return window.Setup((window.Watcher((0,)),), 1, **{**fields, **changes})
+    return window.Setup(tuple(watchers), 1, **{**fields, **changes})
 
 
 def test_a_blind_watcher_replays_from_when_it_went_blind():
@@ -63,6 +64,16 @@ def test_congestion_slows_the_posting_and_a_new_outage_restarts_it():
     again = window.ready_at(window.Down([(505, 700)]), 500, quiet_setup(), detect_s=10, post_s=5, jammed_post_s=60,
                             congestion=window.Down([]))
     assert again == 715
+    # Blind from 505 to 512 s only, between its start and its landing at 515 s: it starts over at 512 s.
+    between = window.ready_at(window.Down([(505, 512)]), 500, quiet_setup(), detect_s=10, post_s=5, jammed_post_s=60,
+                              congestion=window.Down([]))
+    assert between == 527
+
+
+def test_the_first_down_moment_in_a_span():
+    down = window.Down([(5, 7), (10, 12)])
+    assert down.first_down_in(0, 4) is None and down.first_down_in(0, 5) == 5
+    assert down.first_down_in(6, 20) == 6 and down.first_down_in(7, 9.9) is None and down.first_down_in(8, 11) == 10
 
 
 def test_a_shared_data_outage_blinds_every_watcher():
@@ -71,6 +82,18 @@ def test_a_shared_data_outage_blinds_every_watcher():
     assert (landings > 600).mean() > 0.01
     clear, _ = window.simulate(quiet_setup(), None, 1, 2000, 1)
     assert (clear < 60).all()
+
+
+def test_a_data_path_each_needs_every_watcher_blind_at_once():
+    # Two watchers, a thousand hour-long data outages a year (about a tenth of the year down). Sharing the path, both
+    # are blind together as often as one is; on a path each, both are blind about a tenth as often.
+    two = (window.Watcher((0,)), window.Watcher((0,)))
+    data = window.Outages(1000, window.lognormal(3600, 0))
+    shared, _ = window.simulate(quiet_setup(data=data, data_shared=True, watchers=two), None, 1, 4000, 1)
+    each, _ = window.simulate(quiet_setup(data=data, data_shared=False, watchers=two), None, 1, 4000, 1)
+    alone, _ = window.simulate(quiet_setup(data=data, data_shared=True), None, 1, 4000, 1)
+    assert (shared > 600).mean() == pytest.approx((alone > 600).mean(), abs=0.01)
+    assert (shared > 600).mean() > 0.05 and (each > 600).mean() < (shared > 600).mean() / 4
 
 
 def test_shared_providers_blind_watchers_together():
@@ -200,6 +223,10 @@ def test_a_strike_needs_recruited_stake_to_reach_quorum():
     e = vote.Electorate(1e8, 0.0, 0.1, depth=1e7)
     switched, recruited = vote.bribe_weights(e, vote.Rules(quorum=0.2), attack="strike")
     assert switched == pytest.approx(0.05) and recruited == pytest.approx(0.1)
+    # A tenth of stake bought outweighs the honest tenth, but the stake is now 110%, so quorum needs 22% revealed.
+    assert vote.bribe_weights(e, vote.Rules(quorum=0.2), attack="strike", bought=0.1) == (0.0, pytest.approx(0.02))
+    # Bought alone, 12.5% reaches it: 22.5% of 112.5%.
+    assert vote.weight_to_strike(e, vote.Rules(quorum=0.2)) == pytest.approx(0.125)
 
 
 # The skew.
@@ -214,6 +241,12 @@ def test_round_trips_fill_the_total_cap_best_edge_first():
     edge_sol = (2 * 25 - 2 * 2.0) * 0.9
     expected = (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * 96
     assert rows["crypto"] == pytest.approx(expected)
+    # With the index markets at 10 bps as well, crypto's edges go first and the $5.98M of the total cap left takes
+    # the best index edge, US500's 0.7 bp first band, open 23 hours on five days of seven.
+    both = skew.round_trips_per_day({"crypto": 25.0, "index": 10.0}, nav=30_500_000)
+    assert both["crypto"] == pytest.approx(expected)
+    cycles = 23 * 5 / 7 * 3600 / skew.HOLD_S
+    assert both["index"] == pytest.approx((61e6 - 55.02e6) * (2 * 10 - 2 * 0.7) * 0.9 / 10_000 * cycles)
 
 
 def test_stress_level_2_charges_its_minimum_and_four_times_the_size_spread():
@@ -223,6 +256,25 @@ def test_stress_level_2_charges_its_minimum_and_four_times_the_size_spread():
     # BTC-USD's and SOL-USD's first band of 2 bps costs 18 a fill at level 2: a 17.9 bps skew earns nothing.
     assert skew.round_trips_per_day({"crypto": 17.9}, nav=30_500_000, stressed=True)["crypto"] == 0.0
     assert skew.round_trips_per_day({"crypto": 18.1}, nav=30_500_000, stressed=True)["crypto"] > 0.0
+
+
+
+def test_a_skew_either_way_raises_the_mean_size():
+    # A standard normal distance averages sqrt(2 / pi); a skew of 3 sd moves nearly the whole distance with it.
+    assert skew.mean_size(0.0, 0.0, 1.0) == pytest.approx(math.sqrt(2 / math.pi))
+    assert skew.mean_size(3.0, 0.0, 1.0) == pytest.approx(3.0, abs=0.01)
+    assert skew.mean_size(1.0, 0.5, 1.0) == pytest.approx(skew.mean_size(-1.0, 0.5, 1.0))
+
+
+def test_the_size_test_bounds_skim_and_round_trips_together():
+    # $100M of client fills an hour, a headroom of 0.5 bps on a distance of sd 1 bp, a 2 bp spread and a $10M cap.
+    skim, own = skew.under_size_test(1e8, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7)
+    rise = skew.mean_size(np.linspace(0, 11, 229), 0.0, 1.0) - skew.mean_size(0.0, 0.0, 1.0)
+    d = np.linspace(0, 11, 229)[rise <= 0.5].max()
+    # A round trip earns less for the headroom it uses than skimming does, so the skim takes all of it.
+    assert own == 0.0 and skim == pytest.approx(d * 1e8 / 1e4)
+    # With no client flow to hide among, round trips earn only what diluting fills pay for, which here is nothing.
+    assert skew.under_size_test(0.0, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7) == (0.0, 0.0)
 
 
 # The chain.
@@ -241,10 +293,13 @@ def test_the_fit_and_a_publication(tmp_path):
     assert g["calldata_bytes"] == 90_100 and g["transactions"] == 2
     assert chain.dollars(1e9, 1e7, 2000) == pytest.approx(20)
     post = {"gas_used": 160_000, "one_l1_gas": 2_800, "calldata_bytes": 324}
-    v3 = chain.checkpoint_gas(f, post, hybrid=True, v3=True)
+    v3 = chain.checkpoint_gas(f, post, hybrid=True, v3=True, first_post_excess=30_000)
     extra = chain.MLDSA_CALLDATA_BYTES + chain.V3_EXTRA_CALLDATA_BYTES
     assert v3["calldata_bytes"] == 324 + extra
-    assert v3["execution_gas"] == pytest.approx(160_000 + 16 * extra + (1_811_340 - 137_726) + 4 * 22_500)
+    # The ML-DSA check is the hybrid first post's call less an ECDSA first post's, 137,726 + 30,000.
+    assert v3["execution_gas"] == pytest.approx(160_000 + 16 * extra + (1_811_340 - 167_726) + 4 * 22_500)
+    snapshot = json.loads((Path(__file__).resolve().parents[1] / "data" / "derived" / "mldsa_snapshot.json").read_text())
+    assert snapshot["postCheckpointHybridCold"] == chain.HYBRID_POST_CALL_GAS
     assert v3["data_gas"] == pytest.approx(2_800 + extra)
 
 
@@ -333,6 +388,7 @@ def test_the_proposal_matches_the_bonds_the_study_prices():
     bonds = proposal["challenge_bonds"]
     assert {k: float(bonds[k]) for k in run.PROPOSED_BONDS} == run.PROPOSED_BONDS
     assert bonds["inconclusive_forfeit_bps"] / 10_000 == run.PROPOSED_INCONCLUSIVE_FORFEIT
+    assert bonds["max_multiple"] == run.PROPOSED_MAX_MULTIPLE
     assert proposal["challenge_window"]["young_checkpoint_cap_bps"] / 10_000 in run.CAPS
     assert proposal["price_vote"]["quorum_bps"] == 2000 and proposal["price_vote"]["slash_bps"] == 1000
 
@@ -350,21 +406,31 @@ def test_the_proposal_matches_the_tolerances_and_watchers_the_stages_give():
     bounds = {f"{s}-USD": round(a["catches_bps"], 2) for s, a in summary["aggregate"]["launch"].items()}
     assert proposal["price_fill_test"]["bound_bps"] == bounds
     assert proposal["price_fill_test"]["z"] == round(tolerance.z_for(tolerance.FALSE_FAILURES_PER_YEAR), 2)
-    capital = json.loads((results / "watchers.json").read_text())["bond_capital"]["after inflation"]
-    assert float(proposal["watchers"]["challenge_capital_each"]) == capital
+    multiple = proposal["challenge_bonds"]["max_multiple"]
+    assert float(proposal["watchers"]["challenge_capital_each"]) == watchers.able_after_inflation(multiple).bond_capital
+    assert json.loads((results / "watchers.json").read_text())["bond_capital"]["after inflation"] == (
+        watchers.able_after_inflation(multiple).bond_capital)
 
 
 def test_the_fill_test_bound_from_honest_hours():
     keys = np.array(["BTC|trades±10s|h1", "BTC|trades±10s|h2", "BTC|trades±2s|h1"])
-    # Two hours of 100 stamps: distances of mean 0 and sd 1 bp, direction-signed means 0.1 and 0.3 bps.
-    fills = np.array([[100, 0, 100, 10, 100], [100, 0, 100, 30, 100], [100, 50, 100, 0, 100]], dtype=float)
+    # Two hours of 100 stamps: distances of mean 0 and sd 1 bp, whose sizes average 0.7 and 0.9 bps.
+    fills = np.array([[100, 0, 100, 10, 100, 70], [100, 0, 100, 30, 100, 90], [100, 50, 100, 0, 100, 10]], dtype=float)
     a = tolerance.aggregate({"fill_keys": keys, "fills": fills})["BTC"]
-    assert a["hours"] == 2 and a["hourly_mean_bps"] == pytest.approx(0.2)
-    spread = np.std([0.1, 0.3], ddof=1)
-    sampling = 1.0 / math.sqrt(a["independent_fills"])
-    assert a["catches_bps"] == pytest.approx(0.2 + tolerance.z_for(1.0) * math.sqrt(spread**2 + sampling**2))
+    assert a["hours"] == 2 and a["hourly_mean_size_bps"] == pytest.approx(0.8)
+    spread = np.std([0.7, 0.9], ddof=1)
+    sampling = math.sqrt(1.0 - 0.8**2) / math.sqrt(a["independent_fills"])
+    assert a["catches_bps"] == pytest.approx(0.8 + tolerance.z_for(1.0) * math.sqrt(spread**2 + sampling**2))
     # One false failure a year across three markets' 26,280 hours is a one-sided p of 3.8e-5.
     assert tolerance.z_for(1.0) == pytest.approx(3.96, abs=0.01)
+
+
+def test_unequal_fill_sizes_count_as_fewer_fills():
+    # Many fills fill every slot: 360. Equal sizes over 360 fills: 180, half the slots' worth, as each slot holds a
+    # Poisson count. Sizes of 1 and 9 in equal numbers (mean 5, second moment 41) count for less.
+    assert tolerance.effective_fills(1e9, 1.0, 1.0) == pytest.approx(360, rel=1e-6)
+    assert tolerance.effective_fills(360, 1.0, 1.0) == pytest.approx(180)
+    assert tolerance.effective_fills(360, 5.0, 41.0) == pytest.approx(360 / (1 + 41 / 25))
 
 
 def test_the_fill_test_signs_the_index_by_the_move_before(tmp_path):
@@ -380,9 +446,9 @@ def test_the_fill_test_signs_the_index_by_the_move_before(tmp_path):
     qs = [(t0, 1, "coinbase", t0, 100.0), (t0, 1, "kraken", t0, 100.0),
           (t0 + 6000, 1, "coinbase", t0 + 6000, 100.1), (t0 + 6000, 1, "kraken", t0 + 6000, 100.1)]
     stats = references.fill_test(qs, quotes.logged_indices(qs), tmp_path)
-    n, s, ss, signed, _ = stats[("BTC", "trades±10s", "2026121417")]
+    n, s, ss, signed, _, size = stats[("BTC", "trades±10s", "2026121417")]
     # The first index has none 5 s before it; the second is 10 bps above the trades and rose, so it counts +10.
-    assert n == 1 and signed == pytest.approx(0.1 / 100 * 1e4)
+    assert n == 1 and signed == pytest.approx(0.1 / 100 * 1e4) and size == pytest.approx(10.0)
 
 
 def test_a_trade_gap_counts_where_it_overlaps_its_hour(tmp_path):
@@ -397,6 +463,15 @@ def test_a_trade_gap_counts_where_it_overlaps_its_hour(tmp_path):
         fh.write("\n".join(json.dumps([ms, 100.0, 1.0]) for ms in (start + 135_000, start - 10_000, start + 30_000,
                                                                    start + 60_000)))
     assert references.gaps(tmp_path) == {("ETH-USD", "kraken", "2026121417"): 75_000}
+    # Trades each minute to 17:57:35, then the next hour's pull's first at 18:01:40, the pair in neither pull's minute
+    # either side: the 4 min 5 s gap counts whole in both hours.
+    with gzip.open(path, "at") as fh:
+        fh.write("".join("\n" + json.dumps([start + ms, 100.0, 1.0]) for ms in range(155_000, 3_455_001, 60_000)))
+    later = tmp_path / "history" / "kraken" / "ETH-USD" / "2026121418.jsonl.gz"
+    with gzip.open(later, "wt") as fh:
+        fh.write(json.dumps([start + 3_700_000, 100.0, 1.0]))
+    assert references.gaps(tmp_path) == {("ETH-USD", "kraken", "2026121417"): 245_000,
+                                         ("ETH-USD", "kraken", "2026121418"): 245_000}
 
 
 def test_the_observer_comparison_on_a_hand_case(tmp_path):
@@ -417,6 +492,36 @@ def test_the_observer_comparison_on_a_hand_case(tmp_path):
     # Both sources fresh at the first command: the logged index (101 + 101.1) / 2 against the observer's 101.
     i = ("here", "BTC", "index", "2026121417")
     assert counts[i][0] >= 1
+
+
+def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):
+    import gzip
+
+    # The vantage point recorded hours 17 and 19 but nothing in 18; a quote of hour 18 had no view, and one of hour
+    # 20, after its recording, is not its to count.
+    for hour in ("2026121417", "2026121419"):
+        with gzip.open(tmp_path / f"kraken-{hour}.txt.gz", "wt") as fh:
+            fh.write("")
+    h18, h20 = 1_797_267_600_000 + 3_600_000, 1_797_267_600_000 + 3 * 3_600_000
+    qs = [(h18 + 100, 1, "kraken", h18, 101.0), (h20 + 100, 1, "kraken", h20, 101.0)]
+    _, counts = quotes.compare(qs, {"here": tmp_path})
+    assert list(counts[("here", "BTC", "kraken", "2026121418")][:3]) == [1, 0, 1]
+    assert ("here", "BTC", "kraken", "2026121420") not in counts
+
+
+def test_a_fetched_hour_with_no_trade_leaves_every_window_empty(tmp_path):
+    import gzip
+
+    path = tmp_path / "history" / "kraken" / "SOL-USD" / "2026121417.jsonl.gz"
+    path.parent.mkdir(parents=True)
+    with gzip.open(path, "wt") as fh:
+        fh.write("")
+    t = 1_797_267_605_000
+    _, _, counts, _, _ = references.compare([(t, 3, "kraken", t, 150.0)], tmp_path)
+    assert list(counts[("SOL", "kraken", "trades±10s", "2026121417")]) == [1, 1]
+    # An hour not fetched yet gives no answer at all.
+    _, _, counts, _, _ = references.compare([(t + 3_600_000, 3, "kraken", t + 3_600_000, 150.0)], tmp_path)
+    assert not counts
 
 
 def test_a_truncated_member_keeps_its_whole_lines_and_the_next_member(tmp_path):

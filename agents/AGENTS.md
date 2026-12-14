@@ -2414,7 +2414,7 @@ Run from the repo root:
   from the committed `data/derived/`, about fourteen minutes; or `chain`, `window`, `holds`, `watchers`, `vote`, `tolerance`,
   `skew` and `report`), and its tests with `python -I -m pytest tests`; recording at a vantage point:
   `python -I fetch/record_venues.py data/raw/<vantage point> <seconds>`, under `nice`, for a week, beside a node on
-  `fetch/node_config.py`'s config; then `fetch/history.py`, `derive/quotes.py` and `derive/references.py` (its README)
+  `fetch/node_config.py`'s config whose finished segments `fetch/extract_segments.py` keeps as their quotes; then `fetch/history.py`, `derive/quotes.py` and `derive/references.py` (its README)
 - Close-spread research, from a virtualenv with `research/close-spread-calibration/requirements.txt`:
   `python -I research/close-spread-calibration/run.py`, then
   `python -I research/close-spread-calibration/calibrate.py`, then

@@ -93,10 +93,12 @@ def stage_chain():
         for congestion in (1, 10, 100):
             rows.append({"what": label, "congestion": congestion, **g,
                          "usd": chain.dollars(g["gas"] * congestion, base_fee, eth)})
-    measured_post = [p for p in json.loads((DERIVED / "chain_checkpoint.json").read_text())["posts"] if p["has_parent"]][-1]
+    posts = json.loads((DERIVED / "chain_checkpoint.json").read_text())["posts"]
+    measured_post = [p for p in posts if p["has_parent"]][-1]
+    first_post_excess = [p for p in posts if not p["has_parent"]][0]["gas_used"] - measured_post["gas_used"]
     for hybrid in (False, True):
         for v3 in (False, True):
-            g = chain.checkpoint_gas(f, measured_post, hybrid, v3)
+            g = chain.checkpoint_gas(f, measured_post, hybrid, v3, first_post_excess)
             label = f"checkpoint {'v3' if v3 else 'v2'} {'hybrid' if hybrid else 'ECDSA'}"
             for congestion in (1, 10, 100):
                 rows.append({"what": label, "congestion": congestion, "transactions": 1,
@@ -232,6 +234,7 @@ def stage_holds():
 # distributions and a tenth of flow lost, and availability's at the interim, past the publication's gas.
 PROPOSED_BONDS = {"availability": 5_000.0, "price": 100_000.0, "replay": 50_000.0}
 PROPOSED_INCONCLUSIVE_FORFEIT = 0.5
+PROPOSED_MAX_MULTIPLE = 8
 
 # The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`), read when a stage
 # needs it.
@@ -256,9 +259,9 @@ def stage_watchers():
     write_json("watchers.json", {
         "cover_by_largest_multiple": {m: watchers.operator_cover(watchers.able_after_inflation(m), 2) for m in (2, 4, 8)},
         "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year, "every class": watchers.EVERY_CLASS.per_year,
-                          "after inflation": watchers.AFTER_INFLATION.per_year},
+                          "after inflation": watchers.able_after_inflation(PROPOSED_MAX_MULTIPLE).per_year},
         "bond_capital": {"proposed": watchers.PROPOSED_BOND_CAPITAL,
-                         "after inflation": watchers.AFTER_INFLATION.bond_capital}})
+                         "after inflation": watchers.able_after_inflation(PROPOSED_MAX_MULTIPLE).bond_capital}})
 
 
 def stage_vote():
@@ -309,13 +312,6 @@ def stage_skew():
             # the tolerance plus the range's far edge from the venues' price, taken at its median.
             per_quote = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
             candidates["proposed per-quote rule"] = (per_quote, per_quote)
-        bounds = {s: a["catches_bps"] for s, a in summary.get("aggregate", {}).get(flow_name, {}).items()}
-        if per_quote and bounds and all(math.isfinite(b) for b in bounds.values()):
-            # The hourly test weighs each fill by its notional, so client fills carry at most each market's bound on
-            # their notional, however the skew is placed among them. The signer's own fills sign in its favour,
-            # which a test of clients' fills never flags, so its round trips keep the per-quote rule's room.
-            skim = {**INTERIM_TOLERANCE_BPS, "crypto": max(bounds.values()), **{f"{s}-USD": b for s, b in bounds.items()}}
-            candidates["hourly fill test"] = (skim, per_quote)
         for name, (skim_tol, trip_tol) in candidates.items():
             skim = skew.skim_per_day(skim_tol, scale)
             own = skew.round_trips_per_day(trip_tol, LIQUIDITY_FLOOR)
@@ -324,6 +320,45 @@ def stage_skew():
                 rows.append({"tolerance": name, "flow": flow_name, "class": c, "skim_skew_bps": skim_tol.get(c, 0.0),
                              "round_trip_skew_bps": trip_tol.get(c, 0.0), "skim_per_day": skim[c],
                              "own_round_trips_per_day": own[c], "own_round_trips_level_2_per_day": stressed[c]})
+        tests = summary.get("aggregate", {}).get(flow_name, {})
+        if per_quote and tests and all(math.isfinite(a["headroom_bps"]) for a in tests.values()):
+            rows += size_test_rows(flow_name, scale, tests, per_quote)
+    write_csv("skew.csv", rows)
+
+
+def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> list[dict]:
+    """Under the hourly size test, every crypto fill's distance counts whatever its sign, so a signer's clients'
+    skim, its own round trips and its own fills at no skew share one bound: the most an hour passing it gives, each
+    skew within the per-quote room, a day of 24 such hours. The other classes keep their per-quote tolerances, and
+    their round trips take the whole total cap."""
+    daily = flow.daily_fills(scale)
+    crypto = {"skim": 0.0, "own": 0.0, "stressed": 0.0}
+    for m in flow.launch_markets():
+        if m.asset_class != "crypto":
+            continue
+        a = tests[m.symbol.split("-")[0]]
+        args = (daily[m.symbol] / 24, a["headroom_bps"], a["mean_bps"], a["sd_bps"], per_quote["crypto"])
+        skim, own = skew.under_size_test(*args, m.first_spread_bps, flow.market_cap(m, LIQUIDITY_FLOOR))
+        _, stressed = skew.under_size_test(*args, skew.stress_spread_bps(m.first_spread_bps, 2),
+                                           flow.market_cap(m, LIQUIDITY_FLOOR))
+        crypto["skim"] += 24 * skim
+        crypto["own"] += 24 * own
+        crypto["stressed"] += 24 * stressed
+    others = {**INTERIM_TOLERANCE_BPS, "crypto": 0.0}
+    skim = skew.skim_per_day(others, scale)
+    own = skew.round_trips_per_day(others, LIQUIDITY_FLOOR)
+    stressed = skew.round_trips_per_day(others, LIQUIDITY_FLOOR, stressed=True)
+    rows = []
+    for c in flow.CLASSES:
+        if c == "crypto":
+            row = (crypto["skim"], crypto["own"], crypto["stressed"])
+        else:
+            row = (skim[c], own[c], stressed[c])
+        rows.append({"tolerance": "hourly size test", "flow": flow_name, "class": c,
+                     "skim_skew_bps": others[c] if c != "crypto" else math.nan,
+                     "round_trip_skew_bps": others[c] if c != "crypto" else math.nan, "skim_per_day": row[0],
+                     "own_round_trips_per_day": row[1], "own_round_trips_level_2_per_day": row[2]})
+    return rows
     write_csv("skew.csv", rows)
 
 

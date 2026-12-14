@@ -133,6 +133,8 @@ def gas_info(rpc: str) -> dict:
 
 
 def main(out: Path, mnemonic: str, index: str, probe: str | None = None):
+    # The result is written only once every transaction has landed, so its directory must exist before the first.
+    out.parent.mkdir(parents=True, exist_ok=True)
     key = ["--mnemonic", mnemonic, "--mnemonic-index", index]
     with gzip.open(ENTRIES, "rb") as fh:
         entries = [line.rstrip(b"\n") for line in fh]

@@ -131,16 +131,16 @@ def compare(quotes, raw: Path, candles: dict | None = None):
         published = {s: tuple(np.array(v) for v in vals) for s, vals in published.items()}
     for (hour, symbol, source), rows in sorted(groups.items()):
         history = trades(raw, source, SYMBOL[symbol], hour)
-        if history is None or len(history[0]) == 0:
-            continue
+        if history is None:
+            continue  # not fetched: no answer yet, unlike a fetched hour with no trade, whose windows are all empty
         stamps, prices = history
-        if source == "coinbase":
+        if source == "coinbase" and len(stamps):
             start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
             inside = (stamps >= start) & (stamps < start + 3_600_000)
             vol[(symbol, hour)] = parkinson(prices[inside])
         arr = np.array(rows)
         ts, mid = arr[:, 0].astype(np.int64), arr[:, 1]
-        ranges = Ranges(prices)
+        ranges = Ranges(prices) if len(prices) else None
         windows = [(f"trades±{w // 1000}s", ts - w, ts + w + 1) for w in WINDOWS_MS]
         minute = ts - ts % 60_000
         windows.append(("candle 1m", minute, minute + 60_000))
@@ -174,9 +174,10 @@ def fill_test(quotes, indices, raw: Path):
     """The hourly fill test's statistic on honest data. At each logged quote's command stamp, as a fill's moment,
     the logged index's signed distance from the mean of both venues' trades within each window, and the same signed
     by a fill's direction, taken as the index's move over the `MOMENTUM_MS` before, the direction a client chasing
-    the price trades in. Per (market, window, hour): count, sum and sum of squares of the distance, and the sum and
-    sum of squares of the direction-signed distance."""
-    stats = defaultdict(lambda: np.zeros(5))
+    the price trades in. Per (market, window, hour): count, sum and sum of squares of the distance, the sum and
+    sum of squares of the direction-signed distance, and the sum of the distance's size, which the proposed test
+    averages."""
+    stats = defaultdict(lambda: np.zeros(6))
     rows = defaultdict(list)
     for (cmd_ms, market, _, _, _), index in zip(quotes, indices):
         if not np.isnan(index):
@@ -209,23 +210,28 @@ def fill_test(quotes, indices, raw: Path):
                 e = (x[ok] - reference) / reference * 1e4
                 signed = e * d[ok]
                 stats[(MARKETS[market], f"trades±{w // 1000}s", hour)] += (
-                    len(e), e.sum(), (e * e).sum(), signed.sum(), (signed * signed).sum())
+                    len(e), e.sum(), (e * e).sum(), signed.sum(), (signed * signed).sum(), np.abs(e).sum())
     return stats
 
 
 def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
     """The longest time, in ms, each venue went without a published trade of a market in each fetched hour: the
-    largest gap between consecutive trades that overlaps the hour, the pull's minute either side included."""
-    out = {}
+    largest gap between consecutive trades that overlaps the hour, over the venue's trades of every fetched hour
+    together, so a gap across an hour's boundary counts whole. A gap before the first fetched trade or after the
+    last is not seen."""
+    hours = defaultdict(list)
     for path in sorted((raw / "history").glob("*/*/*.jsonl.gz")):
-        venue, market, hour = path.parent.parent.name, path.parent.name, path.name.split(".")[0]
-        history = trades(raw, venue, market, hour)
-        if history is None or len(history[0]) < 2:
+        hours[(path.parent.name, path.parent.parent.name)].append(path.name.split(".")[0])
+    out = {}
+    for (market, venue), names in sorted(hours.items()):
+        parts = [trades(raw, venue, market, hour) for hour in names]
+        stamps = np.unique(np.concatenate([p[0] for p in parts if p is not None and len(p[0])] or [np.zeros(0)]))
+        if len(stamps) < 2:
             continue
-        stamps = np.sort(history[0])
-        start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
-        overlap = (stamps[1:] > start) & (stamps[:-1] < start + 3_600_000)
-        out[(market, venue, hour)] = int(np.diff(stamps)[overlap].max()) if overlap.any() else 0
+        for hour in names:
+            start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
+            overlap = (stamps[1:] > start) & (stamps[:-1] < start + 3_600_000)
+            out[(market, venue, hour)] = int(np.diff(stamps)[overlap].max()) if overlap.any() else 0
     return out
 
 

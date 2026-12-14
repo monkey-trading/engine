@@ -34,9 +34,6 @@ PROPOSED_BOND_CAPITAL = 155_000
 CRYPTO_ONLY = Costs(server=12 * 150, providers=12 * 50, data=0, bond_capital=PROPOSED_BOND_CAPITAL, capital_rate=0.05)
 EVERY_CLASS = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=PROPOSED_BOND_CAPITAL,
                     capital_rate=0.05)
-# A watcher able to challenge after an attacker has raised every kind's bond to the largest multiple, 8 times.
-AFTER_INFLATION = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=8 * PROPOSED_BOND_CAPITAL,
-                        capital_rate=0.05)
 
 
 def able_after_inflation(max_multiple: float) -> Costs:

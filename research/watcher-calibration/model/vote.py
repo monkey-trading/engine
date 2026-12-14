@@ -53,7 +53,8 @@ def weight_to_strike(e: Electorate, r: Rules) -> float:
     """The share an attacker needs to strike an honest checkpoint: more than `majority` of the revealed weight."""
     h = e.honest_turnout
     need = h * r.majority / (1 - r.majority)
-    return max(need, r.quorum - h, 0.0)
+    # Bought stake `b` reaches quorum once h + b is the quorum's share of the stake it enlarges, 1 + b.
+    return max(need, (r.quorum - h) / (1 - r.quorum), 0.0)
 
 
 def buy_cost(share: float, e: Electorate, crash: float) -> float:
@@ -82,8 +83,9 @@ def bribe_weights(e: Electorate, r: Rules, attack: str = "keep", bought: float =
     switched = min(participating, max(k * h - bought, 0.0) / (1 + k))
     recruited = max(k * (h - switched) - switched - bought, 0.0)
     if attack == "strike":
-        # Switching leaves the revealed weight as it was, so only recruited or bought stake brings it to quorum.
-        recruited = max(recruited, r.quorum - h - bought)
+        # Switching leaves the revealed weight as it was, so only recruited or bought stake brings it to quorum, and
+        # bought stake adds to the stake the quorum is a share of.
+        recruited = max(recruited, r.quorum * (1 + bought) - h - bought)
     if recruited > inactive:
         return math.inf, math.inf
     return switched, recruited

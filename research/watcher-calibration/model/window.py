@@ -116,6 +116,15 @@ class Down:
     def down_at(self, t: float) -> bool:
         return self.up_from(t) > t
 
+    def first_down_in(self, a: float, b: float) -> float | None:
+        """The first moment in [a, b] the set is down, or None."""
+        i = bisect.bisect_right(self.starts, a) - 1
+        if i >= 0 and self.intervals[i][1] > a:
+            return a
+        if i + 1 < len(self.starts) and self.starts[i + 1] <= b:
+            return self.starts[i + 1]
+        return None
+
     def down_since(self, t: float) -> float:
         """When the outage holding `t` began, or `t` itself while up."""
         i = bisect.bisect_right(self.starts, t) - 1
@@ -169,21 +178,25 @@ def simulate(setup: Setup, windows_s, horizon_years: float, attacks: int, seed: 
     """Each attack's earliest landing, as seconds after the false checkpoint, over the same outages for every window.
 
     Returns (landings, attack times). A landing of `inf` never happens within the horizon."""
-    rng = np.random.default_rng(seed)
+    # Each source of outages and each watcher's delays draws from a stream of its own, so settings that differ in
+    # their watchers, providers or data paths see the same sequencer, the same hosts and the same attacks, and their
+    # rare misses compare.
+    def stream(*kind):
+        return np.random.default_rng([seed, *kind])
+
     horizon = horizon_years * YEAR_S
-    sequencer = Down(setup.sequencer.intervals(rng, horizon))
-    providers = [setup.provider.intervals(rng, horizon) for _ in range(setup.providers)]
-    shared = setup.data.intervals(rng, horizon) if setup.data else []
+    sequencer = Down(setup.sequencer.intervals(stream(2), horizon))
+    providers = [setup.provider.intervals(stream(3, i), horizon) for i in range(setup.providers)]
+    shared = setup.data.intervals(stream(4), horizon) if setup.data else []
     blind = []
-    for w in setup.watchers:
+    for i, w in enumerate(setup.watchers):
         all_out = providers[w.providers[0]]
         for p in w.providers[1:]:
             all_out = intersect(all_out, providers[p])
-        data = shared if setup.data_shared else (setup.data.intervals(rng, horizon) if setup.data else [])
-        blind.append(Down(setup.host.intervals(rng, horizon) + all_out + data))
+        data = shared if setup.data_shared else (setup.data.intervals(stream(5, i), horizon) if setup.data else [])
+        blind.append(Down(setup.host.intervals(stream(6, i), horizon) + all_out + data))
     if timing == "random":
-        # Attack times from a stream of their own, so settings that differ in their watchers see the same attacks.
-        times = np.random.default_rng([seed, 1]).uniform(0, horizon - 2 * DAY_S, attacks * 2)
+        times = stream(1).uniform(0, horizon - 2 * DAY_S, attacks * 2)
         times = [t for t in times if not sequencer.down_at(t)][:attacks]
     elif timing == "provider_outage":
         starts = sorted(s for p in providers for s, _ in p if s < horizon - 2 * DAY_S)
@@ -194,14 +207,18 @@ def simulate(setup: Setup, windows_s, horizon_years: float, attacks: int, seed: 
         times = [s for s, _ in shared if s < horizon - 2 * DAY_S and not sequencer.down_at(s)]
     else:
         raise ValueError(timing)
-    congestion = Down(setup.congestion.intervals(rng, horizon))
-    n = (len(times), len(blind))
-    detect = rng.uniform(0, setup.poll_s, n) + setup.stream_s * np.exp(setup.stream_sigma * rng.standard_normal(n))
-    post = setup.post_s * np.exp(setup.post_sigma * rng.standard_normal(n))
-    jammed = setup.congested_post_s * np.exp(setup.congested_post_sigma * rng.standard_normal(n))
+    congestion = Down(setup.congestion.intervals(stream(7), horizon))
+    delays = []
+    for i in range(len(setup.watchers)):
+        rng = stream(8, i)
+        detect = rng.uniform(0, setup.poll_s, len(times)) + setup.stream_s * np.exp(
+            setup.stream_sigma * rng.standard_normal(len(times)))
+        post = setup.post_s * np.exp(setup.post_sigma * rng.standard_normal(len(times)))
+        jammed = setup.congested_post_s * np.exp(setup.congested_post_sigma * rng.standard_normal(len(times)))
+        delays.append((detect, post, jammed))
     landings = np.empty(len(times))
     for k, t0 in enumerate(times):
-        best = min(ready_at(b, t0, setup, detect[k, i], post[k, i], jammed[k, i], congestion)
+        best = min(ready_at(b, t0, setup, delays[i][0][k], delays[i][1][k], delays[i][2][k], congestion)
                    for i, b in enumerate(blind))
         landings[k] = sequencer.up_from(best) - t0
     return landings, np.array(times)
@@ -212,19 +229,17 @@ def ready_at(blind: Down, t0: float, setup: Setup, detect_s: float, post_s: floa
     """When a watcher lands its challenge of a checkpoint posted at `t0`. Blind at `t0`, it first replays the log
     from when it went blind to the checkpoint's seq at its replay rate; then it detects (`detect_s`, and the grace)
     and posts, taking `jammed_post_s` in place of `post_s` if Arbitrum is congested when it posts. A watcher blind
-    again before it lands waits for its next up moment and starts again."""
+    at any moment before it lands waits for its next up moment and starts again."""
     up = blind.up_from(t0)
     backlog_s = (t0 - blind.down_since(t0)) * setup.commands_per_s / setup.replay_per_s
     start = up + backlog_s
     for _ in range(20):
         posting = start + detect_s + setup.grace_s
         ready = posting + (jammed_post_s if congestion.down_at(posting) else post_s)
-        if blind.down_at(start):
-            start = blind.up_from(start)
-        elif blind.down_at(ready):
-            start = blind.up_from(ready)
-        else:
+        down = blind.first_down_in(start, ready)
+        if down is None:
             return ready
+        start = blind.up_from(down)
     return ready
 
 

@@ -37,6 +37,8 @@ def digest(chain_id: int, vault: str, seq: int, root: str, has_parent: bool, par
 
 
 def main(out: Path, mnemonic: str, index: str, usdc: str, timelock: str):
+    # The result is written only once every transaction has landed, so its directory must exist before the first.
+    out.parent.mkdir(parents=True, exist_ok=True)
     key = ["--mnemonic", mnemonic, "--mnemonic-index", index]
     signer = cast("wallet", "address", *key)
     deployed = subprocess.run(

@@ -16,6 +16,8 @@ def money(x) -> str:
     x = float(x)
     if math.isinf(x):
         return "never"
+    if x < 0:
+        return "-" + money(-x)
     if abs(x) >= 1e9:
         return f"${x / 1e9:.2f}B"
     if abs(x) >= 1e6:
@@ -182,10 +184,15 @@ def skew_section(results: Path) -> str:
     if not path.exists():
         return ""
     rows = read(results, "skew.csv")
+
+    def skew_bps(x):
+        # Under the size test crypto's skews are chosen jointly, the most the hour's bound lets pass.
+        return "joint" if math.isnan(float(x)) else f"{float(x):.2f} bps"
+
     return table(["Rule", "Flow", "Class", "Skew on client fills", "Skimming clients a day", "Skew on own fills",
                   "Own round trips a day", "At stress level 2"],
-                 [[r["tolerance"], r["flow"], r["class"], f"{float(r['skim_skew_bps']):.2f} bps", money(r["skim_per_day"]),
-                   f"{float(r['round_trip_skew_bps']):.2f} bps", money(r["own_round_trips_per_day"]),
+                 [[r["tolerance"], r["flow"], r["class"], skew_bps(r["skim_skew_bps"]), money(r["skim_per_day"]),
+                   skew_bps(r["round_trip_skew_bps"]), money(r["own_round_trips_per_day"]),
                    money(r["own_round_trips_level_2_per_day"])] for r in rows])
 
 

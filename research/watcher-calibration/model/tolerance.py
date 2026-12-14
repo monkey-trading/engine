@@ -134,16 +134,29 @@ def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
     return {"crypto": float(best[1]), "crypto_rule": best[0], "crypto_room_bps": best[2]}
 
 
-def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
-    """Each crypto market's client fills an hour at `scale` times launch flow, from the rogue-operator study's fill
-    sizes on the cap study's flow (`research/rogue-operator/model/flow.py`)."""
+def market_flows(scale: float = 1.0) -> dict:
+    """Each crypto market's client flow at `scale` times launch flow, from the rogue-operator study's fill sizes on
+    the cap study's flow (`research/rogue-operator/model/flow.py`), by base symbol."""
     import importlib.util
 
     path = Path(__file__).resolve().parents[2] / "rogue-operator" / "model" / "flow.py"
     spec = importlib.util.spec_from_file_location("rogue_flow", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return {m.split("-")[0]: f.fills_per_second * 3600 for m, f in module.market_flows(scale).items()}
+    return {m.split("-")[0]: f for m, f in module.market_flows(scale).items()}
+
+
+def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
+    """Each crypto market's client fills an hour at `scale` times launch flow."""
+    return {s: f.fills_per_second * 3600 for s, f in market_flows(scale).items()}
+
+
+def effective_fills(fills: float, mean_size: float, second_moment: float) -> float:
+    """How many equally weighted, independent fills an hour's notional-weighted mean is worth. Fills within one
+    `INDEPENDENT_FILL_S` slot share an index error, so each slot weighs the notional its fills carry: with `fills`
+    spread at random over K slots, sizes of mean m and second moment m2, K / (1 + K m2 / (fills m^2))."""
+    slots = 3600 / INDEPENDENT_FILL_S
+    return slots / (1 + slots * second_moment / (fills * mean_size * mean_size))
 
 
 # One honest failure a year across the three crypto markets' hours, one-sided.
@@ -166,33 +179,38 @@ def z_for(false_failures_per_year: float, markets: int = 3) -> float:
 
 
 def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0) -> dict:
-    """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): the index's
-    distance from the mean trade, signed by the direction a client chasing the price fills in, averaged over an
-    hour. The bound is the honest hours' mean plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's
-    statistic: the spread of the honest hourly means, which carries whatever an hour's stamps share, and the sampling
-    noise of an hour's fills, those `INDEPENDENT_FILL_S` apart counted as independent. With fewer than two hours the
-    spread is unknown and the bound is not set."""
-    pooled = defaultdict(lambda: np.zeros(5))
+    """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): over an
+    hour's fills, weighted by notional, the mean size of the index's distance from the mean trade. A skew in either
+    direction raises it, so no fill, the signer's own included, offsets another. The bound is the honest hours' mean
+    plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's statistic: the spread of the honest hourly
+    means, which carries whatever an hour's stamps share, and the sampling noise of an hour's fills, as many as
+    `effective_fills` gives for the flow's sizes. With fewer than two hours the spread is unknown and the bound is not
+    set."""
+    pooled = defaultdict(lambda: np.zeros(6))
     hourly = defaultdict(list)
     for key, f in zip(refs["fill_keys"], refs["fills"]):
         symbol, r, hour = str(key).split("|")
         if r != rule or f[0] == 0:
             continue
         pooled[symbol] += f
-        hourly[symbol].append(f[3] / f[0])
-    fills = fills_per_hour(scale)
+        hourly[symbol].append(f[5] / f[0])
+    flows = market_flows(scale)
     z = z_for(FALSE_FAILURES_PER_YEAR)
     out = {}
-    for symbol, (n, s, ss, _, _) in sorted(pooled.items()):
-        mean = s / n
+    for symbol, (n, s, ss, _, _, size) in sorted(pooled.items()):
+        mean, mean_size = s / n, size / n
         sd = math.sqrt(max(ss / n - mean * mean, 0.0))
-        independent = min(fills[symbol], 3600 / INDEPENDENT_FILL_S)
+        sd_size = math.sqrt(max(ss / n - mean_size * mean_size, 0.0))
+        flow = flows[symbol]
+        fills = flow.fills_per_second * 3600
+        independent = effective_fills(fills, flow.mean_fill, float((flow.fill_sizes ** 2 * flow.fill_weights).sum()))
         means = np.array(hourly[symbol])
         spread = float(means.std(ddof=1)) if len(means) > 1 else math.nan
-        sampling = sd / math.sqrt(independent)
-        bound = abs(float(means.mean())) + z * math.sqrt(spread**2 + sampling**2) if len(means) > 1 else math.nan
-        out[symbol] = {"stamps": int(n), "hours": len(means), "sd_bps": sd, "hourly_mean_bps": float(means.mean()),
-                       "hourly_spread_bps": spread, "largest_hourly_bps": float(np.abs(means).max()),
-                       "fills_per_hour": fills[symbol], "independent_fills": independent, "z": z,
-                       "catches_bps": bound}
+        sampling = sd_size / math.sqrt(independent)
+        headroom = z * math.sqrt(spread**2 + sampling**2) if len(means) > 1 else math.nan
+        out[symbol] = {"stamps": int(n), "hours": len(means), "mean_bps": mean, "sd_bps": sd,
+                       "hourly_mean_size_bps": float(means.mean()), "sd_size_bps": sd_size,
+                       "hourly_spread_bps": spread, "largest_hourly_size_bps": float(means.max()),
+                       "fills_per_hour": fills, "independent_fills": independent, "z": z,
+                       "headroom_bps": headroom, "catches_bps": float(means.mean()) + headroom}
     return out

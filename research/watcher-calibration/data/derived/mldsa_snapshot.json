@@ -1,0 +1,7 @@
+{
+ "commit": "3cbaf216e6bf53e734f52d6c1c0ae586f0d60390",
+ "file": "contracts/snapshots/Vault.json",
+ "note": "The hybrid (ECDSA and ML-DSA-65) vault's gas snapshot as that commit records it, kept here since the commit is on an unmerged branch; each figure is a call's gas on a first, cold-storage post or withdrawal.",
+ "postCheckpointHybridCold": 1811340,
+ "withdrawHybridCold": 1759477
+}

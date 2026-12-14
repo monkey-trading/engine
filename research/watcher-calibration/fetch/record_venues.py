@@ -150,12 +150,29 @@ async def pinger(ws, writer):
         writer.write(f"P {time.time_ns()} {(time.perf_counter_ns() - start) // 1000}\n")
 
 
+def fresh_state() -> dict:
+    """A connection's books, last tops, sequence number and the book a frame is updating, if any."""
+    return {"books": {s: Book() for s in SYMBOLS}, "last_top": {}, "sequence": None, "updating": None}
+
+
+def handle_frame(handle, raw, now, state, writer):
+    """Hands a frame to `handle`. A frame not in the documented shape is skipped and counted; one that fails part
+    way through a book leaves the book unknown, so the connection starts again from a fresh snapshot, as the trading
+    server's adapters do."""
+    try:
+        handle(raw, now, state, writer)
+    except (KeyError, ValueError, TypeError, IndexError, ArithmeticError):
+        writer.skipped += 1
+        if state["updating"]:
+            raise Reset(f"bad book frame {state['updating']}")
+
+
 async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_size=2**26):
     """Keeps one connection open until `stop`, reconnecting with backoff, and hands every frame to `handle`."""
     writer = HourlyWriter(out, name)
     backoff = 0.5
     while time.time() < stop:
-        state = {"books": {s: Book() for s in SYMBOLS}, "last_top": {}, "sequence": None}
+        state = fresh_state()
         ping_task = None
         try:
             async with websockets.connect(url, max_size=max_size, ping_interval=None, open_timeout=10) as ws:
@@ -169,10 +186,7 @@ async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_siz
                         ping_task.result()
                     raw = await asyncio.wait_for(ws.recv(), timeout=READ_TIMEOUT)
                     now = time.time_ns()
-                    try:
-                        handle(raw, now, state, writer)
-                    except (KeyError, ValueError, TypeError, IndexError, ArithmeticError):
-                        writer.skipped += 1
+                    handle_frame(handle, raw, now, state, writer)
         except Reset as reset:
             # A venue that keeps refusing is not asked again at once: the same backoff as a dropped connection.
             writer.write(f"R {time.time_ns()} reset:{str(reset).replace(' ', '_')}\n")
@@ -235,6 +249,7 @@ def coinbase_handle(raw, now, state, writer):
             book = state["books"][sym]
             if event["type"] == "snapshot":
                 state["books"][sym] = book = Book()
+            state["updating"] = sym
             stamp = None
             for u in event["updates"]:
                 side = book.bids if u["side"] == "bid" else book.asks
@@ -242,6 +257,7 @@ def coinbase_handle(raw, now, state, writer):
                 stamp = max(stamp or 0, iso_ms(u["event_time"]))
             if stamp:
                 write_top(writer, state, sym, now, stamp)
+            state["updating"] = None
         elif channel == "market_trades":
             for t in event.get("trades", []):
                 sym = COINBASE_PRODUCTS[t["product_id"]]
@@ -267,17 +283,21 @@ def exchange_handle(raw, now, state, writer):
     if kind == "snapshot":
         sym = COINBASE_PRODUCTS[msg["product_id"]]
         state["books"][sym] = book = Book()
+        state["updating"] = sym
         for price, size in msg["bids"]:
             book.bids.set(price, float(size))
         for price, size in msg["asks"]:
             book.asks.set(price, float(size))
         state["last_top"].pop(sym, None)
+        state["updating"] = None
     elif kind == "l2update":
         sym = COINBASE_PRODUCTS[msg["product_id"]]
         book = state["books"][sym]
+        state["updating"] = sym
         for side, price, size in msg["changes"]:
             (book.bids if side == "buy" else book.asks).set(price, float(size))
         write_top(writer, state, sym, now, iso_ms(msg["time"]))
+        state["updating"] = None
     elif kind in ("match", "last_match"):
         sym = COINBASE_PRODUCTS[msg["product_id"]]
         float(msg["price"]), float(msg["size"])
@@ -344,6 +364,7 @@ def kraken_handle(raw, now, state, writer):
                 state["books"][sym] = KrakenBook()
                 state["last_top"].pop(sym, None)
             book = state["books"][sym]
+            state["updating"] = sym
             for side, levels in ((book.bids, d.get("bids", [])), (book.asks, d.get("asks", []))):
                 for lv in levels:
                     side.set(plain(lv["price"]), plain(lv["qty"]))
@@ -354,6 +375,7 @@ def kraken_handle(raw, now, state, writer):
             stamp = d.get("timestamp")
             if stamp:
                 write_top(writer, state, sym, now, iso_ms(stamp))
+            state["updating"] = None
     elif channel == "trade":
         for t in msg["data"]:
             sym = KRAKEN_PAIRS[t["symbol"]]

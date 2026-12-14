@@ -20,6 +20,10 @@ Neither is limited by the window or the cap: the checkpoints are honest about th
 the tolerance is never struck. Only the exposure caps, the spreads and a statistical monitor bound it.
 """
 
+import math
+
+import numpy as np
+
 from model import flow
 
 HOLD_S = 15 * 60
@@ -68,3 +72,39 @@ def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: floa
         room -= size
         out[m.asset_class] += size * edge / 10_000 * cycles
     return out
+
+
+def mean_size(skew_bps, mean_bps: float, sd_bps: float):
+    """The mean size of the index's distance from the reference after a skew placed against each fill's direction,
+    half the fills skewed up and half down, the honest distance normal with the measured mean and sd."""
+    x = np.asarray(skew_bps, dtype=float)
+
+    def folded(m):
+        return sd_bps * math.sqrt(2 / math.pi) * np.exp(-m * m / (2 * sd_bps * sd_bps)) + m * (
+            1 - 2 * 0.5 * np.vectorize(math.erfc)(m / (sd_bps * math.sqrt(2))))
+
+    return 0.5 * (folded(mean_bps + x) + folded(mean_bps - x))
+
+
+def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float, sd_bps: float, room_bps: float,
+                    spread_bps: float, cap: float, profit_fee: float = 0.10, steps: int = 229) -> tuple[float, float]:
+    """The most a signer takes from one market in an hour that passes the hourly size test, as (from clients, from
+    its own fills): clients' fills skewed by `d` against them, its own round trips at `t` in its favour on up to the
+    notional positions at the cap turn over in an hour, and its own fills at no skew, which pay the spread and pull
+    the hour's mean toward the honest one. Every fill's distance counts at its notional, so the hour passes while
+    `C rise(d) + O rise(t)` stays within the headroom on all of them; each skew is at most the per-quote room."""
+    x = np.linspace(0.0, room_bps, steps)
+    rise = mean_size(x, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps)
+    d, rise_d = x[:, None], rise[:, None]
+    t, rise_t = x[None, :], rise[None, :]
+    net = np.where(t > spread_bps, (t - spread_bps) * (1 - profit_fee), t - spread_bps)
+    best = (0.0, 0.0, 0.0)
+    for own in (0.0, 2 * 3600 / HOLD_S * cap):
+        dilute = np.maximum((client_per_hour * rise_d + own * rise_t) / headroom_bps - client_per_hour - own, 0.0)
+        skim = np.broadcast_to(d * client_per_hour / 1e4, dilute.shape)
+        trips = own * net / 1e4 - dilute * spread_bps / 1e4
+        total = skim + trips
+        i = np.unravel_index(int(np.argmax(total)), total.shape)
+        if total[i] > best[0]:
+            best = (float(total[i]), float(skim[i]), float(trips[i]))
+    return best[1], best[2]

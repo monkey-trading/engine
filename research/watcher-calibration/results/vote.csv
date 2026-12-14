@@ -1,8 +1,8 @@
 flow,take,rules,owner_share,other_turnout,honest_turnout,depth_share,crash,block_share,strike_share,staked_needed_atomistic,staked_needed_internalised
-launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.2,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.5,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.2,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.5,0,0.1,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.2,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.5,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.2,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.5,0,0.125,inf,inf
 launch,7.586e+07,"majority 1/2, quorum 20%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,3.793e+09
 launch,7.586e+07,"majority 1/2, quorum 20%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,1.5172e+09
 launch,7.586e+07,"majority 1/2, quorum 20%",0,0.3,0.3,1,0.2,0.3,0.3,inf,3.793e+09
@@ -71,10 +71,10 @@ launch,7.586e+07,"majority 1/2, quorum 10%",0.51,0.3,0.657,0.25,0.2,0.657,0.657,
 launch,7.586e+07,"majority 1/2, quorum 10%",0.51,0.3,0.657,0.25,0.5,0.657,0.657,4.83185e+09,2.90986e+08
 launch,7.586e+07,"majority 1/2, quorum 10%",0.51,0.3,0.657,1,0.2,0.657,0.657,8.33626e+09,7.0831e+08
 launch,7.586e+07,"majority 1/2, quorum 10%",0.51,0.3,0.657,1,0.5,0.657,0.657,5.02384e+09,2.91657e+08
-launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.2,0,0.2,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.5,0,0.2,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.2,0,0.2,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.5,0,0.2,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.2,0,0.285714,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.5,0,0.285714,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.2,0,0.285714,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.5,0,0.285714,inf,inf
 launch,7.586e+07,"majority 1/2, quorum 30%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,inf
 launch,7.586e+07,"majority 1/2, quorum 30%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,inf
 launch,7.586e+07,"majority 1/2, quorum 30%",0,0.3,0.3,1,0.2,0.3,0.3,inf,inf
@@ -95,10 +95,10 @@ launch,7.586e+07,"majority 1/2, quorum 30%",0.51,0.3,0.657,0.25,0.2,0.657,0.657,
 launch,7.586e+07,"majority 1/2, quorum 30%",0.51,0.3,0.657,0.25,0.5,0.657,0.657,4.83185e+09,2.90986e+08
 launch,7.586e+07,"majority 1/2, quorum 30%",0.51,0.3,0.657,1,0.2,0.657,0.657,8.33626e+09,7.0831e+08
 launch,7.586e+07,"majority 1/2, quorum 30%",0.51,0.3,0.657,1,0.5,0.657,0.657,5.02384e+09,2.91657e+08
-launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.2,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.5,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.2,0,0.1,inf,inf
-launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.5,0,0.1,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.2,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.5,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.2,0,0.125,inf,inf
+launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.5,0,0.125,inf,inf
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,3.793e+09
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,1.5172e+09
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,1,0.2,0.3,0.3,inf,3.793e+09
@@ -119,10 +119,10 @@ launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,0.25,0.2,0
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,0.25,0.5,0.657,0.657,3.29111e+09,2.83007e+08
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,1,0.2,0.657,0.657,4.61155e+09,6.62895e+08
 launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,1,0.5,0.657,0.657,3.37906e+09,2.83655e+08
-10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.2,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.5,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.2,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.5,0,0.1,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.2,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,0.25,0.5,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.2,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%",0,0.1,0.1,1,0.5,0,0.125,inf,inf
 10x,4.841e+08,"majority 1/2, quorum 20%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,2.4205e+10
 10x,4.841e+08,"majority 1/2, quorum 20%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,9.682e+09
 10x,4.841e+08,"majority 1/2, quorum 20%",0,0.3,0.3,1,0.2,0.3,0.3,inf,2.4205e+10
@@ -191,10 +191,10 @@ launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,1,0.5,0.65
 10x,4.841e+08,"majority 1/2, quorum 10%",0.51,0.3,0.657,0.25,0.5,0.657,0.657,3.08344e+10,1.85692e+09
 10x,4.841e+08,"majority 1/2, quorum 10%",0.51,0.3,0.657,1,0.2,0.657,0.657,5.31978e+10,4.52007e+09
 10x,4.841e+08,"majority 1/2, quorum 10%",0.51,0.3,0.657,1,0.5,0.657,0.657,3.20596e+10,1.86121e+09
-10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.2,0,0.2,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.5,0,0.2,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.2,0,0.2,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.5,0,0.2,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.2,0,0.285714,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,0.25,0.5,0,0.285714,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.2,0,0.285714,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 30%",0,0.1,0.1,1,0.5,0,0.285714,inf,inf
 10x,4.841e+08,"majority 1/2, quorum 30%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,inf
 10x,4.841e+08,"majority 1/2, quorum 30%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,inf
 10x,4.841e+08,"majority 1/2, quorum 30%",0,0.3,0.3,1,0.2,0.3,0.3,inf,inf
@@ -215,10 +215,10 @@ launch,7.586e+07,"majority 1/2, quorum 20%, slash 25%",0.51,0.3,0.657,1,0.5,0.65
 10x,4.841e+08,"majority 1/2, quorum 30%",0.51,0.3,0.657,0.25,0.5,0.657,0.657,3.08344e+10,1.85692e+09
 10x,4.841e+08,"majority 1/2, quorum 30%",0.51,0.3,0.657,1,0.2,0.657,0.657,5.31978e+10,4.52007e+09
 10x,4.841e+08,"majority 1/2, quorum 30%",0.51,0.3,0.657,1,0.5,0.657,0.657,3.20596e+10,1.86121e+09
-10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.2,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.5,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.2,0,0.1,inf,inf
-10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.5,0,0.1,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.2,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,0.25,0.5,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.2,0,0.125,inf,inf
+10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.1,0.1,1,0.5,0,0.125,inf,inf
 10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,0.25,0.2,0.3,0.3,inf,2.4205e+10
 10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,0.25,0.5,0.3,0.3,inf,9.682e+09
 10x,4.841e+08,"majority 1/2, quorum 20%, slash 25%",0,0.3,0.3,1,0.2,0.3,0.3,inf,2.4205e+10
