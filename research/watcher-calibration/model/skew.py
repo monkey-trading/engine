@@ -12,7 +12,8 @@ Two uses of a skew of `s` bps, the rogue-operator study's altered-quote model ex
   direction, which a signer writing its own log or a corrupted enclave has.
 - **Its own round trips:** buy with the index `s` below the venues, sell with it `s` above, `2s` a round trip on
   positions up to each market's exposure cap and the total cap, less the first spread band on both fills and the
-  profit fee, each position held the 15 minutes at which the launch fee curve reaches the base rate. Once the house
+  profit fee, each position held as long as keeps the most profit an hour under the fee curve (`best_hold`: 25 s, at
+  which the fee takes 82% of the gain, against 10% at 15 minutes for 36 times fewer cycles). Once the house
   is behind on the trailing day every market is at stress level 2 (`house_loss`, production threshold zero), where
   each fill pays the level's 10 bps minimum and four times its size spread.
 
@@ -20,13 +21,46 @@ Neither is limited by the window or the cap: the checkpoints are honest about th
 the tolerance is never struck. Only the exposure caps, the spreads and a statistical monitor bound it.
 """
 
+import functools
 import math
 
 import numpy as np
 
 from model import flow
 
-HOLD_S = 15 * 60
+@functools.cache
+def fee_schedule() -> tuple[int, tuple[tuple[float, int], ...]]:
+    """The genesis's base profit fee and its curve, as (hold seconds, fee bps) points."""
+    params = flow.genesis_params()
+    return params["profit_fee_bps"], tuple((c["hold_ms"] / 1000, c["fee_bps"]) for c in params["profit_fee_curve"])
+
+
+def profit_fee(hold_s: float) -> float:
+    """The share of a realised gain the profit fee takes after a hold of `hold_s`, as the genesis sets it: the whole
+    gain before the curve's first hold, linear between its points with the fee rounded up to the bp, and the base
+    from its last hold on, never below the base."""
+    base, points = fee_schedule()
+    if hold_s < points[0][0]:
+        return 1.0
+    if hold_s >= points[-1][0]:
+        return base / 10_000
+    for (h0, f0), (h1, f1) in zip(points, points[1:]):
+        if h0 <= hold_s < h1:
+            fee = math.ceil(f0 + (f1 - f0) * (hold_s - h0) / (h1 - h0))
+            return max(fee, base) / 10_000
+    return base / 10_000
+
+
+def best_hold() -> tuple[float, float]:
+    """The hold, in whole seconds from the curve's first to its last, at which a round trip at a profit keeps the
+    most an hour, `(1 - fee) / hold`, and the fee it pays then."""
+    _, points = fee_schedule()
+    holds = range(int(points[0][0]), int(points[-1][0]) + 1)
+    hold = max(holds, key=lambda h: (1 - profit_fee(h)) / h)
+    return float(hold), profit_fee(hold)
+
+
+HOLD_S, PROFIT_FEE = best_hold()
 
 
 def stress_spread_bps(first_spread_bps: float, level: int) -> float:
@@ -47,7 +81,7 @@ def skim_per_day(skew_bps: dict[str, float], scale: float = 1.0) -> dict[str, fl
     return out
 
 
-def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: float = 0.10,
+def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: float = PROFIT_FEE,
                         stressed: bool = False, hours_open: dict[str, float] | None = None,
                         room: float | None = None) -> dict[str, float]:
     """The signer's own round trips across every launch market, positions at each market's cap and together at
@@ -106,7 +140,7 @@ def dilution_cost(headroom_bps: float, mean_bps: float, sd_bps: float, spread_bp
 
 
 def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float, sd_bps: float, room_bps: float,
-                    spread_bps: float, cap: float, profit_fee: float = 0.10, steps: int = 229) -> dict:
+                    spread_bps: float, cap: float, profit_fee: float = PROFIT_FEE, steps: int = 229) -> dict:
     """The most a signer takes from one market in an hour that passes the size test: clients' fills skewed by `d`
     against them, its own round trips at a profit, at `t` past the spread on up to the notional positions at the cap
     turn over in an hour, and its own fills at no profit (`dilution_cost`), which pull the window's mean toward the

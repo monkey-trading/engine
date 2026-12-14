@@ -97,9 +97,12 @@ def summarise(quotes_path: Path, references_path: Path) -> dict:
                "largest_outside": largest(hist, bins), "p99.99_outside": quantile(hist, bins, 0.9999),
                "median_room": quantile(room, bins, 0.5), "p99_room": quantile(room, bins, 0.99)}
         rules.append(row)
-    return {"observers": observers, "rules": rules, "proposal": propose(rules),
-            "aggregate": {flow: aggregate(r, scale=scale, strata_by_hour=by_hour)
+    proposal = propose(rules)
+    rule = proposal.get("crypto_rule", "trades±10s")
+    return {"observers": observers, "rules": rules, "proposal": proposal,
+            "aggregate": {flow: aggregate(r, rule=rule, scale=scale, strata_by_hour=by_hour)
                           for flow, scale in (("launch", 1.0), ("10x", 10.0))},
+            "fill_test_rule": rule,
             "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())},
             "trade_gaps": trade_gaps(r)}
 

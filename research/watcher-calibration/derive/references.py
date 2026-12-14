@@ -167,7 +167,8 @@ def compare(quotes, raw: Path, candles: dict | None = None):
 
 
 MOMENTUM_MS = 5_000
-FILL_WINDOWS_MS = (2_000, 10_000)
+# The fill test takes the reference window the per-quote rule chooses, so every window that rule can choose.
+FILL_WINDOWS_MS = WINDOWS_MS
 
 
 def fill_test(quotes, indices, raw: Path):
@@ -216,22 +217,34 @@ def fill_test(quotes, indices, raw: Path):
 
 def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
     """The longest time, in ms, each venue went without a published trade of a market in each fetched hour: the
-    largest gap between consecutive trades that overlaps the hour, over the venue's trades of every fetched hour
-    together, so a gap across an hour's boundary counts whole. A gap before the first fetched trade or after the
-    last is not seen."""
+    largest gap between consecutive trades that overlaps the hour, over the trades of each run of consecutive fetched
+    hours together, so a gap across an hour's boundary counts whole. A gap reaching past a run, before its first trade
+    or after its last, is not seen: an hour not fetched leaves no coverage to measure across."""
     hours = defaultdict(list)
     for path in sorted((raw / "history").glob("*/*/*.jsonl.gz")):
         hours[(path.parent.name, path.parent.parent.name)].append(path.name.split(".")[0])
+
+    def start_of(hour: str) -> int:
+        return int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
     out = {}
     for (market, venue), names in sorted(hours.items()):
-        parts = [trades(raw, venue, market, hour) for hour in names]
-        stamps = np.unique(np.concatenate([p[0] for p in parts if p is not None and len(p[0])] or [np.zeros(0)]))
-        if len(stamps) < 2:
-            continue
-        for hour in names:
-            start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
-            overlap = (stamps[1:] > start) & (stamps[:-1] < start + 3_600_000)
-            out[(market, venue, hour)] = int(np.diff(stamps)[overlap].max()) if overlap.any() else 0
+        runs, run = [], []
+        for hour in sorted(names):
+            if run and start_of(hour) - start_of(run[-1]) != 3_600_000:
+                runs.append(run)
+                run = []
+            run.append(hour)
+        runs.append(run)
+        for run in runs:
+            parts = [trades(raw, venue, market, hour) for hour in run]
+            stamps = np.unique(np.concatenate([p[0] for p in parts if p is not None and len(p[0])] or [np.zeros(0)]))
+            if len(stamps) < 2:
+                continue
+            for hour in run:
+                start = start_of(hour)
+                overlap = (stamps[1:] > start) & (stamps[:-1] < start + 3_600_000)
+                out[(market, venue, hour)] = int(np.diff(stamps)[overlap].max()) if overlap.any() else 0
     return out
 
 

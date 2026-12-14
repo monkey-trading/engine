@@ -7,12 +7,14 @@
 # independent of the operator, each on its own host, reading and posting through three chain providers and taking
 # market data by a path of its own, miss a 60-minute window in 3 of 2,000,000 simulated proof or replay attacks and 4
 # of 2,000,000 price attacks, and none of the attacks timed to a provider's outage. Sharing one market data path, they
-# would miss 13.7% of price attacks timed to its outage. The window keeps its interim length. The cap rises: 10% would
-# hold 64% of honest withdrawal dollars for a day on the reference venue's days, 33% holds 15%, and the attacker's
-# 99.9th percentile take is zero either way.
+# would miss 13.7% of price attacks timed to its outage, the whole cap at the 99.9th percentile. The window keeps its
+# interim length. The cap stays at its interim 10% while the FX, index, commodity and equity watchers take the trading
+# server's own vendors, a shared path, where the tail take is the cap: $7.6M at 10%, $25.0M at 33%. Once every class's
+# watchers take market data apart from those vendors, the tail take is zero at either cap and it rises to 33%, which
+# holds 15% of honest withdrawal dollars for a day on the reference venue's days against 64% at 10%.
 [challenge_window]
 window = 3600 # 60 minutes, unchanged
-young_checkpoint_cap_bps = 3300 # of the vault's USDC, paid against young checkpoints in any 24 hours
+young_checkpoint_cap_bps = 1000 # of the vault's USDC, paid against young checkpoints in any 24 hours; 3300 as above
 
 # Bonds and the limits on repeated holds (#1675). Each bond covers the house's lost distributions over one hold of an
 # honest checkpoint at the launch-cap study's low distributions and a tenth of flow lost; availability's hold is under
@@ -29,9 +31,10 @@ replay = "50000" # a 15-hour hold costs the house $47k to $382k
 # withdrawals 786 hours against 449.
 max_multiple = 8
 halving_after = 2592000 # 30 days, unchanged
-# An inconclusive price challenge forfeits this share of its bond. At the bonds above and a multiple of 8, a griefer
-# naming quotes with no reference trade holds withdrawals 669 hours for $10M at 50%, against 1,557 hours at 20%.
-inconclusive_forfeit_bps = 5000
+# An inconclusive price challenge forfeits this share of its bond: $80k of the price bond covers the house's $76k loss
+# over one 24-hour hold, as each bond covers its kind's. At the bonds above and a multiple of 8, a griefer naming
+# quotes with no reference trade holds withdrawals 458 hours for $10M at 80%, against 1,557 hours at 20%.
+inconclusive_forfeit_bps = 8000
 
 [availability]
 deadline = 7200 # 2 hours, unchanged: the trading server publishes a 1 MB range in 12 transactions within a minute

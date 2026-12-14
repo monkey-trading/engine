@@ -10,8 +10,11 @@ only from slashed collateral need, and the staker vote's rules. Its proposal is 
   in 3 of 2,000,000 simulated proof or replay attacks and 4 of 2,000,000 price attacks, almost all with both hosts down
   at once. The 60-minute window stands. Shared paths are what fail. Two watchers on one chain provider miss 24% of
   attacks timed to its outage, and two that check prices against one shared market data path miss 13.7% of price
-  attacks timed to its outage. The interim cap of 10% of the vault's USDC a day would hold 64% of honest withdrawal
-  dollars for a day on the reference venue's days, and 33% holds 15%. The study proposes 33%.
+  attacks timed to its outage. That is where the FX, index, commodity and equity watchers stand at launch, since they
+  take the trading server's own vendors, and there the tail take is the whole cap. The study keeps the interim cap of
+  10% of the vault's USDC a day until every class's watchers take market data apart from those vendors, then raises
+  it to 33%. At 10% the cap holds 64% of honest withdrawal dollars for a day on the reference venue's days, and at 33%
+  15%.
 - **Price tolerances.** A per-quote tolerance cannot bound what a signer writing its own quotes takes. At the interim
   25 bps on crypto it skims $43.9M a day from client fills at launch flow, and at the per-quote rule the recording
   supports, trades within 10 seconds and 7 bps, still $20.0M. A test that averages the index's distance signed
@@ -20,14 +23,14 @@ only from slashed collateral need, and the staker vote's rules. Its proposal is 
   on BTC-USD and ETH-USD, where the most a signer takes under it, by any mix of skimming, its own round trips and its
   own fills diluting the hour, is $2.71M a day at launch flow. It does not bind on SOL-USD, whose few large fills leave
   more headroom than a fill at its 2 bp spread uses, so the signer's own break-even fills dilute the hour for nothing
-  and SOL-USD's skew reaches the per-quote room, $1.12M a day. SOL-USD needs another rule, an open question for the
+  and SOL-USD's skew reaches the per-quote room, $6.88M a day. SOL-USD needs another rule, an open question for the
   owner. The recording runs until 2026-12-21, and the crypto values wait on it. The other classes wait
   on the vendors' quote histories.
 - **Bonds.** A price challenge of an honest checkpoint holds withdrawals for its 24-hour vote and costs the house
   $76k to $609k of distributions at a tenth of its flow lost, against an interim bond of $25k. The study proposes
-  $100k for price, $50k for replay and $5,000 for availability, each doubling after a loss to at most 8 times, with half
-  of an inconclusive challenge's bond forfeited. Then $1M of lost bonds holds withdrawals for 102 hours and $10M for
-  449.
+  $100k for price, $50k for replay and $5,000 for availability, each doubling after a loss to at most 8 times, with
+  80% of an inconclusive challenge's bond forfeited, the share that covers the house's loss over its hold. Then $1M of
+  lost bonds holds withdrawals for 102 hours and $10M for 449.
 - **Rewards.** Paid only from collateral slashed in the dispute, a watcher of every class, at $15,550 a year with the
   proposed bonds' capital, breaks even at a reward of $46,650 a fault if three watchers race one provable fault a year,
   and never if faults never happen. The first operator has no self-bond, so the operator funds the launch's watchers.
@@ -79,13 +82,13 @@ computed off chain, and by posting signed checkpoints to the repository's `Vault
 | Checkpoint v2, ECDSA, measured | 1 | 144k | $0.004 | $0.42 |
 | Checkpoint v3, hybrid (ECDSA and ML-DSA-65) | 1 | 1.93M | $0.06 | $5.58 |
 
-Prices are at Arbitrum One's base fee of 0.02 gwei and ETH at $1,441. A whole interval takes 248 seconds of the
-whole chain's sustained capacity at launch flow and 749 seconds at 10x, so publishing whole intervals is not
-practical; points through the interval that bound a challenged range to 1,000 commands or 1 MB are. The publication's
-gas, under a dollar a range at today's prices, is no floor that matters for the bonds. A v3 hybrid checkpoint is the
-measured ECDSA post, the ML-DSA-65 check, its signature's calldata and four fresh storage slots. The check is
-1,640,001 gas, the hybrid vault's recorded first post less an ECDSA first post, and 85% of the v3 post's gas. Posted every 20 minutes, it
-costs about $4 a day at today's prices.
+Prices are at Arbitrum One's base fee of 0.02 gwei and ETH at $1,441. A whole interval takes 248 seconds of the whole
+chain's sustained capacity at launch flow and 749 seconds at 10x, so publishing whole intervals is not practical; points
+through the interval that bound a challenged range to 1,000 commands or 1 MB are. The publication's gas, under a dollar
+a range at today's prices, is no floor that matters for the bonds. A v3 hybrid checkpoint is the measured ECDSA post,
+the ML-DSA-65 check, its signature's calldata and four fresh storage slots. The check is 1,640,001 gas, the hybrid
+vault's recorded first post less an ECDSA first post, and 85% of the v3 post's gas. Posted every 20 minutes, it costs
+about $4 a day at today's prices.
 
 ### The window and the cap
 
@@ -106,11 +109,11 @@ each unless the row says otherwise:
 | 2, one shared provider | proof or replay | at its outage | 86.9% | 50.1% | 24.4% | 8.2% | 1.9% |
 
 - **Two independent watchers make the window's length nearly irrelevant for proofs and replays.** Their misses, 3 in
-  2,000,000 at 60 minutes, come almost entirely from both hosts being down at once, each host down about 14 hours a
-  year by the estimate, mostly through faults that need a person. A sequencer outage that starts in the seconds before a challenge lands and
-  outlasts the window adds about 2 in 10,000,000 for each 10 seconds a challenge takes, from the sequencer's recorded
-  rate of under one outage a year, three in four of them longer than an hour. An availability fault, which waits 5
-  minutes for the range to be served, misses 9 in 1,000,000 at 60 minutes.
+  2,000,000 at 60 minutes, come almost entirely from both hosts being down at once, each host down about 14 hours a year
+  by the estimate, mostly through faults that need a person. A sequencer outage that starts in the seconds before a
+  challenge lands and outlasts the window adds about 2 in 10,000,000 for each 10 seconds a challenge takes, from the
+  sequencer's recorded rate of under one outage a year, three in four of them longer than an hour. An availability
+  fault, which waits 5 minutes for the range to be served, misses 9 in 1,000,000 at 60 minutes.
 - **A price fault waits on the market data.** A watcher judges a quote against the venue's or vendor's data. If every
   watcher takes that data by the same path, an outage of it blinds them together, and an attacker that sees the
   outage start posts then. 13.7% of such attacks outlast a 60-minute window, and the 99.9th percentile take is the
@@ -130,8 +133,9 @@ each unless the row says otherwise:
 - **The replay never limits detection.** At launch scale the replay ran at 25,091 commands a second on launch flow's
   log and 14,577 on ten times it, against the log's 87 and 263, so a watcher back from an hour's outage replays it in
   13 seconds at launch flow and 65 at 10x. At a fifth of those rates the results do not change. The other delays are
-  short as well. A watcher polls the vault at least every 15 seconds. The signed stream or the archive's tail lags by
-  a median second. A challenge takes a median 2 seconds to be included, and 60 seconds in congestion.
+  estimates, all short beside the window. A watcher polls the vault at least every 15 seconds. The signed stream or the
+  archive's tail lags by a median second. A challenge takes a median 2 seconds to be included, and 60 seconds in
+  congestion.
 - **The cap bounds the take only if every watcher misses.** With two watchers on three providers each, the mean take
   per attack at a 60-minute window and a 33% cap is $38 for a proof or replay fault and $50 for a price fault with a
   data path each, against $3,905 with one shared path. The 99.9th percentile take is zero for each. Timed to the shared
@@ -149,8 +153,11 @@ each unless the row says otherwise:
 The stated bound is that the attacker's 99.9th percentile take, an attack timed to the worst moment it can observe,
 is zero. Two watchers on three providers each, each taking market data by a path of its own, meet it at every window
 tried, for proofs, replays, availability and prices. The window stays at 60 minutes, since it costs each withdrawal
-an hour and outlasts the shortest sequencer outage on record. The cap rises to 33%, which the reference venue's
-withdrawals reached on two days in ten.
+an hour and outlasts the shortest sequencer outage on record. The bound fails only where the watchers share a market
+data path, the vendor-quoted classes at launch, where a price attack timed to the vendor's outage takes the whole cap
+at the 99.9th percentile: $7.6M at 10% and $25.0M at 33%. The cap therefore stays at 10% until those classes'
+watchers each have a source apart from the trading server's vendors, a second subscription each at about $100 a
+month a vendor, and then rises to 33%, which the reference venue's withdrawals reached on two days in ten.
 
 No window covers two cases. An Arbitrum sequencer that censors watchers, whose forced inclusion through Ethereum
 takes about a day, defeats any window shorter than that. A false checkpoint that survives its window and every
@@ -256,20 +263,24 @@ quiet month, picking at each step the challenge that costs least an hour, which 
 | Proposed | 8 | 102 h | 449 h | 3,883 h |
 | Proposed | 4 | 108 h | 786 h | 7,656 h |
 | Proposed | 2 | 160 h | 1,534 h | 15,254 h |
-| Proposed, every vote inconclusive | 8 | 126 h | 669 h | 6,094 h |
+| Proposed, every vote inconclusive | 8 | 117 h | 458 h | 3,899 h |
 | Proposed, 20% forfeit, every vote inconclusive | 8 | 207 h | 1,557 h | 15,054 h |
 
 - **Unlimited doubling prices griefing out but lets an attacker price out honest challengers.** Raising the proposed
-  price bond 32 times costs $3.1M in lost challenges, after which an honest watcher challenging a false checkpoint must
-  post $3.2M within the window. Capping the multiple at 8 keeps the most an honest challenger posts at $800k for price,
-  $400k for replay and $40k for availability, which every watcher the window relies on must hold. Past the cap
-  griefing becomes linear, cheapest through replay challenges at $400k a 15-hour hold, about $637k a day. A cap of 4
-  halves that capital and lets $10M hold withdrawals 786 hours instead of 449.
-- **An inconclusive challenge is the cheap hold.** A price challenge naming a quote whose reference window holds no
+  price bond 32 times costs $2.48M in inconclusive challenges, after which an honest watcher challenging a false
+  checkpoint must post $3.2M within the window. Capping the multiple at 8 keeps the most an honest challenger posts at
+  $800k for price, $400k for replay and $40k for availability, which every watcher the window relies on must hold. Past
+  the cap griefing becomes linear, cheapest through replay challenges at $400k a 15-hour hold, about $637k a day. A cap
+  of 4 halves that capital and lets $10M hold withdrawals 786 hours instead of 449.
+- **An inconclusive challenge was the cheap hold.** A price challenge naming a quote whose reference window holds no
   trade ends inconclusive. At the proposed bonds and a multiple of 8, $10M of inconclusive challenges holds
-  withdrawals for 1,557 hours at the interim 20% forfeit and 669 at the proposed 50%, against 449 for lost ones.
-- **A patient griefer** waiting out each 30-day halving holds withdrawals one day a month for $100k at the proposed
-  price bond, 292 hours a year for $1.2M.
+  withdrawals for 1,557 hours at the interim 20% forfeit and 458 at the proposed 80%, against 449 for lost ones. A
+  forfeit of 80%, $80k of the price bond, covers the house's $76k loss over one 24-hour hold at the low distributions,
+  as each bond covers its kind's. The cost falls on an honest watcher too: one that challenges a false quote in a
+  window with no trade forfeits 80% of its bond, so the signer gains by skewing quotes there, 0.31% of quotes at most
+  under the proposed rule, until a rule decides them.
+- **A patient griefer** waiting out each 30-day halving holds withdrawals one day a month for $80k at the proposed
+  price bond, through an inconclusive challenge, 292 hours a year for $973k.
 - **The interval's length moves the replay hold.** The replay bench's hour of launch flow held 173 commands a second
   against the runbook's 87; at that rate a 20-minute interval takes 18 halvings and holds 15.6 hours, which costs the
   house $49k at the low distributions and a tenth of flow lost, still under the proposed replay bond.
@@ -305,13 +316,13 @@ proposed bonds, $155,000. That is $10,150 a year for a crypto-only watcher and $
 
 ### The vote
 
-The vote resolves a price challenge with more than half of the revealed weight, provided it reaches 20% of all stake;
-a vote without quorum ends the hold, which keeps the challenged checkpoint (`model/vote.py`). Weight is stake at the
-block before the challenge, so an attacker buys or bribes it beforehand. Bought stake is new MONKEY bought over the
-weeks before. Buying raises the price linearly against a depth, the dollars of buying that would double MONKEY's
-price. The 28-day cooldown then locks the bought stake while MONKEY falls once the theft is public. A bribed voter who would have voted
-honestly counts twice, its vote leaving the honest side, and a staker paid not to reveal counts against quorum. The
-attacker takes the cheapest mix of bought stake, switched voters, recruited non-voters and abstainers. The take,
+The vote resolves a price challenge with more than half of the revealed weight, provided it reaches 20% of all stake; a
+vote without quorum ends the hold, which keeps the challenged checkpoint (`model/vote.py`). Weight is stake at the block
+before the challenge, so an attacker buys or bribes it beforehand. Bought stake is new MONKEY bought over the weeks
+before. Buying raises the price linearly against a depth, the dollars of buying that would double MONKEY's price. The
+28-day cooldown then locks the bought stake while MONKEY falls once the theft is public. A bribed voter who would have
+voted honestly counts twice, its vote leaving the honest side, and a staker paid not to reveal counts against quorum.
+The attacker takes the cheapest mix of bought stake, switched voters, recruited non-voters and abstainers. The take,
 keeping a false checkpoint past a day, is the vault: $75.9M at launch, $484M at 10x. The staked value at which keeping
 one costs more than that, the depth equal to the staked value and MONKEY halving once the theft is public:
 
@@ -355,9 +366,9 @@ and a single-source market has none to leave out. What a skew just inside each r
 
 | Rule | Crypto skew on client fills | Skimming crypto fills, launch | At 10x | The signer's own round trips, launch |
 |---|---|---|---|---|
-| Interim, per quote | 25 bps | $43.9M | $439M | $21.6M (crypto) and $658k (index) |
-| Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $8.63M (crypto) and $658k (index) |
-| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $884k (crypto) and $6.03M (index) |
+| Interim, per quote | 25 bps | $43.9M | $439M | $157M (crypto) and $4.80M (index) |
+| Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $63.0M (crypto) and $4.80M (index) |
+| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $6.64M (crypto) and $44.1M (index) |
 
 - **A test of a signed average cannot bound a skim.** Averaging the index's distance signed against each client lets
   the signer's own fills, which sign in its favour, cancel its skim of clients in the same hour. Its own round trips
@@ -372,17 +383,23 @@ and a single-source market has none to leave out. What a skew just inside each r
 - **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size by 0.80 bps, less
   than its 1.18 bps of headroom, which its 20 effective fills an hour leave. The signer's break-even fills there
   dilute the hour for nothing, so it skews SOL-USD's clients and its own round trips by the whole per-quote room,
-  $211k and $913k a day. A longer window for SOL-USD would narrow its headroom but outlast the 60-minute challenge
+  $211k and $6.67M a day. A longer window for SOL-USD would narrow its headroom but outlast the 60-minute challenge
   window, and a narrower bound would fail honest hours. The study leaves the rule for SOL-USD to the owner.
 - **The other classes escape it until their histories are measured.** At the interim index, commodity and equity
   tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow and $53M at 10x. The signer's own
-  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $6.03M a day.
-- **Stress level 2 stops the round trips.** Neither a skim nor a round trip is struck, since the checkpoints are
-  honest about the quotes they log, so neither is bounded by the window or the cap. Once the house is behind on the
-  trailing day, production's level 2 charges each fill 10 bps and four times its size spread, which leaves the interim
-  rule's crypto round trips $5.4M a day and every other rule's none. The round trips then take about what the house
-  is ahead on the trailing day, which the launch-cap study's distributions put at $756k to $6.09M, before the trigger
-  stops them. Skimming clients pays no spread and goes on.
+  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $44.1M a day.
+- **Round trips turn over as fast as the fee curve pays.** The profit fee takes 82% of a gain held 25 seconds and 10%
+  of one held 15 minutes, but 36 times as many 25-second cycles fit in the time, so the signer keeps about seven times
+  as much an hour by closing and reopening its positions every 25 seconds (`best_hold`). Every round-trip figure
+  above is at that hold.
+- **Stress level 2 stops the round trips only once the house is behind.** Neither a skim nor a round trip is
+  struck, since the checkpoints are honest about the quotes they log, so neither is bounded by the window or the
+  cap. The loss trigger reads the house's marked result over the trailing day, and every dollar skimmed from clients
+  adds to that result what the signer's round trips take from it. Its round trips therefore take the day's skim,
+  the house's own income, $756k to $6.09M of distributions a day on the launch-cap study's range, and one 15-minute
+  slot's take before the house falls behind. From then on production's level 2 charges each fill 10 bps and four
+  times its size spread, which leaves the interim rule's crypto round trips $39.6M a day and every other rule's none,
+  while skimming clients pays no spread and goes on.
 
 ## Method
 
@@ -411,16 +428,18 @@ alternating renewal process:
 
 A watcher is blind while its host is down, every provider it uses is down or, for a price fault, its market data is.
 Each attack posts at a time the sequencer is up, at random, as a provider's outage starts or, with a shared market data
-path, as its outage starts. Every source of outages, each watcher's host and delays included, draws from a random
-stream of its own, so settings that share a source see the same outages of it and the rare misses compare. Each watcher
-sees the checkpoint after a poll of up to 15 seconds and the signed stream's or the archive tail's lag, a median second,
-log-normal. A watcher that was blind first replays the log from when it went blind to the checkpoint's seq at its replay
-rate; an availability fault waits 5 minutes more for the range to be served; and the challenge lands after the inclusion
-delay. A watcher blinded at any moment before it lands starts over. A challenge whose moment falls in a sequencer outage lands
-when the sequencer resumes, with the attacker's withdrawal taken to win that first block. The attacker takes nothing if
-the first challenge lands before the window ends, the cap if it lands before the checkpoint is a day old, and the vault
-after. Each setting runs 2,000,000 attacks at random times, an attack at every provider outage's start, 20,018 to 99,541
-by how many providers the setting holds, and an attack at every shared data outage's start, 59,926.
+path, as its outage starts. Every source of outages, each watcher's host and delays included, draws from a random stream
+of its own, so settings that share a source see the same outages of it and the rare misses compare. Each watcher sees
+the checkpoint after a poll of up to 15 seconds and the signed stream's or the archive tail's lag, a median second,
+log-normal, both estimates. A watcher that was blind first replays the log from when it went blind to the checkpoint's
+seq at its replay rate; an availability fault waits 5 minutes more for the range to be served; and the challenge lands
+after the inclusion delay. A watcher blinded again before it lands waits until it is up. Blinded during the replay, it
+keeps what it has replayed; blinded after it, it detects and posts again. A challenge whose moment falls in a sequencer
+outage lands when the sequencer resumes, with the attacker's withdrawal taken to win that first block. The attacker
+takes nothing if the first challenge lands before the window ends, the cap if it lands before the checkpoint is a day
+old, and the vault after. Each setting runs 2,000,000 attacks at random times, an attack at every provider outage's
+start, 20,018 to 99,541 by how many providers the setting holds, and an attack at every shared data outage's start,
+59,926.
 
 ### Bonds
 
@@ -476,15 +495,16 @@ Fills 10 seconds apart count as independent, so an hour has 360 slots, and each 
 carry. With fills spread at random over the slots, the hour is worth `K / (1 + K m2 / (N m^2))` equal fills, for `K`
 slots, `N` fills, and sizes of mean `m` and second moment `m2` (`tolerance.py`, `effective_fills`).
 
-`model/skew.py` prices a skew of `s` bps two ways. The first is skimming every client fill of the class by `s`, an
-upper bound, since it needs each order's direction, which a signer writing its own log has. The second is the
-signer's own round trips, `2s` each less the first spread band on both fills and the 10% profit fee, each held 15
-minutes, the launch fee curve's base, on positions at each market's exposure cap and together at most the $61M total
-cap, 96 cycles a day for a market open around the clock. At stress level 2, each fill pays the level's 10 bps and four
-times its size spread, as the engine charges it. Under the size test, `under_size_test` searches every pair of skews
-on clients and on its own fills, within the per-quote room, for the most an hour gives. Its own round trips are at most
-the notional positions at the cap turn over in an hour, and its own fills at no skew, which dilute the hour, are as
-many as pay. The honest distance is taken as normal with its measured mean and standard deviation, against which a
+`model/skew.py` prices a skew of `s` bps two ways. The first is skimming every client fill of the class by `s`, an upper
+bound, since it needs each order's direction, which a signer writing its own log has. The second is the signer's own
+round trips, `2s` each less the first spread band on both fills and the profit fee, each held the 25 seconds at which
+the fee curve leaves the most an hour, an 82% fee, on positions at each market's exposure cap and together at most the
+$61M total cap, 3,456 cycles a day for a market open around the clock. At stress level 2, each fill pays the level's 10
+bps and four times its size spread, as the engine charges it. Under the size test, `under_size_test` searches every pair
+of skews on clients and on its own fills at a profit, within the per-quote room, for the most an hour gives. Its own
+round trips at a profit are at most the notional positions at the cap turn over in an hour. Its own fills at a skew up
+to the spread earn nothing, need no hold and dilute the hour without limit, at the skew that buys headroom cheapest
+(`dilution_cost`). The honest distance is taken as normal with its measured mean and standard deviation, against which a
 skew's rise in the mean size is computed.
 
 ## Data and sources
@@ -529,11 +549,16 @@ skew's rise in the mean size is computed.
 - **Only crypto is measured.** FX, index, commodity and equity tolerances need the vendors' quote histories
   (Massive, TraderMade, Alpaca), one key each, which the study does not hold yet. The interim tolerances stand for
   them, the hourly test does not cover them, and their skims and round trips above are at the interim values.
-- **Outage and congestion rates are estimates** but for the sequencer's. Real watchers may share hosting, software and
+- **Outage and congestion rates are estimates** but for the sequencer's, and so are the stream's lag and a
+  challenge's inclusion time; no watcher has run yet to measure them. Real watchers may share hosting, software and
   providers in ways the model does not see; the shared-provider rows show what that costs.
 - **The window model leaves out** a sequencer that censors watchers, an attacker that can cause a sequencer outage or
   congestion, and watchers' software faults. It counts a challenge that lands as one that strikes, which a price
   challenge of a quote logged while its venue is down does not.
+- **The window model's watchers fail only at random.** An operator corrupting its own enclave knows the watchers it
+  pays for and could flood their hosts and providers as it posts, blinding both past the window. The 3 in 2,000,000
+  holds only while the operator can neither reach nor name them: watchers it funds through a grant but does not host,
+  run by parties it does not pick, on hosts and providers it is not told of.
 - **The hold costs rest on a guessed flow loss.** Nothing measures how much of its flow the house loses while
   withdrawals are held; the tables span a tenth to half.
 - **The vote model is static.** Turnout, the owner's share, MONKEY's depth and its fall after a theft are inputs, not
@@ -542,9 +567,14 @@ skew's rise in the mean size is computed.
   at larger or smaller distances, and their flow may cluster in time more than at random, counting for fewer fills.
   The bound needs the live fills' own honest history once they exist.
 - **The size test's extraction takes the honest distance as normal** with its measured standard deviation. The
-  measured distance is more peaked, under which a skew raises the mean size sooner, so the figure leans high. It
+  measured distance is more peaked, under which a skew raises the mean size sooner. But the signer, which sees the
+  trades printed in the first half of each fill's reference window, can skew most where the distance already points
+  against the client, which raises the mean size less than an independent skew does, so the figure may lean low. It
   takes the signer's diluting fills as unlimited; the tier's request rate and resting-order limit bound one account's,
   but the signer can open many.
+- **Fills 10 seconds apart are taken as independent.** Each fill's reference averages 20 seconds of trades, so fills in
+  neighbouring slots share half of them, and a correlation that outlasts 10 seconds leaves an hour fewer independent
+  fills than counted, a noisier statistic and more honest failures. The week's stamps can measure it.
 - **Only crypto's watchers have a data path of their own.** The other classes' watchers would take the trading
   server's vendors, Massive, TraderMade and Alpaca, so an outage of one is the shared-path case for those classes,
   and the price rows of the window's table hold for them only once each watcher has a source apart from those

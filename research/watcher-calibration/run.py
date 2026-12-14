@@ -216,11 +216,13 @@ def stage_holds():
                     held, spent, count = holds.bought_hold(set_kinds, budget, inconclusive, max_multiple)
                     # The bonds' halving after a quiet month can stretch a long hold further: the longer of the
                     # exact search without it and the search with it.
-                    halved, halved_spent = holds.halving_hold(set_kinds, budget, inconclusive, max_multiple)
+                    halved, halved_spent, halved_count = holds.halving_hold(set_kinds, budget, inconclusive,
+                                                                            max_multiple)
+                    if halved > held:
+                        held, spent, count = halved, halved_spent, halved_count
                     bought.append({"bonds": bonds, "budget": budget, "inconclusive_votes": inconclusive,
-                                   "max_multiple": max_multiple, "held_h": max(held, halved) / 3600,
-                                   "spent": spent if held >= halved else halved_spent,
-                                   "held_without_halvings_h": held / 3600,
+                                   "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
+                                   "with_halvings": halved >= held and halved > 0,
                                    **{f"n_{k}": v for k, v in count.items()}})
     write_csv("holds_bought.csv", bought)
     sustained = [{"bonds": bonds, "kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
@@ -238,7 +240,7 @@ def stage_holds():
 # The bonds this study proposes (`results/proposal.toml`): each at least the house's loss over one hold at the low
 # distributions and a tenth of flow lost, and availability's at the interim, past the publication's gas.
 PROPOSED_BONDS = {"availability": 5_000.0, "price": 100_000.0, "replay": 50_000.0}
-PROPOSED_INCONCLUSIVE_FORFEIT = 0.5
+PROPOSED_INCONCLUSIVE_FORFEIT = 0.8
 PROPOSED_MAX_MULTIPLE = 8
 
 # The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`), read when a stage

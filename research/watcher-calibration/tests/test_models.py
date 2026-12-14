@@ -148,8 +148,10 @@ def test_a_quiet_month_halves_a_bond_and_stretches_a_long_hold():
             "replay": holds.replay_hold_s(87 * 1200)}
     kinds = [holds.Kind(k, {"availability": 5e3, "price": 1e5, "replay": 5e4}[k], hold[k], 0.5) for k in hold]
     exact, _, _ = holds.bought_hold(kinds, 1e8, False, 8)
-    halved, spent = holds.halving_hold(kinds, 1e8, False, 8)
+    halved, spent, counts = holds.halving_hold(kinds, 1e8, False, 8)
     assert halved > exact and spent <= 1e8
+    # The counts are the hold's: their holds add up to it.
+    assert sum(counts[k.name] * k.hold_s for k in kinds) == pytest.approx(halved)
     # With no month quiet, as for a small budget, halvings change nothing.
     assert holds.halving_hold(kinds, 1e6, False, 8)[0] <= holds.bought_hold(kinds, 1e6, False, 8)[0]
 
@@ -159,7 +161,10 @@ def test_a_capped_multiple_and_inconclusive_votes_cheapen_holds():
     costs = holds.cumulative_costs(price, 100.0, inconclusive=True, max_multiple=2)
     # 20, then 40 a challenge: 20 + 40 + 40 = 100 for three holds.
     assert list(costs) == [0.0, 20.0, 60.0, 100.0]
-    assert holds.inflation_cost(price, 8) == 700.0
+    # Raising the price bond 8 times through inconclusive challenges forfeits a fifth of 100 + 200 + 400.
+    assert holds.inflation_cost(price, 8) == pytest.approx(140.0)
+    assert holds.inflation_cost(holds.Kind("replay", 100.0, 10.0), 8) == 700.0
+    assert holds.sustained_hold_per_year(price, quiet_days=36.5) == (100.0, pytest.approx(200.0))
 
 
 def test_a_hold_costs_users_and_the_house():
@@ -256,19 +261,29 @@ def test_a_strike_needs_recruited_stake_to_reach_quorum():
 def test_round_trips_fill_the_total_cap_best_edge_first():
     rows = skew.round_trips_per_day({"crypto": 25.0}, nav=30_500_000)
     # Crypto alone: each market at its cap floor, BTC-USD's $31.6M, SOL-USD's $5.62M and ETH-USD's $17.8M, $55M in
-    # all, under the $61M total cap; 96 fifteen-minute cycles a day.
+    # all, under the $61M total cap; a cycle every 25 s, the fee then taking 82% of the gain.
+    assert skew.HOLD_S == 25 and skew.PROFIT_FEE == pytest.approx(0.8174)
     assert rows["fx"] == 0.0
-    edge_btc = (2 * 25 - 2 * 2.0) * 0.9
-    edge_eth = (2 * 25 - 2 * 3.0) * 0.9
-    edge_sol = (2 * 25 - 2 * 2.0) * 0.9
-    expected = (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * 96
+    keep, cycles = 1 - skew.PROFIT_FEE, 86400 / 25
+    edge_btc = (2 * 25 - 2 * 2.0) * keep
+    edge_eth = (2 * 25 - 2 * 3.0) * keep
+    edge_sol = (2 * 25 - 2 * 2.0) * keep
+    expected = (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * cycles
     assert rows["crypto"] == pytest.approx(expected)
     # With the index markets at 10 bps as well, crypto's edges go first and the $5.98M of the total cap left takes
     # the best index edge, US500's 0.7 bp first band, open 23 hours on five days of seven.
     both = skew.round_trips_per_day({"crypto": 25.0, "index": 10.0}, nav=30_500_000)
     assert both["crypto"] == pytest.approx(expected)
-    cycles = 23 * 5 / 7 * 3600 / skew.HOLD_S
-    assert both["index"] == pytest.approx((61e6 - 55.02e6) * (2 * 10 - 2 * 0.7) * 0.9 / 10_000 * cycles)
+    index_cycles = 23 * 5 / 7 * 3600 / skew.HOLD_S
+    assert both["index"] == pytest.approx((61e6 - 55.02e6) * (2 * 10 - 2 * 0.7) * keep / 10_000 * index_cycles)
+
+
+def test_the_fee_curve_rewards_a_25_second_round_trip_most():
+    # The curve's points: the whole gain to 10 s, 82% at 24.596 s, 10% from 15 minutes. Keeping 18% every 25 s is
+    # about seven times keeping 90% every 900 s.
+    assert skew.profit_fee(9.9) == 1.0 and skew.profit_fee(24.596) == pytest.approx(0.82)
+    assert skew.profit_fee(900) == 0.1 and skew.profit_fee(10_000) == 0.1
+    assert (1 - skew.profit_fee(25)) / 25 > 6.5 * (1 - skew.profit_fee(900)) / 900
 
 
 def test_stress_level_2_charges_its_minimum_and_four_times_the_size_spread():
@@ -308,7 +323,7 @@ def test_free_dilution_leaves_the_skim_at_the_room():
     # break-even fills dilute for nothing, so client and own skews reach the per-quote room.
     assert skew.dilution_cost(1.2, 0.0, 1.8, 2.0) == (0.0, 2.0)
     r = skew.under_size_test(1e7, 1.2, 0.0, 1.8, 11.0, 2.0, 5e6)
-    assert r["client_skew_bps"] == 11.0 and r["own_skew_bps"] == 11.0 and r["own_notional"] == 8 * 5e6
+    assert r["client_skew_bps"] == 11.0 and r["own_skew_bps"] == 11.0 and r["own_notional"] == 2 * 3600 / skew.HOLD_S * 5e6
     # A headroom no fill fits inside leaves no dilution at all.
     assert math.isinf(skew.dilution_cost(0.0, 0.0, 1.0, 2.0)[0])
 
@@ -454,6 +469,7 @@ def test_the_proposal_matches_the_tolerances_and_watchers_the_stages_give():
     proposal = tomllib.loads((results / "proposal.toml").read_text())
     summary = json.loads((results / "tolerance.json").read_text())
     rule = summary["proposal"]["crypto_rule"]
+    assert summary["fill_test_rule"] == rule
     assert proposal["price_tolerance"]["reference_window"] == int(rule.removeprefix("trades±").removesuffix("s")) * 1000
     assert proposal["price_tolerance"]["crypto"] == summary["proposal"]["crypto"]
     bounds = {f"{s}-USD": round(a["catches_bps"], 2) for s, a in summary["aggregate"]["launch"].items()}
@@ -525,6 +541,11 @@ def test_a_trade_gap_counts_where_it_overlaps_its_hour(tmp_path):
         fh.write(json.dumps([start + 3_700_000, 100.0, 1.0]))
     assert references.gaps(tmp_path) == {("ETH-USD", "kraken", "2026121417"): 245_000,
                                          ("ETH-USD", "kraken", "2026121418"): 245_000}
+    # Hour 19 not fetched and hour 20 fetched with a trade at 20:00:30: nothing is measured across the missing hour.
+    with gzip.open(tmp_path / "history" / "kraken" / "ETH-USD" / "2026121420.jsonl.gz", "wt") as fh:
+        fh.write("\n".join(json.dumps([start + 3 * 3_600_000 + ms, 100.0, 1.0]) for ms in (30_000, 50_000)))
+    got = references.gaps(tmp_path)
+    assert got[("ETH-USD", "kraken", "2026121418")] == 245_000 and got[("ETH-USD", "kraken", "2026121420")] == 20_000
 
 
 def test_the_observer_comparison_on_a_hand_case(tmp_path):

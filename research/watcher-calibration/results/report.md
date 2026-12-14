@@ -239,41 +239,41 @@ The longest hold a griefer buys, each kind's bond doubling after every loss:
 | proposed | $100k | False | 8 | 24 | $100k |
 | proposed | $100k | False | 4 | 24 | $100k |
 | proposed | $100k | False | 2 | 24 | $100k |
-| proposed | $100k | True | inf | 39 | $100k |
-| proposed | $100k | True | 32 | 39 | $100k |
-| proposed | $100k | True | 8 | 39 | $100k |
-| proposed | $100k | True | 4 | 39 | $100k |
-| proposed | $100k | True | 2 | 39 | $100k |
+| proposed | $100k | True | inf | 24 | $95k |
+| proposed | $100k | True | 32 | 24 | $95k |
+| proposed | $100k | True | 8 | 24 | $95k |
+| proposed | $100k | True | 4 | 24 | $95k |
+| proposed | $100k | True | 2 | 24 | $95k |
 | proposed | $1.00M | False | inf | 102 | $925k |
 | proposed | $1.00M | False | 32 | 102 | $925k |
 | proposed | $1.00M | False | 8 | 102 | $965k |
 | proposed | $1.00M | False | 4 | 108 | $985k |
 | proposed | $1.00M | False | 2 | 160 | $995k |
-| proposed | $1.00M | True | inf | 126 | $975k |
-| proposed | $1.00M | True | 32 | 126 | $975k |
-| proposed | $1.00M | True | 8 | 126 | $975k |
-| proposed | $1.00M | True | 4 | 159 | $1.00M |
-| proposed | $1.00M | True | 2 | 255 | $1.00M |
+| proposed | $1.00M | True | inf | 117 | $985k |
+| proposed | $1.00M | True | 32 | 117 | $985k |
+| proposed | $1.00M | True | 8 | 117 | $985k |
+| proposed | $1.00M | True | 4 | 123 | $995k |
+| proposed | $1.00M | True | 2 | 169 | $995k |
 | proposed | $10.00M | False | inf | 234 | $9.77M |
 | proposed | $10.00M | False | 32 | 241 | $9.93M |
 | proposed | $10.00M | False | 8 | 449 | $9.96M |
 | proposed | $10.00M | False | 4 | 786 | $9.98M |
 | proposed | $10.00M | False | 2 | 1,534 | $9.99M |
-| proposed | $10.00M | True | inf | 258 | $9.81M |
-| proposed | $10.00M | True | 32 | 291 | $9.97M |
-| proposed | $10.00M | True | 8 | 669 | $9.97M |
-| proposed | $10.00M | True | 4 | 1,245 | $10.00M |
-| proposed | $10.00M | True | 2 | 2,415 | $10.00M |
+| proposed | $10.00M | True | inf | 235 | $9.46M |
+| proposed | $10.00M | True | 32 | 250 | $9.95M |
+| proposed | $10.00M | True | 8 | 458 | $9.98M |
+| proposed | $10.00M | True | 4 | 801 | $9.99M |
+| proposed | $10.00M | True | 2 | 1,549 | $9.99M |
 | proposed | $100.00M | False | inf | 352 | $97.12M |
 | proposed | $100.00M | False | 32 | 1,093 | $99.84M |
 | proposed | $100.00M | False | 8 | 3,883 | $99.97M |
 | proposed | $100.00M | False | 4 | 7,656 | $99.98M |
 | proposed | $100.00M | False | 2 | 15,254 | $100.00M |
-| proposed | $100.00M | True | inf | 376 | $97.17M |
-| proposed | $100.00M | True | 32 | 1,650 | $99.97M |
-| proposed | $100.00M | True | 8 | 6,094 | $99.97M |
-| proposed | $100.00M | True | 4 | 12,079 | $100.00M |
-| proposed | $100.00M | True | 2 | 24,113 | $100.00M |
+| proposed | $100.00M | True | inf | 367 | $97.14M |
+| proposed | $100.00M | True | 32 | 1,108 | $99.86M |
+| proposed | $100.00M | True | 8 | 3,899 | $99.98M |
+| proposed | $100.00M | True | 4 | 7,701 | $100.00M |
+| proposed | $100.00M | True | 2 | 15,315 | $100.00M |
 | proposed bonds, 20% forfeit | $100k | False | inf | 24 | $100k |
 | proposed bonds, 20% forfeit | $100k | False | 32 | 24 | $100k |
 | proposed bonds, 20% forfeit | $100k | False | 8 | 24 | $100k |
@@ -325,12 +325,12 @@ What raising a kind's bond costs before an attack:
 | interim | availability | 32 | $155k | $160k |
 | interim | availability | 128 | $635k | $640k |
 | interim | availability | 1024 | $5.12M | $5.12M |
-| interim | price | 2 | $25k | $50k |
-| interim | price | 4 | $75k | $100k |
-| interim | price | 8 | $175k | $200k |
-| interim | price | 32 | $775k | $800k |
-| interim | price | 128 | $3.17M | $3.20M |
-| interim | price | 1024 | $25.57M | $25.60M |
+| interim | price | 2 | $5k | $50k |
+| interim | price | 4 | $15k | $100k |
+| interim | price | 8 | $35k | $200k |
+| interim | price | 32 | $155k | $800k |
+| interim | price | 128 | $635k | $3.20M |
+| interim | price | 1024 | $5.12M | $25.60M |
 | interim | replay | 2 | $25k | $50k |
 | interim | replay | 4 | $75k | $100k |
 | interim | replay | 8 | $175k | $200k |
@@ -343,12 +343,12 @@ What raising a kind's bond costs before an attack:
 | proposed | availability | 32 | $155k | $160k |
 | proposed | availability | 128 | $635k | $640k |
 | proposed | availability | 1024 | $5.12M | $5.12M |
-| proposed | price | 2 | $100k | $200k |
-| proposed | price | 4 | $300k | $400k |
-| proposed | price | 8 | $700k | $800k |
-| proposed | price | 32 | $3.10M | $3.20M |
-| proposed | price | 128 | $12.70M | $12.80M |
-| proposed | price | 1024 | $102.30M | $102.40M |
+| proposed | price | 2 | $80k | $200k |
+| proposed | price | 4 | $240k | $400k |
+| proposed | price | 8 | $560k | $800k |
+| proposed | price | 32 | $2.48M | $3.20M |
+| proposed | price | 128 | $10.16M | $12.80M |
+| proposed | price | 1024 | $81.84M | $102.40M |
 | proposed | replay | 2 | $50k | $100k |
 | proposed | replay | 4 | $150k | $200k |
 | proposed | replay | 8 | $350k | $400k |
@@ -361,12 +361,12 @@ What raising a kind's bond costs before an attack:
 | proposed bonds, 20% forfeit | availability | 32 | $155k | $160k |
 | proposed bonds, 20% forfeit | availability | 128 | $635k | $640k |
 | proposed bonds, 20% forfeit | availability | 1024 | $5.12M | $5.12M |
-| proposed bonds, 20% forfeit | price | 2 | $100k | $200k |
-| proposed bonds, 20% forfeit | price | 4 | $300k | $400k |
-| proposed bonds, 20% forfeit | price | 8 | $700k | $800k |
-| proposed bonds, 20% forfeit | price | 32 | $3.10M | $3.20M |
-| proposed bonds, 20% forfeit | price | 128 | $12.70M | $12.80M |
-| proposed bonds, 20% forfeit | price | 1024 | $102.30M | $102.40M |
+| proposed bonds, 20% forfeit | price | 2 | $20k | $200k |
+| proposed bonds, 20% forfeit | price | 4 | $60k | $400k |
+| proposed bonds, 20% forfeit | price | 8 | $140k | $800k |
+| proposed bonds, 20% forfeit | price | 32 | $620k | $3.20M |
+| proposed bonds, 20% forfeit | price | 128 | $2.54M | $12.80M |
+| proposed bonds, 20% forfeit | price | 1024 | $20.46M | $102.40M |
 | proposed bonds, 20% forfeit | replay | 2 | $50k | $100k |
 | proposed bonds, 20% forfeit | replay | 4 | $150k | $200k |
 | proposed bonds, 20% forfeit | replay | 8 | $350k | $400k |
@@ -614,34 +614,34 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 
 | Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own fills a day, net of diluting | At stress level 2 |
 |---|---|---|---|---|---|---|---|
-| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $21.56M | $5.42M |
+| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $157.47M | $39.62M |
 | interim | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
+| interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $4.80M | $0.00 |
 | interim | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | interim | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $8.63M | $0.00 |
+| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $63.03M | $0.00 |
 | proposed per-quote rule | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
+| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $4.80M | $0.00 |
 | proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | crypto | joint | $2.95M | joint | $884k | $0.00 |
+| hourly size test | launch | crypto | joint | $2.95M | joint | $6.64M | $0.00 |
 | hourly size test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $6.03M | $0.00 |
+| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $44.07M | $0.00 |
 | hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $21.56M | $5.42M |
+| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $157.47M | $39.62M |
 | interim | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
+| interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $4.80M | $0.00 |
 | interim | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | interim | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $8.63M | $0.00 |
+| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $63.03M | $0.00 |
 | proposed per-quote rule | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
+| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $4.80M | $0.00 |
 | proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | crypto | joint | $29.52M | joint | $623k | $0.00 |
+| hourly size test | 10x | crypto | joint | $29.52M | joint | $6.38M | $0.00 |
 | hourly size test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $6.03M | $0.00 |
+| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $44.07M | $0.00 |
 | hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
 
@@ -651,7 +651,7 @@ Under the hourly size test, by crypto market at the proposed bounds: whether the
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | launch | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $5.24M | $17k | $1.80M | -$17k |
 | launch | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $1.93M | $12k | $942k | -$12k |
-| launch | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $44.96M | 2.00 bps | $1.21B | $0.00 | $211k | $913k |
+| launch | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $1.62B | 2.00 bps | $37.47B | $0.00 | $211k | $6.67M |
 | 10x | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $52.44M | $175k | $17.99M | -$175k |
 | 10x | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $19.28M | $115k | $9.42M | -$115k |
-| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $44.96M | 2.00 bps | $2.81B | $0.00 | $2.11M | $913k |
+| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $1.62B | 2.00 bps | $39.07B | $0.00 | $2.11M | $6.67M |

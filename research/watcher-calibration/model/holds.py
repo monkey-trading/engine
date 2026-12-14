@@ -88,14 +88,15 @@ def bought_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, ma
 
 
 def halving_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, max_multiple: float = math.inf,
-                 quiet_s: float = 30 * DAY_S) -> tuple[float, float]:
+                 quiet_s: float = 30 * DAY_S) -> tuple[float, float, dict]:
     """A hold a griefer buys when each kind's bond also halves, to its base at least, after every `quiet_s` without a
     loss of that kind, as the rule has it: challenges back to back, each the one costing least an hour of hold at the
     bonds then in force. A kind left alone for a month comes back cheaper, which `bought_hold`'s search over counts
     leaves out; this finds a hold, not the longest.
 
-    Returns (seconds held, spent)."""
+    Returns (seconds held, spent, challenges per kind)."""
     held, spent = 0.0, 0.0
+    counts = {k.name: 0 for k in kinds}
     state = {k.name: (1.0, 0.0) for k in kinds}  # each kind's multiple and when it was last set
     while True:
         best = None
@@ -108,19 +109,27 @@ def halving_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, m
             if spent + cost <= budget and (best is None or cost / k.hold_s < best[0]):
                 best = (cost / k.hold_s, k, multiple, cost)
         if best is None:
-            return held, spent
+            return held, spent, counts
         _, k, multiple, cost = best
         spent += cost
         held += k.hold_s
+        counts[k.name] += 1
         state[k.name] = (min(multiple * 2, max_multiple), held)
 
 
+def lost_share(kind: Kind) -> float:
+    """The cheapest share of its bond a challenge of `kind` can lose: a price challenge that ends inconclusive
+    forfeits only its share, and still doubles the bond."""
+    return min(kind.forfeit_inconclusive, 1.0) if kind.name == "price" else 1.0
+
+
 def sustained_hold_per_year(kind: Kind, quiet_days: float = 30) -> tuple[float, float]:
-    """A patient griefer that waits out each halving: one challenge at the base bond every `quiet_days`.
+    """A patient griefer that waits out each halving: one challenge at the base bond every `quiet_days`, a price
+    challenge ending inconclusive.
 
     Returns (seconds held a year, spend a year)."""
     per_year = 365 / quiet_days
-    return per_year * kind.hold_s, per_year * kind.bond
+    return per_year * kind.hold_s, per_year * kind.bond * lost_share(kind)
 
 
 def hold_cost(hold_s: float, withdrawals_per_day: float, distributions_per_day: float, flow_loss: float,
@@ -135,6 +144,7 @@ def hold_cost(hold_s: float, withdrawals_per_day: float, distributions_per_day: 
 
 
 def inflation_cost(kind: Kind, target_multiple: float) -> float:
-    """What raising a kind's bond to `target_multiple` times its base costs, in lost challenges, before an attack."""
+    """What raising a kind's bond to `target_multiple` times its base costs, in lost challenges, or for price
+    inconclusive ones, before an attack."""
     steps = math.ceil(math.log2(max(target_multiple, 1)))
-    return kind.bond * (2**steps - 1)
+    return kind.bond * (2**steps - 1) * lost_share(kind)
