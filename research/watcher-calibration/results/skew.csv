@@ -9,9 +9,9 @@ proposed per-quote rule,launch,fx,5,5,23596.8,0,0
 proposed per-quote rule,launch,index,10,10,3.54525e+06,657834,0
 proposed per-quote rule,launch,commodity,10,10,1.58794e+06,0,0
 proposed per-quote rule,launch,equity,10,10,183354,0,0
-hourly size test,launch,crypto,nan,nan,2.79079e+06,10477.9,0
+hourly size test,launch,crypto,nan,nan,2.95163e+06,883850,0
 hourly size test,launch,fx,5,5,23596.8,0,0
-hourly size test,launch,index,10,10,3.54525e+06,6.63222e+06,0
+hourly size test,launch,index,10,10,3.54525e+06,6.03393e+06,0
 hourly size test,launch,commodity,10,10,1.58794e+06,0,0
 hourly size test,launch,equity,10,10,183354,0,0
 interim,10x,crypto,25,25,4.39013e+08,2.15596e+07,5.42488e+06
@@ -24,8 +24,8 @@ proposed per-quote rule,10x,fx,5,5,235968,0,0
 proposed per-quote rule,10x,index,10,10,3.54525e+07,657834,0
 proposed per-quote rule,10x,commodity,10,10,1.58794e+07,0,0
 proposed per-quote rule,10x,equity,10,10,1.83354e+06,0,0
-hourly size test,10x,crypto,nan,nan,2.65667e+07,-77284.3,0
+hourly size test,10x,crypto,nan,nan,2.95163e+07,622685,0
 hourly size test,10x,fx,5,5,235968,0,0
-hourly size test,10x,index,10,10,3.54525e+07,6.63222e+06,0
+hourly size test,10x,index,10,10,3.54525e+07,6.03393e+06,0
 hourly size test,10x,commodity,10,10,1.58794e+07,0,0
 hourly size test,10x,equity,10,10,1.83354e+06,0,0

@@ -16,9 +16,12 @@ only from slashed collateral need, and the staker vote's rules. Its proposal is 
   25 bps on crypto it skims $43.9M a day from client fills at launch flow, and at the per-quote rule the recording
   supports, trades within 10 seconds and 7 bps, still $20.0M. A test that averages the index's distance signed
   against each client fails too, since the signer's own favourable fills cancel its skim. The study proposes an hourly
-  test of the distance's size, weighted by notional, which no fill can offset. On the hours recorded so far, the most
-  a signer takes under it by any mix of skimming, its own round trips and its own fills diluting the hour is $2.79M a
-  day at launch flow. The recording runs until 2026-12-21, and the crypto values wait on it. The other classes wait
+  test of the distance's size, weighted by notional, which no fill can offset. On the hours recorded so far it binds
+  on BTC-USD and ETH-USD, where the most a signer takes under it, by any mix of skimming, its own round trips and its
+  own fills diluting the hour, is $2.71M a day at launch flow. It does not bind on SOL-USD, whose few large fills leave
+  more headroom than a fill at its 2 bp spread uses, so the signer's own break-even fills dilute the hour for nothing
+  and SOL-USD's skew reaches the per-quote room, $1.12M a day. SOL-USD needs another rule, an open question for the
+  owner. The recording runs until 2026-12-21, and the crypto values wait on it. The other classes wait
   on the vendors' quote histories.
 - **Bonds.** A price challenge of an honest checkpoint holds withdrawals for its 24-hour vote and costs the house
   $76k to $609k of distributions at a tenth of its flow lost, against an interim bond of $25k. The study proposes
@@ -209,6 +212,11 @@ trade range within each window, in bps, and how often the window held no trade:
   BTC-USD, 113 on ETH-USD and 20 on SOL-USD. Set at one honest failure a year across the three markets' hours, from
   the spread of the honest hourly means and that sampling noise, the bound is 1.54, 1.77 and 2.47 bps. Three hours
   give a rough spread, and the week sets it.
+- **The bound covers only the volatility the hours saw.** The three hours fall in the calm half of the year's hours
+  and the band above it, where BTC-USD's hourly mean size was 0.72 and 0.97 bps. The distance widens as the price
+  moves faster, so a top-1% hour may pass a bound pooled from calmer ones and fail an honest checkpoint. The rate of
+  one honest failure a year holds for the strata seen. Once the week's hours span more of them, the bound is set per
+  stratum, or scaled with the hour's volatility in the published trades, which a voter can recompute.
 
 ### Bonds
 
@@ -235,19 +243,21 @@ flow) to $6.09M (tier 3, current flow):
 | Availability | 25% | $118 to $951 | $5k | $5k |
 
 Each proposed bond covers the house's loss over one hold at the low distributions and a tenth of flow lost. Doubling
-after each lost challenge then prices a sustained hold. The longest hold each budget buys, searched over every count
-of each kind:
+after each lost challenge then prices a sustained hold. The longest hold each budget buys is the longer of two
+searches. One tries every count of each kind with no bond halving. The other lets each kind's bond halve after a
+quiet month, picking at each step the challenge that costs least an hour, which stretches the longest holds by about
+1%:
 
 | Bonds | Largest multiple | Held with $1M | With $10M | With $100M |
 |---|---|---|---|---|
 | Interim | no limit | 165 h | 298 h | 415 h |
-| Interim | 8 | 189 h | 1,269 h | 12,069 h |
+| Interim | 8 | 189 h | 1,269 h | 12,118 h |
 | Proposed | no limit | 102 h | 234 h | 352 h |
-| Proposed | 8 | 102 h | 449 h | 3,839 h |
-| Proposed | 4 | 108 h | 786 h | 7,566 h |
-| Proposed | 2 | 160 h | 1,516 h | 15,076 h |
-| Proposed, every vote inconclusive | 8 | 126 h | 669 h | 6,069 h |
-| Proposed, 20% forfeit, every vote inconclusive | 8 | 207 h | 1,551 h | 15,054 h |
+| Proposed | 8 | 102 h | 449 h | 3,883 h |
+| Proposed | 4 | 108 h | 786 h | 7,656 h |
+| Proposed | 2 | 160 h | 1,534 h | 15,254 h |
+| Proposed, every vote inconclusive | 8 | 126 h | 669 h | 6,094 h |
+| Proposed, 20% forfeit, every vote inconclusive | 8 | 207 h | 1,557 h | 15,054 h |
 
 - **Unlimited doubling prices griefing out but lets an attacker price out honest challengers.** Raising the proposed
   price bond 32 times costs $3.1M in lost challenges, after which an honest watcher challenging a false checkpoint must
@@ -257,7 +267,7 @@ of each kind:
   halves that capital and lets $10M hold withdrawals 786 hours instead of 449.
 - **An inconclusive challenge is the cheap hold.** A price challenge naming a quote whose reference window holds no
   trade ends inconclusive. At the proposed bonds and a multiple of 8, $10M of inconclusive challenges holds
-  withdrawals for 1,551 hours at the interim 20% forfeit and 669 at the proposed 50%, against 449 for lost ones.
+  withdrawals for 1,557 hours at the interim 20% forfeit and 669 at the proposed 50%, against 449 for lost ones.
 - **A patient griefer** waiting out each 30-day halving holds withdrawals one day a month for $100k at the proposed
   price bond, 292 hours a year for $1.2M.
 - **The interval's length moves the replay hold.** The replay bench's hour of launch flow held 173 commands a second
@@ -347,19 +357,26 @@ and a single-source market has none to leave out. What a skew just inside each r
 |---|---|---|---|---|
 | Interim, per quote | 25 bps | $43.9M | $439M | $21.6M (crypto) and $658k (index) |
 | Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $8.63M (crypto) and $658k (index) |
-| Hourly size test, weighted by notional | 1.5 to 2.7 bps | $2.79M | $26.6M | $10k (crypto) and $6.63M (index) |
+| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $884k (crypto) and $6.03M (index) |
 
 - **A test of a signed average cannot bound a skim.** Averaging the index's distance signed against each client lets
   the signer's own fills, which sign in its favour, cancel its skim of clients in the same hour. Its own round trips
   then earn as well, so the skim reaches the per-quote room.
-- **A test of the distance's size bounds skim and round trips together.** Every fill's distance counts at its notional
-  whatever its sign, so the signer's skim of clients, its own round trips and its own fills at no skew, which pay the
-  spread and pull the hour toward the honest mean, share one bound. The most an hour passing it gives (`skew.py`,
-  `under_size_test`) is a skew of 1.5 bps on BTC-USD's clients, 1.75 on ETH-USD's and 2.7 on SOL-USD's at launch
-  flow, and round trips that barely pay their spreads. Over a day that is $2.79M from clients and $10k from round trips.
+- **A test of the distance's size bounds skim and round trips together, where it binds.** Every fill's distance
+  counts at its notional whatever its sign, so the signer's skim of clients, its own round trips and its own fills at
+  no profit share one bound. A fill at a skew up to the market's first spread earns nothing, needs no hold and can be
+  made as often as the signer likes, so it dilutes the hour at the spread less its skew. The most an hour passing the
+  test gives (`skew.py`, `under_size_test`, by market in `results/skew_size_test.csv`) is a skew of 1.5 bps on
+  BTC-USD's clients and 1.75 on ETH-USD's at launch flow, with diluting fills at 0.61 and 0.51 bps that cost $29k a
+  day. Over a day that is $2.71M.
+- **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size by 0.80 bps, less
+  than its 1.18 bps of headroom, which its 20 effective fills an hour leave. The signer's break-even fills there
+  dilute the hour for nothing, so it skews SOL-USD's clients and its own round trips by the whole per-quote room,
+  $211k and $913k a day. A longer window for SOL-USD would narrow its headroom but outlast the 60-minute challenge
+  window, and a narrower bound would fail honest hours. The study leaves the rule for SOL-USD to the owner.
 - **The other classes escape it until their histories are measured.** At the interim index, commodity and equity
-  tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow and $53M at 10x. With crypto's edge
-  gone, the signer's own round trips take the whole $61M total cap in the index markets, $6.63M a day.
+  tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow and $53M at 10x. The signer's own
+  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $6.03M a day.
 - **Stress level 2 stops the round trips.** Neither a skim nor a round trip is struck, since the checkpoints are
   honest about the quotes they log, so neither is bounded by the window or the cap. Once the house is behind on the
   trailing day, production's level 2 charges each fill 10 bps and four times its size spread, which leaves the interim
@@ -411,7 +428,10 @@ by how many providers the setting holds, and an attack at every shared data outa
 reference venue's median day and the house's lost distributions at a share of its flow. It finds the longest hold a
 budget buys by trying every count of availability and price challenges, each kind's bond doubling after every loss up
 to a largest multiple, with replay challenges taking what is left; a price challenge ending inconclusive forfeits only
-its share. The bond inflation attack raises a kind's bond by losing challenges, then attacks.
+its share. That search leaves out the halving of a kind's bond after 30 days without a loss of it, so a second one
+(`halving_hold`) runs challenges back to back, each the one costing least an hour at the bonds then in force, halvings
+included. It finds a hold, not the longest, and the longer of the two is reported. The bond inflation attack raises a
+kind's bond by losing challenges, then attacks.
 
 ### Rewards and the vote
 
@@ -522,7 +542,9 @@ skew's rise in the mean size is computed.
   at larger or smaller distances, and their flow may cluster in time more than at random, counting for fewer fills.
   The bound needs the live fills' own honest history once they exist.
 - **The size test's extraction takes the honest distance as normal** with its measured standard deviation. The
-  measured distance is more peaked, under which a skew raises the mean size sooner, so the figure leans high.
+  measured distance is more peaked, under which a skew raises the mean size sooner, so the figure leans high. It
+  takes the signer's diluting fills as unlimited; the tier's request rate and resting-order limit bound one account's,
+  but the signer can open many.
 - **Only crypto's watchers have a data path of their own.** The other classes' watchers would take the trading
   server's vendors, Massive, TraderMade and Alpaca, so an outage of one is the shared-path case for those classes,
   and the price rows of the window's table hold for them only once each watcher has a source apart from those

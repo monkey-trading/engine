@@ -3,94 +3,136 @@
   "10x": {
    "BTC": {
     "catches_bps": 1.5233249152330988,
+    "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 55411.92512999626,
     "headroom_bps": 0.6370774147458828,
     "hourly_mean_size_bps": 0.8862475004872161,
+    "hourly_mean_size_by_stratum": {
+     "0": 0.7240061213640485,
+     "1": 0.9673681900487998
+    },
     "hourly_spread_bps": 0.15482932067432542,
     "hours": 3,
     "independent_fills": 327.94058456799496,
     "largest_hourly_size_bps": 1.0324098668078792,
     "mean_bps": 0.33244345414516163,
+    "mean_fill": 90191.83686686192,
     "sd_bps": 1.156956572446773,
     "sd_size_bps": 0.8011990679620781,
     "stamps": 209905,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    },
    "ETH": {
     "catches_bps": 1.6950763868442376,
+    "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 24859.777737066823,
     "headroom_bps": 0.6490803684491433,
     "hourly_mean_size_bps": 1.0459960183950943,
+    "hourly_mean_size_by_stratum": {
+     "0": 0.8951028518914634,
+     "1": 1.12144260164691
+    },
     "hourly_spread_bps": 0.1518186595463402,
     "hours": 3,
     "independent_fills": 295.58965070236957,
     "largest_hourly_size_bps": 1.198723547638326,
     "mean_bps": 0.10318652100582001,
+    "mean_fill": 90191.83686686192,
     "sd_bps": 1.5155563450529048,
     "sd_size_bps": 1.0691196461138692,
     "stamps": 641064,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    },
    "SOL": {
     "catches_bps": 1.8304787608981026,
+    "fill_second_moment": 4520489539.967178,
     "fills_per_hour": 6268.354785105856,
     "headroom_bps": 0.5421814714258378,
     "hourly_mean_size_bps": 1.2882972894722649,
+    "hourly_mean_size_by_stratum": {
+     "0": 1.2547609824120685,
+     "1": 1.3050654430023632
+    },
     "hourly_spread_bps": 0.08027514935940364,
     "hours": 3,
     "independent_fills": 132.39622955124136,
     "largest_hourly_size_bps": 1.3799025105975578,
     "mean_bps": -0.3866350278944919,
+    "mean_fill": 12288.964299200336,
     "sd_bps": 1.7739151698152595,
     "sd_size_bps": 1.2779871077270255,
     "stamps": 139361,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    }
   },
   "launch": {
    "BTC": {
     "catches_bps": 1.5423148584785231,
+    "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 5541.192512999624,
     "headroom_bps": 0.656067357991307,
     "hourly_mean_size_bps": 0.8862475004872161,
+    "hourly_mean_size_by_stratum": {
+     "0": 0.7240061213640485,
+     "1": 0.9673681900487998
+    },
     "hourly_spread_bps": 0.15482932067432542,
     "hours": 3,
     "independent_fills": 182.0389924630672,
     "largest_hourly_size_bps": 1.0324098668078792,
     "mean_bps": 0.33244345414516163,
+    "mean_fill": 90191.83686686192,
     "sd_bps": 1.156956572446773,
     "sd_size_bps": 0.8011990679620781,
     "stamps": 209905,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    },
    "ETH": {
     "catches_bps": 1.7662531229700384,
+    "fill_second_moment": 122404006880.25995,
     "fills_per_hour": 2485.977773706682,
     "headroom_bps": 0.7202571045749443,
     "hourly_mean_size_bps": 1.0459960183950943,
+    "hourly_mean_size_by_stratum": {
+     "0": 0.8951028518914634,
+     "1": 1.12144260164691
+    },
     "hourly_spread_bps": 0.1518186595463402,
     "hours": 3,
     "independent_fills": 113.24151396515931,
     "largest_hourly_size_bps": 1.198723547638326,
     "mean_bps": 0.10318652100582001,
+    "mean_fill": 90191.83686686192,
     "sd_bps": 1.5155563450529048,
     "sd_size_bps": 1.0691196461138692,
     "stamps": 641064,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    },
    "SOL": {
     "catches_bps": 2.4684154536670704,
+    "fill_second_moment": 4520489539.967178,
     "fills_per_hour": 626.8354785105857,
-    "headroom_bps": 1.1801181641948055,
+    "headroom_bps": 1.1801181641948058,
     "hourly_mean_size_bps": 1.2882972894722649,
+    "hourly_mean_size_by_stratum": {
+     "0": 1.2547609824120685,
+     "1": 1.3050654430023632
+    },
     "hourly_spread_bps": 0.08027514935940364,
     "hours": 3,
     "independent_fills": 19.789890004796163,
     "largest_hourly_size_bps": 1.3799025105975578,
     "mean_bps": -0.3866350278944919,
+    "mean_fill": 12288.964299200336,
     "sd_bps": 1.7739151698152595,
     "sd_size_bps": 1.2779871077270255,
     "stamps": 139361,
+    "window_h": 1.0,
     "z": 3.9563504275895567
    }
   }

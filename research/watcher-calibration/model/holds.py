@@ -5,7 +5,8 @@ A challenge of an honest checkpoint holds it, and every later checkpoint, until 
 kind, protocol-wide, and halves back after 30 days without one; an inconclusive price vote forfeits a share of its bond.
 A griefer buys the longest hold its budget allows across the kinds. Its spend is set against what each hold costs: the
 withdrawals that wait (at a time value) and the flow the house loses while they do. The search over how many challenges
-of each kind a budget buys is exact.
+of each kind a budget buys is exact with no halving (`bought_hold`); a second, with halvings, finds a hold that can be
+longer (`halving_hold`).
 
 Each hold's length, for an honest checkpoint:
 - availability: the operator publishes the challenged range at once, in as many transactions as its bytes take, so
@@ -84,6 +85,34 @@ def bought_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, ma
         if (held[i], -spent[i]) > (best[0], -best[1]):
             best = (float(held[i]), float(spent[i]), {a.name: na, b.name: int(nb[i]), c.name: int(nc[i])})
     return best
+
+
+def halving_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, max_multiple: float = math.inf,
+                 quiet_s: float = 30 * DAY_S) -> tuple[float, float]:
+    """A hold a griefer buys when each kind's bond also halves, to its base at least, after every `quiet_s` without a
+    loss of that kind, as the rule has it: challenges back to back, each the one costing least an hour of hold at the
+    bonds then in force. A kind left alone for a month comes back cheaper, which `bought_hold`'s search over counts
+    leaves out; this finds a hold, not the longest.
+
+    Returns (seconds held, spent)."""
+    held, spent = 0.0, 0.0
+    state = {k.name: (1.0, 0.0) for k in kinds}  # each kind's multiple and when it was last set
+    while True:
+        best = None
+        for k in kinds:
+            multiple, since = state[k.name]
+            while multiple > 1 and held - since >= quiet_s:
+                multiple, since = multiple / 2, since + quiet_s
+            lost = k.forfeit_inconclusive if (inconclusive and k.name == "price") else 1.0
+            cost = k.bond * multiple * lost
+            if spent + cost <= budget and (best is None or cost / k.hold_s < best[0]):
+                best = (cost / k.hold_s, k, multiple, cost)
+        if best is None:
+            return held, spent
+        _, k, multiple, cost = best
+        spent += cost
+        held += k.hold_s
+        state[k.name] = (min(multiple * 2, max_multiple), held)
 
 
 def sustained_hold_per_year(kind: Kind, quiet_days: float = 30) -> tuple[float, float]:

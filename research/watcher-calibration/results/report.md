@@ -217,20 +217,20 @@ The longest hold a griefer buys, each kind's bond doubling after every loss:
 | interim | $10.00M | False | inf | 298 | $9.87M |
 | interim | $10.00M | False | 32 | 444 | $9.98M |
 | interim | $10.00M | False | 8 | 1,269 | $9.98M |
-| interim | $10.00M | False | 4 | 2,439 | $10.00M |
-| interim | $10.00M | False | 2 | 4,815 | $10.00M |
+| interim | $10.00M | False | 4 | 2,451 | $10.00M |
+| interim | $10.00M | False | 2 | 4,833 | $10.00M |
 | interim | $10.00M | True | inf | 346 | $9.56M |
 | interim | $10.00M | True | 32 | 1,614 | $9.99M |
 | interim | $10.00M | True | 8 | 6,048 | $10.00M |
 | interim | $10.00M | True | 4 | 12,024 | $10.00M |
 | interim | $10.00M | True | 2 | 24,000 | $10.00M |
 | interim | $100.00M | False | inf | 415 | $97.22M |
-| interim | $100.00M | False | 32 | 3,147 | $99.98M |
-| interim | $100.00M | False | 8 | 12,069 | $99.98M |
-| interim | $100.00M | False | 4 | 24,039 | $100.00M |
-| interim | $100.00M | False | 2 | 48,015 | $100.00M |
+| interim | $100.00M | False | 32 | 3,160 | $99.98M |
+| interim | $100.00M | False | 8 | 12,118 | $99.98M |
+| interim | $100.00M | False | 4 | 24,128 | $99.98M |
+| interim | $100.00M | False | 2 | 48,202 | $100.00M |
 | interim | $100.00M | True | inf | 478 | $97.25M |
-| interim | $100.00M | True | 32 | 15,102 | $99.98M |
+| interim | $100.00M | True | 32 | 15,107 | $99.97M |
 | interim | $100.00M | True | 8 | 60,048 | $100.00M |
 | interim | $100.00M | True | 4 | 120,024 | $100.00M |
 | interim | $100.00M | True | 2 | 240,000 | $100.00M |
@@ -258,22 +258,22 @@ The longest hold a griefer buys, each kind's bond doubling after every loss:
 | proposed | $10.00M | False | 32 | 241 | $9.93M |
 | proposed | $10.00M | False | 8 | 449 | $9.96M |
 | proposed | $10.00M | False | 4 | 786 | $9.98M |
-| proposed | $10.00M | False | 2 | 1,516 | $9.99M |
+| proposed | $10.00M | False | 2 | 1,534 | $9.99M |
 | proposed | $10.00M | True | inf | 258 | $9.81M |
 | proposed | $10.00M | True | 32 | 291 | $9.97M |
 | proposed | $10.00M | True | 8 | 669 | $9.97M |
-| proposed | $10.00M | True | 4 | 1,239 | $10.00M |
+| proposed | $10.00M | True | 4 | 1,245 | $10.00M |
 | proposed | $10.00M | True | 2 | 2,415 | $10.00M |
 | proposed | $100.00M | False | inf | 352 | $97.12M |
-| proposed | $100.00M | False | 32 | 1,084 | $99.84M |
-| proposed | $100.00M | False | 8 | 3,839 | $99.97M |
-| proposed | $100.00M | False | 4 | 7,566 | $99.98M |
-| proposed | $100.00M | False | 2 | 15,076 | $100.00M |
+| proposed | $100.00M | False | 32 | 1,093 | $99.84M |
+| proposed | $100.00M | False | 8 | 3,883 | $99.97M |
+| proposed | $100.00M | False | 4 | 7,656 | $99.98M |
+| proposed | $100.00M | False | 2 | 15,254 | $100.00M |
 | proposed | $100.00M | True | inf | 376 | $97.17M |
-| proposed | $100.00M | True | 32 | 1,644 | $99.97M |
-| proposed | $100.00M | True | 8 | 6,069 | $99.97M |
-| proposed | $100.00M | True | 4 | 12,039 | $100.00M |
-| proposed | $100.00M | True | 2 | 24,015 | $100.00M |
+| proposed | $100.00M | True | 32 | 1,650 | $99.97M |
+| proposed | $100.00M | True | 8 | 6,094 | $99.97M |
+| proposed | $100.00M | True | 4 | 12,079 | $100.00M |
+| proposed | $100.00M | True | 2 | 24,113 | $100.00M |
 | proposed bonds, 20% forfeit | $100k | False | inf | 24 | $100k |
 | proposed bonds, 20% forfeit | $100k | False | 32 | 24 | $100k |
 | proposed bonds, 20% forfeit | $100k | False | 8 | 24 | $100k |
@@ -298,17 +298,17 @@ The longest hold a griefer buys, each kind's bond doubling after every loss:
 | proposed bonds, 20% forfeit | $10.00M | False | 32 | 241 | $9.93M |
 | proposed bonds, 20% forfeit | $10.00M | False | 8 | 449 | $9.96M |
 | proposed bonds, 20% forfeit | $10.00M | False | 4 | 786 | $9.98M |
-| proposed bonds, 20% forfeit | $10.00M | False | 2 | 1,516 | $9.99M |
+| proposed bonds, 20% forfeit | $10.00M | False | 2 | 1,534 | $9.99M |
 | proposed bonds, 20% forfeit | $10.00M | True | inf | 283 | $9.53M |
 | proposed bonds, 20% forfeit | $10.00M | True | 32 | 501 | $9.96M |
-| proposed bonds, 20% forfeit | $10.00M | True | 8 | 1,551 | $9.98M |
-| proposed bonds, 20% forfeit | $10.00M | True | 4 | 3,024 | $9.99M |
+| proposed bonds, 20% forfeit | $10.00M | True | 8 | 1,557 | $9.99M |
+| proposed bonds, 20% forfeit | $10.00M | True | 4 | 3,027 | $9.99M |
 | proposed bonds, 20% forfeit | $10.00M | True | 2 | 6,000 | $9.99M |
 | proposed bonds, 20% forfeit | $100.00M | False | inf | 352 | $97.12M |
-| proposed bonds, 20% forfeit | $100.00M | False | 32 | 1,084 | $99.84M |
-| proposed bonds, 20% forfeit | $100.00M | False | 8 | 3,839 | $99.97M |
-| proposed bonds, 20% forfeit | $100.00M | False | 4 | 7,566 | $99.98M |
-| proposed bonds, 20% forfeit | $100.00M | False | 2 | 15,076 | $100.00M |
+| proposed bonds, 20% forfeit | $100.00M | False | 32 | 1,093 | $99.84M |
+| proposed bonds, 20% forfeit | $100.00M | False | 8 | 3,883 | $99.97M |
+| proposed bonds, 20% forfeit | $100.00M | False | 4 | 7,656 | $99.98M |
+| proposed bonds, 20% forfeit | $100.00M | False | 2 | 15,254 | $100.00M |
 | proposed bonds, 20% forfeit | $100.00M | True | inf | 415 | $97.20M |
 | proposed bonds, 20% forfeit | $100.00M | True | 32 | 3,876 | $99.97M |
 | proposed bonds, 20% forfeit | $100.00M | True | 8 | 15,054 | $99.98M |
@@ -612,7 +612,7 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 
 ## A skew inside the tolerance
 
-| Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own round trips a day | At stress level 2 |
+| Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own fills a day, net of diluting | At stress level 2 |
 |---|---|---|---|---|---|---|---|
 | interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $21.56M | $5.42M |
 | interim | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
@@ -624,9 +624,9 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 | proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
 | proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | crypto | joint | $2.79M | joint | $10k | $0.00 |
+| hourly size test | launch | crypto | joint | $2.95M | joint | $884k | $0.00 |
 | hourly size test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $6.63M | $0.00 |
+| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $6.03M | $0.00 |
 | hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
 | interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $21.56M | $5.42M |
@@ -639,8 +639,19 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 | proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
 | proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | crypto | joint | $26.57M | joint | -$77k | $0.00 |
+| hourly size test | 10x | crypto | joint | $29.52M | joint | $623k | $0.00 |
 | hourly size test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $6.63M | $0.00 |
+| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $6.03M | $0.00 |
 | hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | hourly size test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
+
+Under the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, and the hour the signer chooses:
+
+| Flow | Market | Headroom | Rise at the first spread | Binds | Client skew | Own skew | Own notional an hour | Diluting skew | Diluting notional an hour | Diluting cost a day | Skimming clients a day | Own fills a day, net |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| launch | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $5.24M | $17k | $1.80M | -$17k |
+| launch | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $1.93M | $12k | $942k | -$12k |
+| launch | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $44.96M | 2.00 bps | $1.21B | $0.00 | $211k | $913k |
+| 10x | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $52.44M | $175k | $17.99M | -$175k |
+| 10x | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $19.28M | $115k | $9.42M | -$115k |
+| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $44.96M | 2.00 bps | $2.81B | $0.00 | $2.11M | $913k |

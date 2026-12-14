@@ -48,9 +48,11 @@ def skim_per_day(skew_bps: dict[str, float], scale: float = 1.0) -> dict[str, fl
 
 
 def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: float = 0.10,
-                        stressed: bool = False, hours_open: dict[str, float] | None = None) -> dict[str, float]:
+                        stressed: bool = False, hours_open: dict[str, float] | None = None,
+                        room: float | None = None) -> dict[str, float]:
     """The signer's own round trips across every launch market, positions at each market's cap and together at
-    most the total cap, filled best edge first, `86400 / HOLD_S` cycles a day while a market is open."""
+    most the total cap, or `room` of it, filled best edge first, `86400 / HOLD_S` cycles a day while a market is
+    open."""
     hours_open = hours_open or {"crypto": 24, "fx": 24 * 5 / 7, "index": 23 * 5 / 7, "commodity": 23 * 5 / 7,
                                 "equity": 6.5 * 5 / 7}
     rows = []
@@ -63,7 +65,7 @@ def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: floa
         cycles = hours_open[m.asset_class] * 3600 / HOLD_S
         rows.append((edge, m, flow.market_cap(m, nav), cycles))
     rows.sort(key=lambda r: -r[0] * r[3])
-    room = flow.total_cap(nav)
+    room = flow.total_cap(nav) if room is None else room
     out = dict.fromkeys(flow.CLASSES, 0.0)
     for edge, m, cap, cycles in rows:
         size = min(cap, room)
@@ -86,25 +88,55 @@ def mean_size(skew_bps, mean_bps: float, sd_bps: float):
     return 0.5 * (folded(mean_bps + x) + folded(mean_bps - x))
 
 
+def dilution_cost(headroom_bps: float, mean_bps: float, sd_bps: float, spread_bps: float,
+                  steps: int = 201) -> tuple[float, float]:
+    """The cheapest headroom the signer's own fills buy, as (dollars of cost per dollar of headroom-weighted notional,
+    the skew they take): a fill at a skew `u` no larger than the spread earns no profit, so it needs no hold and is as
+    plentiful as the signer likes, costs `spread - u` and leaves `headroom - rise(u)` of room in the window's mean.
+    Zero when a fill at the spread itself stays inside the headroom, which leaves a skim unbounded by the test;
+    infinite when no such fill stays inside it."""
+    u = np.linspace(0.0, spread_bps, steps)
+    room = headroom_bps - (mean_size(u, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps))
+    ok = room > 0
+    if not ok.any():
+        return math.inf, math.nan
+    cost = np.where(ok, (spread_bps - u) / np.where(ok, room, 1.0), np.inf)
+    i = int(np.argmin(cost))
+    return float(cost[i]), float(u[i])
+
+
 def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float, sd_bps: float, room_bps: float,
-                    spread_bps: float, cap: float, profit_fee: float = 0.10, steps: int = 229) -> tuple[float, float]:
-    """The most a signer takes from one market in an hour that passes the hourly size test, as (from clients, from
-    its own fills): clients' fills skewed by `d` against them, its own round trips at `t` in its favour on up to the
-    notional positions at the cap turn over in an hour, and its own fills at no skew, which pay the spread and pull
-    the hour's mean toward the honest one. Every fill's distance counts at its notional, so the hour passes while
-    `C rise(d) + O rise(t)` stays within the headroom on all of them; each skew is at most the per-quote room."""
+                    spread_bps: float, cap: float, profit_fee: float = 0.10, steps: int = 229) -> dict:
+    """The most a signer takes from one market in an hour that passes the size test: clients' fills skewed by `d`
+    against them, its own round trips at a profit, at `t` past the spread on up to the notional positions at the cap
+    turn over in an hour, and its own fills at no profit (`dilution_cost`), which pull the window's mean toward the
+    honest one. Every fill's distance counts at its notional, so the hour passes while `C rise(d) + O rise(t)` stays
+    within the headroom on all its notional; each skew is at most the per-quote room.
+
+    Returns the take from clients and from its own fills, net of the dilution, and the skews and notional chosen."""
     x = np.linspace(0.0, room_bps, steps)
     rise = mean_size(x, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps)
+    per_headroom, dilution_skew = dilution_cost(headroom_bps, mean_bps, sd_bps, spread_bps)
     d, rise_d = x[:, None], rise[:, None]
     t, rise_t = x[None, :], rise[None, :]
-    net = np.where(t > spread_bps, (t - spread_bps) * (1 - profit_fee), t - spread_bps)
-    best = (0.0, 0.0, 0.0)
+    net = np.where(t > spread_bps, (t - spread_bps) * (1 - profit_fee), -np.inf)
+    best = {"total": 0.0, "skim": 0.0, "own": 0.0, "client_skew_bps": 0.0, "own_skew_bps": 0.0, "own_notional": 0.0,
+            "dilution_skew_bps": dilution_skew, "dilution_notional": 0.0, "dilution_per_headroom": per_headroom}
     for own in (0.0, 2 * 3600 / HOLD_S * cap):
-        dilute = np.maximum((client_per_hour * rise_d + own * rise_t) / headroom_bps - client_per_hour - own, 0.0)
-        skim = np.broadcast_to(d * client_per_hour / 1e4, dilute.shape)
-        trips = own * net / 1e4 - dilute * spread_bps / 1e4
-        total = skim + trips
+        deficit = client_per_hour * (rise_d - headroom_bps) + own * (rise_t - headroom_bps)
+        need = np.maximum(deficit, 0.0)
+        with np.errstate(invalid="ignore"):
+            dilute = np.where(need > 0, need * per_headroom, 0.0) / 1e4
+        skim = np.broadcast_to(d * client_per_hour / 1e4, deficit.shape)
+        trips = (own * net / 1e4 if own else np.zeros_like(net)) - dilute
+        total = np.where(np.isfinite(trips), skim + trips, -np.inf)
         i = np.unravel_index(int(np.argmax(total)), total.shape)
-        if total[i] > best[0]:
-            best = (float(total[i]), float(skim[i]), float(trips[i]))
-    return best[1], best[2]
+        if total[i] > best["total"]:
+            room = headroom_bps - (mean_size(dilution_skew, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps)) \
+                if math.isfinite(per_headroom) else math.nan
+            best = {"total": float(total[i]), "skim": float(skim[i]), "own": float(trips[i]),
+                    "client_skew_bps": float(x[i[0]]), "own_skew_bps": float(x[i[1]]) if own else 0.0,
+                    "own_notional": own, "dilution_skew_bps": dilution_skew,
+                    "dilution_notional": float(need[i] / room) if need[i] > 0 else 0.0,
+                    "dilution_per_headroom": per_headroom}
+    return best

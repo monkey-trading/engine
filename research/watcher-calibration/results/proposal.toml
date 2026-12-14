@@ -30,7 +30,7 @@ replay = "50000" # a 15-hour hold costs the house $47k to $382k
 max_multiple = 8
 halving_after = 2592000 # 30 days, unchanged
 # An inconclusive price challenge forfeits this share of its bond. At the bonds above and a multiple of 8, a griefer
-# naming quotes with no reference trade holds withdrawals 669 hours for $10M at 50%, against 1,551 hours at 20%.
+# naming quotes with no reference trade holds withdrawals 669 hours for $10M at 50%, against 1,557 hours at 20%.
 inconclusive_forfeit_bps = 5000
 
 [availability]
@@ -38,8 +38,9 @@ deadline = 7200 # 2 hours, unchanged: the trading server publishes a 1 MB range 
 
 # Price tolerances (#1676), by asset class. The other classes keep their interim values until the vendors' quote
 # histories are measured. A per-quote tolerance bounds no skew that matters: at the rule below a signer writing its
-# own quotes skims $20.0M a day of crypto fills at launch flow. Under the hourly test below, the most it takes by any
-# mix of skimming clients, its own round trips and its own fills diluting the hour is $2.79M a day.
+# own quotes skims $20.0M a day of crypto fills at launch flow. Under the hourly test below, the most it takes on
+# BTC-USD and ETH-USD by any mix of skimming clients, its own round trips and its own fills diluting the hour is $2.71M
+# a day.
 [price_tolerance]
 crypto = 7 # RECORDING: the largest honest distance outside the reference range in the hours recorded, rounded up
 fx = 5 # interim: max_divergence_bps
@@ -58,7 +59,9 @@ reference_window = 10000
 # weighted by notional, the mean size of the index's distance from the mean of both venues' published trades within
 # `reference_window` fails past the bound. A skew either way raises it, so no fill offsets another. The bound is the
 # honest hours' mean plus `z` standard deviations of an hour's statistic, the fills' unequal sizes counted, one honest
-# failure a year across the three markets.
+# failure a year across the three markets in the volatility strata the hours recorded; set per stratum once the week
+# spans more. Open, for the owner: SOL-USD's bound does not bind at launch flow, since a fill at its 2 bp spread raises
+# the mean size less than its headroom, so the signer's break-even fills dilute the hour for nothing.
 [price_fill_test]
 window = 3600
 z = 3.96

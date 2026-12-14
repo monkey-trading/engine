@@ -70,6 +70,15 @@ def test_congestion_slows_the_posting_and_a_new_outage_restarts_it():
     assert between == 527
 
 
+def test_a_watcher_blinded_during_its_replay_keeps_what_it_replayed():
+    # Blind from 0 to 1,000 s, an attack at 990 s: 90 s of replay from 1,000 s. Blinded again from 1,030 to 2,000 s,
+    # 30 s in, it replays the other 60 s from 2,000 s, then detects for 10 s and posts in 5.
+    blind = window.Down([(0, 1000), (1030, 2000)])
+    ready = window.ready_at(blind, 990, quiet_setup(), detect_s=10, post_s=5, jammed_post_s=60,
+                            congestion=window.Down([]))
+    assert ready == pytest.approx(2000 + 60 + 15)
+
+
 def test_the_first_down_moment_in_a_span():
     down = window.Down([(5, 7), (10, 12)])
     assert down.first_down_in(0, 4) is None and down.first_down_in(0, 5) == 5
@@ -130,6 +139,19 @@ def test_the_longest_hold_is_searched_over_every_count():
                + holds.cumulative_costs(kinds[1], 1e6, False, math.inf)[p]
                + holds.cumulative_costs(kinds[2], 1e6, False, math.inf)[r] <= 1e6)
     assert held == best[0]
+
+
+def test_a_quiet_month_halves_a_bond_and_stretches_a_long_hold():
+    # The proposed bonds at 8 times and $100M: leaving price alone for a month at a time halves its bond, so price
+    # challenges between blocks of replay ones hold longer than any count without halvings.
+    hold = {"availability": holds.availability_hold_s(1_100_100), "price": holds.vote_hold_s(),
+            "replay": holds.replay_hold_s(87 * 1200)}
+    kinds = [holds.Kind(k, {"availability": 5e3, "price": 1e5, "replay": 5e4}[k], hold[k], 0.5) for k in hold]
+    exact, _, _ = holds.bought_hold(kinds, 1e8, False, 8)
+    halved, spent = holds.halving_hold(kinds, 1e8, False, 8)
+    assert halved > exact and spent <= 1e8
+    # With no month quiet, as for a small budget, halvings change nothing.
+    assert holds.halving_hold(kinds, 1e6, False, 8)[0] <= holds.bought_hold(kinds, 1e6, False, 8)[0]
 
 
 def test_a_capped_multiple_and_inconclusive_votes_cheapen_holds():
@@ -268,13 +290,44 @@ def test_a_skew_either_way_raises_the_mean_size():
 
 def test_the_size_test_bounds_skim_and_round_trips_together():
     # $100M of client fills an hour, a headroom of 0.5 bps on a distance of sd 1 bp, a 2 bp spread and a $10M cap.
-    skim, own = skew.under_size_test(1e8, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7)
-    rise = skew.mean_size(np.linspace(0, 11, 229), 0.0, 1.0) - skew.mean_size(0.0, 0.0, 1.0)
-    d = np.linspace(0, 11, 229)[rise <= 0.5].max()
-    # A round trip earns less for the headroom it uses than skimming does, so the skim takes all of it.
-    assert own == 0.0 and skim == pytest.approx(d * 1e8 / 1e4)
-    # With no client flow to hide among, round trips earn only what diluting fills pay for, which here is nothing.
-    assert skew.under_size_test(0.0, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7) == (0.0, 0.0)
+    r = skew.under_size_test(1e8, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7)
+    x = np.linspace(0, 11, 229)
+    rise = skew.mean_size(x, 0.0, 1.0) - skew.mean_size(0.0, 0.0, 1.0)
+    # A fill at the 2 bp spread raises the mean size past the headroom, so diluting costs something and the skim stops
+    # a little past what the headroom alone allows.
+    assert skew.mean_size(2.0, 0.0, 1.0) - skew.mean_size(0.0, 0.0, 1.0) > 0.5
+    alone = x[rise <= 0.5].max()
+    assert alone <= r["client_skew_bps"] < 3.0 and r["own_notional"] == 0.0
+    assert r["skim"] == pytest.approx(r["client_skew_bps"] * 1e8 / 1e4)
+    # With no client flow to hide among, the signer's own fills take nothing.
+    assert skew.under_size_test(0.0, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7)["total"] == 0.0
+
+
+def test_free_dilution_leaves_the_skim_at_the_room():
+    # A headroom of 1.2 bps against a fill at the 2 bp spread, which raises the mean size by less: the signer's
+    # break-even fills dilute for nothing, so client and own skews reach the per-quote room.
+    assert skew.dilution_cost(1.2, 0.0, 1.8, 2.0) == (0.0, 2.0)
+    r = skew.under_size_test(1e7, 1.2, 0.0, 1.8, 11.0, 2.0, 5e6)
+    assert r["client_skew_bps"] == 11.0 and r["own_skew_bps"] == 11.0 and r["own_notional"] == 8 * 5e6
+    # A headroom no fill fits inside leaves no dilution at all.
+    assert math.isinf(skew.dilution_cost(0.0, 0.0, 1.0, 2.0)[0])
+
+
+
+def test_crypto_positions_under_the_size_test_share_the_total_cap():
+    import run
+
+    # Every crypto market's headroom lets break-even fills dilute for nothing, so each holds positions at its cap for
+    # round trips, and the index markets' round trips take only what is left of the total cap.
+    tests = {s: {"headroom_bps": 1.2, "mean_bps": 0.0, "sd_bps": 3.0} for s in ("BTC", "ETH", "SOL")}
+    by_class, by_market = run.size_test_rows("launch", 1.0, tests, {**run.INTERIM_TOLERANCE_BPS, "crypto": 11.4})
+    held = sum(skew.flow.market_cap(m, run.LIQUIDITY_FLOOR) for m in skew.flow.launch_markets()
+               if m.asset_class == "crypto")
+    assert all(r["own_notional_per_hour"] > 0 and not r["binds"] for r in by_market)
+    others = {**run.INTERIM_TOLERANCE_BPS, "crypto": 0.0}
+    left = skew.round_trips_per_day(others, run.LIQUIDITY_FLOOR, room=61e6 - held)["index"]
+    assert next(r for r in by_class if r["class"] == "index")["own_round_trips_per_day"] == pytest.approx(left)
+    assert left < skew.round_trips_per_day(others, run.LIQUIDITY_FLOOR)["index"]
 
 
 # The chain.
@@ -492,6 +545,27 @@ def test_the_observer_comparison_on_a_hand_case(tmp_path):
     # Both sources fresh at the first command: the logged index (101 + 101.1) / 2 against the observer's 101.
     i = ("here", "BTC", "index", "2026121417")
     assert counts[i][0] >= 1
+
+
+def test_a_fresh_logs_segment_is_read_beside_an_earlier_logs_extract(tmp_path):
+    import gzip
+
+    # An earlier log's segment 000000, first stamped at 1,000, was kept as its quotes; a fresh log's 000000 begins at
+    # 5,000 and is read too.
+    log, quotes_dir = tmp_path / "data" / "log", tmp_path / "quotes"
+    log.mkdir(parents=True)
+    quotes_dir.mkdir()
+    with gzip.open(quotes_dir / "1000-000000.tsv.gz", "wt") as fh:
+        fh.write("1000\t1\tkraken\t990\t100.0\n")
+    entry = {"seq": 0, "ts": 5000, "cmd": {"type": "prices", "market": 1,
+                                         "quotes": [{"source": "kraken", "ts": 4990, "mid": "101.0"}]}}
+    (log / "000000.jsonl").write_text(json.dumps(entry, separators=(",", ":")) + "\n")
+    assert [q[0] for q in quotes.node_quotes(log)] == [1000, 5000]
+    # The same log's extract and segment are read once.
+    (log / "000000.jsonl").rename(log / "000001.jsonl")
+    with gzip.open(quotes_dir / "5000-000001.tsv.gz", "wt") as fh:
+        fh.write("5000\t1\tkraken\t4990\t101.0\n")
+    assert [q[0] for q in quotes.node_quotes(log)] == [1000, 5000]
 
 
 def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):

@@ -214,8 +214,13 @@ def stage_holds():
             for inconclusive in (False, True):
                 for max_multiple in (math.inf, 32, 8, 4, 2):
                     held, spent, count = holds.bought_hold(set_kinds, budget, inconclusive, max_multiple)
+                    # The bonds' halving after a quiet month can stretch a long hold further: the longer of the
+                    # exact search without it and the search with it.
+                    halved, halved_spent = holds.halving_hold(set_kinds, budget, inconclusive, max_multiple)
                     bought.append({"bonds": bonds, "budget": budget, "inconclusive_votes": inconclusive,
-                                   "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
+                                   "max_multiple": max_multiple, "held_h": max(held, halved) / 3600,
+                                   "spent": spent if held >= halved else halved_spent,
+                                   "held_without_halvings_h": held / 3600,
                                    **{f"n_{k}": v for k, v in count.items()}})
     write_csv("holds_bought.csv", bought)
     sustained = [{"bonds": bonds, "kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
@@ -302,7 +307,7 @@ def stage_skew():
     path = RESULTS / "tolerance.json"
     summary = json.loads(path.read_text()) if path.exists() else {}
     proposal = summary.get("proposal", {})
-    rows = []
+    rows, markets = [], []
     for flow_name, scale in FLOWS.items():
         # Each rule as (the skew client fills can carry, the skew the signer's own round trips can carry).
         candidates = {"interim": (INTERIM_TOLERANCE_BPS, INTERIM_TOLERANCE_BPS)}
@@ -320,34 +325,55 @@ def stage_skew():
                 rows.append({"tolerance": name, "flow": flow_name, "class": c, "skim_skew_bps": skim_tol.get(c, 0.0),
                              "round_trip_skew_bps": trip_tol.get(c, 0.0), "skim_per_day": skim[c],
                              "own_round_trips_per_day": own[c], "own_round_trips_level_2_per_day": stressed[c]})
-        tests = summary.get("aggregate", {}).get(flow_name, {})
+        # The proposal fixes the bounds set at launch flow, so every flow is held to those.
+        tests = summary.get("aggregate", {}).get("launch", {})
         if per_quote and tests and all(math.isfinite(a["headroom_bps"]) for a in tests.values()):
-            rows += size_test_rows(flow_name, scale, tests, per_quote)
+            by_class, by_market = size_test_rows(flow_name, scale, tests, per_quote)
+            rows += by_class
+            markets += by_market
     write_csv("skew.csv", rows)
+    if markets:
+        write_csv("skew_size_test.csv", markets)
 
 
-def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> list[dict]:
+def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> tuple[list[dict], list[dict]]:
     """Under the hourly size test, every crypto fill's distance counts whatever its sign, so a signer's clients'
-    skim, its own round trips and its own fills at no skew share one bound: the most an hour passing it gives, each
+    skim, its own round trips and its own fills at no profit share one bound: the most an hour passing it gives, each
     skew within the per-quote room, a day of 24 such hours. The other classes keep their per-quote tolerances, and
-    their round trips take the whole total cap."""
+    their round trips take what crypto's own positions leave of the total cap.
+
+    Returns the rows by class and the rows by crypto market."""
     daily = flow.daily_fills(scale)
     crypto = {"skim": 0.0, "own": 0.0, "stressed": 0.0}
+    markets, held = [], 0.0
     for m in flow.launch_markets():
         if m.asset_class != "crypto":
             continue
         a = tests[m.symbol.split("-")[0]]
+        cap = flow.market_cap(m, LIQUIDITY_FLOOR)
         args = (daily[m.symbol] / 24, a["headroom_bps"], a["mean_bps"], a["sd_bps"], per_quote["crypto"])
-        skim, own = skew.under_size_test(*args, m.first_spread_bps, flow.market_cap(m, LIQUIDITY_FLOOR))
-        _, stressed = skew.under_size_test(*args, skew.stress_spread_bps(m.first_spread_bps, 2),
-                                           flow.market_cap(m, LIQUIDITY_FLOOR))
-        crypto["skim"] += 24 * skim
-        crypto["own"] += 24 * own
-        crypto["stressed"] += 24 * stressed
+        r = skew.under_size_test(*args, m.first_spread_bps, cap)
+        stressed = skew.under_size_test(*args, skew.stress_spread_bps(m.first_spread_bps, 2), cap)
+        crypto["skim"] += 24 * r["skim"]
+        crypto["own"] += 24 * r["own"]
+        crypto["stressed"] += 24 * stressed["own"]
+        held += cap if r["own_notional"] else 0.0
+        rise_at_spread = float(skew.mean_size(m.first_spread_bps, a["mean_bps"], a["sd_bps"])
+                               - skew.mean_size(0.0, a["mean_bps"], a["sd_bps"]))
+        markets.append({"flow": flow_name, "market": m.symbol, "headroom_bps": a["headroom_bps"],
+                        "first_spread_bps": m.first_spread_bps, "rise_at_spread_bps": rise_at_spread,
+                        "binds": rise_at_spread > a["headroom_bps"], "skim_per_day": 24 * r["skim"],
+                        "own_per_day": 24 * r["own"], "client_skew_bps": r["client_skew_bps"],
+                        "own_skew_bps": r["own_skew_bps"], "own_notional_per_hour": r["own_notional"],
+                        "dilution_skew_bps": r["dilution_skew_bps"],
+                        "dilution_notional_per_hour": r["dilution_notional"],
+                        "dilution_cost_per_day": 24 * r["dilution_notional"]
+                        * (m.first_spread_bps - r["dilution_skew_bps"]) / 1e4 if r["dilution_notional"] else 0.0})
     others = {**INTERIM_TOLERANCE_BPS, "crypto": 0.0}
     skim = skew.skim_per_day(others, scale)
-    own = skew.round_trips_per_day(others, LIQUIDITY_FLOOR)
-    stressed = skew.round_trips_per_day(others, LIQUIDITY_FLOOR, stressed=True)
+    room = flow.total_cap(LIQUIDITY_FLOOR) - held
+    own = skew.round_trips_per_day(others, LIQUIDITY_FLOOR, room=room)
+    stressed = skew.round_trips_per_day(others, LIQUIDITY_FLOOR, stressed=True, room=room)
     rows = []
     for c in flow.CLASSES:
         if c == "crypto":
@@ -358,8 +384,7 @@ def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -
                      "skim_skew_bps": others[c] if c != "crypto" else math.nan,
                      "round_trip_skew_bps": others[c] if c != "crypto" else math.nan, "skim_per_day": row[0],
                      "own_round_trips_per_day": row[1], "own_round_trips_level_2_per_day": row[2]})
-    return rows
-    write_csv("skew.csv", rows)
+    return rows, markets
 
 
 STAGES = {"chain": stage_chain, "window": stage_window, "holds": stage_holds, "watchers": stage_watchers,

@@ -1,0 +1,7 @@
+flow,market,headroom_bps,first_spread_bps,rise_at_spread_bps,binds,skim_per_day,own_per_day,client_skew_bps,own_skew_bps,own_notional_per_hour,dilution_skew_bps,dilution_notional_per_hour,dilution_cost_per_day
+launch,BTC-USD,0.656067,2,1.08715,True,1.79917e+06,-17494.4,1.5,0,0,0.61,5.24413e+06,17494.4
+launch,ETH-USD,0.720257,3,1.81554,True,941703,-11523.8,1.75,0,0,0.51,1.92835e+06,11523.8
+launch,SOL-USD,1.18012,2,0.799485,False,210758,912868,11.4,11.4,4.496e+07,2,1.21353e+09,0
+10x,BTC-USD,0.656067,2,1.08715,True,1.79917e+07,-174944,1.5,0,0,0.61,5.24413e+07,174944
+10x,ETH-USD,0.720257,3,1.81554,True,9.41703e+06,-115238,1.75,0,0,0.51,1.92835e+07,115238
+10x,SOL-USD,1.18012,2,0.799485,False,2.10758e+06,912868,11.4,11.4,4.496e+07,2,2.81108e+09,0

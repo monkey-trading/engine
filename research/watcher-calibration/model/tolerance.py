@@ -98,7 +98,8 @@ def summarise(quotes_path: Path, references_path: Path) -> dict:
                "median_room": quantile(room, bins, 0.5), "p99_room": quantile(room, bins, 0.99)}
         rules.append(row)
     return {"observers": observers, "rules": rules, "proposal": propose(rules),
-            "aggregate": {flow: aggregate(r, scale=scale) for flow, scale in (("launch", 1.0), ("10x", 10.0))},
+            "aggregate": {flow: aggregate(r, scale=scale, strata_by_hour=by_hour)
+                          for flow, scale in (("launch", 1.0), ("10x", 10.0))},
             "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())},
             "trade_gaps": trade_gaps(r)}
 
@@ -151,11 +152,11 @@ def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
     return {s: f.fills_per_second * 3600 for s, f in market_flows(scale).items()}
 
 
-def effective_fills(fills: float, mean_size: float, second_moment: float) -> float:
-    """How many equally weighted, independent fills an hour's notional-weighted mean is worth. Fills within one
+def effective_fills(fills: float, mean_size: float, second_moment: float, window_h: float = 1.0) -> float:
+    """How many equally weighted, independent fills a window's notional-weighted mean is worth. Fills within one
     `INDEPENDENT_FILL_S` slot share an index error, so each slot weighs the notional its fills carry: with `fills`
     spread at random over K slots, sizes of mean m and second moment m2, K / (1 + K m2 / (fills m^2))."""
-    slots = 3600 / INDEPENDENT_FILL_S
+    slots = window_h * 3600 / INDEPENDENT_FILL_S
     return slots / (1 + slots * second_moment / (fills * mean_size * mean_size))
 
 
@@ -165,9 +166,9 @@ FALSE_FAILURES_PER_YEAR = 1.0
 INDEPENDENT_FILL_S = 10
 
 
-def z_for(false_failures_per_year: float, markets: int = 3) -> float:
-    """The one-sided normal quantile for `false_failures_per_year` across `markets` markets' hours."""
-    p = false_failures_per_year / (markets * 8760)
+def z_for(false_failures_per_year: float, markets: int = 3, window_h: float = 1.0) -> float:
+    """The one-sided normal quantile for `false_failures_per_year` across `markets` markets' windows of `window_h`."""
+    p = false_failures_per_year / (markets * 8760 / window_h)
     lo, hi = 0.0, 10.0
     for _ in range(100):
         mid = (lo + hi) / 2
@@ -178,39 +179,50 @@ def z_for(false_failures_per_year: float, markets: int = 3) -> float:
     return hi
 
 
-def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0) -> dict:
+def bound_for(a: dict, window_h: float = 1.0) -> dict:
+    """The test's bound over windows of `window_h` hours for one market's honest statistics (`aggregate`): the honest
+    hours' mean plus `z` standard deviations of a window's statistic, from the spread of the honest hourly means, kept
+    whole for longer windows since it may not average out, and the sampling noise of the window's fills."""
+    independent = effective_fills(a["fills_per_hour"] * window_h, a["mean_fill"], a["fill_second_moment"], window_h)
+    z = z_for(FALSE_FAILURES_PER_YEAR, window_h=window_h)
+    headroom = z * math.sqrt(a["hourly_spread_bps"] ** 2 + a["sd_size_bps"] ** 2 / independent)
+    return {"window_h": window_h, "independent_fills": independent, "z": z, "headroom_bps": headroom,
+            "catches_bps": a["hourly_mean_size_bps"] + headroom}
+
+
+def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0, strata_by_hour: dict | None = None) -> dict:
     """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): over an
     hour's fills, weighted by notional, the mean size of the index's distance from the mean trade. A skew in either
-    direction raises it, so no fill, the signer's own included, offsets another. The bound is the honest hours' mean
-    plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's statistic: the spread of the honest hourly
-    means, which carries whatever an hour's stamps share, and the sampling noise of an hour's fills, as many as
-    `effective_fills` gives for the flow's sizes. With fewer than two hours the spread is unknown and the bound is not
-    set."""
+    direction raises it, so no fill, the signer's own included, offsets another. The bound is `bound_for` an hour:
+    the honest hours' mean plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's statistic, the
+    spread of the honest hourly means and the sampling noise of an hour's fills, as many as `effective_fills` gives
+    for the flow's sizes. With fewer than two hours the spread is unknown and the bound is not set. Each stratum's
+    hourly means are kept apart too, since the bound pools only the strata the hours fall in."""
     pooled = defaultdict(lambda: np.zeros(6))
     hourly = defaultdict(list)
+    by_stratum = defaultdict(lambda: defaultdict(list))
     for key, f in zip(refs["fill_keys"], refs["fills"]):
         symbol, r, hour = str(key).split("|")
         if r != rule or f[0] == 0:
             continue
         pooled[symbol] += f
         hourly[symbol].append(f[5] / f[0])
+        if strata_by_hour and (symbol, hour) in strata_by_hour:
+            by_stratum[symbol][strata_by_hour[(symbol, hour)]].append(f[5] / f[0])
     flows = market_flows(scale)
-    z = z_for(FALSE_FAILURES_PER_YEAR)
     out = {}
     for symbol, (n, s, ss, _, _, size) in sorted(pooled.items()):
         mean, mean_size = s / n, size / n
-        sd = math.sqrt(max(ss / n - mean * mean, 0.0))
-        sd_size = math.sqrt(max(ss / n - mean_size * mean_size, 0.0))
         flow = flows[symbol]
-        fills = flow.fills_per_second * 3600
-        independent = effective_fills(fills, flow.mean_fill, float((flow.fill_sizes ** 2 * flow.fill_weights).sum()))
         means = np.array(hourly[symbol])
-        spread = float(means.std(ddof=1)) if len(means) > 1 else math.nan
-        sampling = sd_size / math.sqrt(independent)
-        headroom = z * math.sqrt(spread**2 + sampling**2) if len(means) > 1 else math.nan
-        out[symbol] = {"stamps": int(n), "hours": len(means), "mean_bps": mean, "sd_bps": sd,
-                       "hourly_mean_size_bps": float(means.mean()), "sd_size_bps": sd_size,
-                       "hourly_spread_bps": spread, "largest_hourly_size_bps": float(means.max()),
-                       "fills_per_hour": fills, "independent_fills": independent, "z": z,
-                       "headroom_bps": headroom, "catches_bps": float(means.mean()) + headroom}
+        a = {"stamps": int(n), "hours": len(means), "mean_bps": mean,
+             "sd_bps": math.sqrt(max(ss / n - mean * mean, 0.0)),
+             "hourly_mean_size_bps": float(means.mean()),
+             "sd_size_bps": math.sqrt(max(ss / n - mean_size * mean_size, 0.0)),
+             "hourly_spread_bps": float(means.std(ddof=1)) if len(means) > 1 else math.nan,
+             "largest_hourly_size_bps": float(means.max()),
+             "hourly_mean_size_by_stratum": {str(k): float(np.mean(v)) for k, v in sorted(by_stratum[symbol].items())},
+             "fills_per_hour": flow.fills_per_second * 3600, "mean_fill": flow.mean_fill,
+             "fill_second_moment": float((flow.fill_sizes ** 2 * flow.fill_weights).sum())}
+        out[symbol] = {**a, **bound_for(a)}
     return out

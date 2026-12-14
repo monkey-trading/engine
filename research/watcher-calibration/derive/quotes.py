@@ -41,6 +41,18 @@ MAX_DIVERGENCE_BPS = 25
 BINS = np.concatenate([np.arange(0, 100.0001, 0.01), [np.inf]])
 
 
+def first_stamp(segment: Path) -> int | None:
+    """A segment's first command stamp, which `fetch/extract_segments.py` names its extract by."""
+    with segment.open() as fh:
+        for line in fh:
+            if '"ts":' in line:
+                try:
+                    return json.loads(line)["ts"]
+                except (json.JSONDecodeError, KeyError):
+                    return None
+    return None
+
+
 def node_quotes(log_dir: Path):
     """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order: the
     quotes extracted from finished segments (`<node>/quotes/*.tsv.gz`, named by each segment's first stamp, which the
@@ -49,14 +61,15 @@ def node_quotes(log_dir: Path):
     extracted = log_dir.parent.parent / "quotes"
     done = set()
     for path in sorted(extracted.glob("*.tsv.gz")) if extracted.is_dir() else []:
-        done.add(path.name.split("-", 1)[1].removesuffix(".tsv.gz"))
+        done.add(path.name.removesuffix(".tsv.gz"))
         with gzip.open(path, "rt") as fh:
             for line in fh:
                 cmd_ms, market, source, ts, mid = line.split("\t")
                 if int(market) in MARKETS:
                     out.append((int(cmd_ms), int(market), source, int(ts), float(mid)))
     manifest = log_dir / "manifest.jsonl"
-    segments = sorted(p for p in log_dir.glob("*.jsonl") if p != manifest and p.stem not in done)
+    # A segment is the one an extract holds only if its first stamp matches too: a fresh log numbers from zero again.
+    segments = sorted(p for p in log_dir.glob("*.jsonl") if p != manifest and f"{first_stamp(p)}-{p.stem}" not in done)
     for segment in segments:
         with segment.open() as fh:
             for line in fh:

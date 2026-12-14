@@ -229,17 +229,20 @@ def ready_at(blind: Down, t0: float, setup: Setup, detect_s: float, post_s: floa
     """When a watcher lands its challenge of a checkpoint posted at `t0`. Blind at `t0`, it first replays the log
     from when it went blind to the checkpoint's seq at its replay rate; then it detects (`detect_s`, and the grace)
     and posts, taking `jammed_post_s` in place of `post_s` if Arbitrum is congested when it posts. A watcher blind
-    at any moment before it lands waits for its next up moment and starts again."""
+    again before it lands waits for its next up moment: blinded during the replay, it keeps what it has replayed and
+    replays the rest; blinded after, it has read past the checkpoint and only detects and posts again."""
     up = blind.up_from(t0)
-    backlog_s = (t0 - blind.down_since(t0)) * setup.commands_per_s / setup.replay_per_s
-    start = up + backlog_s
-    for _ in range(20):
+    remaining = (t0 - blind.down_since(t0)) * setup.commands_per_s / setup.replay_per_s
+    ready = up
+    for _ in range(50):
+        start = up + remaining
         posting = start + detect_s + setup.grace_s
         ready = posting + (jammed_post_s if congestion.down_at(posting) else post_s)
-        down = blind.first_down_in(start, ready)
+        down = blind.first_down_in(up, ready)
         if down is None:
             return ready
-        start = blind.up_from(down)
+        remaining = max(remaining - (down - up), 0.0)
+        up = blind.up_from(down)
     return ready
 
 

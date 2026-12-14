@@ -189,11 +189,25 @@ def skew_section(results: Path) -> str:
         # Under the size test crypto's skews are chosen jointly, the most the hour's bound lets pass.
         return "joint" if math.isnan(float(x)) else f"{float(x):.2f} bps"
 
-    return table(["Rule", "Flow", "Class", "Skew on client fills", "Skimming clients a day", "Skew on own fills",
-                  "Own round trips a day", "At stress level 2"],
+    out = table(["Rule", "Flow", "Class", "Skew on client fills", "Skimming clients a day", "Skew on own fills",
+                 "Own fills a day, net of diluting", "At stress level 2"],
                  [[r["tolerance"], r["flow"], r["class"], skew_bps(r["skim_skew_bps"]), money(r["skim_per_day"]),
                    skew_bps(r["round_trip_skew_bps"]), money(r["own_round_trips_per_day"]),
                    money(r["own_round_trips_level_2_per_day"])] for r in rows])
+    if not (results / "skew_size_test.csv").exists():
+        return out
+    markets = read(results, "skew_size_test.csv")
+    return out + "\n\nUnder the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a " \
+        "fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, " \
+        "and the hour the signer chooses:\n\n" + table(
+            ["Flow", "Market", "Headroom", "Rise at the first spread", "Binds", "Client skew", "Own skew",
+             "Own notional an hour", "Diluting skew", "Diluting notional an hour", "Diluting cost a day",
+             "Skimming clients a day", "Own fills a day, net"],
+            [[r["flow"], r["market"], f"{float(r['headroom_bps']):.2f} bps", f"{float(r['rise_at_spread_bps']):.2f} bps",
+              r["binds"], f"{float(r['client_skew_bps']):.2f} bps", f"{float(r['own_skew_bps']):.2f} bps",
+              money(r["own_notional_per_hour"]), f"{float(r['dilution_skew_bps']):.2f} bps",
+              money(r["dilution_notional_per_hour"]), money(r["dilution_cost_per_day"]), money(r["skim_per_day"]),
+              money(r["own_per_day"])] for r in markets])
 
 
 def main(results: Path):
