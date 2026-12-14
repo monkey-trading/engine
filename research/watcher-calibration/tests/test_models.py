@@ -260,22 +260,27 @@ def test_a_strike_needs_recruited_stake_to_reach_quorum():
 
 def test_round_trips_fill_the_total_cap_best_edge_first():
     rows = skew.round_trips_per_day({"crypto": 25.0}, nav=30_500_000)
-    # Crypto alone: each market at its cap floor, BTC-USD's $31.6M, SOL-USD's $5.62M and ETH-USD's $17.8M, $55M in
-    # all, under the $61M total cap; a cycle every 25 s, the fee then taking 82% of the gain.
+    # Crypto alone: each market one-sided below level 1's 80% utilisation of its cap floor, BTC-USD's $31.6M, SOL-USD's
+    # $5.62M and ETH-USD's $17.8M, which earns more than 95% at level 1's spreads; $44.0M in all, under the $61M total
+    # cap; a cycle every 25 s, the fee then taking 82% of the gain.
     assert skew.HOLD_S == 25 and skew.PROFIT_FEE == pytest.approx(0.8174)
+    assert skew.utilisation_levels() == [(0.8, 0), (0.95, 1)]
     assert rows["fx"] == 0.0
     keep, cycles = 1 - skew.PROFIT_FEE, 86400 / 25
     edge_btc = (2 * 25 - 2 * 2.0) * keep
     edge_eth = (2 * 25 - 2 * 3.0) * keep
     edge_sol = (2 * 25 - 2 * 2.0) * keep
-    expected = (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * cycles
+    expected = 0.8 * (31.6e6 * edge_btc + 17.8e6 * edge_eth + 5.62e6 * edge_sol) / 10_000 * cycles
     assert rows["crypto"] == pytest.approx(expected)
-    # With the index markets at 10 bps as well, crypto's edges go first and the $5.98M of the total cap left takes
-    # the best index edge, US500's 0.7 bp first band, open 23 hours on five days of seven.
+    # With the index markets at 10 bps as well, crypto's edges go first and the $16.98M of the total cap left takes
+    # the best index edges, US500's and US30's 0.7 bp first bands, open 23 hours on five days of seven.
     both = skew.round_trips_per_day({"crypto": 25.0, "index": 10.0}, nav=30_500_000)
     assert both["crypto"] == pytest.approx(expected)
     index_cycles = 23 * 5 / 7 * 3600 / skew.HOLD_S
-    assert both["index"] == pytest.approx((61e6 - 55.02e6) * (2 * 10 - 2 * 0.7) * keep / 10_000 * index_cycles)
+    left = 61e6 - 0.8 * 55.02e6
+    assert both["index"] == pytest.approx(left * (2 * 10 - 2 * 0.7) * keep / 10_000 * index_cycles)
+    # A round trip pays while the skew beats its fills' spread; offsetting accounts then take it past every cap.
+    assert skew.trips_pay(2.1, 2.0) and not skew.trips_pay(2.0, 2.0)
 
 
 def test_the_fee_curve_rewards_a_25_second_round_trip_most():
@@ -323,7 +328,8 @@ def test_free_dilution_leaves_the_skim_at_the_room():
     # break-even fills dilute for nothing, so client and own skews reach the per-quote room.
     assert skew.dilution_cost(1.2, 0.0, 1.8, 2.0) == (0.0, 2.0)
     r = skew.under_size_test(1e7, 1.2, 0.0, 1.8, 11.0, 2.0, 5e6)
-    assert r["client_skew_bps"] == 11.0 and r["own_skew_bps"] == 11.0 and r["own_notional"] == 2 * 3600 / skew.HOLD_S * 5e6
+    assert r["client_skew_bps"] == 11.0 and r["own_skew_bps"] == 11.0 and r["own_notional"] == 2 * 3600 / skew.HOLD_S * 0.8 * 5e6
+    assert r["trips_pay"]
     # A headroom no fill fits inside leaves no dilution at all.
     assert math.isinf(skew.dilution_cost(0.0, 0.0, 1.0, 2.0)[0])
 
@@ -336,7 +342,7 @@ def test_crypto_positions_under_the_size_test_share_the_total_cap():
     # round trips, and the index markets' round trips take only what is left of the total cap.
     tests = {s: {"headroom_bps": 1.2, "mean_bps": 0.0, "sd_bps": 3.0} for s in ("BTC", "ETH", "SOL")}
     by_class, by_market = run.size_test_rows("launch", 1.0, tests, {**run.INTERIM_TOLERANCE_BPS, "crypto": 11.4})
-    held = sum(skew.flow.market_cap(m, run.LIQUIDITY_FLOOR) for m in skew.flow.launch_markets()
+    held = sum(0.8 * skew.flow.market_cap(m, run.LIQUIDITY_FLOOR) for m in skew.flow.launch_markets()
                if m.asset_class == "crypto")
     assert all(r["own_notional_per_hour"] > 0 and not r["binds"] for r in by_market)
     others = {**run.INTERIM_TOLERANCE_BPS, "crypto": 0.0}
@@ -587,6 +593,30 @@ def test_a_fresh_logs_segment_is_read_beside_an_earlier_logs_extract(tmp_path):
     with gzip.open(quotes_dir / "5000-000001.tsv.gz", "wt") as fh:
         fh.write("5000\t1\tkraken\t4990\t101.0\n")
     assert [q[0] for q in quotes.node_quotes(log)] == [1000, 5000]
+
+
+def test_a_segment_extracted_while_the_quotes_are_read_counts_once(tmp_path, monkeypatch):
+    import gzip
+
+    log, quotes_dir = tmp_path / "data" / "log", tmp_path / "quotes"
+    log.mkdir(parents=True)
+    quotes_dir.mkdir()
+    entry = {"seq": 0, "ts": 5000, "cmd": {"type": "prices", "market": 1,
+                                         "quotes": [{"source": "kraken", "ts": 4990, "mid": "101.0"}]}}
+    segment = log / "000003.jsonl"
+    segment.write_text(json.dumps(entry, separators=(",", ":")) + "\n")
+    named = quotes.first_stamp
+
+    def extracted_as_named(path):
+        # The extractor runs between the segments' listing and the extracts' scan: extract written, segment removed.
+        stamp = named(path)
+        with gzip.open(quotes_dir / f"{stamp}-{path.stem}.tsv.gz", "wt") as fh:
+            fh.write("5000\t1\tkraken\t4990\t101.0\n")
+        path.unlink()
+        return stamp
+
+    monkeypatch.setattr(quotes, "first_stamp", extracted_as_named)
+    assert [q[0] for q in quotes.node_quotes(log)] == [5000]
 
 
 def test_an_hour_the_recording_missed_counts_as_no_view(tmp_path):

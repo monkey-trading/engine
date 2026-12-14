@@ -104,7 +104,7 @@ def holds_section(results: Path) -> str:
                        money(r["users"]), money(r["house"]), money(r["interim_bond"])] for r in sel]))
     out.append("\nThe longest hold a griefer buys, each kind's bond doubling after every loss:\n")
     bought = read(results, "holds_bought.csv")
-    out.append(table(["Bonds", "Budget", "Votes end without quorum", "Largest multiple", "Hours held", "Spent"],
+    out.append(table(["Bonds", "Budget", "Every price vote inconclusive", "Largest multiple", "Hours held", "Spent"],
                      [[r["bonds"], money(r["budget"]), r["inconclusive_votes"], r["max_multiple"],
                        f"{float(r['held_h']):,.0f}", money(r["spent"])] for r in bought]))
     out.append("\nWhat raising a kind's bond costs before an attack:\n")
@@ -200,11 +200,12 @@ def skew_section(results: Path) -> str:
     return out + "\n\nUnder the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a " \
         "fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, " \
         "and the hour the signer chooses:\n\n" + table(
-            ["Flow", "Market", "Headroom", "Rise at the first spread", "Binds", "Client skew", "Own skew",
+            ["Flow", "Market", "Headroom", "Rise at the first spread", "Binds", "Round trips pay", "Client skew",
+             "Own skew",
              "Own notional an hour", "Diluting skew", "Diluting notional an hour", "Diluting cost a day",
              "Skimming clients a day", "Own fills a day, net"],
             [[r["flow"], r["market"], f"{float(r['headroom_bps']):.2f} bps", f"{float(r['rise_at_spread_bps']):.2f} bps",
-              r["binds"], f"{float(r['client_skew_bps']):.2f} bps", f"{float(r['own_skew_bps']):.2f} bps",
+              r["binds"], r["trips_pay"], f"{float(r['client_skew_bps']):.2f} bps", f"{float(r['own_skew_bps']):.2f} bps",
               money(r["own_notional_per_hour"]), f"{float(r['dilution_skew_bps']):.2f} bps",
               money(r["dilution_notional_per_hour"]), money(r["dilution_cost_per_day"]), money(r["skim_per_day"]),
               money(r["own_per_day"])] for r in markets])

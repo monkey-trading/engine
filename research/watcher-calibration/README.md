@@ -15,17 +15,18 @@ only from slashed collateral need, and the staker vote's rules. Its proposal is 
   10% of the vault's USDC a day until every class's watchers take market data apart from those vendors, then raises
   it to 33%. At 10% the cap holds 64% of honest withdrawal dollars for a day on the reference venue's days, and at 33%
   15%.
-- **Price tolerances.** A per-quote tolerance cannot bound what a signer writing its own quotes takes. At the interim
-  25 bps on crypto it skims $43.9M a day from client fills at launch flow, and at the per-quote rule the recording
-  supports, trades within 10 seconds and 7 bps, still $20.0M. A test that averages the index's distance signed
-  against each client fails too, since the signer's own favourable fills cancel its skim. The study proposes an hourly
-  test of the distance's size, weighted by notional, which no fill can offset. On the hours recorded so far it binds
-  on BTC-USD and ETH-USD, where the most a signer takes under it, by any mix of skimming, its own round trips and its
-  own fills diluting the hour, is $2.71M a day at launch flow. It does not bind on SOL-USD, whose few large fills leave
-  more headroom than a fill at its 2 bp spread uses, so the signer's own break-even fills dilute the hour for nothing
-  and SOL-USD's skew reaches the per-quote room, $6.88M a day. SOL-USD needs another rule, an open question for the
-  owner. The recording runs until 2026-12-21, and the crypto values wait on it. The other classes wait
-  on the vendors' quote histories.
+- **Price tolerances.** A per-quote tolerance cannot bound what a signer writing its own quotes takes. At the interim 25
+  bps on crypto it skims $43.9M a day from client fills at launch flow, and at the per-quote rule the recording
+  supports, trades within 10 seconds and 7 bps, still $20.0M. A test that averages the index's distance signed against
+  each client fails too, since the signer's own favourable fills cancel its skim. The study proposes an hourly test of
+  the distance's size, weighted by notional, which no fill can offset. On the hours recorded so far it binds on BTC-USD
+  and ETH-USD, where the most a signer takes under it, by any mix of skimming, its own round trips and its own fills
+  diluting the hour, is $2.71M a day at launch flow. It does not bind on SOL-USD, whose few large fills leave more
+  headroom than a fill at its 2 bp spread uses, so the signer's own break-even fills dilute the hour for nothing and
+  SOL-USD's skew reaches the per-quote room: $5.54M a day from one book held below the utilisation trigger, and no bound
+  once the signer holds offsetting positions in accounts of its own. SOL-USD needs another rule, an open question for
+  the owner. The recording runs until 2026-12-21, and the crypto values wait on it. The other classes wait on the
+  vendors' quote histories.
 - **Bonds.** A price challenge of an honest checkpoint holds withdrawals for its 24-hour vote and costs the house
   $76k to $609k of distributions at a tenth of its flow lost, against an interim bond of $25k. The study proposes
   $100k for price, $50k for replay and $5,000 for availability, each doubling after a loss to at most 8 times, with
@@ -272,13 +273,13 @@ quiet month, picking at each step the challenge that costs least an hour, which 
   $800k for price, $400k for replay and $40k for availability, which every watcher the window relies on must hold. Past
   the cap griefing becomes linear, cheapest through replay challenges at $400k a 15-hour hold, about $637k a day. A cap
   of 4 halves that capital and lets $10M hold withdrawals 786 hours instead of 449.
-- **An inconclusive challenge was the cheap hold.** A price challenge naming a quote whose reference window holds no
-  trade ends inconclusive. At the proposed bonds and a multiple of 8, $10M of inconclusive challenges holds
-  withdrawals for 1,557 hours at the interim 20% forfeit and 458 at the proposed 80%, against 449 for lost ones. A
-  forfeit of 80%, $80k of the price bond, covers the house's $76k loss over one 24-hour hold at the low distributions,
-  as each bond covers its kind's. The cost falls on an honest watcher too: one that challenges a false quote in a
-  window with no trade forfeits 80% of its bond, so the signer gains by skewing quotes there, 0.31% of quotes at most
-  under the proposed rule, until a rule decides them.
+- **At a 20% forfeit an inconclusive challenge is the cheapest hold; at 80% it costs about what a lost one does.** A
+  price challenge naming a quote whose reference window holds no trade ends inconclusive. At the proposed bonds and a
+  multiple of 8, $10M of inconclusive challenges holds withdrawals for 1,557 hours at the interim 20% forfeit and 458 at
+  the proposed 80%, against 449 for lost ones. A forfeit of 80%, $80k of the price bond, covers the house's $76k loss
+  over one 24-hour hold at the low distributions, as each bond covers its kind's. The cost falls on an honest watcher
+  too: one that challenges a false quote in a window with no trade forfeits 80% of its bond, so the signer gains by
+  skewing quotes there, 0.31% of quotes at most under the proposed rule, until a rule decides them.
 - **A patient griefer** waiting out each 30-day halving holds withdrawals one day a month for $80k at the proposed
   price bond, through an inconclusive challenge, 292 hours a year for $973k.
 - **The interval's length moves the replay hold.** The replay bench's hour of launch flow held 173 commands a second
@@ -364,11 +365,11 @@ A signer writing its own quotes moves every source of a market together, so the 
 a single-source market has one quote to move. Leaving a source out of a two-source market leaves it without a price,
 and a single-source market has none to leave out. What a skew just inside each rule takes a day (`model/skew.py`):
 
-| Rule | Crypto skew on client fills | Skimming crypto fills, launch | At 10x | The signer's own round trips, launch |
+| Rule | Crypto skew on client fills | Skimming crypto fills, launch | At 10x | The signer's own round trips from one book, launch |
 |---|---|---|---|---|
-| Interim, per quote | 25 bps | $43.9M | $439M | $157M (crypto) and $4.80M (index) |
-| Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $63.0M (crypto) and $4.80M (index) |
-| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $6.64M (crypto) and $44.1M (index) |
+| Interim, per quote | 25 bps | $43.9M | $439M | $126M (crypto) and $13.7M (index) |
+| Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $50.4M (crypto) and $13.7M (index) |
+| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $5.31M (crypto) and $41.9M (index) |
 
 - **A test of a signed average cannot bound a skim.** Averaging the index's distance signed against each client lets
   the signer's own fills, which sign in its favour, cancel its skim of clients in the same hour. Its own round trips
@@ -381,17 +382,27 @@ and a single-source market has none to leave out. What a skew just inside each r
   BTC-USD's clients and 1.75 on ETH-USD's at launch flow, with diluting fills at 0.61 and 0.51 bps that cost $29k a
   day. Over a day that is $2.71M.
 - **It does not bind on SOL-USD.** A fill at SOL-USD's 2 bp first spread raises the hour's mean size by 0.80 bps, less
-  than its 1.18 bps of headroom, which its 20 effective fills an hour leave. The signer's break-even fills there
-  dilute the hour for nothing, so it skews SOL-USD's clients and its own round trips by the whole per-quote room,
-  $211k and $6.67M a day. A longer window for SOL-USD would narrow its headroom but outlast the 60-minute challenge
+  than its 1.18 bps of headroom, which its 20 effective fills an hour leave. The signer's break-even fills there dilute
+  the hour for nothing, so it skews SOL-USD's clients and its own round trips by the whole per-quote room, $211k and
+  $5.33M a day from one book. A longer window for SOL-USD would narrow its headroom but outlast the 60-minute challenge
   window, and a narrower bound would fail honest hours. The study leaves the rule for SOL-USD to the owner.
 - **The other classes escape it until their histories are measured.** At the interim index, commodity and equity
   tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow and $53M at 10x. The signer's own
-  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $44.1M a day.
+  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $41.9M a day from one
+  book.
 - **Round trips turn over as fast as the fee curve pays.** The profit fee takes 82% of a gain held 25 seconds and 10%
   of one held 15 minutes, but 36 times as many 25-second cycles fit in the time, so the signer keeps about seven times
   as much an hour by closing and reopening its positions every 25 seconds (`best_hold`). Every round-trip figure
   above is at that hold.
+- **One book stays under the utilisation trigger; offsetting books escape it.** The house's net exposure in a market,
+  as a share of its cap, raises the market to level 1 at 80% and to level 2 at 95%, before the next fill and for at
+  least the 300 s cooldown. A one-sided book therefore earns most held below 80% of its cap at level 0's spreads,
+  which the figures above take. But the caps and the trigger read the house's net exposure, which long and short
+  positions in accounts of the signer's own leave near zero. Wherever a round trip pays at all, its take is then
+  bounded only by the signer's margin and request rates: under the interim and per-quote rules, on SOL-USD under the
+  size test and in the index markets at the interim tolerance. Under the size test round trips do not pay on BTC-USD
+  or ETH-USD at any volume, since the headroom one uses costs more to buy back with diluting fills than it earns
+  (`trips_pay` in `results/skew_size_test.csv`).
 - **Stress level 2 stops the round trips only once the house is behind.** Neither a skim nor a round trip is
   struck, since the checkpoints are honest about the quotes they log, so neither is bounded by the window or the
   cap. The loss trigger reads the house's marked result over the trailing day, and every dollar skimmed from clients
@@ -498,14 +509,15 @@ slots, `N` fills, and sizes of mean `m` and second moment `m2` (`tolerance.py`, 
 `model/skew.py` prices a skew of `s` bps two ways. The first is skimming every client fill of the class by `s`, an upper
 bound, since it needs each order's direction, which a signer writing its own log has. The second is the signer's own
 round trips, `2s` each less the first spread band on both fills and the profit fee, each held the 25 seconds at which
-the fee curve leaves the most an hour, an 82% fee, on positions at each market's exposure cap and together at most the
-$61M total cap, 3,456 cycles a day for a market open around the clock. At stress level 2, each fill pays the level's 10
-bps and four times its size spread, as the engine charges it. Under the size test, `under_size_test` searches every pair
-of skews on clients and on its own fills at a profit, within the per-quote room, for the most an hour gives. Its own
-round trips at a profit are at most the notional positions at the cap turn over in an hour. Its own fills at a skew up
-to the spread earn nothing, need no hold and dilute the hour without limit, at the skew that buys headroom cheapest
-(`dilution_cost`). The honest distance is taken as normal with its measured mean and standard deviation, against which a
-skew's rise in the mean size is computed.
+the fee curve leaves the most an hour, an 82% fee, on one book held below the share of each market's cap at which the
+utilisation trigger raises its stress level, below 80% at level 0's spreads or 95% at level 1's, whichever earns more,
+together at most the $61M total cap, 3,456 cycles a day for a market open around the clock. At stress level 2, each fill
+pays the level's 10 bps and four times its size spread, as the engine charges it. Under the size test, `under_size_test`
+searches every pair of skews on clients and on its own fills at a profit, within the per-quote room, for the most an
+hour gives. Its own round trips at a profit are at most the notional positions at the cap turn over in an hour. Its own
+fills at a skew up to the spread earn nothing, need no hold and dilute the hour without limit, at the skew that buys
+headroom cheapest (`dilution_cost`). The honest distance is taken as normal with its measured mean and standard
+deviation, against which a skew's rise in the mean size is computed.
 
 ## Data and sources
 

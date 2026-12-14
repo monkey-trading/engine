@@ -67,8 +67,8 @@ def cumulative_costs(kind: Kind, budget: float, inconclusive: bool, max_multiple
 def bought_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, max_multiple: float = math.inf):
     """The longest hold a griefer buys with `budget` across three kinds, each kind's bond doubling after each loss
     (to at most `max_multiple` times its base): every count of the first two kinds tried, the third taking what
-    the rest of the budget pays for. With `inconclusive`, a price challenge ends with no quorum and forfeits only
-    its share. Ties go to the smaller spend.
+    the rest of the budget pays for. With `inconclusive`, a price challenge ends inconclusive, naming a quote whose
+    reference window holds no trade, and forfeits only its share. Ties go to the smaller spend.
 
     Returns (seconds held, spent, challenges per kind)."""
     a, b, c = kinds

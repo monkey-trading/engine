@@ -218,11 +218,12 @@ def stage_holds():
                     # exact search without it and the search with it.
                     halved, halved_spent, halved_count = holds.halving_hold(set_kinds, budget, inconclusive,
                                                                             max_multiple)
-                    if halved > held:
+                    with_halvings = halved > held
+                    if with_halvings:
                         held, spent, count = halved, halved_spent, halved_count
                     bought.append({"bonds": bonds, "budget": budget, "inconclusive_votes": inconclusive,
                                    "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
-                                   "with_halvings": halved >= held and halved > 0,
+                                   "with_halvings": with_halvings,
                                    **{f"n_{k}": v for k, v in count.items()}})
     write_csv("holds_bought.csv", bought)
     sustained = [{"bonds": bonds, "kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
@@ -359,12 +360,13 @@ def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -
         crypto["skim"] += 24 * r["skim"]
         crypto["own"] += 24 * r["own"]
         crypto["stressed"] += 24 * stressed["own"]
-        held += cap if r["own_notional"] else 0.0
+        held += skew.utilisation_levels()[0][0] * cap if r["own_notional"] else 0.0
         rise_at_spread = float(skew.mean_size(m.first_spread_bps, a["mean_bps"], a["sd_bps"])
                                - skew.mean_size(0.0, a["mean_bps"], a["sd_bps"]))
         markets.append({"flow": flow_name, "market": m.symbol, "headroom_bps": a["headroom_bps"],
                         "first_spread_bps": m.first_spread_bps, "rise_at_spread_bps": rise_at_spread,
-                        "binds": rise_at_spread > a["headroom_bps"], "skim_per_day": 24 * r["skim"],
+                        "binds": rise_at_spread > a["headroom_bps"], "trips_pay": r["trips_pay"],
+                        "skim_per_day": 24 * r["skim"],
                         "own_per_day": 24 * r["own"], "client_skew_bps": r["client_skew_bps"],
                         "own_skew_bps": r["own_skew_bps"], "own_notional_per_hour": r["own_notional"],
                         "dilution_skew_bps": r["dilution_skew_bps"],

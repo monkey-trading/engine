@@ -64,7 +64,8 @@ reference_window = 10000
 # honest hours' mean plus `z` standard deviations of an hour's statistic, the fills' unequal sizes counted, one honest
 # failure a year across the three markets in the volatility strata the hours recorded; set per stratum once the week
 # spans more. Open, for the owner: SOL-USD's bound does not bind at launch flow, since a fill at its 2 bp spread raises
-# the mean size less than its headroom, so the signer's break-even fills dilute the hour for nothing.
+# the mean size less than its headroom, so the signer's break-even fills dilute the hour for nothing, and its round
+# trips, through offsetting positions in accounts of its own, are bounded by no cap.
 [price_fill_test]
 window = 3600
 z = 3.96

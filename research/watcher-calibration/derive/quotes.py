@@ -56,22 +56,43 @@ def first_stamp(segment: Path) -> int | None:
 def node_quotes(log_dir: Path):
     """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order: the
     quotes extracted from finished segments (`<node>/quotes/*.tsv.gz`, named by each segment's first stamp, which the
-    recording keeps in place of the segments), then each segment still in `log_dir`."""
-    out = []
+    recording keeps in place of the segments), then each segment still in `log_dir`. The segments are listed before
+    the extracts, and the extractor writes an extract before it removes its segment, so a segment extracted while
+    this reads is read from its extract, once."""
+    manifest = log_dir / "manifest.jsonl"
+    listed = []
+    for p in sorted(log_dir.glob("*.jsonl")):
+        if p == manifest:
+            continue
+        try:
+            listed.append((p, f"{first_stamp(p)}-{p.stem}"))
+        except FileNotFoundError:
+            listed.append((p, None))  # extracted and removed since it was listed: its extract is read below
     extracted = log_dir.parent.parent / "quotes"
-    done = set()
-    for path in sorted(extracted.glob("*.tsv.gz")) if extracted.is_dir() else []:
+    out, done = [], set()
+
+    def read_extract(path: Path):
         done.add(path.name.removesuffix(".tsv.gz"))
         with gzip.open(path, "rt") as fh:
             for line in fh:
                 cmd_ms, market, source, ts, mid = line.split("\t")
                 if int(market) in MARKETS:
                     out.append((int(cmd_ms), int(market), source, int(ts), float(mid)))
-    manifest = log_dir / "manifest.jsonl"
-    # A segment is the one an extract holds only if its first stamp matches too: a fresh log numbers from zero again.
-    segments = sorted(p for p in log_dir.glob("*.jsonl") if p != manifest and f"{first_stamp(p)}-{p.stem}" not in done)
-    for segment in segments:
-        with segment.open() as fh:
+
+    for path in sorted(extracted.glob("*.tsv.gz")) if extracted.is_dir() else []:
+        read_extract(path)
+    for segment, name in listed:
+        if name in done:
+            continue
+        try:
+            fh = segment.open()
+        except FileNotFoundError:
+            late = sorted(extracted.glob(f"*-{segment.stem}.tsv.gz"))
+            for path in late:
+                if path.name.removesuffix(".tsv.gz") not in done:
+                    read_extract(path)
+            continue
+        with fh:
             for line in fh:
                 if '"type":"prices"' not in line:
                     continue

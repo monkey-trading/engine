@@ -192,7 +192,7 @@ What one hold of an honest checkpoint costs at launch flow:
 
 The longest hold a griefer buys, each kind's bond doubling after every loss:
 
-| Bonds | Budget | Votes end without quorum | Largest multiple | Hours held | Spent |
+| Bonds | Budget | Every price vote inconclusive | Largest multiple | Hours held | Spent |
 |---|---|---|---|---|---|
 | interim | $100k | False | inf | 63 | $100k |
 | interim | $100k | False | 32 | 63 | $100k |
@@ -614,44 +614,44 @@ Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b11
 
 | Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own fills a day, net of diluting | At stress level 2 |
 |---|---|---|---|---|---|---|---|
-| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $157.47M | $39.62M |
+| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $125.98M | $39.62M |
 | interim | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $4.80M | $0.00 |
+| interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $13.65M | $0.00 |
 | interim | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | interim | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $63.03M | $0.00 |
+| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $50.42M | $0.00 |
 | proposed per-quote rule | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $4.80M | $0.00 |
+| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $13.65M | $0.00 |
 | proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | crypto | joint | $2.95M | joint | $6.64M | $0.00 |
+| hourly size test | launch | crypto | joint | $2.95M | joint | $5.31M | $0.00 |
 | hourly size test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $44.07M | $0.00 |
-| hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $41.93M | $0.00 |
+| hourly size test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $2.50M | $0.00 |
 | hourly size test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
-| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $157.47M | $39.62M |
+| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $125.98M | $39.62M |
 | interim | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $4.80M | $0.00 |
+| interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $13.65M | $0.00 |
 | interim | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | interim | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $63.03M | $0.00 |
+| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $50.42M | $0.00 |
 | proposed per-quote rule | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $4.80M | $0.00 |
+| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $13.65M | $0.00 |
 | proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
 | proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | crypto | joint | $29.52M | joint | $6.38M | $0.00 |
+| hourly size test | 10x | crypto | joint | $29.52M | joint | $5.04M | $0.00 |
 | hourly size test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
-| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $44.07M | $0.00 |
-| hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
+| hourly size test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $41.93M | $0.00 |
+| hourly size test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $2.50M | $0.00 |
 | hourly size test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
 
 Under the hourly size test, by crypto market at the proposed bounds: whether the bound binds, a fill at the first spread's skew raising the mean size past the headroom so that diluting costs something, and the hour the signer chooses:
 
-| Flow | Market | Headroom | Rise at the first spread | Binds | Client skew | Own skew | Own notional an hour | Diluting skew | Diluting notional an hour | Diluting cost a day | Skimming clients a day | Own fills a day, net |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| launch | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $5.24M | $17k | $1.80M | -$17k |
-| launch | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $1.93M | $12k | $942k | -$12k |
-| launch | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $1.62B | 2.00 bps | $37.47B | $0.00 | $211k | $6.67M |
-| 10x | BTC-USD | 0.66 bps | 1.09 bps | True | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $52.44M | $175k | $17.99M | -$175k |
-| 10x | ETH-USD | 0.72 bps | 1.82 bps | True | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $19.28M | $115k | $9.42M | -$115k |
-| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | 11.40 bps | 11.40 bps | $1.62B | 2.00 bps | $39.07B | $0.00 | $2.11M | $6.67M |
+| Flow | Market | Headroom | Rise at the first spread | Binds | Round trips pay | Client skew | Own skew | Own notional an hour | Diluting skew | Diluting notional an hour | Diluting cost a day | Skimming clients a day | Own fills a day, net |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| launch | BTC-USD | 0.66 bps | 1.09 bps | True | False | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $5.24M | $17k | $1.80M | -$17k |
+| launch | ETH-USD | 0.72 bps | 1.82 bps | True | False | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $1.93M | $12k | $942k | -$12k |
+| launch | SOL-USD | 1.18 bps | 0.80 bps | False | True | 11.40 bps | 11.40 bps | $1.29B | 2.00 bps | $30.02B | $0.00 | $211k | $5.33M |
+| 10x | BTC-USD | 0.66 bps | 1.09 bps | True | False | 1.50 bps | 0.00 bps | $0.00 | 0.61 bps | $52.44M | $175k | $17.99M | -$175k |
+| 10x | ETH-USD | 0.72 bps | 1.82 bps | True | False | 1.75 bps | 0.00 bps | $0.00 | 0.51 bps | $19.28M | $115k | $9.42M | -$115k |
+| 10x | SOL-USD | 1.18 bps | 0.80 bps | False | True | 11.40 bps | 11.40 bps | $1.29B | 2.00 bps | $31.61B | $0.00 | $2.11M | $5.33M |

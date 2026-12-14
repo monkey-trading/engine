@@ -81,23 +81,38 @@ def skim_per_day(skew_bps: dict[str, float], scale: float = 1.0) -> dict[str, fl
     return out
 
 
+def utilisation_levels() -> list[tuple[float, int]]:
+    """The share of a market's cap a one-sided position can hold at each stress level the utilisation trigger leaves
+    it at: below level 1's utilisation at level 0, below level 2's at level 1. The house's net exposure as a share of
+    the cap sets the level before each fill, and a raised level stays the 300 s cooldown, so a position at the cap
+    turns every later round trip's fills into level 2's."""
+    levels = flow.genesis_params()["stress_levels"]
+    return [(levels[i + 1]["trigger"]["utilisation_bps"] / 10_000, i) for i in range(len(levels) - 1)]
+
+
 def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: float = PROFIT_FEE,
                         stressed: bool = False, hours_open: dict[str, float] | None = None,
                         room: float | None = None) -> dict[str, float]:
-    """The signer's own round trips across every launch market, positions at each market's cap and together at
-    most the total cap, or `room` of it, filled best edge first, `86400 / HOLD_S` cycles a day while a market is
-    open."""
+    """The signer's own round trips across every launch market, one-sided positions within each market's cap and
+    together within the total cap, or `room` of it, filled best edge first, `86400 / HOLD_S` cycles a day while a
+    market is open. Each market holds whichever of its utilisation levels (`utilisation_levels`) earns more, or with
+    `stressed`, the house behind on the day, its whole cap at level 2. Offsetting positions in accounts of its own
+    leave the house's net exposure, which the caps and the utilisation trigger read, near zero: these are the round
+    trips a single book takes, not a bound on those (`trips_pay`)."""
     hours_open = hours_open or {"crypto": 24, "fx": 24 * 5 / 7, "index": 23 * 5 / 7, "commodity": 23 * 5 / 7,
                                 "equity": 6.5 * 5 / 7}
+    options = [(1.0, 2)] if stressed else utilisation_levels()
     rows = []
     for m in flow.launch_markets():
         s = skew_bps.get(m.symbol, skew_bps.get(m.asset_class, 0.0))
-        spread = stress_spread_bps(m.first_spread_bps, 2 if stressed else 0)
-        edge = (2 * s - 2 * spread) * (1 - profit_fee)
+        cap = flow.market_cap(m, nav)
+        best = max(((share * cap, (2 * s - 2 * stress_spread_bps(m.first_spread_bps, level)) * (1 - profit_fee))
+                    for share, level in options), key=lambda o: o[0] * o[1])
+        size, edge = best
         if edge <= 0:
             continue
         cycles = hours_open[m.asset_class] * 3600 / HOLD_S
-        rows.append((edge, m, flow.market_cap(m, nav), cycles))
+        rows.append((edge, m, size, cycles))
     rows.sort(key=lambda r: -r[0] * r[3])
     room = flow.total_cap(nav) if room is None else room
     out = dict.fromkeys(flow.CLASSES, 0.0)
@@ -108,6 +123,13 @@ def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: floa
         room -= size
         out[m.asset_class] += size * edge / 10_000 * cycles
     return out
+
+
+def trips_pay(skew_bps: float, spread_bps: float, profit_fee: float = PROFIT_FEE) -> bool:
+    """Whether a round trip at `skew_bps` in the signer's favour earns more than its two fills' spread: if so, the
+    signer earns on every round trip, and offsetting positions in accounts of its own hold the house's net exposure
+    near zero, so no cap or utilisation trigger bounds how many it makes."""
+    return (2 * skew_bps - 2 * spread_bps) * (1 - profit_fee) > 0
 
 
 def mean_size(skew_bps, mean_bps: float, sd_bps: float):
@@ -142,12 +164,14 @@ def dilution_cost(headroom_bps: float, mean_bps: float, sd_bps: float, spread_bp
 def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float, sd_bps: float, room_bps: float,
                     spread_bps: float, cap: float, profit_fee: float = PROFIT_FEE, steps: int = 229) -> dict:
     """The most a signer takes from one market in an hour that passes the size test: clients' fills skewed by `d`
-    against them, its own round trips at a profit, at `t` past the spread on up to the notional positions at the cap
-    turn over in an hour, and its own fills at no profit (`dilution_cost`), which pull the window's mean toward the
+    against them, its own round trips at a profit, at `t` past the spread on up to the notional one-sided positions
+    below level 1's utilisation turn over in an hour, and its own fills at no profit (`dilution_cost`), which pull the
+    window's mean toward the
     honest one. Every fill's distance counts at its notional, so the hour passes while `C rise(d) + O rise(t)` stays
     within the headroom on all its notional; each skew is at most the per-quote room.
 
-    Returns the take from clients and from its own fills, net of the dilution, and the skews and notional chosen."""
+    Returns the take from clients and from its own fills, net of the dilution, the skews and notional chosen, and
+    whether a round trip pays at any volume (`trips_pay`), which offsetting accounts take past every cap."""
     x = np.linspace(0.0, room_bps, steps)
     rise = mean_size(x, mean_bps, sd_bps) - mean_size(0.0, mean_bps, sd_bps)
     per_headroom, dilution_skew = dilution_cost(headroom_bps, mean_bps, sd_bps, spread_bps)
@@ -156,7 +180,15 @@ def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float
     net = np.where(t > spread_bps, (t - spread_bps) * (1 - profit_fee), -np.inf)
     best = {"total": 0.0, "skim": 0.0, "own": 0.0, "client_skew_bps": 0.0, "own_skew_bps": 0.0, "own_notional": 0.0,
             "dilution_skew_bps": dilution_skew, "dilution_notional": 0.0, "dilution_per_headroom": per_headroom}
-    for own in (0.0, 2 * 3600 / HOLD_S * cap):
+    # The most a round trip at a profit earns over the headroom it uses, bought back with diluting fills: above zero,
+    # the signer earns on every one, and offsetting accounts leave no cap or utilisation trigger to bound how many.
+    over = np.maximum(rise - headroom_bps, 0.0)
+    with np.errstate(invalid="ignore"):
+        buy_back = np.where(over > 0, over * per_headroom, 0.0)
+    margin = np.where(x > spread_bps, (x - spread_bps) * (1 - profit_fee) - buy_back, -np.inf)
+    pays = bool(margin.max() > 0)
+    one_sided = utilisation_levels()[0][0] * cap  # below level 1's utilisation, at level 0's spreads
+    for own in (0.0, 2 * 3600 / HOLD_S * one_sided):
         deficit = client_per_hour * (rise_d - headroom_bps) + own * (rise_t - headroom_bps)
         need = np.maximum(deficit, 0.0)
         with np.errstate(invalid="ignore"):
@@ -173,4 +205,5 @@ def under_size_test(client_per_hour: float, headroom_bps: float, mean_bps: float
                     "own_notional": own, "dilution_skew_bps": dilution_skew,
                     "dilution_notional": float(need[i] / room) if need[i] > 0 else 0.0,
                     "dilution_per_headroom": per_headroom}
+    best["trips_pay"] = pays
     return best
