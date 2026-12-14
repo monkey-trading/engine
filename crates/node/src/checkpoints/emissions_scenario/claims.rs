@@ -1,5 +1,6 @@
 //! The scenario's on-chain claims: proofs read from the API, claimed against the checkpoint they
-//! name, and the signer changes that end them; and a minter older than the claims' cap, refused by name.
+//! name, and the signer changes that end them; and a minter older than the claims' cap, refused by name through the
+//! custody quorum.
 
 use std::time::Duration;
 
@@ -17,7 +18,8 @@ use tokio::time::sleep;
 use crate::checkpoints::emissions_scenario::{Scenario, claimEmissionsCall, latestRootCall, latestSeqCall, monkeyCall};
 use crate::checkpoints::minter_schedule::MinterPredatesCap;
 use crate::checkpoints::scenario::{deploy, send};
-use crate::checkpoints::{CheckpointChain, CheckpointRpc};
+use crate::config::{CustodySection, FinalityTag, NodeConfig};
+use crate::test_support::ANVIL_CONFIG;
 
 sol! {
     function retireSigner() external;
@@ -27,13 +29,26 @@ sol! {
 }
 
 impl Scenario {
+    /// EVM custody over three providers, each the scenario's Anvil, holding its vault, token and minter, as a node
+    /// reads the minter's emission schedule through.
+    pub(super) fn custody(&self) -> CustodySection {
+        let mut cfg: NodeConfig = toml::from_str(&std::fs::read_to_string(ANVIL_CONFIG).unwrap()).unwrap();
+        let url = self.section.rpc_url.expose().unwrap();
+        let evm = cfg.custody.evm.as_mut().expect("anvil.toml's custody is EVM");
+        evm.providers =
+            (0..3).map(|i| toml::from_str(&format!("name = 'anvil-{i}'\nrpc_url = '{url}'")).unwrap()).collect();
+        (evm.usdc, evm.minter, evm.finality_tag) = (self.usdc, self.minter, FinalityTag::Latest);
+        cfg.custody.vault = format!("{:#x}", self.vault);
+        cfg.custody
+    }
+
     /// Deploys a minter as deployed before the cap on released emissions, answering the scenario's MONKEY token and
-    /// no emissions start, and checks that `chain` refuses to read its schedule, naming it.
-    pub(super) async fn outdated_minter_refused(&self, chain: &CheckpointRpc) {
+    /// no emissions start, and checks that the custody quorum refuses to read its schedule, naming it.
+    pub(super) async fn outdated_minter_refused(&self, custody: &CustodySection) {
         let token = self.view(self.minter, monkeyCall {}).await.abi_encode();
         let legacy =
             deploy(&self.provider, self.funder, "LegacyMinterStandIn.sol/LegacyMinterStandIn.json", &token).await;
-        let refused = chain.minter_schedule(legacy).await.unwrap_err();
+        let refused = crate::custody::minter::read(custody, legacy).await.unwrap_err();
         assert_eq!(refused.downcast_ref::<MinterPredatesCap>(), Some(&MinterPredatesCap(legacy)), "{refused:#}");
     }
 

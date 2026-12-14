@@ -1,8 +1,7 @@
 //! Chain access the checkpoint worker reads and posts through.
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::U256;
 use anyhow::{Context, ensure};
-use engine_core::emissions::EmissionSchedule;
 use engine_core::types::{AccountId, Millis};
 use engine_core::{Engine, Fixed};
 
@@ -188,15 +187,6 @@ pub(crate) trait CheckpointChain: Send + Sync {
     /// Error cases:
     /// - submission fails, times out, or reverts
     async fn post(&self, checkpoint: &Checkpoint) -> anyhow::Result<()>;
-
-    /// The emission schedule `minter` was deployed with: the period budget its MONKEY cap was derived from,
-    /// and its emissions start.
-    /// Error cases:
-    /// - the chain cannot be read, `minter` has no MONKEY token, its cap gives no period budget, or its start
-    ///   is past the latest stamp; a chain that reads no minter at all
-    async fn minter_schedule(&self, _minter: Address) -> anyhow::Result<EmissionSchedule> {
-        anyhow::bail!("this checkpoint chain reads no minter")
-    }
 
     /// The release the vault names as holding the enclave's keys, and its generation, at the already
     /// pinned finalized block.

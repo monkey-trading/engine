@@ -15,25 +15,36 @@ use crate::log::Checkpoint;
 use crate::node::ready::Ready;
 use crate::sequencer::ReplayedLog;
 
-/// Reads the emission schedule the configured minter was deployed with, its period budget and start, and
-/// refuses a log that records another: entitlements past the cap could never be claimed, and the minter would
-/// release MONKEY on another schedule than the engine allocates it. Runs before anything is written.
+/// Reads the emission schedule the configured minter was deployed with, its period budget and start, through the
+/// custody quorum at a final block, and refuses a log that records another: entitlements past the cap could never be
+/// claimed, and the minter would release MONKEY on another schedule than the engine allocates it. Runs before
+/// anything is written.
 /// Error cases:
-/// - custody is not EVM, so no minter is configured, or the minter cannot be read (alert
-///   `checkpoint_startup_failed`)
+/// - custody is not EVM, so no minter is configured, or the minter cannot be read, as when the providers disagree
+///   (alert `checkpoint_startup_failed`)
+/// - see `check_minter`
+pub(super) async fn emission_preflight(
+    cfg: &NodeConfig,
+    recorded: Option<&Emissions>,
+) -> anyhow::Result<EmissionSchedule> {
+    let read = match &cfg.custody.evm {
+        Some(evm) => crate::custody::minter::read(&cfg.custody, evm.minter).await,
+        None => Err(anyhow!("checkpoint custody is not EVM")),
+    };
+    check_minter(read, recorded)
+}
+
+/// `read`, the minter's emission schedule, once the log's recorded schedule matches it.
+/// Error cases:
+/// - `read` failed (alert `checkpoint_startup_failed`)
 /// - the minter has no emissions start, as one deployed before it capped mints at the released emissions (alert
 ///   `minter_outdated`)
 /// - the log records emissions with another period budget or start (alert `emission_schedule_mismatch`)
-pub(super) async fn emission_preflight<R: CheckpointChain>(
-    cfg: &NodeConfig,
-    poster: &Poster<R>,
+pub(super) fn check_minter(
+    read: anyhow::Result<EmissionSchedule>,
     recorded: Option<&Emissions>,
 ) -> anyhow::Result<EmissionSchedule> {
-    let minter = match &cfg.custody.evm {
-        Some(evm) => poster.chain.minter_schedule(evm.minter).await,
-        None => Err(anyhow!("checkpoint custody is not EVM")),
-    }
-    .inspect_err(|e| match e.downcast_ref::<MinterPredatesCap>() {
+    let minter = read.inspect_err(|e| match e.downcast_ref::<MinterPredatesCap>() {
         Some(_) => error!(alert = "minter_outdated", "refusing to serve: {e:#}"),
         None => error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"),
     })?;
@@ -201,7 +212,7 @@ pub(super) async fn chain_terms(
     // connected (`ready`), and checks the final log against it without another read.
     let minter_schedule = match (ready, setup) {
         (Some(ready), _) => held_schedule(ready.minter_schedule, log.emissions())?,
-        (None, Some(setup)) => Some(emission_preflight(cfg, &setup.poster, log.emissions()).await?),
+        (None, Some(_)) => Some(emission_preflight(cfg, log.emissions()).await?),
         (None, None) => None,
     };
     // Nor may the log or the genesis carry a staking config the staking contract does not hold: a

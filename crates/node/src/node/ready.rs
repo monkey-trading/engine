@@ -133,7 +133,7 @@ impl Ready {
         let minter_schedule = match &setup {
             Some(setup) => {
                 setup.poster.startup(anchor.as_ref()).await.context("checking the vault's anchor")?;
-                Some(emission_preflight(cfg, &setup.poster, replica.engine().emissions()).await?)
+                Some(emission_preflight(cfg, replica.engine().emissions()).await?)
             }
             None => None,
         };
@@ -217,7 +217,7 @@ impl Ready {
             Some(setup) => {
                 let fixed = (promotion.checkpoint_seq, promotion.checkpoint_root);
                 setup.poster.startup_promoted(anchor.as_ref(), fixed).await.context("checking the vault's anchor")?;
-                Some(emission_preflight(cfg, &setup.poster, replica.engine().emissions()).await?)
+                Some(emission_preflight(cfg, replica.engine().emissions()).await?)
             }
             None => None,
         };
