@@ -201,7 +201,10 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$governance" "$trader" \
   2592000 2592000 2592000)"
-minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000)"
+# The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
+# development values, not approved production parameters.
+minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
+  "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 cd "$root"
 grep -qi "vault = \"$vault\"" config/anvil.toml || fail "vault deployed at $vault, not the address config/anvil.toml names"
 grep -qi "minter = \"$minter\"" config/anvil.toml || fail "minter deployed at $minter, not the address config/anvil.toml names"

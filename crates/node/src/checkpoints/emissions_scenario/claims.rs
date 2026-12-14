@@ -1,12 +1,12 @@
 //! The scenario's on-chain claims: proofs read from the API, claimed against the checkpoint they
-//! name, and the signer changes that end them.
+//! name, and the signer changes that end them; and a minter older than the claims' cap, refused by name.
 
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
-use alloy::sol_types::SolCall;
+use alloy::sol_types::{SolCall, SolValue};
 use axum::http::StatusCode;
 use engine_core::command::Command;
 use engine_core::merkle::EntitlementProof;
@@ -14,8 +14,10 @@ use engine_core::types::AccountId;
 use serde_json::json;
 use tokio::time::sleep;
 
-use crate::checkpoints::emissions_scenario::{Scenario, claimEmissionsCall, latestRootCall, latestSeqCall};
-use crate::checkpoints::scenario::send;
+use crate::checkpoints::emissions_scenario::{Scenario, claimEmissionsCall, latestRootCall, latestSeqCall, monkeyCall};
+use crate::checkpoints::minter_schedule::MinterPredatesCap;
+use crate::checkpoints::scenario::{deploy, send};
+use crate::checkpoints::{CheckpointChain, CheckpointRpc};
 
 sol! {
     function retireSigner() external;
@@ -25,6 +27,16 @@ sol! {
 }
 
 impl Scenario {
+    /// Deploys a minter as deployed before the cap on released emissions, answering the scenario's MONKEY token and
+    /// no emissions start, and checks that `chain` refuses to read its schedule, naming it.
+    pub(super) async fn outdated_minter_refused(&self, chain: &CheckpointRpc) {
+        let token = self.view(self.minter, monkeyCall {}).await.abi_encode();
+        let legacy =
+            deploy(&self.provider, self.funder, "LegacyMinterStandIn.sol/LegacyMinterStandIn.json", &token).await;
+        let refused = chain.minter_schedule(legacy).await.unwrap_err();
+        assert_eq!(refused.downcast_ref::<MinterPredatesCap>(), Some(&MinterPredatesCap(legacy)), "{refused:#}");
+    }
+
     /// Sequences one more command and waits for the checkpoint after it to post.
     pub(super) async fn later_checkpoint(&self) {
         self.submit(Command::Tick).await;

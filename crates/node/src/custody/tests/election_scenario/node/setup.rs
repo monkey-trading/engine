@@ -6,7 +6,7 @@ use std::time::Duration;
 use alloy::sol;
 use engine_core::Fixed;
 use engine_core::carry::CarryPart;
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::staking::StakingConfig;
 use engine_core::types::{AccountId, Millis};
 use tokio::sync::{mpsc, watch};
@@ -27,6 +27,7 @@ use crate::trusted_time::TrustedClock;
 
 sol! {
     function cap() external view returns (uint256);
+    function emissionsStart() external view returns (uint256);
 }
 
 /// The checkpoint worker posting to the chain's vault at the latest block from `relayer`.
@@ -187,19 +188,23 @@ pub(in crate::custody::tests::election_scenario) fn carry_config(chain: &Chain, 
 }
 
 /// The parts a fresh node's genesis carries: none unless `chain.carry` names a source, and then those a start
-/// takes once the chain shows the move done (`carry::boot::carried_parts`), at the minter's emission budget.
+/// takes once the chain shows the move done (`carry::boot::carried_parts`), at the minter's emission schedule.
 pub(super) async fn carried(chain: &Chain, dir: &std::path::Path, clock: &dyn crate::clock::Clock) -> Vec<CarryPart> {
     if chain.carry.is_none() {
         return Vec::new();
     }
-    let budget = emission_budget(chain).await;
+    let schedule = minter_schedule(chain).await;
     let cfg = carry_config(chain, dir);
-    crate::carry::boot::carried_parts(&cfg, Some(budget), clock).await.expect("the carry applies")
+    crate::carry::boot::carried_parts(&cfg, Some(schedule), clock).await.expect("the carry applies")
 }
 
-/// The emission period budget the minter's MONKEY cap was derived from.
-pub(in crate::custody::tests::election_scenario) async fn emission_budget(chain: &Chain) -> TokenUnits {
+/// The emission schedule the minter was deployed with: the period budget its MONKEY cap was derived from, and its
+/// start.
+pub(in crate::custody::tests::election_scenario) async fn minter_schedule(chain: &Chain) -> EmissionSchedule {
+    use crate::checkpoints::minter_schedule::{budget_from_cap, start_from_seconds};
     let monkey = chain.view(chain.minter, monkeyCall {}).await;
     let cap = chain.view(monkey, capCall {}).await;
-    crate::checkpoints::emission_budget::budget_from_cap(cap).expect("the minter's cap gives a budget")
+    let start = chain.view(chain.minter, emissionsStartCall {}).await;
+    let period_budget = budget_from_cap(cap).expect("the minter's cap gives a budget");
+    EmissionSchedule { start_ms: start_from_seconds(start).expect("the minter's start is a stamp"), period_budget }
 }

@@ -126,7 +126,7 @@ async fn run_member(
     let ready = Ready {
         setup: Some(setup(&cfg, &data, &anchor, signer)),
         anchor: Some(anchor),
-        emission_budget: None,
+        minter_schedule: None,
         staking_terms,
         governance_record: None,
         heads: None,

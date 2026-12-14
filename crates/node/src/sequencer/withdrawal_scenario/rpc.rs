@@ -215,9 +215,7 @@ impl Chain {
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let vault = (chain.token, Address::from(key.address()), chain.timelock, deployer, exit.0, exit.1, exit.2);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode()).await?;
-        // The MONKEY period budget, 1 MONKEY, is a development value.
-        let budget = (chain.timelock, U256::from(10).pow(U256::from(18))).abi_encode();
-        chain.minter = chain.deploy(deployer, "MonkeyMinter.sol/MonkeyMinter.json", &budget).await?;
+        chain.deploy_minter(Duration::ZERO).await?;
         // The node's custody startup reads at the withdrawal finality tag, which trails `safe`.
         timeout(LOADED_WAIT, async {
             while chain.request::<String>("eth_getCode", json!([chain.vault, "finalized"])).await? == "0x" {
@@ -267,6 +265,20 @@ impl Chain {
         })
         .await
         .context("local transaction inclusion")?
+    }
+
+    /// Deploys a `MonkeyMinter` under the timelock as the chain's minter, its emission schedule starting `lead`
+    /// after the chain's latest block: the start a scenario that initialises the engine's emissions gives it. The
+    /// MONKEY period budget, 1 MONKEY, is a development value.
+    /// Error cases:
+    /// - a read or the deployment fails
+    pub(super) async fn deploy_minter(&mut self, lead: Duration) -> anyhow::Result<()> {
+        let latest: Value = self.request("eth_getBlockByNumber", json!(["latest", false])).await?;
+        let now: U256 = serde_json::from_value(latest["timestamp"].clone()).context("a block timestamp")?;
+        let start = now + U256::from(lead.as_secs());
+        let schedule = (self.timelock, U256::from(10).pow(U256::from(18)), start).abi_encode();
+        self.minter = self.deploy(self.deployer, "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await?;
+        Ok(())
     }
 
     /// Deploys compiled creation bytecode with actual ABI constructor arguments.

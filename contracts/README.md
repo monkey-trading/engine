@@ -17,7 +17,7 @@ not upgradeable. None of the contracts has been deployed to a public network yet
 | `Vault` | Arbitrum | Holds the USDC collateral. It takes deposits of 10 to 1,000,000,000 USDC, records the enclave's signed checkpoints, pays withdrawals and USDC distribution claims proven against them, gives `MonkeyMinter` the roots MONKEY claims prove against, and runs the exit if checkpoints stop. |
 | `ExitVerifier` | Arbitrum | The vault's proof checker for the exit. It values accounts at the last root and matches deposit receipts. Anyone can preview what an account's equity and credits register with `previewClaim`, which registers nothing, so a wallet can check its proof before the exit and during it. |
 | `StateTree` | A library of `ExitVerifier`, which checks the vault's proofs | Checks a proof against the engine's state root, a sparse Merkle tree hashed with keccak-256 |
-| `MonkeyMinter` | Arbitrum | MONKEY's only minter, for good. It deploys the token and mints each account's proven emission entitlement less what it has minted it, counting one total per account across every vault it has followed. The timelock names the vault whose roots mint, a vault under the same timelock, and moves it to another only once the guardian has retired the current one's signer. |
+| `MonkeyMinter` | Arbitrum | MONKEY's only minter, for good. It deploys the token and mints each account's proven emission entitlement less what it has minted it, counting one total per account across every vault it has followed, and never mints more in total than the engine's emission schedule has released by the block's time. The timelock names the vault whose roots mint, a vault under the same timelock, and moves it to another only once the guardian has retired the current one's signer. |
 | `MonkeyToken` | Arbitrum | The capped MONKEY ERC-20 token, which only `MonkeyMinter` mints |
 | `SubAccountFactory` | Arbitrum | Deploys a trader's sub-account, for anyone, at the address the engine derives from the trader's address and the sub-account's index, where the vault may already have paid it. Deploying it again changes nothing. |
 | `SubAccount` | Arbitrum, cloned by `SubAccountFactory` | A sub-account: a minimal clone that pays its whole balance of a token to its owner, the trader, and nowhere else. Anyone can sweep it, and nothing changes its owner. |
@@ -81,8 +81,8 @@ time. It ends with a line of the form
 [`foundry.toml`](foundry.toml) pins solc 0.8.36 and the `cancun` EVM version, which the vault's
 transient-storage reentrancy guard needs. It also turns on the optimiser, without which the vault
 exceeds the 24,576-byte contract size limit. The tests may read only `test/fixtures/` and the
-engine's `crates/core/tests/fixtures/`, which hold the withdrawal, entitlement and exit proofs that
-the engine and the contracts must agree on.
+engine's `crates/core/tests/fixtures/`, which hold the withdrawal, entitlement and exit proofs, and
+the emissions released by each time, that the engine and the contracts must agree on.
 
 ## Layout
 
@@ -91,7 +91,7 @@ the engine and the contracts must agree on.
 | `src/` | The contracts in the table above |
 | `test/` | A test file per contract or area, with unit, fuzz and invariant tests |
 | `test/helpers/` | Shared test bases and a builder for state trees |
-| `test/mocks/` | Stand-in tokens, a contract wallet, an inbox and an `ArbSys` for the tests |
+| `test/mocks/` | Stand-in tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose claim roots anyone sets and a minter deployed before the emission start, for the tests and scenarios |
 | `test/fixtures/` | The withdrawal vector shared with the engine, and recorded mainnet and Sepolia data for the seed relay |
 
 ## Deployment

@@ -9,7 +9,7 @@ use tracing::field::display;
 use tracing::{Span, debug, info, warn};
 
 use crate::api::{ApiError, ApiResult, ApiState};
-use crate::checkpoints::emission_budget::check_budget;
+use crate::checkpoints::minter_schedule::check_schedule;
 use crate::config::{is_published_operator, is_published_pq_key};
 use crate::custody::StakingTermsRefused;
 
@@ -31,8 +31,7 @@ pub(crate) const PAIR_ROTATION_TOO_EARLY: &str =
 /// - with a real enclave, a rotation to a published test key, or a request signed by a published
 ///   test key other than the configured one, as an election may name
 /// - a rotation naming an ML-DSA-65 key id while the log records none for the operator
-/// - an emission schedule whose period budget is not the one the configured minter's MONKEY cap was
-///   derived from
+/// - an emission schedule whose period budget or start is not the configured minter's
 /// - a nonce other than the operator's next
 /// - an expiry already past
 /// - a staking config whose epoch or cooldown is not the configured staking contract's, or a configured
@@ -98,8 +97,8 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         debug!("admin request refused: rotation to a published test key");
         return Err(ApiError::BadRequest("the operator may not rotate to a published test key".into()));
     }
-    if let (AdminCommand::InitEmissions(schedule), Some(minter)) = (&req.command, s.emission_budget)
-        && let Err(reason) = check_budget(minter, schedule.period_budget)
+    if let (AdminCommand::InitEmissions(schedule), Some(minter)) = (&req.command, s.minter_schedule)
+        && let Err(reason) = check_schedule(minter, *schedule)
     {
         debug!("admin request refused: {reason}");
         return Err(ApiError::BadRequest(reason));

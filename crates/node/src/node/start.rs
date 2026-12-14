@@ -49,8 +49,8 @@ use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::
 ///   client auth or operator, or whose genesis did not apply in full, is not the config's, or is one
 ///   no current config can give), connecting custody, or binding a listener fails
 /// - the engine would reject a genesis command
-/// - with checkpoints configured, the minter's MONKEY cap cannot be read, or it was derived from
-///   another emission period budget than the one the log records
+/// - with checkpoints configured, the minter's emission schedule cannot be read, or the log records another
+///   period budget or start
 /// - with a staking contract configured, it cannot be read, the configured registry did not deploy it, or the log
 ///   or genesis records another epoch or cooldown than it holds (see `preflight::staking_preflight`)
 /// - with a vote or fault proof contract configured, the schedule's governance record cannot be read or names
@@ -155,13 +155,13 @@ pub(super) async fn serve_node(
         log.prove_legacy_withdrawals(&cfg.custody)
             .await
             .inspect_err(|e| error!(alert = "legacy_withdrawal_unproven", "refusing writable recovery: {e:#}"))?;
-        let (emission_budget, staking_terms, governance_record) =
+        let (minter_schedule, staking_terms, governance_record) =
             preflight::chain_terms(cfg, ready.as_ref(), checkpoint_setup.as_ref(), &log).await?;
         anyhow::Ok(ControlFlow::Continue(Box::new((
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log, history_plan, log_heads_setup, liveness, anchor, stats),
-            (ready, warm, emission_budget, staking_terms, governance_record),
+            (ready, warm, minter_schedule, staking_terms, governance_record),
         ))))
     })
     .await?;
@@ -175,7 +175,7 @@ pub(super) async fn serve_node(
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log, history_plan, log_heads_setup, liveness, anchor, stats),
-            (ready, warm, emission_budget, staking_terms, governance_record),
+            (ready, warm, minter_schedule, staking_terms, governance_record),
         ) = *opened;
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         let vault: AccountId = cfg.custody.vault.parse().context("custody.vault")?;
@@ -268,13 +268,13 @@ pub(super) async fn serve_node(
         seq.carry_toxicity_notional(weighting)
             .and_then(|()| seq.activate_protocol())
             .inspect_err(|e| error!(alert = "protocol_activation_failed", "refusing to serve: {e:#}"))?;
-        crate::carry::boot::genesis(cfg, &mut seq, emission_budget, clock.as_ref()).await?;
+        crate::carry::boot::genesis(cfg, &mut seq, minter_schedule, clock.as_ref()).await?;
         history.catch_up_to(seq.last_seq());
         anyhow::Ok(Box::new((
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log_heads_setup, liveness, stats),
-            (ready, warm, emission_budget, staking_terms),
+            (ready, warm, minter_schedule, staking_terms),
             (vault, client_auth, operator, registry_operator, access),
             (stream_tx, withdrawals_rx, manifest_rx, signing_rx),
             (turn_store, turn_vault, turn_generations, log_check_due),
@@ -288,7 +288,7 @@ pub(super) async fn serve_node(
             (key, tls, store, attestor, attestation),
             (relay, served, certificates, checkpoint_setup),
             (marks, folded, log_heads_setup, liveness, stats),
-            (ready, warm, emission_budget, staking_terms),
+            (ready, warm, minter_schedule, staking_terms),
             (vault, client_auth, operator, registry_operator, access),
             (stream_tx, withdrawals_rx, manifest_rx, signing_rx),
             (turn_store, turn_vault, turn_generations, log_check_due),
@@ -452,7 +452,7 @@ pub(super) async fn serve_node(
             history: history_reader,
             marks: marks_reader,
             stats,
-            emission_budget,
+            minter_schedule,
             staking_terms,
             status,
             collateral: served,

@@ -54,7 +54,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
     let ready = Ready {
         setup: Some(setup(&cfg, &data, &anchor, promoted)),
         anchor: Some(anchor.clone()),
-        emission_budget: None,
+        minter_schedule: None,
         staking_terms: None,
         governance_record: None,
         heads: None,

@@ -52,7 +52,7 @@ async fn serve_history_signing(history: Reader, signing: Arc<crate::api::Signing
         history,
         marks: crate::test_support::marks_reader(),
         stats: crate::test_support::stats(),
-        emission_budget: None,
+        minter_schedule: None,
         staking_terms: None,
         status: Default::default(),
         collateral: None,

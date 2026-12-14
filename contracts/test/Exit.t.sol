@@ -618,7 +618,7 @@ contract ExitTestCases is ExitTest {
     /// @dev Deploys a minter and has the timelock name this vault for it, before any checkpoint, so the
     /// timelock's delay moves no exit timing.
     function _followWithMinter() private {
-        minter = new MonkeyMinter(governance, 1e18);
+        minter = new MonkeyMinter(governance, 1e18, EMISSIONS_START);
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (vault)));
     }
 

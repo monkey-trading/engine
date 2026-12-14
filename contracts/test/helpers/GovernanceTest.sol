@@ -12,6 +12,9 @@ abstract contract GovernanceTest is Test {
     uint64 internal constant EXIT_PERIOD = 365 days;
     uint64 internal constant CLAIM_WINDOW = 30 days;
     uint64 internal constant STALE_AFTER = 365 days;
+    /// @notice An emission schedule starting at the Unix epoch, so suites about other behaviour claim
+    /// MONKEY within what the minter has released.
+    uint256 internal constant EMISSIONS_START = 0;
     uint256 private operationCount;
 
     function _deployGovernance() internal returns (TimelockController) {

@@ -2,7 +2,7 @@
 //! and the registry with the staking contract it deploys, from `ops/runbooks/production-deployment.toml`, at the
 //! owner's decided values, and
 //! the node's `InitEmissions` and `InitStaking` checks, reading the deployed contracts, accept them
-//! and refuse a value that is not the contracts'. Run by `scripts/dev-launch-values.sh`.
+//! and refuse a value that is not the contracts', the minter's start included. Run by `scripts/dev-launch-values.sh`.
 
 use std::process::{Command as Process, Stdio};
 use std::time::Duration;
@@ -36,6 +36,7 @@ sol! {
     function epoch() external view returns (uint256);
     function cooldown() external view returns (uint256);
     function staking() external view returns (address);
+    function emissionsStart() external view returns (uint256);
     struct InitialOperator { address adminKey; bytes launchDigest; bytes32 configHash; }
     struct RegistryParameters {
         uint64 epochLength;
@@ -105,7 +106,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     )
         .abi_encode();
     let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &vault_args).await;
-    let minter_args = (governance, U256::from(budget)).abi_encode();
+    let minter_args = (governance, U256::from(budget), U256::from(start_ms / 1000)).abi_encode();
     let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &minter_args).await;
     let call = |to: Address, input: Vec<u8>| {
         let provider = provider.clone();
@@ -144,6 +145,7 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     assert_eq!(read(call(governance, getMinDelayCall {}.abi_encode()).await), U256::from(3 * 86_400));
     assert_eq!(read(call(staking, epochCall {}.abi_encode()).await), U256::from(86_400));
     assert_eq!(read(call(staking, cooldownCall {}.abi_encode()).await), U256::from(28 * 86_400));
+    assert_eq!(read(call(minter, emissionsStartCall {}.abi_encode()).await), U256::from(start_ms / 1000));
 
     // The node reads the minter's budget and, through the custody quorum, the staking contract's terms.
     let dir = scratch_dir("launch-values-chain");
@@ -164,8 +166,9 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
         engine_core::types::AccountId(signer.address()),
     )
     .unwrap();
-    let minter_budget = chain.emission_budget(minter).await.unwrap();
-    assert_eq!(minter_budget, TokenUnits(budget), "the minter's cap gives the decided budget back");
+    let minter_schedule = chain.minter_schedule(minter).await.unwrap();
+    let decided = EmissionSchedule { start_ms, period_budget: TokenUnits(budget) };
+    assert_eq!(minter_schedule, decided, "the minter gives back the decided budget and start");
     let custody: CustodySection = toml::from_str(&format!(
         r#"provider = "evm"
 chain_id = 31337
@@ -197,7 +200,7 @@ contract = "{registry:#x}"
     ))
     .unwrap();
     let mut node = Node::start_on("launch-values", true).await;
-    node.state.emission_budget = Some(minter_budget);
+    node.state.minter_schedule = Some(minter_schedule);
     node.state.staking_terms = Some(StakingTerms::connect(&custody).unwrap().expect("a staking contract"));
     let emissions =
         |budget| AdminCommand::InitEmissions(EmissionSchedule { start_ms, period_budget: TokenUnits(budget) });
@@ -210,10 +213,14 @@ contract = "{registry:#x}"
         })
     };
 
-    // A budget, an epoch or a cooldown that is not the contracts' is refused and not logged.
+    // A budget, a start, an epoch or a cooldown that is not the contracts' is refused and not logged.
     let (status, body) = send(&node, 0, emissions(budget / 10)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("differs from the minter's"), "{body}");
+    let a_day_later = EmissionSchedule { start_ms: start_ms + 86_400_000, period_budget: TokenUnits(budget) };
+    let (status, body) = send(&node, 0, AdminCommand::InitEmissions(a_day_later)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains(&format!("differs from the minter's {start_ms} ms")), "{body}");
     for (command, wrong) in [
         (staking_config(epoch / 2, cooldown), "epoch 43200000 ms differs from the staking contract's 86400 s"),
         (staking_config(epoch, cooldown / 4), "cooldown 604800000 ms differs from the staking contract's 2419200 s"),

@@ -9,8 +9,8 @@
 //! (`setup`).
 
 pub(crate) mod accounting;
-pub(crate) mod emission_budget;
 mod history;
+pub(crate) mod minter_schedule;
 pub(crate) use history::accepted_history;
 mod lifecycle;
 pub(crate) use lifecycle::{APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalRegistry, Observation, SignerHistory};

@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use super::{
-    CONFIG_HASH, COOLDOWN_SECS, DEPLOYER_DIGEST, DISTRIBUTION_EPOCH_SECS, GOVERNANCE_DELAY_SECS, T0_SECS,
-    dev_parameters,
+    CONFIG_HASH, COOLDOWN_SECS, DEPLOYER_DIGEST, DISTRIBUTION_EPOCH_SECS, EMISSIONS_START_SECS, GOVERNANCE_DELAY_SECS,
+    T0_SECS, dev_parameters,
 };
 use crate::checkpoints::scenario::{Anvil, deploy, transact};
 use crate::config::FinalityTag;
@@ -165,8 +165,8 @@ impl Chain {
         .await;
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
         // parameter; it caps MONKEY at 525,600, above the scenario's stakes.
-        let budget = (governance, U256::from(10).pow(U256::from(19))).abi_encode();
-        let minter = deploy(&provider, from, "MonkeyMinter.sol/MonkeyMinter.json", &budget).await;
+        let schedule = (governance, U256::from(10).pow(U256::from(19)), U256::from(EMISSIONS_START_SECS)).abi_encode();
+        let minter = deploy(&provider, from, "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await;
         let mut chain = Chain {
             _anvil: anvil,
             _proxies: proxies,

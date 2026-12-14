@@ -358,7 +358,7 @@ impl Node {
             history: history_reader,
             marks: crate::test_support::marks_reader(),
             stats,
-            emission_budget: None,
+            minter_schedule: None,
             staking_terms: None,
             status: Default::default(),
             payouts_enabled: post_checkpoints,
@@ -489,6 +489,6 @@ impl Node {
 
 mod http;
 mod setup;
-pub(super) use setup::{carry_config, custody_section, emission_budget, scenario_config};
+pub(super) use setup::{carry_config, custody_section, minter_schedule, scenario_config};
 mod stamps;
 pub(super) use stamps::Stamps;

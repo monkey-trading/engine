@@ -14,12 +14,11 @@ use alloy::sol_types::SolCall;
 use alloy::transports::http::reqwest::redirect::Policy;
 use alloy::transports::http::reqwest::{Certificate, Client};
 use anyhow::{Context, anyhow, ensure};
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::types::Millis;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
-use crate::checkpoints::emission_budget::budget_from_cap;
 use crate::checkpoints::{
     AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, CurrentRelease, HandoverSource, LifecycleEvidence,
     Observation, RegistryOperator, ScheduledTurn, VaultState, View,
@@ -29,6 +28,7 @@ use crate::custody::BalanceQuorum;
 use crate::log::{Checkpoint, CheckpointDomain};
 
 mod authority;
+mod minter;
 mod observation;
 mod schedule;
 mod submission;
@@ -296,16 +296,9 @@ impl CheckpointRpc {
 }
 
 impl CheckpointChain for CheckpointRpc {
-    /// The emission period budget `minter`'s MONKEY cap was derived from. Both are immutable, so the
-    /// latest block serves.
-    /// Error cases:
-    /// - transport, timeout, EVM, or decoding errors, as from an address that is no `MonkeyMinter`
-    /// - a cap that no period budget the engine accepts gives (see `budget_from_cap`)
-    async fn emission_budget(&self, minter: Address) -> anyhow::Result<TokenUnits> {
-        let at = BlockId::Number(BlockNumberOrTag::Latest);
-        let monkey = monkeyCall::abi_decode_returns(&self.call(minter, monkeyCall {}.abi_encode(), at).await?)?;
-        let cap = capCall::abi_decode_returns(&self.call(monkey, capCall {}.abi_encode(), at).await?)?;
-        budget_from_cap(cap)
+    /// The emission schedule `minter` was deployed with (`CheckpointRpc::read_minter_schedule`).
+    async fn minter_schedule(&self, minter: Address) -> anyhow::Result<EmissionSchedule> {
+        self.read_minter_schedule(minter).await
     }
 
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {

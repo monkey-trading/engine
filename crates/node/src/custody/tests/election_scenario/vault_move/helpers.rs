@@ -16,6 +16,7 @@ use super::super::chain::Chain;
 use super::super::completed_through;
 use super::super::node::Node;
 use super::latestSeqCall;
+use crate::clock::Clock;
 use crate::sequencer::ClaimAnswer;
 
 sol! {
@@ -64,6 +65,11 @@ pub(super) async fn settled_checkpoint(node: &Node, chain: &Chain) -> u64 {
 /// a checkpoint the minter's vault accepted, returning what `account` received.
 pub(super) async fn claim_monkey(chain: &Chain, node: &Node, account: Address, entitled: TokenUnits) -> U256 {
     let proof = posted_entitlement(node, AccountId(account.into()), entitled).await;
+    // The claim lands in a block no earlier than the engine's time, so the minter has released what it allocated.
+    let now = u64::try_from(node.clock.now_ms() / 1000).unwrap();
+    if chain.latest_timestamp().await < now {
+        chain.mine_at(now).await;
+    }
     let before = chain.view(chain.monkey, balanceOfCall { account }).await;
     let call = claimEmissionsCall {
         account,

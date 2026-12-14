@@ -424,7 +424,8 @@ again before the registry records it.**
    `stale_after`. **The placeholder must be an address whose private key nobody holds.** Until the
    enclave's address replaces it, the placeholder is the only key whose checkpoints the vault accepts,
    so a key for it could post a root of its own, pay itself any USDC deposited, and, once the minter
-   follows the vault, mint MONKEY up to the cap. Derive it from a public phrase, so that nobody can
+   follows the vault, mint the MONKEY the schedule has released and no claim has minted. Derive it
+   from a public phrase, so that nobody can
    have chosen it with a key:
 
    ```shell
@@ -438,15 +439,22 @@ again before the registry records it.**
    from another vault, and the trading server reads the new vault's signer epoch and reconciles
    against it before it releases any withdrawal authorisation.
 
-3. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock and the `[minter]` value
-   `period_budget`. It deploys the MONKEY token, capped at `2 x 26,280 x period_budget`. The
-   constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, and with
-   `InvalidPeriodBudget` for a budget of zero or one whose cap would not fit 128 bits. It mints
+3. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock, the `[minter]` value
+   `period_budget`, and the file's `start` in seconds since the Unix epoch. It deploys the MONKEY
+   token, capped at `2 x 26,280 x period_budget`. It never mints more in total than the emission
+   schedule from `start` has released by the block's time: each ten-minute period's budget once the
+   period ends, halved every 26,280 periods. Neither value can change, and the trading server takes
+   only the emission schedule that step 9 of [First deployment](#first-deployment) signs with both.
+   **Settle the opening day before this step:** if `start` passes before step 9 is sequenced, emissions
+   can start only from a new deployment, as step 9 says. The constructor reverts with
+   `InvalidGovernance` when the timelock has no code or no delay, with `InvalidPeriodBudget` for a
+   budget of zero or one whose cap would not fit 128 bits, and with
+   `InvalidEmissionsStart` for a start after the year 9999, such as one in milliseconds. It mints
    nothing until the timelock names the vault in step 5. From `contracts/` in a checkout of the
    release's commit:
 
    ```shell
-   forge create src/MonkeyMinter.sol:MonkeyMinter --rpc-url $RPC --account <deployer> --broadcast --constructor-args $TIMELOCK 100000000000000000000000
+   forge create src/MonkeyMinter.sol:MonkeyMinter --rpc-url $RPC --account <deployer> --broadcast --constructor-args $TIMELOCK 100000000000000000000000 1798761600
    ```
 
    Set `MINTER` to the address that the command prints, which must be the planned one.
@@ -917,8 +925,21 @@ Before step 1, complete and check each of the following:
    ```
 
    The budget is 100,000 MONKEY a period, which is 10^23 base units, and it caps the maximum supply
-   at 5,256,000,000 MONKEY. It must equal the minter's budget, and the trading server refuses any
-   other value with `emission_budget_mismatch`.
+   at 5,256,000,000 MONKEY. `$START` and the budget must be the minter's, which
+   `cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC` prints in seconds and
+   `cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC` in base units. The trading server
+   refuses any other value, naming both, and records nothing.
+
+   **If `$START` passes before this instruction is sequenced,** the engine refuses it as before its
+   sequenced time, and the trading server refuses every other start, so emissions cannot start on
+   this deployment. Stop and call the owner. Emissions then start only from a new deployment at a new
+   `start`, as [Replace staging's contracts](#staging) describes for staging: a new minter means a new
+   MONKEY token, so a new `OperatorRegistry` and staking contract, and, as the vault takes its
+   registry only once, a new vault and every contract that names the vault, the registry or the
+   schedule. Deploy them from step 2 of [Deploy the contracts](#deploy-the-contracts) on, from a
+   deployer key that has sent nothing so each address is planned again, and the rotation contracts
+   after them; name them in a new release configuration; and start the trading server on new data and
+   log disks, with a fresh log for the new vault.
 
 10. **Record the staking configuration,** with the same `$START`.
 
@@ -965,6 +986,12 @@ the keys from a running release whose requests do not, because the running relea
 request. That upgrade, with rotation on or off, goes through the timelock's new-key path, from the
 step that boots with new keys in [New keys](key-recovery.md#new-keys), instead of the `predecessor`
 file below.
+
+A release whose trading server reads a function the deployed contracts lack, or whose contracts
+change ones that cannot be upgraded in place, needs those contracts replaced before `B` starts: in
+staging, as [Staging](#staging) step 4 describes, with the three staging configurations naming the
+new addresses. A trading server on a minter deployed before it had an emission start refuses to
+start with Critical `minter_outdated`, naming the minter.
 
 1. **Prepare `B`,** as [Prepare a release](#prepare-a-release) describes. Settle the protocol
    version check in [Know before you start](#know-before-you-start), so that you know whether the
@@ -1254,7 +1281,9 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 **Production cannot run on this host until its firmware reports 0x1D.**
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
-   [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia. A
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
+   staging's own `$START` in place of the file's `start` in the minter's deployment: a whole hour far
+   enough ahead to reach and sign sub-step 6's instructions before it. A
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
    1. Give the registry staging's parameters, as its constructor's parameters or later through the
@@ -1281,15 +1310,16 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
       enclave that the operator's candidacy names, so A's candidate account first calls the
       registry's `setEnclave` with the enclave address that A's attestation names. For steps 9 and
-      10, `$START` is staging's own, not `production-deployment.toml`'s `start`. Choose it after the
-      owner has approved both commands, such as the next whole hour, so that the trading server
-      sequences both instructions before it. The engine refuses a start before its sequenced time,
-      and both instructions take the same start. A refused instruction records nothing. If the start
-      passes before an instruction is sequenced, choose a later start for each instruction not yet
-      recorded, and have the owner approve it again. Step 9's midnight start applies to production
-      alone. Staging's members earn their stake from staging's emissions. A log records its schedule
-      once. With production's start, the day mainnet trading opens, no member could stake and no
-      turn would rotate before that day.
+      10, `$START` is staging's own, the start its minter was deployed with, which
+      `cast call $MINTER 'emissionsStart()(uint256)'` prints in seconds, not
+      `production-deployment.toml`'s `start`. The engine refuses a start before its sequenced time, and
+      the trading server refuses an emission start other than the minter's. A refused instruction
+      records nothing. If the start passes before step 9 is sequenced, replace staging's contracts as
+      step 4 describes, with a later start. If it passes after step 9 but before step 10, choose a
+      later start for step 10 alone, and have the owner approve it again. Step 9's midnight start
+      applies to production alone. Staging's members earn their stake from staging's emissions. A
+      log records its schedule once. With production's start, the day mainnet trading opens, no
+      member could stake and no turn would rotate before that day.
    7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
       describes, and deliver their secrets.
    8. Give each member votes and a promotable standby key, without which a close does not adopt it.
@@ -1306,7 +1336,12 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       first whose draw deadline falls after the set takes effect.
 2. **Run each release in staging first.** Follow
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
-   production only once the release has run in staging for 24 hours.
+   production only once the release has run in staging for 24 hours. A release whose trading server
+   reads a function staging's deployed contracts lack, or whose contracts change ones that cannot be
+   upgraded in place, such as the minter, the staking contract or the operator registry, runs there
+   only after step 4 has replaced staging's contracts and the three staging configurations name the
+   new addresses. The first release that reads the minter's emission start is one: on an older minter
+   its trading server refuses to start with Critical `minter_outdated`, naming the minter.
 3. **Prove a rollback in staging** before you need one in production, with [Roll back](#roll-back).
 4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault takes its
    registry once, so a new registry needs a new vault and every contract that names the vault, the

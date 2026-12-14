@@ -14,7 +14,8 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 /// minter moved between them whenever the timelock asks; a launch vault's growth starts from what
 /// the other last proved, as a carried log's does. Every claim names a root of either vault at any of
 /// its recorded seqs, so a proof the followed vault does not hold is tried too; its outcome is
-/// predicted from the vault the minter follows, and a refused claim must mint nothing.
+/// predicted from the vault the minter follows and the emissions released by the block's time, which
+/// entitlements often run ahead of, and a refused claim must mint nothing.
 contract MonkeyMinterHandler is GovernanceTest {
     uint256 private constant FIRST_KEY = 0x1234;
     uint8 private constant ENTITLEMENT_LEAF = 8;
@@ -91,7 +92,9 @@ contract MonkeyMinterHandler is GovernanceTest {
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(amountsAt[index][seq]);
         bytes32[] memory siblings = TreeBuilder.proof(keys, values, actor);
         uint256 claimed = minter.emissionsClaimed(account);
-        uint256 supplyBefore = monkey.totalSupply();
+        // The handler mints only through claims, so the minter's total is the token's supply.
+        uint256 totalBefore = minter.totalClaimed();
+        uint256 released = minter.released(block.timestamp);
 
         bool refused = true;
         Vault followed = minter.vault();
@@ -100,6 +103,12 @@ contract MonkeyMinterHandler is GovernanceTest {
                 vm.expectRevert(MonkeyMinter.InvalidEntitlementProof.selector);
             } else if (entitled <= claimed) {
                 vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.NothingToClaim.selector, entitled, claimed));
+            } else if (entitled - claimed > released - totalBefore) {
+                vm.expectRevert(
+                    abi.encodeWithSelector(
+                        MonkeyMinter.PastReleased.selector, entitled - claimed, totalBefore, released
+                    )
+                );
             } else {
                 refused = false;
             }
@@ -108,14 +117,21 @@ contract MonkeyMinterHandler is GovernanceTest {
         }
         uint256 amount = minter.claimEmissions(account, entitled, seq, siblings);
         if (refused) {
-            assertEq(monkey.totalSupply(), supplyBefore, "a refused claim mints nothing");
+            assertEq(monkey.totalSupply(), totalBefore, "a refused claim mints nothing");
             assertEq(minter.emissionsClaimed(account), claimed, "a refused claim moves no record");
+            assertEq(minter.totalClaimed(), totalBefore, "a refused claim moves no total");
             return;
         }
         assertEq(amount, entitled - claimed, "a claim mints what its root adds to the record");
-        assertEq(monkey.totalSupply(), supplyBefore + amount);
+        assertEq(monkey.totalSupply(), totalBefore + amount);
+        assertEq(minter.totalClaimed(), totalBefore + amount);
         mints++;
         if (moves != 0) mintsAfterMove++;
+    }
+
+    /// @dev Moves time on by up to a day, releasing up to 144 periods' budgets.
+    function warp(uint256 secondsSeed) external {
+        vm.warp(block.timestamp + bound(secondsSeed, 0, 1 days));
     }
 
     /// @dev Rotates one call in three, so roots live long enough to claim.
@@ -214,18 +230,21 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
         Vault launch = new Vault(
             new MockUSDC(), vm.addr(0x1234 + 10), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER
         );
-        minter = new MonkeyMinter(governance, 1e27);
+        // A period's budget a thousandth of the most an entitlement grows by in a post, so claims often
+        // wait for their periods to end.
+        minter = new MonkeyMinter(governance, 1e21, block.timestamp);
         monkey = minter.monkey();
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (alpha)));
         handler = new MonkeyMinterHandler(minter, [alpha, launch], governance);
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](7);
         selectors[0] = MonkeyMinterHandler.post.selector;
         selectors[1] = MonkeyMinterHandler.claim.selector;
         selectors[2] = MonkeyMinterHandler.claimNewest.selector;
         selectors[3] = MonkeyMinterHandler.rotate.selector;
         selectors[4] = MonkeyMinterHandler.retire.selector;
         selectors[5] = MonkeyMinterHandler.move.selector;
+        selectors[6] = MonkeyMinterHandler.warp.selector;
         targetSelector(FuzzSelector(address(handler), selectors));
     }
 
@@ -242,6 +261,13 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
         }
         assertLe(monkey.totalSupply(), proven);
         assertEq(monkey.totalSupply(), minted);
+    }
+
+    /// @dev Across every move, the minter's total is what it minted, within the emissions released by the
+    /// block's time.
+    function invariant_NothingMintsPastTheReleased() public view {
+        assertEq(minter.totalClaimed(), monkey.totalSupply());
+        assertLe(minter.totalClaimed(), minter.released(block.timestamp));
     }
 
     /// @dev The one record is exactly what each account holds, whichever vault's root minted it.

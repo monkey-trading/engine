@@ -19,7 +19,7 @@ use engine_core::eip712;
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
 use engine_core::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, SubAccountOpened, TransferRequest};
-use engine_core::types::{AccountId, Side};
+use engine_core::types::{AccountId, Millis, Side};
 use k256::ecdsa::SigningKey;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -48,6 +48,7 @@ sol! {
     function exitStartedAt() external view returns (uint64);
     function setVault(address next) external;
     function claimEmissions(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] siblings) external returns (uint256);
+    function emissionsStart() external view returns (uint256);
 }
 
 /// The scenario described above.
@@ -93,6 +94,8 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
         let events = order(&node.client, &owner, account, Side::Buy, qty).await?;
         ensure!(events.iter().any(|event| matches!(event, Event::Fill(fill) if fill.account == account)), "{events:?}");
     }
+    // The close-out the price makes falls in emission period 0, once it has begun.
+    sleep(Duration::from_millis(u64::try_from(schedule.start_ms - now_ms()).unwrap_or(0))).await;
     node.services.set_price(92);
     node.client.wait_mark(92).await?;
     let position = |read: &Value| read["positions"]["1"]["qty"].as_str().map(str::to_owned);
@@ -196,7 +199,7 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     std::fs::create_dir_all(&dir)?;
     let config = dir.join("node.toml");
     ensure!(!config.exists(), "scenario needs a fresh artifact directory: {}", dir.display());
-    let chain = Chain::start(&dir).await?;
+    let mut chain = Chain::start(&dir).await?;
     let address = chain.deploy(chain.deployer, "SubAccountFactory.sol/SubAccountFactory.json", &[]).await?;
     let init_code_hash = chain.read(address, cloneInitCodeHashCall {}).await?;
     timeout(LOADED_WAIT, async {
@@ -215,6 +218,9 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
         Pins { factory: keccak256(code(address).await?), implementation: keccak256(code(implementation).await?) };
     let domain = eip712::domain(31337, AccountId(chain.vault.into()));
     let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
+    // The minter this scenario's node reads, its emission start past the two node starts below, each bounded by
+    // `LOADED_WAIT`, so the start has not passed when the scenario initialises the engine's emissions at it.
+    chain.deploy_minter(2 * LOADED_WAIT).await?;
     let (api, metrics) = (free_port()?, free_port()?);
     write_config(&config, &dir, api, metrics, &chain, &services, |_| Ok(()))?;
     let client = Client::new(api, chain.vault)?;
@@ -266,18 +272,20 @@ async fn refused(node: &mut Node, factory: &SubAccountFactory, other: Pins, name
     Ok(())
 }
 
-/// Has the timelock point the minter at the vault, then starts MONKEY emissions two seconds from now at the
-/// minter's period budget, signed by the dev operator key through the admin route; the schedule.
+/// Has the timelock point the minter at the vault, then starts MONKEY emissions at the minter's start and period
+/// budget, signed by the dev operator key through the admin route; the schedule.
 /// Error cases:
-/// - governance fails, or the node refuses the schedule
+/// - governance fails, the minter's start has passed, or the node refuses the schedule
 async fn start_emissions(node: &Node) -> anyhow::Result<EmissionSchedule> {
     let chain = &node.chain;
     chain.govern_target(chain.minter, setVaultCall { next: chain.vault }.abi_encode()).await?;
     // The operator the node's config names, `config/anvil.toml`'s, signs as its log records it: with ECDSA alone.
     let operator = NodeConfig::load(&node.config)?.operator()?;
     let nonce = next_nonce(&node.client, operator.address).await?;
-    // The minter's period budget, 1 MONKEY.
-    let schedule = EmissionSchedule { start_ms: now_ms() + 2_000, period_budget: TokenUnits(10u128.pow(18)) };
+    // The minter's start, which the engine's schedule must equal, and its period budget, 1 MONKEY.
+    let start_ms = Millis::try_from(chain.read(chain.minter, emissionsStartCall {}).await?)? * 1000;
+    ensure!(start_ms > now_ms() + 1_000, "the minter's emission start {start_ms} passed before the scenario signed it");
+    let schedule = EmissionSchedule { start_ms, period_budget: TokenUnits(10u128.pow(18)) };
     let key = SigningKey::from_slice(&[0x42; 32])?;
     let request = admin::sign(&key, &operator, AdminCommand::InitEmissions(schedule), nonce, now_ms() + 60_000);
     let events = node.client.post("/v1/admin", &request).await?;

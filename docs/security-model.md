@@ -1320,7 +1320,7 @@ Known limits:
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
   vault's signer, the timelock can point the minter at a contract that answers forged roots, and mint
-  up to the cap. While rotation is off, its `setSigner` already lets it install a key that signs
+  the MONKEY that the emission schedule has released and no claim has minted. While rotation is off, its `setSigner` already lets it install a key that signs
   such a root on the vault itself, and turning rotation off takes the timelock's delay.
 - The registry trusts the timelock's choice of vault and schedule. While rotation is off and no drawn
   turn runs, the timelock can pair the vault with a schedule that promotes any key, which `setSigner`
@@ -1337,8 +1337,15 @@ Known limits:
 distributions, against entitlements proven against the root of any recorded checkpoint of the
 signer epoch in force, less what the account has already claimed. The minter proves against the
 roots of the vault it follows, and counts what it has minted each account across every vault it has
-followed, so an entitlement a later vault's log carries mints only what was not minted before. The staking contract holds staked MONKEY, enforces the unstake
-cooldown, and emits the events that the engine mirrors from finalised blocks. The trading server
+followed, so an entitlement a later vault's log carries mints only what was not minted before. It
+never mints more in total than the emission schedule has released by the block's time: the budget
+of each period that has ended, the most the engine can have allocated by then, from the start and
+the period budget it was deployed with. The trading server refuses an emission schedule with another
+budget or start before it sequences one, and a log or carried genesis that records one before it
+writes anything. A false root that passes every check can therefore redirect only MONKEY that is
+released and not yet claimed, and cannot mint stake ahead of the schedule. The staking contract
+holds staked MONKEY, enforces the unstake cooldown, and emits the events that the engine mirrors from
+finalised blocks. The trading server
 mirrors only the staking contract that the configured registry records as the one it deployed, and
 checks `InitStaking`'s epoch and cooldown against that contract alone, so a configuration cannot name
 a contract that merely answers as the registry's own. The staking mirror's references to those
@@ -1414,6 +1421,17 @@ Known limits:
   rotation is on.
 - An award is paid only by closes that distribute. While the house's net asset value is at or below
   the liquidity floor, or nobody is staked, the queue waits.
+- The trading server reads the minter's emission start and its token's cap through its checkpoint
+  endpoint, one provider, not through the custody quorum that it reads the staking contract's terms
+  with. An endpoint that answers falsely can let through an emission schedule other than the
+  minter's, or refuse the minter's.
+- The minter counts released emissions by the block's time, and the engine allocates them by its
+  sequenced time. A claim of a period's allocation in a block whose time is before that period's end
+  waits for a later block, which happens only while Arbitrum's block time trails the engine's
+  trusted time by more than it takes to post and claim the checkpoint. While Arbitrum's sequencer
+  sets block times ahead of the engine's, within the bound the chain allows it, the minter releases
+  the periods that end in that lead before the engine allocates them, and a false root could mint
+  them early.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. If
   a strict majority of providers have log backends that lag behind their own header at the window's
   end, and all return the same range without some block's every event, the mirror passes that block.
@@ -1601,7 +1619,7 @@ vault. The configured registry must be the one the old vault reads, the configur
 must be the one that registry records as the one it deployed, whose events the old log mirrored, and
 `MonkeyMinter` must mint the token that contract holds. A configuration author therefore cannot carry
 from an older root of the old vault, nor continue the carried stakes on another staking contract. The
-carried emission budget must match the cap that `MonkeyMinter`'s token holds.
+carried emission schedule must have the period budget and start that `MonkeyMinter` was deployed with.
 
 `MonkeyMinter` keeps one count of the MONKEY each account has claimed across every vault it has
 followed, so an account can claim from the new vault only what its carried entitlement adds to what

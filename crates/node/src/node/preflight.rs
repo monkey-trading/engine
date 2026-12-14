@@ -1,12 +1,12 @@
 //! Persisted recovery starts only after the authenticated chain anchor passes.
 
 use anyhow::{anyhow, bail};
-use engine_core::emissions::{Emissions, TokenUnits};
+use engine_core::emissions::{EmissionSchedule, Emissions};
 use engine_core::staking::StakingConfig;
 use tokio::sync::watch;
 use tracing::error;
 
-use crate::checkpoints::emission_budget::check_recorded;
+use crate::checkpoints::minter_schedule::{MinterPredatesCap, check_recorded};
 use crate::checkpoints::setup::Setup;
 use crate::checkpoints::{CheckpointChain, Poster};
 use crate::config::NodeConfig;
@@ -15,26 +15,45 @@ use crate::log::Checkpoint;
 use crate::node::ready::Ready;
 use crate::sequencer::ReplayedLog;
 
-/// Reads the emission period budget the configured minter's MONKEY cap was derived from, and refuses a
-/// log that records another: entitlements past the cap could never be claimed. Runs before anything is
-/// written.
+/// Reads the emission schedule the configured minter was deployed with, its period budget and start, and
+/// refuses a log that records another: entitlements past the cap could never be claimed, and the minter would
+/// release MONKEY on another schedule than the engine allocates it. Runs before anything is written.
 /// Error cases:
-/// - custody is not EVM, so no minter is configured, or the cap cannot be read (alert
+/// - custody is not EVM, so no minter is configured, or the minter cannot be read (alert
 ///   `checkpoint_startup_failed`)
-/// - the log records emissions with another period budget (alert `emission_budget_mismatch`)
+/// - the minter has no emissions start, as one deployed before it capped mints at the released emissions (alert
+///   `minter_outdated`)
+/// - the log records emissions with another period budget or start (alert `emission_schedule_mismatch`)
 pub(super) async fn emission_preflight<R: CheckpointChain>(
     cfg: &NodeConfig,
     poster: &Poster<R>,
     recorded: Option<&Emissions>,
-) -> anyhow::Result<TokenUnits> {
-    let budget = match &cfg.custody.evm {
-        Some(evm) => poster.chain.emission_budget(evm.minter).await,
+) -> anyhow::Result<EmissionSchedule> {
+    let minter = match &cfg.custody.evm {
+        Some(evm) => poster.chain.minter_schedule(evm.minter).await,
         None => Err(anyhow!("checkpoint custody is not EVM")),
     }
-    .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))?;
-    check_recorded(budget, recorded)
-        .inspect_err(|e| error!(alert = "emission_budget_mismatch", "refusing to serve: {e:#}"))?;
-    Ok(budget)
+    .inspect_err(|e| match e.downcast_ref::<MinterPredatesCap>() {
+        Some(_) => error!(alert = "minter_outdated", "refusing to serve: {e:#}"),
+        None => error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"),
+    })?;
+    held_schedule(Some(minter), recorded)?;
+    Ok(minter)
+}
+
+/// `held`, the schedule a member's start read from the minter before it connected (`Ready`), once the log's recorded
+/// schedule, which the start's catch-up and tail may have added since, matches it, with no read of the chain.
+/// Error cases:
+/// - the log records emissions with another period budget or start (alert `emission_schedule_mismatch`)
+pub(super) fn held_schedule(
+    held: Option<EmissionSchedule>,
+    recorded: Option<&Emissions>,
+) -> anyhow::Result<Option<EmissionSchedule>> {
+    if let Some(minter) = held {
+        check_recorded(minter, recorded)
+            .inspect_err(|e| error!(alert = "emission_schedule_mismatch", "refusing to serve: {e:#}"))?;
+    }
+    Ok(held)
 }
 
 /// Refuses a log that records, or a config whose genesis would record, a staking config with another
@@ -162,7 +181,7 @@ pub(crate) async fn governance_preflight(reader: Option<&RecordReader>) -> anyho
     Ok(Some(record))
 }
 
-/// The emission period budget and the staking terms the API checks emission schedules and
+/// The minter's emission schedule and the staking terms the API checks emission schedules and
 /// `InitStaking` against, after refusing a `log` or genesis that records others, and, with a vote or fault
 /// proof contract configured, where the schedule's governance record is published to the sequencer, seeded
 /// with the one read now. A member's start read the contract's terms and the record before it connected
@@ -177,10 +196,11 @@ pub(super) async fn chain_terms(
     ready: Option<&Ready>,
     setup: Option<&Setup>,
     log: &ReplayedLog,
-) -> anyhow::Result<(Option<TokenUnits>, Option<StakingTerms>, Option<watch::Sender<GovernanceRecord>>)> {
-    // The API also refuses an emission schedule with another budget than the minter's.
-    let emission_budget = match (ready, setup) {
-        (Some(ready), _) => ready.emission_budget,
+) -> anyhow::Result<(Option<EmissionSchedule>, Option<StakingTerms>, Option<watch::Sender<GovernanceRecord>>)> {
+    // The API also refuses an emission schedule other than the minter's. A member's start read the minter before it
+    // connected (`ready`), and checks the final log against it without another read.
+    let minter_schedule = match (ready, setup) {
+        (Some(ready), _) => held_schedule(ready.minter_schedule, log.emissions())?,
         (None, Some(setup)) => Some(emission_preflight(cfg, &setup.poster, log.emissions()).await?),
         (None, None) => None,
     };
@@ -204,7 +224,7 @@ pub(super) async fn chain_terms(
             governance_preflight(RecordReader::connect(&cfg.custody)?.as_ref()).await?
         }
     };
-    Ok((emission_budget, staking_terms, record.map(|record| watch::channel(record).0)))
+    Ok((minter_schedule, staking_terms, record.map(|record| watch::channel(record).0)))
 }
 
 /// Authorizes opening or repairing history only after custody rollback and signer checks.

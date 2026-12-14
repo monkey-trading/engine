@@ -144,10 +144,12 @@ jobs:
                   | crates/core/README.md | crates/node/README.md | crates/verify/README.md \
                   | crates/verify-wasm/README.md | crates/wire/README.md | scripts/seed-relay-fixtures.sh \
                   | scripts/snp-local-chain.sh | scripts/snp-bench-guest.sh) ;;
-                # The contracts' tests read the engine's proof vectors, the sub-account derivation vectors and
-                # the withdrawal vector, which the engine's and the node's tests also read.
-                crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/exit.json \
-                  | crates/core/tests/fixtures/sub_accounts.json | contracts/test/fixtures/withdrawal.json)
+                # The contracts' tests read the engine's proof vectors, its released emission vectors, the
+                # sub-account derivation vectors and the withdrawal vector, which the engine's and the node's
+                # tests also read.
+                crates/core/tests/fixtures/emissions.json | crates/core/tests/fixtures/emissions_released.json \
+                  | crates/core/tests/fixtures/exit.json | crates/core/tests/fixtures/sub_accounts.json \
+                  | contracts/test/fixtures/withdrawal.json)
                   areas+=" rust contracts" ;;
                 # The sub-account contracts' code hashes, which the release's configurations pin and the writer
                 # of its configurations checks.
@@ -317,7 +319,8 @@ jobs:
                 contracts/*) areas+=" contracts $anvil production_secrets log_heads" ;;
                 # Each scenario's scripts, and the helpers they run.
                 scripts/dev-vault-deposits.sh | scripts/dev-checkpoints.sh | scripts/dev-monkey-emissions.sh \
-                  | scripts/dev-monkey-staking.sh | scripts/dev-launch-values.sh | scripts/dev-operator-election.sh \
+                  | scripts/dev-minter-released.sh | scripts/dev-monkey-staking.sh | scripts/dev-launch-values.sh \
+                  | scripts/dev-operator-election.sh \
                   | scripts/dev-staking-reads.sh | scripts/dev-seed-relay.sh | scripts/dev-operator-share.sh \
                   | scripts/dev-standby-operator.sh | scripts/dev-operator-handover.sh \
                   | scripts/dev-deposit-finality.sh | scripts/dev-withdrawals.sh | scripts/dev-key-lifecycle.sh \
@@ -620,6 +623,8 @@ jobs:
         run: ./scripts/dev-checkpoints.sh
       - name: Run the MONKEY emissions dev scenario
         run: ./scripts/dev-monkey-emissions.sh
+      - name: Run the minter's released emissions dev scenario
+        run: ./scripts/dev-minter-released.sh
       - name: Run the MONKEY staking dev scenario
         run: ./scripts/dev-monkey-staking.sh
       - name: Run the launch values dev scenario

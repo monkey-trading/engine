@@ -24,7 +24,7 @@ use engine_core::Fixed;
 use engine_core::awards::{Award, AwardApproval, AwardPaid, Severity};
 use engine_core::carry::CarryPart;
 use engine_core::command::{AdminCommand, Command};
-use engine_core::emissions::{EmissionSchedule, TokenUnits};
+use engine_core::emissions::TokenUnits;
 use engine_core::event::Event;
 use engine_core::operator_faults::Penalty;
 use engine_core::staking::UsdcUnits;
@@ -33,7 +33,7 @@ use k256::ecdsa::SigningKey;
 use serde_json::json;
 
 use super::chain::{operatorInEffectCall, setRotationCall};
-use super::node::{Node, carry_config, emission_budget};
+use super::node::{Node, carry_config, minter_schedule};
 use super::operator_share::{FLOOR_UNITS, TRADER_KEY, declare, next_epoch, round_trip};
 use super::parameter_votes::{
     FAST_WINDOW_SECS, NORMAL_WINDOW_SECS, NOTICE_MS, SET_EFFECTIVE_SECS, TTL_MS, adopted_set, propose, setCustodyCall,
@@ -73,12 +73,14 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
     let client = AccountId(trader.into());
 
     // 1. The timelock names the alpha's vault to the minter, and the operator initialises emissions at its
-    //    budget; the house holds the floor and the trader a million through the vault. The trader loses a round
+    //    budget and start, which the node's clock moves to; the house holds the floor and the trader a million
+    //    through the vault. The trader loses a round
     //    trip, claims its period's MONKEY from the minter against the alpha's accepted root, and loses again, so
     //    more waits unclaimed.
     let (minter, alpha_vault) = (chain.minter, chain.vault);
     chain.govern_each(vec![(minter, setVaultCall { next: alpha_vault }.abi_encode())]).await;
-    let schedule = EmissionSchedule { start_ms: node.clock.now_ms(), period_budget: emission_budget(&chain).await };
+    let schedule = minter_schedule(&chain).await;
+    node.advance_to(schedule.start_ms).await;
     let applied = (StatusCode::OK, json!({ "type": "admin_applied" }));
     assert_eq!(node.admin(&operator, AdminCommand::InitEmissions(schedule)).await, applied);
     chain.fund(None, U256::from(FLOOR_UNITS)).await;
@@ -276,11 +278,11 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
     crate::carry::write(&raised, &raised_path).unwrap();
     chain.carry = Some((alpha_vault, raised_path, at));
     let fresh = scratch_dir("vault-move-raised");
-    let budget = Some(emission_budget(&chain).await);
+    let schedule = Some(minter_schedule(&chain).await);
     // At the time the launch node started, before its staking start, so the raised entitlement alone refuses.
     let started_at = crate::clock::test_clock::TestClock::at(at);
     let refused =
-        crate::carry::boot::carried_parts(&carry_config(&chain, &fresh), budget, &started_at).await.unwrap_err();
+        crate::carry::boot::carried_parts(&carry_config(&chain, &fresh), schedule, &started_at).await.unwrap_err();
     assert!(format!("{refused:#}").contains("does not hold"), "{refused:#}");
     println!("PASS: the launch log replays and checks against the alpha's, and a raised entitlement is refused");
 }

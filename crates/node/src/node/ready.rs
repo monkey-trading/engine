@@ -1,6 +1,6 @@
 //! What a member's start reads before it connects for its turn's tail (#593): its sealed
 //! certificate, the registry's rotation switch, the checkpoint setup at the vault's finalized checkpoint with its anchor checked
-//! against the replica, the MONKEY emission budget and the staking config's match with the staking contract, the
+//! against the replica, the minter's emission schedule and the staking config's match with the staking contract, the
 //! schedule's governance record, the posted log heads, the generation the turn's
 //! keys are sealed in (a promotion's carried turn too), and a trusted time sample; the schedule's
 //! reassignments its own log check reads are read beside them (`member/turn/open.rs`, `member/promoted.rs`).
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::types::{AccountId, Millis};
 use tracing::{error, info};
 
@@ -41,8 +41,8 @@ pub(crate) struct Ready {
     pub setup: Option<Setup>,
     /// The replica's checkpoint at the vault's finalized seq, which the vault authenticated.
     pub anchor: Option<Checkpoint>,
-    /// The emission period budget the minter's MONKEY cap was derived from.
-    pub emission_budget: Option<TokenUnits>,
+    /// The emission schedule the minter was deployed with: its period budget and start.
+    pub minter_schedule: Option<EmissionSchedule>,
     /// The staking contract's immutable epoch and cooldown, with one configured: the final replica's
     /// staking config is checked against them before the member serves, with no read of the chain.
     pub staking_terms: Option<ContractTerms>,
@@ -101,7 +101,7 @@ impl Ready {
     /// - the registry's rotation switch is off, or names another API hostname (see `check_rotation`)
     /// - the checkpoint setup fails, the replica does not retain the vault's finalized checkpoint, or
     ///   the vault does not authenticate it (see `Poster::startup`)
-    /// - the emission budget cannot be read or differs from the log's (see `emission_preflight`)
+    /// - the minter's emission schedule cannot be read or differs from the log's (see `emission_preflight`)
     /// - the posted log heads cannot be read, or no trusted time sample can be taken
     pub(crate) async fn read(
         cfg: &NodeConfig,
@@ -130,7 +130,7 @@ impl Ready {
             })?),
             None => None,
         };
-        let emission_budget = match &setup {
+        let minter_schedule = match &setup {
             Some(setup) => {
                 setup.poster.startup(anchor.as_ref()).await.context("checking the vault's anchor")?;
                 Some(emission_preflight(cfg, &setup.poster, replica.engine().emissions()).await?)
@@ -143,7 +143,7 @@ impl Ready {
         Ok(Self {
             setup,
             anchor,
-            emission_budget,
+            minter_schedule,
             staking_terms,
             governance_record,
             heads,
@@ -213,7 +213,7 @@ impl Ready {
             })?),
             None => None,
         };
-        let emission_budget = match &setup {
+        let minter_schedule = match &setup {
             Some(setup) => {
                 let fixed = (promotion.checkpoint_seq, promotion.checkpoint_root);
                 setup.poster.startup_promoted(anchor.as_ref(), fixed).await.context("checking the vault's anchor")?;
@@ -228,7 +228,7 @@ impl Ready {
         Ok(Self {
             setup,
             anchor,
-            emission_budget,
+            minter_schedule,
             staking_terms,
             governance_record,
             heads,
