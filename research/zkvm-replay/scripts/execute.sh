@@ -17,10 +17,12 @@ for witness in "$witnesses"/$pattern.bin; do
       risc0) host=risc0; elf="$target/risc0/riscv32im-risc0-zkvm-elf/release/zkreplay-guest-risc0" ;;
       *) host=sp1; elf="$target/$zkvm/riscv64im-succinct-zkvm-elf/release/zkreplay-guest-$zkvm" ;;
     esac
-    if line="$(RUST_LOG=error "$target/host-$host/release/zkreplay-host-$host" execute "$elf" "$witness" 2>/dev/null)"; then
+    # Run from the witness root, so the record names the witness as <book>/<file> and no local path.
+    if line="$(cd "$(dirname "$witnesses")" && RUST_LOG=error "$target/host-$host/release/zkreplay-host-$host" execute "$elf" \
+      "$(basename "$witnesses")/$(basename "$witness")" 2>/dev/null)"; then
       echo "$line" | sed "s/\"zkvm\":\"$host\"/\"zkvm\":\"$zkvm\"/" >> "$out"
     else
-      printf '{"zkvm":"%s","witness":"%s","failed":true}\n' "$zkvm" "$witness" >> "$out"
+      printf '{"zkvm":"%s","witness":"%s/%s","failed":true}\n' "$zkvm" "$(basename "$witnesses")" "$(basename "$witness")" >> "$out"
     fi
   done
 done
