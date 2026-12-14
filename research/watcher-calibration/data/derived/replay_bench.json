@@ -1,0 +1,29 @@
+{
+ "10x": {
+  "checkpoints": 925,
+  "commands": 923569,
+  "commands_per_s": 14576.5,
+  "cpu_s": 84.9,
+  "runs": 2,
+  "seals": "RunEnds",
+  "seconds": 63.4
+ },
+ "launch": {
+  "checkpoints": 625,
+  "commands": 623978,
+  "commands_per_s": 25090.5,
+  "cpu_s": 34.7,
+  "runs": 2,
+  "seals": "RunEnds",
+  "seconds": 24.9
+ },
+ "launch_every_seal": {
+  "checkpoints": 625,
+  "commands": 623978,
+  "commands_per_s": 25231.0,
+  "cpu_s": 77.2,
+  "runs": 1,
+  "seals": "Every(ReplayWorkers(4))",
+  "seconds": 24.7
+ }
+}

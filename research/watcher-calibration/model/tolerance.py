@@ -1,0 +1,156 @@
+"""Each class's price tolerance, from how far honest quotes sit from what an observer and a voter can check.
+
+`derive/quotes.py` gives each vantage point's distance from the node's logged quotes at the same stamps, and
+`derive/references.py` each logged quote's distance outside its source's published trade range for each window.
+Both are honest distances: the node logged what the venues sent. A rule's tolerance must exceed the largest honest
+distance it sees, or an honest quote fails a vote; the room a skewed quote gets is that tolerance plus the half of
+the range it can sit beyond. Hours are split into the cap study's strata by their Parkinson volatility against the
+rogue-operator study's year of BTC-USD, ETH-USD and SOL-USD candles (`research/rogue-operator/data/derived/sample.json`):
+the calm half and the top 1%.
+"""
+
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+SAMPLE = Path(__file__).resolve().parents[2] / "rogue-operator" / "data" / "derived" / "sample.json"
+QUANTILES = (0.5, 0.99, 0.999, 0.9999)
+SYMBOLS = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
+
+
+def quantile(hist: np.ndarray, bins: np.ndarray, q: float) -> float:
+    n = hist.sum()
+    if n == 0:
+        return math.nan
+    i = int(np.searchsorted(np.cumsum(hist), q * n, side="left"))
+    return round(float(bins[i + 1]), 2)
+
+
+def largest(hist: np.ndarray, bins: np.ndarray) -> float:
+    nonzero = np.nonzero(hist)[0]
+    return round(float(bins[nonzero[-1] + 1]), 2) if len(nonzero) else math.nan
+
+
+def strata(path: Path = SAMPLE) -> dict[str, list[tuple[float, float]]]:
+    sample = json.loads(path.read_text())
+    return {m: [(s["vol_from"], s["vol_to"]) for s in v["strata"]] for m, v in sample["markets"].items()}
+
+
+def stratum_of(vol: float, edges: list[tuple[float, float]]) -> int | None:
+    """The stratum whose volatility range holds `vol`; the year's strata are contiguous and ascending."""
+    if not math.isfinite(vol):
+        return None
+    for i, (_, hi) in enumerate(edges):
+        if vol <= hi:
+            return i
+    return len(edges) - 1
+
+
+def hour_strata(refs) -> dict[tuple[str, str], int]:
+    edges = strata()
+    out = {}
+    for key, vol in zip(refs["vol_keys"], refs["vol"]):
+        symbol, hour = str(key).split("|")
+        s = stratum_of(float(vol), edges[SYMBOLS[symbol]])
+        if s is not None:
+            out[(symbol, hour)] = s
+    return out
+
+
+def group(keys, arrays, stratum_by_hour, symbol_at: int):
+    """Sums each array's rows over hours, by the key without its hour and by the hour's stratum: `all`, `calm`
+    (the quietest half of the year's hours) and `top 1%`."""
+    out = defaultdict(lambda: [np.zeros(a.shape[1], dtype=np.int64) for a in arrays])
+    for i, key in enumerate(keys):
+        parts = str(key).split("|")
+        head, hour, symbol = tuple(parts[:-1]), parts[-1], parts[symbol_at]
+        s = stratum_by_hour.get((symbol, hour))
+        for band in ("all", "calm" if s == 0 else None, "top 1%" if s == 4 else None):
+            if band is None:
+                continue
+            for j, a in enumerate(arrays):
+                out[head + (band,)][j] += a[i]
+    return out
+
+
+def summarise(quotes_path: Path, references_path: Path) -> dict:
+    q = np.load(quotes_path)
+    r = np.load(references_path)
+    bins = q["bins"]
+    by_hour = hour_strata(r)
+    observers = []
+    for key, (hist, counts) in sorted(group(q["keys"], [q["hist"], q["counts"]], by_hour, 1).items()):
+        vantage, symbol, source, band = key
+        row = {"vantage": vantage, "symbol": symbol, "source": source, "hours": band,
+               "quotes": int(counts[0]), "exact": int(counts[1]), "no_view": int(counts[2]),
+               "largest": largest(hist, bins)}
+        row.update({f"p{q_ * 100:g}": quantile(hist, bins, q_) for q_ in QUANTILES})
+        observers.append(row)
+    rules = []
+    for key, (hist, room, counts) in sorted(group(r["keys"], [r["hist"], r["room"], r["counts"]], by_hour, 0).items()):
+        symbol, source, rule, band = key
+        row = {"symbol": symbol, "source": source, "rule": rule, "hours": band, "quotes": int(counts[0]),
+               "empty": int(counts[1]), "empty_share": counts[1] / counts[0] if counts[0] else math.nan,
+               "largest_outside": largest(hist, bins), "p99.99_outside": quantile(hist, bins, 0.9999),
+               "median_room": quantile(room, bins, 0.5), "p99_room": quantile(room, bins, 0.99)}
+        rules.append(row)
+    return {"observers": observers, "rules": rules, "proposal": propose(rules),
+            "aggregate": {flow: aggregate(r, scale=scale) for flow, scale in (("launch", 1.0), ("10x", 10.0))},
+            "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())}}
+
+
+def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
+    """Crypto's tolerance: of the trade-range rules whose windows are empty for at most `max_empty` of quotes in
+    every market and source, the one leaving a skew the least room (its tolerance plus the median room), its
+    tolerance the largest honest distance outside the range, rounded up to a whole bp."""
+    best = None
+    for rule in sorted({r["rule"] for r in rules}):
+        rows = [r for r in rules if r["rule"] == rule and r["hours"] == "all" and r["quotes"]]
+        if not rows or any(r["empty_share"] > max_empty for r in rows):
+            continue
+        tolerance = math.ceil(max(r["largest_outside"] for r in rows))
+        room = round(tolerance + max(r["median_room"] for r in rows), 2)
+        if best is None or room < best[2]:
+            best = (rule, tolerance, room)
+    if best is None:
+        return {}
+    return {"crypto": float(best[1]), "crypto_rule": best[0], "crypto_room_bps": best[2]}
+
+
+def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
+    """Each crypto market's client fills an hour at `scale` times launch flow, from the rogue-operator study's fill
+    sizes on the cap study's flow (`research/rogue-operator/model/flow.py`)."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[2] / "rogue-operator" / "model" / "flow.py"
+    spec = importlib.util.spec_from_file_location("rogue_flow", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return {m.split("-")[0]: f.fills_per_second * 3600 for m, f in module.market_flows(scale).items()}
+
+
+def aggregate(refs, rule: str = "trades±2s", z: float = 6.0, scale: float = 1.0) -> dict:
+    """The skew an hourly test of the index at clients' fills catches, by market: the larger of the honest hourly
+    mean distance from the median trade (which carries whatever the venues' trades and books share within an hour)
+    and `z` standard errors of a mean over the hour's fills."""
+    pooled = defaultdict(lambda: np.zeros(3))
+    hourly = defaultdict(list)
+    for key, b in zip(refs["keys"], refs["bias"]):
+        symbol, source, r, hour = str(key).split("|")
+        if r != rule or b[0] == 0:
+            continue
+        pooled[symbol] += b
+        hourly[symbol].append(b[1] / b[0])
+    fills = fills_per_hour(scale)
+    out = {}
+    for symbol, (n, s, ss) in sorted(pooled.items()):
+        mean = s / n
+        sd = math.sqrt(max(ss / n - mean * mean, 0.0))
+        noise = z * sd / math.sqrt(fills[symbol])
+        honest = max(abs(m) for m in hourly[symbol])
+        out[symbol] = {"quotes": int(n), "sd_bps": sd, "largest_hourly_mean_bps": honest,
+                       "fills_per_hour": fills[symbol], "z_noise_bps": noise, "catches_bps": max(honest, noise)}
+    return out

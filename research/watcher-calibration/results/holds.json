@@ -1,0 +1,9 @@
+{
+ "hold_h": {
+  "availability": 0.015,
+  "price": 24.0,
+  "replay": 15.066666666666666
+ },
+ "interval_commands": 104400.0,
+ "withdrawals_per_day": 16300000.0
+}

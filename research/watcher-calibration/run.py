@@ -1,0 +1,323 @@
+"""Runs the watcher calibration's stages, each writing its tables to `results/`.
+
+Usage (from a virtualenv with requirements.txt, in this directory):
+    python -I run.py <stage> [...]
+
+Stages:
+    chain       publication and checkpoint costs on Arbitrum One     data/derived/chain_measure.json
+    window      the window and cap against N watchers (Monte Carlo)   data/derived/replay_bench.json
+    holds       bonds against griefing
+    watchers    a watcher's costs against slashed-collateral rewards
+    vote        corrupting the staker vote against what it takes
+    tolerance   each class's honest quote distance, by vantage point   data/derived/quotes.npz, references.npz
+    skew        what a skew just inside each tolerance takes          results/tolerance.json
+    report      results/report.md and results/proposal.toml
+    all         every stage in that order
+
+Every stage reads only committed files and needs no network. The Monte Carlo is seeded, so a second run writes
+the same files.
+"""
+
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from model import chain, holds, skew, vote, watchers, window  # noqa: E402
+from model import flow  # noqa: E402
+
+DERIVED = HERE / "data" / "derived"
+RESULTS = HERE / "results"
+
+# The vault's USDC: the house's liquidity floor (`ops/runbooks/production-deployment.toml`) and its clients'
+# balances, taken as the $45.4M of USDC the cap calibration's reference venue held at the flow that study carries
+# over (`research/cap-calibration/README.md`), ten times that at ten times launch flow.
+LIQUIDITY_FLOOR = 30_500_000
+CLIENT_BALANCES = 45_360_000
+FLOWS = {"launch": 1.0, "10x": 10.0}
+# The log's commands a second at launch flow and ten times it (`ops/runbooks/sev-snp-host.md`).
+COMMANDS_PER_S = {"launch": 87.0, "10x": 263.0}
+# The house's distributions a day: the launch-cap study's retained-NAV runs, tier 0 on target flow to tier 3 on
+# current flow (`research/launch-caps/README.md`, "Retained NAV and the honest share").
+DISTRIBUTIONS_PER_DAY = {"low": 68.0e6 / 90, "high": 548e6 / 90}
+WINDOWS_MIN = (10, 15, 30, 60, 120, 240, 480)
+CAPS = (0.05, 0.10, 0.20, 0.33)
+INTERIM_TOLERANCE_BPS = {"crypto": 25.0, "fx": 5.0, "index": 10.0, "commodity": 10.0, "equity": 10.0}
+
+
+def vault(flow_name: str) -> float:
+    return LIQUIDITY_FLOOR + CLIENT_BALANCES * FLOWS[flow_name]
+
+
+def write_csv(name: str, rows: list[dict]):
+    RESULTS.mkdir(exist_ok=True)
+    keys = list(rows[0])
+    with (RESULTS / name).open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=keys, lineterminator="\n")
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: (f"{v:.6g}" if isinstance(v, float) else v) for k, v in r.items()})
+
+
+def write_json(name: str, data):
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS / name).write_text(json.dumps(data, indent=1, sort_keys=True, default=float) + "\n")
+
+
+def eth_usd() -> float:
+    """ETH-USD's index when the gas was read: the recording node's logged mean of Coinbase and Kraken, written by
+    `chain/measure.py`'s caller into the measurement beside the prices."""
+    return float(json.loads((DERIVED / "chain_measure.json").read_text())["eth_usd"])
+
+
+def stage_chain():
+    f = chain.fit(DERIVED / "chain_measure.json")
+    eth = eth_usd()
+    base_fee = f.one["base_fee_wei"]
+    rows = []
+    # A range of #1666's interim size, 1,000 commands or 1 MB, and a whole checkpoint interval at launch flow.
+    for label, entries, entry_bytes in (
+        ("range: 1,000 commands of 800 bytes", 1000, 800),
+        ("range: 1 MB of 800-byte commands", 1250, 800),
+        ("interval: 20 minutes at launch flow", int(87 * 1200), 800),
+        ("interval: 20 minutes at 10x flow", int(263 * 1200), 800),
+    ):
+        g = chain.publication_gas(f, entry_bytes, entries)
+        for congestion in (1, 10, 100):
+            rows.append({"what": label, "congestion": congestion, **g,
+                         "usd": chain.dollars(g["gas"] * congestion, base_fee, eth)})
+    for hybrid in (False, True):
+        for v3 in (False, True):
+            g = chain.checkpoint_gas(f, hybrid, v3)
+            label = f"checkpoint {'v3' if v3 else 'v2'} {'hybrid' if hybrid else 'ECDSA'}"
+            for congestion in (1, 10, 100):
+                rows.append({"what": label, "congestion": congestion, "transactions": 1,
+                             "calldata_bytes": g["calldata_bytes"], "execution_gas": g["execution_gas"],
+                             "data_gas": g["data_gas"], "gas": g["gas"],
+                             "usd": chain.dollars(g["gas"] * congestion, base_fee, eth)})
+    write_csv("chain.csv", rows)
+    write_json("chain.json", {"fit": {k: v for k, v in f.__dict__.items() if k != "one"}, "one": f.one, "eth_usd": eth,
+                              "max_tx_gas_limit": f.one["max_tx_gas_limit"],
+                              "speed_limit_per_second": f.one["speed_limit_per_second"]})
+
+
+def replay_rates() -> dict[str, float]:
+    """The replay's rate at launch scale on launch flow's log and on ten times it (`derive/replay.py`)."""
+    bench = json.loads((DERIVED / "replay_bench.json").read_text())
+    return {name: float(bench[name]["commands_per_s"]) for name in FLOWS}
+
+
+WATCHER_SETS = {
+    # Two independent watchers, each on three of five chain providers: the launch's least.
+    "2 watchers, 3 providers each": (2, "failover"),
+    "3 watchers, 3 providers each": (3, "failover"),
+    "1 watcher, 3 providers": (1, "failover"),
+    "2 watchers, one shared provider": (2, "shared"),
+    "3 watchers, one shared provider": (3, "shared"),
+    "2 watchers, a provider each": (2, "independent"),
+}
+
+
+def stage_window(attacks: int = 2_000_000, horizon_years: float = 5000):
+    rates = replay_rates()
+    rows, summary = [], {}
+    for set_name, (n, kind) in WATCHER_SETS.items():
+        ws, providers = window.provider_setups(n, kind)
+        for fault, grace in (("proof or replay", 0.0), ("availability", 300.0)):
+            for flow_name in FLOWS:
+                measured = rates[flow_name]
+                for replay_name, replay_per_s in (("measured", measured), ("a fifth of it", measured / 5)):
+                    if fault == "availability" and replay_name != "measured":
+                        continue
+                    setup = window.Setup(ws, providers, grace_s=grace, commands_per_s=COMMANDS_PER_S[flow_name],
+                                         replay_per_s=replay_per_s)
+                    for timing in ("random", "provider_outage"):
+                        landings, _ = window.simulate(setup, None, horizon_years, attacks, seed=1683, timing=timing)
+                        for w_min in WINDOWS_MIN:
+                            missed = landings >= w_min * 60
+                            for cap in CAPS:
+                                take = window.take(landings, w_min * 60, cap, vault(flow_name))
+                                rows.append({
+                                    "watchers": set_name, "fault": fault, "flow": flow_name, "replay": replay_name,
+                                    "timing": timing, "window_min": w_min, "cap": cap, "attacks": len(landings),
+                                    "p_missed": float(missed.mean()),
+                                    "p_past_a_day": float((landings >= window.DAY_S).mean()),
+                                    "mean_take": float(take.mean()),
+                                    "p999_take": float(np.quantile(take, 0.999)),
+                                })
+    write_csv("window.csv", rows)
+    daily = reference_withdrawals()
+    delays = [{"cap": cap, **window.honest_delays(daily, vault("launch"), cap)} for cap in CAPS + (0.5,)]
+    write_csv("window_honest_delays.csv", delays)
+    write_json("window.json", {"replay_per_s": rates, "vault": {k: vault(k) for k in FLOWS},
+                               "reference_withdrawals": daily})
+
+
+def reference_withdrawals() -> list[float]:
+    """The cap calibration's reference venue's withdrawals on each of its full days
+    (`research/cap-calibration/data/derived/papertrade_daily.csv`)."""
+    with (flow.CAP_STUDY / "papertrade_daily.csv").open() as fh:
+        return [float(r["withdrawals_usd"]) for r in csv.DictReader(fh) if r["full_day"] == "True"]
+
+
+def stage_holds():
+    interval = COMMANDS_PER_S["launch"] * 1200
+    hold = {
+        # A 1 MB range is 1.1 MB of calldata once ABI-encoded (`chain.publication_gas`).
+        "availability": holds.availability_hold_s(1_100_100),
+        "price": holds.vote_hold_s(),
+        "replay": holds.replay_hold_s(interval),
+    }
+    interim = {"availability": 5_000.0, "price": 25_000.0, "replay": 25_000.0}
+    rows = []
+    for flow_name, scale in FLOWS.items():
+        withdrawals = WITHDRAWALS_PER_DAY * scale
+        for dist_name, dist in DISTRIBUTIONS_PER_DAY.items():
+            for flow_loss in (0.1, 0.25, 0.5):
+                for kind, h in hold.items():
+                    c = holds.hold_cost(h, withdrawals, dist * scale, flow_loss, time_value_per_year=0.10)
+                    rows.append({"flow": flow_name, "distributions": dist_name, "flow_loss": flow_loss, "kind": kind,
+                                 "hold_h": h / 3600, "interim_bond": interim[kind], **c,
+                                 "bond_to_match": c["total"]})
+    write_csv("holds.csv", rows)
+    bought = []
+    kinds = [holds.Kind(k, interim[k], hold[k]) for k in hold]
+    bond_sets = {
+        "interim": kinds,
+        "proposed": [holds.Kind(k, PROPOSED_BONDS[k], hold[k], PROPOSED_INCONCLUSIVE_FORFEIT) for k in hold],
+    }
+    for bonds, set_kinds in bond_sets.items():
+        for budget in (1e5, 1e6, 1e7, 1e8):
+            for inconclusive in (False, True):
+                for max_multiple in (math.inf, 32, 8):
+                    held, spent, count = holds.bought_hold(set_kinds, budget, inconclusive, max_multiple)
+                    bought.append({"bonds": bonds, "budget": budget, "inconclusive_votes": inconclusive,
+                                   "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
+                                   **{f"n_{k}": v for k, v in count.items()}})
+    write_csv("holds_bought.csv", bought)
+    sustained = [{"kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
+                 for k in kinds for h, s in [holds.sustained_hold_per_year(k)]]
+    write_csv("holds_sustained.csv", sustained)
+    inflation = [{"kind": k.name, "multiple": m, "cost": holds.inflation_cost(k, m), "bond_then": k.bond * m}
+                 for k in kinds for m in (8, 32, 128, 1024)]
+    write_csv("holds_inflation.csv", inflation)
+    write_json("holds.json", {"hold_h": {k: v / 3600 for k, v in hold.items()}, "interval_commands": interval,
+                              "withdrawals_per_day": WITHDRAWALS_PER_DAY})
+
+
+# The bonds this study proposes (`results/proposal.toml`): each at least the house's loss over one hold at the low
+# distributions and a tenth of flow lost, and availability's at the interim, past the publication's gas.
+PROPOSED_BONDS = {"availability": 5_000.0, "price": 100_000.0, "replay": 50_000.0}
+PROPOSED_INCONCLUSIVE_FORFEIT = 0.5
+
+# The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`).
+WITHDRAWALS_PER_DAY = 16.3e6
+
+
+def stage_watchers():
+    rows = []
+    for name, costs in (("crypto only", watchers.CRYPTO_ONLY), ("every class", watchers.EVERY_CLASS)):
+        for faults in (0.0, 0.1, 0.5, 1.0, 4.0):
+            for competitors in (1, 3, 10):
+                reward = watchers.break_even_reward(costs, faults, competitors)
+                row = {"watcher": name, "cost_per_year": costs.per_year, "faults_per_year": faults,
+                       "competitors": competitors, "break_even_reward": reward}
+                for price in (0.001, 0.01, 0.1):
+                    row[f"self_bond_monkey_at_{price}"] = watchers.break_even_self_bond_monkey(costs, faults, competitors, price)
+                rows.append(row)
+    write_csv("watchers.csv", rows)
+    write_json("watchers.json", {"cover": {n: watchers.operator_cover(watchers.EVERY_CLASS, n) for n in (1, 2, 3)},
+                                 "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year,
+                                                   "every class": watchers.EVERY_CLASS.per_year}})
+
+
+def stage_vote():
+    rows = []
+    rules = {
+        "majority 1/2, quorum 20%": vote.Rules(0.20, 0.5, 0.10),
+        "majority 2/3, quorum 20%": vote.Rules(0.20, 2 / 3, 0.10),
+        "majority 1/2, quorum 10%": vote.Rules(0.10, 0.5, 0.10),
+        "majority 1/2, quorum 30%": vote.Rules(0.30, 0.5, 0.10),
+        "majority 1/2, quorum 20%, slash 25%": vote.Rules(0.20, 0.5, 0.25),
+    }
+    for flow_name in FLOWS:
+        take = vault(flow_name)
+        for rule_name, r in rules.items():
+            for owner in (0.0, 0.25, 0.51):
+                for other in (0.1, 0.3):
+                    for liquidity_share in (0.02, 0.10):
+                        for crash in (0.2, 0.5):
+                            e = vote.Electorate(1e8, owner, other, 1e8 * liquidity_share)
+                            row = {"flow": flow_name, "take": take, "rules": rule_name, "owner_share": owner,
+                                   "other_turnout": other, "honest_turnout": e.honest_turnout,
+                                   "pool_share": liquidity_share, "crash": crash,
+                                   "block_share": vote.weight_to_block(e, r), "strike_share": vote.weight_to_strike(e, r)}
+                            for internalised in (False, True):
+                                row[f"staked_needed_{'internalised' if internalised else 'atomistic'}"] = \
+                                    vote.staked_value_needed(take, e, r, crash, internalised)
+                            rows.append(row)
+    write_csv("vote.csv", rows)
+
+
+def stage_tolerance():
+    from model import tolerance
+
+    write_json("tolerance.json", tolerance.summarise(DERIVED / "quotes.npz", DERIVED / "references.npz"))
+
+
+def stage_skew():
+    path = RESULTS / "tolerance.json"
+    proposal = json.loads(path.read_text()).get("proposal", {}) if path.exists() else {}
+    candidates = {"interim": INTERIM_TOLERANCE_BPS}
+    if "crypto" in proposal:
+        # A quote passes anywhere within the tolerance of its window's trade range, so the skew it can carry is the
+        # tolerance plus the range's far edge from the venues' price, taken at its median.
+        candidates["proposed per-quote rule"] = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
+    aggregate = json.loads(path.read_text()).get("aggregate", {}).get("launch", {}) if path.exists() else {}
+    if aggregate:
+        # An hourly test of the index at clients' fills, each crypto market at the largest skew it misses there.
+        candidates["hourly fill test"] = {**INTERIM_TOLERANCE_BPS,
+                                          "crypto": max(a["catches_bps"] for a in aggregate.values()),
+                                          **{f"{s}-USD": a["catches_bps"] for s, a in aggregate.items()}}
+    rows = []
+    for name, tol in candidates.items():
+        for flow_name, scale in FLOWS.items():
+            skim = skew.skim_per_day(tol, scale)
+            own = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR)
+            stressed = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR, stressed=True)
+            for c in flow.CLASSES:
+                rows.append({"tolerance": name, "flow": flow_name, "class": c, "skew_bps": tol.get(c, 0.0),
+                             "skim_per_day": skim[c], "own_round_trips_per_day": own[c],
+                             "own_round_trips_level_2_per_day": stressed[c]})
+    write_csv("skew.csv", rows)
+
+
+STAGES = {"chain": stage_chain, "window": stage_window, "holds": stage_holds, "watchers": stage_watchers,
+          "vote": stage_vote, "tolerance": stage_tolerance, "skew": stage_skew}
+
+
+def main():
+    names = sys.argv[1:] or ["all"]
+    for name in names:
+        if name == "all":
+            for stage in STAGES.values():
+                stage()
+            from model import report
+
+            report.main(RESULTS)
+        elif name == "report":
+            from model import report
+
+            report.main(RESULTS)
+        else:
+            STAGES[name]()
+
+
+if __name__ == "__main__":
+    main()

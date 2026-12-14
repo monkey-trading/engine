@@ -1,0 +1,13 @@
+kind,multiple,cost,bond_then
+availability,8,35000,40000
+availability,32,155000,160000
+availability,128,635000,640000
+availability,1024,5.115e+06,5.12e+06
+price,8,175000,200000
+price,32,775000,800000
+price,128,3.175e+06,3.2e+06
+price,1024,2.5575e+07,2.56e+07
+replay,8,175000,200000
+replay,32,775000,800000
+replay,128,3.175e+06,3.2e+06
+replay,1024,2.5575e+07,2.56e+07
