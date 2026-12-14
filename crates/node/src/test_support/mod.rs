@@ -21,7 +21,8 @@ pub use copy::copy_dir;
 pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtures, sequencer_config_on};
 pub use events::every_event;
 pub use journal::{
-    end_with_mac, final_checkpoint, forge_command, is_journal, last_written, sealed_ticks, without_journal,
+    assert_checkpoints_follow_their_signers_commands, end_with_mac, final_checkpoint, forge_command, is_journal,
+    last_written, sealed_ticks, without_journal,
 };
 pub use operator::{
     DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,
@@ -30,9 +31,9 @@ pub use ports::quiet_addr;
 pub use readers::{marks_reader, stats};
 pub use rewrite::{
     cut_after_checkpoint, drop_last_checkpoint, drop_last_checkpoint_domain, plant_signer_entry,
-    plant_signer_entry_before, plant_signer_entry_before_entry, replace_last_seal, respell_first_seal, rewrite_command,
-    rewrite_last_checkpoint_signer, strip_journal, strip_last_checkpoint_seal, strip_seals, substitute_pq_key,
-    swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
+    plant_signer_entry_before, plant_signer_entry_before_entry, replace_last_seal, resign_checkpoint,
+    respell_first_seal, rewrite_command, rewrite_last_checkpoint_signer, strip_journal, strip_last_checkpoint_seal,
+    strip_seals, substitute_pq_key, swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
 pub use staking_rpc::staking_rpc;

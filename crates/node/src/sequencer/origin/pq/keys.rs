@@ -59,7 +59,8 @@ impl Cover {
         Ok(())
     }
 
-    /// Holds `key` as a candidate for `signer`, as its newest, unless `signer` has a key adopted.
+    /// Holds `key` as a candidate for `signer`, as its newest, unless `signer` has a key adopted; past `CANDIDATES`, one
+    /// gives way (`evicted`).
     fn take_candidate(&mut self, signer: AccountId, key: PqPublicKey) {
         if self.keys.contains_key(&signer) {
             return;
@@ -67,7 +68,8 @@ impl Cover {
         self.candidates.retain(|held| *held != (signer, key.clone()));
         self.candidates.push_back((signer, key));
         if self.candidates.len() > CANDIDATES {
-            self.candidates.pop_front();
+            let signers: Vec<AccountId> = self.candidates.iter().map(|(by, _)| *by).collect();
+            self.candidates.remove(evicted(&signers));
         }
     }
 
@@ -79,6 +81,14 @@ impl Cover {
             self.keys.insert(signer, key);
         }
     }
+}
+
+/// Which of the candidates waiting, by their signers `signers`, oldest first, gives way once more than `CANDIDATES` wait:
+/// the oldest whose signer has a newer one waiting, else the oldest. A flood of one signer's lines then takes only that
+/// signer's own older candidates, never another signer's newest. It reads the entries alone, never an expectation, so
+/// the fold and every replay of a log, whatever it expects, hold the same candidates (`Fold::entry`).
+pub(crate) fn evicted(signers: &[AccountId]) -> usize {
+    (0..signers.len()).find(|at| signers[at + 1..].contains(&signers[*at])).unwrap_or(0)
 }
 
 /// Whether `key` meets `expected`, the identity expected of `signer` from outside the log: the expected key itself,

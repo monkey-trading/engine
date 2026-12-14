@@ -80,6 +80,7 @@ async fn handed_over(name: &str, start: fn(&std::path::Path, usize) -> TestSeque
     assert_eq!(log_entries(&predecessor), written, "the predecessor's copy holds the successor's log");
     let first = written.get(handed.len()).expect("the successor appended");
     assert!(matches!(first, LogEntry::Command(_)), "the start's first entry is a command: {first:?}");
+    crate::test_support::assert_checkpoints_follow_their_signers_commands(&written);
     let first_seal = written[handed.len()..].iter().find_map(|entry| match entry {
         LogEntry::Pq(seal) => Some(seal.seq),
         _ => None,

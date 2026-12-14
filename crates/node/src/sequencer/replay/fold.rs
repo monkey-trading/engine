@@ -182,7 +182,8 @@ impl Fold {
                     candidates.retain(|held| *held != (signer.signer, key.clone()));
                     candidates.push((signer.signer, key));
                     if candidates.len() > crate::sequencer::origin::pq::CANDIDATES {
-                        candidates.remove(0);
+                        let signers: Vec<AccountId> = candidates.iter().map(|(by, _)| *by).collect();
+                        candidates.remove(crate::sequencer::origin::pq::evicted(&signers));
                     }
                 }
                 Ok(())

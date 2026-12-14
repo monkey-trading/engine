@@ -282,6 +282,68 @@ async fn a_restart_refuses_a_line_planted_before_its_sealed_end_after_the_walk()
     assert!(refused.to_string().contains("does not verify"), "{refused}");
 }
 
+/// A promoted member's restart holds a checkpoint its own key signed to its runs whatever signer the line names: a host
+/// that put the outgoing signer's name on it, its signature made again under that signer's key, leaves the MAC after
+/// it, which binds the renamed line, failing in a run of the member's writes, at the walk before the replay reads the
+/// log and in the replica's read of a log the host renamed it in after the walk.
+#[tokio::test]
+async fn a_restart_refuses_its_own_checkpoint_put_under_the_outgoing_signers_name() {
+    use crate::log::journal::frontier::{Anchors, Own, authenticate_end, recover_tail};
+    let dir = scratch_dir("promoted-restart-renamed-checkpoint");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    let (signer, key) = sealed_copy(&log).await;
+    let vault = log_entries(&log).into_iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let vault = vault.expect("the outgoing signer's last checkpoint");
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let promoted = std::sync::Arc::new(keys.signing_for_test());
+    let own = AccountId(promoted.address());
+    let follower = expecting(&log, Some(key.clone()));
+    let end = sealed_end(&follower);
+    let parent =
+        crate::log::CheckpointParent { has_checkpoint: true, seq: vault.seq, root: vault.root.parse().unwrap() };
+    let replayed = follower.into_promoted_log(Some(parent), own, None).unwrap();
+    // Batches of the promoted key's own, its checkpoints among them, each ending with its MAC.
+    let node = TestSequencer::promoted(&log, replayed, promoted.clone(), parent);
+    for _ in 0..7 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let entries = log_entries(&log);
+    crate::test_support::assert_checkpoints_follow_their_signers_commands(&entries);
+    let renamed = (0..entries.len()).rev().find_map(|at| match &entries[at] {
+        LogEntry::Checkpoint(checkpoint)
+            if checkpoint.signer.parse::<AccountId>().ok() == Some(own)
+                && entries[at..].iter().any(|entry| matches!(entry, LogEntry::Command(_))) =>
+        {
+            Some(checkpoint.seq)
+        }
+        _ => None,
+    });
+    let renamed = renamed.expect("a checkpoint of the promoted key's that a command of its follows");
+    let journal = promoted.journal_mac_key();
+    let walk = Own { key: &journal, signer: own, pq: promoted.pq_public_key(), domain: DOMAIN };
+    let anchors = Anchors { checkpoints: vec![(vault.seq, vault.root.parse().unwrap())], ..Anchors::default() };
+    let anchors = Anchors { named: Some(end.seq), ends: ends_of(&end), ..anchors };
+    // Renamed before the start: the walk cuts it.
+    let before_walk = dir.join("renamed-before-walk");
+    crate::test_support::copy_dir(&log, &before_walk);
+    let forged = crate::test_support::resign_checkpoint(&before_walk, renamed, &EnclaveKey::test_key(), None);
+    assert!(recover_tail(&before_walk, &walk, &anchors).unwrap().is_some(), "the walk cuts back past the renamed line");
+    assert!(!log_entries(&before_walk).contains(&LogEntry::Checkpoint(forged)), "the renamed checkpoint is gone");
+    // Renamed after the walk: the replica's read refuses it.
+    assert_eq!(recover_tail(&log, &walk, &anchors).unwrap(), None, "the frontier keeps the honest copy");
+    crate::test_support::resign_checkpoint(&log, renamed, &EnclaveKey::test_key(), None);
+    let expects = vec![(own, Some(promoted.pq_public_key().clone())), (signer, Some(key))];
+    let unheld = restarted(&log, own, expects.clone(), None).expect("the copy replays");
+    authenticate_end(&read_end(&unheld), &walk, &anchors).expect("a read holding no journal ends on a MAC of its own");
+    let held = restarted(&log, own, expects, Some(journal_of(&promoted, &end))).expect("the copy replays");
+    let refused = authenticate_end(&read_end(&held), &walk, &anchors).unwrap_err();
+    assert!(refused.to_string().contains("does not verify"), "{refused}");
+}
+
 /// The replica a promoted member's restart builds of the copy in `dir`, which the test key's signer and then
 /// `promoted` sealed, expecting the identities in `expects` and holding its own writes to `journal`.
 /// Error cases:
@@ -302,7 +364,8 @@ fn restarted(
 /// The journal a restart of the member `promoted` made holds its writes from the sealed `end` on to.
 fn journal_of(promoted: &EnclaveKey, end: &crate::tee::keys::SealedEnd) -> crate::log::journal::frontier::OwnJournal {
     let (key, signer) = (promoted.journal_mac_key(), AccountId(promoted.address()));
-    crate::log::journal::frontier::OwnJournal { key, domain: DOMAIN, signer, ends: vec![(end.offset(), end.link)] }
+    let ends = vec![(end.offset(), end.link)];
+    crate::log::journal::frontier::OwnJournal { key, domain: DOMAIN, signer, ends, anchored: Vec::new() }
 }
 
 /// A promoted member's restart stops on a complete line in its copy that is no entry, which reading the copy again

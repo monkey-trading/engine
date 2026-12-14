@@ -86,6 +86,39 @@ pub fn rewrite_last_checkpoint_signer(dir: &std::path::Path) -> Checkpoint {
     anchor
 }
 
+/// Signs the checkpoint at `seq` of the log in `dir` again under `key`, naming `parent` as its signed parent when one is
+/// given, every other line keeping its bytes: what a forger of ECDSA makes of a checkpoint another key signed, or a
+/// takeover copy whose outgoing key chained it to the vault's. Returns the checkpoint as it now stands.
+pub fn resign_checkpoint(
+    dir: &std::path::Path,
+    seq: u64,
+    key: &crate::tee::EnclaveKey,
+    parent: Option<crate::log::CheckpointParent>,
+) -> Checkpoint {
+    let found = crate::test_support::log_entries(dir).into_iter().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) if checkpoint.seq == seq => Some(checkpoint),
+        _ => None,
+    });
+    let mut resigned = found.expect("a checkpoint at the seq");
+    let vault = engine_core::types::AccountId([0; 20]);
+    let domain = resigned.domain.unwrap_or(crate::log::CheckpointDomain { chain_id: 31_337, vault });
+    let root: engine_core::eip712::B256 = resigned.root.parse().unwrap();
+    resigned.parent = parent.or(resigned.parent);
+    resigned.signer = key.address_hex();
+    resigned.signature = match resigned.parent {
+        Some(parent) => key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root.0, parent),
+        None => key.sign_checkpoint(domain.chain_id, &domain.vault.0, seq, &root.0),
+    };
+    rewrite(dir, seq, |entry| match entry {
+        LogEntry::Checkpoint(checkpoint) if checkpoint.seq == seq => {
+            *checkpoint = resigned.clone();
+            true
+        }
+        _ => false,
+    });
+    resigned
+}
+
 /// Removes the last checkpoint of the log in `dir`, every other line keeping its bytes, and relists its
 /// segment: the commands since the checkpoint before it become a tail no checkpoint covers.
 pub fn drop_last_checkpoint(dir: &std::path::Path) {

@@ -3,7 +3,7 @@ use std::io::Write as _;
 use engine_core::command::Command;
 
 use super::*;
-use crate::log::SignerKey;
+use crate::log::{Checkpoint, SignerKey};
 use crate::tee::EnclaveKey;
 use crate::test_support::{TestSequencer, forge_command, log_entries, scratch_dir};
 
@@ -275,6 +275,65 @@ async fn an_anchored_checkpoint_whose_mac_the_host_took_away_fails_closed() {
     let refused = with_own(|own| recover_tail(&dir, own, &anchors)).unwrap_err();
     assert!(refused.downcast::<TailUnauthenticated>().is_ok(), "an anchored checkpoint past the frontier");
     assert_eq!(std::fs::read(newest(&dir)).unwrap(), before, "nothing changed");
+}
+
+/// A checkpoint the enclave wrote that the host put another key's name on, its signature made again under that key,
+/// ends no run of the enclave's writes: the MAC after it, which binds the renamed line, does not verify, so the walk
+/// stops there and cuts back past it, though the enclave's next MAC, over the lines from that MAC's line, verifies.
+#[tokio::test]
+async fn a_checkpoint_the_host_put_another_signers_name_on_is_cut() {
+    let dir = written("frontier-renamed-checkpoint", 9).await;
+    let entries = log_entries(&dir);
+    // The last checkpoint a command of the enclave's follows, so a MAC of its own verifies after the renamed line.
+    let renamed = (0..entries.len()).rev().find_map(|at| match &entries[at] {
+        LogEntry::Checkpoint(checkpoint) if entries[at..].iter().any(|entry| matches!(entry, LogEntry::Command(_))) => {
+            Some(checkpoint.clone())
+        }
+        _ => None,
+    });
+    let renamed = renamed.expect("a checkpoint a command follows");
+    let other = EnclaveKey::generate();
+    let forged = crate::test_support::resign_checkpoint(&dir, renamed.seq, &other, None);
+    assert_ne!(forged.signer, renamed.signer, "the checkpoint names another signer");
+    let cut = with_own(|own| recover_tail(&dir, own, &Anchors::default())).unwrap();
+    assert!(cut.is_some(), "the walk cuts back past the renamed checkpoint");
+    assert!(!raw_entries(&dir).contains(&LogEntry::Checkpoint(forged)), "the renamed checkpoint is gone");
+}
+
+/// A new key's first start on a takeover's copy, which holds no MAC or seal of its own, keeps the outgoing key's MAC
+/// right after the vault's checkpoint: the takeover cut the copy back to that checkpoint and kept it, as every follower's
+/// copy of the outgoing operator's log holds it. What follows that MAC, which the vault never accepted, is still cut.
+#[tokio::test]
+async fn a_new_keys_first_start_keeps_the_outgoing_keys_mac_after_the_vaults_checkpoint() {
+    let dir = written("frontier-takeover", 9).await;
+    let checkpoints: Vec<Checkpoint> = log_entries(&dir)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+            _ => None,
+        })
+        .collect();
+    let [.., vault, last] = &checkpoints[..] else { panic!("two checkpoints") };
+    assert!(matches!(log_entries(&dir).last(), Some(LogEntry::Mac(_))), "the outgoing key's MAC ends the copy");
+    let new = EnclaveKey::generate();
+    let journal = new.journal_mac_key();
+    let own = Own { key: &journal, signer: AccountId(new.address()), pq: new.pq_public_key(), domain: domain() };
+    let anchored = |checkpoint: &Checkpoint| Anchors {
+        checkpoints: vec![(checkpoint.seq, checkpoint.root.parse().unwrap())],
+        named: Some(checkpoint.seq),
+        ..Anchors::default()
+    };
+    // The vault holds the outgoing key's last checkpoint: the MAC after it stays.
+    let before = std::fs::read(newest(&dir)).unwrap();
+    assert_eq!(recover_tail(&dir, &own, &anchored(last)).unwrap(), None, "the MAC after the vault's checkpoint stands");
+    assert_eq!(std::fs::read(newest(&dir)).unwrap(), before, "nothing was cut");
+    // The vault holds an earlier one: the cut keeps the MAC after it and drops what follows.
+    let cut = recover_tail(&dir, &own, &anchored(vault)).unwrap().expect("a cut");
+    assert!(cut.through.seq >= last.seq, "the checkpoint the vault never accepted is cut");
+    let entries = log_entries(&dir);
+    let at = entries.iter().position(|entry| *entry == LogEntry::Checkpoint(vault.clone())).expect("the vault's");
+    assert!(matches!(entries.last(), Some(LogEntry::Mac(_))), "the log ends on the outgoing key's MAC");
+    assert_eq!(entries.len(), at + 2, "the MAC right after the vault's checkpoint ends the log");
 }
 
 /// The entry `line` holds, if it holds one.

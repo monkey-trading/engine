@@ -43,7 +43,7 @@ impl LiveReplay {
         self.replay.origin.cover().expected(signer)
     }
 
-    /// Whether `signer` has written a seal or signer key in the copy: from then on only what its seals name is final.
+    /// Whether `signer` seals in the copy (`Cover::seals`): from then on only what its seals name is final.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
         self.replay.origin.cover().seals(signer)
     }

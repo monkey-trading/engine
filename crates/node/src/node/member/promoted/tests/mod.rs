@@ -249,6 +249,26 @@ async fn a_promotion_confirms_the_outgoing_signers_key_before_it_trusts_its_seal
     assert!(refused.to_string().contains("no follower of this member checked"), "{refused:#}");
 }
 
+/// A `signer` line a host or a mirror puts in the copy of an outgoing operator whose identity was confirmed classical
+/// is a candidate no seal adopts, and no sealing: the promotion goes on from the copy's tip, as before the seals.
+#[tokio::test]
+async fn a_planted_signer_line_under_a_classical_identity_leaves_the_promotion_on_the_tip() {
+    let dir = scratch_dir("promoted-classical-planted");
+    let node = TestSequencer::start_before_journal(&dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let planted = crate::log::SignerKey::of(signer, EnclaveKey::generate().pq_public_key());
+    crate::test_support::plant_signer_entry(&dir, &planted);
+    let classical = expecting(&dir, None);
+    assert!(!classical.replica().seals(&signer), "a candidate is no sealing");
+    let none = crate::standby::HeldKeys::default();
+    assert_eq!(confirm_outgoing(classical.replica(), &none).unwrap(), None, "the classical identity stands");
+    assert!(provisional(classical.replica()).is_none(), "the promotion goes on from the tip");
+}
+
 /// The replica of the copy in `dir` built expecting the test key's signer's ML-DSA key to be `key`, or classical.
 fn expecting(dir: &std::path::Path, key: Option<engine_wire::PqPublicKey>) -> Follower {
     let signer = AccountId(EnclaveKey::test_key().address());
@@ -342,8 +362,8 @@ async fn a_promotion_takes_no_signer_entry_for_a_seal() {
     assert_eq!(confirm_outgoing(expecting(&dir, Some(key.clone())).replica(), &none).unwrap(), None);
     crate::test_support::strip_seals(&dir);
     let stripped = expecting(&dir, Some(key));
-    assert!(stripped.replica().seals(&signer), "the copy holds the signer's entries");
-    assert!(!stripped.replica().sealed(&signer), "and none of its seals");
+    assert!(!stripped.replica().seals(&signer), "the copy's signer entries are no sealing");
+    assert!(!stripped.replica().sealed(&signer), "and it holds none of its seals");
     let refused = confirm_outgoing(stripped.replica(), &none).unwrap_err();
     assert!(refused.to_string().contains("holds no seal"), "{refused:#}");
 }

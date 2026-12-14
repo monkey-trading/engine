@@ -50,6 +50,8 @@ pub(crate) struct Origin {
     /// This enclave's journal, for its own recovery's replay, and where the read stands in its writes (`journal`).
     journal: Option<crate::log::journal::frontier::OwnJournal>,
     run: crate::log::journal::frontier::Run,
+    /// Where the read stands after another signer's anchored checkpoint (`journal`).
+    after_anchor: crate::log::journal::frontier::AfterAnchor,
 }
 
 impl Origin {
@@ -213,7 +215,10 @@ impl Origin {
     /// and in this enclave's writes (`journal`).
     pub(crate) fn ended_with(&mut self, entry: &LogEntry, at: Option<Offset>, last: Option<u64>) {
         self.journal(entry, at);
-        self.tail = tail::Tail::after(entry, at, self.link, last);
+        self.tail = match at {
+            Some(at) if self.after_anchor.end() == Some(at) => tail::Tail::AfterAnchor,
+            _ => tail::Tail::after(entry, at, self.link, last),
+        };
         self.end = at.map(|at| (at, self.link));
     }
 
@@ -224,11 +229,13 @@ impl Origin {
     }
 
     /// Takes `entry`, read at `at` and applied or stood past, the seal link after it being the replay's, into the runs
-    /// of this enclave's writes (`frontier::Run`), when the replay holds its journal.
+    /// of this enclave's writes (`frontier::Run`) and after another signer's anchored checkpoint
+    /// (`frontier::AfterAnchor`), when the replay holds its journal.
     pub(crate) fn journal(&mut self, entry: &LogEntry, at: Option<Offset>) {
         let (Some(journal), Some(at)) = (&self.journal, at) else { return };
         let link = self.link;
         self.run.take(entry, at, journal.signer, |mac| journal.macs(mac, at, link));
+        self.after_anchor.take(entry, at, &journal.anchored, journal.signer);
         if journal.ends.contains(&(at, link)) {
             self.run.at_end();
         }

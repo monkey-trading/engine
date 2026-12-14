@@ -44,6 +44,25 @@ pub fn final_checkpoint(entries: &[LogEntry]) -> Option<&Checkpoint> {
     }
 }
 
+/// Requires every checkpoint in `entries` to be signed by the key that sealed the last command before it: each start
+/// writes a command before any checkpoint, so a signer's first entry after another's is a command, which alone ends
+/// a run of an enclave's writes (`frontier::Run`).
+pub fn assert_checkpoints_follow_their_signers_commands(entries: &[LogEntry]) {
+    let mut sealer = None;
+    for entry in entries {
+        match entry {
+            LogEntry::Command(command) => sealer = command.seal.as_ref().map(|seal| seal.signer),
+            LogEntry::Checkpoint(checkpoint) => assert_eq!(
+                checkpoint.signer.parse::<AccountId>().ok(),
+                sealer,
+                "the checkpoint at seq {} follows a command another key sealed",
+                checkpoint.seq
+            ),
+            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
+        }
+    }
+}
+
 /// Appends to the log in `dir` the next command, sealed by the test key over the link the log's chain gives it in the
 /// test sequencer's deployment, as a quantum forger of ECDSA would write it, with no journal MAC; returns its seq.
 pub fn forge_command(dir: &std::path::Path) -> u64 {

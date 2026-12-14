@@ -424,13 +424,12 @@ impl Cover {
         self.held.back().filter(|held| held.known_prefix).map(|held| held.command)
     }
 
-    /// Whether `signer` has written a seal or a `signer` entry, here or before the snapshot the replay went on from: a
-    /// follower holds its entries past its last seal as provisional from then on, and before then takes them as a
-    /// release from before the seals wrote them.
+    /// Whether `signer` seals: a seal of its verified, here or before the snapshot the replay went on from, or a key of
+    /// its adopted. A follower holds its entries past its last seal as provisional from then on, and before then takes
+    /// them as a release from before the seals wrote them. A `signer` entry's candidate key, or a seal no key verified,
+    /// is no sealing: a host or a mirror makes either.
     pub(crate) fn seals(&self, signer: &AccountId) -> bool {
-        self.sealed_by.contains_key(signer)
-            || self.keys.contains_key(signer)
-            || self.candidates.iter().any(|(by, _)| by == signer)
+        self.keys.contains_key(signer) || (self.sealed_by.contains_key(signer) && !self.unchecked_by.contains(signer))
     }
 }
 
@@ -444,6 +443,7 @@ fn uncovered(signer: &AccountId, (first, last): (u64, u64)) -> anyhow::Error {
 }
 
 mod keys;
+pub(crate) use keys::evicted;
 use keys::meets;
 
 #[cfg(test)]

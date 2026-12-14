@@ -440,8 +440,9 @@ impl Sequencer {
     /// The `mac` entry at `at`, after an entry whose seal link is `link`, over the lines the log has taken since its
     /// last `mac` line or the start of its segment (`journal::lines`): every line the writer has appended, or its
     /// recovery read, since then. Those are unknown only when that read began in a segment whose predecessor this host
-    /// lacks and met no `mac` line, as in a log from before the journal that the local window trimmed: the MAC then
-    /// binds none, verifies for no reader, and the next binds the lines from it.
+    /// lacks and met no `mac` line, as in a log from before the journal that the local window trimmed: the MAC is then
+    /// made over none (`B256::ZERO`), binds its place and link alone, as every reader verifies it, and the next binds
+    /// the lines from it.
     /// Error cases:
     /// - the sequencer writes no journal
     pub(super) fn mac_at(&self, at: crate::log::Offset, link: B256) -> anyhow::Result<LogEntry> {

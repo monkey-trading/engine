@@ -1310,15 +1310,15 @@ log head, a member's confirmation and the promotion's own head stand only at suc
 keeps every command a member confirmed, and every run of commands in the log ends on its signer's
 seal. It drops the failed operator's commands after that seal: up to about 5 seconds of them under
 flow, since the operator holds such a seal into place at least that often, and about a second when it is
-quiet. Those commands were acknowledged to clients, but nothing shows that the operator's ML-DSA key
-covered them, so they cannot stand in a log whose every signer's run must end on its own seal. Every
+quiet. Those commands were acknowledged to clients, but nothing shows that the operator's trading server's
+ML-DSA key covered them, so they cannot stand in a log whose every signer's run must end on its own seal. Every
 other member and standby that holds them cuts its copy back to the same seal once the promoted server's
 log does not hold them, and follows on without paging `operator_log_rollback`. A copy that holds a later
 seal the promoted server's log contradicts still pages it.
 
 The promoted trading server holds the outgoing operator to the identity its followers checked. With that
-operator's ML-DSA key checked, the copy must hold that operator's `pq` seals, verified under the key: a `signer`
-entry that names the key is not a seal. The copy must also stand as a replay of the whole copy would: every run of
+operator's trading server's ML-DSA key checked, the copy must hold that operator's `pq` seals, verified under the
+key: a `signer` entry that names the key is not a seal. The copy must also stand as a replay of the whole copy would: every run of
 the outgoing operator's commands is covered by its seals, and the copy ends on its last seal that no command
 separates from the command it names. `promotion_start_refused` pages a copy that fails any of these checks.
 

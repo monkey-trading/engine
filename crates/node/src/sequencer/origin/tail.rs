@@ -19,6 +19,8 @@ pub(crate) enum Tail {
     /// A `pq` seal that followed the command it names with no command between, its seal link and cumulative prefix
     /// the replay's there (`Cover::seal`).
     Seal(PqSeal),
+    /// Another signer's checkpoint an anchor names, or the `mac` line right after it (`frontier::AfterAnchor`).
+    AfterAnchor,
     /// Any other entry, or a seal another command separates from the one it names.
     Other,
 }

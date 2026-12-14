@@ -414,6 +414,23 @@ fn a_planted_candidate_waits_beside_the_genuine_key_and_is_never_adopted() {
     assert!(log.cover.coverage().checked);
 }
 
+/// Past `CANDIDATES`, a candidate gives way to its own signer's newer ones first: a flood of one signer's `signer` lines
+/// after a genuine one, as a mirror may put between it and its seal, takes none of another signer's newest keys, so
+/// the seal adopts the genuine key.
+#[test]
+fn a_flood_of_one_signers_lines_takes_no_other_signers_newest_key() {
+    let mut log = Log::new(None);
+    log.signer_entry().unwrap();
+    let flooder = AccountId([0x5b; 20]);
+    for _ in 0..CANDIDATES + 8 {
+        log.cover.signer(&SignerKey::of(flooder, EnclaveKey::generate().pq_public_key())).unwrap();
+    }
+    assert_eq!(log.cover.candidates().len(), CANDIDATES, "the candidates are bounded");
+    log.command().unwrap();
+    log.seal().unwrap();
+    assert_eq!(log.cover.keys().get(&log.signer()), Some(log.key.pq_public_key()), "the genuine key gave way");
+}
+
 /// The candidates waiting at a snapshot's checkpoint go on with the replay from it, so a seal after it adopts the key
 /// whose `signer` entry came before it, as a whole replay does.
 #[test]

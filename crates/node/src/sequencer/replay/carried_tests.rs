@@ -105,6 +105,59 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
     }
 }
 
+/// The fold and every replay of a log hold the same candidate keys past `CANDIDATES`, whatever the replay expects of a
+/// signer: a flood of `signer` lines for the log's own signer and for another, outside any MAC, before the signer's
+/// genuine one leaves the fold carrying at every checkpoint what a whole replay carries, with an identity for the
+/// signer and with none, and the genuine key adopted at its seal.
+#[tokio::test]
+async fn the_fold_carries_what_every_replay_carries_past_a_flood_of_candidates() {
+    let dir = scratch_dir("carried-candidate-flood");
+    crate::sequencer::fixture_tests::write_funded_log(&dir, 4);
+    let mut entries = log_entries(&dir);
+    let genuine = entries.iter().position(|entry| matches!(entry, LogEntry::Signer(_))).expect("a signer entry");
+    // Another signer's one line first, then a flood of the log's own signer's, so the candidate that gives way is never
+    // simply the oldest.
+    let other = AccountId([0x5c; 20]);
+    let planted = (0..crate::sequencer::origin::pq::CANDIDATES + 8).map(|n| {
+        let by = if n == 0 { other } else { signer() };
+        LogEntry::Signer(crate::log::SignerKey::of(by, EnclaveKey::generate().pq_public_key()))
+    });
+    entries.splice(genuine..genuine, planted);
+    let unexpecting = whole_carried(&entries);
+    let mut expecting = Replay::copy(DOMAIN, [signer()].into());
+    let key = EnclaveKey::test_key().pq_public_key().clone();
+    assert!(expecting.origin.expect(signer(), crate::sequencer::Expected::Key(key.clone())));
+    let mut fold = Fold::of(&Replay::default()).unwrap();
+    let (mut engine, mut link) = (Engine::default(), [0; 32]);
+    for (index, entry) in entries.iter().enumerate() {
+        expecting.apply(entry).unwrap();
+        match entry {
+            LogEntry::Command(command) => {
+                let before = engine.protocol_version();
+                let events = engine.apply(&command.sequenced).unwrap();
+                link = crate::log::extend_command_prefix(link, crate::log::command_digest(command).unwrap());
+                let sealer = command.seal.as_ref().map(|seal| seal.signer);
+                fold.command(&engine, &command.sequenced, &events, before, (B256::from(link), sealer)).unwrap();
+            }
+            LogEntry::Checkpoint(checkpoint) => {
+                fold.entry(entry).unwrap();
+                let folded = digest(&fold.carried(checkpoint.seq).unwrap());
+                assert_eq!(folded, digest(&unexpecting[&index]), "the fold and an unexpecting replay at entry {index}");
+                let expected = digest(&expecting.carried().unwrap());
+                assert_eq!(folded, expected, "the fold and a replay expecting the key at entry {index}");
+            }
+            entry => fold.entry(entry).unwrap(),
+        }
+    }
+    let last = unexpecting.values().last().unwrap();
+    assert_eq!(last.pq_keys.get(&signer()), Some(&key.to_base64()), "the genuine key was not adopted");
+    assert_eq!(
+        last.pq_candidates.iter().map(|(by, _)| *by).collect::<Vec<_>>(),
+        [other],
+        "the other signer's key waits"
+    );
+}
+
 /// An access source failure episode open at a snapshot's checkpoint stays open in a replay that goes on from it,
 /// and in what that replay carries at its next checkpoint, while no fresh decision after the failure resolves it;
 /// with none open, none is carried.

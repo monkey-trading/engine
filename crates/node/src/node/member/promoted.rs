@@ -283,7 +283,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // A copy that does not replay under them is refused for good, as a tail an anchor names is; a copy that cannot
         // be read (`log::unreadable`), a failed read of the chain and a stop are not.
         // Its own writes in the copy, from the sealed end on, are held to its journal again as the replica reads them.
-        let journal = crate::node::recovery::own_journal(self.cfg, &store.keys().enclave_key()?, anchored.3)?;
+        let journal = crate::node::recovery::own_journal(self.cfg, &store.keys().enclave_key()?, anchored.clone())?;
         let admitting = (Some(record.key), expecting, Some(journal));
         let mut opened = match Box::pin(self.open_admitting(None, admitting, &keep)).await {
             Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {

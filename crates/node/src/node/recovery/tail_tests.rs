@@ -243,3 +243,55 @@ async fn a_member_restarted_on_its_copy_verifies_the_previous_holders_macs_over_
     let page = alerts.try_recv().expect("the refusal pages");
     assert_eq!(page.get("alert").map(String::as_str), Some("log_tail_unauthenticated"));
 }
+
+/// A new key's first start on a takeover's copy, which holds no MAC or seal of its own, keeps the outgoing key's MAC
+/// right after the vault's checkpoint, which the takeover's cut to that checkpoint keeps (`cut_to_finalized_anchor`) and
+/// every follower's copy holds: the start's walk keeps it and its replay's read ends on it; the new key's first entry
+/// after it is a command, as every start's is.
+#[tokio::test]
+async fn a_new_keys_first_start_keeps_the_outgoing_keys_mac_after_the_vaults_checkpoint() {
+    let cfg = config("recovery-tail-takeover");
+    written(&cfg, 9).await;
+    let dir = &cfg.node.log_dir;
+    let checkpoints: Vec<crate::log::Checkpoint> = log_entries(dir)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+            _ => None,
+        })
+        .collect();
+    let [.., vault, _] = &checkpoints[..] else { panic!("two checkpoints") };
+    // The takeover's cut to the vault's checkpoint, which keeps the MAC right after it.
+    crate::log::truncate_to_checkpoint(dir, vault.seq, &vault.root).unwrap();
+    let before = log_entries(dir);
+    assert!(matches!(before.last(), Some(LogEntry::Mac(_))), "the outgoing key's MAC ends the copy");
+    let outgoing = engine_core::types::AccountId(EnclaveKey::test_key().address());
+    let new = std::sync::Arc::new(EnclaveKey::generate());
+    let accepted = checkpoints.iter().take_while(|checkpoint| checkpoint.seq <= vault.seq);
+    let accepted = accepted.map(|checkpoint| crate::checkpoints::AcceptedCheckpoint {
+        seq: checkpoint.seq,
+        root: checkpoint.root.clone(),
+        signer: outgoing,
+        signer_epoch: 1,
+    });
+    let history = crate::checkpoints::SignerHistory {
+        checkpoints: accepted.collect(),
+        epochs: [(1, outgoing), (2, engine_core::types::AccountId(new.address()))].into(),
+        own_pq: Some(new.pq_public_key().clone()),
+        own_journal: None,
+    };
+    let parent = CheckpointParent { has_checkpoint: true, seq: vault.seq, root: vault.root.parse().unwrap() };
+    let log = crate::node::tests::read_log_under(&cfg, &new, Some(parent), history)
+        .await
+        .unwrap_or_else(|e| panic!("the takeover's copy stands: {e:#}"));
+    assert_eq!(log_entries(dir), before, "the start kept the outgoing key's MAC");
+    let node = TestSequencer::promoted(dir, log, new.clone(), parent);
+    for _ in 0..4 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let after = log_entries(dir);
+    assert_eq!(after[..before.len()], before[..], "the new key wrote after the copy");
+    assert!(matches!(after[before.len()], LogEntry::Command(_)), "the new key's first entry is a command");
+    crate::test_support::assert_checkpoints_follow_their_signers_commands(&after);
+}

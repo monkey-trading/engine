@@ -218,7 +218,7 @@ pub(super) async fn read_log_and_history_authorities(
     let capture = pending.as_ref().and_then(crate::log_heads::setup::Pending::posted);
     recover_tail(cfg, key, (parent, handed.clone(), capture, None))?;
     // Every replay of this enclave's own log holds the MACs in its runs of writes to its journal.
-    let journal = own_journal(cfg, key, None)?;
+    let journal = own_journal(cfg, key, (parent, handed.clone(), capture, None))?;
     let authorities = async |from| {
         let mut history = authorities(from).await?;
         history.own_journal = Some(Box::new(journal.clone()));
@@ -338,19 +338,19 @@ pub(super) fn recover_tail(cfg: &NodeConfig, key: &EnclaveKey, anchored: Anchore
     }
 }
 
-/// This enclave's journal, which its own recovery's replay holds every MAC in a run of its writes to, from the end
-/// `end` the sealed keys name, if any (`frontier::OwnJournal`).
+/// This enclave's journal, which its own recovery's replay holds every MAC in a run of its writes to, from the end the
+/// sealed keys name, if any, with the checkpoints `anchored` names (`frontier::OwnJournal`).
 /// Error cases:
-/// - the config's vault is no address
+/// - as `journal_trust`
 pub(super) fn own_journal(
     cfg: &NodeConfig,
     key: &EnclaveKey,
-    end: Option<crate::tee::keys::SealedEnd>,
+    anchored: Anchored,
 ) -> anyhow::Result<crate::log::journal::frontier::OwnJournal> {
-    let domain = crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse()? };
-    let ends = end.map(|end| (end.offset(), end.link)).into_iter().collect();
-    let signer = AccountId(key.address());
-    Ok(crate::log::journal::frontier::OwnJournal { key: key.journal_mac_key(), domain, signer, ends })
+    let (journal, domain, anchors) = journal_trust(cfg, key, anchored)?;
+    let ends = anchors.ends.iter().map(|(at, link, _)| (*at, *link)).collect();
+    let (signer, anchored) = (AccountId(key.address()), anchors.checkpoints);
+    Ok(crate::log::journal::frontier::OwnJournal { key: journal, domain, signer, ends, anchored })
 }
 
 /// Requires the replay's own read of the log to have ended where this enclave's journal or an anchor authenticates

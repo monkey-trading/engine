@@ -300,8 +300,8 @@ pub(super) fn stream_url(origin: &str, path_and_query: &str) -> anyhow::Result<S
 }
 
 /// The head `entry`, which the replica just took, makes final for the copy, with the key that sealed its command: a
-/// command, while its signer has written no seal or signer key, as a release from before the seals writes none, so
-/// the copy's tip is final as it was; and from its signer's first seal on, only a command its signer's `pq` seal
+/// command, until its signer seals (`Cover::seals`), as a release from before the seals writes none, so the copy's tip
+/// is final as it was; and from its signer's first verified seal on, only a command its signer's `pq` seal
 /// names right after it, which the replica verified under the key it expects, so the entries after it are provisional
 /// and a promotion can go on from it with every run end sealed.
 pub(super) fn final_head(replica: &LiveReplay, entry: &LogEntry) -> Option<(Head, Option<AccountId>)> {

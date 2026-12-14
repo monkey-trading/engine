@@ -348,6 +348,30 @@ pub(crate) async fn read_log_and_history_observe(
     Ok((log, plan))
 }
 
+/// Recovers `cfg`'s log as a start under `key` does, anchored at the vault's checkpoint `parent`, with the signer
+/// history `history`, which gives the enclave's own seals' key (`own_pq`).
+/// Error cases:
+/// - the log or history index cannot be read or verified
+pub(crate) async fn read_log_under(
+    cfg: &NodeConfig,
+    key: &Arc<crate::tee::EnclaveKey>,
+    parent: Option<crate::log::CheckpointParent>,
+    history: crate::checkpoints::SignerHistory,
+) -> anyhow::Result<ReplayedLog> {
+    let scratch = marks_store(cfg)?;
+    let (log, _plan, _pending) = super::read_log_and_history_authorities(
+        cfg,
+        (key, None),
+        (parent, std::future::ready(None)),
+        async |_| Ok(history.clone()),
+        &scratch,
+        &crate::test_support::stats(),
+        |_| {},
+    )
+    .await?;
+    Ok(log)
+}
+
 /// Recovers `cfg`'s log as a start does, with a signer history whose read fails.
 /// Error cases:
 /// - the signer history is read, or the log or history index cannot be read or verified
