@@ -190,6 +190,16 @@ impl Follower {
         self.replica.want_root(seq)
     }
 
+    /// Keeps the checkpoint held at `seq` now (see `LiveReplay::keep_present`).
+    pub(crate) fn keep_present(&mut self, seq: u64) {
+        self.replica.keep_present(seq);
+    }
+
+    /// Lets go of what was kept for `seq` (see `LiveReplay::release`).
+    pub(crate) fn release(&mut self, seq: u64) {
+        self.replica.release(seq);
+    }
+
     /// Drops the root taken at `seq` (see `LiveReplay::forget_root`).
     pub(crate) fn forget_root(&mut self, seq: u64) {
         self.replica.forget_root(seq);

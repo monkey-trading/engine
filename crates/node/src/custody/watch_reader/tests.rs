@@ -165,6 +165,16 @@ async fn the_events_of_a_range_are_the_majoritys_and_are_bound_to_the_ranges_las
 }
 
 #[tokio::test]
+async fn a_window_whose_last_block_the_majority_holds_under_another_hash_is_refused() {
+    let reader = reader([provider(None), provider(None), provider(None)]);
+    reader.observe().await.unwrap();
+    // The caller's block 495 is not the one the providers hold there: a fork, or a stale agreed block.
+    let stale = BlockRef { number: 495, hash: B256::from([0xee; 32]) };
+    let refused = reader.checkpoints(480, stale).await.unwrap_err();
+    assert!(format!("{refused:#}").contains("differs from its canonical hash"), "refused as {refused:#}");
+}
+
+#[tokio::test]
 async fn the_signer_of_each_epoch_is_read_at_the_agreed_block() {
     let reader = reader([provider(None), provider(None), provider(None)]);
     reader.observe().await.unwrap();

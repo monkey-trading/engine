@@ -19,7 +19,8 @@ log_heads = "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
 
 # The node's own `[custody]` section: the chain, the vault and three or more independent RPC providers, read
 # as a strict-majority quorum. Only the chain id, the vault, and `[custody.evm]`'s providers, `start_block`,
-# `max_block_range` and `rpc_timeout` are read; the rest is the node's.
+# `max_block_range`, `rpc_timeout` and `withdrawal_finality_tag` are read; the rest is the node's. The walk over
+# the vault's checkpoints settles only up to the block that tag names, so a production watcher keeps it `finalized`.
 [custody]
 provider = "evm"
 chain_id = 31337

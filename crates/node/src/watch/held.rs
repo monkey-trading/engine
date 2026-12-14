@@ -18,6 +18,8 @@ impl Held for Follower {
     /// took as it passed the seq; asked for, and its entry kept, when the seq is not reached.
     fn root_at(&mut self, seq: u64) -> Shown {
         if let Some(root) = self.replica().root_at(seq) {
+            // Judged again after the replica is far past it, the entry must still be there.
+            self.keep_present(seq);
             return Shown::Is(root);
         }
         if self.last_seq().is_some_and(|tip| tip > seq) {

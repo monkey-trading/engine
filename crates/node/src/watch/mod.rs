@@ -129,6 +129,8 @@ pub(super) struct Watcher<'a, C> {
     checks: Checks,
     following: Following,
     heads: evidence::Heads,
+    /// Every signed head the stream delivers, as it arrives.
+    head_rx: tokio::sync::mpsc::UnboundedReceiver<crate::log_heads::SignedHead>,
     state: StateFile,
     /// The checkpoints judged to match that this pass or the open postings still hold, so a pass over the same
     /// events asks nothing of the copy again.
@@ -184,15 +186,16 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             .chain(observed.latest)
             .chain(carried.iter().copied())
             .collect();
-        let following =
+        let (following, head_rx) =
             Following::open(&dir.join("copy"), deployment, &cfg.follow, (observed.signer, &signers), &posted).await?;
-        Ok(Self {
+        let mut watcher = Self {
             cfg,
             chain,
             scan,
             checks: Checks::new(cfg.log_grace),
             following,
             heads: evidence::Heads::open(&dir.join("evidence"))?,
+            head_rx,
             state,
             matched: BTreeSet::new(),
             open_postings: carried.iter().map(|posting| (*posting, None)).collect(),
@@ -200,7 +203,11 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             open: BTreeSet::new(),
             signer: observed.signer,
             unreadable: None,
-        })
+        };
+        // What the start read is judged at once, so a restart pages for a posting it finds already there and the
+        // first poll does not walk the history again.
+        watcher.judge(&observed)?;
+        Ok(watcher)
     }
 
     /// One poll: reads the chain while the copy follows the operator, then judges what the chain shows.
@@ -210,9 +217,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let started = Instant::now();
         let (poll, enclave) = (self.cfg.poll_interval, self.signer);
         let range = self.cfg.custody.evm.as_ref().map_or(1, |evm| evm.max_block_range);
-        let link = self.following.link();
         let read = {
-            let Self { following, chain, scan, heads, .. } = self;
+            let Self { following, chain, scan, heads, head_rx, .. } = self;
             following
                 .step(enclave, poll, async {
                     let reading = async {
@@ -222,18 +228,13 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     };
                     // Each signed head is kept as the stream delivers it, not as the newest of the poll.
                     let keeping = async {
-                        loop {
-                            link.signed_arrived().await;
-                            if let Some(head) = link.signed()
-                                && let Err(e) = heads.keep(&head)
-                            {
-                                error!("a signed head the stream carried could not be kept: {e:#}");
-                            }
+                        while let Some(head) = head_rx.recv().await {
+                            heads.keep(head);
                         }
                     };
                     tokio::select! {
                         read = reading => read,
-                        never = keeping => never,
+                        () = keeping => unreachable!("the link outlives the watcher's steps"),
                     }
                 })
                 .await

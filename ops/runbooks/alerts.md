@@ -292,6 +292,7 @@ alert's steps are. The copy it follows is a standby's, so it can also raise `ope
 | `watch_log_missing` | Warning | A posted checkpoint or head names commands that the watcher cannot get, though its copy holds every command the operator has said it has. Follow [`watch_log_missing`](watcher.md#watch_log_missing). |
 | `watch_replay_refused` | Critical | The replay refused an entry that the operator sealed, and the watcher stopped following. Follow [`watch_replay_refused`](watcher.md#watch_replay_refused). |
 | `watch_follow_failed` | Warning | The watcher could not follow an operator for three polls in a row. Follow [`watch_follow_failed`](watcher.md#watch_follow_failed). |
+| `watch_evidence_failed` | Warning | A signed head the stream carried could not be written to the watcher's evidence file; it stays queued. Follow [`watch_evidence_failed`](watcher.md#watch_evidence_failed). |
 | `watch_head_unchecked` | Warning | The head `LogHeads` holds is older than the commands whose links the watcher retains, so it cannot be compared. Follow [`watch_head_unchecked`](watcher.md#watch_head_unchecked). |
 | `watch_chain_unreadable` | Critical | The custody providers gave no strict-majority answer for longer than `log_grace`, so nothing the vault posts is being checked. Follow [`watch_chain_unreadable`](watcher.md#watch_chain_unreadable). |
 | `watch_stopped` | Critical | The watcher stopped, so the vault is no longer watched. Follow [`watch_stopped`](watcher.md#watch_stopped). |

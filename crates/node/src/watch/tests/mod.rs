@@ -6,5 +6,6 @@ mod chain;
 mod check;
 mod config;
 mod copy;
+mod evidence;
 mod late;
 mod poll;

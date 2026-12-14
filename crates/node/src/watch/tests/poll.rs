@@ -79,6 +79,7 @@ fn watcher<'a>(cfg: &'a WatchConfig, copy: &std::path::Path, chain: Scripted, se
         open: BTreeSet::new(),
         signer: signer(),
         unreadable: None,
+        head_rx: tokio::sync::mpsc::unbounded_channel().1,
         chain,
     }
 }

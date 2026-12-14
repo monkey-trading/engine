@@ -40,6 +40,15 @@ impl<C: WatchChain> Watcher<'_, C> {
             self.scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
         let mut postings: BTreeSet<(u64, B256)> = blocks.keys().copied().collect();
         postings.extend(observed.latest);
+        // A posting seen past the progress that a whole pass over the chain no longer shows was undone by a
+        // reorganisation: it is no longer posted, so it is not judged, and its alert resolves.
+        if self.scan.pass_done() {
+            let settled = self.scan.settled_through();
+            let latest = observed.latest;
+            self.open_postings.retain(|posting, block| {
+                block.is_none_or(|block| block <= settled) || blocks.contains_key(posting) || latest == Some(*posting)
+            });
+        }
         postings.extend(self.open_postings.keys().copied());
         // A match is kept only while its posting is in this pass or open, so settling always finds it.
         self.matched.retain(|posting| postings.contains(posting));
@@ -47,6 +56,7 @@ impl<C: WatchChain> Watcher<'_, C> {
             error!(alert = "watch_replay_refused", "the replay refused the operator's log and following ended: {why}");
             open.insert(Open::Refused);
         }
+        let judged = self.following.follower().is_some();
         if let Some(follower) = self.following.follower() {
             for posting in &postings {
                 if self.matched.contains(posting) {
@@ -112,11 +122,11 @@ impl<C: WatchChain> Watcher<'_, C> {
                     Verdict::Matches | Verdict::Waiting => {}
                 }
             }
-            let (signed, status) = self.following.heads(observed.epoch);
-            if let Some(head) = signed {
-                self.heads.keep(&head)?;
+            while let Ok(head) = self.head_rx.try_recv() {
+                self.heads.keep(head);
             }
-            if let Err(e) = status {
+            self.heads.retry();
+            if let Err(e) = self.following.stream_status(observed.epoch) {
                 error!(
                     alert = "watch_head_mismatch",
                     epoch = observed.epoch,
@@ -125,6 +135,10 @@ impl<C: WatchChain> Watcher<'_, C> {
                 );
                 open.insert(Open::StreamHead(observed.epoch));
             }
+        }
+        if !judged {
+            // Nothing was checked this poll, so nothing is resolved: the alerts open stay open.
+            open.extend(self.open.iter().filter(|alert| !matches!(alert, Open::Refused)));
         }
         self.checks.retain(|what| match what {
             Judged::Checkpoint(seq, root) => postings.contains(&(*seq, *root)),
@@ -178,6 +192,14 @@ impl<C: WatchChain> Watcher<'_, C> {
             matched.contains(&posting) || open.contains_key(&posting)
         });
         let settled = self.scan.settled_through();
+        // What the replica kept for a posting that has settled is let go: the walk never reads it again.
+        if let Some(follower) = self.following.follower() {
+            for (posting, block) in blocks_of(&self.scan) {
+                if block <= settled && self.matched.contains(&posting) {
+                    follower.release(posting.0);
+                }
+            }
+        }
         // An open posting seen at a block past the progress is found again by the walk; one at or before it is not.
         let kept: Vec<(u64, B256)> = self
             .open_postings
@@ -197,4 +219,9 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         Ok(())
     }
+}
+
+/// The postings the scan holds, with the block each was read at.
+fn blocks_of(scan: &crate::watch::chain::Scan) -> Vec<((u64, B256), u64)> {
+    scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect()
 }

@@ -39,6 +39,23 @@ impl LiveReplay {
         self.rooted.wanted.insert(seq);
     }
 
+    /// Keeps the checkpoint the replica holds at `seq` now, past the window that would drop it, for a posting judged
+    /// again after the replica has gone far past it.
+    pub(crate) fn keep_present(&mut self, seq: u64) {
+        if let Some(checkpoint) = self.checkpoints.get(&seq).map(|(work, _)| work.checkpoint.clone()) {
+            self.retained.kept_checkpoints.entry(seq).or_insert(checkpoint);
+        }
+    }
+
+    /// Lets go of what was kept for `seq`: its link, checkpoint and root, once its posting has settled.
+    pub(crate) fn release(&mut self, seq: u64) {
+        self.retained.keeping.remove(&seq);
+        self.retained.kept.remove(&seq);
+        self.retained.kept_checkpoints.remove(&seq);
+        self.rooted.wanted.remove(&seq);
+        self.rooted.taken.remove(&seq);
+    }
+
     /// The root `want_root` or `keep_rooted` took at `seq`, never a checkpoint entry's.
     #[cfg(test)]
     pub(crate) fn taken_root(&self, seq: u64) -> Option<B256> {

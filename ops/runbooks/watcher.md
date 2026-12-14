@@ -80,7 +80,7 @@ is replayed before the copy takes it. An operator whose log stops extending the 
    ```
 
    List every operator that may hold the keys. The watcher follows the first that serves the vault's
-   signer, and tries the next when a stream fails three polls in a row. `pq_key_id` is the id of the
+   signer, and tries the next at once when a stream fails. `pq_key_id` is the id of the
    ML-DSA-65 key the operators' attestation names, which `engine verify-attestation` prints. After a
    promotion moves the vault's signer to a standby's key, the new key's id goes here.
 
@@ -182,8 +182,8 @@ restarted.
 
 ### `watch_follow_failed`
 
-Warning. The watcher could not follow the named operator for three polls in a row. It tries the next
-operator in `follow.operators`. Check that the operator's API answers (`curl $OPERATOR/v1/health`), that its
+Warning. No listed operator has served the stream for three polls and a whole round of the list. It tries each
+operator in `follow.operators` in turn. Check that the operator's API answers (`curl $OPERATOR/v1/health`), that its
 attestation names the configured `pq_key_id`, and that the vault's signer is the enclave it serves
 (`cast call $VAULT 'checkpointSigner()(address)'`). The alert resolves when a poll follows again. For a
 turn's member that has not taken the keys yet, it clears once the member serves.
@@ -200,6 +200,12 @@ retains, so its link cannot be compared. It comes after a long outage of the wat
 older than the window, and clears when the contract holds a newer head. Compare the head by hand with
 `engine replay --log $OPERATOR` if it does not clear.
 
+### `watch_evidence_failed`
+
+Warning. A signed head the stream carried could not be written to `<data_dir>/evidence/heads.jsonl`. It stays queued
+and is written at the next poll, and the alert resolves when it is. Check the data volume's free space and
+permissions.
+
 ### `watch_stopped`
 
 Critical. The watcher stopped, so the vault is no longer watched. The message gives the cause. Start it
@@ -213,6 +219,12 @@ The copy is a standby's, so its refusals are a standby's alerts, and its custody
 when the operator's log no longer extends the copy; and `standby_backfill_refused`, Critical, when the
 archive's segments do not replay. Follow [Running as a standby](standby.md) for both; the copy's
 directory is the watcher's `<data_dir>/copy`.
+
+After a promotion, the operator in effect's log may lack the last commands the watcher took from the failed
+operator's stream, if no member received them. Every poll then refuses the successor's stream as a rollback, and
+the checkpoints the successor signs over the missing range show `Gone` or another root. A watcher does not rebuild
+its copy by itself, as a member does. Stop it, move `<data_dir>/copy` aside, which keeps what it took as evidence,
+and start it again: it rebuilds the copy from the successor's archive.
 
 ## What it does not check yet
 

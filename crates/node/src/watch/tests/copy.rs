@@ -55,6 +55,25 @@ fn lines_after(dir: &std::path::Path, after: u64) -> Vec<u8> {
     bytes
 }
 
+/// The copy in `dir` opened with the replica asked to keep, and take the root at, each of `keep`.
+pub(super) fn open_keeping(dir: &std::path::Path, keep: &[u64]) -> Follower {
+    let workers = crate::log::ReplayWorkers::available();
+    let records = (None, None, None, None, Vec::new(), None);
+    Follower::open_pinned(
+        dir,
+        SEGMENT_COMMANDS,
+        workers,
+        DOMAIN,
+        signer(),
+        [signer()].into(),
+        records,
+        (None, keep),
+        None,
+        |_| Ok(()),
+    )
+    .unwrap()
+}
+
 pub(super) fn open(dir: &std::path::Path) -> Follower {
     Follower::open(dir, SEGMENT_COMMANDS, DOMAIN, signer(), [signer()].into(), None, |_| {}).unwrap()
 }
@@ -157,4 +176,23 @@ async fn the_root_the_replica_takes_as_it_passes_a_seq_is_the_one_a_checkpoint_e
     follower.take_tail(Offset::start_of(tip), &lines_after(&operator, tip)).unwrap();
     // The checkpoint entry's root was checked by the replay against its own state, which makes it the oracle.
     assert_eq!(follower.replica().taken_root(second.0), Some(second.1), "the root taken at the seq is the replay's");
+}
+
+#[tokio::test]
+async fn a_seq_with_no_entry_that_the_start_was_told_of_has_its_root_taken_as_the_replay_passes_it() {
+    let operator = scratch_dir("watch-copy-keep");
+    ticks(&operator, 12).await;
+    let held: Vec<u64> = checkpoints(&operator).iter().map(|(seq, _)| *seq).collect();
+    let between = (1..11).find(|seq| !held.contains(seq)).expect("a seq with no entry");
+    let mut told = open_keeping(&operator, &[between]);
+    let mut checks = Checks::new(Duration::from_secs(60));
+    let Shown::Is(taken) = told.root_at(between) else { panic!("the start took no root at {between}") };
+    assert_eq!(told.replica().taken_root(between), Some(taken));
+    assert_eq!(
+        checks.judge(Judged::Checkpoint(between, B256::from([0x42; 32])), &mut told, Instant::now()),
+        Verdict::Differs { held: Some(taken) },
+        "a false root at the seq is compared with the replay's, not with nothing"
+    );
+    let mut not_told = open(&operator);
+    assert_eq!(not_told.root_at(between), Shown::Gone, "a seq the start was not told of holds none");
 }

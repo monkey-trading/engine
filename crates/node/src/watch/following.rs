@@ -15,6 +15,7 @@ use tracing::{error, info, warn};
 use crate::archive::{Bucket, log_prefix};
 use crate::liveness::link::Copy as Link;
 use crate::log::{CheckpointDomain, ReplayWorkers};
+use crate::log_heads::SignedHead;
 use crate::sequencer::{Expected, Identities};
 use crate::standby::backfill::{self, Trust};
 use crate::standby::deployment::Deployed;
@@ -81,7 +82,7 @@ impl Following {
         follow: &FollowSection,
         (enclave, signers): (AccountId, &BTreeSet<AccountId>),
         posted: &[(u64, B256)],
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, tokio::sync::mpsc::UnboundedReceiver<SignedHead>)> {
         let domain = CheckpointDomain { chain_id: deployment.chain_id, vault: deployment.vault };
         let workers = ReplayWorkers::available();
         let archive =
@@ -155,8 +156,9 @@ impl Following {
         let link = Link::default();
         let mut follower = follower.with_operator_keys(keys);
         follower.link_with(link.clone());
+        let heads = link.deliver_heads();
         info!(tip = ?follower.tip(), "the copy is open");
-        Ok(Self {
+        let following = Self {
             follower: Some(follower),
             deployment,
             follow: follow.clone(),
@@ -166,7 +168,8 @@ impl Following {
             failures: 0,
             paged: None,
             refused: None,
-        })
+        };
+        Ok((following, heads))
     }
 
     /// A copy already open, which follows no operator, for tests of what the checks make of it.
@@ -190,20 +193,16 @@ impl Following {
         self.follower.as_mut()
     }
 
-    /// The member link the stream's signed heads arrive on.
-    pub(super) fn link(&self) -> Link {
-        self.link.clone()
-    }
-
     /// Why the replay refused the operator's log, once it has.
     pub(super) fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
     }
 
-    /// The newest signed head the stream carried, and whether the copy holds another link at a seq of a head it
-    /// saw under `epoch`.
-    pub(super) fn heads(&self, epoch: u64) -> (Option<crate::log_heads::SignedHead>, anyhow::Result<()>) {
-        (self.link.signed(), self.link.status(epoch).map(|_| ()))
+    /// Whether the copy holds another link at a seq of a head the stream carried under `epoch`.
+    /// Error cases:
+    /// - the copy holds another link than a head of `epoch` it saw
+    pub(super) fn stream_status(&self, epoch: u64) -> anyhow::Result<()> {
+        self.link.status(epoch).map(|_| ())
     }
 
     /// Follows the operator in effect, `enclave`'s, while `work` runs and for at most `budget` more, and

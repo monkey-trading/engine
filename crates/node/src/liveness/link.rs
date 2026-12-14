@@ -140,6 +140,9 @@ struct CopyState {
     recent: VecDeque<(Offset, LogEntry)>,
     /// The newest signed head the operator's stream carried, which the liveness caller relays.
     signed: Option<SignedHead>,
+    /// Where every signed head the stream carried is also sent, whole and in order (`deliver_heads`), for a reader
+    /// that keeps them all and not only the newest.
+    delivered: Option<tokio::sync::mpsc::UnboundedSender<SignedHead>>,
     /// The cumulative prefix after each of the copy's latest commands, by seq, and the key that sealed
     /// the command, if known.
     links: BTreeMap<u64, (B256, Option<AccountId>)>,
@@ -309,9 +312,20 @@ impl Copy {
         state.conflicted.get(&under).or(state.diverged.get(&under)).copied()
     }
 
+    /// Has every signed head the stream carries from here on sent to the returned receiver, each as it arrives, the
+    /// ones `signed_head` keeps no more of than the newest included.
+    pub(crate) fn deliver_heads(&self) -> tokio::sync::mpsc::UnboundedReceiver<SignedHead> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).delivered = Some(sender);
+        receiver
+    }
+
     /// Records a signed head the operator's stream carried, keeping the newest.
     pub(crate) fn signed_head(&self, head: SignedHead) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(delivered) = &state.delivered {
+            let _ = delivered.send(head.clone());
+        }
         // The followed enclave's heads only: another epoch than the held one is the one in effect now.
         let newer = state.signed.as_ref().is_none_or(|held| {
             head.epoch != held.epoch

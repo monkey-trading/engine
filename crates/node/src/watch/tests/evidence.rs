@@ -1,0 +1,59 @@
+//! The signed heads the watcher keeps.
+
+use alloy::primitives::{Address, B256};
+
+use crate::log_heads::{Head, HeadV2, Hold, SignedHead};
+use crate::test_support::scratch_dir;
+use crate::watch::evidence::Heads;
+
+/// A head of `epoch` at `seq`, signed at 1,000, whose link is `link`.
+fn head(epoch: u64, seq: u64, link: u8) -> SignedHead {
+    let head = HeadV2 {
+        head: Head { seq, link: B256::repeat_byte(link) },
+        parent: None,
+        turn: 0,
+        position: 0,
+        release: B256::ZERO,
+        generation: 0,
+        stamp: 0,
+        signed_at: 1_000,
+        hold: Hold::Live,
+        confirmer: Address::ZERO,
+        block_number: 0,
+        block_hash: B256::ZERO,
+    };
+    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)) }
+}
+
+fn lines(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("heads.jsonl")).unwrap().lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn two_heads_that_differ_only_in_their_link_are_both_kept_and_a_whole_repeat_is_not() {
+    let dir = scratch_dir("watch-evidence-conflict");
+    let mut heads = Heads::open(&dir).unwrap();
+    // The same epoch, seq and signing time: the pair a signer that equivocates sends.
+    heads.keep(head(1, 7, 1));
+    heads.keep(head(1, 7, 2));
+    heads.keep(head(1, 7, 1));
+    assert_eq!(lines(&dir).len(), 2, "both conflicting heads, and the repeat once");
+    // A restart remembers what the file holds.
+    let mut reopened = Heads::open(&dir).unwrap();
+    reopened.keep(head(1, 7, 2));
+    reopened.keep(head(1, 8, 3));
+    assert_eq!(lines(&dir).len(), 3, "a head the file holds is not written again after a restart");
+    assert_eq!(reopened.waiting(), 0);
+}
+
+#[test]
+fn a_last_line_a_crash_left_unterminated_is_kept_apart_from_the_next_head() {
+    let dir = scratch_dir("watch-evidence-torn");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("heads.jsonl"), "{\"epoch\":1,\"head\":{").unwrap();
+    let mut heads = Heads::open(&dir).unwrap();
+    heads.keep(head(1, 9, 4));
+    let held = lines(&dir);
+    assert_eq!(held.len(), 2, "the torn line and the head are separate lines: {held:?}");
+    assert!(serde_json::from_str::<SignedHead>(&held[1]).is_ok(), "the head is whole");
+}
