@@ -464,7 +464,8 @@ again before the registry records it.**
    - the MONKEY token that the minter deployed in step 3, whose address
      `cast call $MINTER 'monkey()(address)' --rpc-url $RPC` prints;
    - the `[staking]` values `cooldown` and `epoch`, in seconds, as `cooldownSeconds_` and
-     `epochSeconds_`, with which the registry deploys the `Staking` contract;
+     `epochSeconds_`, with which the registry deploys the `Staking` contract (it also deploys `TurnHolding`,
+     which walks the turns for `holdsTurn`, and takes no argument);
    - the timelock;
    - the initial operator, which is the operator's admin key that `operator.public_key` names, with
      a placeholder launch digest and configuration hash, since the first release does not exist yet
@@ -493,6 +494,10 @@ again before the registry records it.**
    [First deployment](#first-deployment) sets. The registry's operator release must equal the
    vault's before rotation turns on, and
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
+
+   `Staking` takes reservations and slashes only from a contract that the vault the registry follows names in
+   `isDisputeContract(address)`. This vault has no such view, so nothing can slash stake while the registry
+   follows it.
 
 5. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as

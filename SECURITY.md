@@ -111,7 +111,7 @@ The policy covers the code in this repository and everything built from it:
 | `engine-node` | The trading server, which processes instructions into the engine, publishes the log with its signed checkpoints, and serves the REST API and the WebSocket stream. Commands, configuration keys and output call a running trading server a node. |
 | `engine-wire`, `engine-verify` and the browser verifier | The checks of signed answers and attestations, as libraries, `engine` commands and an npm package. |
 | The vault and the MONKEY token | The vault holds the USDC collateral on Arbitrum One. It takes deposits, pays signed withdrawals, pays USDC distributions to stakers, and runs the exit. The minter deploys the token, is its only minter, and mints MONKEY against the vault's checkpoints (`Vault.sol`, `MonkeyMinter.sol`, `MonkeyToken.sol`, `ExitVerifier.sol`, `StateTree.sol`). |
-| The staking contract | Holds staked MONKEY and its delegations (`Staking.sol`). |
+| The staking contract | Holds staked MONKEY, its delegations and its history, and takes slashes from the dispute contracts of the vault the operator registry follows (`Staking.sol`). |
 | The operator contracts | Elect the operator, draw its daily turns, take its log heads, promote standbys, prove faults, and take parameter votes (`OperatorRegistry.sol`, `OperatorSchedule.sol`, `LogHeads.sol`, `FaultProof.sol`, `ParameterVote.sol`, `RegistryLens.sol`). |
 | The seed relay | Carries each daily turn's random seed from Ethereum to Arbitrum (`SeedRelay.sol`, `SeedReceiver.sol`, `SeedSchedule.sol`, and the relayer in the trading server). |
 | The enclave image | The reproducible SEV-SNP image that the trading server runs in, and the attestation that vouches for it (`image/`). |
@@ -212,7 +212,7 @@ component whose code or deployment it breaks:
 | `engine-node` | A way to make the trading server publish, sign or serve something its log does not support, to get past one of its checks, or to halt it with a client's request. |
 | `engine-wire`, `engine-verify` and the browser verifier | A signed answer or an attestation that a verifier accepts and should refuse, or the reverse. |
 | The vault and the MONKEY token | A way to take, freeze or mint funds that the contracts do not allow. |
-| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes that the contract does not allow. |
+| The staking contract | A way to take or freeze staked MONKEY or a distribution, or to move votes, that the contract does not allow: a slash or reservation by anyone but a dispute contract of the vault the registry follows, a slash of stake already slashed or reserved by another, or totals, delegations, votes or a self-bond lock a slash leaves inconsistent. |
 | The operator contracts | A way to elect, draw, promote, fault or vote against the contracts' rules. |
 | The seed relay | A way to forge, bias or withhold a daily turn's seed. |
 | The enclave image | A flaw in what the image's code and build give the enclave, such as a key, clock or disk guarantee that `docs/enclave.md` states. |

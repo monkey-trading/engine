@@ -41,7 +41,8 @@ stale_after = 86400 # 1 day without a checkpoint before deposits are refused
 period_budget = "100000000000000000000000"
 
 # The `OperatorRegistry` constructor's `cooldownSeconds_` and `epochSeconds_`, which deploy `Staking`,
-# in seconds. `init-staking` carries the same two values in milliseconds.
+# in seconds; the registry also deploys `TurnHolding`, which takes no value. `init-staking` carries the same two
+# values in milliseconds.
 [staking]
 epoch = 86400 # 1 day
 cooldown = 2419200 # 28 days
