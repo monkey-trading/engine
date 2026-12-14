@@ -11,7 +11,7 @@ Stages:
     vote        corrupting the staker vote against what it takes
     tolerance   each class's honest quote distance, by vantage point   data/derived/quotes.npz, references.npz
     skew        what a skew just inside each tolerance takes          results/tolerance.json
-    report      results/report.md and results/proposal.toml
+    report      results/report.md (results/proposal.toml is kept by hand; the tests hold it to the stages)
     all         every stage in that order
 
 Every stage reads only committed files and needs no network. The Monte Carlo is seeded, so a second run writes
@@ -92,15 +92,24 @@ def stage_chain():
         for congestion in (1, 10, 100):
             rows.append({"what": label, "congestion": congestion, **g,
                          "usd": chain.dollars(g["gas"] * congestion, base_fee, eth)})
+    measured_post = [p for p in json.loads((DERIVED / "chain_checkpoint.json").read_text())["posts"] if p["has_parent"]][-1]
     for hybrid in (False, True):
         for v3 in (False, True):
-            g = chain.checkpoint_gas(f, hybrid, v3)
+            g = chain.checkpoint_gas(f, measured_post, hybrid, v3)
             label = f"checkpoint {'v3' if v3 else 'v2'} {'hybrid' if hybrid else 'ECDSA'}"
             for congestion in (1, 10, 100):
                 rows.append({"what": label, "congestion": congestion, "transactions": 1,
                              "calldata_bytes": g["calldata_bytes"], "execution_gas": g["execution_gas"],
                              "data_gas": g["data_gas"], "gas": g["gas"],
                              "usd": chain.dollars(g["gas"] * congestion, base_fee, eth)})
+    measured = json.loads((DERIVED / "chain_checkpoint.json").read_text())
+    for post in measured["posts"]:
+        gas = post["gas_used"] + post["one_l1_gas"]
+        label = f"checkpoint v2 ECDSA, measured, {'with' if post['has_parent'] else 'without'} a parent"
+        for congestion in (1, 10, 100):
+            rows.append({"what": label, "congestion": congestion, "transactions": 1,
+                         "calldata_bytes": post["calldata_bytes"], "execution_gas": post["gas_used"],
+                         "data_gas": post["one_l1_gas"], "gas": gas, "usd": chain.dollars(gas * congestion, base_fee, eth)})
     write_csv("chain.csv", rows)
     write_json("chain.json", {"fit": {k: v for k, v in f.__dict__.items() if k != "one"}, "one": f.one, "eth_usd": eth,
                               "max_tx_gas_limit": f.one["max_tx_gas_limit"],
@@ -129,14 +138,15 @@ def stage_window(attacks: int = 2_000_000, horizon_years: float = 5000):
     rows, summary = [], {}
     for set_name, (n, kind) in WATCHER_SETS.items():
         ws, providers = window.provider_setups(n, kind)
-        for fault, grace in (("proof or replay", 0.0), ("availability", 300.0)):
+        for fault, grace, data in (("proof or replay", 0.0, None), ("availability", 300.0, None),
+                                   ("price", 0.0, window.DATA)):
             for flow_name in FLOWS:
                 measured = rates[flow_name]
                 for replay_name, replay_per_s in (("measured", measured), ("a fifth of it", measured / 5)):
-                    if fault == "availability" and replay_name != "measured":
+                    if fault != "proof or replay" and replay_name != "measured":
                         continue
                     setup = window.Setup(ws, providers, grace_s=grace, commands_per_s=COMMANDS_PER_S[flow_name],
-                                         replay_per_s=replay_per_s)
+                                         replay_per_s=replay_per_s, data=data)
                     for timing in ("random", "provider_outage"):
                         landings, _ = window.simulate(setup, None, horizon_years, attacks, seed=1683, timing=timing)
                         for w_min in WINDOWS_MIN:
@@ -201,8 +211,9 @@ def stage_holds():
                                    "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
                                    **{f"n_{k}": v for k, v in count.items()}})
     write_csv("holds_bought.csv", bought)
-    sustained = [{"kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
-                 for k in kinds for h, s in [holds.sustained_hold_per_year(k)]]
+    sustained = [{"bonds": bonds, "kind": k.name, "bond": k.bond, "held_h_per_year": h / 3600, "spend_per_year": s}
+                 for bonds, set_kinds in bond_sets.items() for k in set_kinds
+                 for h, s in [holds.sustained_hold_per_year(k)]]
     write_csv("holds_sustained.csv", sustained)
     inflation = [{"kind": k.name, "multiple": m, "cost": holds.inflation_cost(k, m), "bond_then": k.bond * m}
                  for k in kinds for m in (8, 32, 128, 1024)]
@@ -232,9 +243,12 @@ def stage_watchers():
                     row[f"self_bond_monkey_at_{price}"] = watchers.break_even_self_bond_monkey(costs, faults, competitors, price)
                 rows.append(row)
     write_csv("watchers.csv", rows)
-    write_json("watchers.json", {"cover": {n: watchers.operator_cover(watchers.EVERY_CLASS, n) for n in (1, 2, 3)},
-                                 "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year,
-                                                   "every class": watchers.EVERY_CLASS.per_year}})
+    write_json("watchers.json", {
+        "cover": {n: watchers.operator_cover(watchers.EVERY_CLASS, n, own=watchers.AFTER_INFLATION) for n in (1, 2, 3)},
+        "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year, "every class": watchers.EVERY_CLASS.per_year,
+                          "after inflation": watchers.AFTER_INFLATION.per_year},
+        "bond_capital": {"proposed": watchers.PROPOSED_BOND_CAPITAL,
+                         "after inflation": watchers.AFTER_INFLATION.bond_capital}})
 
 
 def stage_vote():
@@ -251,12 +265,12 @@ def stage_vote():
         for rule_name, r in rules.items():
             for owner in (0.0, 0.25, 0.51):
                 for other in (0.1, 0.3):
-                    for liquidity_share in (0.02, 0.10):
+                    for depth_share in (0.25, 1.0):
                         for crash in (0.2, 0.5):
-                            e = vote.Electorate(1e8, owner, other, 1e8 * liquidity_share)
+                            e = vote.Electorate(1e8, owner, other, 1e8 * depth_share)
                             row = {"flow": flow_name, "take": take, "rules": rule_name, "owner_share": owner,
                                    "other_turnout": other, "honest_turnout": e.honest_turnout,
-                                   "pool_share": liquidity_share, "crash": crash,
+                                   "depth_share": depth_share, "crash": crash,
                                    "block_share": vote.weight_to_block(e, r), "strike_share": vote.weight_to_strike(e, r)}
                             for internalised in (False, True):
                                 row[f"staked_needed_{'internalised' if internalised else 'atomistic'}"] = \
@@ -273,21 +287,21 @@ def stage_tolerance():
 
 def stage_skew():
     path = RESULTS / "tolerance.json"
-    proposal = json.loads(path.read_text()).get("proposal", {}) if path.exists() else {}
-    candidates = {"interim": INTERIM_TOLERANCE_BPS}
-    if "crypto" in proposal:
-        # A quote passes anywhere within the tolerance of its window's trade range, so the skew it can carry is the
-        # tolerance plus the range's far edge from the venues' price, taken at its median.
-        candidates["proposed per-quote rule"] = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
-    aggregate = json.loads(path.read_text()).get("aggregate", {}).get("launch", {}) if path.exists() else {}
-    if aggregate:
-        # An hourly test of the index at clients' fills, each crypto market at the largest skew it misses there.
-        candidates["hourly fill test"] = {**INTERIM_TOLERANCE_BPS,
-                                          "crypto": max(a["catches_bps"] for a in aggregate.values()),
-                                          **{f"{s}-USD": a["catches_bps"] for s, a in aggregate.items()}}
+    summary = json.loads(path.read_text()) if path.exists() else {}
+    proposal = summary.get("proposal", {})
     rows = []
-    for name, tol in candidates.items():
-        for flow_name, scale in FLOWS.items():
+    for flow_name, scale in FLOWS.items():
+        candidates = {"interim": INTERIM_TOLERANCE_BPS}
+        if "crypto" in proposal:
+            # A quote passes anywhere within the tolerance of its window's trade range, so the skew it can carry is
+            # the tolerance plus the range's far edge from the venues' price, taken at its median.
+            candidates["proposed per-quote rule"] = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
+        bounds = {s: a["catches_bps"] for s, a in summary.get("aggregate", {}).get(flow_name, {}).items()}
+        if bounds and all(math.isfinite(b) for b in bounds.values()):
+            # An hourly test of the index at clients' fills, each crypto market at the largest skew it misses there.
+            candidates["hourly fill test"] = {**INTERIM_TOLERANCE_BPS, "crypto": max(bounds.values()),
+                                              **{f"{s}-USD": b for s, b in bounds.items()}}
+        for name, tol in candidates.items():
             skim = skew.skim_per_day(tol, scale)
             own = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR)
             stressed = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR, stressed=True)

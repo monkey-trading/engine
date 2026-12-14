@@ -132,25 +132,53 @@ def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
     return {m.split("-")[0]: f.fills_per_second * 3600 for m, f in module.market_flows(scale).items()}
 
 
-def aggregate(refs, rule: str = "trades±2s", z: float = 6.0, scale: float = 1.0) -> dict:
-    """The skew an hourly test of the index at clients' fills catches, by market: the larger of the honest hourly
-    mean distance from the median trade (which carries whatever the venues' trades and books share within an hour)
-    and `z` standard errors of a mean over the hour's fills."""
-    pooled = defaultdict(lambda: np.zeros(3))
+# One honest failure a year across the three crypto markets' hours, one-sided.
+FALSE_FAILURES_PER_YEAR = 1.0
+# Fills closer together than this share one index error, so an hour holds at most 3600 / this independent fills.
+INDEPENDENT_FILL_S = 10
+
+
+def z_for(false_failures_per_year: float, markets: int = 3) -> float:
+    """The one-sided normal quantile for `false_failures_per_year` across `markets` markets' hours."""
+    p = false_failures_per_year / (markets * 8760)
+    lo, hi = 0.0, 10.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if 0.5 * math.erfc(mid / math.sqrt(2)) > p:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0) -> dict:
+    """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): the index's
+    distance from the median trade, signed by the direction a client chasing the price fills in, averaged over an
+    hour. The bound is the honest hours' mean plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's
+    statistic: the spread of the honest hourly means, which carries whatever an hour's stamps share, and the sampling
+    noise of an hour's fills, those `INDEPENDENT_FILL_S` apart counted as independent. With fewer than two hours the
+    spread is unknown and the bound is not set."""
+    pooled = defaultdict(lambda: np.zeros(5))
     hourly = defaultdict(list)
-    for key, b in zip(refs["keys"], refs["bias"]):
-        symbol, source, r, hour = str(key).split("|")
-        if r != rule or b[0] == 0:
+    for key, f in zip(refs["fill_keys"], refs["fills"]):
+        symbol, r, hour = str(key).split("|")
+        if r != rule or f[0] == 0:
             continue
-        pooled[symbol] += b
-        hourly[symbol].append(b[1] / b[0])
+        pooled[symbol] += f
+        hourly[symbol].append(f[3] / f[0])
     fills = fills_per_hour(scale)
+    z = z_for(FALSE_FAILURES_PER_YEAR)
     out = {}
-    for symbol, (n, s, ss) in sorted(pooled.items()):
+    for symbol, (n, s, ss, _, _) in sorted(pooled.items()):
         mean = s / n
         sd = math.sqrt(max(ss / n - mean * mean, 0.0))
-        noise = z * sd / math.sqrt(fills[symbol])
-        honest = max(abs(m) for m in hourly[symbol])
-        out[symbol] = {"quotes": int(n), "sd_bps": sd, "largest_hourly_mean_bps": honest,
-                       "fills_per_hour": fills[symbol], "z_noise_bps": noise, "catches_bps": max(honest, noise)}
+        independent = min(fills[symbol], 3600 / INDEPENDENT_FILL_S)
+        means = np.array(hourly[symbol])
+        spread = float(means.std(ddof=1)) if len(means) > 1 else math.nan
+        sampling = sd / math.sqrt(independent)
+        bound = abs(float(means.mean())) + z * math.sqrt(spread**2 + sampling**2) if len(means) > 1 else math.nan
+        out[symbol] = {"stamps": int(n), "hours": len(means), "sd_bps": sd, "hourly_mean_bps": float(means.mean()),
+                       "hourly_spread_bps": spread, "largest_hourly_bps": float(np.abs(means).max()),
+                       "fills_per_hour": fills[symbol], "independent_fills": independent, "z": z,
+                       "catches_bps": bound}
     return out

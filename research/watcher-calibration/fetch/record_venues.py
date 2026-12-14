@@ -14,6 +14,8 @@ hour is readable while the recording runs. Feeds are `coinbase` (Advanced Trade)
 `kraken`. Lines, space-separated:
 
     B <symbol> <receive ns> <venue ms> <best bid> <best ask>     top of book changed (prices as the venue wrote them)
+    K <symbol> <receive ns> <venue ms>                           the book changed below an unchanged top, at most once
+                                                                 a second a symbol
     T <symbol> <receive ns> <venue ms> <price> <size> <side> <id> a trade
     H <receive ns> <venue ms>                                    the venue's clock: a heartbeat or a ping's answer
     P <receive ns> <round trip us>                               a WebSocket ping answered
@@ -28,6 +30,8 @@ import asyncio
 import gzip
 import heapq
 import json
+import os
+import signal
 import sys
 import time
 import zlib
@@ -47,6 +51,9 @@ PING_EVERY = 5.0
 READ_TIMEOUT = 30.0
 
 
+WRITERS = []
+
+
 class HourlyWriter:
     """Appends lines to one gzip file per feed and UTC hour."""
 
@@ -54,6 +61,7 @@ class HourlyWriter:
         self.out, self.feed = out, feed
         self.hour, self.fh = None, None
         self.skipped = 0
+        WRITERS.append(self)
 
     def write(self, line: str):
         hour = datetime.now(timezone.utc).strftime("%Y%m%d%H")
@@ -178,11 +186,22 @@ async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_siz
     return writer.skipped
 
 
+KEEPALIVE_MS = 1_000
+
+
 def write_top(writer, state, sym, now, venue_ms):
+    """Writes the top when it changes, and otherwise the update's stamp at most once a `KEEPALIVE_MS`, so a reader
+    knows the book was fresh while its top stood."""
     top = state["books"][sym].top()
-    if top and top != state["last_top"].get(sym):
+    if not top:
+        return
+    if top != state["last_top"].get(sym):
         state["last_top"][sym] = top
+        state.setdefault("written", {})[sym] = venue_ms
         writer.write(f"B {sym} {now} {venue_ms} {top[0]} {top[1]}\n")
+    elif venue_ms - state.setdefault("written", {}).get(sym, 0) >= KEEPALIVE_MS:
+        state["written"][sym] = venue_ms
+        writer.write(f"K {sym} {now} {venue_ms}\n")
 
 
 # Coinbase Advanced Trade: `level2` changes stamped with each update's event time, `market_trades`, and the
@@ -363,8 +382,18 @@ async def kraken_clock(out: Path, stop: float):
     return writer.skipped
 
 
+def shut():
+    """Closes every hour file, so the hour a stop interrupts ends in a whole gzip member, then exits."""
+    for writer in WRITERS:
+        writer.close()
+    os._exit(0)
+
+
 async def main(out: Path, seconds: float):
     out.mkdir(parents=True, exist_ok=True)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, shut)
     stop = time.time() + seconds
     skipped = await asyncio.gather(
         run_feed("coinbase", COINBASE_URL, coinbase_subscribe, coinbase_handle, out, stop),

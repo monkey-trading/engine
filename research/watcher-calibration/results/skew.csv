@@ -1,30 +1,30 @@
 tolerance,flow,class,skew_bps,skim_per_day,own_round_trips_per_day,own_round_trips_level_2_per_day
-interim,launch,crypto,25,4.39013e+07,2.15596e+07,1.20521e+07
+interim,launch,crypto,25,4.39013e+07,2.15596e+07,5.42488e+06
 interim,launch,fx,5,23596.8,0,0
 interim,launch,index,10,3.54525e+06,657834,0
 interim,launch,commodity,10,1.58794e+06,0,0
 interim,launch,equity,10,183354,0,0
-interim,10x,crypto,25,4.39013e+08,2.15596e+07,1.20521e+07
-interim,10x,fx,5,235968,0,0
-interim,10x,index,10,3.54525e+07,657834,0
-interim,10x,commodity,10,1.58794e+07,0,0
-interim,10x,equity,10,1.83354e+06,0,0
-proposed per-quote rule,launch,crypto,12.28,2.15643e+07,9.46608e+06,180085
+proposed per-quote rule,launch,crypto,11.41,2.00366e+07,8.63893e+06,0
 proposed per-quote rule,launch,fx,5,23596.8,0,0
 proposed per-quote rule,launch,index,10,3.54525e+06,657834,0
 proposed per-quote rule,launch,commodity,10,1.58794e+06,0,0
 proposed per-quote rule,launch,equity,10,183354,0,0
-proposed per-quote rule,10x,crypto,12.28,2.15643e+08,9.46608e+06,180085
-proposed per-quote rule,10x,fx,5,235968,0,0
-proposed per-quote rule,10x,index,10,3.54525e+07,657834,0
-proposed per-quote rule,10x,commodity,10,1.58794e+07,0,0
-proposed per-quote rule,10x,equity,10,1.83354e+06,0,0
-hourly fill test,launch,crypto,0.613101,262085,0,0
+hourly fill test,launch,crypto,1.24649,1.53083e+06,0,0
 hourly fill test,launch,fx,5,23596.8,0,0
 hourly fill test,launch,index,10,3.54525e+06,6.63222e+06,0
 hourly fill test,launch,commodity,10,1.58794e+06,0,0
 hourly fill test,launch,equity,10,183354,0,0
-hourly fill test,10x,crypto,0.613101,2.62085e+06,0,0
+interim,10x,crypto,25,4.39013e+08,2.15596e+07,5.42488e+06
+interim,10x,fx,5,235968,0,0
+interim,10x,index,10,3.54525e+07,657834,0
+interim,10x,commodity,10,1.58794e+07,0,0
+interim,10x,equity,10,1.83354e+06,0,0
+proposed per-quote rule,10x,crypto,11.41,2.00366e+08,8.63893e+06,0
+proposed per-quote rule,10x,fx,5,235968,0,0
+proposed per-quote rule,10x,index,10,3.54525e+07,657834,0
+proposed per-quote rule,10x,commodity,10,1.58794e+07,0,0
+proposed per-quote rule,10x,equity,10,1.83354e+06,0,0
+hourly fill test,10x,crypto,1.24649,1.53083e+07,0,0
 hourly fill test,10x,fx,5,235968,0,0
 hourly fill test,10x,index,10,3.54525e+07,6.63222e+06,0
 hourly fill test,10x,commodity,10,1.58794e+07,0,0

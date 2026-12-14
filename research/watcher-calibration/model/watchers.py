@@ -26,11 +26,17 @@ class Costs:
         return self.server + self.providers + self.data + self.bond_capital * self.capital_rate
 
 
-# #1674's estimate of a watcher's costs: a server able to replay and record feeds, $100 to $300 a month; chain
-# providers; for the non-crypto classes about $100 a month for each of Massive, TraderMade and Alpaca; its bonds'
-# capital. The bond capital is the three interim bonds at once ($5,000 + $25,000 + $25,000, #1675).
-CRYPTO_ONLY = Costs(server=12 * 150, providers=12 * 50, data=0, bond_capital=55_000, capital_rate=0.05)
-EVERY_CLASS = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=55_000, capital_rate=0.05)
+# The estimate of a watcher's costs the rewards decision gives: a server able to replay and record feeds, $100 to
+# $300 a month; chain providers; for the non-crypto classes about $100 a month for each of Massive, TraderMade and
+# Alpaca; and its bonds' capital, one challenge of each kind open at once at the bonds this study proposes ($5,000
+# availability, $100,000 price, $50,000 replay).
+PROPOSED_BOND_CAPITAL = 155_000
+CRYPTO_ONLY = Costs(server=12 * 150, providers=12 * 50, data=0, bond_capital=PROPOSED_BOND_CAPITAL, capital_rate=0.05)
+EVERY_CLASS = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=PROPOSED_BOND_CAPITAL,
+                    capital_rate=0.05)
+# A watcher able to challenge after an attacker has raised every kind's bond to the largest multiple, 8 times.
+AFTER_INFLATION = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=8 * PROPOSED_BOND_CAPITAL,
+                        capital_rate=0.05)
 
 
 def expected_reward(faults_per_year: float, win_probability: float, reward: float) -> float:
@@ -51,7 +57,7 @@ def break_even_self_bond_monkey(costs: Costs, faults_per_year: float, competitor
     return reward / (monkey_price * slash_share) if monkey_price > 0 else float("inf")
 
 
-def operator_cover(costs: Costs, independent_watchers: int) -> float:
+def operator_cover(costs: Costs, independent_watchers: int, own: Costs | None = None) -> float:
     """What the operator pays a year to keep `independent_watchers` running that it does not control, beside the one
-    it runs itself, when watching does not pay: each at its full cost."""
-    return costs.per_year * (1 + independent_watchers)
+    it runs itself (at `own`'s costs, by default the same), when watching does not pay: each at its full cost."""
+    return (own or costs).per_year + costs.per_year * independent_watchers

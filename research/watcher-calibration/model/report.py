@@ -1,4 +1,5 @@
-"""Writes `results/report.md`, every table the README draws on, and `results/proposal.toml`, from the stages' files."""
+"""Writes `results/report.md`, every table the README draws on, from the stages' files. `results/proposal.toml` is kept
+by hand; `tests/test_models.py` holds its values to the stages'."""
 
 import csv
 import json
@@ -59,12 +60,14 @@ def chain_section(results: Path) -> str:
 def window_section(results: Path) -> str:
     rows = read(results, "window.csv")
     out = []
-    for timing, title in (("random", "attack at a random time"), ("provider_outage", "attack as a provider's outage starts")):
+    pairs = [(f, t, title) for f in ("proof or replay", "availability", "price")
+             for t, title in (("random", "attack at a random time"), ("provider_outage", "attack as a provider's outage starts"))]
+    for fault, timing, title in pairs:
         sel = [r for r in rows if r["timing"] == timing and r["flow"] == "launch" and r["replay"] == "measured"
-               and r["fault"] == "proof or replay" and r["cap"] == "0.1"]
+               and r["fault"] == fault and r["cap"] == "0.1"]
         sets = list(dict.fromkeys(r["watchers"] for r in sel))
         windows = sorted({int(r["window_min"]) for r in sel})
-        out.append(f"Chance no challenge lands within the window, {title}, launch flow:\n")
+        out.append(f"Chance no challenge lands within the window, a {fault} fault, {title}, launch flow:\n")
         out.append(table(["Watchers"] + [f"{w} min" for w in windows],
                          [[s] + [share(next(r["p_missed"] for r in sel if r["watchers"] == s and int(r["window_min"]) == w))
                                  for w in windows] for s in sets]))
@@ -121,13 +124,12 @@ def vote_section(results: Path) -> str:
     rows = read(results, "vote.csv")
     out = []
     for flow in ("launch", "10x"):
-        sel = [r for r in rows if r["flow"] == flow and r["pool_share"] == "0.1" and r["crash"] == "0.5"]
+        sel = [r for r in rows if r["flow"] == flow and r["depth_share"] == "1" and r["crash"] == "0.5"]
         out.append(f"Staked value at which keeping a false checkpoint costs more than the vault ({money(sel[0]['take'])}), "
-                   f"{flow} flow, the pool a tenth of the staked value, MONKEY falling by half:\n")
+                   f"{flow} flow, buying the staked value's worth doubling MONKEY's price, MONKEY falling by half:\n")
 
         def needed(x):
-            x = float(x)
-            return "any" if x == 0 else money(x)
+            return money(float(x))
 
         out.append(table(["Rules", "Owner's share", "Others voting", "Weight to block", "Atomistic bribes",
                           "Bribes that count the fall"],

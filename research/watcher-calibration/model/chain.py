@@ -6,10 +6,11 @@ posting the same transaction's data to Ethereum (NodeInterface's estimate, read-
 execution gas per transaction and per calldata byte, and the data gas per transaction and per calldata byte. A range then
 costs the transactions its bytes need at the largest the sequencer included.
 
-A checkpoint post's execution gas is the repository's own: 137,726 gas in the call for an accepted ECDSA
-`postCheckpoint` with a parent (`contracts/test/Checkpoints.t.sol`, the second post's trace), and 1,811,340 for the
-hybrid post that adds the ML-DSA-65 check (#1634's recorded snapshot). Checkpoint v3 adds the fields #1664 §1 names,
-which the study counts as four fresh storage slots, priced from the probe's `store` transactions.
+A checkpoint post is measured too (`chain/checkpoint.py`): the repository's `Vault` deployed on Arbitrum Sepolia and
+sent signed ECDSA checkpoints. The hybrid post adds the ML-DSA-65 check, 1,811,340 gas in the call against 137,726 for
+the ECDSA post with a parent (the ML-DSA pull request's recorded snapshot, and `contracts/test/Checkpoints.t.sol`'s
+trace), and its signature's calldata. Checkpoint v3 adds the fields the plan names, counted as four fresh storage
+slots priced from the probe's `store` transactions, and six words of calldata.
 """
 
 import json
@@ -21,11 +22,9 @@ import numpy as np
 
 ECDSA_POST_CALL_GAS = 137_726
 HYBRID_POST_CALL_GAS = 1_811_340
-INTRINSIC_GAS = 21_000
-# The v2 post's calldata: a selector, five words and a 65-byte signature, ABI-encoded.
-V2_CALLDATA_BYTES = 4 + 32 * 8 + 96
-# An ML-DSA-65 signature is 3,309 bytes, carried beside the ECDSA one.
-MLDSA_SIGNATURE_BYTES = 3_309
+# An ML-DSA-65 signature of 3,309 bytes, carried beside the ECDSA one: a head word, a length word and the bytes
+# padded to whole words.
+MLDSA_CALLDATA_BYTES = 32 + 32 + 3_328
 V3_EXTRA_SLOTS = 4
 V3_EXTRA_CALLDATA_BYTES = 32 * 6
 
@@ -73,13 +72,18 @@ def publication_gas(f: Fit, entry_bytes: float, entries: int) -> dict:
             "gas": execution + data}
 
 
-def checkpoint_gas(f: Fit, hybrid: bool, v3: bool) -> dict:
-    calldata = V2_CALLDATA_BYTES + (MLDSA_SIGNATURE_BYTES + 64 if hybrid else 0) + (V3_EXTRA_CALLDATA_BYTES if v3 else 0)
-    execution = INTRINSIC_GAS + (HYBRID_POST_CALL_GAS if hybrid else ECDSA_POST_CALL_GAS) + 16 * calldata
+def checkpoint_gas(f: Fit, measured: dict, hybrid: bool, v3: bool) -> dict:
+    """A checkpoint post with a parent: the measured ECDSA post (`measured`, a `chain/checkpoint.py` row), with the
+    ML-DSA check's gas and calldata for a hybrid post and v3's slots and calldata added."""
+    extra = (MLDSA_CALLDATA_BYTES if hybrid else 0) + (V3_EXTRA_CALLDATA_BYTES if v3 else 0)
+    execution = measured["gas_used"] + 16 * extra
+    if hybrid:
+        execution += HYBRID_POST_CALL_GAS - ECDSA_POST_CALL_GAS
     if v3:
         execution += V3_EXTRA_SLOTS * f.slot_gas
-    data = f.l1_base + calldata * f.l1_per_byte
-    return {"calldata_bytes": calldata, "execution_gas": execution, "data_gas": data, "gas": execution + data}
+    data = measured["one_l1_gas"] + extra * f.l1_per_byte
+    return {"calldata_bytes": measured["calldata_bytes"] + extra, "execution_gas": execution, "data_gas": data,
+            "gas": execution + data}
 
 
 def dollars(gas: float, base_fee_wei: float, eth_usd: float) -> float:

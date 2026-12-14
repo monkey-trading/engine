@@ -6,8 +6,10 @@ than a day, then everything. The first challenge or proof that lands on chain ho
 attacker takes nothing more. Each watcher lands one at its first moment of being able to see the chain and post to
 it, after its detection and posting delay, and after replaying what it missed while it was blind.
 
-A watcher is blind while its host is down or every chain provider it reads and posts through is down. Nobody can
-post while Arbitrum's sequencer is down; blocks resume with a timestamp past the gap, so a window that ends inside
+A watcher is blind while its host is down or every chain provider it reads and posts through is down, and, for a
+price fault, while the market data every watcher checks against is down. A watcher sees a checkpoint after its poll
+and the stream's lag, and its challenge lands after an inclusion delay that congestion lengthens. Nobody can post
+while Arbitrum's sequencer is down; blocks resume with a timestamp past the gap, so a window that ends inside
 a sequencer outage ends before any challenge can land, and the attacker's withdrawal is taken to win the first
 block. Outages are alternating renewal processes over a long horizon; each attack time is drawn uniformly over the
 times the sequencer is up, or, for an attacker that watches the providers' status pages, at the start of a provider
@@ -15,7 +17,7 @@ outage.
 """
 
 import bisect
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -69,6 +71,10 @@ PROVIDER = Outages(4.0, lognormal(1800, 1.0))
 # A watcher's host, *estimate*: a fault a month, most restarting within minutes, one in five needing a person, a
 # median of four hours.
 HOST = Outages(12.0, mixture([(0.8, lognormal(300, 0.7)), (0.2, lognormal(4 * 3600, 0.8))]))
+# Arbitrum congestion that slows inclusion without stopping it, *estimate*: a dozen episodes a year of a median hour.
+CONGESTION = Outages(12.0, lognormal(3600, 1.0))
+# A market-data source every watcher checks a price against, *estimate*: an outage a month of a median 20 minutes.
+DATA = Outages(12.0, lognormal(1200, 1.0))
 
 
 def merge(intervals):
@@ -110,6 +116,13 @@ class Down:
     def down_at(self, t: float) -> bool:
         return self.up_from(t) > t
 
+    def down_since(self, t: float) -> float:
+        """When the outage holding `t` began, or `t` itself while up."""
+        i = bisect.bisect_right(self.starts, t) - 1
+        if i >= 0 and self.intervals[i][1] > t:
+            return self.intervals[i][0]
+        return t
+
 
 @dataclass(frozen=True)
 class Watcher:
@@ -120,15 +133,22 @@ class Watcher:
 class Setup:
     watchers: tuple[Watcher, ...]
     providers: int
-    detect_s: float = 15.0  # the poll that sees the posted checkpoint, and the check against the watcher's own replay
+    poll_s: float = 15.0  # a watcher reads the vault's new checkpoints at most this often: the wait is uniform
+    stream_s: float = 1.0  # the median lag of the signed stream or the archive's tail behind the checkpoint, log-normal
+    stream_sigma: float = 1.0
     grace_s: float = 0.0  # an availability challenge waits this long for the range to be served
-    post_s: float = 5.0  # signing and inclusion of the challenge on Arbitrum
+    post_s: float = 2.0  # the median signing and inclusion of the challenge on Arbitrum, log-normal
+    post_sigma: float = 0.7
+    congested_post_s: float = 60.0  # the median inclusion during congestion, log-normal
+    congested_post_sigma: float = 1.0
     commands_per_s: float = 87.0  # the log's rate, which a blind watcher replays to catch up
     replay_per_s: float = 5000.0  # the watcher's replay rate at launch scale
     host: Outages = HOST
     provider: Outages = PROVIDER
     sequencer: Outages = SEQUENCER
-    extra_down: tuple = field(default_factory=tuple)
+    congestion: Outages = CONGESTION
+    # For a price fault, the market data every watcher checks quotes against, which blinds them all at once.
+    data: Outages | None = None
 
 
 def provider_setups(n: int, kind: str) -> tuple[tuple[Watcher, ...], int]:
@@ -151,12 +171,13 @@ def simulate(setup: Setup, windows_s, horizon_years: float, attacks: int, seed: 
     horizon = horizon_years * YEAR_S
     sequencer = Down(setup.sequencer.intervals(rng, horizon))
     providers = [setup.provider.intervals(rng, horizon) for _ in range(setup.providers)]
+    data = setup.data.intervals(rng, horizon) if setup.data else []
     blind = []
     for w in setup.watchers:
         all_out = providers[w.providers[0]]
         for p in w.providers[1:]:
             all_out = intersect(all_out, providers[p])
-        blind.append(Down(setup.host.intervals(rng, horizon) + all_out))
+        blind.append(Down(setup.host.intervals(rng, horizon) + all_out + data))
     if timing == "random":
         times = rng.uniform(0, horizon - 2 * DAY_S, attacks * 2)
         times = [t for t in times if not sequencer.down_at(t)][:attacks]
@@ -165,26 +186,38 @@ def simulate(setup: Setup, windows_s, horizon_years: float, attacks: int, seed: 
         times = [s for s in starts if not sequencer.down_at(s)]
     else:
         raise ValueError(timing)
+    congestion = Down(setup.congestion.intervals(rng, horizon))
+    n = (len(times), len(blind))
+    detect = rng.uniform(0, setup.poll_s, n) + setup.stream_s * np.exp(setup.stream_sigma * rng.standard_normal(n))
+    post = setup.post_s * np.exp(setup.post_sigma * rng.standard_normal(n))
+    jammed = setup.congested_post_s * np.exp(setup.congested_post_sigma * rng.standard_normal(n))
     landings = np.empty(len(times))
-    lag = setup.detect_s + setup.grace_s + setup.post_s
-    catch_rate = max(setup.replay_per_s - setup.commands_per_s, 1e-9)
     for k, t0 in enumerate(times):
-        best = np.inf
-        for b in blind:
-            up = b.up_from(t0)
-            missed = up - t0
-            # The log a blind watcher missed is replayed, at its rate less the log's own, before it can judge.
-            ready = up + missed * setup.commands_per_s / catch_rate + lag
-            # A watcher that went blind again before it was ready waits for its next up moment.
-            for _ in range(20):
-                again = b.up_from(ready - lag)
-                if again <= ready - lag:
-                    break
-                ready = again + lag
-            best = min(best, ready)
-        landed = sequencer.up_from(best)
-        landings[k] = landed - t0
+        best = min(ready_at(b, t0, setup, detect[k, i], post[k, i], jammed[k, i], congestion)
+                   for i, b in enumerate(blind))
+        landings[k] = sequencer.up_from(best) - t0
     return landings, np.array(times)
+
+
+def ready_at(blind: Down, t0: float, setup: Setup, detect_s: float, post_s: float, jammed_post_s: float,
+             congestion: Down) -> float:
+    """When a watcher lands its challenge of a checkpoint posted at `t0`. Blind at `t0`, it first replays the log
+    from when it went blind to the checkpoint's seq at its replay rate; then it detects (`detect_s`, and the grace)
+    and posts, taking `jammed_post_s` in place of `post_s` if Arbitrum is congested when it posts. A watcher blind
+    again before it lands waits for its next up moment and starts again."""
+    up = blind.up_from(t0)
+    backlog_s = (t0 - blind.down_since(t0)) * setup.commands_per_s / setup.replay_per_s
+    start = up + backlog_s
+    for _ in range(20):
+        posting = start + detect_s + setup.grace_s
+        ready = posting + (jammed_post_s if congestion.down_at(posting) else post_s)
+        if blind.down_at(start):
+            start = blind.up_from(start)
+        elif blind.down_at(ready):
+            start = blind.up_from(ready)
+        else:
+            return ready
+    return ready
 
 
 def take(landings, window_s: float, cap: float, vault: float) -> np.ndarray:

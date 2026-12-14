@@ -1318,6 +1318,18 @@ an index: load only the rule whose hint matches the current action.
   closes, the notes' impairment and what stakers keep at each coupon); the farming cost of each volume tier and the boosts no
   holder profits from earning by wash trading; and the holders' window under each cut notice. Its `README.md` gives the method,
   results, limits and how to re-run.
+  `watcher-calibration/` (#1683) proposes the paid watchers' values (`results/proposal.toml`, in
+  `production-deployment.toml`'s format): a recorder of Coinbase's and Kraken's books, trades and clocks on the channels the
+  trading server reads (`fetch/record_venues.py`), run at vantage points beside a dev node pricing from the live venues
+  (`fetch/node_config.py`), whose logged quotes each recording and the venues' published trades (pulled through the
+  rogue-operator study's `fetch/history.py`) are measured against, by rule and volatility stratum, with the hourly fill test's
+  honest statistic; publication and checkpoint gas measured on Arbitrum Sepolia through a probe contract and a deployed
+  `Vault` (`chain/`), priced at Arbitrum One's prices; the replay at 100,000 accounts from
+  `sequencer::recovery_scale::bench::replay_bench`; a Monte Carlo of a false checkpoint racing watchers through sequencer,
+  provider, host, congestion and market-data outages (`model/window.py`); griefing against doubling bonds, searched exactly
+  (`model/holds.py`); a watcher's costs against slashed-collateral rewards; the vote's corruption cost by buying and bribing
+  (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
+  and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
 - **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
   `dev-corporate-actions.sh`, the signed localhost TLS/API dividend, split and restart scenario;
   `dev-snapshot-start.sh`, a node's start from its newest daily snapshot with the log before it removed, to what a
@@ -2397,6 +2409,12 @@ Run from the repo root:
 - Senior-notes research (#1435), from a virtualenv outside the repo with `research/notes-coupon/requirements.txt`, in
   `research/notes-coupon/`: `python -I run.py <stage>` (`sim`, about two hours on three workers, run under `nice`, then
   `tranche`, `income`, `boost`, `notice` and `report`; seconds), and its tests with `python -I -m pytest tests`
+- Watcher calibration research (#1683), from a virtualenv outside the repo with
+  `research/watcher-calibration/requirements.txt`, in `research/watcher-calibration/`: `python -I run.py all` (every stage
+  from the committed `data/derived/`, about five minutes; or `chain`, `window`, `holds`, `watchers`, `vote`, `tolerance`,
+  `skew` and `report`), and its tests with `python -I -m pytest tests`; recording at a vantage point:
+  `python -I fetch/record_venues.py data/raw/<vantage point> <seconds>`, under `nice`, for a week, beside a node on
+  `fetch/node_config.py`'s config; then `fetch/history.py`, `derive/quotes.py` and `derive/references.py` (its README)
 - Close-spread research, from a virtualenv with `research/close-spread-calibration/requirements.txt`:
   `python -I research/close-spread-calibration/run.py`, then
   `python -I research/close-spread-calibration/calibrate.py`, then

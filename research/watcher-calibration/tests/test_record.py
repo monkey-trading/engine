@@ -82,3 +82,13 @@ def test_the_node_config_prices_three_crypto_markets_from_four_connections():
     assert text.count("[[feeds.venues.connections]]") == 4
     assert 'symbol = "SOL-USD"' in text and "market = 3\nmax_close_spread_bps = 30" in text
     assert 'log_dir = "/data/log"' in text
+
+
+def test_an_unchanged_top_writes_its_stamp_at_most_once_a_second():
+    s, out = state(), Lines()
+    book = s["books"]["BTC"]
+    book.bids.set("100", 1.0)
+    book.asks.set("101", 1.0)
+    for ms in (1000, 1500, 2000, 2100, 3200):
+        rv.write_top(out, s, "BTC", 0, ms)
+    assert [(line[0], line[3]) for line in out.lines] == [("B", "1000"), ("K", "2000"), ("K", "3200")]

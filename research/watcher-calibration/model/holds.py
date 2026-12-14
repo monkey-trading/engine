@@ -3,8 +3,9 @@
 A challenge of an honest checkpoint holds it, and every later checkpoint, until it resolves (#1664), then loses its
 bond (#1675). Under #1675's address-free rule each kind's bond doubles after every lost or inconclusive challenge of
 that kind, protocol-wide, and halves back after 30 days without one; an inconclusive price vote forfeits a share of
-its bond. A griefer buys hold time kind by kind, cheapest hour first. Its spend is set against what each hold costs:
-the withdrawals that wait (at a time value) and the flow the house loses while they do.
+its bond. A griefer buys the longest hold its budget allows across the kinds. Its spend is set against what each hold costs:
+the withdrawals that wait (at a time value) and the flow the house loses while they do. The search over how many
+challenges of each kind a budget buys is exact.
 
 Each hold's length, for an honest checkpoint:
 - availability: the operator publishes the challenged range at once, in as many transactions as its bytes take, so
@@ -15,6 +16,8 @@ Each hold's length, for an honest checkpoint:
 """
 
 import math
+
+import numpy as np
 from dataclasses import dataclass
 
 HOUR_S = 3600
@@ -46,27 +49,41 @@ def vote_hold_s(commit_s: float = 12 * HOUR_S, reveal_s: float = 12 * HOUR_S) ->
     return commit_s + reveal_s
 
 
+def cumulative_costs(kind: Kind, budget: float, inconclusive: bool, max_multiple: float) -> np.ndarray:
+    """What the first `n` successive lost (or, for price, inconclusive) challenges of a kind cost, for every `n`
+    the budget reaches, its bond doubling after each to at most `max_multiple` times its base."""
+    if kind.bond <= 0:
+        raise ValueError("a bond of zero buys unbounded holds")
+    lost = kind.forfeit_inconclusive if (inconclusive and kind.name == "price") else 1.0
+    costs, total, multiple = [0.0], 0.0, 1.0
+    while total + kind.bond * multiple * lost <= budget:
+        total += kind.bond * multiple * lost
+        costs.append(total)
+        multiple = min(multiple * 2, max_multiple)
+    return np.array(costs)
+
+
 def bought_hold(kinds: list[Kind], budget: float, inconclusive: bool = False, max_multiple: float = math.inf):
-    """The longest hold a griefer buys with `budget`, taking the cheapest hold-hour next across kinds, each kind's
-    bond doubling after each loss (to at most `max_multiple` times its base). With `inconclusive`, a price
-    challenge ends with no quorum and forfeits only its share.
+    """The longest hold a griefer buys with `budget` across three kinds, each kind's bond doubling after each loss
+    (to at most `max_multiple` times its base): every count of the first two kinds tried, the third taking what
+    the rest of the budget pays for. With `inconclusive`, a price challenge ends with no quorum and forfeits only
+    its share. Ties go to the smaller spend.
 
     Returns (seconds held, spent, challenges per kind)."""
-    multiple = {k.name: 1.0 for k in kinds}
-    count = dict.fromkeys(multiple, 0)
-    held = spent = 0.0
-    while True:
-        def cost(k):
-            lost = k.forfeit_inconclusive if (inconclusive and k.name == "price") else 1.0
-            return k.bond * multiple[k.name] * lost
-
-        best = min(kinds, key=lambda k: cost(k) / k.hold_s)
-        if spent + cost(best) > budget:
-            return held, spent, count
-        spent += cost(best)
-        held += best.hold_s
-        count[best.name] += 1
-        multiple[best.name] = min(multiple[best.name] * 2, max_multiple)
+    a, b, c = kinds
+    ca, cb, cc = (cumulative_costs(k, budget, inconclusive, max_multiple) for k in kinds)
+    best = (-1.0, 0.0, None)
+    for na, cost_a in enumerate(ca):
+        left = budget - cost_a - cb  # for every count of the second kind
+        ok = left >= 0
+        nc = np.searchsorted(cc, left[ok], side="right") - 1
+        nb = np.nonzero(ok)[0]
+        held = na * a.hold_s + nb * b.hold_s + nc * c.hold_s
+        spent = cost_a + cb[nb] + cc[nc]
+        i = int(np.lexsort((spent, -held))[0])
+        if (held[i], -spent[i]) > (best[0], -best[1]):
+            best = (float(held[i]), float(spent[i]), {a.name: na, b.name: int(nb[i]), c.name: int(nc[i])})
+    return best
 
 
 def sustained_hold_per_year(kind: Kind, quiet_days: float = 30) -> tuple[float, float]:

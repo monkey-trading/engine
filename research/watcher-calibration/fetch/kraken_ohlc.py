@@ -1,8 +1,8 @@
 """Saves Kraken's one-minute candles for BTC, ETH and SOL against USD while they are still published.
 
-Kraken's public OHLC endpoint serves only the newest 720 intervals, twelve hours of one-minute candles, so a
-reference rule that reads them cannot look further back (`derive/references.py`). Run every few hours beside the
-recording, this keeps every minute of the recorded week for comparison.
+Kraken's public OHLC endpoint serves only the newest 720 intervals, twelve hours of one-minute candles, so a voter
+cannot read a candle older than that. Run every few hours beside the recording, this keeps every minute of the
+recorded week, which `derive/references.py` reads as the rule "Kraken's published candle 1m".
 
 Usage: python -I fetch/kraken_ohlc.py <out dir>
 

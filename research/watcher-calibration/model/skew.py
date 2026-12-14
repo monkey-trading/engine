@@ -13,8 +13,8 @@ Two uses of a skew of `s` bps, the rogue-operator study's altered-quote model ex
 - **Its own round trips:** buy with the index `s` below the venues, sell with it `s` above, `2s` a round trip on
   positions up to each market's exposure cap and the total cap, less the first spread band on both fills and the
   profit fee, each position held the 15 minutes at which the launch fee curve reaches the base rate. Once the house
-  is behind on the trailing day every market is at stress level 2 (`house_loss`, production threshold zero), whose
-  minimum spread is charged on both fills too.
+  is behind on the trailing day every market is at stress level 2 (`house_loss`, production threshold zero), where
+  each fill pays the level's 10 bps minimum and four times its size spread.
 
 Neither is limited by the window or the cap: the checkpoints are honest about the quotes they log, so a skew inside
 the tolerance is never struck. Only the exposure caps, the spreads and a statistical monitor bound it.
@@ -23,7 +23,13 @@ the tolerance is never struck. Only the exposure caps, the spreads and a statist
 from model import flow
 
 HOLD_S = 15 * 60
-LEVEL2_MIN_SPREAD_BPS = 10.0
+
+
+def stress_spread_bps(first_spread_bps: float, level: int) -> float:
+    """A first-band fill's spread at a stress level, as the engine charges it (`crates/core/src/execution/mod.rs`):
+    the level's minimum spread plus the size spread times the level's multiplier."""
+    stress = flow.genesis_params()["stress_levels"][level]
+    return stress["min_spread_bps"] + first_spread_bps * stress["size_spread_multiplier_bps"] / 10_000
 
 
 def skim_per_day(skew_bps: dict[str, float], scale: float = 1.0) -> dict[str, float]:
@@ -46,7 +52,7 @@ def round_trips_per_day(skew_bps: dict[str, float], nav: float, profit_fee: floa
     rows = []
     for m in flow.launch_markets():
         s = skew_bps.get(m.symbol, skew_bps.get(m.asset_class, 0.0))
-        spread = m.first_spread_bps + (LEVEL2_MIN_SPREAD_BPS if stressed else 0.0)
+        spread = stress_spread_bps(m.first_spread_bps, 2 if stressed else 0)
         edge = (2 * s - 2 * spread) * (1 - profit_fee)
         if edge <= 0:
             continue

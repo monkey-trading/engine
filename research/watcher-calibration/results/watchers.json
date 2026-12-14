@@ -1,11 +1,16 @@
 {
+ "bond_capital": {
+  "after inflation": 1240000,
+  "proposed": 155000
+ },
  "cost_per_year": {
-  "crypto only": 5150.0,
-  "every class": 10550.0
+  "after inflation": 69800.0,
+  "crypto only": 10150.0,
+  "every class": 15550.0
  },
  "cover": {
-  "1": 21100.0,
-  "2": 31650.0,
-  "3": 42200.0
+  "1": 85350.0,
+  "2": 100900.0,
+  "3": 116450.0
  }
 }

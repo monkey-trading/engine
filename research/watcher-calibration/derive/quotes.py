@@ -4,13 +4,13 @@ The node's log carries each venue quote it took as a `Prices` command: the marke
 quote's effective time, the venue's own stamp or, for a quiet book, the venue's clock at an answered ping
 (`crates/core/src/price.rs`, `crates/node/src/feeds/venue/standing.rs`). For each logged quote this reads, from each
 vantage point's recording (`fetch/record_venues.py`), the source's top of book as of the same venue time: the newest
-book the venue stamped at or before it, on either of Coinbase's hosts for `coinbase` (the node keeps the later
+book the venue stamped at or before it, a change below the top counting as the same book freshly stamped, on either of Coinbase's hosts for `coinbase` (the node keeps the later
 stamped of a source's quotes), and records the quote's distance from that book's mid in bps. An observer whose
 newest book is more than `STALE_MS` older than the quote had no view of it, and is counted apart.
 
-It also recomputes each logged index, the engine's rule over the quotes the log holds at each command's stamp (the
-median of the sources stamped within `max_age_ms`, two sources averaged), against the same rule over the observer's
-books at that stamp, which carries the gap between the node's clock and the venues' too.
+It also recomputes each logged index, the engine's rule over the quotes the log holds at each command's stamp
+(`logged_indices`), against the same rule over the observer's books at that stamp, which carries the gap between the
+node's clock and the venues' too.
 
 Usage: python -I derive/quotes.py <node log dir> <out dir> <vantage name>=<recording dir> [...]
 
@@ -22,6 +22,7 @@ each by hour; and the same for the index.
 import gzip
 import json
 import sys
+import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,16 +32,29 @@ import numpy as np
 MARKETS = {1: "BTC", 2: "ETH", 3: "SOL"}
 FEEDS = {"coinbase": ("coinbase", "coinbase_exchange"), "kraken": ("kraken",)}
 STALE_MS = 5_000
+# Venue stamps a recording line may carry, from 2020 to 2033: anything else is a garbled line.
+PLAUSIBLE_MS = (1_600_000_000_000, 2_000_000_000_000)
 MAX_AGE_MS = 1_000
 # Distance bins in bps: 0.01 bps wide to 100 bps, one overflow bin.
 BINS = np.concatenate([np.arange(0, 100.0001, 0.01), [np.inf]])
 
 
 def node_quotes(log_dir: Path):
-    """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order."""
+    """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order: the
+    quotes extracted from finished segments (`<node>/quotes/*.tsv.gz`, named by each segment's first stamp, which the
+    recording keeps in place of the segments), then each segment still in `log_dir`."""
     out = []
+    extracted = log_dir.parent.parent / "quotes"
+    done = set()
+    for path in sorted(extracted.glob("*.tsv.gz")) if extracted.is_dir() else []:
+        done.add(path.name.split("-", 1)[1].removesuffix(".tsv.gz"))
+        with gzip.open(path, "rt") as fh:
+            for line in fh:
+                cmd_ms, market, source, ts, mid = line.split("\t")
+                if int(market) in MARKETS:
+                    out.append((int(cmd_ms), int(market), source, int(ts), float(mid)))
     manifest = log_dir / "manifest.jsonl"
-    segments = sorted(p for p in log_dir.glob("*.jsonl") if p != manifest)
+    segments = sorted(p for p in log_dir.glob("*.jsonl") if p != manifest and p.stem not in done)
     for segment in segments:
         with segment.open() as fh:
             for line in fh:
@@ -59,6 +73,57 @@ def node_quotes(log_dir: Path):
     return out
 
 
+def logged_indices(quotes) -> list[float]:
+    """The index the log holds at each quote's command stamp, as the engine computes it: each source's stored quote
+    replaced only by one stamped at or after it, or when the stored one is stamped past the sequenced time
+    (`crates/core/src/marks.rs`), a quote stamped ahead stored at the sequenced time, and the median of the sources
+    stamped within `MAX_AGE_MS` (`crates/core/src/price.rs`); NaN with fewer than two."""
+    held = {}
+    out = []
+    for cmd_ms, market, source, ts, mid in quotes:
+        stamp = min(ts, cmd_ms)
+        old = held.get((market, source))
+        if old is None or stamp >= old[0] or old[0] > cmd_ms:
+            held[(market, source)] = (stamp, mid)
+        fresh = [m for (mk, _), (s, m) in held.items() if mk == market and s <= cmd_ms and cmd_ms - s <= MAX_AGE_MS]
+        out.append(float(np.median(fresh)) if len(fresh) >= 2 else float("nan"))
+    return out
+
+
+def gzip_lines(path: Path):
+    """The lines of a recording's hour file, member by member: a recorder stopped mid-hour leaves a member with no
+    trailer, and its restart appends a new one, so each member is inflated in chunks and a truncated one gives its
+    whole lines before the fault, the next member read from its own header on."""
+    data = path.read_bytes()
+    start = 0
+    while start < len(data):
+        inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out, pos = [], start
+        while pos < len(data) and not inflate.eof:
+            chunk = data[pos : pos + 4096]
+            saved = inflate.copy()
+            try:
+                out.append(inflate.decompress(chunk))
+            except zlib.error:
+                # Feed the faulty chunk a byte at a time, keeping what inflates before the fault.
+                inflate = saved
+                for i in range(len(chunk)):
+                    try:
+                        out.append(inflate.decompress(chunk[i : i + 1]))
+                    except zlib.error:
+                        break
+                break
+            pos += len(chunk)
+        text = b"".join(out)
+        if inflate.eof:
+            start = len(data) - len(inflate.unused_data)
+        else:
+            text = text[: text.rfind(b"\n") + 1]
+            following = data.find(b"\x1f\x8b\x08", start + 10)
+            start = following if following > 0 else len(data)
+        yield from text.decode(errors="replace").splitlines()
+
+
 def recording(directory: Path, hours: set[str]):
     """Each feed's books in the given hours (by file), as {(feed, symbol): (venue ms array, mid array)}, sorted by
     venue time, the order the venue stamped them kept for equal stamps."""
@@ -68,23 +133,34 @@ def recording(directory: Path, hours: set[str]):
             path = directory / f"{feed}-{hour}.txt.gz"
             if not path.exists():
                 continue
-            try:
-                with gzip.open(path, "rt") as fh:
-                    for line in fh:
-                        if line[0] != "B":
-                            continue
-                        parts = line.split()
-                        if len(parts) != 6:
-                            continue
+            for line in gzip_lines(path):
+                parts = line.split()
+                try:
+                    stamp = int(parts[3])
+                    if not PLAUSIBLE_MS[0] < stamp < PLAUSIBLE_MS[1]:
+                        continue
+                    if parts[0] == "B" and len(parts) == 6:
                         bid, ask = float(parts[4]), float(parts[5])
-                        rows[(feed, parts[1])].append((int(parts[3]), (bid + ask) / 2))
-            except (EOFError, OSError):
-                continue  # an hour whose recorder stopped before closing its file
+                        if not 0 < bid < ask:
+                            continue
+                        rows[(feed, parts[1])].append((stamp, (bid + ask) / 2))
+                    elif parts[0] == "K" and len(parts) == 4:
+                        # The book changed below its top: the same mid, fresh at this stamp.
+                        rows[(feed, parts[1])].append((stamp, float("nan")))
+                except (ValueError, IndexError):
+                    continue  # a line a recovered member garbled
     out = {}
     for key, values in rows.items():
         arr = np.array(values)
         order = np.argsort(arr[:, 0], kind="stable")
-        out[key] = (arr[order, 0].astype(np.int64), arr[order, 1])
+        stamps, mids = arr[order, 0].astype(np.int64), arr[order, 1]
+        # A freshness line carries the mid of the book before it.
+        valid = ~np.isnan(mids)
+        if not valid.any():
+            continue
+        last = np.maximum.accumulate(np.where(valid, np.arange(len(mids)), -1))
+        keep = last >= 0
+        out[key] = (stamps[keep], mids[last[keep]])
     return out
 
 
@@ -111,41 +187,57 @@ def hour_before(hour: str) -> str:
     return (datetime.strptime(hour, "%Y%m%d%H") - timedelta(hours=1)).strftime("%Y%m%d%H")
 
 
+def views(books, source: str, symbol: str, ts: np.ndarray):
+    """`view` for many stamps at once: each stamp's newest book mid of `source` and its age, NaN and infinite where the
+    observer holds none."""
+    mid = np.full(len(ts), np.nan)
+    stamp = np.full(len(ts), np.iinfo(np.int64).min, dtype=np.int64)
+    for feed in FEEDS[source]:
+        if (feed, symbol) not in books:
+            continue
+        stamps, mids = books[(feed, symbol)]
+        i = np.searchsorted(stamps, ts, side="right") - 1
+        ok = i >= 0
+        newer = ok & (stamps[np.maximum(i, 0)] > stamp)
+        stamp = np.where(newer, stamps[np.maximum(i, 0)], stamp)
+        mid = np.where(newer, mids[np.maximum(i, 0)], mid)
+    age = np.where(np.isnan(mid), np.inf, (ts - stamp).astype(float))
+    return mid, age
+
+
 def compare(quotes, vantages: dict[str, Path]):
     hist = defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64))
-    counts = defaultdict(lambda: np.zeros(4, dtype=np.int64))  # quotes, exact, stale, signed sum (x1e4)
-    by_hour = defaultdict(list)
-    for q in quotes:
-        by_hour[hour_of(q[3])].append(q)
-    for hour in sorted(by_hour):
-        previous = hour_before(hour)
+    counts = defaultdict(lambda: np.zeros(4, dtype=np.int64))  # quotes, exact, no view, signed sum (x1e4)
+    indices = logged_indices(quotes)
+    groups = defaultdict(list)
+    for (cmd_ms, market, source, ts, mid), index in zip(quotes, indices):
+        groups[(hour_of(ts), MARKETS[market], source)].append((cmd_ms, ts, mid, index))
+    hours = sorted({h for h, _, _ in groups})
+    for hour in hours:
         for vantage, directory in vantages.items():
-            books = recording(directory, {hour, previous})
+            books = recording(directory, {hour, hour_before(hour)})
             if not books:
                 continue
-            stored = {}
-            for cmd_ms, market, source, ts, mid in by_hour[hour]:
-                symbol = MARKETS[market]
-                seen = view(books, source, symbol, ts)
-                key = (vantage, symbol, source, hour)
-                counts[key][0] += 1
-                if seen is None or seen[1] > STALE_MS:
-                    counts[key][2] += 1
+            for (h, symbol, source), rows in groups.items():
+                if h != hour:
                     continue
-                distance = (mid - seen[0]) / seen[0] * 1e4
-                counts[key][1] += distance == 0
-                counts[key][3] += int(round(distance * 1e4))
-                hist[key][np.searchsorted(BINS, abs(distance), side="right") - 1] += 1
-                # The index the log holds at this command's stamp, against the observer's at the same stamp.
-                stored[(market, source)] = (min(ts, cmd_ms), mid)
-                logged = [m for (mk, _), (t, m) in stored.items() if mk == market and 0 <= cmd_ms - t <= MAX_AGE_MS]
-                observed = [view(books, s, symbol, cmd_ms) for s in FEEDS]
-                observed = [o[0] for o in observed if o is not None and o[1] <= MAX_AGE_MS]
-                if len(logged) >= 2 and len(observed) >= 2:
-                    index_distance = (float(np.median(logged)) - float(np.median(observed))) / float(np.median(observed)) * 1e4
+                arr = np.array(rows)
+                cmd_ms, ts, mid, logged = arr[:, 0].astype(np.int64), arr[:, 1].astype(np.int64), arr[:, 2], arr[:, 3]
+                seen, age = views(books, source, symbol, ts)
+                fresh = age <= STALE_MS
+                distance = (mid[fresh] - seen[fresh]) / seen[fresh] * 1e4
+                key = (vantage, symbol, source, hour)
+                counts[key] += (len(ts), int((distance == 0).sum()), int((~fresh).sum()),
+                                int(np.round(distance * 1e4).sum()))
+                hist[key] += np.histogram(np.abs(distance), BINS)[0]
+                # The index the log holds at each command's stamp, against the observer's at the same stamp.
+                observed = [views(books, s, symbol, cmd_ms) for s in FEEDS]
+                both = np.all([a <= MAX_AGE_MS for _, a in observed], axis=0) & ~np.isnan(logged)
+                if both.any():
+                    reference = np.mean([m[both] for m, _ in observed], axis=0)
                     ikey = (vantage, symbol, "index", hour)
-                    counts[ikey][0] += 1
-                    hist[ikey][np.searchsorted(BINS, abs(index_distance), side="right") - 1] += 1
+                    counts[ikey][0] += int(both.sum())
+                    hist[ikey] += np.histogram(np.abs(logged[both] - reference) / reference * 1e4, BINS)[0]
     return hist, counts
 
 
