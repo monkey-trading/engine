@@ -105,6 +105,10 @@ pub(super) struct Chain {
     pub(super) release_tag: FinalityTag,
     /// The source vault, carry file and start time of a node whose fresh log carries another's state.
     pub(super) carry: Option<(Address, std::path::PathBuf, engine_core::types::Millis)>,
+    /// Whether a node over this chain names the operator's ML-DSA-65 key, so its log runs the latest version; the
+    /// registry's elections and installations, which name an admin address alone, are then refused, so a scenario
+    /// that sets it runs none.
+    pub(super) hybrid_operator: bool,
     salts: u64,
 }
 
@@ -188,6 +192,7 @@ impl Chain {
             fault_proof: None,
             release_tag,
             carry: None,
+            hybrid_operator: false,
             salts: 0,
         };
         chain.monkey = chain.view(minter, monkeyCall {}).await;

@@ -67,7 +67,9 @@ mod close;
 mod excess;
 mod office;
 mod remirror;
+mod slash;
 pub use office::{Stint, TimeInOffice};
+pub use slash::StakeSlash;
 
 /// One USDC base unit in `Fixed`'s raw units (9 decimals against USDC's 6).
 pub(crate) const USDC_SCALE: i128 = 1_000;
@@ -401,6 +403,23 @@ impl Engine {
         chain_ref: &str,
         events: &mut Vec<Event>,
     ) {
+        if self.remove_stake(account, amount, block, chain_ref, events) {
+            events.push(Event::Unstaked { account, amount });
+        }
+    }
+
+    /// Removes `amount` from `account`'s mirrored stake and the total under `chain_ref`, credited once, advancing
+    /// the mirrored-through frontier to `block`, for an unstake or a slash; whether it did. A refusal is logged
+    /// as `StakingRejected`: before staking is initialised, a zero amount, a reference already credited, from
+    /// `V92` a `block` at or below the carried frontier, or an amount above the account's stake.
+    pub(super) fn remove_stake(
+        &mut self,
+        account: AccountId,
+        amount: TokenUnits,
+        block: u64,
+        chain_ref: &str,
+        events: &mut Vec<Event>,
+    ) -> bool {
         let reason = if self.staking.is_none() {
             Some(crate::event::Reject::StakingNotInitialised)
         } else if amount.0 == 0 {
@@ -416,7 +435,7 @@ impl Engine {
         };
         if let Some(reason) = reason {
             events.push(Event::StakingRejected { account, amount, chain_ref: chain_ref.to_owned(), reason });
-            return;
+            return false;
         }
         self.staking_refs.insert(chain_ref.to_owned());
         let staked = self.staked.get_mut(&account).expect("checked above");
@@ -430,7 +449,7 @@ impl Engine {
             staked.0 -= amount.0;
         }
         staking.mirrored_through = Some(staking.mirrored_through.map_or(block, |frontier| frontier.max(block)));
-        events.push(Event::Unstaked { account, amount });
+        true
     }
 }
 

@@ -550,7 +550,9 @@ amount is 100,000 MONKEY at launch, and it halves every 182.5 days.
 Staked MONKEY earns a share of the house's net asset value above a reserve of $30.5 million. The
 share is paid in USDC at the end of each day, to the extent that the house's cash covers it.
 Unstaking takes 28 days. MONKEY is claimed from the MONKEY minter, and USDC distributions from the
-vault, each with a proof against a checkpoint of the vault.
+vault, each with a proof against a checkpoint of the vault. From the launch vault's dispute contracts on, a dispute
+they settle can slash a staker's stake, its pending unstake included, and a proven fault of an operator slashes its
+self-bond. Slashed stake earns nothing from the next day's distribution on.
 
 Each day's distribution first pays the bug bounty awards that a vote has approved, oldest first. At
 launch, awards take at most 5% of the day's distribution, and at most 50,000 USDC. An award that a

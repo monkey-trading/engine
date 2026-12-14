@@ -54,6 +54,14 @@ sol! {
 sol! {
     event Staked(address indexed account, uint256 amount);
     event UnstakeCompleted(address indexed account, uint256 amount);
+    event Slashed(
+        address indexed account,
+        address indexed slasher,
+        address recipient,
+        uint256 amount,
+        uint256 unstaking,
+        uint256 bond
+    );
     function staking() external view returns (address);
     function registry() external view returns (address);
     function schedule() external view returns (address);

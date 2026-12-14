@@ -389,6 +389,7 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::EmissionAllocated { account, .. }
         | Event::Staked { account, .. }
         | Event::Unstaked { account, .. }
+        | Event::Slashed { account, .. }
         | Event::StakingRejected { account, .. }
         | Event::DistributionAllocated { account, .. }
         | Event::OperatorShareAllocated { account, .. }

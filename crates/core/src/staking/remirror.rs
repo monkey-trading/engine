@@ -1,6 +1,6 @@
 //! From `V93`, a carried genesis's stakes, mirrored again (`carry`). The genesis carries no stake: its `End` records
 //! the source's completed frontier and total staked, and the node mirrors the kept staking contract's `Staked` and
-//! `UnstakeCompleted` events from its deployment on, as it mirrors any. Until a completed frontier reaches the
+//! `UnstakeCompleted` events, and from `V110` its `Slashed`, from its deployment on, as it mirrors any. Until a completed frontier reaches the
 //! source's block, with its hash and the stakes summing to the source's total, no frontier passes it, none names a
 //! turn, no registry, schedule, vote or fault event mirrors, and no epoch closes; that frontier ends the re-mirror.
 //! A frontier at that block with another total is refused, so a re-mirror that missed an event holds every close.

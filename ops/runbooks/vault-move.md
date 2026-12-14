@@ -64,6 +64,10 @@ approval, and an approval for one step does not cover the next.
   `SeedReceiver`, `SeedRelay` and `RegistryLens` are kept. The launch vault, with its exit verifier,
   and new `LogHeads`, `OperatorSchedule`, `ParameterVote` and `FaultProof` contracts are deployed
   for it. The alpha's contracts stay on chain. The console must show only the launch contracts.
+  `Staking` takes reservations and slashes only from the dispute contracts of the vault the registry follows
+  (`isDisputeContract`), so when batch B moves the registry to the launch vault, the alpha's vault, which names
+  none, stops being asked and the launch vault's dispute contracts can slash. The launch vault must answer
+  `isDisputeContract(address)` for each of them.
 - **The timelock's delay is three days.** From the first scheduling to the launch log's first
   instruction takes about six days.
 

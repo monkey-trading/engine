@@ -15,6 +15,7 @@ mod node;
 mod operator_share;
 mod parameter_votes;
 mod schedule;
+mod slashing;
 mod staking_reads;
 mod time_in_office;
 mod vault_move;

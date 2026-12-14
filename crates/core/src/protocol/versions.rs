@@ -639,4 +639,9 @@ pub enum ProtocolVersion {
     /// expiry, and each command that settles it or pays some of its holders logs a `BinarySettled` for them, `holders` 0
     /// for a strike nobody held, naming how many remain.
     V109,
+    /// Slashed stake (`staking::slash`): `Slash` mirrors the staking contract's `Slashed` event as `Unstake` mirrors
+    /// `UnstakeCompleted`, lowering the account's mirrored stake and the total, so the next close distributes on
+    /// what is left, and a carried genesis's stakes, mirrored again, reach the source's total with slashes in it.
+    /// Before it a slash is refused (`SlashUnsupported`); no vault before the launch's names a dispute contract.
+    V110,
 }

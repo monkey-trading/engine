@@ -338,8 +338,15 @@ pub enum Event {
         account: AccountId,
         amount: TokenUnits,
     },
+    /// From `V110`, a staking contract's `Slashed` event mirrored: `amount` of MONKEY base units a dispute contract
+    /// slashed removed from `account`'s stake.
+    Slashed {
+        account: AccountId,
+        amount: TokenUnits,
+    },
     /// From `V25`, a stake or unstake mirror the engine refused: before staking is initialised, a
-    /// zero amount, a reference already credited, or an unstake above the account's stake.
+    /// zero amount, a reference already credited, or an unstake above the account's stake; from `V110` a slash
+    /// likewise, or one before it.
     StakingRejected {
         account: AccountId,
         amount: TokenUnits,

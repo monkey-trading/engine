@@ -25,7 +25,7 @@ use crate::operator_faults::{FaultProofConfig, ProvenFault};
 use crate::params::{NotionalWeighting, ProtocolParams};
 use crate::price::SourceQuote;
 use crate::protocol::ProtocolVersion;
-use crate::staking::StakingConfig;
+use crate::staking::{StakeSlash, StakingConfig};
 use crate::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, TransferRequest};
 use crate::turns::{RegistryRotationSet, RegistryTurn};
 use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
@@ -217,6 +217,8 @@ pub enum Command {
         block: u64,
         chain_ref: String,
     },
+    /// From `V110`, a staking contract's `Slashed` event, finalised, credited once under its chain reference.
+    Slash(StakeSlash),
     /// From `V37`, the operator registry's `RotationChanged` event, finalised: rotation turned on
     /// or off, and whether turning it off cancelled an election not yet in effect, credited once
     /// under `chain_ref`, in the finalised Ethereum `block` it was mirrored from.
@@ -273,26 +275,6 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auth: Option<RequestAuth>,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum OrderKind {
-    /// Fill now at the live price. `quoted` is the price the client saw.
-    /// Quotes are indicative, not firm: the fill happens at the live price,
-    /// and the order is declined only if that is more than
-    /// `max_slippage_bps` worse than `quoted`. Better prices pass through.
-    Market {
-        quoted: Fixed,
-        #[serde(default)]
-        max_slippage_bps: Option<i64>,
-    },
-    /// Rests until the live price is at `price` or better, then fills at the
-    /// live price.
-    Limit { price: Fixed },
-    /// Rests until the live price trades through `price`, then fills at the
-    /// live price, gap included. Not guaranteed.
-    Stop { price: Fixed },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

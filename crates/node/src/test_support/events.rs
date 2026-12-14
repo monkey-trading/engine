@@ -56,6 +56,7 @@ pub fn every_event() -> Vec<Event> {
         Reject::ExpiryTooFar { latest: 2_000 },
         Reject::StakingNotInitialised,
         Reject::InsufficientStake,
+        Reject::SlashUnsupported,
         Reject::CarriedFrontier { through: 90 },
         Reject::InvalidSessionKey,
         Reject::SessionKeyRevoked,
@@ -118,6 +119,7 @@ pub fn every_event() -> Vec<Event> {
             | Reject::ExpiryTooFar { .. }
             | Reject::StakingNotInitialised
             | Reject::InsufficientStake
+            | Reject::SlashUnsupported
             | Reject::CarriedFrontier { .. }
             | Reject::LevelTooClose { .. }
             | Reject::LevelsUnsupported
@@ -270,6 +272,7 @@ pub fn every_event() -> Vec<Event> {
         Event::EmissionPeriodsCancelled { first: 4, last: 9, cancelled: TokenUnits(6_000_006) },
         Event::Staked { account, amount: TokenUnits(7) },
         Event::Unstaked { account, amount: TokenUnits(7) },
+        Event::Slashed { account, amount: TokenUnits(3) },
         Event::StakingRejected {
             account,
             amount: TokenUnits(7),

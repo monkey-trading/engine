@@ -3,7 +3,7 @@
 use engine_core::event::Reject;
 
 /// Every `kind` a typed rejection reason can have; see `reject_kind`.
-pub(super) const REJECT_KINDS: [&str; 56] = [
+pub(super) const REJECT_KINDS: [&str; 57] = [
     "access",
     "payout_unavailable",
     "unknown_market",
@@ -32,6 +32,7 @@ pub(super) const REJECT_KINDS: [&str; 56] = [
     "expiry_too_far",
     "staking_not_initialised",
     "insufficient_stake",
+    "slash_unsupported",
     "carried_frontier",
     "invalid_session_key",
     "session_key_revoked",
@@ -118,6 +119,7 @@ pub(super) fn reject_kind(reason: &Reject) -> &'static str {
         Reject::ExpiryTooFar { .. } => "expiry_too_far",
         Reject::StakingNotInitialised => "staking_not_initialised",
         Reject::InsufficientStake => "insufficient_stake",
+        Reject::SlashUnsupported => "slash_unsupported",
         Reject::CarriedFrontier { .. } => "carried_frontier",
         Reject::LevelTooClose { .. } => "level_too_close",
         Reject::LevelsUnsupported => "levels_unsupported",

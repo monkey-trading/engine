@@ -140,6 +140,7 @@ maximum `limit`.
 | GET | `/v1/benchmarks/schedule` | The rollover schedule, for the operator's benchmark worker |
 | GET | `/v1/accounts/{address}` | An account's balance, margin, positions and working orders |
 | GET | `/v1/accounts/{address}/nonce` | A signing key's next nonce |
+| GET | `/v1/accounts/{address}/stake` | An address's MONKEY stake, whether or not it ever deposited |
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
@@ -171,7 +172,7 @@ maximum `limit`.
 | GET | `/v1/accounts/{address}/distributions` | A proof of an account's USDC distributions |
 | GET | `/v1/accounts/{address}/exit` | Every proof an account needs for the vault's exit |
 | GET | `/v1/monkey` | MONKEY emission, staking and distribution totals |
-| GET | `/v1/monkey/activity` | The newest loss allocations, stakes and unstakes |
+| GET | `/v1/monkey/activity` | The newest loss allocations, stakes, unstakes and slashes |
 | GET | `/v1/monkey/distributions` | Closed distribution epochs |
 | GET | `/v1/awards` | Bug bounty awards, the queue they are paid from and the cap on each payment |
 | GET | `/v1/notes` | The senior notes' terms, totals, capacity and redemption queue |
@@ -786,6 +787,7 @@ use.
 | --- | --- | --- |
 | GET | `/v1/accounts/{address}` | An account's balance, margin, positions and working orders |
 | GET | `/v1/accounts/{address}/nonce` | A signing key's next nonce |
+| GET | `/v1/accounts/{address}/stake` | An address's MONKEY stake, whether or not it ever deposited |
 | GET | `/v1/accounts/{address}/eligibility` | The eligibility class an account has declared |
 | GET | `/v1/accounts/{address}/history` | An account's events, newest first |
 | GET | `/v1/accounts/{address}/financing/{seq}` | An account's financing charges at the rollovers of one command, with their proof |
@@ -825,6 +827,7 @@ prices.
 | `knock_outs` | By market, each knock-out position's `level`, the `premium` it would pay if the level were reached and its `margin`, the most the position can lose, the premium and margin in US dollars and the level in the market's quote currency. Both are held back from `withdrawable` and count in `initial_margin`. Absent while no position is a knock-out. |
 | `portfolio_margin` | Present only while the protocol parameters name offset groups, as described below. |
 | `binaries` | By strike market, each binary option the account holds: `side` (`yes` or `no`), `contracts`, `paid_per_contract`, `sell_back`, what selling it back pays now (absent while the strike has no quote), and `payout_if_wins`, in US dollars, with the strike's `symbol`, `strike` and `expiry_ms`. A binary is not a position and holds no margin. Absent while the account holds none. |
+| `staked` | The account's MONKEY stake as the server mirrors it from the staking contract, in base units as a decimal string: its stake and its pending unstake until the unstake completes, less what slashes have taken. Absent while zero. `GET /v1/accounts/{address}/stake` gives the same figure for any address, as `{"account": "0x…", "staked": "…"}`, `"0"` for one that stakes nothing, so a staker that never deposited reads its stake and any slash of it there. |
 | `sub_account_of` | For a sub-account, its `owner` address and its `index`. Absent otherwise. |
 | `sub_accounts` | The sub-accounts the account owns, each with its `index` and `account` address, in index order. Absent while it owns none. |
 
@@ -963,7 +966,7 @@ the retention holds no event before its first command, so its history begins the
 `staking_rejected`, `distribution_allocated`, `operator_share_allocated`,
 `operator_share_withheld`, `award_approved`, `award_paid`, `sub_account_opened`, `sub_account_rejected`,
 `funds_transferred`, `funds_received`, `transfer_rejected`, `notes_subscribed`, `notes_redemption_queued`,
-`notes_redeemed`, `notes_rejected`, `binary_filled` and `binary_payout`. `sub_account_opened` and
+`notes_redeemed`, `notes_rejected`, `binary_filled`, `binary_payout` and `slashed`. `sub_account_opened` and
 `sub_account_rejected` are in the owner's history only, not the sub-account's.
 
 Each daily rollover logs a single `financing_applied` event that covers every position it charges,
@@ -1688,7 +1691,7 @@ sends the same signed body again.
 | GET | `/v1/accounts/{address}/distributions` | A proof of an account's USDC distributions |
 | GET | `/v1/accounts/{address}/exit` | Every proof an account needs for the vault's exit |
 | GET | `/v1/monkey` | MONKEY emission, staking and distribution totals |
-| GET | `/v1/monkey/activity` | The newest loss allocations, stakes and unstakes |
+| GET | `/v1/monkey/activity` | The newest loss allocations, stakes, unstakes and slashes |
 | GET | `/v1/monkey/distributions` | Closed distribution epochs |
 | GET | `/v1/awards` | Bug bounty awards, the queue they are paid from and the cap on each payment |
 
@@ -1770,7 +1773,9 @@ the engine would distribute at the last account scan, and the current `epoch`. E
 `null` until the operator initialises it. The answer also gives `seq`, `time_ms`, and where its data
 begins, as described under [Where dashboard data begins](#where-dashboard-data-begins).
 
-`GET /v1/monkey/activity` returns the newest loss allocations, stakes and unstakes, newest first. It
+`GET /v1/monkey/activity` returns the newest loss allocations, stakes, unstakes and slashes, newest first, each
+entry's `type` one of `loss_close`, `stake`, `unstake` and `slash`. A `slash` is stake that a dispute contract of the
+vault the operator registry follows took from the account, which lowers the totals `GET /v1/monkey` gives. It
 takes `limit`, from 1 to 200, with a default of 50, and `before`, an entry id from a previous page's
 `next`. Ids and `next` are decimal strings. Once older entries have been dropped, `truncated` is
 true and `retained_from_ms` names the time of the oldest entry held.

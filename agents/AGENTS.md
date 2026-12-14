@@ -142,7 +142,7 @@ an index: load only the rule whose hint matches the current action.
   each time, which the minter's limit reads, in `tests/fixtures/emissions_released.json`, held to the engine by
   `tests/emissions_released.rs`) and MONKEY staking with
   USDC distributions (`staking.rs`: stake mirroring, V27 authenticated identities and completed scan
-  anchors, epoch closes at NAV above a liquidity floor, from `V47` a fifth to the operator in effect while rotation is on, from `V50` split by time in office (`staking/office.rs`), from `V70` cut by a proven fault's haircut, which starts at the recorded penalty and falls linearly to nothing, the withheld part going to stakers (`operator_faults.rs`), from `V75` a client's unfinalised deposit counted as its own cash, reserving only what its reversal would leave unpaid, and an epoch closed only once the mirror's finalised frontier has passed its end, within a day of it, `tests/staking/unfinalised_deposits.rs` and `tests/staking/mirror_frontier.rs`, from `V83` each such epoch closed in turn however late, none skipped, and the operator's share split by time in office to the epoch's end, the next counted from it, `tests/staking/held_closes.rs`, cumulative distributions proven on chain; `Engine::distributable_excess` in `staking/excess.rs` reads what a close would distribute),
+  anchors, epoch closes at NAV above a liquidity floor, from `V47` a fifth to the operator in effect while rotation is on, from `V50` split by time in office (`staking/office.rs`), from `V70` cut by a proven fault's haircut, which starts at the recorded penalty and falls linearly to nothing, the withheld part going to stakers (`operator_faults.rs`), from `V75` a client's unfinalised deposit counted as its own cash, reserving only what its reversal would leave unpaid, and an epoch closed only once the mirror's finalised frontier has passed its end, within a day of it, `tests/staking/unfinalised_deposits.rs` and `tests/staking/mirror_frontier.rs`, from `V83` each such epoch closed in turn however late, none skipped, and the operator's share split by time in office to the epoch's end, the next counted from it, `tests/staking/held_closes.rs`, cumulative distributions proven on chain; `Engine::distributable_excess` in `staking/excess.rs` reads what a close would distribute; from `V110` the staking contract's `Slashed` mirrored as `Slash`, which lowers the account's stake and the total as `Unstake` does and is refused before `V110` (`staking/slash.rs`, `tests/staking/slashes.rs`, and the re-mirror reaching a source's total only with its slashes, `tests/carried_genesis/slashes.rs`); `inputs.rs` the record and running hash of each event `Staking` and the registry count (`InputRecords`), held with the contracts' tests to `tests/fixtures/input_records.json`, `tests/input_records.rs`),
   from `V89` bug bounty awards (`awards.rs`: an award approved only by a passed normal vote's `ApproveAward`, at the
   scale's amount for its severity and once per advisory id, a second refused when its vote applies, and the cap moved only by a vote's `SetAwardCap` within 5–20% and 50,000–250,000
   USDC, both refused for the operator's and the node's own commands in every state and on the fast path; each close
@@ -164,9 +164,9 @@ an index: load only the rule whose hint matches the current action.
   `tests/carried_genesis/remirror.rs`), so the carry file, bounded at 1 GiB, never grows with the stakers
   (`crates/node/src/carry/scale_tests.rs`); `Engine::carry_parts` builds the parts for the version that carries them,
   `tests/carried_genesis.rs` and `tests/carried_genesis/`, and `tests/reference/v90-carried.jsonl`,
-  `v92-carried.jsonl` and `v93-carried.jsonl` are logs whose genesis carries the reference session's frozen state, the
-  newest of which `examples/reference_log` writes given a second
-  path),
+  `v92-carried.jsonl`, `v93-carried.jsonl` and `v110-carried.jsonl` are logs whose genesis carries the reference
+  session's frozen state, the newest of which `examples/reference_log` writes given a second path, under the latest
+  version (`v93::carried`, which from `V110` mirrors the session's slashes again)),
   from `V94` sub-accounts (`sub_accounts.rs`: an owner's wallet opens up to ten by a signed, screened
   `AccessOpenSubAccount`, each at `CREATE2(factory, keccak256(abi.encode(owner, index)), init-code hash)` under the
   factory the node alone records once from its config (`SetSubAccountFactory`, which no vote carries), its link to the
@@ -515,7 +515,7 @@ an index: load only the rule whose hint matches the current action.
   with no file to roll back: `series.rs` 1m/1h/1d buckets with `[stats]` retention, `snapshot.rs` and
   `closeout.rs` the full scan of every account at most once per `api.stats_interval` of sequenced time and a light one (totals only) every `api.stats_light_interval`, taken by `background.rs`'s worker over a copy of the engine so it never holds the sequencer, a member's replica keeping that worker in step as it follows so its start copies nothing (#1098), the same copy encoding each recovery cache's engine at its checkpoint, and, from the full scan's rule, each position's `closeouts` price in `GET /v1/accounts/{address}` (beside, from `V55`, what closing it pays, `close_fees`, and from `V60` the weekend margin each position needs, `weekend_margins`, served from `api/reads.rs`), `activity.rs`
   the bounded MONKEY feed, `view.rs` the answers) served signed from `api/stats.rs` and `/v1/house`:
-  `/v1/house/positions`, `/v1/monkey`, `/v1/monkey/activity`, `/v1/monkey/distributions` (`distributions.rs`: the
+  `/v1/house/positions`, `/v1/monkey`, `/v1/monkey/activity` (from `V110` with slashes), `/v1/monkey/distributions` (`distributions.rs`: the
   closed epochs, their operator-share recipients and skipped ranges, in a ring of `[stats] distribution_limit`) and
   `/v1/stats/series` (with, from the rollover's derived rows, each market's net `financing` by bucket, `stats/record.rs`), each stating where its data begins (`stats::bench` measures the scan at 100k accounts),
   dated benchmark ingestion (`benchmarks/` and the separate `admin/benchmark_feed.rs` signing worker
@@ -763,7 +763,7 @@ an index: load only the rule whose hint matches the current action.
   score's constants), the pending parameter and listing notices, from V56 the recorded vote contract with the
   passed changes waiting and the restrictions in force, from `V62` the house's loss over the trailing day, and the
   latest checkpoint (`api/house_state.rs`,
-  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), the senior notes' signed and screened `POST /v1/notes/subscribe` and `/v1/notes/redeem` and the `/v1/notes` read of their terms, totals, capacity and queue, with each holding in the account read (from `V95`, `api/notes.rs`), Warning `notes_redemption_held` while the queue's due head is more than house cash can pay, resolved when it is paid (`sequencer/alerts/notes.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the toxicity score, tier and add-on from `V54` and the
+  `sequencer/house.rs`), the market read's `pricing` (`api/pricing.rs`: fresh sources against `min_sources` and each source's state, from the quotes the engine holds at its last stamp) and the signed `/v1/notice` read of the operator's status notice (from `V78`, read from the engine's state, `api/notice.rs`), the `/v1/awards` read of the bug bounty awards, their queue and the cap (from `V89`, `api/awards.rs`), the senior notes' signed and screened `POST /v1/notes/subscribe` and `/v1/notes/redeem` and the `/v1/notes` read of their terms, totals, capacity and queue, with each holding in the account read (from `V95`, `api/notes.rs`), Warning `notes_redemption_held` while the queue's due head is more than house cash can pay, resolved when it is paid (`sequencer/alerts/notes.rs`), also the signed stream's `notice` frames at its start and on each change (`notice=1`, `api/stream/notice.rs`), and the signed `/v1/status` read, also the signed stream's `status` frames, of what holds the sequencer (one relaxed store per change), trusted time, each venue connection's symbols (published by the connection's task, `feeds/status.rs`) and the open markets with no price (`api/operating.rs`, `status.rs`), the account read (`api/account.rs`) with the account's mirrored MONKEY stake (`staked`, which from `V110` a slash lowers; `/v1/accounts/{address}/stake` gives it for any address, credited or not), the toxicity score, tier and add-on from `V54` and the
   volume tier, counted and pending volume, each tier's progress and each market's best-price bound from `V59`, the
   initial and maintenance requirements, withdrawable cash and each market's maximum leverage (`margin_standing`), from `V79` each position's levels and each market's `min_level_distance_bps` in the market read, and
   from `V81`, under the parameters' offset grid, the portfolio requirement with each offset group's part, the
@@ -945,12 +945,27 @@ an index: load only the rule whose hint matches the current action.
   snapshot — and emits the events the engine mirrors; `claimDistribution` pays an account the USDC
   its cumulative distribution, proven
   against the root of any recorded checkpoint of the signer epoch in force, adds to what it was already
-  paid. New stake is undelegated; a staker delegates chosen amounts of it to any number of
-  candidates (`delegate`), moves amounts between them (`redelegate`), and takes amounts back
+  paid. New stake is undelegated; a staker delegates chosen amounts of it to up to `MAX_DELEGATIONS` (128)
+  candidates, so a slash that reduces them all fits in a block (`delegate`), moves amounts between them (`redelegate`), and takes amounts back
   (`undelegate`), with `delegationsOf` listing them; `startUnstake` takes undelegated stake first,
   then each delegation in proportion, so votes drop there, and a registered candidate's self-bond
-  cannot be unstaked until one cooldown after it leaves. `src/OperatorRegistry.sol`
-  deploys the staking contract and elects the operator key: candidates register a self-bond, admin
+  cannot be unstaked until one cooldown after it leaves. It records each account's stake, pending unstake and
+  self-bond and the totals staked and unstaking at every change, keyed by the L2 block (OpenZeppelin `Checkpoints`;
+  `stakeAt`, `unstakingAt`, `bondAt`, `weightAt`, `totalWeightAt`, a block before the current one only,
+  `test/StakeHistory.t.sol`). Only a dispute contract of the vault the registry follows (`isDisputeContract`, a
+  staticcall failing closed, so the alpha's vault slashes nothing) reserves an account's stake and pending unstake no
+  other reservation holds (`reserve`), slashes from its own reservation, pending unstake first, then undelegated
+  stake, then delegations in proportion, the lock shrinking only to the stake left (`slash`), and releases
+  (`release`); anyone releases the reservations of a contract that no longer is one (`releaseLapsed`); a proven
+  fault takes up to the member's locked self-bond from its bonded stake whatever is reserved, reservations shrinking
+  in proportion (`slashBond`); `completeUnstake` pays only past the account's reservations
+  (`test/StakeSlashing.t.sol`, `test/StakeSlashingInvariant.t.sol`, the stand-ins `test/mocks/DisputeVaultStandIn.sol`
+  and `TestDispute.sol`). `src/InputRecords.sol`, which it and the registry inherit, counts and hashes the events the
+  engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
+  `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
+  `src/OperatorRegistry.sol`
+  deploys the staking contract and `src/TurnHolding.sol` (which walks the turns for `holdsTurn`); the registry
+  qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a self-bond, admin
   key, API hostname, handover endpoint and release — the registration carrying the admin key's
   EIP-712 authorization of the candidate, so a key is registered only for a candidate it
   authorized — and move to another release the timelock approved for them (`setRelease`, how the
@@ -1458,6 +1473,14 @@ an index: load only the rule whose hint matches the current action.
   staker each claim their share, an epoch below the floor pays neither, and the candidate's unclaimed
   leaf registers and pays through the vault's exit; then, from `V50`, an election taking effect halfway
   through an epoch splits the share between the outgoing and incoming candidates, each claimed;
+  `dev-stake-slashing.sh`, the stake slashing scenario on Anvil, from `V110`: the registry follows a stand-in vault
+  naming a test dispute contract, holders stake and delegate to a registered member, a trader starts an unstake and
+  rotation turns on, and the dispute contract slashes the trader's pending unstake and part of its stake from its
+  reservation and the member's whole self-bond, which leaves it unqualified; the node names the operator's ML-DSA-65
+  key, so its log runs the latest version (`Chain::hybrid_operator`), and the custody watcher mirrors both, the account
+  read and `/v1/monkey` show the lower stake, the next close distributes on it, the contracts' counts and running
+  hashes read back as `engine_core::inputs` builds them from their logs, `Staking`'s history gives the trader's weight
+  before the slash, and the log replays;
   `dev-daily-rotation.sh`, the daily rotation scenario, from `V51`, on two Anvil chains with warped time:
   A, B and C delegate 50:30:20 and a close adopts them as a rotation set; eight days on, five turns are
   drawn from relayed seeds, and at each boundary the turn's key applies and the previous one's is
@@ -1694,7 +1717,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault and operator faults dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2237,6 +2260,8 @@ Run from the repo root:
   candidate's unclaimed leaf registering and paying through the exit from the stopped node's log; then,
   on a fresh Anvil, a second election taking effect halfway through an epoch, whose close credits the
   outgoing and incoming candidates about half the share each, both in their histories and both claimed)
+- Stake slashing dev scenario: `./scripts/dev-stake-slashing.sh` (the same requirements; CI runs it in the vault
+  deposit job)
 - Operator faults dev scenario: `./scripts/dev-operator-faults.sh` (the same requirements; a rolled-back
   member's two signed heads proven on the real `FaultProof`, mirrored into the real sequencer, the
   haircut's cut at each close and its restoration, and a pair across a promotion refused)

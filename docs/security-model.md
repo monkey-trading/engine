@@ -1377,6 +1377,28 @@ operator's share of an epoch is split among operators by their sequenced time in
 epoch's end, however late the close runs, and the next epoch counts time in office from that end.
 An operator that holds back the mirror therefore gains no share by doing so.
 
+The staking contract and the operator registry count and hash the events the engine mirrors from them,
+`Staked`, `UnstakeCompleted` and `Slashed`, and `RotationChanged`, `Elected` and `OperatorInstalled`. Each keeps
+the count, a running keccak-256 hash over a record of each event and each event's block time
+(`InputRecords`), so a checkpoint's claim about which of them its state consumed can be checked against the
+contract's own storage. A record is the event's topic0, its block number and timestamp, and its fields. The block
+number is Arbitrum's own, the one the logs carry, and the engine shares the encoding and its vectors. The staking
+contract also records each account's stake, pending unstake and self-bond, and the totals, at every change,
+keyed by block. A read gives the value at the end of a block before the current one, so a vote that reads the block
+before it opens counts nothing staked in the block it opens in.
+
+Only a dispute contract of the vault the operator registry follows takes stake. The staking contract asks that
+vault `isDisputeContract`, and any failure, a vault without that view among them, is a refusal. Slashing power
+therefore follows the registry's custody, and the alpha's vault, which names no dispute contract, slashes nothing.
+A dispute contract reserves stake and pending unstake that no other reservation holds, slashes only what it
+reserved, pending unstake first, and releases the rest. An unstake completes only past its account's reservations.
+From `V110`, with the launch vault's dispute contracts, a proven fault slashes the member's self-bond from its bonded
+stake whatever any vote reserved, and the reservations shrink to what is left. Until then nothing calls it: the
+alpha's vault names no dispute contract. The registry qualifies a candidate by the self-bond the staking contract locks
+now, so a member slashed below the minimum self-bond stops qualifying. Each slash pays the MONKEY to the recipient
+the dispute contract names and emits `Slashed`. From `V110` the engine mirrors it as it mirrors a completed
+unstake, so the account's stake and the total fall by the slash, and the next close distributes on what is left.
+
 Bug bounty awards are paid from the same distributions. Only a passed vote of the rotation set
 approves an award. The engine refuses the command that approves one, or that moves the awards' cap,
 when the operator signs it or the trading server sends it, in every state, and the fast path refuses
@@ -1394,12 +1416,14 @@ part still in the queue when the exit starts is lost.
 
 Known limits:
 
-- The staking contract keeps each staker's delegations as amounts, with no limit on how many
-  candidates one staker delegates to. An unstake larger than the staker's undelegated stake reduces
-  every delegation in one transaction, so a staker with very many delegations must first take some
-  back, one or two per call, before such an unstake fits in a block.
-- That cost falls only on the staker that chose the delegations, and no one else can add to them. A
-  report that rests on it alone is not a new finding.
+- The staking contract keeps each staker's delegations as amounts, to at most 128 candidates, more than the
+  registry lists. An unstake or a slash larger than the staker's undelegated stake reduces every delegation in one
+  transaction; the bound keeps that to about 3.4 million gas at most, when it empties every delegation, under a fifth
+  of Arbitrum One's block gas limit, so no staker can make its stake too costly to slash.
+- After a move to another vault, the old vault's dispute contracts can no longer reserve or slash, and anyone may
+  release what they reserved, but a slash they had not finished is lost. A dispute open at a move slashes nothing.
+- Reservations are exclusive: stake one vote reserved does not count again for another vote until it is released.
+  How much of a voter's weight a vote reserves is the vote contract's rule, not the staking contract's.
 - The host can delay a distribution by holding back the mirror. The excess that a delayed close
   pays is the amount the house holds above its floor when the close runs, so it includes what the
   house earned during the delay, and it is paid to the stake set of the epoch that closes. The stake
@@ -2763,7 +2787,8 @@ Known limits:
   number.
 - An answered instruction left out of the published log proves nothing, and neither do censorship
   and delay.
-- No self-bond is slashed.
+- `FaultProof` slashes no self-bond: it only records the fault. From `V110` a self-bond is slashed only by a dispute
+  contract of the vault the registry follows, which the launch vault names; the alpha's vault names none.
 - A fault proven before the log recorded the fault proof contract is credited and cuts nothing.
 
 ## Parameter votes

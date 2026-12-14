@@ -125,6 +125,7 @@ pub mod holding_fee;
 mod hot_indexes;
 pub mod house_loss;
 pub mod hybrid;
+pub mod inputs;
 pub mod knock_out;
 pub mod levels;
 pub mod listing_bounds;

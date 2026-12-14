@@ -8,7 +8,7 @@ use anyhow::ensure;
 use futures_util::{StreamExt, TryStreamExt, stream};
 
 use crate::custody::evm::{BlockRef, StakingEvent};
-use crate::custody::rpc::{Staked, UnstakeCompleted, VaultRpc};
+use crate::custody::rpc::{Slashed, Staked, UnstakeCompleted, VaultRpc};
 
 impl VaultRpc {
     /// The log filter of every event the staking mirror reads, by contract and event signature, with no
@@ -17,7 +17,7 @@ impl VaultRpc {
         let staking = self.staking?;
         let addresses: Vec<Address> =
             [Some(staking), self.registry, self.schedule, self.vote, self.fault_proof].into_iter().flatten().collect();
-        let mut signatures = vec![Staked::SIGNATURE_HASH, UnstakeCompleted::SIGNATURE_HASH];
+        let mut signatures = vec![Staked::SIGNATURE_HASH, UnstakeCompleted::SIGNATURE_HASH, Slashed::SIGNATURE_HASH];
         if self.registry.is_some() {
             signatures.extend(crate::custody::registry::SIGNATURES);
         }

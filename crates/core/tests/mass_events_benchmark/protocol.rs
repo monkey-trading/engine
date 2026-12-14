@@ -29,12 +29,12 @@ const ORDERS: usize = 2_500_000;
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
-    let before = ProtocolVersion::V108;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V109, "move `before` to the version one back");
+    let before = ProtocolVersion::V109;
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V110, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);
-    // A book at `V108` records the operator's ML-DSA-65 key id, which its activation needed.
+    // A book from `V108` on records the operator's ML-DSA-65 key id, which its activation needed.
     assert!(book.h.engine.operator().is_some_and(|operator| operator.pq_key_id.is_some()));
     let (events, us) =
         timed(|| book.apply(Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST })));

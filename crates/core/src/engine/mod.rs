@@ -2,7 +2,7 @@
 //!
 //! Single-threaded and deterministic. Time comes only from the sequencer's stamp. This file holds the state, dispatch,
 //! time, sessions, and USD valuation; house NAV and the exposure caps set from it live in `house.rs`; per-market state
-//! lives in `market.rs`, the engine's read accessors in `reads.rs`, venue prices and marks in `marks.rs`, funds in
+//! lives in `market.rs`, the engine's constructor and read accessors in `reads.rs`, venue prices and marks in `marks.rs`, funds in
 //! `funds.rs`, the rollover's financing in `financing/`, admin in `admin/`, stress levels in `stress.rs`, client
 //! request auth in `auth.rs`, session-key registrations and revocations in `session_keys.rs`, orders and pricing in
 //! `execution/`, close-outs in `closeout.rs`, markouts in `markouts.rs`, reserved FIFO withdrawals in `withdrawal.rs`,
@@ -284,11 +284,6 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// An empty engine, before genesis.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Applies one sequenced command and returns the events it produced. A refused command is an
     /// event, not an error; an error means the sequencer broke its own contract.
     /// Error cases:
@@ -457,6 +452,7 @@ impl Engine {
                 Command::Unstake { account, amount, block, chain_ref } => {
                     self.unstake(*account, *amount, *block, chain_ref, &mut events)
                 }
+                Command::Slash(slash) => self.slash_stake(slash, &mut events),
                 Command::SwitchRotation { enabled, election_cancelled, block, chain_ref } => {
                     self.switch_rotation(*enabled, *election_cancelled, *block, chain_ref, &mut events)
                 }
