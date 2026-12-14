@@ -5,10 +5,30 @@
 //! chain, so the node compares them: before it sequences an initialisation, and when it opens a log that records
 //! one, a carried genesis's included.
 
-use alloy::primitives::U256;
+use std::fmt;
+
+use alloy::primitives::{Address, U256};
 use anyhow::{Context, ensure};
 use engine_core::emissions::{EmissionSchedule, Emissions, MAX_PERIOD_BUDGET, PERIODS_PER_HALVING, TokenUnits};
 use engine_core::types::{MAX_STAMP_MS, Millis};
+
+/// A minter that answers `monkey()` but reverts `emissionsStart()`: one deployed before the minter refused mints past
+/// the emissions released, so no log of this release can be paired with it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MinterPredatesCap(pub(crate) Address);
+
+impl fmt::Display for MinterPredatesCap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the minter {} has no emissionsStart(): it predates the cap on released emissions, and must be replaced, \
+             with every contract that takes its token, before this release runs",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for MinterPredatesCap {}
 
 /// The period budget a MONKEY cap was derived from: the cap divided by `2 · PERIODS_PER_HALVING`.
 /// Error cases:

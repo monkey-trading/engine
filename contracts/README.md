@@ -91,7 +91,7 @@ the emissions released by each time, that the engine and the contracts must agre
 | `src/` | The contracts in the table above |
 | `test/` | A test file per contract or area, with unit, fuzz and invariant tests |
 | `test/helpers/` | Shared test bases and a builder for state trees |
-| `test/mocks/` | Stand-in tokens, a contract wallet, an inbox, an `ArbSys` and a vault whose claim roots anyone sets, for the tests and scenarios |
+| `test/mocks/` | Stand-in tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose claim roots anyone sets and a minter deployed before the emission start, for the tests and scenarios |
 | `test/fixtures/` | The withdrawal vector shared with the engine, and recorded mainnet and Sepolia data for the seed relay |
 
 ## Deployment

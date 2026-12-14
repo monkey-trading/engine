@@ -1047,7 +1047,8 @@ an index: load only the rule whose hint matches the current action.
   may be, with `docs/security-model.md` stating the resulting bound on a price's age. `anvil.toml` runs EVM custody against the vault on a local Anvil chain, its
   `[custody.evm] minter` the `MonkeyMinter` the scenarios deploy right after the vault; with `[checkpoints]` the node
   reads the emission period budget from that minter's token cap and its emission start, which an emission schedule
-  must have (`checkpoints/minter_schedule.rs`, Critical `emission_schedule_mismatch` at a start). The optional
+  must have (`checkpoints/minter_schedule.rs`, Critical `emission_schedule_mismatch` at a start, and
+  `minter_outdated` for a minter deployed before it had an emission start). The optional
   `[api.tls.acme]` names the API's domain and the ACME CA that certifies its key. The `[genesis]`
   section is protocol: it is sequenced into the log as admin commands on first boot, all or
   nothing, and credits house capital from config only under mock custody. Loading refuses a genesis

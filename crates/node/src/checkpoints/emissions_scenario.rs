@@ -299,6 +299,7 @@ impl Scenario {
         let minter_schedule = poster.chain.minter_schedule(self.minter).await.unwrap();
         let deployed = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET) };
         assert_eq!(minter_schedule, deployed, "the minter gives back the schedule it was deployed with");
+        self.outdated_minter_refused(&poster.chain).await;
         let parent = match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
             Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },
             None => CheckpointParent::default(),

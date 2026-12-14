@@ -987,6 +987,12 @@ request. That upgrade, with rotation on or off, goes through the timelock's new-
 step that boots with new keys in [New keys](key-recovery.md#new-keys), instead of the `predecessor`
 file below.
 
+A release whose trading server reads a function the deployed contracts lack, or whose contracts
+change ones that cannot be upgraded in place, needs those contracts replaced before `B` starts: in
+staging, as [Staging](#staging) step 4 describes, with the three staging configurations naming the
+new addresses. A trading server on a minter deployed before it had an emission start refuses to
+start with Critical `minter_outdated`, naming the minter.
+
 1. **Prepare `B`,** as [Prepare a release](#prepare-a-release) describes. Settle the protocol
    version check in [Know before you start](#know-before-you-start), so that you know whether the
    upgrade can be undone.
@@ -1330,7 +1336,12 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       first whose draw deadline falls after the set takes effect.
 2. **Run each release in staging first.** Follow
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
-   production only once the release has run in staging for 24 hours.
+   production only once the release has run in staging for 24 hours. A release whose trading server
+   reads a function staging's deployed contracts lack, or whose contracts change ones that cannot be
+   upgraded in place, such as the minter, the staking contract or the operator registry, runs there
+   only after step 4 has replaced staging's contracts and the three staging configurations name the
+   new addresses. The first release that reads the minter's emission start is one: on an older minter
+   its trading server refuses to start with Critical `minter_outdated`, naming the minter.
 3. **Prove a rollback in staging** before you need one in production, with [Roll back](#roll-back).
 4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault takes its
    registry once, so a new registry needs a new vault and every contract that names the vault, the

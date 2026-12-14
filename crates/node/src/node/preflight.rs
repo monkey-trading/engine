@@ -6,7 +6,7 @@ use engine_core::staking::StakingConfig;
 use tokio::sync::watch;
 use tracing::error;
 
-use crate::checkpoints::minter_schedule::check_recorded;
+use crate::checkpoints::minter_schedule::{MinterPredatesCap, check_recorded};
 use crate::checkpoints::setup::Setup;
 use crate::checkpoints::{CheckpointChain, Poster};
 use crate::config::NodeConfig;
@@ -21,6 +21,8 @@ use crate::sequencer::ReplayedLog;
 /// Error cases:
 /// - custody is not EVM, so no minter is configured, or the minter cannot be read (alert
 ///   `checkpoint_startup_failed`)
+/// - the minter has no emissions start, as one deployed before it capped mints at the released emissions (alert
+///   `minter_outdated`)
 /// - the log records emissions with another period budget or start (alert `emission_schedule_mismatch`)
 pub(super) async fn emission_preflight<R: CheckpointChain>(
     cfg: &NodeConfig,
@@ -31,7 +33,10 @@ pub(super) async fn emission_preflight<R: CheckpointChain>(
         Some(evm) => poster.chain.minter_schedule(evm.minter).await,
         None => Err(anyhow!("checkpoint custody is not EVM")),
     }
-    .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))?;
+    .inspect_err(|e| match e.downcast_ref::<MinterPredatesCap>() {
+        Some(_) => error!(alert = "minter_outdated", "refusing to serve: {e:#}"),
+        None => error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"),
+    })?;
     held_schedule(Some(minter), recorded)?;
     Ok(minter)
 }

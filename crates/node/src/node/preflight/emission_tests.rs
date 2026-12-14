@@ -10,17 +10,19 @@ use anyhow::anyhow;
 use engine_core::emissions::{EmissionSchedule, Emissions, TokenUnits};
 use engine_core::types::AccountId;
 
+use crate::checkpoints::minter_schedule::MinterPredatesCap;
 use crate::checkpoints::{CheckpointChain, Poster, VaultState, View};
 use crate::config::NodeConfig;
 use crate::log::{Checkpoint, CheckpointDomain};
 use crate::node::preflight::{emission_preflight, held_schedule};
 use crate::test_support::{ANVIL_CONFIG, capture_alerts, dev_config};
 
-/// A chain on which `minter` was deployed with the schedule, or cannot be read; the preflight must ask for that
-/// minter's.
+/// A chain on which `minter` was deployed with the schedule, or cannot be read, or, `outdated`, reverts
+/// `emissionsStart()` as a minter deployed before it had one does; the preflight must ask for that minter's.
 struct MinterChain {
     minter: Address,
     schedule: Option<EmissionSchedule>,
+    outdated: bool,
     reads: Arc<AtomicUsize>,
 }
 
@@ -36,6 +38,9 @@ impl CheckpointChain for MinterChain {
     async fn minter_schedule(&self, minter: Address) -> anyhow::Result<EmissionSchedule> {
         assert_eq!(minter, self.minter, "the preflight reads the configured minter");
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.outdated {
+            return Err(MinterPredatesCap(minter).into());
+        }
         self.schedule.ok_or_else(|| anyhow!("the minter has no MONKEY token"))
     }
 }
@@ -104,6 +109,24 @@ async fn a_schedule_the_tail_adds_is_checked_against_the_one_read_before() {
     assert_eq!(held_schedule(None, Some(&recorded(schedule(0, 1)))).unwrap(), None);
 }
 
+/// A minter deployed before the cap on released emissions has no start to compare: the start refuses it under its own
+/// Critical, naming the minter and what to do.
+#[tokio::test]
+async fn startup_names_a_minter_that_predates_the_released_emissions_cap() {
+    let (_guard, mut alerts) = capture_alerts();
+    let cfg = evm_config();
+    let mut outdated = poster(&cfg, Some(schedule(600_000, 7)));
+    outdated.chain.outdated = true;
+    let refused = emission_preflight(&cfg, &outdated, None).await.unwrap_err();
+    let minter = cfg.custody.evm.as_ref().unwrap().minter;
+    assert_eq!(refused.downcast_ref::<MinterPredatesCap>(), Some(&MinterPredatesCap(minter)));
+    let text = refused.to_string();
+    assert!(text.contains(&minter.to_string()) && text.contains("must be replaced"), "{text}");
+    let alert = alerts.try_recv().expect("an outdated minter raises Critical");
+    assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("minter_outdated", "ERROR"));
+    assert!(alerts.try_recv().is_err(), "one alert, not also `checkpoint_startup_failed`");
+}
+
 #[tokio::test]
 async fn startup_refuses_checkpoints_without_a_minter_to_read() {
     let (_guard, mut alerts) = capture_alerts();
@@ -126,7 +149,7 @@ fn evm_config() -> NodeConfig {
 fn poster(cfg: &NodeConfig, schedule: Option<EmissionSchedule>) -> Poster<MinterChain> {
     let minter = cfg.custody.evm.as_ref().unwrap().minter;
     Poster {
-        chain: MinterChain { minter, schedule, reads: Arc::default() },
+        chain: MinterChain { minter, schedule, outdated: false, reads: Arc::default() },
         registry: None,
         domain: CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) },
         signer: AccountId([1; 20]),

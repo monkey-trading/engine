@@ -1421,6 +1421,10 @@ Known limits:
   rotation is on.
 - An award is paid only by closes that distribute. While the house's net asset value is at or below
   the liquidity floor, or nobody is staked, the queue waits.
+- The trading server reads the minter's emission start and its token's cap through its checkpoint
+  endpoint, one provider, not through the custody quorum that it reads the staking contract's terms
+  with. An endpoint that answers falsely can let through an emission schedule other than the
+  minter's, or refuse the minter's.
 - The minter counts released emissions by the block's time, and the engine allocates them by its
   sequenced time. A claim of a period's allocation in a block whose time is before that period's end
   waits for a later block, which happens only while Arbitrum's block time trails the engine's
