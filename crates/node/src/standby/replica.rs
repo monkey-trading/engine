@@ -16,7 +16,6 @@ use super::chain::{Chain, Step, rollback_of};
 use super::follow::{ReplicaRefused, follow, follow_until};
 use super::operator::Followed;
 use super::operator_key::OperatorKeys;
-use crate::config::NodeConfig;
 use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, offset_of};
 use crate::sequencer::ReplayedLog;
 use crate::sequencer::replay::LiveReplay;

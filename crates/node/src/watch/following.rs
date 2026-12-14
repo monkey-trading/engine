@@ -15,6 +15,7 @@ use tracing::{error, info, warn};
 use crate::archive::{Bucket, log_prefix};
 use crate::liveness::link::Copy as Link;
 use crate::log::{CheckpointDomain, ReplayWorkers};
+use crate::sequencer::{Expected, Identities};
 use crate::standby::backfill::{self, Trust};
 use crate::standby::deployment::Deployed;
 use crate::standby::{Followed, Follower, OperatorKeys, ReplicaRefused, rollback_evidence};
@@ -96,7 +97,8 @@ impl Following {
         let mut failure = None;
         for origin in &follow.operators {
             let operator = followed(follow, origin, enclave, bucket.as_ref());
-            let trust = async || Ok(Trust { signers: signers.clone(), start: None });
+            let trust =
+                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(follow, enclave) });
             match backfill::prepare(&archive, &operator, dir, (domain, workers), trust).await {
                 Ok(()) => {
                     failure = None;
@@ -114,7 +116,8 @@ impl Following {
             let through = bucket::fill(&archive, bucket, dir, posted, SEGMENT_COMMANDS).await?;
             info!(seq = through, "the log is read from the archive's bucket");
             let operator = followed(follow, &follow.operators[0], enclave, Some(bucket));
-            let trust = async || Ok(Trust { signers: signers.clone(), start: None });
+            let trust =
+                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(follow, enclave) });
             backfill::prepare(&archive, &operator, dir, (domain, workers), trust).await?;
             failure = None;
         }
@@ -122,6 +125,17 @@ impl Following {
             return Err(e.context("no operator's archive gave the copy"));
         }
         let keep: Vec<u64> = posted.iter().map(|(seq, _)| *seq).collect();
+        // The operator's ML-DSA key, from its attestation held to the configured id, which the replica holds the
+        // copy's seals to; with no operator serving, the check of the copy (`Trust`) held them to the id alone.
+        let mut keys = keys(follow);
+        let expect =
+            match keys.signer(&deployment, &followed(follow, &follow.operators[0], enclave, bucket.as_ref())).await {
+                Ok(signer) => vec![(enclave, signer.pq_key().cloned())],
+                Err(e) => {
+                    warn!("the operator's ML-DSA key could not be read, so the replica takes it from the log: {e:#}");
+                    Vec::new()
+                }
+            };
         let (dir_owned, signers_owned) = (dir.to_path_buf(), signers.clone());
         let follower = tokio::task::block_in_place(|| {
             Follower::open_pinned(
@@ -131,7 +145,7 @@ impl Following {
                 domain,
                 enclave,
                 signers_owned,
-                (None, None, None, None),
+                (None, None, None, None, expect, None),
                 (None, &keep),
                 None,
                 |_| Ok(()),
@@ -139,7 +153,7 @@ impl Following {
         })
         .context("building the replica of the copy")?;
         let link = Link::default();
-        let mut follower = follower.with_operator_keys(keys(follow));
+        let mut follower = follower.with_operator_keys(keys);
         follower.link_with(link.clone());
         info!(tip = ?follower.tip(), "the copy is open");
         Ok(Self {
@@ -248,6 +262,15 @@ fn followed(follow: &FollowSection, origin: &str, enclave: AccountId, bucket: Op
         danger_accept_invalid_certs: follow.danger_accept_invalid_certs,
         bucket: bucket.cloned(),
     }
+}
+
+/// What a check of the copy expects of the operator's ML-DSA key: the configured id, or none for the alpha.
+fn identities(follow: &FollowSection, enclave: AccountId) -> Identities {
+    let expected = match follow.pq_key_id {
+        Some(id) => Expected::KeyId(id.0),
+        None => Expected::Classical,
+    };
+    [(enclave, expected)].into()
 }
 
 /// Where the operators' ML-DSA key comes from: the id the config names, or none for the alpha.

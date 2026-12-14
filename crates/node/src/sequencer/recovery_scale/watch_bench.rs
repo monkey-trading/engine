@@ -42,7 +42,7 @@ fn watch_replay_keeps_pace_with_launch_flow() {
     let follower = Follower::open_seeded(
         (&copy, SEGMENT_COMMANDS, workers),
         (DOMAIN, signer, [signer].into()),
-        (None, None, None, None),
+        (None, None, None, None, Vec::new(), None),
         (|| base.engine(), None),
         |_| Ok(()),
     )
