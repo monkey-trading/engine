@@ -293,6 +293,7 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::CorporateCashInLieu { .. } => "corporate_cash_in_lieu",
         Event::Staked { .. } => "staked",
         Event::Unstaked { .. } => "unstaked",
+        Event::Slashed { .. } => "slashed",
         Event::StakingRejected { .. } => "staking_rejected",
         Event::DistributionAllocated { .. } => "distribution_allocated",
         Event::OperatorShareAllocated { .. } => "operator_share_allocated",

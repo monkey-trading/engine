@@ -54,6 +54,7 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::EmissionPeriodsCancelled { .. }
             | Event::Staked { .. }
             | Event::Unstaked { .. }
+            | Event::Slashed { .. }
             | Event::StakingRejected { .. }
             | Event::DistributionAllocated { .. }
             | Event::OperatorShareAllocated { .. }

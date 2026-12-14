@@ -23,7 +23,7 @@ use crate::v107::{first_daily, ladder, set_level};
 /// This part's proposal id.
 const PROPOSAL: u64 = 1_090;
 /// The seed of the key this part trades through.
-const CLIENT_SEED: u8 = 0xdd;
+pub(crate) const CLIENT_SEED: u8 = 0xdd;
 const MINUTE_MS: i64 = 60_000;
 /// A quote prices for a second in the session's markets, so the window is priced a second at a time.
 const SECOND_MS: i64 = 1_000;
@@ -79,16 +79,23 @@ pub(crate) fn session(h: &mut Harness) {
     assert!(!h.engine.markets().contains_key(&below) && h.engine.accounts()[&client.account].binaries.is_empty());
 
     // The next ladders list once the level is set again, and the session ends holding yes and no contracts of them.
+    let next = hold_next_daily(h, &client, start);
+    assert!(next > expiry);
+    crate::v93::freeze(h);
+}
+
+/// Sets BTC's volatility level again, which lists the next ladders, and has `client` hold yes contracts below the
+/// index `start` and no contracts above it, of the first daily expiry, which it returns.
+pub(crate) fn hold_next_daily(h: &mut Harness, client: &Client, start: Fixed) -> i64 {
     set_level(h);
     h.price(BTC, &start.to_string());
     let next = first_daily(h);
-    assert!(next > expiry);
     let strikes = ladder(h, ExpiryKind::Daily, next);
     let yes = strikes.iter().rev().find(|(strike, _)| *strike < start).expect("a strike below the index").1;
     let no = strikes.iter().find(|(strike, _)| *strike > start).expect("a strike above the index").1;
-    bet(h, &client, yes, Side::Buy, "25");
-    bet(h, &client, no, Side::Sell, "10");
-    crate::v93::freeze(h);
+    bet(h, client, yes, Side::Buy, "25");
+    bet(h, client, no, Side::Sell, "10");
+    next
 }
 
 /// `client`'s market order of `qty` contracts of `market` on `side` at the live quote, which fills.
@@ -100,6 +107,6 @@ fn bet(h: &mut Harness, client: &Client, market: MarketId, side: Side, qty: &str
 }
 
 /// Ticks until no senior-notes catch-up is left deferred (`V100`), so the next command applies in full.
-fn settle(h: &mut Harness) {
+pub(crate) fn settle(h: &mut Harness) {
     while h.cmd(Command::Tick).iter().any(|event| matches!(event, Event::CatchUpDeferred { .. })) {}
 }

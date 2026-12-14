@@ -1,6 +1,7 @@
 //! Writes a protocol reference log: a session through every command and main path, with each command's state
 //! root. Run once per protocol version and commit the output; it refuses to overwrite. Usage:
-//! `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`
+//! `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`, and with a second
+//! path the log a carried genesis opens from the session under the latest version, `v<N>-carried.jsonl`
 
 #[path = "../../tests/common/mod.rs"]
 mod common;
@@ -20,6 +21,7 @@ mod v107;
 mod v108;
 mod v109;
 mod v11;
+mod v110;
 mod v12;
 mod v14;
 mod v15;
@@ -113,6 +115,7 @@ use anyhow::anyhow;
 use common::reference::{ReferenceEntry, root_hex};
 use engine_core::Engine;
 use engine_core::command::Sequenced;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::MarketId;
 use helpers::{event_kind, write_entries};
 
@@ -129,7 +132,7 @@ fn main() -> anyhow::Result<()> {
     let mut session = session::session();
     write(&path, session.log.clone())?;
     if let Some(carried) = args.next() {
-        write(&carried, v93::carried(&mut session))?;
+        write(&carried, v93::carried(&mut session, ProtocolVersion::LATEST))?;
     }
     Ok(())
 }
@@ -154,8 +157,6 @@ fn write(path: &Path, log: Vec<Sequenced>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use engine_core::protocol::ProtocolVersion;
-
     use super::*;
 
     #[test]
@@ -178,9 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn the_v93_carried_log_replays_from_a_new_engine_with_its_stakes_mirrored_again() {
+    fn the_latest_carried_log_replays_from_a_new_engine_with_its_stakes_mirrored_again() {
         let mut engine = Engine::new();
-        for sequenced in v93::carried(&mut session::session()) {
+        for sequenced in v93::carried(&mut session::session(), ProtocolVersion::LATEST) {
             engine.apply(&sequenced).expect("the carried log replays");
         }
         assert!(engine.carried_from().is_some() && !engine.remirroring());

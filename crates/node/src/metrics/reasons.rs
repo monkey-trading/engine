@@ -118,6 +118,7 @@ pub(super) fn reject_kind(reason: &Reject) -> &'static str {
         Reject::ExpiryTooFar { .. } => "expiry_too_far",
         Reject::StakingNotInitialised => "staking_not_initialised",
         Reject::InsufficientStake => "insufficient_stake",
+        Reject::SlashUnsupported => "slash_unsupported",
         Reject::CarriedFrontier { .. } => "carried_frontier",
         Reject::LevelTooClose { .. } => "level_too_close",
         Reject::LevelsUnsupported => "levels_unsupported",

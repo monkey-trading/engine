@@ -1,9 +1,11 @@
 //! The session's `V93` part: a carried genesis carries no stake. A vote activates the version, a stake part is refused
 //! whatever its place, and the session freezes again as a carry's source must.
 //!
-//! `carried` then writes the log a carried genesis opens from the session's last command under `V93`. Its genesis
+//! `carried` then writes the log a carried genesis opens from the session's last command under `V93` or a later
+//! version, the latest when the generator writes it, as `v<N>-carried.jsonl`. Its genesis
 //! carries every entitlement and award the session's root proves and the source's frontier and total staked, but no
-//! stake. The source's staking contract events then mirror again, in the source's order, while a registry event in
+//! stake. The source's staking contract events, from `V110` its slashes included, then mirror again, in the source's
+//! order, while a registry event in
 //! those blocks is refused; the source's own frontier, reached with its total, ends the re-mirror with the source's
 //! stake set, and records it as the carried frontier, at which a later stake and the registry event are refused;
 //! and the log goes on as `V90`'s carried log does.
@@ -59,10 +61,11 @@ pub(crate) fn freeze(alpha: &mut Harness) {
     alpha.cmd(Command::Tick);
 }
 
-/// The log whose genesis carries `alpha`'s state at its last command under `V93`, as described above.
-pub(crate) fn carried(alpha: &mut Harness) -> Vec<Sequenced> {
+/// The log whose genesis carries `alpha`'s state at its last command under `version`, `V93` or later, as described
+/// above.
+pub(crate) fn carried(alpha: &mut Harness, version: ProtocolVersion) -> Vec<Sequenced> {
     // Its genesis applies every part, so none carries a stake, which `V93` refuses.
-    let mut h = carried_genesis(alpha, ProtocolVersion::V93);
+    let mut h = carried_genesis(alpha, version);
     let theirs = alpha.engine.staking().expect("the session staked");
     let through = theirs.completed_through.expect("the frozen session completed its scan");
     let staked_total = theirs.staked_total.expect("V90 keeps a total");
@@ -79,7 +82,9 @@ pub(crate) fn carried(alpha: &mut Harness) -> Vec<Sequenced> {
 fn remirror(h: &mut Harness, alpha: &Harness, through: StakingCheckpoint) {
     for cmd in mirrored_stakes(&alpha.log) {
         let events = h.cmd(cmd);
-        assert!(matches!(events[..], [Event::Staked { .. }] | [Event::Unstaked { .. }]), "{events:?}");
+        let mirrored =
+            matches!(events[..], [Event::Staked { .. }] | [Event::Unstaked { .. }] | [Event::Slashed { .. }]);
+        assert!(mirrored, "{events:?}");
     }
     let switch = Command::SwitchRotation {
         enabled: true,
@@ -132,8 +137,10 @@ fn mirrored_stakes(log: &[Sequenced]) -> Vec<Command> {
     log.iter()
         .filter_map(|sequenced| {
             let events = engine.apply(sequenced).expect("the session replays");
-            let applied = events.iter().any(|event| matches!(event, Event::Staked { .. } | Event::Unstaked { .. }));
-            let stake = matches!(sequenced.cmd, Command::Stake { .. } | Command::Unstake { .. });
+            let applied = events
+                .iter()
+                .any(|event| matches!(event, Event::Staked { .. } | Event::Unstaked { .. } | Event::Slashed { .. }));
+            let stake = matches!(sequenced.cmd, Command::Stake { .. } | Command::Unstake { .. } | Command::Slash(_));
             (stake && applied).then(|| sequenced.cmd.clone())
         })
         .collect()

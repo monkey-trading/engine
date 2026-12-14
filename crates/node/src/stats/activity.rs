@@ -1,4 +1,4 @@
-//! The newest public MONKEY events, held in a bounded ring: loss allocations, stakes and unstakes.
+//! The newest public MONKEY events, held in a bounded ring: loss allocations, stakes, unstakes and slashes.
 
 use std::collections::VecDeque;
 
@@ -14,6 +14,8 @@ pub(crate) enum Kind {
     LossClose,
     Stake,
     Unstake,
+    /// From `V110`, stake a dispute contract slashed.
+    Slash,
 }
 
 /// One MONKEY event, as the log carries it.

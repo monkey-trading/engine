@@ -83,6 +83,8 @@ pub enum Reject {
     StakingNotInitialised,
     /// From `V25`, an unstake of more MONKEY than the account has staked.
     InsufficientStake,
+    /// A slash mirrored before `V110` activated.
+    SlashUnsupported,
     /// From `V92`, a stake or unstake mirrored from a block at or below `through`, the carried staking
     /// frontier (`Staking::carried_through`).
     CarriedFrontier {

@@ -19,6 +19,8 @@ mod frontier;
 mod refusals;
 #[path = "carried_genesis/remirror.rs"]
 mod remirror;
+#[path = "carried_genesis/slashes.rs"]
+mod slashes;
 #[path = "carried_genesis/staked_total.rs"]
 mod staked_total;
 

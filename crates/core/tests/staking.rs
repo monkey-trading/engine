@@ -185,3 +185,6 @@ mod mirror_frontier;
 
 #[path = "staking/held_closes.rs"]
 mod held_closes;
+
+#[path = "staking/slashes.rs"]
+mod slashes;

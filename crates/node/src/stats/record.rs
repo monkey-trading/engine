@@ -119,7 +119,9 @@ impl Inner {
                 Event::WithdrawalQueued { amount, .. } => self.queue_total += *amount,
                 // From V22 every approval takes its amount from the queue.
                 Event::WithdrawalApproved { amount, .. } if queued => self.queue_total -= *amount,
-                Event::Staked { account, amount } | Event::Unstaked { account, amount } => {
+                Event::Staked { account, amount }
+                | Event::Unstaked { account, amount }
+                | Event::Slashed { account, amount } => {
                     let staked = matches!(event, Event::Staked { .. });
                     stake_moved = true;
                     self.staked = if staked {
@@ -127,7 +129,11 @@ impl Inner {
                     } else {
                         self.staked.saturating_sub(amount.0)
                     };
-                    let kind = if staked { Kind::Stake } else { Kind::Unstake };
+                    let kind = match event {
+                        Event::Staked { .. } => Kind::Stake,
+                        Event::Unstaked { .. } => Kind::Unstake,
+                        _ => Kind::Slash,
+                    };
                     self.activity.push(Entry {
                         id: id(seq, index),
                         seq,

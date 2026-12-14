@@ -8,7 +8,7 @@ use engine_core::types::AccountId;
 
 use crate::custody::evm::{Beneficiary, StakingEvent, StakingEventKind, VaultDeposit};
 use crate::custody::rpc::{
-    Deposited, HouseDeposited, Staked, SurplusBooked, UnstakeCompleted, VaultRpc, depositCountCall, legacy,
+    Deposited, HouseDeposited, Slashed, Staked, SurplusBooked, UnstakeCompleted, VaultRpc, depositCountCall, legacy,
 };
 
 impl VaultRpc {
@@ -92,6 +92,10 @@ impl VaultRpc {
                     account: AccountId(event.account.into()),
                     amount: units(event.amount)?,
                 }
+            }
+            Some(&Slashed::SIGNATURE_HASH) => {
+                let event = Slashed::decode_log(&log.inner).context("decoding Slashed")?.data;
+                StakingEventKind::Slashed { account: AccountId(event.account.into()), amount: units(event.amount)? }
             }
             other => bail!("unexpected event {other:?}"),
         };

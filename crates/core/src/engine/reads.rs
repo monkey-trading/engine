@@ -1,4 +1,4 @@
-//! The engine's read accessors: its position in the log, its protocol, and its markets and accounts.
+//! The engine's constructor and read accessors: its position in the log, its protocol, and its markets and accounts.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +10,11 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, Millis};
 
 impl Engine {
+    /// An empty engine, before genesis.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Seq of the last applied command, or `None` before genesis.
     pub fn last_seq(&self) -> Option<u64> {
         self.last_seq

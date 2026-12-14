@@ -4,13 +4,15 @@
 //! margin each position needs, from `V79` each position's take profit and stop loss, from `V97` the premium each
 //! guaranteed stop would charge, from `V103` its knock-outs' levels, premiums and margin, with a bear knock-out's
 //! position as its holder sees it (`trader_view`), under a grid in force its portfolio requirement, from `V94` its owner, for a
-//! sub-account, or its sub-accounts, and from `V95` its senior notes, and from `V107` its binary options.
+//! sub-account, or its sub-accounts, and from `V95` its senior notes, and from `V107` its binary options; and its mirrored
+//! MONKEY stake, which from `V110` a slash lowers.
 
 use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use engine_core::account::{Position, RestingOrder};
+use engine_core::emissions::TokenUnits;
 use engine_core::knock_out::KnockOutStanding;
 use engine_core::levels::PositionLevels;
 use engine_core::portfolio::PortfolioStanding;
@@ -84,6 +86,10 @@ pub(crate) struct AccountView {
     /// names. They are not margin collateral, so `equity` leaves them out.
     #[serde(skip_serializing_if = "Option::is_none")]
     notes: Option<HoldingView>,
+    /// From `V25`, the account's MONKEY stake as the engine mirrors it, in base units: its stake and pending unstake in
+    /// the staking contract until an unstake completes, less, from `V110`, what slashes took. Left out while zero.
+    #[serde(skip_serializing_if = "unstaked")]
+    staked: TokenUnits,
     /// From `V107`, the account's binary options by strike market: yes or no, its contracts, what it paid for each,
     /// what selling back pays now and what it pays if it wins. Binary contracts are not margin and not positions.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -179,6 +185,12 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
             .map(|(index, account)| SubAccountEntry { index, account })
             .collect(),
         notes: notes::holding(e, id),
+        staked: e.staked(id),
         binaries: binaries::holdings(e, id),
     })
+}
+
+/// Whether `staked` is no stake, which the account read leaves out.
+fn unstaked(staked: &TokenUnits) -> bool {
+    staked.0 == 0
 }

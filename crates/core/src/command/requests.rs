@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::auth::RequestAuth;
-use crate::command::{OrderKind, OrderRequest};
+use crate::command::OrderRequest;
 use crate::types::{AccountId, MarketId, OrderId, Side};
 
 /// From `V79`, a client's request to set, move or remove the levels of its position in `market`, as
@@ -152,4 +152,24 @@ pub struct NotesRequest {
     /// The account's signature, nonce, and expiry, where the log's rules require them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OrderKind {
+    /// Fill now at the live price. `quoted` is the price the client saw.
+    /// Quotes are indicative, not firm: the fill happens at the live price,
+    /// and the order is declined only if that is more than
+    /// `max_slippage_bps` worse than `quoted`. Better prices pass through.
+    Market {
+        quoted: Fixed,
+        #[serde(default)]
+        max_slippage_bps: Option<i64>,
+    },
+    /// Rests until the live price is at `price` or better, then fills at the
+    /// live price.
+    Limit { price: Fixed },
+    /// Rests until the live price trades through `price`, then fills at the
+    /// live price, gap included. Not guaranteed.
+    Stop { price: Fixed },
 }
