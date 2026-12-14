@@ -174,7 +174,10 @@ async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_siz
                     except (KeyError, ValueError, TypeError, IndexError, ArithmeticError):
                         writer.skipped += 1
         except Reset as reset:
+            # A venue that keeps refusing is not asked again at once: the same backoff as a dropped connection.
             writer.write(f"R {time.time_ns()} reset:{str(reset).replace(' ', '_')}\n")
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
         except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as error:
             writer.write(f"R {time.time_ns()} closed:{type(error).__name__}\n")
             await asyncio.sleep(backoff)

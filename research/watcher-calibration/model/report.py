@@ -60,14 +60,19 @@ def chain_section(results: Path) -> str:
 def window_section(results: Path) -> str:
     rows = read(results, "window.csv")
     out = []
-    pairs = [(f, t, title) for f in ("proof or replay", "availability", "price")
-             for t, title in (("random", "attack at a random time"), ("provider_outage", "attack as a provider's outage starts"))]
-    for fault, timing, title in pairs:
+    titles = {"random": "attack at a random time", "provider_outage": "attack as a provider's outage starts",
+              "data_outage": "attack as the shared market data's outage starts"}
+    pairs = list(dict.fromkeys((r["fault"], r["timing"]) for r in rows))
+    for fault, timing in pairs:
+        title = titles[timing]
+        label = {"proof or replay": "a proof or replay fault", "availability": "an availability fault",
+                 "price": "a price fault, the watchers sharing one market data path",
+                 "price, a data path each": "a price fault, each watcher on a market data path of its own"}[fault]
         sel = [r for r in rows if r["timing"] == timing and r["flow"] == "launch" and r["replay"] == "measured"
                and r["fault"] == fault and r["cap"] == "0.1"]
         sets = list(dict.fromkeys(r["watchers"] for r in sel))
         windows = sorted({int(r["window_min"]) for r in sel})
-        out.append(f"Chance no challenge lands within the window, a {fault} fault, {title}, launch flow:\n")
+        out.append(f"Chance no challenge lands within the window, {label}, {title}, launch flow:\n")
         out.append(table(["Watchers"] + [f"{w} min" for w in windows],
                          [[s] + [share(next(r["p_missed"] for r in sel if r["watchers"] == s and int(r["window_min"]) == w))
                                  for w in windows] for s in sets]))
@@ -101,8 +106,8 @@ def holds_section(results: Path) -> str:
                      [[r["bonds"], money(r["budget"]), r["inconclusive_votes"], r["max_multiple"],
                        f"{float(r['held_h']):,.0f}", money(r["spent"])] for r in bought]))
     out.append("\nWhat raising a kind's bond costs before an attack:\n")
-    out.append(table(["Kind", "Multiple", "Cost", "Bond an honest challenger then posts"],
-                     [[r["kind"], r["multiple"], money(r["cost"]), money(r["bond_then"])]
+    out.append(table(["Bonds", "Kind", "Multiple", "Cost", "Bond an honest challenger then posts"],
+                     [[r["bonds"], r["kind"], r["multiple"], money(r["cost"]), money(r["bond_then"])]
                       for r in read(results, "holds_inflation.csv")]))
     return "\n".join(out)
 
@@ -164,6 +169,10 @@ def tolerance_section(results: Path) -> str:
             out.append(table(["Market", "Source", "Rule", "Quotes", "Empty", "Largest outside", "Median room"],
                              [[r["symbol"], r["source"], r["rule"], f"{r['quotes']:,}", share(r["empty_share"]),
                                r["largest_outside"], r["median_room"]] for r in sel]))
+    if t.get("trade_gaps"):
+        out.append("\nThe longest each venue went without a published trade, over every fetched hour:\n")
+        out.append(table(["Market", "Venue", "Hours", "Longest gap"],
+                         [[r["market"], r["venue"], r["hours"], f"{r['longest_s']:.1f} s"] for r in t["trade_gaps"]]))
     out.append(f"\nProposal: {json.dumps(t['proposal'])}")
     return "\n".join(out)
 
@@ -173,10 +182,11 @@ def skew_section(results: Path) -> str:
     if not path.exists():
         return ""
     rows = read(results, "skew.csv")
-    return table(["Tolerance", "Flow", "Class", "Skew", "Skimming clients a day", "Own round trips a day",
-                  "At stress level 2"],
-                 [[r["tolerance"], r["flow"], r["class"], f"{float(r['skew_bps']):.2f} bps", money(r["skim_per_day"]),
-                   money(r["own_round_trips_per_day"]), money(r["own_round_trips_level_2_per_day"])] for r in rows])
+    return table(["Rule", "Flow", "Class", "Skew on client fills", "Skimming clients a day", "Skew on own fills",
+                  "Own round trips a day", "At stress level 2"],
+                 [[r["tolerance"], r["flow"], r["class"], f"{float(r['skim_skew_bps']):.2f} bps", money(r["skim_per_day"]),
+                   f"{float(r['round_trip_skew_bps']):.2f} bps", money(r["own_round_trips_per_day"]),
+                   money(r["own_round_trips_level_2_per_day"])] for r in rows])
 
 
 def main(results: Path):

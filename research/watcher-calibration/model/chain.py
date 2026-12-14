@@ -7,8 +7,9 @@ execution gas per transaction and per calldata byte, and the data gas per transa
 costs the transactions its bytes need at the largest the sequencer included.
 
 A checkpoint post is measured too (`chain/checkpoint.py`): the repository's `Vault` deployed on Arbitrum Sepolia and
-sent signed ECDSA checkpoints. The hybrid post adds the ML-DSA-65 check, 1,811,340 gas in the call against 137,726 for
-the ECDSA post with a parent (the ML-DSA pull request's recorded snapshot, and `contracts/test/Checkpoints.t.sol`'s
+sent signed ECDSA checkpoints. The hybrid post adds the ML-DSA-65 check, 1,811,340 gas in the call
+(`postCheckpointHybridCold` in `contracts/snapshots/Vault.json` at commit `3cbaf216e`, the ML-DSA vault's branch, a
+first post with cold storage) against 137,726 for the ECDSA post with a parent (`contracts/test/Checkpoints.t.sol`'s
 trace), and its signature's calldata. Checkpoint v3 adds the fields the plan names, counted as four fresh storage
 slots priced from the probe's `store` transactions, and six words of calldata.
 """

@@ -26,7 +26,7 @@ class Costs:
         return self.server + self.providers + self.data + self.bond_capital * self.capital_rate
 
 
-# The estimate of a watcher's costs the rewards decision gives: a server able to replay and record feeds, $100 to
+# The estimate of a watcher's costs the rewards decision gives: a server able to replay and record feeds, $150 to
 # $300 a month; chain providers; for the non-crypto classes about $100 a month for each of Massive, TraderMade and
 # Alpaca; and its bonds' capital, one challenge of each kind open at once at the bonds this study proposes ($5,000
 # availability, $100,000 price, $50,000 replay).
@@ -37,6 +37,13 @@ EVERY_CLASS = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capi
 # A watcher able to challenge after an attacker has raised every kind's bond to the largest multiple, 8 times.
 AFTER_INFLATION = Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=8 * PROPOSED_BOND_CAPITAL,
                         capital_rate=0.05)
+
+
+def able_after_inflation(max_multiple: float) -> Costs:
+    """A watcher of every class holding the capital to post one challenge of each kind at `max_multiple` times the
+    proposed bonds, the most an attacker can raise them to before it attacks."""
+    return Costs(server=12 * 300, providers=12 * 50, data=12 * 300, bond_capital=max_multiple * PROPOSED_BOND_CAPITAL,
+                 capital_rate=0.05)
 
 
 def expected_reward(faults_per_year: float, win_probability: float, reward: float) -> float:

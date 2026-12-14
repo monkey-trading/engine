@@ -99,7 +99,21 @@ def summarise(quotes_path: Path, references_path: Path) -> dict:
         rules.append(row)
     return {"observers": observers, "rules": rules, "proposal": propose(rules),
             "aggregate": {flow: aggregate(r, scale=scale) for flow, scale in (("launch", 1.0), ("10x", 10.0))},
-            "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())}}
+            "hours": {f"{s}|{h}": v for (s, h), v in sorted(by_hour.items())},
+            "trade_gaps": trade_gaps(r)}
+
+
+def trade_gaps(refs) -> list[dict]:
+    """The longest each venue went without a published trade of each market, over every fetched hour, in seconds."""
+    if "gap_keys" not in refs.files:
+        return []
+    longest = {}
+    for key, gap in zip(refs["gap_keys"], refs["gaps"]):
+        market, venue, hour = str(key).split("|")
+        hours, top = longest.get((market, venue), (0, 0))
+        longest[(market, venue)] = (hours + 1, max(top, int(gap)))
+    return [{"market": m, "venue": v, "hours": h, "longest_s": round(g / 1000, 1)}
+            for (m, v), (h, g) in sorted(longest.items())]
 
 
 def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
@@ -153,7 +167,7 @@ def z_for(false_failures_per_year: float, markets: int = 3) -> float:
 
 def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0) -> dict:
     """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): the index's
-    distance from the median trade, signed by the direction a client chasing the price fills in, averaged over an
+    distance from the mean trade, signed by the direction a client chasing the price fills in, averaged over an
     hour. The bound is the honest hours' mean plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's
     statistic: the spread of the honest hourly means, which carries whatever an hour's stamps share, and the sampling
     noise of an hour's fills, those `INDEPENDENT_FILL_S` apart counted as independent. With fewer than two hours the

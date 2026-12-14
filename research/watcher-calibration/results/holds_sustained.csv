@@ -5,3 +5,6 @@ interim,replay,25000,183.311,304167
 proposed,availability,5000,0.1825,60833.3
 proposed,price,100000,292,1.21667e+06
 proposed,replay,50000,183.311,608333
+"proposed bonds, 20% forfeit",availability,5000,0.1825,60833.3
+"proposed bonds, 20% forfeit",price,100000,292,1.21667e+06
+"proposed bonds, 20% forfeit",replay,50000,183.311,608333

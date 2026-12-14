@@ -2,48 +2,120 @@ bonds,budget,inconclusive_votes,max_multiple,held_h,spent,n_availability,n_price
 interim,100000,False,inf,63.0667,100000,0,2,1
 interim,100000,False,32,63.0667,100000,0,2,1
 interim,100000,False,8,63.0667,100000,0,2,1
+interim,100000,False,4,63.0667,100000,0,2,1
+interim,100000,False,2,63.0667,100000,0,2,1
 interim,100000,True,inf,111.067,100000,0,4,1
 interim,100000,True,32,111.067,100000,0,4,1
 interim,100000,True,8,111.067,100000,0,4,1
+interim,100000,True,4,144.015,100000,1,6,0
+interim,100000,True,2,240.015,100000,1,10,0
 interim,1e+06,False,inf,165.245,985000,3,5,3
 interim,1e+06,False,32,165.245,985000,3,5,3
 interim,1e+06,False,8,189.245,985000,3,6,3
+interim,1e+06,False,4,279.067,1e+06,0,11,1
+interim,1e+06,False,2,495.067,1e+06,0,20,1
 interim,1e+06,True,inf,213.275,965000,5,7,3
 interim,1e+06,True,32,261.23,985000,2,9,3
 interim,1e+06,True,8,648.015,1e+06,1,27,0
+interim,1e+06,True,4,1224.02,1e+06,1,51,0
+interim,1e+06,True,2,2400.01,1e+06,1,100,0
 interim,1e+07,False,inf,297.557,9.865e+06,6,8,7
 interim,1e+07,False,32,444.312,9.985e+06,3,16,4
 interim,1e+07,False,8,1269.24,9.985e+06,3,51,3
+interim,1e+07,False,4,2439.07,1e+07,0,101,1
+interim,1e+07,False,2,4815.07,1e+07,0,200,1
 interim,1e+07,True,inf,345.587,9.565e+06,8,10,7
 interim,1e+07,True,32,1614.15,9.995e+06,1,66,2
 interim,1e+07,True,8,6048.02,1e+07,1,252,0
+interim,1e+07,True,4,12024,1e+07,1,501,0
+interim,1e+07,True,2,24000,1e+07,1,1000,0
 interim,1e+08,False,inf,414.847,9.7225e+07,12,11,10
 interim,1e+08,False,32,3147.38,9.9985e+07,3,128,5
 interim,1e+08,False,8,12069.2,9.9985e+07,3,501,3
+interim,1e+08,False,4,24039.1,1e+08,0,1001,1
+interim,1e+08,False,2,48015.1,1e+08,0,2000,1
 interim,1e+08,True,inf,477.883,9.7245e+07,10,13,11
 interim,1e+08,True,32,15102.2,9.9985e+07,4,628,2
 interim,1e+08,True,8,60048,1e+08,1,2502,0
+interim,1e+08,True,4,120024,1e+08,1,5001,0
+interim,1e+08,True,2,240000,1e+08,1,10000,0
 proposed,100000,False,inf,24,100000,0,1,0
 proposed,100000,False,32,24,100000,0,1,0
 proposed,100000,False,8,24,100000,0,1,0
+proposed,100000,False,4,24,100000,0,1,0
+proposed,100000,False,2,24,100000,0,1,0
 proposed,100000,True,inf,39.0667,100000,0,1,1
 proposed,100000,True,32,39.0667,100000,0,1,1
 proposed,100000,True,8,39.0667,100000,0,1,1
+proposed,100000,True,4,39.0667,100000,0,1,1
+proposed,100000,True,2,39.0667,100000,0,1,1
 proposed,1e+06,False,inf,102.193,925000,4,3,2
 proposed,1e+06,False,32,102.193,925000,4,3,2
 proposed,1e+06,False,8,102.208,965000,5,3,2
+proposed,1e+06,False,4,108.387,985000,8,2,4
+proposed,1e+06,False,2,159.675,995000,5,1,9
 proposed,1e+06,True,inf,126.193,975000,4,4,2
 proposed,1e+06,True,32,126.193,975000,4,4,2
 proposed,1e+06,True,8,126.193,975000,4,4,2
+proposed,1e+06,True,4,159.067,1e+06,0,6,1
+proposed,1e+06,True,2,255.067,1e+06,0,10,1
 proposed,1e+07,False,inf,234.49,9.765e+06,6,6,6
 proposed,1e+07,False,32,240.638,9.925e+06,7,5,8
 proposed,1e+07,False,8,448.742,9.965e+06,5,3,25
+proposed,1e+07,False,4,786.387,9.985e+06,8,2,49
+proposed,1e+07,False,2,1515.67,9.995e+06,5,1,99
 proposed,1e+07,True,inf,258.49,9.815e+06,6,7,6
 proposed,1e+07,True,32,291.438,9.975e+06,7,9,5
 proposed,1e+07,True,8,669.26,9.975e+06,4,26,3
+proposed,1e+07,True,4,1239.07,1e+07,0,51,1
+proposed,1e+07,True,2,2415.07,1e+07,0,100,1
 proposed,1e+08,False,inf,351.78,9.7125e+07,12,9,9
 proposed,1e+08,False,32,1084.4,9.9845e+07,9,5,64
 proposed,1e+08,False,8,3838.74,9.9965e+07,5,3,250
+proposed,1e+08,False,4,7566.39,9.9985e+07,8,2,499
+proposed,1e+08,False,2,15075.7,9.9995e+07,5,1,999
 proposed,1e+08,True,inf,375.78,9.7175e+07,12,10,9
 proposed,1e+08,True,32,1644.33,9.9975e+07,4,66,4
 proposed,1e+08,True,8,6069.26,9.9975e+07,4,251,3
+proposed,1e+08,True,4,12039.1,1e+08,0,501,1
+proposed,1e+08,True,2,24015.1,1e+08,0,1000,1
+"proposed bonds, 20% forfeit",100000,False,inf,24,100000,0,1,0
+"proposed bonds, 20% forfeit",100000,False,32,24,100000,0,1,0
+"proposed bonds, 20% forfeit",100000,False,8,24,100000,0,1,0
+"proposed bonds, 20% forfeit",100000,False,4,24,100000,0,1,0
+"proposed bonds, 20% forfeit",100000,False,2,24,100000,0,1,0
+"proposed bonds, 20% forfeit",100000,True,inf,48.045,95000,3,2,0
+"proposed bonds, 20% forfeit",100000,True,32,48.045,95000,3,2,0
+"proposed bonds, 20% forfeit",100000,True,8,48.045,95000,3,2,0
+"proposed bonds, 20% forfeit",100000,True,4,48.045,95000,3,2,0
+"proposed bonds, 20% forfeit",100000,True,2,72,100000,0,3,0
+"proposed bonds, 20% forfeit",1e+06,False,inf,102.193,925000,4,3,2
+"proposed bonds, 20% forfeit",1e+06,False,32,102.193,925000,4,3,2
+"proposed bonds, 20% forfeit",1e+06,False,8,102.208,965000,5,3,2
+"proposed bonds, 20% forfeit",1e+06,False,4,108.387,985000,8,2,4
+"proposed bonds, 20% forfeit",1e+06,False,2,159.675,995000,5,1,9
+"proposed bonds, 20% forfeit",1e+06,True,inf,165.23,985000,2,5,3
+"proposed bonds, 20% forfeit",1e+06,True,32,165.23,985000,2,5,3
+"proposed bonds, 20% forfeit",1e+06,True,8,207.082,995000,1,8,1
+"proposed bonds, 20% forfeit",1e+06,True,4,327.082,995000,1,13,1
+"proposed bonds, 20% forfeit",1e+06,True,2,600.03,995000,2,25,0
+"proposed bonds, 20% forfeit",1e+07,False,inf,234.49,9.765e+06,6,6,6
+"proposed bonds, 20% forfeit",1e+07,False,32,240.638,9.925e+06,7,5,8
+"proposed bonds, 20% forfeit",1e+07,False,8,448.742,9.965e+06,5,3,25
+"proposed bonds, 20% forfeit",1e+07,False,4,786.387,9.985e+06,8,2,49
+"proposed bonds, 20% forfeit",1e+07,False,2,1515.67,9.995e+06,5,1,99
+"proposed bonds, 20% forfeit",1e+07,True,inf,282.52,9.525e+06,8,8,6
+"proposed bonds, 20% forfeit",1e+07,True,32,501.245,9.965e+06,3,19,3
+"proposed bonds, 20% forfeit",1e+07,True,8,1551.11,9.985e+06,3,64,1
+"proposed bonds, 20% forfeit",1e+07,True,4,3024.03,9.995e+06,2,126,0
+"proposed bonds, 20% forfeit",1e+07,True,2,6000.03,9.995e+06,2,250,0
+"proposed bonds, 20% forfeit",1e+08,False,inf,351.78,9.7125e+07,12,9,9
+"proposed bonds, 20% forfeit",1e+08,False,32,1084.4,9.9845e+07,9,5,64
+"proposed bonds, 20% forfeit",1e+08,False,8,3838.74,9.9965e+07,5,3,250
+"proposed bonds, 20% forfeit",1e+08,False,4,7566.39,9.9985e+07,8,2,499
+"proposed bonds, 20% forfeit",1e+08,False,2,15075.7,9.9995e+07,5,1,999
+"proposed bonds, 20% forfeit",1e+08,True,inf,414.817,9.7205e+07,10,11,10
+"proposed bonds, 20% forfeit",1e+08,True,32,3876.31,9.9965e+07,3,159,4
+"proposed bonds, 20% forfeit",1e+08,True,8,15054.2,9.9985e+07,2,626,2
+"proposed bonds, 20% forfeit",1e+08,True,4,30024,9.9995e+07,2,1251,0
+"proposed bonds, 20% forfeit",1e+08,True,2,60000,9.9995e+07,2,2500,0

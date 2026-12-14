@@ -14,7 +14,8 @@ Writes `<out>/references.npz`: for every (market, source, rule) and hour a histo
 (`quotes.BINS`), a histogram of the room the range leaves (the farther of its two edges from the quote, in bps,
 which a skewed quote can use beside the tolerance), the counts of quotes and of empty windows, and the count, sum and
 sum of squares of each quote's signed distance from the window's mean trade; the hourly fill test's statistic on
-the honest log (`fill_test`); and each hour's Parkinson volatility from its Coinbase trades. Each hour's quotes of a
+the honest log (`fill_test`); each hour's Parkinson volatility from its Coinbase trades; and the longest each venue
+went without a published trade of each market in each fetched hour (`gaps`). Each hour's quotes of a
 market and source are taken at once, the windows' extremes from a sparse table and their mean from a cumulative sum.
 """
 
@@ -212,6 +213,22 @@ def fill_test(quotes, indices, raw: Path):
     return stats
 
 
+def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
+    """The longest time, in ms, each venue went without a published trade of a market in each fetched hour: the
+    largest gap between consecutive trades that overlaps the hour, the pull's minute either side included."""
+    out = {}
+    for path in sorted((raw / "history").glob("*/*/*.jsonl.gz")):
+        venue, market, hour = path.parent.parent.name, path.parent.name, path.name.split(".")[0]
+        history = trades(raw, venue, market, hour)
+        if history is None or len(history[0]) < 2:
+            continue
+        stamps = np.sort(history[0])
+        start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
+        overlap = (stamps[1:] > start) & (stamps[:-1] < start + 3_600_000)
+        out[(market, venue, hour)] = int(np.diff(stamps)[overlap].max()) if overlap.any() else 0
+    return out
+
+
 def main(log_dir: Path, raw: Path, out: Path):
     quotes = node_quotes(log_dir)
     hist, room, counts, bias, vol = compare(quotes, raw, kraken_candles(raw / "local" / "ohlc"))
@@ -219,6 +236,8 @@ def main(log_dir: Path, raw: Path, out: Path):
     fill_keys = sorted(fills)
     keys = sorted(counts)
     vol_keys = sorted(vol)
+    gap = gaps(raw)
+    gap_keys = sorted(gap)
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out / "references.npz",
@@ -231,6 +250,8 @@ def main(log_dir: Path, raw: Path, out: Path):
         fills=np.array([fills[k] for k in fill_keys]),
         vol_keys=np.array(["|".join(k) for k in vol_keys]),
         vol=np.array([vol[k] for k in vol_keys]),
+        gap_keys=np.array(["|".join(k) for k in gap_keys]),
+        gaps=np.array([gap[k] for k in gap_keys], dtype=np.int64),
         bins=BINS,
     )
     print(json.dumps({"keys": len(keys)}))

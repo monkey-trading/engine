@@ -2411,7 +2411,7 @@ Run from the repo root:
   `tranche`, `income`, `boost`, `notice` and `report`; seconds), and its tests with `python -I -m pytest tests`
 - Watcher calibration research (#1683), from a virtualenv outside the repo with
   `research/watcher-calibration/requirements.txt`, in `research/watcher-calibration/`: `python -I run.py all` (every stage
-  from the committed `data/derived/`, about five minutes; or `chain`, `window`, `holds`, `watchers`, `vote`, `tolerance`,
+  from the committed `data/derived/`, about fourteen minutes; or `chain`, `window`, `holds`, `watchers`, `vote`, `tolerance`,
   `skew` and `report`), and its tests with `python -I -m pytest tests`; recording at a vantage point:
   `python -I fetch/record_venues.py data/raw/<vantage point> <seconds>`, under `nice`, for a week, beside a node on
   `fetch/node_config.py`'s config; then `fetch/history.py`, `derive/quotes.py` and `derive/references.py` (its README)

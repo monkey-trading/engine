@@ -13,6 +13,7 @@ Then:  engine run --config <out config>
 
 import re
 import sys
+from pathlib import Path
 
 CRYPTO = '[{ market = 1, symbol = "%s" }, { market = 2, symbol = "%s" }, { market = 3, symbol = "%s" }]'
 CONNECTIONS = f'''[[feeds.venues.connections]]
@@ -81,5 +82,6 @@ if __name__ == "__main__":
     source, out, data = sys.argv[1:4]
     with open(source) as fh:
         config = node_config(fh.read(), data)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w") as fh:
         fh.write(config)

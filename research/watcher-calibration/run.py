@@ -21,6 +21,7 @@ the same files.
 import csv
 import json
 import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -138,16 +139,18 @@ def stage_window(attacks: int = 2_000_000, horizon_years: float = 5000):
     rows, summary = [], {}
     for set_name, (n, kind) in WATCHER_SETS.items():
         ws, providers = window.provider_setups(n, kind)
-        for fault, grace, data in (("proof or replay", 0.0, None), ("availability", 300.0, None),
-                                   ("price", 0.0, window.DATA)):
+        for fault, grace, data, shared in (("proof or replay", 0.0, None, True), ("availability", 300.0, None, True),
+                                           ("price", 0.0, window.DATA, True),
+                                           ("price, a data path each", 0.0, window.DATA, False)):
             for flow_name in FLOWS:
                 measured = rates[flow_name]
                 for replay_name, replay_per_s in (("measured", measured), ("a fifth of it", measured / 5)):
                     if fault != "proof or replay" and replay_name != "measured":
                         continue
                     setup = window.Setup(ws, providers, grace_s=grace, commands_per_s=COMMANDS_PER_S[flow_name],
-                                         replay_per_s=replay_per_s, data=data)
-                    for timing in ("random", "provider_outage"):
+                                         replay_per_s=replay_per_s, data=data, data_shared=shared)
+                    timings = ("random", "provider_outage") + (("data_outage",) if data and shared else ())
+                    for timing in timings:
                         landings, _ = window.simulate(setup, None, horizon_years, attacks, seed=1683, timing=timing)
                         for w_min in WINDOWS_MIN:
                             missed = landings >= w_min * 60
@@ -187,7 +190,7 @@ def stage_holds():
     interim = {"availability": 5_000.0, "price": 25_000.0, "replay": 25_000.0}
     rows = []
     for flow_name, scale in FLOWS.items():
-        withdrawals = WITHDRAWALS_PER_DAY * scale
+        withdrawals = withdrawals_per_day() * scale
         for dist_name, dist in DISTRIBUTIONS_PER_DAY.items():
             for flow_loss in (0.1, 0.25, 0.5):
                 for kind, h in hold.items():
@@ -201,11 +204,13 @@ def stage_holds():
     bond_sets = {
         "interim": kinds,
         "proposed": [holds.Kind(k, PROPOSED_BONDS[k], hold[k], PROPOSED_INCONCLUSIVE_FORFEIT) for k in hold],
+        # The proposed bonds with the interim forfeit, to show what the forfeit alone buys.
+        "proposed bonds, 20% forfeit": [holds.Kind(k, PROPOSED_BONDS[k], hold[k], 0.2) for k in hold],
     }
     for bonds, set_kinds in bond_sets.items():
         for budget in (1e5, 1e6, 1e7, 1e8):
             for inconclusive in (False, True):
-                for max_multiple in (math.inf, 32, 8):
+                for max_multiple in (math.inf, 32, 8, 4, 2):
                     held, spent, count = holds.bought_hold(set_kinds, budget, inconclusive, max_multiple)
                     bought.append({"bonds": bonds, "budget": budget, "inconclusive_votes": inconclusive,
                                    "max_multiple": max_multiple, "held_h": held / 3600, "spent": spent,
@@ -215,11 +220,12 @@ def stage_holds():
                  for bonds, set_kinds in bond_sets.items() for k in set_kinds
                  for h, s in [holds.sustained_hold_per_year(k)]]
     write_csv("holds_sustained.csv", sustained)
-    inflation = [{"kind": k.name, "multiple": m, "cost": holds.inflation_cost(k, m), "bond_then": k.bond * m}
-                 for k in kinds for m in (8, 32, 128, 1024)]
+    inflation = [{"bonds": bonds, "kind": k.name, "multiple": m, "cost": holds.inflation_cost(k, m),
+                  "bond_then": k.bond * m}
+                 for bonds, set_kinds in bond_sets.items() for k in set_kinds for m in (2, 4, 8, 32, 128, 1024)]
     write_csv("holds_inflation.csv", inflation)
     write_json("holds.json", {"hold_h": {k: v / 3600 for k, v in hold.items()}, "interval_commands": interval,
-                              "withdrawals_per_day": WITHDRAWALS_PER_DAY})
+                              "withdrawals_per_day": withdrawals_per_day()})
 
 
 # The bonds this study proposes (`results/proposal.toml`): each at least the house's loss over one hold at the low
@@ -227,8 +233,10 @@ def stage_holds():
 PROPOSED_BONDS = {"availability": 5_000.0, "price": 100_000.0, "replay": 50_000.0}
 PROPOSED_INCONCLUSIVE_FORFEIT = 0.5
 
-# The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`).
-WITHDRAWALS_PER_DAY = 16.3e6
+# The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`), read when a stage
+# needs it.
+def withdrawals_per_day() -> float:
+    return statistics.median(reference_withdrawals())
 
 
 def stage_watchers():
@@ -243,8 +251,10 @@ def stage_watchers():
                     row[f"self_bond_monkey_at_{price}"] = watchers.break_even_self_bond_monkey(costs, faults, competitors, price)
                 rows.append(row)
     write_csv("watchers.csv", rows)
+    # Every watcher the window relies on, the operator's and the two independent of it, must be able to post a bond an
+    # attacker inflated, so each holds the capital for the largest multiple.
     write_json("watchers.json", {
-        "cover": {n: watchers.operator_cover(watchers.EVERY_CLASS, n, own=watchers.AFTER_INFLATION) for n in (1, 2, 3)},
+        "cover_by_largest_multiple": {m: watchers.operator_cover(watchers.able_after_inflation(m), 2) for m in (2, 4, 8)},
         "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year, "every class": watchers.EVERY_CLASS.per_year,
                           "after inflation": watchers.AFTER_INFLATION.per_year},
         "bond_capital": {"proposed": watchers.PROPOSED_BOND_CAPITAL,
@@ -291,24 +301,29 @@ def stage_skew():
     proposal = summary.get("proposal", {})
     rows = []
     for flow_name, scale in FLOWS.items():
-        candidates = {"interim": INTERIM_TOLERANCE_BPS}
+        # Each rule as (the skew client fills can carry, the skew the signer's own round trips can carry).
+        candidates = {"interim": (INTERIM_TOLERANCE_BPS, INTERIM_TOLERANCE_BPS)}
+        per_quote = None
         if "crypto" in proposal:
             # A quote passes anywhere within the tolerance of its window's trade range, so the skew it can carry is
             # the tolerance plus the range's far edge from the venues' price, taken at its median.
-            candidates["proposed per-quote rule"] = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
+            per_quote = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
+            candidates["proposed per-quote rule"] = (per_quote, per_quote)
         bounds = {s: a["catches_bps"] for s, a in summary.get("aggregate", {}).get(flow_name, {}).items()}
-        if bounds and all(math.isfinite(b) for b in bounds.values()):
-            # An hourly test of the index at clients' fills, each crypto market at the largest skew it misses there.
-            candidates["hourly fill test"] = {**INTERIM_TOLERANCE_BPS, "crypto": max(bounds.values()),
-                                              **{f"{s}-USD": b for s, b in bounds.items()}}
-        for name, tol in candidates.items():
-            skim = skew.skim_per_day(tol, scale)
-            own = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR)
-            stressed = skew.round_trips_per_day(tol, LIQUIDITY_FLOOR, stressed=True)
+        if per_quote and bounds and all(math.isfinite(b) for b in bounds.values()):
+            # The hourly test weighs each fill by its notional, so client fills carry at most each market's bound on
+            # their notional, however the skew is placed among them. The signer's own fills sign in its favour,
+            # which a test of clients' fills never flags, so its round trips keep the per-quote rule's room.
+            skim = {**INTERIM_TOLERANCE_BPS, "crypto": max(bounds.values()), **{f"{s}-USD": b for s, b in bounds.items()}}
+            candidates["hourly fill test"] = (skim, per_quote)
+        for name, (skim_tol, trip_tol) in candidates.items():
+            skim = skew.skim_per_day(skim_tol, scale)
+            own = skew.round_trips_per_day(trip_tol, LIQUIDITY_FLOOR)
+            stressed = skew.round_trips_per_day(trip_tol, LIQUIDITY_FLOOR, stressed=True)
             for c in flow.CLASSES:
-                rows.append({"tolerance": name, "flow": flow_name, "class": c, "skew_bps": tol.get(c, 0.0),
-                             "skim_per_day": skim[c], "own_round_trips_per_day": own[c],
-                             "own_round_trips_level_2_per_day": stressed[c]})
+                rows.append({"tolerance": name, "flow": flow_name, "class": c, "skim_skew_bps": skim_tol.get(c, 0.0),
+                             "round_trip_skew_bps": trip_tol.get(c, 0.0), "skim_per_day": skim[c],
+                             "own_round_trips_per_day": own[c], "own_round_trips_level_2_per_day": stressed[c]})
     write_csv("skew.csv", rows)
 
 

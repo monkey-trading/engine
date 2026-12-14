@@ -33,8 +33,9 @@ def test_the_take_is_nothing_in_the_window_the_cap_in_the_day_and_everything_aft
 
 def quiet_setup(**changes):
     none = window.Outages(0, window.lognormal(1, 0))
-    return window.Setup((window.Watcher((0,)),), 1, poll_s=10, grace_s=0, commands_per_s=100, replay_per_s=1100,
-                        host=none, provider=none, sequencer=none, congestion=none, **changes)
+    fields = dict(poll_s=10, grace_s=0, commands_per_s=100, replay_per_s=1100, host=none, provider=none,
+                  sequencer=none, congestion=none)
+    return window.Setup((window.Watcher((0,)),), 1, **{**fields, **changes})
 
 
 def test_a_blind_watcher_replays_from_when_it_went_blind():
@@ -156,13 +157,29 @@ def test_buying_new_stake_pays_its_impact_and_its_fall():
     assert vote.buy_cost(0.05, e, crash=0.5) == pytest.approx(1.25e6 + 2.5e6)
 
 
-def test_the_owners_majority_sets_the_stake_to_buy():
-    # The owner's 51% and a tenth of the rest vote: blocking needs new stake past that 55.9%.
-    e = vote.Electorate(1e8, 0.51, 0.1, depth=1e8)
-    assert vote.weight_to_block(e, vote.Rules()) == pytest.approx(0.559)
-    needed = vote.staked_value_needed(75.86e6, e, vote.Rules(), crash=0.5, internalised=True)
-    # 0.559 S (0.559 / 2 + 0.5) = 75.86M.
-    assert needed == pytest.approx(75.86e6 / (0.559 * (0.559 / 2 + 0.5)), rel=1e-6)
+def test_new_stake_and_bribes_mix_against_the_owners_majority():
+    # The owner's 51% and a tenth of the rest vote, $175M staked: switch the 4.9% that votes, recruit the 44.1% that
+    # does not, and buy the 2% past it. Bribes that count the fall pay 51% of a dollar each.
+    e = vote.Electorate(175e6, 0.51, 0.1, depth=175e6)
+    share = vote.weight_to_block(e, vote.Rules())
+    bribed = (0.049 + 0.441) * 175e6 * (0.1 * 0.1 + 0.5)
+    bought = vote.buy_cost(0.02, e, crash=0.5)
+    assert vote.corruption_cost(share, e, vote.Rules(), crash=0.5, internalised=True) == pytest.approx(bribed + bought, rel=1e-3)
+    # Below any mix found on a fine grid.
+    grid = min(vote.buy_cost(share * i / 5000, e, 0.5) + vote.bribe_cost(e, vote.Rules(), 0.5, True, 0.1, "keep", share * i / 5000)
+               for i in range(5001))
+    assert vote.corruption_cost(share, e, vote.Rules(), crash=0.5, internalised=True) <= grid + 1
+
+
+def test_abstention_breaks_quorum_unless_the_owner_alone_reaches_it():
+    r = vote.Rules(quorum=0.2)
+    # No owner, 30% turnout: paying a tenth of stake to abstain leaves 20%, short of quorum.
+    e = vote.Electorate(1e8, 0.0, 0.3, depth=1e8)
+    assert vote.abstention_cost(e, r, crash=0.5, internalised=True) == pytest.approx(0.1 * 1e8 * 0.5)
+    assert vote.abstention_cost(e, r, crash=0.5, internalised=False) == 0.0
+    assert math.isinf(vote.staked_value_needed(75.86e6, e, r, 0.5, internalised=False))
+    # The owner's 25% reaches quorum alone.
+    assert math.isinf(vote.abstention_cost(vote.Electorate(1e8, 0.25, 0.3, 1e8), r, 0.5, True))
 
 
 def test_a_switched_voter_counts_twice():
@@ -261,11 +278,19 @@ def test_the_proposal_takes_the_rule_leaving_the_least_room():
 # The observers and the references.
 
 def test_the_logged_index_keeps_the_later_stamped_quote():
-    qs = [(1000, 1, "coinbase", 990, 100.0), (1001, 1, "kraken", 995, 101.0),
-          (1002, 1, "coinbase", 980, 99.0), (1003, 1, "coinbase", 1010, 102.0)]
+    qs = [(1000, 1, "coinbase", 990, 100.0), (1001, 1, "kraken", 995, 100.1),
+          (1002, 1, "coinbase", 980, 99.0), (1003, 1, "coinbase", 1010, 100.2)]
     # An older Coinbase quote is not stored; one stamped ahead counts at the sequenced time.
-    assert quotes.logged_indices(qs)[1:] == [100.5, 100.5, 101.5]
+    assert quotes.logged_indices(qs)[1:] == pytest.approx([100.05, 100.05, 100.15])
     assert math.isnan(quotes.logged_indices(qs)[0])
+
+
+def test_the_logged_index_follows_the_divergence_limit():
+    # 25 bps of the median is the limit, the spread truncated to whole bps as the engine does: 25.97 bps passes and
+    # 26.96 does not.
+    assert quotes.index_of([100.0, 100.26]) == pytest.approx(100.13)
+    assert math.isnan(quotes.index_of([100.0, 100.27]))
+    assert math.isnan(quotes.index_of([100.0]))
 
 
 def test_a_freshness_line_carries_the_mid_before_it(tmp_path):
@@ -326,7 +351,7 @@ def test_the_proposal_matches_the_tolerances_and_watchers_the_stages_give():
     assert proposal["price_fill_test"]["bound_bps"] == bounds
     assert proposal["price_fill_test"]["z"] == round(tolerance.z_for(tolerance.FALSE_FAILURES_PER_YEAR), 2)
     capital = json.loads((results / "watchers.json").read_text())["bond_capital"]["after inflation"]
-    assert float(proposal["watchers"]["operator_challenge_capital"]) == capital
+    assert float(proposal["watchers"]["challenge_capital_each"]) == capital
 
 
 def test_the_fill_test_bound_from_honest_hours():
@@ -358,6 +383,20 @@ def test_the_fill_test_signs_the_index_by_the_move_before(tmp_path):
     n, s, ss, signed, _ = stats[("BTC", "trades±10s", "2026121417")]
     # The first index has none 5 s before it; the second is 10 bps above the trades and rose, so it counts +10.
     assert n == 1 and signed == pytest.approx(0.1 / 100 * 1e4)
+
+
+def test_a_trade_gap_counts_where_it_overlaps_its_hour(tmp_path):
+    import gzip
+
+    # 2026-12-14 17:00 UTC is 1_797_267_600_000. Kraken prints a trade at 16:59:50, then 17:00:30, 17:01:00, 17:02:15;
+    # the first gap, 40 s, overlaps the hour, and the longest inside it is 75 s.
+    start = 1_797_267_600_000
+    path = tmp_path / "history" / "kraken" / "ETH-USD" / "2026121417.jsonl.gz"
+    path.parent.mkdir(parents=True)
+    with gzip.open(path, "wt") as fh:
+        fh.write("\n".join(json.dumps([ms, 100.0, 1.0]) for ms in (start + 135_000, start - 10_000, start + 30_000,
+                                                                   start + 60_000)))
+    assert references.gaps(tmp_path) == {("ETH-USD", "kraken", "2026121417"): 75_000}
 
 
 def test_the_observer_comparison_on_a_hand_case(tmp_path):
@@ -420,3 +459,58 @@ def test_the_references_on_a_hand_case(tmp_path):
     assert list(counts[k]) == [3, 1]
     outside = np.repeat(references.BINS[:-1], hist[k])
     assert list(outside) == [0.0, pytest.approx(1.0, abs=0.011)]  # the 0.01 bp bin holding 0.9999 bps
+
+
+def test_a_challenge_due_in_a_sequencer_outage_lands_when_it_ends():
+    # With no outage, each attack lands after its detection and posting, about 10 s.
+    setup = quiet_setup(poll_s=1e-9, stream_s=1e-9, post_s=10, post_sigma=0.0)
+    landings, _ = window.simulate(setup, None, 1, 50, seed=3)
+    assert np.allclose(landings, 10, atol=0.01)
+    # A sequencer outage from 1,000 s to 4,600 s holds a challenge due at 1,005 s until it ends.
+    blind = window.Down([])
+    sequencer = window.Down([(1000, 4600)])
+    ready = window.ready_at(blind, 995, setup, detect_s=0, post_s=10, jammed_post_s=10, congestion=window.Down([]))
+    assert sequencer.up_from(ready) - 995 == 3605
+
+
+def test_attacks_timed_to_outages_start_at_them():
+    setup = quiet_setup(provider=window.Outages(50, window.lognormal(600, 0)))
+    _, times = window.simulate(setup, None, 10, 10, seed=4, timing="provider_outage")
+    assert len(times) > 100
+    setup = quiet_setup(data=window.Outages(50, window.lognormal(600, 0)))
+    landings, times = window.simulate(setup, None, 10, 10, seed=4, timing="data_outage")
+    # Every watcher is blind for the data outage's 600 s from the attack, so each lands just after it ends.
+    assert len(times) > 100 and np.all(landings >= 600)
+
+
+def test_every_watcher_count_sees_the_same_random_attacks():
+    one, n1 = window.provider_setups(1, "failover")
+    two, n2 = window.provider_setups(2, "failover")
+    _, t1 = window.simulate(window.Setup(one, n1), None, 50, 1000, seed=9)
+    _, t2 = window.simulate(window.Setup(two, n2), None, 50, 1000, seed=9)
+    assert np.array_equal(t1, t2)
+
+
+def test_honest_delays_count_the_days_and_dollars_past_the_cap():
+    d = window.honest_delays([10.0, 30.0, 60.0], vault=100.0, cap=0.25)
+    assert d == {"days_bound": pytest.approx(2 / 3), "dollars_waiting": pytest.approx((5 + 35) / 100)}
+
+
+def test_skimming_charges_each_market_its_skew():
+    fills = skew.flow.daily_fills(1.0)
+    rows = skew.skim_per_day({"crypto": 2.0, "BTC-USD": 1.0}, 1.0)
+    expected = sum(n * (1.0 if s == "BTC-USD" else 2.0) / 10_000 for s, n in fills.items() if s in ("BTC-USD", "ETH-USD", "SOL-USD"))
+    assert rows["crypto"] == pytest.approx(expected) and rows["fx"] == 0.0
+
+
+def test_gzip_members_after_a_whole_one_are_read_from_its_end(tmp_path):
+    import gzip
+    import random
+
+    rng = random.Random(1)
+    first = "".join(f"B BTC {i} {1_797_267_600_000 + i} {rng.random():.6f} 2\n" for i in range(3000)).encode()
+    second = b"B BTC 1 1797267700000 100 102\n"
+    path = tmp_path / "kraken-2026121417.txt.gz"
+    path.write_bytes(gzip.compress(first) + gzip.compress(second))
+    lines = list(quotes.gzip_lines(path))
+    assert len(gzip.compress(first)) > 4096 and len(lines) == 3001 and lines[-1] == second.decode().strip()

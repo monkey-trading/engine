@@ -35,6 +35,8 @@ STALE_MS = 5_000
 # Venue stamps a recording line may carry, from 2020 to 2033: anything else is a garbled line.
 PLAUSIBLE_MS = (1_600_000_000_000, 2_000_000_000_000)
 MAX_AGE_MS = 1_000
+# The production price rule of every crypto market (`config/production-genesis.toml`).
+MAX_DIVERGENCE_BPS = 25
 # Distance bins in bps: 0.01 bps wide to 100 bps, one overflow bin.
 BINS = np.concatenate([np.arange(0, 100.0001, 0.01), [np.inf]])
 
@@ -86,8 +88,17 @@ def logged_indices(quotes) -> list[float]:
         if old is None or stamp >= old[0] or old[0] > cmd_ms:
             held[(market, source)] = (stamp, mid)
         fresh = [m for (mk, _), (s, m) in held.items() if mk == market and s <= cmd_ms and cmd_ms - s <= MAX_AGE_MS]
-        out.append(float(np.median(fresh)) if len(fresh) >= 2 else float("nan"))
+        out.append(index_of(fresh))
     return out
+
+
+def index_of(mids) -> float:
+    """The engine's index over fresh mids (`crates/core/src/price.rs`): their median, or NaN with fewer than two or
+    with their spread past `MAX_DIVERGENCE_BPS` of it, in whole bps, as the engine truncates it."""
+    if len(mids) < 2:
+        return float("nan")
+    mid = float(np.median(mids))
+    return mid if int((max(mids) - min(mids)) / mid * 1e4) <= MAX_DIVERGENCE_BPS else float("nan")
 
 
 def gzip_lines(path: Path):
@@ -116,7 +127,7 @@ def gzip_lines(path: Path):
             pos += len(chunk)
         text = b"".join(out)
         if inflate.eof:
-            start = len(data) - len(inflate.unused_data)
+            start = pos - len(inflate.unused_data)
         else:
             text = text[: text.rfind(b"\n") + 1]
             following = data.find(b"\x1f\x8b\x08", start + 10)
@@ -233,6 +244,9 @@ def compare(quotes, vantages: dict[str, Path]):
                 # The index the log holds at each command's stamp, against the observer's at the same stamp.
                 observed = [views(books, s, symbol, cmd_ms) for s in FEEDS]
                 both = np.all([a <= MAX_AGE_MS for _, a in observed], axis=0) & ~np.isnan(logged)
+                mids = np.array([m for m, _ in observed])
+                spread = np.abs(mids[0] - mids[1]) / np.mean(mids, axis=0) * 1e4
+                both &= np.trunc(np.nan_to_num(spread, nan=np.inf)) <= MAX_DIVERGENCE_BPS
                 if both.any():
                     reference = np.mean([m[both] for m, _ in observed], axis=0)
                     ikey = (vantage, symbol, "index", hour)

@@ -1,13 +1,55 @@
-kind,multiple,cost,bond_then
-availability,8,35000,40000
-availability,32,155000,160000
-availability,128,635000,640000
-availability,1024,5.115e+06,5.12e+06
-price,8,175000,200000
-price,32,775000,800000
-price,128,3.175e+06,3.2e+06
-price,1024,2.5575e+07,2.56e+07
-replay,8,175000,200000
-replay,32,775000,800000
-replay,128,3.175e+06,3.2e+06
-replay,1024,2.5575e+07,2.56e+07
+bonds,kind,multiple,cost,bond_then
+interim,availability,2,5000,10000
+interim,availability,4,15000,20000
+interim,availability,8,35000,40000
+interim,availability,32,155000,160000
+interim,availability,128,635000,640000
+interim,availability,1024,5.115e+06,5.12e+06
+interim,price,2,25000,50000
+interim,price,4,75000,100000
+interim,price,8,175000,200000
+interim,price,32,775000,800000
+interim,price,128,3.175e+06,3.2e+06
+interim,price,1024,2.5575e+07,2.56e+07
+interim,replay,2,25000,50000
+interim,replay,4,75000,100000
+interim,replay,8,175000,200000
+interim,replay,32,775000,800000
+interim,replay,128,3.175e+06,3.2e+06
+interim,replay,1024,2.5575e+07,2.56e+07
+proposed,availability,2,5000,10000
+proposed,availability,4,15000,20000
+proposed,availability,8,35000,40000
+proposed,availability,32,155000,160000
+proposed,availability,128,635000,640000
+proposed,availability,1024,5.115e+06,5.12e+06
+proposed,price,2,100000,200000
+proposed,price,4,300000,400000
+proposed,price,8,700000,800000
+proposed,price,32,3.1e+06,3.2e+06
+proposed,price,128,1.27e+07,1.28e+07
+proposed,price,1024,1.023e+08,1.024e+08
+proposed,replay,2,50000,100000
+proposed,replay,4,150000,200000
+proposed,replay,8,350000,400000
+proposed,replay,32,1.55e+06,1.6e+06
+proposed,replay,128,6.35e+06,6.4e+06
+proposed,replay,1024,5.115e+07,5.12e+07
+"proposed bonds, 20% forfeit",availability,2,5000,10000
+"proposed bonds, 20% forfeit",availability,4,15000,20000
+"proposed bonds, 20% forfeit",availability,8,35000,40000
+"proposed bonds, 20% forfeit",availability,32,155000,160000
+"proposed bonds, 20% forfeit",availability,128,635000,640000
+"proposed bonds, 20% forfeit",availability,1024,5.115e+06,5.12e+06
+"proposed bonds, 20% forfeit",price,2,100000,200000
+"proposed bonds, 20% forfeit",price,4,300000,400000
+"proposed bonds, 20% forfeit",price,8,700000,800000
+"proposed bonds, 20% forfeit",price,32,3.1e+06,3.2e+06
+"proposed bonds, 20% forfeit",price,128,1.27e+07,1.28e+07
+"proposed bonds, 20% forfeit",price,1024,1.023e+08,1.024e+08
+"proposed bonds, 20% forfeit",replay,2,50000,100000
+"proposed bonds, 20% forfeit",replay,4,150000,200000
+"proposed bonds, 20% forfeit",replay,8,350000,400000
+"proposed bonds, 20% forfeit",replay,32,1.55e+06,1.6e+06
+"proposed bonds, 20% forfeit",replay,128,6.35e+06,6.4e+06
+"proposed bonds, 20% forfeit",replay,1024,5.115e+07,5.12e+07

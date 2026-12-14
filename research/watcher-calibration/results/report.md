@@ -25,12 +25,12 @@ Chance no challenge lands within the window, a proof or replay fault, attack at 
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 1.0e-06 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 0 |
-| 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 1 watcher, 3 providers | 0.15% | 0.15% | 0.14% | 0.12% | 9.9e-04 | 6.2e-04 | 2.7e-04 |
-| 2 watchers, one shared provider | 3.2e-04 | 2.9e-04 | 2.2e-04 | 1.4e-04 | 6.1e-05 | 2.3e-05 | 5.0e-06 |
-| 3 watchers, one shared provider | 3.0e-04 | 2.8e-04 | 2.1e-04 | 1.3e-04 | 5.7e-05 | 2.2e-05 | 5.0e-06 |
-| 2 watchers, a provider each | 3.0e-06 | 2.0e-06 | 1.5e-06 | 1.0e-06 | 1.0e-06 | 5.0e-07 | 5.0e-07 |
+| 2 watchers, 3 providers each | 2.0e-06 | 2.0e-06 | 2.0e-06 | 2.0e-06 | 2.0e-06 | 5.0e-07 | 0 |
+| 3 watchers, 3 providers each | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 5.0e-07 | 0 |
+| 1 watcher, 3 providers | 0.15% | 0.14% | 0.14% | 0.12% | 9.6e-04 | 6.1e-04 | 2.5e-04 |
+| 2 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.4e-05 | 2.2e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.3e-05 | 2.1e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 2.5e-06 | 2.5e-06 | 2.5e-06 | 2.0e-06 | 1.5e-06 | 1.0e-06 | 5.0e-07 |
 
 Chance no challenge lands within the window, a proof or replay fault, attack as a provider's outage starts, launch flow:
 
@@ -43,18 +43,18 @@ Chance no challenge lands within the window, a proof or replay fault, attack as 
 | 3 watchers, one shared provider | 86.64% | 75.81% | 50.05% | 24.11% | 8.19% | 1.81% | 0.28% |
 | 2 watchers, a provider each | 0.19% | 0.15% | 8.3e-04 | 3.3e-04 | 1.0e-04 | 0 | 0 |
 
-Chance no challenge lands within the window, a availability fault, attack at a random time, launch flow:
+Chance no challenge lands within the window, an availability fault, attack at a random time, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 1.7e-05 | 8.5e-06 | 8.0e-06 | 6.5e-06 | 6.5e-06 | 4.0e-06 | 0 |
-| 3 watchers, 3 providers each | 6.5e-06 | 6.5e-06 | 6.5e-06 | 5.0e-06 | 5.0e-06 | 2.5e-06 | 0 |
-| 1 watcher, 3 providers | 0.18% | 0.16% | 0.14% | 0.13% | 0.10% | 6.6e-04 | 2.8e-04 |
-| 2 watchers, one shared provider | 4.0e-04 | 3.6e-04 | 2.7e-04 | 1.6e-04 | 7.2e-05 | 2.8e-05 | 5.5e-06 |
-| 3 watchers, one shared provider | 3.8e-04 | 3.5e-04 | 2.6e-04 | 1.6e-04 | 6.6e-05 | 2.5e-05 | 5.5e-06 |
-| 2 watchers, a provider each | 1.7e-05 | 1.1e-05 | 9.5e-06 | 8.0e-06 | 7.5e-06 | 4.0e-06 | 5.0e-07 |
+| 2 watchers, 3 providers each | 2.1e-05 | 1.0e-05 | 1.0e-05 | 7.0e-06 | 7.0e-06 | 2.5e-06 | 0 |
+| 3 watchers, 3 providers each | 8.5e-06 | 8.5e-06 | 8.5e-06 | 5.5e-06 | 5.5e-06 | 2.0e-06 | 0 |
+| 1 watcher, 3 providers | 0.17% | 0.15% | 0.14% | 0.13% | 0.10% | 6.3e-04 | 2.6e-04 |
+| 2 watchers, one shared provider | 4.1e-04 | 3.6e-04 | 2.7e-04 | 1.5e-04 | 7.5e-05 | 2.5e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 3.9e-04 | 3.5e-04 | 2.7e-04 | 1.5e-04 | 7.4e-05 | 2.4e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 1.8e-05 | 1.0e-05 | 1.0e-05 | 7.5e-06 | 6.5e-06 | 2.5e-06 | 5.0e-07 |
 
-Chance no challenge lands within the window, a availability fault, attack as a provider's outage starts, launch flow:
+Chance no challenge lands within the window, an availability fault, attack as a provider's outage starts, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
@@ -65,18 +65,18 @@ Chance no challenge lands within the window, a availability fault, attack as a p
 | 3 watchers, one shared provider | 96.56% | 86.64% | 57.07% | 26.99% | 8.84% | 1.90% | 0.28% |
 | 2 watchers, a provider each | 0.23% | 0.20% | 0.11% | 4.3e-04 | 1.0e-04 | 0 | 0 |
 
-Chance no challenge lands within the window, a price fault, attack at a random time, launch flow:
+Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack at a random time, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
-| 2 watchers, 3 providers each | 5.6e-04 | 4.7e-04 | 3.1e-04 | 1.6e-04 | 5.9e-05 | 1.5e-05 | 1.5e-06 |
-| 3 watchers, 3 providers each | 5.7e-04 | 4.8e-04 | 3.1e-04 | 1.6e-04 | 6.2e-05 | 1.7e-05 | 2.0e-06 |
-| 1 watcher, 3 providers | 0.20% | 0.19% | 0.17% | 0.14% | 0.10% | 6.5e-04 | 2.9e-04 |
-| 2 watchers, one shared provider | 8.5e-04 | 7.5e-04 | 5.3e-04 | 3.1e-04 | 1.3e-04 | 4.6e-05 | 8.5e-06 |
-| 3 watchers, one shared provider | 8.4e-04 | 7.4e-04 | 5.3e-04 | 3.1e-04 | 1.3e-04 | 4.4e-05 | 9.0e-06 |
-| 2 watchers, a provider each | 5.4e-04 | 4.6e-04 | 3.1e-04 | 1.6e-04 | 6.2e-05 | 1.5e-05 | 1.5e-06 |
+| 2 watchers, 3 providers each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.7e-04 | 6.9e-05 | 1.8e-05 | 2.5e-06 |
+| 3 watchers, 3 providers each | 5.5e-04 | 4.7e-04 | 3.1e-04 | 1.7e-04 | 6.8e-05 | 1.8e-05 | 2.5e-06 |
+| 1 watcher, 3 providers | 0.21% | 0.19% | 0.17% | 0.14% | 0.11% | 6.5e-04 | 2.8e-04 |
+| 2 watchers, one shared provider | 8.5e-04 | 7.4e-04 | 5.3e-04 | 2.9e-04 | 1.2e-04 | 3.6e-05 | 1.0e-05 |
+| 3 watchers, one shared provider | 8.5e-04 | 7.4e-04 | 5.2e-04 | 2.8e-04 | 1.1e-04 | 3.4e-05 | 1.0e-05 |
+| 2 watchers, a provider each | 5.6e-04 | 4.8e-04 | 3.1e-04 | 1.7e-04 | 6.0e-05 | 1.7e-05 | 1.5e-06 |
 
-Chance no challenge lands within the window, a price fault, attack as a provider's outage starts, launch flow:
+Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack as a provider's outage starts, launch flow:
 
 | Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
 |---|---|---|---|---|---|---|---|
@@ -87,34 +87,67 @@ Chance no challenge lands within the window, a price fault, attack as a provider
 | 3 watchers, one shared provider | 86.63% | 75.83% | 50.10% | 24.15% | 8.20% | 1.82% | 0.28% |
 | 2 watchers, a provider each | 0.23% | 0.19% | 0.12% | 7.0e-04 | 1.8e-04 | 2.5e-05 | 0 |
 
+Chance no challenge lands within the window, a price fault, the watchers sharing one market data path, attack as the shared market data's outage starts, launch flow:
+
+| Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
+|---|---|---|---|---|---|---|---|
+| 2 watchers, 3 providers each | 76.09% | 61.77% | 34.56% | 13.72% | 3.71% | 0.65% | 7.8e-04 |
+| 3 watchers, 3 providers each | 75.99% | 61.73% | 34.53% | 13.71% | 3.71% | 0.65% | 7.8e-04 |
+| 1 watcher, 3 providers | 76.29% | 61.93% | 34.72% | 13.84% | 3.82% | 0.72% | 0.11% |
+| 2 watchers, one shared provider | 75.94% | 61.44% | 34.72% | 13.96% | 3.77% | 0.67% | 8.0e-04 |
+| 3 watchers, one shared provider | 75.89% | 61.38% | 34.69% | 13.97% | 3.77% | 0.67% | 8.0e-04 |
+| 2 watchers, a provider each | 76.06% | 61.59% | 34.53% | 13.88% | 3.68% | 0.71% | 7.7e-04 |
+
+Chance no challenge lands within the window, a price fault, each watcher on a market data path of its own, attack at a random time, launch flow:
+
+| Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
+|---|---|---|---|---|---|---|---|
+| 2 watchers, 3 providers each | 8.0e-06 | 7.0e-06 | 5.5e-06 | 4.0e-06 | 3.0e-06 | 1.5e-06 | 0 |
+| 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1 watcher, 3 providers | 0.21% | 0.20% | 0.17% | 0.14% | 0.11% | 6.6e-04 | 3.2e-04 |
+| 2 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.4e-05 | 2.1e-05 | 7.5e-06 |
+| 3 watchers, one shared provider | 3.1e-04 | 2.8e-04 | 2.2e-04 | 1.3e-04 | 6.3e-05 | 2.1e-05 | 7.5e-06 |
+| 2 watchers, a provider each | 6.5e-06 | 6.0e-06 | 5.5e-06 | 4.0e-06 | 3.5e-06 | 2.0e-06 | 5.0e-07 |
+
+Chance no challenge lands within the window, a price fault, each watcher on a market data path of its own, attack as a provider's outage starts, launch flow:
+
+| Watchers | 10 min | 15 min | 30 min | 60 min | 120 min | 240 min | 480 min |
+|---|---|---|---|---|---|---|---|
+| 2 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 3 watchers, 3 providers each | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1 watcher, 3 providers | 0.19% | 0.18% | 0.16% | 0.13% | 9.9e-04 | 6.1e-04 | 2.6e-04 |
+| 2 watchers, one shared provider | 86.73% | 75.91% | 50.10% | 24.15% | 8.18% | 1.82% | 0.28% |
+| 3 watchers, one shared provider | 86.64% | 75.86% | 50.06% | 24.14% | 8.20% | 1.82% | 0.28% |
+| 2 watchers, a provider each | 0.23% | 0.18% | 9.6e-04 | 3.3e-04 | 7.5e-05 | 2.5e-05 | 0 |
+
 Mean take and the 99.9th percentile take per attack at a 60-minute window, launch vault:
 
 | Watchers | Cap | Mean take | 99.9th percentile |
 |---|---|---|---|
-| 2 watchers, 3 providers each | 5.00% | $1.90 | $0.00 |
-| 2 watchers, 3 providers each | 10.00% | $3.79 | $0.00 |
-| 2 watchers, 3 providers each | 20.00% | $7.59 | $0.00 |
-| 2 watchers, 3 providers each | 33.00% | $12.52 | $0.00 |
-| 3 watchers, 3 providers each | 5.00% | $0.00 | $0.00 |
-| 3 watchers, 3 providers each | 10.00% | $0.00 | $0.00 |
-| 3 watchers, 3 providers each | 20.00% | $0.00 | $0.00 |
-| 3 watchers, 3 providers each | 33.00% | $0.00 | $0.00 |
-| 1 watcher, 3 providers | 5.00% | $7k | $3.79M |
+| 2 watchers, 3 providers each | 5.00% | $7.59 | $0.00 |
+| 2 watchers, 3 providers each | 10.00% | $15.17 | $0.00 |
+| 2 watchers, 3 providers each | 20.00% | $30.34 | $0.00 |
+| 2 watchers, 3 providers each | 33.00% | $50.07 | $0.00 |
+| 3 watchers, 3 providers each | 5.00% | $1.90 | $0.00 |
+| 3 watchers, 3 providers each | 10.00% | $3.79 | $0.00 |
+| 3 watchers, 3 providers each | 20.00% | $7.59 | $0.00 |
+| 3 watchers, 3 providers each | 33.00% | $12.52 | $0.00 |
+| 1 watcher, 3 providers | 5.00% | $6k | $3.79M |
 | 1 watcher, 3 providers | 10.00% | $11k | $7.59M |
 | 1 watcher, 3 providers | 20.00% | $20k | $15.17M |
-| 1 watcher, 3 providers | 33.00% | $32k | $25.03M |
-| 2 watchers, one shared provider | 5.00% | $548.09 | $0.00 |
+| 1 watcher, 3 providers | 33.00% | $31k | $25.03M |
+| 2 watchers, one shared provider | 5.00% | $529.12 | $0.00 |
 | 2 watchers, one shared provider | 10.00% | $1k | $0.00 |
 | 2 watchers, one shared provider | 20.00% | $2k | $0.00 |
 | 2 watchers, one shared provider | 33.00% | $3k | $0.00 |
-| 3 watchers, one shared provider | 5.00% | $559.47 | $0.00 |
+| 3 watchers, one shared provider | 5.00% | $523.43 | $0.00 |
 | 3 watchers, one shared provider | 10.00% | $1k | $0.00 |
 | 3 watchers, one shared provider | 20.00% | $2k | $0.00 |
 | 3 watchers, one shared provider | 33.00% | $3k | $0.00 |
-| 2 watchers, a provider each | 5.00% | $3.79 | $0.00 |
-| 2 watchers, a provider each | 10.00% | $7.59 | $0.00 |
-| 2 watchers, a provider each | 20.00% | $15.17 | $0.00 |
-| 2 watchers, a provider each | 33.00% | $25.03 | $0.00 |
+| 2 watchers, a provider each | 5.00% | $7.59 | $0.00 |
+| 2 watchers, a provider each | 10.00% | $15.17 | $0.00 |
+| 2 watchers, a provider each | 20.00% | $30.34 | $0.00 |
+| 2 watchers, a provider each | 33.00% | $50.07 | $0.00 |
 
 Honest withdrawals the cap holds for a day, over the reference venue's full days:
 
@@ -139,23 +172,23 @@ What one hold of an honest checkpoint costs at launch flow:
 | Kind | Distributions | Flow lost while held | Withdrawals held | Users' time value | House | Interim bond |
 |---|---|---|---|---|---|---|
 | availability | low | 10.00% | $10k | $0.00 | $47.22 | $5k |
-| price | low | 10.00% | $16.30M | $2k | $76k | $25k |
-| replay | low | 10.00% | $10.23M | $879.99 | $47k | $25k |
+| price | low | 10.00% | $16.35M | $2k | $76k | $25k |
+| replay | low | 10.00% | $10.27M | $882.81 | $47k | $25k |
 | availability | low | 25.00% | $10k | $0.00 | $118.06 | $5k |
-| price | low | 25.00% | $16.30M | $2k | $189k | $25k |
-| replay | low | 25.00% | $10.23M | $879.99 | $119k | $25k |
+| price | low | 25.00% | $16.35M | $2k | $189k | $25k |
+| replay | low | 25.00% | $10.27M | $882.81 | $119k | $25k |
 | availability | low | 50.00% | $10k | $0.00 | $236.11 | $5k |
-| price | low | 50.00% | $16.30M | $2k | $378k | $25k |
-| replay | low | 50.00% | $10.23M | $879.99 | $237k | $25k |
+| price | low | 50.00% | $16.35M | $2k | $378k | $25k |
+| replay | low | 50.00% | $10.27M | $882.81 | $237k | $25k |
 | availability | high | 10.00% | $10k | $0.00 | $380.56 | $5k |
-| price | high | 10.00% | $16.30M | $2k | $609k | $25k |
-| replay | high | 10.00% | $10.23M | $879.99 | $382k | $25k |
+| price | high | 10.00% | $16.35M | $2k | $609k | $25k |
+| replay | high | 10.00% | $10.27M | $882.81 | $382k | $25k |
 | availability | high | 25.00% | $10k | $0.00 | $951.39 | $5k |
-| price | high | 25.00% | $16.30M | $2k | $1.52M | $25k |
-| replay | high | 25.00% | $10.23M | $879.99 | $956k | $25k |
+| price | high | 25.00% | $16.35M | $2k | $1.52M | $25k |
+| replay | high | 25.00% | $10.27M | $882.81 | $956k | $25k |
 | availability | high | 50.00% | $10k | $0.00 | $2k | $5k |
-| price | high | 50.00% | $16.30M | $2k | $3.04M | $25k |
-| replay | high | 50.00% | $10.23M | $879.99 | $1.91M | $25k |
+| price | high | 50.00% | $16.35M | $2k | $3.04M | $25k |
+| replay | high | 50.00% | $10.27M | $882.81 | $1.91M | $25k |
 
 The longest hold a griefer buys, each kind's bond doubling after every loss:
 
@@ -164,68 +197,182 @@ The longest hold a griefer buys, each kind's bond doubling after every loss:
 | interim | $100k | False | inf | 63 | $100k |
 | interim | $100k | False | 32 | 63 | $100k |
 | interim | $100k | False | 8 | 63 | $100k |
+| interim | $100k | False | 4 | 63 | $100k |
+| interim | $100k | False | 2 | 63 | $100k |
 | interim | $100k | True | inf | 111 | $100k |
 | interim | $100k | True | 32 | 111 | $100k |
 | interim | $100k | True | 8 | 111 | $100k |
+| interim | $100k | True | 4 | 144 | $100k |
+| interim | $100k | True | 2 | 240 | $100k |
 | interim | $1.00M | False | inf | 165 | $985k |
 | interim | $1.00M | False | 32 | 165 | $985k |
 | interim | $1.00M | False | 8 | 189 | $985k |
+| interim | $1.00M | False | 4 | 279 | $1.00M |
+| interim | $1.00M | False | 2 | 495 | $1.00M |
 | interim | $1.00M | True | inf | 213 | $965k |
 | interim | $1.00M | True | 32 | 261 | $985k |
 | interim | $1.00M | True | 8 | 648 | $1.00M |
+| interim | $1.00M | True | 4 | 1,224 | $1.00M |
+| interim | $1.00M | True | 2 | 2,400 | $1.00M |
 | interim | $10.00M | False | inf | 298 | $9.87M |
 | interim | $10.00M | False | 32 | 444 | $9.98M |
 | interim | $10.00M | False | 8 | 1,269 | $9.98M |
+| interim | $10.00M | False | 4 | 2,439 | $10.00M |
+| interim | $10.00M | False | 2 | 4,815 | $10.00M |
 | interim | $10.00M | True | inf | 346 | $9.56M |
 | interim | $10.00M | True | 32 | 1,614 | $9.99M |
 | interim | $10.00M | True | 8 | 6,048 | $10.00M |
+| interim | $10.00M | True | 4 | 12,024 | $10.00M |
+| interim | $10.00M | True | 2 | 24,000 | $10.00M |
 | interim | $100.00M | False | inf | 415 | $97.22M |
 | interim | $100.00M | False | 32 | 3,147 | $99.98M |
 | interim | $100.00M | False | 8 | 12,069 | $99.98M |
+| interim | $100.00M | False | 4 | 24,039 | $100.00M |
+| interim | $100.00M | False | 2 | 48,015 | $100.00M |
 | interim | $100.00M | True | inf | 478 | $97.25M |
 | interim | $100.00M | True | 32 | 15,102 | $99.98M |
 | interim | $100.00M | True | 8 | 60,048 | $100.00M |
+| interim | $100.00M | True | 4 | 120,024 | $100.00M |
+| interim | $100.00M | True | 2 | 240,000 | $100.00M |
 | proposed | $100k | False | inf | 24 | $100k |
 | proposed | $100k | False | 32 | 24 | $100k |
 | proposed | $100k | False | 8 | 24 | $100k |
+| proposed | $100k | False | 4 | 24 | $100k |
+| proposed | $100k | False | 2 | 24 | $100k |
 | proposed | $100k | True | inf | 39 | $100k |
 | proposed | $100k | True | 32 | 39 | $100k |
 | proposed | $100k | True | 8 | 39 | $100k |
+| proposed | $100k | True | 4 | 39 | $100k |
+| proposed | $100k | True | 2 | 39 | $100k |
 | proposed | $1.00M | False | inf | 102 | $925k |
 | proposed | $1.00M | False | 32 | 102 | $925k |
 | proposed | $1.00M | False | 8 | 102 | $965k |
+| proposed | $1.00M | False | 4 | 108 | $985k |
+| proposed | $1.00M | False | 2 | 160 | $995k |
 | proposed | $1.00M | True | inf | 126 | $975k |
 | proposed | $1.00M | True | 32 | 126 | $975k |
 | proposed | $1.00M | True | 8 | 126 | $975k |
+| proposed | $1.00M | True | 4 | 159 | $1.00M |
+| proposed | $1.00M | True | 2 | 255 | $1.00M |
 | proposed | $10.00M | False | inf | 234 | $9.77M |
 | proposed | $10.00M | False | 32 | 241 | $9.93M |
 | proposed | $10.00M | False | 8 | 449 | $9.96M |
+| proposed | $10.00M | False | 4 | 786 | $9.98M |
+| proposed | $10.00M | False | 2 | 1,516 | $9.99M |
 | proposed | $10.00M | True | inf | 258 | $9.81M |
 | proposed | $10.00M | True | 32 | 291 | $9.97M |
 | proposed | $10.00M | True | 8 | 669 | $9.97M |
+| proposed | $10.00M | True | 4 | 1,239 | $10.00M |
+| proposed | $10.00M | True | 2 | 2,415 | $10.00M |
 | proposed | $100.00M | False | inf | 352 | $97.12M |
 | proposed | $100.00M | False | 32 | 1,084 | $99.84M |
 | proposed | $100.00M | False | 8 | 3,839 | $99.97M |
+| proposed | $100.00M | False | 4 | 7,566 | $99.98M |
+| proposed | $100.00M | False | 2 | 15,076 | $100.00M |
 | proposed | $100.00M | True | inf | 376 | $97.17M |
 | proposed | $100.00M | True | 32 | 1,644 | $99.97M |
 | proposed | $100.00M | True | 8 | 6,069 | $99.97M |
+| proposed | $100.00M | True | 4 | 12,039 | $100.00M |
+| proposed | $100.00M | True | 2 | 24,015 | $100.00M |
+| proposed bonds, 20% forfeit | $100k | False | inf | 24 | $100k |
+| proposed bonds, 20% forfeit | $100k | False | 32 | 24 | $100k |
+| proposed bonds, 20% forfeit | $100k | False | 8 | 24 | $100k |
+| proposed bonds, 20% forfeit | $100k | False | 4 | 24 | $100k |
+| proposed bonds, 20% forfeit | $100k | False | 2 | 24 | $100k |
+| proposed bonds, 20% forfeit | $100k | True | inf | 48 | $95k |
+| proposed bonds, 20% forfeit | $100k | True | 32 | 48 | $95k |
+| proposed bonds, 20% forfeit | $100k | True | 8 | 48 | $95k |
+| proposed bonds, 20% forfeit | $100k | True | 4 | 48 | $95k |
+| proposed bonds, 20% forfeit | $100k | True | 2 | 72 | $100k |
+| proposed bonds, 20% forfeit | $1.00M | False | inf | 102 | $925k |
+| proposed bonds, 20% forfeit | $1.00M | False | 32 | 102 | $925k |
+| proposed bonds, 20% forfeit | $1.00M | False | 8 | 102 | $965k |
+| proposed bonds, 20% forfeit | $1.00M | False | 4 | 108 | $985k |
+| proposed bonds, 20% forfeit | $1.00M | False | 2 | 160 | $995k |
+| proposed bonds, 20% forfeit | $1.00M | True | inf | 165 | $985k |
+| proposed bonds, 20% forfeit | $1.00M | True | 32 | 165 | $985k |
+| proposed bonds, 20% forfeit | $1.00M | True | 8 | 207 | $995k |
+| proposed bonds, 20% forfeit | $1.00M | True | 4 | 327 | $995k |
+| proposed bonds, 20% forfeit | $1.00M | True | 2 | 600 | $995k |
+| proposed bonds, 20% forfeit | $10.00M | False | inf | 234 | $9.77M |
+| proposed bonds, 20% forfeit | $10.00M | False | 32 | 241 | $9.93M |
+| proposed bonds, 20% forfeit | $10.00M | False | 8 | 449 | $9.96M |
+| proposed bonds, 20% forfeit | $10.00M | False | 4 | 786 | $9.98M |
+| proposed bonds, 20% forfeit | $10.00M | False | 2 | 1,516 | $9.99M |
+| proposed bonds, 20% forfeit | $10.00M | True | inf | 283 | $9.53M |
+| proposed bonds, 20% forfeit | $10.00M | True | 32 | 501 | $9.96M |
+| proposed bonds, 20% forfeit | $10.00M | True | 8 | 1,551 | $9.98M |
+| proposed bonds, 20% forfeit | $10.00M | True | 4 | 3,024 | $9.99M |
+| proposed bonds, 20% forfeit | $10.00M | True | 2 | 6,000 | $9.99M |
+| proposed bonds, 20% forfeit | $100.00M | False | inf | 352 | $97.12M |
+| proposed bonds, 20% forfeit | $100.00M | False | 32 | 1,084 | $99.84M |
+| proposed bonds, 20% forfeit | $100.00M | False | 8 | 3,839 | $99.97M |
+| proposed bonds, 20% forfeit | $100.00M | False | 4 | 7,566 | $99.98M |
+| proposed bonds, 20% forfeit | $100.00M | False | 2 | 15,076 | $100.00M |
+| proposed bonds, 20% forfeit | $100.00M | True | inf | 415 | $97.20M |
+| proposed bonds, 20% forfeit | $100.00M | True | 32 | 3,876 | $99.97M |
+| proposed bonds, 20% forfeit | $100.00M | True | 8 | 15,054 | $99.98M |
+| proposed bonds, 20% forfeit | $100.00M | True | 4 | 30,024 | $100.00M |
+| proposed bonds, 20% forfeit | $100.00M | True | 2 | 60,000 | $100.00M |
 
 What raising a kind's bond costs before an attack:
 
-| Kind | Multiple | Cost | Bond an honest challenger then posts |
-|---|---|---|---|
-| availability | 8 | $35k | $40k |
-| availability | 32 | $155k | $160k |
-| availability | 128 | $635k | $640k |
-| availability | 1024 | $5.12M | $5.12M |
-| price | 8 | $175k | $200k |
-| price | 32 | $775k | $800k |
-| price | 128 | $3.17M | $3.20M |
-| price | 1024 | $25.57M | $25.60M |
-| replay | 8 | $175k | $200k |
-| replay | 32 | $775k | $800k |
-| replay | 128 | $3.17M | $3.20M |
-| replay | 1024 | $25.57M | $25.60M |
+| Bonds | Kind | Multiple | Cost | Bond an honest challenger then posts |
+|---|---|---|---|---|
+| interim | availability | 2 | $5k | $10k |
+| interim | availability | 4 | $15k | $20k |
+| interim | availability | 8 | $35k | $40k |
+| interim | availability | 32 | $155k | $160k |
+| interim | availability | 128 | $635k | $640k |
+| interim | availability | 1024 | $5.12M | $5.12M |
+| interim | price | 2 | $25k | $50k |
+| interim | price | 4 | $75k | $100k |
+| interim | price | 8 | $175k | $200k |
+| interim | price | 32 | $775k | $800k |
+| interim | price | 128 | $3.17M | $3.20M |
+| interim | price | 1024 | $25.57M | $25.60M |
+| interim | replay | 2 | $25k | $50k |
+| interim | replay | 4 | $75k | $100k |
+| interim | replay | 8 | $175k | $200k |
+| interim | replay | 32 | $775k | $800k |
+| interim | replay | 128 | $3.17M | $3.20M |
+| interim | replay | 1024 | $25.57M | $25.60M |
+| proposed | availability | 2 | $5k | $10k |
+| proposed | availability | 4 | $15k | $20k |
+| proposed | availability | 8 | $35k | $40k |
+| proposed | availability | 32 | $155k | $160k |
+| proposed | availability | 128 | $635k | $640k |
+| proposed | availability | 1024 | $5.12M | $5.12M |
+| proposed | price | 2 | $100k | $200k |
+| proposed | price | 4 | $300k | $400k |
+| proposed | price | 8 | $700k | $800k |
+| proposed | price | 32 | $3.10M | $3.20M |
+| proposed | price | 128 | $12.70M | $12.80M |
+| proposed | price | 1024 | $102.30M | $102.40M |
+| proposed | replay | 2 | $50k | $100k |
+| proposed | replay | 4 | $150k | $200k |
+| proposed | replay | 8 | $350k | $400k |
+| proposed | replay | 32 | $1.55M | $1.60M |
+| proposed | replay | 128 | $6.35M | $6.40M |
+| proposed | replay | 1024 | $51.15M | $51.20M |
+| proposed bonds, 20% forfeit | availability | 2 | $5k | $10k |
+| proposed bonds, 20% forfeit | availability | 4 | $15k | $20k |
+| proposed bonds, 20% forfeit | availability | 8 | $35k | $40k |
+| proposed bonds, 20% forfeit | availability | 32 | $155k | $160k |
+| proposed bonds, 20% forfeit | availability | 128 | $635k | $640k |
+| proposed bonds, 20% forfeit | availability | 1024 | $5.12M | $5.12M |
+| proposed bonds, 20% forfeit | price | 2 | $100k | $200k |
+| proposed bonds, 20% forfeit | price | 4 | $300k | $400k |
+| proposed bonds, 20% forfeit | price | 8 | $700k | $800k |
+| proposed bonds, 20% forfeit | price | 32 | $3.10M | $3.20M |
+| proposed bonds, 20% forfeit | price | 128 | $12.70M | $12.80M |
+| proposed bonds, 20% forfeit | price | 1024 | $102.30M | $102.40M |
+| proposed bonds, 20% forfeit | replay | 2 | $50k | $100k |
+| proposed bonds, 20% forfeit | replay | 4 | $150k | $200k |
+| proposed bonds, 20% forfeit | replay | 8 | $350k | $400k |
+| proposed bonds, 20% forfeit | replay | 32 | $1.55M | $1.60M |
+| proposed bonds, 20% forfeit | replay | 128 | $6.35M | $6.40M |
+| proposed bonds, 20% forfeit | replay | 1024 | $51.15M | $51.20M |
 
 ## Watchers' rewards
 
@@ -271,70 +418,70 @@ Staked value at which keeping a false checkpoint costs more than the vault ($75.
 | Rules | Owner's share | Others voting | Weight to block | Atomistic bribes | Bribes that count the fall |
 |---|---|---|---|---|---|
 | majority 1/2, quorum 20% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 20% | 0 | 30.00% | 30.00% | $50.57B | $991.63M |
-| majority 1/2, quorum 20% | 25.00% | 10.00% | 32.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 20% | 25.00% | 30.00% | 47.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 20% | 51.00% | 10.00% | 55.90% | $174.09M | $174.09M |
-| majority 1/2, quorum 20% | 51.00% | 30.00% | 65.70% | $139.37M | $139.37M |
+| majority 1/2, quorum 20% | 0 | 30.00% | 30.00% | never | $1.52B |
+| majority 1/2, quorum 20% | 25.00% | 10.00% | 32.50% | $30.34B | $595.21M |
+| majority 1/2, quorum 20% | 25.00% | 30.00% | 47.50% | $30.34B | $595.21M |
+| majority 1/2, quorum 20% | 51.00% | 10.00% | 55.90% | $5.02B | $291.66M |
+| majority 1/2, quorum 20% | 51.00% | 30.00% | 65.70% | $5.02B | $291.66M |
 | majority 2/3, quorum 20% | 0 | 10.00% | 0 | never | never |
-| majority 2/3, quorum 20% | 0 | 30.00% | 15.00% | $75.86B | $1.49B |
+| majority 2/3, quorum 20% | 0 | 30.00% | 15.00% | never | $1.52B |
 | majority 2/3, quorum 20% | 25.00% | 10.00% | 16.25% | $60.69B | $1.19B |
 | majority 2/3, quorum 20% | 25.00% | 30.00% | 23.75% | $47.91B | $939.44M |
-| majority 2/3, quorum 20% | 51.00% | 10.00% | 27.95% | $29.75B | $583.31M |
-| majority 2/3, quorum 20% | 51.00% | 30.00% | 32.85% | $29.75B | $583.31M |
-| majority 1/2, quorum 10% | 0 | 10.00% | 10.00% | $151.72B | $2.97B |
-| majority 1/2, quorum 10% | 0 | 30.00% | 30.00% | $50.57B | $991.63M |
-| majority 1/2, quorum 10% | 25.00% | 10.00% | 32.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 10% | 25.00% | 30.00% | 47.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 10% | 51.00% | 10.00% | 55.90% | $174.09M | $174.09M |
-| majority 1/2, quorum 10% | 51.00% | 30.00% | 65.70% | $139.37M | $139.37M |
+| majority 2/3, quorum 20% | 51.00% | 10.00% | 27.95% | $29.75B | $583.54M |
+| majority 2/3, quorum 20% | 51.00% | 30.00% | 32.85% | $29.75B | $583.54M |
+| majority 1/2, quorum 10% | 0 | 10.00% | 10.00% | never | never |
+| majority 1/2, quorum 10% | 0 | 30.00% | 30.00% | never | $991.63M |
+| majority 1/2, quorum 10% | 25.00% | 10.00% | 32.50% | $30.34B | $595.21M |
+| majority 1/2, quorum 10% | 25.00% | 30.00% | 47.50% | $30.34B | $595.21M |
+| majority 1/2, quorum 10% | 51.00% | 10.00% | 55.90% | $5.02B | $291.66M |
+| majority 1/2, quorum 10% | 51.00% | 30.00% | 65.70% | $5.02B | $291.66M |
 | majority 1/2, quorum 30% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 30% | 0 | 30.00% | 30.00% | $50.57B | $991.63M |
-| majority 1/2, quorum 30% | 25.00% | 10.00% | 32.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 30% | 25.00% | 30.00% | 47.50% | $30.34B | $594.98M |
-| majority 1/2, quorum 30% | 51.00% | 10.00% | 55.90% | $174.09M | $174.09M |
-| majority 1/2, quorum 30% | 51.00% | 30.00% | 65.70% | $139.37M | $139.37M |
+| majority 1/2, quorum 30% | 0 | 30.00% | 30.00% | never | never |
+| majority 1/2, quorum 30% | 25.00% | 10.00% | 32.50% | never | $6.07B |
+| majority 1/2, quorum 30% | 25.00% | 30.00% | 47.50% | never | $866.97M |
+| majority 1/2, quorum 30% | 51.00% | 10.00% | 55.90% | $5.02B | $291.66M |
+| majority 1/2, quorum 30% | 51.00% | 30.00% | 65.70% | $5.02B | $291.66M |
 | majority 1/2, quorum 20%, slash 25% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 20%, slash 25% | 0 | 30.00% | 30.00% | $20.23B | $963.30M |
-| majority 1/2, quorum 20%, slash 25% | 25.00% | 10.00% | 32.50% | $12.14B | $577.98M |
-| majority 1/2, quorum 20%, slash 25% | 25.00% | 30.00% | 47.50% | $12.14B | $577.98M |
-| majority 1/2, quorum 20%, slash 25% | 51.00% | 10.00% | 55.90% | $174.09M | $174.09M |
-| majority 1/2, quorum 20%, slash 25% | 51.00% | 30.00% | 65.70% | $139.37M | $139.37M |
+| majority 1/2, quorum 20%, slash 25% | 0 | 30.00% | 30.00% | never | $1.52B |
+| majority 1/2, quorum 20%, slash 25% | 25.00% | 10.00% | 32.50% | $12.14B | $579.36M |
+| majority 1/2, quorum 20%, slash 25% | 25.00% | 30.00% | 47.50% | $12.14B | $579.36M |
+| majority 1/2, quorum 20%, slash 25% | 51.00% | 10.00% | 55.90% | $3.38B | $283.65M |
+| majority 1/2, quorum 20%, slash 25% | 51.00% | 30.00% | 65.70% | $3.38B | $283.65M |
 
 Staked value at which keeping a false checkpoint costs more than the vault ($484.10M), 10x flow, buying the staked value's worth doubling MONKEY's price, MONKEY falling by half:
 
 | Rules | Owner's share | Others voting | Weight to block | Atomistic bribes | Bribes that count the fall |
 |---|---|---|---|---|---|
 | majority 1/2, quorum 20% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 20% | 0 | 30.00% | 30.00% | $322.73B | $6.33B |
+| majority 1/2, quorum 20% | 0 | 30.00% | 30.00% | never | $9.68B |
 | majority 1/2, quorum 20% | 25.00% | 10.00% | 32.50% | $193.64B | $3.80B |
 | majority 1/2, quorum 20% | 25.00% | 30.00% | 47.50% | $193.64B | $3.80B |
-| majority 1/2, quorum 20% | 51.00% | 10.00% | 55.90% | $1.11B | $1.11B |
-| majority 1/2, quorum 20% | 51.00% | 30.00% | 65.70% | $889.36M | $889.36M |
+| majority 1/2, quorum 20% | 51.00% | 10.00% | 55.90% | $32.06B | $1.86B |
+| majority 1/2, quorum 20% | 51.00% | 30.00% | 65.70% | $32.06B | $1.86B |
 | majority 2/3, quorum 20% | 0 | 10.00% | 0 | never | never |
-| majority 2/3, quorum 20% | 0 | 30.00% | 15.00% | $484.10B | $9.49B |
-| majority 2/3, quorum 20% | 25.00% | 10.00% | 16.25% | $387.28B | $7.59B |
+| majority 2/3, quorum 20% | 0 | 30.00% | 15.00% | never | $9.68B |
+| majority 2/3, quorum 20% | 25.00% | 10.00% | 16.25% | $387.28B | $7.60B |
 | majority 2/3, quorum 20% | 25.00% | 30.00% | 23.75% | $305.75B | $6.00B |
 | majority 2/3, quorum 20% | 51.00% | 10.00% | 27.95% | $189.84B | $3.72B |
 | majority 2/3, quorum 20% | 51.00% | 30.00% | 32.85% | $189.84B | $3.72B |
-| majority 1/2, quorum 10% | 0 | 10.00% | 10.00% | $968.20B | $18.98B |
-| majority 1/2, quorum 10% | 0 | 30.00% | 30.00% | $322.73B | $6.33B |
+| majority 1/2, quorum 10% | 0 | 10.00% | 10.00% | never | never |
+| majority 1/2, quorum 10% | 0 | 30.00% | 30.00% | never | $6.33B |
 | majority 1/2, quorum 10% | 25.00% | 10.00% | 32.50% | $193.64B | $3.80B |
 | majority 1/2, quorum 10% | 25.00% | 30.00% | 47.50% | $193.64B | $3.80B |
-| majority 1/2, quorum 10% | 51.00% | 10.00% | 55.90% | $1.11B | $1.11B |
-| majority 1/2, quorum 10% | 51.00% | 30.00% | 65.70% | $889.36M | $889.36M |
+| majority 1/2, quorum 10% | 51.00% | 10.00% | 55.90% | $32.06B | $1.86B |
+| majority 1/2, quorum 10% | 51.00% | 30.00% | 65.70% | $32.06B | $1.86B |
 | majority 1/2, quorum 30% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 30% | 0 | 30.00% | 30.00% | $322.73B | $6.33B |
-| majority 1/2, quorum 30% | 25.00% | 10.00% | 32.50% | $193.64B | $3.80B |
-| majority 1/2, quorum 30% | 25.00% | 30.00% | 47.50% | $193.64B | $3.80B |
-| majority 1/2, quorum 30% | 51.00% | 10.00% | 55.90% | $1.11B | $1.11B |
-| majority 1/2, quorum 30% | 51.00% | 30.00% | 65.70% | $889.36M | $889.36M |
+| majority 1/2, quorum 30% | 0 | 30.00% | 30.00% | never | never |
+| majority 1/2, quorum 30% | 25.00% | 10.00% | 32.50% | never | $38.73B |
+| majority 1/2, quorum 30% | 25.00% | 30.00% | 47.50% | never | $5.53B |
+| majority 1/2, quorum 30% | 51.00% | 10.00% | 55.90% | $32.06B | $1.86B |
+| majority 1/2, quorum 30% | 51.00% | 30.00% | 65.70% | $32.06B | $1.86B |
 | majority 1/2, quorum 20%, slash 25% | 0 | 10.00% | 0 | never | never |
-| majority 1/2, quorum 20%, slash 25% | 0 | 30.00% | 30.00% | $129.09B | $6.15B |
-| majority 1/2, quorum 20%, slash 25% | 25.00% | 10.00% | 32.50% | $77.46B | $3.69B |
-| majority 1/2, quorum 20%, slash 25% | 25.00% | 30.00% | 47.50% | $77.46B | $3.69B |
-| majority 1/2, quorum 20%, slash 25% | 51.00% | 10.00% | 55.90% | $1.11B | $1.11B |
-| majority 1/2, quorum 20%, slash 25% | 51.00% | 30.00% | 65.70% | $889.36M | $889.36M |
+| majority 1/2, quorum 20%, slash 25% | 0 | 30.00% | 30.00% | never | $9.68B |
+| majority 1/2, quorum 20%, slash 25% | 25.00% | 10.00% | 32.50% | $77.46B | $3.70B |
+| majority 1/2, quorum 20%, slash 25% | 25.00% | 30.00% | 47.50% | $77.46B | $3.70B |
+| majority 1/2, quorum 20%, slash 25% | 51.00% | 10.00% | 55.90% | $21.56B | $1.81B |
+| majority 1/2, quorum 20%, slash 25% | 51.00% | 30.00% | 65.70% | $21.56B | $1.81B |
 
 
 ## Price tolerances
@@ -343,102 +490,157 @@ Each vantage point's distance from the node's logged quotes, in bps, over every 
 
 | Vantage point | Market | Source | Quotes | Exact | No view | Median | 99th | 99.9th | 99.99th | Largest |
 |---|---|---|---|---|---|---|---|---|---|---|
-| local | BTC | coinbase | 74,713 | 41.97% | 19.03% | 0.01 | 0.78 | 3.0 | 3.57 | 8.25 |
-| local | BTC | index | 65,737 | 0 | 0 | 0.13 | 2.17 | 3.85 | 5.01 | 5.63 |
-| local | BTC | kraken | 94,092 | 43.55% | 24.17% | 0.01 | 1.19 | 2.2 | 2.94 | 3.18 |
-| local | ETH | coinbase | 166,302 | 40.99% | 18.40% | 0.01 | 0.77 | 2.63 | 3.67 | 8.41 |
-| local | ETH | index | 400,263 | 0 | 0 | 0.28 | 2.01 | 3.14 | 5.18 | 8.09 |
-| local | ETH | kraken | 381,151 | 49.56% | 15.56% | 0.01 | 0.56 | 1.4 | 4.39 | 4.98 |
-| local | SOL | coinbase | 48,542 | 48.78% | 21.54% | 0.01 | 1.77 | 3.53 | 13.24 | 15.88 |
-| local | SOL | index | 43,600 | 0 | 0 | 0.44 | 3.09 | 9.19 | 14.12 | 17.09 |
-| local | SOL | kraken | 60,461 | 48.48% | 27.86% | 0.01 | 0.89 | 2.66 | 5.31 | 5.31 |
-| ovh | BTC | coinbase | 74,713 | 44.12% | 13.05% | 0.01 | 0.74 | 1.68 | 4.74 | 8.4 |
-| ovh | BTC | index | 65,789 | 0 | 0 | 0.12 | 2.2 | 3.83 | 4.94 | 5.63 |
-| ovh | BTC | kraken | 94,092 | 43.12% | 25.05% | 0.01 | 1.16 | 2.09 | 2.94 | 3.18 |
-| ovh | ETH | coinbase | 166,302 | 43.64% | 12.94% | 0.01 | 0.7 | 1.74 | 3.77 | 9.79 |
-| ovh | ETH | index | 399,890 | 0 | 0 | 0.28 | 2.01 | 3.14 | 4.98 | 7.81 |
-| ovh | ETH | kraken | 381,151 | 49.53% | 15.76% | 0.01 | 0.56 | 1.19 | 2.05 | 3.19 |
-| ovh | SOL | coinbase | 48,542 | 53.38% | 15.50% | 0.01 | 1.76 | 3.53 | 15.0 | 17.54 |
-| ovh | SOL | index | 43,427 | 0 | 0 | 0.44 | 3.08 | 7.93 | 13.68 | 15.34 |
-| ovh | SOL | kraken | 60,461 | 48.32% | 28.44% | 0.01 | 0.88 | 1.77 | 2.65 | 3.51 |
+| local | BTC | coinbase | 94,752 | 47.49% | 13.67% | 0.01 | 0.71 | 2.99 | 3.59 | 8.25 |
+| local | BTC | index | 113,895 | 0 | 0 | 0.08 | 2.12 | 4.01 | 5.85 | 6.58 |
+| local | BTC | kraken | 120,228 | 47.96% | 15.77% | 0.01 | 1.14 | 2.06 | 2.9 | 3.18 |
+| local | ETH | coinbase | 212,271 | 46.61% | 13.21% | 0.01 | 0.7 | 2.32 | 3.7 | 8.41 |
+| local | ETH | index | 515,385 | 0 | 0 | 0.26 | 2.04 | 3.33 | 6.6 | 8.5 |
+| local | ETH | kraken | 448,898 | 50.91% | 12.97% | 0.01 | 0.59 | 1.4 | 4.39 | 4.98 |
+| local | SOL | coinbase | 64,862 | 54.59% | 15.62% | 0.01 | 1.76 | 3.52 | 12.3 | 15.88 |
+| local | SOL | index | 78,340 | 0 | 0 | 0.01 | 3.08 | 10.06 | 15.34 | 17.09 |
+| local | SOL | kraken | 79,076 | 56.26% | 18.30% | 0.01 | 0.88 | 2.63 | 5.31 | 5.31 |
+| ovh | BTC | coinbase | 94,752 | 46.64% | 11.33% | 0.01 | 0.71 | 1.62 | 4.55 | 8.4 |
+| ovh | BTC | index | 113,095 | 0 | 0 | 0.08 | 2.15 | 3.91 | 5.68 | 6.4 |
+| ovh | BTC | kraken | 120,228 | 47.38% | 16.87% | 0.01 | 1.12 | 1.95 | 2.9 | 3.18 |
+| ovh | ETH | coinbase | 212,271 | 45.70% | 10.93% | 0.01 | 0.7 | 1.68 | 3.77 | 9.79 |
+| ovh | ETH | index | 512,526 | 0 | 0 | 0.26 | 2.04 | 3.35 | 6.62 | 8.38 |
+| ovh | ETH | kraken | 448,898 | 50.66% | 13.50% | 0.01 | 0.56 | 1.19 | 1.77 | 3.19 |
+| ovh | SOL | coinbase | 64,862 | 56.24% | 13.45% | 0.01 | 1.76 | 3.52 | 14.91 | 17.54 |
+| ovh | SOL | index | 77,643 | 0 | 0 | 0.01 | 3.08 | 9.22 | 15.34 | 16.21 |
+| ovh | SOL | kraken | 79,076 | 55.72% | 19.12% | 0.01 | 0.88 | 1.77 | 2.65 | 3.51 |
 
 Each rule's honest distance outside the published trade range, in bps, and the windows with no trade:
 
 | Market | Source | Rule | Quotes | Empty | 99.99th outside | Largest outside | Median room | 99th room |
 |---|---|---|---|---|---|---|---|---|
-| BTC | coinbase | candle 1m | 66,475 | 0 | 0.15 | 0.19 | 6.92 | 16.51 |
-| BTC | coinbase | trades±10s | 66,475 | 0 | 0.21 | 0.29 | 3.52 | 9.9 |
-| BTC | coinbase | trades±1s | 66,475 | 3.3e-04 | 0.75 | 2.65 | 0.87 | 4.25 |
-| BTC | coinbase | trades±2s | 66,475 | 1.5e-04 | 0.41 | 1.99 | 1.32 | 5.39 |
-| BTC | coinbase | trades±30s | 66,475 | 0 | 0.06 | 0.15 | 6.68 | 14.6 |
-| BTC | coinbase | trades±5s | 66,475 | 0 | 0.21 | 0.29 | 2.36 | 8.06 |
-| BTC | kraken | Kraken's published candle 1m | 83,978 | 48.52% | 3.97 | 4.01 | 6.64 | 17.3 |
-| BTC | kraken | candle 1m | 83,978 | 0 | 2.01 | 2.03 | 6.3 | 16.38 |
-| BTC | kraken | trades±10s | 83,978 | 0 | 1.01 | 1.33 | 3.31 | 9.29 |
-| BTC | kraken | trades±1s | 83,978 | 7.02% | 4.13 | 4.36 | 0.95 | 5.14 |
-| BTC | kraken | trades±2s | 83,978 | 1.34% | 3.18 | 4.11 | 1.3 | 6.08 |
-| BTC | kraken | trades±30s | 83,978 | 0 | 0.85 | 0.88 | 6.08 | 14.68 |
-| BTC | kraken | trades±5s | 83,978 | 2.7e-04 | 1.2 | 1.73 | 2.2 | 7.44 |
-| ETH | coinbase | candle 1m | 148,039 | 0 | 1.6 | 2.98 | 7.28 | 20.62 |
-| ETH | coinbase | trades±10s | 148,039 | 0 | 1.6 | 1.87 | 3.68 | 13.09 |
-| ETH | coinbase | trades±1s | 148,039 | 12.58% | 3.56 | 5.2 | 0.87 | 3.93 |
-| ETH | coinbase | trades±2s | 148,039 | 2.45% | 3.3 | 3.96 | 1.35 | 5.83 |
-| ETH | coinbase | trades±30s | 148,039 | 0 | 1.15 | 1.56 | 7.07 | 17.86 |
-| ETH | coinbase | trades±5s | 148,039 | 2.9e-04 | 1.94 | 2.29 | 2.44 | 9.88 |
-| ETH | kraken | Kraken's published candle 1m | 357,361 | 42.96% | 4.67 | 5.15 | 7.43 | 17.34 |
-| ETH | kraken | candle 1m | 357,361 | 0 | 3.95 | 4.34 | 6.82 | 21.79 |
-| ETH | kraken | trades±10s | 357,361 | 0.33% | 5.24 | 5.97 | 3.17 | 10.98 |
-| ETH | kraken | trades±1s | 357,361 | 46.86% | 5.99 | 6.65 | 0.77 | 4.77 |
-| ETH | kraken | trades±2s | 357,361 | 23.09% | 6.02 | 6.65 | 0.97 | 5.89 |
-| ETH | kraken | trades±30s | 357,361 | 0 | 3.84 | 4.32 | 6.62 | 17.17 |
-| ETH | kraken | trades±5s | 357,361 | 3.22% | 7.31 | 8.21 | 1.84 | 8.14 |
-| SOL | coinbase | candle 1m | 42,479 | 0 | 2.65 | 2.65 | 8.83 | 23.87 |
-| SOL | coinbase | trades±10s | 42,479 | 0 | 2.65 | 2.65 | 4.41 | 14.92 |
-| SOL | coinbase | trades±1s | 42,479 | 13.38% | 6.17 | 7.03 | 1.76 | 6.15 |
-| SOL | coinbase | trades±2s | 42,479 | 3.00% | 5.28 | 6.16 | 2.63 | 7.07 |
-| SOL | coinbase | trades±30s | 42,479 | 0 | 2.65 | 2.65 | 8.79 | 19.39 |
-| SOL | coinbase | trades±5s | 42,479 | 8.7e-04 | 2.65 | 4.41 | 3.51 | 11.39 |
-| SOL | kraken | Kraken's published candle 1m | 53,033 | 48.11% | 6.15 | 6.15 | 8.75 | 20.2 |
-| SOL | kraken | candle 1m | 53,033 | 0 | 6.14 | 6.15 | 7.9 | 20.18 |
-| SOL | kraken | trades±10s | 53,033 | 0.18% | 6.15 | 6.17 | 3.53 | 14.06 |
-| SOL | kraken | trades±1s | 53,033 | 52.11% | 7.03 | 7.03 | 0.89 | 9.69 |
-| SOL | kraken | trades±2s | 53,033 | 28.16% | 7.95 | 7.95 | 0.89 | 10.53 |
-| SOL | kraken | trades±30s | 53,033 | 0 | 4.42 | 5.28 | 7.9 | 18.41 |
-| SOL | kraken | trades±5s | 53,033 | 4.46% | 9.67 | 9.67 | 2.64 | 12.26 |
+| BTC | coinbase | candle 1m | 92,406 | 0 | 0.13 | 0.19 | 6.35 | 15.75 |
+| BTC | coinbase | trades±10s | 92,406 | 0 | 0.19 | 0.29 | 3.21 | 9.89 |
+| BTC | coinbase | trades±1s | 92,406 | 2.4e-04 | 0.71 | 2.65 | 0.77 | 4.11 |
+| BTC | coinbase | trades±2s | 92,406 | 1.1e-04 | 0.29 | 1.99 | 1.21 | 5.32 |
+| BTC | coinbase | trades±30s | 92,406 | 0 | 0.04 | 0.15 | 6.23 | 14.31 |
+| BTC | coinbase | trades±5s | 92,406 | 0 | 0.21 | 0.29 | 2.15 | 7.76 |
+| BTC | kraken | Kraken's published candle 1m | 117,630 | 63.24% | 3.97 | 4.01 | 6.64 | 17.3 |
+| BTC | kraken | candle 1m | 117,630 | 0 | 1.86 | 2.03 | 5.81 | 15.81 |
+| BTC | kraken | trades±10s | 117,630 | 0 | 0.97 | 1.33 | 2.95 | 9.1 |
+| BTC | kraken | trades±1s | 117,630 | 9.02% | 4.13 | 4.36 | 0.83 | 5.16 |
+| BTC | kraken | trades±2s | 117,630 | 1.96% | 3.18 | 4.11 | 1.15 | 6.27 |
+| BTC | kraken | trades±30s | 117,630 | 0 | 0.83 | 0.88 | 5.69 | 14.34 |
+| BTC | kraken | trades±5s | 117,630 | 2.5e-04 | 1.81 | 2.63 | 1.96 | 7.55 |
+| ETH | coinbase | candle 1m | 207,978 | 0 | 1.56 | 2.98 | 6.76 | 19.87 |
+| ETH | coinbase | trades±10s | 207,978 | 0 | 1.7 | 2.18 | 3.36 | 12.59 |
+| ETH | coinbase | trades±1s | 207,978 | 14.12% | 3.16 | 5.2 | 0.81 | 3.85 |
+| ETH | coinbase | trades±2s | 207,978 | 2.97% | 3.23 | 3.96 | 1.22 | 5.48 |
+| ETH | coinbase | trades±30s | 207,978 | 0 | 1.11 | 1.56 | 6.54 | 16.87 |
+| ETH | coinbase | trades±5s | 207,978 | 5.8e-04 | 3.22 | 4.29 | 2.22 | 9.18 |
+| ETH | kraken | Kraken's published candle 1m | 433,725 | 53.01% | 4.67 | 5.15 | 7.43 | 17.34 |
+| ETH | kraken | candle 1m | 433,725 | 0 | 5.2 | 6.31 | 6.4 | 21.33 |
+| ETH | kraken | trades±10s | 433,725 | 0.31% | 5.04 | 5.97 | 2.96 | 10.8 |
+| ETH | kraken | trades±1s | 433,725 | 47.33% | 6.4 | 6.68 | 0.73 | 4.75 |
+| ETH | kraken | trades±2s | 433,725 | 23.91% | 6.23 | 6.68 | 0.94 | 5.92 |
+| ETH | kraken | trades±30s | 433,725 | 0 | 3.77 | 4.32 | 6.23 | 16.7 |
+| ETH | kraken | trades±5s | 433,725 | 3.39% | 7.17 | 8.21 | 1.71 | 8.18 |
+| SOL | coinbase | candle 1m | 62,743 | 0 | 2.65 | 2.65 | 7.95 | 25.42 |
+| SOL | coinbase | trades±10s | 62,743 | 0 | 2.65 | 2.65 | 4.4 | 15.01 |
+| SOL | coinbase | trades±1s | 62,743 | 15.73% | 6.17 | 7.03 | 1.76 | 6.15 |
+| SOL | coinbase | trades±2s | 62,743 | 3.98% | 4.42 | 6.16 | 2.63 | 7.9 |
+| SOL | coinbase | trades±30s | 62,743 | 0 | 2.65 | 2.65 | 7.92 | 23.71 |
+| SOL | coinbase | trades±5s | 62,743 | 0.14% | 3.51 | 4.41 | 2.65 | 11.43 |
+| SOL | kraken | Kraken's published candle 1m | 76,715 | 64.13% | 6.15 | 6.15 | 8.75 | 20.2 |
+| SOL | kraken | candle 1m | 76,715 | 0 | 6.13 | 6.15 | 7.07 | 22.07 |
+| SOL | kraken | trades±10s | 76,715 | 0.17% | 6.15 | 6.17 | 3.52 | 14.92 |
+| SOL | kraken | trades±1s | 76,715 | 52.45% | 7.03 | 7.03 | 0.89 | 10.51 |
+| SOL | kraken | trades±2s | 76,715 | 28.58% | 7.95 | 7.95 | 0.89 | 10.53 |
+| SOL | kraken | trades±30s | 76,715 | 0 | 4.4 | 5.28 | 7.06 | 19.42 |
+| SOL | kraken | trades±5s | 76,715 | 4.28% | 8.81 | 9.67 | 2.63 | 12.29 |
 
-Proposal: {"crypto": 7.0, "crypto_room_bps": 11.41, "crypto_rule": "trades\u00b110s"}
+The same in the calm hours:
+
+| Market | Source | Rule | Quotes | Empty | Largest outside | Median room |
+|---|---|---|---|---|---|---|
+| BTC | coinbase | candle 1m | 25,931 | 0 | 0.15 | 4.93 |
+| BTC | coinbase | trades±10s | 25,931 | 0 | 0.15 | 2.59 |
+| BTC | coinbase | trades±1s | 25,931 | 0 | 0.32 | 0.53 |
+| BTC | coinbase | trades±2s | 25,931 | 0 | 0.25 | 0.93 |
+| BTC | coinbase | trades±30s | 25,931 | 0 | 0.15 | 5.0 |
+| BTC | coinbase | trades±5s | 25,931 | 0 | 0.21 | 1.68 |
+| BTC | kraken | Kraken's published candle 1m | 33,652 | 100.00% | nan | nan |
+| BTC | kraken | candle 1m | 33,652 | 0 | 1.86 | 4.43 |
+| BTC | kraken | trades±10s | 33,652 | 0 | 0.83 | 2.31 |
+| BTC | kraken | trades±1s | 33,652 | 13.99% | 3.37 | 0.55 |
+| BTC | kraken | trades±2s | 33,652 | 3.49% | 2.63 | 0.79 |
+| BTC | kraken | trades±30s | 33,652 | 0 | 0.83 | 4.66 |
+| BTC | kraken | trades±5s | 33,652 | 1.8e-04 | 2.63 | 1.45 |
+| ETH | coinbase | candle 1m | 59,939 | 0 | 1.56 | 5.22 |
+| ETH | coinbase | trades±10s | 59,939 | 0 | 2.18 | 2.67 |
+| ETH | coinbase | trades±1s | 59,939 | 17.93% | 2.46 | 0.7 |
+| ETH | coinbase | trades±2s | 59,939 | 4.26% | 2.8 | 1.01 |
+| ETH | coinbase | trades±30s | 59,939 | 0 | 0.9 | 5.19 |
+| ETH | coinbase | trades±5s | 59,939 | 0.13% | 4.29 | 1.77 |
+| ETH | kraken | Kraken's published candle 1m | 76,364 | 100.00% | nan | nan |
+| ETH | kraken | candle 1m | 76,364 | 0 | 6.31 | 4.47 |
+| ETH | kraken | trades±10s | 76,364 | 0.26% | 4.47 | 2.15 |
+| ETH | kraken | trades±1s | 76,364 | 49.56% | 6.68 | 0.59 |
+| ETH | kraken | trades±2s | 76,364 | 27.78% | 6.68 | 0.77 |
+| ETH | kraken | trades±30s | 76,364 | 0 | 2.26 | 4.67 |
+| ETH | kraken | trades±5s | 76,364 | 4.21% | 6.31 | 1.32 |
+| SOL | coinbase | candle 1m | 20,264 | 0 | 2.64 | 7.89 |
+| SOL | coinbase | trades±10s | 20,264 | 0 | 2.63 | 4.39 |
+| SOL | coinbase | trades±1s | 20,264 | 20.67% | 4.4 | 1.76 |
+| SOL | coinbase | trades±2s | 20,264 | 6.04% | 4.4 | 1.76 |
+| SOL | coinbase | trades±30s | 20,264 | 0 | 1.76 | 7.02 |
+| SOL | coinbase | trades±5s | 20,264 | 0.25% | 3.51 | 2.64 |
+| SOL | kraken | Kraken's published candle 1m | 23,682 | 100.00% | nan | nan |
+| SOL | kraken | candle 1m | 23,682 | 0 | 6.13 | 6.15 |
+| SOL | kraken | trades±10s | 23,682 | 0.13% | 6.14 | 2.64 |
+| SOL | kraken | trades±1s | 23,682 | 53.20% | 5.27 | 0.88 |
+| SOL | kraken | trades±2s | 23,682 | 29.52% | 6.15 | 0.88 |
+| SOL | kraken | trades±30s | 23,682 | 0 | 4.39 | 6.14 |
+| SOL | kraken | trades±5s | 23,682 | 3.90% | 6.15 | 1.76 |
+
+The longest each venue went without a published trade, over every fetched hour:
+
+| Market | Venue | Hours | Longest gap |
+|---|---|---|---|
+| BTC-USD | coinbase | 3 | 6.1 s |
+| BTC-USD | kraken | 3 | 11.6 s |
+| ETH-USD | coinbase | 3 | 12.5 s |
+| ETH-USD | kraken | 3 | 32.4 s |
+| SOL-USD | coinbase | 3 | 15.8 s |
+| SOL-USD | kraken | 3 | 30.2 s |
+
+Proposal: {"crypto": 7.0, "crypto_room_bps": 11.4, "crypto_rule": "trades\u00b110s"}
 
 ## A skew inside the tolerance
 
-| Tolerance | Flow | Class | Skew | Skimming clients a day | Own round trips a day | At stress level 2 |
-|---|---|---|---|---|---|---|
-| interim | launch | crypto | 25.00 bps | $43.90M | $21.56M | $5.42M |
-| interim | launch | fx | 5.00 bps | $24k | $0.00 | $0.00 |
-| interim | launch | index | 10.00 bps | $3.55M | $658k | $0.00 |
-| interim | launch | commodity | 10.00 bps | $1.59M | $0.00 | $0.00 |
-| interim | launch | equity | 10.00 bps | $183k | $0.00 | $0.00 |
-| proposed per-quote rule | launch | crypto | 11.41 bps | $20.04M | $8.64M | $0.00 |
-| proposed per-quote rule | launch | fx | 5.00 bps | $24k | $0.00 | $0.00 |
-| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | $658k | $0.00 |
-| proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | $0.00 | $0.00 |
-| proposed per-quote rule | launch | equity | 10.00 bps | $183k | $0.00 | $0.00 |
-| hourly fill test | launch | crypto | 1.25 bps | $1.53M | $0.00 | $0.00 |
-| hourly fill test | launch | fx | 5.00 bps | $24k | $0.00 | $0.00 |
-| hourly fill test | launch | index | 10.00 bps | $3.55M | $6.63M | $0.00 |
-| hourly fill test | launch | commodity | 10.00 bps | $1.59M | $0.00 | $0.00 |
-| hourly fill test | launch | equity | 10.00 bps | $183k | $0.00 | $0.00 |
-| interim | 10x | crypto | 25.00 bps | $439.01M | $21.56M | $5.42M |
-| interim | 10x | fx | 5.00 bps | $236k | $0.00 | $0.00 |
-| interim | 10x | index | 10.00 bps | $35.45M | $658k | $0.00 |
-| interim | 10x | commodity | 10.00 bps | $15.88M | $0.00 | $0.00 |
-| interim | 10x | equity | 10.00 bps | $1.83M | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | crypto | 11.41 bps | $200.37M | $8.64M | $0.00 |
-| proposed per-quote rule | 10x | fx | 5.00 bps | $236k | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | $658k | $0.00 |
-| proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | $0.00 | $0.00 |
-| proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | $0.00 | $0.00 |
-| hourly fill test | 10x | crypto | 1.25 bps | $15.31M | $0.00 | $0.00 |
-| hourly fill test | 10x | fx | 5.00 bps | $236k | $0.00 | $0.00 |
-| hourly fill test | 10x | index | 10.00 bps | $35.45M | $6.63M | $0.00 |
-| hourly fill test | 10x | commodity | 10.00 bps | $15.88M | $0.00 | $0.00 |
-| hourly fill test | 10x | equity | 10.00 bps | $1.83M | $0.00 | $0.00 |
+| Rule | Flow | Class | Skew on client fills | Skimming clients a day | Skew on own fills | Own round trips a day | At stress level 2 |
+|---|---|---|---|---|---|---|---|
+| interim | launch | crypto | 25.00 bps | $43.90M | 25.00 bps | $21.56M | $5.42M |
+| interim | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
+| interim | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
+| interim | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
+| interim | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | launch | crypto | 11.40 bps | $20.02M | 11.40 bps | $8.63M | $0.00 |
+| proposed per-quote rule | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
+| proposed per-quote rule | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
+| hourly fill test | launch | crypto | 1.15 bps | $1.62M | 11.40 bps | $8.63M | $0.00 |
+| hourly fill test | launch | fx | 5.00 bps | $24k | 5.00 bps | $0.00 | $0.00 |
+| hourly fill test | launch | index | 10.00 bps | $3.55M | 10.00 bps | $658k | $0.00 |
+| hourly fill test | launch | commodity | 10.00 bps | $1.59M | 10.00 bps | $0.00 | $0.00 |
+| hourly fill test | launch | equity | 10.00 bps | $183k | 10.00 bps | $0.00 | $0.00 |
+| interim | 10x | crypto | 25.00 bps | $439.01M | 25.00 bps | $21.56M | $5.42M |
+| interim | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
+| interim | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
+| interim | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
+| interim | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | 10x | crypto | 11.40 bps | $200.19M | 11.40 bps | $8.63M | $0.00 |
+| proposed per-quote rule | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
+| proposed per-quote rule | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
+| proposed per-quote rule | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |
+| hourly fill test | 10x | crypto | 1.15 bps | $16.20M | 11.40 bps | $8.63M | $0.00 |
+| hourly fill test | 10x | fx | 5.00 bps | $236k | 5.00 bps | $0.00 | $0.00 |
+| hourly fill test | 10x | index | 10.00 bps | $35.45M | 10.00 bps | $658k | $0.00 |
+| hourly fill test | 10x | commodity | 10.00 bps | $15.88M | 10.00 bps | $0.00 | $0.00 |
+| hourly fill test | 10x | equity | 10.00 bps | $1.83M | 10.00 bps | $0.00 | $0.00 |

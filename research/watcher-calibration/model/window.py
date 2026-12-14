@@ -147,8 +147,10 @@ class Setup:
     provider: Outages = PROVIDER
     sequencer: Outages = SEQUENCER
     congestion: Outages = CONGESTION
-    # For a price fault, the market data every watcher checks quotes against, which blinds them all at once.
+    # For a price fault, the market data a watcher checks quotes against: one source every watcher shares, which
+    # blinds them all at once, or with `data_shared` false a data path of each watcher's own.
     data: Outages | None = None
+    data_shared: bool = True
 
 
 def provider_setups(n: int, kind: str) -> tuple[tuple[Watcher, ...], int]:
@@ -171,19 +173,25 @@ def simulate(setup: Setup, windows_s, horizon_years: float, attacks: int, seed: 
     horizon = horizon_years * YEAR_S
     sequencer = Down(setup.sequencer.intervals(rng, horizon))
     providers = [setup.provider.intervals(rng, horizon) for _ in range(setup.providers)]
-    data = setup.data.intervals(rng, horizon) if setup.data else []
+    shared = setup.data.intervals(rng, horizon) if setup.data else []
     blind = []
     for w in setup.watchers:
         all_out = providers[w.providers[0]]
         for p in w.providers[1:]:
             all_out = intersect(all_out, providers[p])
+        data = shared if setup.data_shared else (setup.data.intervals(rng, horizon) if setup.data else [])
         blind.append(Down(setup.host.intervals(rng, horizon) + all_out + data))
     if timing == "random":
-        times = rng.uniform(0, horizon - 2 * DAY_S, attacks * 2)
+        # Attack times from a stream of their own, so settings that differ in their watchers see the same attacks.
+        times = np.random.default_rng([seed, 1]).uniform(0, horizon - 2 * DAY_S, attacks * 2)
         times = [t for t in times if not sequencer.down_at(t)][:attacks]
     elif timing == "provider_outage":
         starts = sorted(s for p in providers for s, _ in p if s < horizon - 2 * DAY_S)
         times = [s for s in starts if not sequencer.down_at(s)]
+    elif timing == "data_outage":
+        if not (setup.data and setup.data_shared):
+            raise ValueError("an attack timed to a data outage needs the shared data source")
+        times = [s for s, _ in shared if s < horizon - 2 * DAY_S and not sequencer.down_at(s)]
     else:
         raise ValueError(timing)
     congestion = Down(setup.congestion.intervals(rng, horizon))

@@ -4,11 +4,11 @@
 # venue recording's end (2026-12-21) and is replaced from it.
 
 # The challenge window and the cap on payments against checkpoints younger than a day (#1668). Two watchers
-# independent of the operator, each reading and posting through three chain providers, miss a proof or replay fault's
-# window in one of 2,000,000 simulated attacks from 30 minutes up, and a price fault's, while the market data every
-# watcher checks is down, in 1.6 in 10,000 at 60 minutes, so the window keeps its interim length. The cap rises: 10%
-# would hold 64% of honest withdrawal dollars for a day on the reference venue's days, 33% holds 15%, and the
-# attacker's 99.9th percentile take is zero either way.
+# independent of the operator, each on its own host, reading and posting through three chain providers and taking
+# market data by a path of its own, miss a 60-minute window in 2 of 1,000,000 simulated proof or replay attacks and 4
+# of 1,000,000 price attacks, and none of the attacks timed to a provider's outage. Sharing one market data path, they
+# would miss 13.7% of price attacks timed to its outage. The window keeps its interim length. The cap rises: 10% would hold 64% of honest withdrawal dollars for a day on the
+# reference venue's days, 33% holds 15%, and the attacker's 99.9th percentile take is zero either way.
 [challenge_window]
 window = 3600 # 60 minutes, unchanged
 young_checkpoint_cap_bps = 3300 # of the vault's USDC, paid against young checkpoints in any 24 hours
@@ -22,13 +22,14 @@ availability = "5000" # unchanged
 price = "100000" # a 24-hour hold costs the house $76k to $609k
 replay = "50000" # a 15-hour hold costs the house $47k to $382k
 # Each kind's bond doubles after every lost or inconclusive challenge of that kind, protocol-wide, to at most this
-# multiple, and halves back after `halving_after` without one. The cap keeps the most an honest challenger posts at
-# $800k for price, $400k for replay and $40k for availability, which the operator's own watcher holds; unlimited
-# doubling lets an attacker price honest challengers out with lost challenges before it attacks.
+# multiple, and halves back after `halving_after` without one. Unlimited doubling lets an attacker price honest
+# challengers out with lost challenges before it attacks. At 8 every watcher the window relies on holds $1.24M to
+# post an inflated bond of each kind, $209,400 a year for three; at 4, $116,400, while $10M of lost bonds then holds
+# withdrawals 786 hours against 449.
 max_multiple = 8
 halving_after = 2592000 # 30 days, unchanged
-# An inconclusive price challenge forfeits this share of its bond: at 20%, a griefer naming quotes with no reference
-# trades holds withdrawals 6,048 hours for $10M at a multiple of 8, against 669 hours at 50% and the bonds above.
+# An inconclusive price challenge forfeits this share of its bond. At the bonds above and a multiple of 8, a griefer
+# naming quotes with no reference trade holds withdrawals 669 hours for $10M at 50%, against 1,551 hours at 20%.
 inconclusive_forfeit_bps = 5000
 
 [availability]
@@ -36,8 +37,8 @@ deadline = 7200 # 2 hours, unchanged: the trading server publishes a 1 MB range 
 
 # Price tolerances (#1676), by asset class. The other classes keep their interim values until the vendors' quote
 # histories are measured. A per-quote tolerance bounds no skew that matters: at the rule below a signer writing its
-# own quotes skims $20.0M a day of crypto fills at launch flow, and at 1 bp still $1.76M. The hourly test below
-# catches a skew about a bp wide.
+# own quotes skims $20.0M a day of crypto fills at launch flow. The hourly test below caps client fills' skew near a
+# bp; the signer's own round trips keep the per-quote room until the house is behind on the day.
 [price_tolerance]
 crypto = 7 # RECORDING: the largest honest distance outside the reference range in the hours recorded, rounded up
 fx = 5 # interim: max_divergence_bps
@@ -45,31 +46,37 @@ index = 10 # interim
 commodity = 10 # interim
 equity = 10 # interim
 # ms around the quote's effective time, a quote re-dated at an answered ping included: within 2 s, Kraken printed no
-# trade for 23% to 28% of ETH-USD and SOL-USD quotes, so a vote on each would end inconclusive.
+# trade for 24% to 29% of ETH-USD and SOL-USD quotes, so a vote on each would end inconclusive.
 reference_window = 10000
+# Open, for the owner: a quote logged while its venue is down has no reference trade, so a vote on it ends
+# inconclusive. Failing a quote that sits in a gap of a minute or more in its source's published trades would make it
+# evidence; the longest honest gap in the hours recorded is 32.4 s (Kraken, ETH-USD), and the week decides whether a
+# minute holds.
 
-# The hourly test of the index at clients' fills (crypto): over each hour's fills of a market, the mean of the index's
-# distance from the mean of both venues' published trades within `reference_window`, signed by each fill's direction
-# against the client, fails past the bound: the honest hours' mean, which momentum flow biases, plus `z` standard
-# deviations of an hour's statistic, one honest failure a year across the three markets.
+# The hourly test of the index at clients' fills (crypto): over each hour's fills of a market, weighted by notional,
+# the mean of the index's distance from the mean of both venues' published trades within `reference_window`, signed by
+# each fill's direction against the client, fails past the bound: the honest hours' mean, which momentum flow biases,
+# plus `z` standard deviations of an hour's statistic, one honest failure a year across the three markets.
 [price_fill_test]
 window = 3600
 z = 3.96
-bound_bps = { BTC-USD = 0.83, ETH-USD = 0.96, SOL-USD = 1.25 } # RECORDING: two hours' spread so far
+bound_bps = { BTC-USD = 0.89, ETH-USD = 0.99, SOL-USD = 1.15 } # RECORDING: three hours' spread so far
 
 # Rewards (#1674, decided: slashed collateral only). Watching pays a watcher of every class ($15,550 a year with the
 # proposed bonds' capital) racing two others at one provable fault a year from a reward of $46,650. The first operator
-# has no self-bond, so the operator funds the launch's watchers: its own, holding the $1.24M to challenge at 8 times
-# every bond ($69,800 a year), and two independent of it ($15,550 a year each).
+# has no self-bond, so the operator funds the launch's watchers: its own and two independent of it, each holding the
+# capital to challenge after a bond-inflation attack ($69,800 a year each, $209,400 in all).
 [watchers]
 operator_funded_independent = 2
 independent_regions_and_providers = true # each on its own host and three chain providers
-operator_challenge_capital = "1240000"
+own_market_data = true # each records the venues' feeds itself, so no shared outage blinds every watcher at once
+challenge_capital_each = "1240000"
 
 # The staker vote (#1677, decided: own stake at the block before the challenge, simple majority, 20% quorum, losers
-# slashed 10%). Its security at launch is the owner's stake: with 51% of it voting every challenge and a tenth of the
-# rest, keeping a false checkpoint means staking new MONKEY past their weight, which costs more than the launch vault
-# once $174M is staked. A two-thirds majority would halve the weight that keeps one and let bribes win.
+# slashed 10%). With the owner holding 51% of the stake and voting every challenge, and a tenth of the rest voting,
+# keeping a false checkpoint means bribing every other staker and buying the new stake that tips the vote. That costs
+# more than the launch vault once $292M is staked if the bribed count MONKEY's fall, and once $5.0B is if each sells
+# its vote for its own slash risk. A two-thirds majority would lower the weight that keeps one and raise both.
 [price_vote]
 quorum_bps = 2000 # holds while the owner's share alone exceeds it
 majority = "simple"
