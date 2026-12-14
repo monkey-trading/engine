@@ -17,12 +17,13 @@ use tracing::{error, info, warn};
 use crate::config::EvmCustodySection;
 use crate::custody::chain::BlockLink;
 use crate::custody::evm::{
-    BlockRef, Finality, GovernanceRecord, HeadSupport, RangedDeposits, StakingEvent, VaultDeposit, VaultIdentity,
-    VaultReader, VaultRecord,
+    BlockRef, Finality, GovernanceRecord, HeadSupport, PostedCheckpoint, RangedDeposits, StakingEvent, VaultDeposit,
+    VaultIdentity, VaultReader, VaultRecord,
 };
 use crate::custody::rpc::{InvalidRpcResponse, VaultRpc};
 
 mod calls;
+mod checkpoints;
 mod deposits;
 mod head_half;
 mod posted_head;
@@ -255,6 +256,11 @@ impl<R: VaultReader + Sync> VaultReader for Quorum<R> {
     /// Identical staking event sets, each provider's read pinned to every block's hash (`staking`).
     async fn pinned_staking_events(&self, blocks: &[BlockRef]) -> anyhow::Result<Vec<StakingEvent>> {
         self.hash_pinned_staking_events(blocks).await
+    }
+
+    /// Identical checkpoint event sets over the range, anchored to the hash of its last block (`checkpoints`).
+    async fn checkpoints(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+        self.ranged_checkpoints(from, to).await
     }
 
     /// Identical counts at the same canonical block hash (`deposits`).

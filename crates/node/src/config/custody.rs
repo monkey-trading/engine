@@ -371,7 +371,7 @@ impl NodeConfig {
 /// unless it is on this machine.
 /// Error cases:
 /// - fewer than three, an empty or repeated name, a repeated URL, or plain HTTP to another machine
-pub(super) fn check_providers(providers: &[RpcProviderSection], field: &str) -> anyhow::Result<()> {
+pub(crate) fn check_providers(providers: &[RpcProviderSection], field: &str) -> anyhow::Result<()> {
     if providers.len() < 3 {
         bail!("{field} requires at least three independent RPC providers");
     }

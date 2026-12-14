@@ -1,0 +1,200 @@
+//! What a poll makes of what the chain shows: each posted checkpoint and the posted head judged against the
+//! copy, the alerts raised for what does not hold and resolved when it no longer shows, the signed heads the
+//! stream carried kept, and the progress saved.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use engine_core::eip712::B256;
+use tracing::{error, info, warn};
+
+use crate::custody::Observed;
+use crate::watch::Watcher;
+use crate::watch::chain::WatchChain;
+use crate::watch::check::{Judged, Verdict};
+use crate::watch::state::State;
+
+/// An alert a poll found open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Open {
+    /// A posting the copy holds another root or link for.
+    Differs(Judged),
+    /// A posting whose commands the copy cannot get.
+    Missing(Judged),
+    /// A posted head whose link the copy has passed and no longer retains.
+    Unchecked(Judged),
+    /// A signed head from the stream the copy holds another link for, under this signer epoch.
+    StreamHead(u64),
+    /// The replay refused the operator's log.
+    Refused,
+}
+
+impl<C: WatchChain> Watcher<'_, C> {
+    /// Judges what `observed`, the events scanned so far and the postings still open show against the copy.
+    /// Error cases:
+    /// - the progress cannot be written
+    pub(super) fn judge(&mut self, observed: &Observed) -> anyhow::Result<()> {
+        let now = Instant::now();
+        let mut open = BTreeSet::new();
+        let blocks: BTreeMap<(u64, B256), u64> =
+            self.scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
+        let mut postings: BTreeSet<(u64, B256)> = blocks.keys().copied().collect();
+        postings.extend(observed.latest);
+        postings.extend(self.open_postings.keys().copied());
+        // A match is kept only while its posting is in this pass or open, so settling always finds it.
+        self.matched.retain(|posting| postings.contains(posting));
+        if let Some(why) = self.following.refused() {
+            error!(alert = "watch_replay_refused", "the replay refused the operator's log and following ended: {why}");
+            open.insert(Open::Refused);
+        }
+        if let Some(follower) = self.following.follower() {
+            for posting in &postings {
+                if self.matched.contains(posting) {
+                    continue;
+                }
+                let (seq, root) = *posting;
+                let what = Judged::Checkpoint(seq, root);
+                match self.checks.judge(what, follower, now) {
+                    Verdict::Matches => {
+                        info!(seq, root = %root, "the vault's checkpoint matches the replay");
+                        self.matched.insert(*posting);
+                        self.open_postings.remove(posting);
+                        follower.forget_root(seq);
+                    }
+                    Verdict::Differs { held } => {
+                        let replay = held.map_or_else(
+                            || "none: the copy holds no checkpoint there and had passed it".to_owned(),
+                            |root| root.to_string(),
+                        );
+                        error!(
+                            alert = "watch_root_mismatch", seq, posted_root = %root,
+                            "the vault accepted a checkpoint whose root the replay does not reach: posted {root}, replay {replay}"
+                        );
+                        self.open_postings.entry(*posting).or_insert(blocks.get(posting).copied());
+                        open.insert(Open::Differs(what));
+                    }
+                    Verdict::Missing { from, to } => {
+                        warn!(
+                            alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint",
+                            "the copy cannot get commands {from} to {to}, which a posted checkpoint covers"
+                        );
+                        self.open_postings.entry(*posting).or_insert(blocks.get(posting).copied());
+                        open.insert(Open::Missing(what));
+                    }
+                    Verdict::Waiting | Verdict::Unretained => {}
+                }
+            }
+            if let Some((seq, link)) = observed.head {
+                let what = Judged::Head(seq, link);
+                match self.checks.judge(what, follower, now) {
+                    Verdict::Differs { held } => {
+                        error!(
+                            alert = "watch_head_mismatch", seq, posted_link = %link, source = "log_heads",
+                            "the LogHeads contract holds a head the copy does not: posted {link}, copy {}",
+                            held.map_or_else(|| "none".to_owned(), |link| link.to_string())
+                        );
+                        open.insert(Open::Differs(what));
+                    }
+                    Verdict::Missing { from, to } => {
+                        warn!(
+                            alert = "watch_log_missing", seq, posted = %link, kind = "head",
+                            "the copy cannot get commands {from} to {to}, which a posted log head covers"
+                        );
+                        open.insert(Open::Missing(what));
+                    }
+                    Verdict::Unretained => {
+                        warn!(
+                            alert = "watch_head_unchecked", seq, posted_link = %link,
+                            "the LogHeads contract holds a head the copy has passed and no longer retains the link of"
+                        );
+                        open.insert(Open::Unchecked(what));
+                    }
+                    Verdict::Matches | Verdict::Waiting => {}
+                }
+            }
+            let (signed, status) = self.following.heads(observed.epoch);
+            if let Some(head) = signed {
+                self.heads.keep(&head)?;
+            }
+            if let Err(e) = status {
+                error!(
+                    alert = "watch_head_mismatch",
+                    epoch = observed.epoch,
+                    source = "stream",
+                    "a head the operator signed names a link the copy does not hold: {e:#}"
+                );
+                open.insert(Open::StreamHead(observed.epoch));
+            }
+        }
+        self.checks.retain(|what| match what {
+            Judged::Checkpoint(seq, root) => postings.contains(&(*seq, *root)),
+            Judged::Head(seq, link) => observed.head == Some((*seq, *link)),
+        });
+        self.resolve(open);
+        self.settle(observed)
+    }
+
+    /// Resolves the alerts the last poll had open that this one does not find.
+    fn resolve(&mut self, open: BTreeSet<Open>) {
+        for gone in self.open.difference(&open) {
+            match gone {
+                Open::Differs(Judged::Checkpoint(seq, root)) => {
+                    info!(alert_resolved = "watch_root_mismatch", seq = *seq, posted_root = %root, "the checkpoint is no longer posted");
+                }
+                Open::Differs(Judged::Head(seq, link)) => {
+                    info!(alert_resolved = "watch_head_mismatch", seq = *seq, posted_link = %link, source = "log_heads", "the head is no longer posted");
+                }
+                Open::Missing(Judged::Checkpoint(seq, root)) => {
+                    info!(alert_resolved = "watch_log_missing", seq = *seq, posted = %root, kind = "checkpoint", "the copy holds the commands");
+                }
+                Open::Missing(Judged::Head(seq, link)) => {
+                    info!(alert_resolved = "watch_log_missing", seq = *seq, posted = %link, kind = "head", "the copy holds the commands");
+                }
+                Open::StreamHead(epoch) => {
+                    info!(
+                        alert_resolved = "watch_head_mismatch",
+                        epoch = *epoch,
+                        source = "stream",
+                        "the copy holds the heads' links"
+                    );
+                }
+                Open::Unchecked(Judged::Head(seq, link)) => {
+                    info!(alert_resolved = "watch_head_unchecked", seq = *seq, posted_link = %link, "the head is no longer posted");
+                }
+                Open::Unchecked(Judged::Checkpoint(..)) | Open::Refused => {}
+            }
+        }
+        self.open = open;
+    }
+
+    /// Moves the progress over the finalized blocks whose events all matched or are open, and saves it with the open
+    /// postings it went past.
+    /// Error cases:
+    /// - the progress cannot be written
+    fn settle(&mut self, observed: &Observed) -> anyhow::Result<()> {
+        let (matched, open) = (&self.matched, &self.open_postings);
+        let moved = self.scan.settle(observed.finalized.map(|block| block.number), |event| {
+            let posting = (event.seq, event.root);
+            matched.contains(&posting) || open.contains_key(&posting)
+        });
+        let settled = self.scan.settled_through();
+        // An open posting seen at a block past the progress is found again by the walk; one at or before it is not.
+        let kept: Vec<(u64, B256)> = self
+            .open_postings
+            .iter()
+            .filter(|(_, block)| block.is_none_or(|block| block <= settled))
+            .map(|(posting, _)| *posting)
+            .collect();
+        if moved || kept != self.saved_open {
+            let state = State {
+                chain_id: self.cfg.custody.chain_id,
+                vault: self.cfg.custody.vault.clone(),
+                settled_through: settled,
+                open: kept.clone(),
+            };
+            self.state.save(&state)?;
+            self.saved_open = kept;
+        }
+        Ok(())
+    }
+}

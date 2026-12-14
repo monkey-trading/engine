@@ -1,0 +1,76 @@
+# `engine watch --config config/watch.toml --allow-mock`: follows the operator's log, replays it and pages when a
+# checkpoint the vault accepted, or a head the LogHeads contract holds, does not match the replay. It runs
+# outside the enclave, on a host apart from every trading server, and holds no key of the node's. This file is
+# the development setup against `config/anvil.toml`'s deployment on a local Anvil chain; a real deployment
+# takes its contract addresses, providers and operators from the operator's published watcher config
+# (`ops/runbooks/watcher.md`). Every key is required unless it shows a default; every section rejects unknown keys.
+
+# Where the watcher keeps its copy of the log, the signed heads it has seen and how far it has matched the
+# vault's checkpoints. Keep it across restarts: a start from an empty directory fetches and replays the whole
+# log again.
+data_dir = "data/watch"
+# How often the chain is read: a posting is judged within this and a block of it. Default "5s".
+poll_interval = "1s"
+# How long a posting's commands may be missing from a copy that holds every command the operator has before
+# `watch_log_missing` pages. Default "2m".
+log_grace = "30s"
+# The deployment's LogHeads contract.
+log_heads = "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
+
+# The node's own `[custody]` section: the chain, the vault and three or more independent RPC providers, read
+# as a strict-majority quorum. Only the chain id, the vault, and `[custody.evm]`'s providers, `start_block`,
+# `max_block_range` and `rpc_timeout` are read; the rest is the node's.
+[custody]
+provider = "evm"
+chain_id = 31337
+vault = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
+
+[custody.evm]
+providers = [
+  { name = "local-a", rpc_url = "http://127.0.0.1:8545" },
+  { name = "local-b", rpc_url = "http://127.0.0.1:8546" },
+  { name = "local-c", rpc_url = "http://127.0.0.1:8547" },
+]
+usdc = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+minter = "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"
+finality_tag = "safe"
+withdrawal_finality_tag = "finalized"
+confirmations = 2
+# The vault's deployment block, where the first walk over its checkpoints starts.
+start_block = 0
+max_block_range = 1000
+poll_interval = "200ms"
+rpc_timeout = "5s"
+stall_critical_after = "5m"
+finality_stalled_after = "5m"
+cursor_path = "data/watch/custody-cursor.json"
+
+[follow]
+# The API origin of every operator that may hold the keys; the one serving the vault's signer is followed, and
+# every frame verifies against that signer.
+operators = ["https://127.0.0.1:8080"]
+# Archive mirrors, tried before the operators.
+mirrors = []
+# The id of the operators' ML-DSA-65 key, as `engine verify-attestation` prints it, which the stream's chain
+# points verify under. The alpha deployment, whose releases attest none, sets `alpha_classical = true` instead.
+pq_key_id = "0x0000000000000000000000000000000000000000000000000000000000000000"
+# Accept a self-signed certificate: development only, refused in a production build.
+danger_accept_invalid_certs = true
+
+[logging]
+level = "info"
+
+# The operator listener for `GET /metrics`: keep it off any public interface.
+[metrics]
+listen = "127.0.0.1:9465"
+
+[alerts]
+outbox = { dir = "data/watch-alerts", max_pages = 2048, max_bytes = 16777216, max_age = "1h" }
+# An open alert is asserted at every poll, so this must exceed `poll_interval`.
+episode_quiet = "10m"
+# Where Critical and Warning alerts are posted: the URL comes from the environment variable named. Critical
+# is required unless the watcher runs with `--allow-mock`.
+[alerts.critical]
+url_env = "ENGINE_WATCH_CRITICAL_URL"
+[alerts.warning]
+url_env = "ENGINE_WATCH_WARNING_URL"

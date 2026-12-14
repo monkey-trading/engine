@@ -162,6 +162,7 @@ yet.
 | `engine verify-response`, `engine verify-frames` | Check a signed API response, or a signed stream connection, against the attested key |
 | `engine exit-proof` | Builds, from a published log, the proofs an account needs to recover its funds through the vault's exit |
 | `engine flow-report` | Writes, from a published log, a static JSON report of the fills a research piece's markets drew after it was published, against the fills before it, with each fill's markout at 5 seconds, 1 hour and 1 day |
+| `engine watch` | Follows the operator's log from its archive and its signed stream, replays it, and pages when a checkpoint the vault accepted, or a log head `LogHeads` holds, does not match the replay. Example: `engine watch --config config/watch.toml --allow-mock` |
 | `engine admin`, `engine ct-watch` | The operator's tools, which sign administrative instructions and watch Certificate Transparency logs for a certificate that no attestation names |
 | [`contracts`](contracts/README.md) | The vault, the MONKEY token, staking and the operator registry, as a Foundry project |
 | [`crates/core`](crates/core/README.md) | The engine itself, a deterministic state machine that enforces the trading rules |
@@ -302,6 +303,19 @@ cargo run -p engine-node -- replay --log https://<bucket's public URL>/log/<chai
 ```
 
 `engine exit-proof` takes the same `--log`, `--seq` and `--state-root`.
+
+**The vault's checkpoints.** A checkpoint is only as good as the log behind it. `engine watch` is a
+process that anyone can run, outside any enclave and with no key, that follows the operator's log into
+its own copy, replays it, and compares every checkpoint the vault accepts, and every head `LogHeads`
+holds, with the replay. It raises Critical `watch_root_mismatch` for a posted root that the log does
+not produce. It sends no transaction and starts no challenge yet. Its config names the chain, the
+vault, three or more RPC providers and the operators to follow, as
+[config/watch.toml](config/watch.toml) shows for a local chain, and
+[Running a watcher](ops/runbooks/watcher.md) says what it costs and needs:
+
+```shell
+cargo run -p engine-node -- watch --config watch.toml
+```
 
 **The enclave.** The attestation shows which code holds the signing key.
 

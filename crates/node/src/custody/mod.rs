@@ -55,6 +55,7 @@ mod rpc;
 pub(crate) mod staking;
 mod staking_terms;
 pub(crate) use crate::custody::evm::VaultReader;
+pub(crate) use crate::custody::evm::{BlockRef, PostedCheckpoint};
 pub(crate) use crate::custody::rpc::VaultRpc;
 pub use staking_terms::{ContractTerms, Refused as StakingTermsRefused, StakingTerms};
 mod sizing;
@@ -62,6 +63,8 @@ mod stall;
 pub(crate) mod standby_keys;
 pub(crate) mod sub_accounts;
 pub(crate) use standby_keys::{QuorumBlock, StandbyReader};
+mod watch_reader;
+pub(crate) use watch_reader::{Observed, WatchReader};
 mod watchdog;
 use crate::sequencer::{Request, SignedWithdrawal};
 

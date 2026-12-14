@@ -1,7 +1,7 @@
 # Alerts
 
-This page lists every alert that the trading server and its Certificate Transparency watcher,
-`engine ct-watch`, can raise, with its level, what it means, and where to go. When a page arrives,
+This page lists every alert that the trading server, its Certificate Transparency watcher,
+`engine ct-watch`, and its log watcher, `engine watch`, can raise, with its level, what it means, and where to go. When a page arrives,
 find the alert's name here and follow the runbook that its row names. Commands, configuration keys
 and output call a running trading server a node.
 
@@ -14,6 +14,7 @@ and output call a running trading server a node.
 - [Custody, deposits and screening](#custody-deposits-and-screening)
 - [Checkpoints, collateral and withdrawals](#checkpoints-collateral-and-withdrawals)
 - [Certificates and attestation](#certificates-and-attestation)
+- [Log watcher](#log-watcher)
 - [Operator, release and standby](#operator-release-and-standby)
 - [Seed relay](#seed-relay)
 - [API limits](#api-limits)
@@ -275,6 +276,25 @@ The trading server rebuilds these stores from the log. None of these alerts affe
 | `attestation_unverified` | Critical | `ct-watch` raises this alert. The watcher cannot verify the trading server's attestation. Follow [1. Is the watcher itself healthy?](unattested-certificate.md#1-is-the-watcher-itself-healthy). |
 | `ct_log_unreachable` | Critical | `ct-watch` raises this alert. A followed Certificate Transparency log has not been read to a recent tree head. Follow [1. Is the watcher itself healthy?](unattested-certificate.md#1-is-the-watcher-itself-healthy). |
 | `ct_watch_stopped` | Critical | `ct-watch` raises this alert. The watcher stopped, so the domain is no longer watched. Follow [1. Is the watcher itself healthy?](unattested-certificate.md#1-is-the-watcher-itself-healthy). |
+
+## Log watcher
+
+`engine watch` raises these alerts. [Running a watcher](watcher.md) says how to run one and what each
+alert's steps are. The copy it follows is a standby's, so it can also raise `operator_log_rollback` and
+`standby_backfill_refused`, which [Running as a standby](standby.md) covers, and its custody quorum raises
+`custody_rpc_provider_failed`, `custody_rpc_provider_disagreed` and `custody_rpc_quorum_lost`, which
+[Feed and custody failures](feed-and-custody-failures.md) covers.
+
+| Alert | Level | What it means and what to do |
+| --- | --- | --- |
+| `watch_root_mismatch` | Critical | The vault accepted a checkpoint whose root the watcher's replay does not reach. Treat it as a false checkpoint. Follow [`watch_root_mismatch`](watcher.md#watch_root_mismatch). |
+| `watch_head_mismatch` | Critical | A log head, posted on `LogHeads` or signed on the operator's stream, names a prefix that the watcher's copy does not hold at its seq. Follow [`watch_head_mismatch`](watcher.md#watch_head_mismatch). |
+| `watch_log_missing` | Warning | A posted checkpoint or head names commands that the watcher cannot get, though its copy holds every command the operator has said it has. Follow [`watch_log_missing`](watcher.md#watch_log_missing). |
+| `watch_replay_refused` | Critical | The replay refused an entry that the operator sealed, and the watcher stopped following. Follow [`watch_replay_refused`](watcher.md#watch_replay_refused). |
+| `watch_follow_failed` | Warning | The watcher could not follow an operator for three polls in a row. Follow [`watch_follow_failed`](watcher.md#watch_follow_failed). |
+| `watch_head_unchecked` | Warning | The head `LogHeads` holds is older than the commands whose links the watcher retains, so it cannot be compared. Follow [`watch_head_unchecked`](watcher.md#watch_head_unchecked). |
+| `watch_chain_unreadable` | Critical | The custody providers gave no strict-majority answer for longer than `log_grace`, so nothing the vault posts is being checked. Follow [`watch_chain_unreadable`](watcher.md#watch_chain_unreadable). |
+| `watch_stopped` | Critical | The watcher stopped, so the vault is no longer watched. Follow [`watch_stopped`](watcher.md#watch_stopped). |
 
 ## Operator, release and standby
 

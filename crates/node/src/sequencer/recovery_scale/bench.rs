@@ -200,7 +200,7 @@ fn member_start_bench() {
 
 /// Writes the book's encoding and `RECOVERY_LAUNCH_SECS` of launch flow on it into `dir`, through a node
 /// started as the scenario starts one, which captures no cache in that time.
-fn write(dir: &Path, key: Arc<EnclaveKey>) {
+pub(super) fn write(dir: &Path, key: Arc<EnclaveKey>) {
     std::fs::create_dir_all(dir).expect("the bench's directory");
     let (accounts, launch_secs) = (env("RECOVERY_ACCOUNTS", ACCOUNTS), env("RECOVERY_LAUNCH_SECS", 3_600));
     let counts = NamedCounts { adders: 1, openers: env("RECOVERY_TRADERS", TRADERS), closeouts: 0 };

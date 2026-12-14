@@ -28,8 +28,8 @@ use tracing::debug;
 use crate::config::{EvmCustodySection, FinalityTag, SecretUrl, redact};
 use crate::custody::chain::BlockLink;
 use crate::custody::evm::{
-    BlockRef, Finality, GovernanceRecord, HeadPost, PostedHead, StakingEvent, VaultDeposit, VaultIdentity, VaultReader,
-    VaultRecord,
+    BlockRef, Finality, GovernanceRecord, HeadPost, PostedCheckpoint, PostedHead, StakingEvent, VaultDeposit,
+    VaultIdentity, VaultReader, VaultRecord,
 };
 
 // The vault's ABI, as `contracts/src/Vault.sol` declares it.
@@ -68,6 +68,7 @@ sol! {
     function schedule() external view returns (address);
 }
 
+mod checkpoints;
 mod decode;
 mod heads;
 pub(super) use decode::decode_count;
@@ -358,6 +359,11 @@ impl VaultReader for VaultRpc {
     /// Every event the staking mirror reads over the range, in one log read (`staking`).
     async fn staking_events(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<StakingEvent>> {
         self.ranged_staking_events(from, to.number).await
+    }
+
+    /// Every `CheckpointPosted` event over the range, in one log read (`checkpoints`).
+    async fn checkpoints(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+        self.ranged_checkpoints(from, to.number).await
     }
 
     /// Every event the staking mirror reads, at each block by its hash (`staking`).

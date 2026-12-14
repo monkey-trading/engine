@@ -1,0 +1,137 @@
+//! What a watcher reads of the chain, through the custody quorum: the vault's latest checkpoint, signer and
+//! the posted log head at one block a strict majority agrees on, the vault's `CheckpointPosted` events over a
+//! block range, and the signer of each epoch. The watcher holds no key and posts nothing.
+
+use std::collections::BTreeSet;
+
+use alloy::primitives::{Address, B256};
+use alloy::sol;
+use anyhow::{Context, ensure};
+use engine_core::types::AccountId;
+
+use crate::config::CustodySection;
+use crate::custody::evm::{BlockRef, PostedCheckpoint, VaultReader};
+use crate::custody::quorum::Quorum;
+use crate::custody::rpc::VaultRpc;
+use crate::custody::standby_keys::QuorumBlock;
+use crate::handover::assigned::call;
+use crate::standby_key::chain::AgreedBlock;
+
+// The vault's getters, as `contracts/src/Vault.sol` declares them.
+sol! {
+    function checkpointSigner() external view returns (address);
+    function hasCheckpoint() external view returns (bool);
+    function latestSeq() external view returns (uint64);
+    function latestRoot() external view returns (bytes32);
+    function signerAtEpoch(uint64 epoch) external view returns (address);
+}
+
+/// What one agreed block shows of the vault and the log heads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Observed {
+    /// The agreed block.
+    pub at: BlockRef,
+    /// The block's time, in seconds.
+    pub time: u64,
+    /// The vault's checkpoint signer and its epoch.
+    pub signer: AccountId,
+    pub epoch: u64,
+    /// The vault's latest checkpoint, `(seq, root)`.
+    pub latest: Option<(u64, B256)>,
+    /// The newest head the LogHeads contract holds for the epoch, `(seq, link)`.
+    pub head: Option<(u64, B256)>,
+    /// The highest block a strict majority holds final by the withdrawal finality tag.
+    pub finalized: Option<BlockRef>,
+}
+
+/// The custody providers, read as a quorum for the watcher.
+pub(crate) struct WatchReader<R = VaultRpc> {
+    quorum: Quorum<R>,
+    vault: Address,
+    log_heads: Address,
+    chain_id: u64,
+}
+
+impl WatchReader<VaultRpc> {
+    /// Builds the clients without touching the network; `log_heads` is the LogHeads contract.
+    /// Error cases:
+    /// - EVM custody without its `[custody.evm]` section, fewer than three providers, or `vault` or a client
+    ///   does not parse
+    pub(crate) fn connect(cfg: &CustodySection, log_heads: Address) -> anyhow::Result<Self> {
+        let evm = cfg.evm.as_ref().context("a watcher reads the chain through [custody.evm]")?;
+        let vault: Address = cfg.vault.parse().context("custody.vault")?;
+        let quorum = Quorum::connect(evm, vault)?.named("watch", false);
+        Ok(Self { quorum, vault, log_heads, chain_id: cfg.chain_id })
+    }
+}
+
+impl<R: VaultReader + Send + Sync> WatchReader<R> {
+    /// The vault and log heads at the latest block a strict majority agrees on.
+    /// Error cases:
+    /// - the providers serve another chain or hold no vault, or have no quorum on the block, the head or a
+    ///   call
+    pub(crate) async fn observe(&self) -> anyhow::Result<Observed> {
+        let identity = self.quorum.identity().await?;
+        ensure!(
+            identity.chain_id == self.chain_id,
+            "the custody quorum serves chain {}, not {}",
+            identity.chain_id,
+            self.chain_id
+        );
+        ensure!(identity.token.is_some(), "no vault answers on the custody quorum's chain");
+        let (posted, at) = self.quorum.posted_head(self.log_heads).await?;
+        let block = QuorumBlock::at(&self.quorum, at).await?;
+        let signer = call(&block, "watch_signer", self.vault, checkpointSignerCall {}).await?;
+        let has = call(&block, "watch_has_checkpoint", self.vault, hasCheckpointCall {}).await?;
+        let latest = match has {
+            true => {
+                let seq = call(&block, "watch_latest_seq", self.vault, latestSeqCall {}).await?;
+                let root = call(&block, "watch_latest_root", self.vault, latestRootCall {}).await?;
+                Some((seq, root))
+            }
+            false => None,
+        };
+        let finalized = self.quorum.withdrawal_finality().await?.tagged;
+        Ok(Observed {
+            at,
+            time: block.time(),
+            signer: AccountId(signer.into()),
+            epoch: posted.epoch,
+            latest,
+            head: posted.head,
+            finalized,
+        })
+    }
+
+    /// The vault's `CheckpointPosted` events over blocks `from..=to.number`, in chain order.
+    /// Error cases:
+    /// - the providers have no quorum on the range
+    pub(crate) async fn checkpoints(&self, from: u64, to: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+        self.quorum.checkpoints(from, to).await
+    }
+
+    /// The agreed header of block `number`.
+    /// Error cases:
+    /// - the providers have no quorum on the header
+    pub(crate) async fn block(&self, number: u64) -> anyhow::Result<BlockRef> {
+        let header = crate::custody::quorum::last_header(self.quorum.headers(number, number).await?, number)?;
+        Ok(BlockRef { number, hash: header.hash })
+    }
+
+    /// The signer of each of epochs `1..=epoch` at the agreed block `at`: every key that may have sealed a
+    /// command or signed a checkpoint of this vault's log.
+    /// Error cases:
+    /// - the providers have no quorum on a read
+    pub(crate) async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
+        let block = QuorumBlock::at(&self.quorum, at).await?;
+        let mut signers = BTreeSet::new();
+        for epoch in 1..=epoch {
+            let signer = call(&block, "watch_signer_epoch", self.vault, signerAtEpochCall { epoch }).await?;
+            signers.insert(AccountId(signer.into()));
+        }
+        Ok(signers)
+    }
+}
+
+#[cfg(test)]
+mod tests;

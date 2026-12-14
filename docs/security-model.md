@@ -21,7 +21,7 @@ finding.
   [the seed relay](#the-seed-relay),
   [the log check before withdrawals](#the-log-check-before-withdrawals),
   [liveness and promotion](#liveness-and-promotion), [fault proofs](#fault-proofs),
-  [parameter votes](#parameter-votes)
+  [the log watcher](#the-log-watcher), [parameter votes](#parameter-votes)
 - [Development settings](#development-settings)
 
 The operator runs the trading server, and signs its administrative instructions with the operator's
@@ -2857,6 +2857,47 @@ Known limits:
 - `FaultProof` slashes no self-bond: it only records the fault. From `V110` a self-bond is slashed only by a dispute
   contract of the vault the registry follows, which the launch vault names; the alpha's vault names none.
 - A fault proven before the log recorded the fault proof contract is credited and cuts nothing.
+
+## The log watcher
+
+`engine watch` runs outside any enclave, holds no key of the operator's, and sends no transaction. It
+follows the operator in effect's signed stream and public archive into a copy of the log, as a standby
+does: a frame verifies under the enclave the vault names, with its ML-DSA chain points under the key whose
+id the watcher's config names, and each command must carry the enclave's seal and extend the copy's
+seal chain before the copy takes it. It replays each entry before the copy takes it, reads the vault's
+`CheckpointPosted` events and the `LogHeads` contract's head through three or more RPC providers as a
+strict-majority quorum, and compares each posted root with the root its replay reaches at that seq, and each
+posted head with the copy's cumulative command prefix there. It pages Critical `watch_root_mismatch` and
+`watch_head_mismatch` where they differ, and Warning `watch_log_missing` where a posting names commands the
+copy cannot get. It keeps every signed head the stream carried.
+
+A watcher that is running therefore notices a checkpoint the vault accepted that the published log does not
+produce, whoever signed it, without anyone replaying the log by hand. It pages on a log that does not replay to
+its own checkpoints (`watch_replay_refused`) and on an operator whose log stops extending its copy
+(`operator_log_rollback`).
+
+Known limits:
+
+- It only pages. It proves nothing on chain and starts no challenge, so a page is as fast as the person who
+  reads it: the guardian's pause and retirement are the only response today.
+- A page needs a watcher that is running, a copy that has the log, and providers that tell the truth. A
+  majority of the configured providers that lie about the chain, or a copy fed only by an operator that
+  withholds its log, makes the watcher miss a fault: a copy that cannot get the commands raises only the
+  Warning `watch_log_missing`, after `log_grace`.
+- A history that the signing key publishes and that replays to its own roots is a log like any other: the
+  watcher replays it and finds nothing to compare it with. Whether its inputs, prices and mirrored events
+  are the world's is for the checks the later parts of the watchers' design add.
+- It compares each posted checkpoint with the replay at the checkpoint's own seq, using the log's checkpoint
+  entry or the root the replica takes as it passes the seq. A seq the replay has passed with no entry, and that
+  the watcher was not asked for in time, shows no root, and pages `watch_root_mismatch` naming that.
+- It checks the latest head `LogHeads` holds at each poll, and heads the stream carries. A head the copy has
+  passed by more than 65,536 commands is no longer retained and is not checked.
+- It does not check the mirrored events' counters, the venue prices, or a signed answer or frame, and it keeps
+  only the signed heads.
+- Every start replays the whole copy, which takes hours at a month of launch flow, and the data directory holds
+  the copy on the host that runs it: a host that alters the copy changes what the watcher replays only after a
+  start, since a start replays the copy it holds, and an alteration the seal chain does not continue is
+  refused.
 
 ## Parameter votes
 

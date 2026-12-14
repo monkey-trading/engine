@@ -1,0 +1,112 @@
+//! The watcher's judgments: whether a checkpoint the vault accepted, or a head the LogHeads contract holds,
+//! is one its copy of the log holds too. A posting whose commands the copy has not reached waits, and the wait
+//! counts toward `log_grace` for as long as the copy's tip does not move: an operator's heartbeats naming a head
+//! the copy lacks reset nothing, only commands reaching the copy do.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use engine_core::eip712::B256;
+
+/// What a check of a posted checkpoint or head found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// The copy holds the same root, or link, at that seq.
+    Matches,
+    /// The copy has not reached the seq, and is still taking commands or has not waited `log_grace`.
+    Waiting,
+    /// The copy's tip has not moved toward the seq for `log_grace`.
+    Missing { from: u64, to: u64 },
+    /// The copy reaches the seq and holds another root, or link, or for a root none.
+    Differs { held: Option<B256> },
+    /// The copy has passed the seq and no longer retains what it would say there.
+    Unretained,
+}
+
+/// What the copy shows at a seq.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// The state root, or the cumulative command prefix, after the command at the seq.
+    Is(B256),
+    /// The copy has not reached the seq, and will keep what a check needs when it does.
+    Coming,
+    /// The copy has passed the seq and holds nothing there.
+    Gone,
+}
+
+/// The copy of the log as the checks read it.
+pub(super) trait Held {
+    /// The seq of the copy's last command.
+    fn last_seq(&self) -> Option<u64>;
+
+    /// The seq of the newest command the operator's last signed heartbeat names, if it sent one.
+    fn operator_head(&self) -> Option<u64>;
+
+    /// The state root after the command at `seq`, asked for when it is not reached yet.
+    fn root_at(&mut self, seq: u64) -> Shown;
+
+    /// The cumulative command prefix after the command at `seq`, asked for when it is not reached yet.
+    fn link_at(&mut self, seq: u64) -> Shown;
+}
+
+/// What is judged: a checkpoint's root or a head's link at a seq.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Judged {
+    Checkpoint(u64, B256),
+    Head(u64, B256),
+}
+
+/// The checks and the waits they hold open.
+pub(super) struct Checks {
+    grace: Duration,
+    /// When each posting first found the copy short of its commands at its present tip.
+    waiting: BTreeMap<Judged, (Instant, Option<u64>)>,
+}
+
+impl Checks {
+    /// Checks that page a missing range after `grace`.
+    pub(super) fn new(grace: Duration) -> Self {
+        Self { grace, waiting: BTreeMap::new() }
+    }
+
+    /// Judges `what` against `held`, at `now`.
+    pub(super) fn judge(&mut self, what: Judged, held: &mut impl Held, now: Instant) -> Verdict {
+        let (seq, wanted, shown) = match what {
+            Judged::Checkpoint(seq, root) => (seq, root, held.root_at(seq)),
+            Judged::Head(seq, link) => (seq, link, held.link_at(seq)),
+        };
+        match shown {
+            Shown::Is(found) => {
+                self.waiting.remove(&what);
+                if found == wanted { Verdict::Matches } else { Verdict::Differs { held: Some(found) } }
+            }
+            Shown::Gone => {
+                self.waiting.remove(&what);
+                match what {
+                    Judged::Checkpoint(..) => Verdict::Differs { held: None },
+                    Judged::Head(..) => Verdict::Unretained,
+                }
+            }
+            Shown::Coming => {
+                let tip = held.last_seq();
+                let waited = self.waiting.entry(what).or_insert((now, tip));
+                // A copy that took commands since the last judgment is catching up: its wait starts over, unless
+                // the posting names a seq past the head the operator itself reports, which no catching up reaches.
+                let past_the_operator = held.operator_head().is_some_and(|head| head < seq);
+                if waited.1 != tip && !past_the_operator {
+                    *waited = (now, tip);
+                }
+                if now.duration_since(waited.0) >= self.grace {
+                    Verdict::Missing { from: held.last_seq().map_or(0, |tip| tip + 1), to: seq }
+                } else {
+                    Verdict::Waiting
+                }
+            }
+        }
+    }
+
+    /// Drops every wait that `keep` does not name.
+    pub(super) fn retain(&mut self, keep: impl Fn(&Judged) -> bool) {
+        self.waiting.retain(|what, _| keep(what));
+    }
+}

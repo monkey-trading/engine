@@ -36,6 +36,7 @@ variables and the checks that the other runbooks use.
 | Run a standby, take over after a promotion, or recover when no standby qualifies | [Running as a standby](standby.md) |
 | Run the seed relayer, or act when one of its alerts fires | [Seed relay](seed-relay.md) |
 | Set up the bucket that keeps the public log, or act when one of the archive's alerts fires | [Log archive](log-archive.md) |
+| Run a watcher that checks the vault's checkpoints against the log, or act when one of its alerts fires | [Running a watcher](watcher.md) |
 | Set up an SEV-SNP host, boot the image on it, verify its attestation and measure it there | [SEV-SNP host](sev-snp-host.md) |
 
 ## How the steps are marked

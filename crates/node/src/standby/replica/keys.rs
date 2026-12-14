@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 
-use crate::config::NodeConfig;
+use crate::standby::deployment::Deployed;
 use crate::standby::operator::Followed;
 use crate::standby::operator_key::OperatorKeys;
 use crate::standby::replica::Follower;
@@ -22,7 +22,7 @@ impl Follower {
     /// - the read takes longer than `budget`, or `until` ends it
     pub(super) async fn signer(
         &mut self,
-        cfg: &NodeConfig,
+        cfg: &impl Deployed,
         followed: &Followed,
         (budget, until): (Duration, Option<tokio::sync::watch::Receiver<bool>>),
     ) -> anyhow::Result<engine_wire::Signer> {

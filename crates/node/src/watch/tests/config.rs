@@ -1,0 +1,59 @@
+//! The watcher's config.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::watch::WatchConfig;
+
+/// Mints each edited config's own scratch directory, since the tests run side by side.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The dev config the repository ships.
+fn dev_config() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/watch.toml")
+}
+
+#[test]
+fn the_dev_config_loads_and_plain_http_to_an_operator_needs_a_mock_run() {
+    WatchConfig::load(&dev_config(), true).expect("the dev config loads with --allow-mock");
+    let dir = crate::test_support::scratch_dir("watch-config-http");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text =
+        std::fs::read_to_string(dev_config()).unwrap().replace("https://127.0.0.1:8080", "http://127.0.0.1:8080");
+    let path = dir.join("watch.toml");
+    std::fs::write(&path, text).unwrap();
+    assert!(WatchConfig::load(&path, true).is_ok(), "loopback HTTP is for a mock run");
+    let refused = WatchConfig::load(&path, false).unwrap_err();
+    assert!(format!("{refused:#}").contains("must be https"), "refused as {refused:#}");
+}
+
+/// The dev config's text with `from` replaced by `to`.
+fn edited(from: &str, to: &str) -> (PathBuf, String) {
+    let text = std::fs::read_to_string(dev_config()).unwrap();
+    assert!(text.contains(from), "the dev config has no {from:?}");
+    let dir = crate::test_support::scratch_dir(&format!("watch-config-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    (dir.join("watch.toml"), text.replace(from, to))
+}
+
+fn refusal(from: &str, to: &str) -> String {
+    let (path, text) = edited(from, to);
+    std::fs::write(&path, text).unwrap();
+    format!("{:#}", WatchConfig::load(&path, true).unwrap_err())
+}
+
+#[test]
+fn a_config_that_cannot_page_or_cannot_follow_is_refused() {
+    let unknown = refusal("\npq_key_id = ", "\nno_such_key = ");
+    assert!(unknown.contains("no_such_key"), "unknown keys are refused: {unknown}");
+    assert!(refusal("poll_interval = \"1s\"", "poll_interval = \"0s\"").contains("must be positive"));
+    assert!(refusal("episode_quiet = \"10m\"", "episode_quiet = \"1s\"").contains("episode_quiet"));
+    assert!(refusal("operators = [", "operators = []\n# [").contains("names no operator"));
+    assert!(refusal("provider = \"evm\"", "provider = \"mock\"").contains("evm"));
+}
+
+#[test]
+fn the_key_to_follow_with_is_named_once() {
+    let both = refusal("[follow]", "[follow]\nalpha_classical = true");
+    assert!(both.contains("not both"), "refused as {both}");
+}

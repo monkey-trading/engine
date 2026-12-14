@@ -1,0 +1,66 @@
+//! The state roots a watcher asks the replica for at seqs of its choosing: a posted checkpoint may name a command
+//! the copy holds no checkpoint entry for, and the state after it is only there as the replay passes it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use engine_core::eip712::B256;
+
+use crate::sequencer::replay::LiveReplay;
+
+/// The state roots a watcher asks the replica for at seqs of its choosing.
+#[derive(Default)]
+pub(super) struct Rooted {
+    pub(super) wanted: BTreeSet<u64>,
+    pub(super) taken: BTreeMap<u64, B256>,
+}
+
+impl LiveReplay {
+    /// Has the replica take the state root after the command at `seq` as it passes it, for a posted checkpoint
+    /// the copy may hold no entry for. A seq the replica is at takes it now. `false` for one it has passed, whose
+    /// state is gone unless a checkpoint entry at `seq` holds its root (`root_at`).
+    pub(crate) fn want_root(&mut self, seq: u64) -> bool {
+        match self.last_seq() {
+            Some(last) if last == seq => {
+                self.take_root(seq);
+                true
+            }
+            Some(last) if last > seq => false,
+            _ => {
+                self.rooted.wanted.insert(seq);
+                true
+            }
+        }
+    }
+
+    /// Keeps the link and checkpoint at `seq` (`keep`) and takes the state root after its command as the replica
+    /// passes it, for a seq a posting names whose checkpoint entry the copy may not hold.
+    pub(crate) fn keep_rooted(&mut self, seq: u64) {
+        self.keep(seq);
+        self.rooted.wanted.insert(seq);
+    }
+
+    /// The root `want_root` or `keep_rooted` took at `seq`, never a checkpoint entry's.
+    #[cfg(test)]
+    pub(crate) fn taken_root(&self, seq: u64) -> Option<B256> {
+        self.rooted.taken.get(&seq).copied()
+    }
+
+    /// The state root after the command at `seq`: the root a checkpoint entry of the copy holds there, whose
+    /// replay checked it, or the one `want_root` took.
+    pub(crate) fn root_at(&self, seq: u64) -> Option<B256> {
+        let entry = self.checkpoint_at(seq).and_then(|checkpoint| checkpoint.root.parse().ok());
+        entry.or_else(|| self.rooted.taken.get(&seq).copied())
+    }
+
+    /// Drops the root taken at `seq`, once judged.
+    pub(crate) fn forget_root(&mut self, seq: u64) {
+        self.rooted.taken.remove(&seq);
+        self.rooted.wanted.remove(&seq);
+    }
+
+    /// Takes the state root as the entries applied so far leave it, as the command at `seq`'s.
+    pub(super) fn take_root(&mut self, seq: u64) {
+        let root = B256::from(self.replay.engine.state_root());
+        self.rooted.taken.insert(seq, root);
+    }
+}

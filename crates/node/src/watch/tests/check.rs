@@ -1,0 +1,144 @@
+//! The judgments, against a copy that shows what a test says.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use engine_core::eip712::B256;
+
+use crate::watch::check::{Checks, Held, Judged, Shown, Verdict};
+
+const GRACE: Duration = Duration::from_secs(60);
+
+/// A copy that shows a root and a link at some seqs, is current or not, and has its tip.
+#[derive(Default)]
+struct Copy {
+    tip: Option<u64>,
+    operator_head: Option<u64>,
+    roots: BTreeMap<u64, B256>,
+    links: BTreeMap<u64, B256>,
+}
+
+impl Held for Copy {
+    fn last_seq(&self) -> Option<u64> {
+        self.tip
+    }
+
+    fn operator_head(&self) -> Option<u64> {
+        self.operator_head
+    }
+
+    fn root_at(&mut self, seq: u64) -> Shown {
+        shown(self.tip, self.roots.get(&seq), seq)
+    }
+
+    fn link_at(&mut self, seq: u64) -> Shown {
+        shown(self.tip, self.links.get(&seq), seq)
+    }
+}
+
+fn shown(tip: Option<u64>, held: Option<&B256>, seq: u64) -> Shown {
+    match (held, tip) {
+        (Some(held), _) => Shown::Is(*held),
+        (None, Some(tip)) if tip >= seq => Shown::Gone,
+        (None, _) => Shown::Coming,
+    }
+}
+
+fn hash(byte: u8) -> B256 {
+    B256::from([byte; 32])
+}
+
+#[test]
+fn a_root_the_copy_holds_matches_and_another_differs() {
+    let mut copy = Copy { tip: Some(10), roots: [(5, hash(1))].into(), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let now = Instant::now();
+    assert_eq!(checks.judge(Judged::Checkpoint(5, hash(1)), &mut copy, now), Verdict::Matches);
+    assert_eq!(
+        checks.judge(Judged::Checkpoint(5, hash(2)), &mut copy, now),
+        Verdict::Differs { held: Some(hash(1)) },
+        "a posted root the replay does not reach"
+    );
+}
+
+#[test]
+fn a_seq_the_copy_passed_with_no_root_there_differs_with_nothing_held() {
+    let mut copy = Copy { tip: Some(10), ..Copy::default() };
+    let verdict = Checks::new(GRACE).judge(Judged::Checkpoint(7, hash(1)), &mut copy, Instant::now());
+    assert_eq!(verdict, Verdict::Differs { held: None });
+}
+
+#[test]
+fn a_head_the_copy_holds_matches_and_one_it_holds_another_link_for_differs() {
+    let mut copy = Copy { tip: Some(10), links: [(8, hash(3))].into(), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let now = Instant::now();
+    assert_eq!(checks.judge(Judged::Head(8, hash(3)), &mut copy, now), Verdict::Matches);
+    assert_eq!(checks.judge(Judged::Head(8, hash(4)), &mut copy, now), Verdict::Differs { held: Some(hash(3)) });
+}
+
+#[test]
+fn a_head_whose_link_the_copy_no_longer_retains_is_neither_matched_nor_a_mismatch() {
+    let mut copy = Copy { tip: Some(100_000), ..Copy::default() };
+    let verdict = Checks::new(GRACE).judge(Judged::Head(8, hash(3)), &mut copy, Instant::now());
+    assert_eq!(verdict, Verdict::Unretained);
+}
+
+#[test]
+fn a_wait_for_a_posting_that_is_no_longer_posted_is_dropped() {
+    let mut copy = Copy { tip: Some(3), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let gone = Judged::Checkpoint(9, hash(1));
+    checks.judge(gone, &mut copy, start);
+    checks.retain(|what| *what != gone);
+    // Posted again later, it waits from its new sighting, not from the first.
+    assert_eq!(checks.judge(gone, &mut copy, start + GRACE), Verdict::Waiting);
+}
+
+#[test]
+fn commands_the_copy_cannot_get_are_missing_only_after_the_grace() {
+    let mut copy = Copy { tip: Some(3), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(9, hash(1));
+    assert_eq!(checks.judge(what, &mut copy, start), Verdict::Waiting);
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE - Duration::from_secs(1)), Verdict::Waiting);
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 4, to: 9 });
+}
+
+#[test]
+fn a_copy_that_keeps_taking_commands_toward_the_seq_starts_its_wait_over_and_one_that_stalls_does_not() {
+    let mut copy = Copy { tip: Some(3), operator_head: Some(50), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(9, hash(1));
+    checks.judge(what, &mut copy, start);
+    copy.tip = Some(4);
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Waiting, "a copy that moved is catching up");
+    assert_eq!(
+        checks.judge(what, &mut copy, start + GRACE * 2),
+        Verdict::Missing { from: 5, to: 9 },
+        "a copy that stood still for the grace is not"
+    );
+}
+
+#[test]
+fn heartbeats_naming_a_head_past_the_copy_do_not_hold_a_posting_the_operator_cannot_have_covered() {
+    // The operator's own heartbeat names a head below the posted seq: no catching up reaches it, whatever the copy takes.
+    let mut copy = Copy { tip: Some(3), operator_head: Some(5), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(9, hash(1));
+    checks.judge(what, &mut copy, start);
+    copy.tip = Some(5);
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 6, to: 9 });
+}
+
+#[test]
+fn an_empty_copy_names_the_range_from_the_first_command() {
+    let mut copy = Copy { tip: None, ..Copy::default() };
+    let mut checks = Checks::new(Duration::ZERO);
+    let verdict = checks.judge(Judged::Head(4, hash(1)), &mut copy, Instant::now());
+    assert_eq!(verdict, Verdict::Missing { from: 0, to: 4 });
+}

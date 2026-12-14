@@ -54,6 +54,7 @@ mod snapshot_archive;
 mod snapshot_start;
 #[cfg(test)]
 mod tests;
+mod watch_bench;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

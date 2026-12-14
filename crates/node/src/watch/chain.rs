@@ -1,0 +1,118 @@
+//! What the watcher reads of the chain, and how it walks the vault's `CheckpointPosted` events: a pass reads
+//! the blocks after the last one every event of which matched, window by window, and the events of the blocks
+//! the chain has not finalized are read again on the next pass, so a reorganisation drops what it undid.
+
+use std::collections::BTreeSet;
+
+use anyhow::Context;
+use engine_core::types::AccountId;
+
+use crate::custody::{BlockRef, Observed, PostedCheckpoint, VaultReader, WatchReader};
+
+/// The most windows one poll reads while it catches up on the vault's history.
+pub(super) const MAX_WINDOWS_PER_POLL: usize = 16;
+
+/// The chain reads the watcher makes, each at a block a strict majority of the custody providers agrees on.
+pub(crate) trait WatchChain {
+    /// The vault and log heads at the latest agreed block.
+    /// Error cases:
+    /// - the providers have no quorum, or serve another chain
+    async fn observe(&self) -> anyhow::Result<Observed>;
+
+    /// The vault's `CheckpointPosted` events over blocks `from..=to`, where `agreed` is the block the last read
+    /// agreed on, at or above `to`.
+    /// Error cases:
+    /// - the providers have no quorum on the range
+    async fn checkpoints(&self, from: u64, to: u64, agreed: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>>;
+
+    /// Every signer of epochs `1..=epoch` at the agreed block `at`.
+    /// Error cases:
+    /// - the providers have no quorum on a read
+    async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>>;
+}
+
+impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
+    /// See `WatchReader::observe`.
+    async fn observe(&self) -> anyhow::Result<Observed> {
+        WatchReader::observe(self).await
+    }
+
+    /// The window read, bound to the hash of its last block.
+    async fn checkpoints(&self, from: u64, to: u64, agreed: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+        let end = if to == agreed.number { agreed } else { self.block(to).await? };
+        WatchReader::checkpoints(self, from, end).await
+    }
+
+    /// See `WatchReader::signers`.
+    async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
+        WatchReader::signers(self, at, epoch).await
+    }
+}
+
+/// The walk over the vault's posted checkpoints.
+pub(super) struct Scan {
+    /// The last block before which every event matched and that the chain had finalized: a restart's start.
+    settled_through: u64,
+    /// The last block this pass has read, and the block it reads through.
+    walked: u64,
+    target: u64,
+    /// The events of the blocks after `settled_through` up to `walked`, in chain order.
+    events: Vec<PostedCheckpoint>,
+}
+
+impl Scan {
+    /// A walk whose first pass starts after block `settled_through`.
+    pub(super) fn after(settled_through: u64) -> Self {
+        Self { settled_through, walked: settled_through, target: settled_through, events: Vec::new() }
+    }
+
+    /// The last block before which every event matched.
+    pub(super) fn settled_through(&self) -> u64 {
+        self.settled_through
+    }
+
+    /// The events this pass has read.
+    pub(super) fn events(&self) -> &[PostedCheckpoint] {
+        &self.events
+    }
+
+    /// Whether the pass has read every block it set out to.
+    pub(super) fn pass_done(&self) -> bool {
+        self.walked >= self.target
+    }
+
+    /// Reads on, `range` blocks and at most `MAX_WINDOWS_PER_POLL` windows at a time, through the block the pass
+    /// set out for, which is the latest agreed block `at` when a pass starts: a pass that has read its last block
+    /// starts again after `settled_through`, so the blocks the chain has not finalized are read again.
+    /// Error cases:
+    /// - a window cannot be read
+    pub(super) async fn read(&mut self, chain: &impl WatchChain, at: BlockRef, range: u64) -> anyhow::Result<()> {
+        if self.pass_done() {
+            self.walked = self.settled_through;
+            self.target = at.number.max(self.settled_through);
+            self.events.clear();
+        }
+        for _ in 0..MAX_WINDOWS_PER_POLL {
+            if self.pass_done() {
+                break;
+            }
+            let from = self.walked + 1;
+            let to = self.target.min(from.saturating_add(range - 1));
+            let window = chain.checkpoints(from, to, at).await.with_context(|| format!("blocks {from} to {to}"))?;
+            self.events.extend(window);
+            self.walked = to;
+        }
+        Ok(())
+    }
+
+    /// Advances `settled_through` over the blocks that are final, read, and hold only events `matched` accepts;
+    /// whether it moved.
+    pub(super) fn settle(&mut self, finalized: Option<u64>, matched: impl Fn(&PostedCheckpoint) -> bool) -> bool {
+        let readable = self.walked.min(finalized.unwrap_or(0));
+        let first_open = self.events.iter().filter(|event| !matched(event)).map(|event| event.block).min();
+        let through = first_open.map_or(readable, |block| block.saturating_sub(1).min(readable));
+        let moved = through > self.settled_through;
+        self.settled_through = self.settled_through.max(through);
+        moved
+    }
+}

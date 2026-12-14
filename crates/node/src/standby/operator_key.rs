@@ -44,6 +44,7 @@ use crate::handover::quorum::namedOperatorCall;
 use crate::liveness::chain::LivenessDomain;
 use crate::liveness::operator::PeerChecks;
 use crate::liveness::unowned::head_release;
+use crate::standby::deployment::Deployed;
 use crate::standby::{Followed, node_client};
 use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_owner, signerEpochCall};
 use crate::tee::MOCK_QUOTE_MARKER;
@@ -162,11 +163,14 @@ impl OperatorKeys {
     /// - by name: the served key's id is not `[standby].pq_key_id`, or the bundle does not bind it to the
     ///   followed enclave
     /// - by attestation: the chain cannot be read, or a check fails (see `Attested::key`)
-    pub(crate) async fn signer(&mut self, cfg: &NodeConfig, followed: &Followed) -> anyhow::Result<Signer> {
+    pub(crate) async fn signer(&mut self, cfg: &impl Deployed, followed: &Followed) -> anyhow::Result<Signer> {
         let key = match &mut self.source {
             Source::Classical => return Ok(Signer::classical_only(followed.enclave.0)),
             Source::Named(id) => named_key(followed, *id).await?,
-            Source::Attested(attested) => attested.key(cfg, followed).await?,
+            Source::Attested(attested) => {
+                let node = cfg.node().context("a key read through the chain needs the node's own config")?;
+                attested.key(node, followed).await?
+            }
             #[cfg(test)]
             Source::Fixed(key, delay) => {
                 tokio::time::sleep(*delay).await;

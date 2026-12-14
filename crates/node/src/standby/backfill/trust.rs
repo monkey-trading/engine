@@ -16,14 +16,14 @@ use crate::sequencer::{Expected, Identities};
 use crate::standby::operator::{Followed, copy_signers};
 
 /// What a check of the copy trusts.
-pub(in crate::standby) struct Trust {
+pub(crate) struct Trust {
     /// The keys every checkpoint, typed withdrawal and command seal must be one of (`operator::copy_signers`).
-    pub signers: BTreeSet<AccountId>,
+    pub(crate) signers: BTreeSet<AccountId>,
     /// The daily snapshot the check goes on from, whose checkpoint the copy holds; none for a check of the whole
     /// copy.
-    pub start: Option<Signed>,
+    pub(crate) start: Option<Signed>,
     /// What the check expects of the followed operator's ML-DSA key, from the standby's config (`identities`).
-    pub identities: Identities,
+    pub(crate) identities: Identities,
 }
 
 /// What a standby's replays of its copy expect of `operator`'s ML-DSA key, from `[standby]` and never from the copy:
