@@ -52,7 +52,7 @@ impl Exchange {
     }
 
     /// The successor's side, binding the latest assignment the shared reader shows.
-    async fn take_bound(&self) -> anyhow::Result<KeyStore> {
+    pub(super) async fn take_bound(&self) -> anyhow::Result<KeyStore> {
         self.take_signed(Some(&self.requester())).await
     }
 
@@ -67,7 +67,8 @@ impl Exchange {
             finalized: self.finalized.clone(),
         };
         let sealer = MockSealer { launch_digest: UPGRADE };
-        let assignments: Arc<dyn crate::handover::assigned::Assignments> = self.assignments.clone();
+        let assignments: Arc<dyn crate::handover::assigned::Assignments> =
+            Arc::new(crate::handover::assigned::Retrying(self.assignments.clone()));
         let parts =
             (&sealer as &dyn crate::tee::sealing::Sealer, &MockAttestor as &dyn crate::tee::Attestor, requester);
         crate::handover::take_with(

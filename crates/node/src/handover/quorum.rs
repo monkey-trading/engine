@@ -7,6 +7,8 @@
 //! `checkpoint_endpoint_disagrees`. Where the latest agreed block's assignment already names the release
 //! (`predecessor::assignment`), the endpoint's reads can only refuse.
 
+use std::sync::Arc;
+
 use alloy::primitives::Address;
 use alloy::sol;
 use anyhow::{Context, ensure};
@@ -16,6 +18,7 @@ use futures_util::future::BoxFuture;
 use tracing::{info, warn};
 
 use crate::checkpoints::{CheckpointChain, CurrentRelease, Observation, ScheduledTurn};
+use crate::custody::until_answered;
 use crate::handover::assigned::call;
 use crate::handover::turns::named_generation;
 use crate::liveness::chain::rotationStateCall;
@@ -93,6 +96,36 @@ pub(crate) trait ReleaseQuorum: Send + Sync {
         at: &'a Observation,
         candidate: AccountId,
     ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>>;
+}
+
+/// A `ReleaseQuorum` that reads again while the custody providers answer too few to agree
+/// (`until_answered`), as `assigned::retrying` does for the latest assignment. A disagreement, or a loss that
+/// outlasts the bound, still fails the read.
+pub(crate) struct Retrying(pub Arc<dyn ReleaseQuorum>);
+
+/// The custody quorum's reads for a take, made again as `Retrying` says.
+/// Error cases:
+/// - the custody section is malformed or names fewer than three providers
+pub(crate) fn reader(cfg: &crate::config::CustodySection) -> anyhow::Result<Arc<dyn ReleaseQuorum>> {
+    Ok(Arc::new(Retrying(Arc::new(crate::custody::ReleaseReader::connect(cfg)?))))
+}
+
+impl ReleaseQuorum for Retrying {
+    fn held<'a>(&'a self, at: &'a Observation, now_ms: Option<Millis>) -> BoxFuture<'a, anyhow::Result<Held>> {
+        Box::pin(until_answered(move || self.0.held(at, now_ms)))
+    }
+
+    fn rotation<'a>(&'a self, at: &'a Observation) -> BoxFuture<'a, anyhow::Result<(bool, bool)>> {
+        Box::pin(until_answered(move || self.0.rotation(at)))
+    }
+
+    fn promotable<'a>(
+        &'a self,
+        at: &'a Observation,
+        candidate: AccountId,
+    ) -> BoxFuture<'a, anyhow::Result<Option<AccountId>>> {
+        Box::pin(until_answered(move || self.0.promotable(at, candidate)))
+    }
 }
 
 impl From<&ScheduledTurn> for TurnFacts {

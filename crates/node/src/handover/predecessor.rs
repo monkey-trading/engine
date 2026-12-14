@@ -145,8 +145,8 @@ impl Predecessor {
             retained: std::sync::Mutex::new(None),
             retained_operator: std::sync::Mutex::new(None),
             tail_evidence: Default::default(),
-            assignments: crate::handover::assigned::for_config(cfg, "handover_assignments")?,
-            quorum: Arc::new(crate::custody::ReleaseReader::connect(&cfg.custody)?),
+            assignments: crate::handover::assigned::for_config_retrying(cfg, "handover_assignments")?,
+            quorum: crate::handover::quorum::reader(&cfg.custody)?,
             admission_pq: asks_admission_pq(cfg)?,
         }))
     }
