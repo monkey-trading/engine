@@ -62,7 +62,8 @@ pub(crate) async fn read_on<R: VaultReader + Sync>(
     .await
     .context("reading the minter")?;
     let [monkey] = &answers[..] else { bail!("one call answers one value") };
-    let monkey = monkeyCall::abi_decode_returns(monkey).context("the minter's address holds no minter")?;
+    let monkey = monkeyCall::abi_decode_returns(monkey)
+        .with_context(|| format!("the minter's address holds no minter at final block {}", block.number))?;
     let start = quorum
         .call_or_revert_as("minter_emissions_start", block, minter, emissionsStartCall {}.abi_encode().into())
         .await

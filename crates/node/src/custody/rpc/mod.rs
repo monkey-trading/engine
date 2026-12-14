@@ -296,7 +296,8 @@ impl VaultReader for VaultRpc {
         self.deadline("eth_call", async {
             match self.client.request::<_, Bytes>("eth_call", (request, BlockId::hash_canonical(at.hash))).await {
                 Ok(out) => Ok(Some(out)),
-                // A contract with no such function and no fallback reverts, with no data.
+                // A contract with no such function and no fallback reverts, with no data; a provider that
+                // lacks the block, or any other failure, is an error.
                 Err(RpcError::ErrorResp(payload)) if payload.message.contains("revert") => Ok(None),
                 Err(error) => Err(error),
             }
