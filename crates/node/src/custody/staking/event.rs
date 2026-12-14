@@ -10,7 +10,7 @@ use engine_core::staking::StakeSlash;
 use engine_core::turns::{RegistryRotationSet, RegistryTurn, SetMember, TurnReason};
 use engine_core::types::{AccountId, Millis};
 
-/// One mirrorable event: from the staking contract, a stake or an unstake the cooldown has passed;
+/// One mirrorable event: from the staking contract, a stake, an unstake the cooldown has passed or a slash;
 /// from the operator registry, a rotation switch or an election; from its schedule, a set or a turn;
 /// from the vote contract, a passed proposal; from the fault proof contract, a proven fault.
 #[derive(Clone, Debug, PartialEq)]

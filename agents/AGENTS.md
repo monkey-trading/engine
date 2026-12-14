@@ -946,8 +946,8 @@ an index: load only the rule whose hint matches the current action.
   engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
   `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
   `src/OperatorRegistry.sol`
-  deploys the staking contract and `src/TurnHolding.sol`, which walks the turns for `holdsTurn`, qualifies a
-  candidate by the self-bond `Staking` locks now, and elects the operator key: candidates register a self-bond, admin
+  deploys the staking contract and `src/TurnHolding.sol` (which walks the turns for `holdsTurn`); the registry
+  qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a self-bond, admin
   key, API hostname, handover endpoint and release — the registration carrying the admin key's
   EIP-712 authorization of the candidate, so a key is registered only for a candidate it
   authorized — and move to another release the timelock approved for them (`setRelease`, how the

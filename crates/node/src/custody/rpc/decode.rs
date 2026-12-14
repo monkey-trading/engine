@@ -54,7 +54,8 @@ impl VaultRpc {
         Ok(VaultDeposit { block, block_hash, tx_hash, log_index, id, beneficiary, units, payer })
     }
 
-    /// A staking or registry event's fields; a staking event's `account` is its only indexed topic.
+    /// A staking or registry event's fields; a staking event's `account` is its first indexed topic, and a `Slashed`
+    /// also indexes its `slasher`.
     /// Error cases:
     /// - the log is removed, comes from neither configured contract, lacks its position, or does
     ///   not decode

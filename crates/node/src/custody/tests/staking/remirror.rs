@@ -48,7 +48,8 @@ async fn while_the_stakes_are_mirrored_again_only_the_staking_contracts_events_m
 }
 
 /// From `V110` a slash is one of the staking contract's own events: mirrored again, it lowers the stake as the
-/// source's did, so the stakes reach the source's total, while the registry's events in the same window still wait.
+/// source's did, so the stakes reach the source's total, while the registry's events in the same window neither
+/// mirror nor hold it.
 #[tokio::test]
 async fn while_the_stakes_are_mirrored_again_a_slash_mirrors_with_them() {
     let dir = scratch("staking-remirror-slash");

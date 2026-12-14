@@ -1416,8 +1416,8 @@ Known limits:
 
 - The staking contract keeps each staker's delegations as amounts, to at most 128 candidates, more than the
   registry lists. An unstake or a slash larger than the staker's undelegated stake reduces every delegation in one
-  transaction; the bound keeps that to about 2.2 million gas, under a tenth of Arbitrum One's block gas limit, so no
-  staker can make its stake too costly to slash.
+  transaction; the bound keeps that to about 3.4 million gas at most, when it empties every delegation, under a fifth
+  of Arbitrum One's block gas limit, so no staker can make its stake too costly to slash.
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash, and anyone may
   release what they reserved, but a slash they had not finished is lost. A dispute open at a move slashes nothing.
 - Reservations are exclusive: stake one vote reserved does not count again for another vote until it is released.

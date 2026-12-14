@@ -290,43 +290,63 @@ contract StakeSlashingTest is SlashingTest {
     }
 
     /// A slash, and an unstake, of an account that holds the most delegations it may reduces every one of them well
-    /// within Arbitrum's block gas limit, so no account can make its stake or its self-bond too costly to slash.
+    /// within Arbitrum's block gas limit, so no account can make its stake or its self-bond too costly to slash. Each
+    /// call that empties every delegation, its costliest case, stays under a fifth of the limit.
     function test_ASlashOfTheMostDelegationsFitsInABlock() public {
         uint256 max = staking.MAX_DELEGATIONS();
+        address emptied = makeAddr("emptied");
         // Every unit delegated, so each call reduces every delegation.
         _candidate(candidateA, max * 10e18, 1);
-        _stake(staker, max * 2e18);
-        vm.startPrank(candidateA);
-        for (uint256 i = 0; i < max; ++i) {
-            staking.delegate(_candidateAt(i), 10e18);
-        }
-        vm.stopPrank();
-        vm.startPrank(staker);
-        for (uint256 i = 0; i < max; ++i) {
-            staking.delegate(_candidateAt(i), 2e18);
-        }
-        vm.stopPrank();
+        _delegateEvenly(candidateA, max, 10e18);
+        _delegateEvenly(staker, max, 2e18);
+        _delegateEvenly(emptied, max, 2e18);
         assertEq(votes.reserve(candidateA, type(uint256).max), max * 10e18);
+        assertEq(votes.reserve(emptied, type(uint256).max), max * 2e18);
 
-        vm.cool(address(staking));
-        faults.slashBond(candidateA, type(uint256).max, recipient);
-        uint256 bondGas = vm.lastCallGas().gasTotalUsed;
-        vm.cool(address(staking));
-        votes.slash(candidateA, staking.reservations(address(votes), candidateA) / 2, recipient);
-        uint256 voteGas = vm.lastCallGas().gasTotalUsed;
-        vm.cool(address(staking));
+        // Calls that reduce every delegation and empty none.
+        uint256 bondGas =
+            _gas(address(faults), abi.encodeCall(faults.slashBond, (candidateA, type(uint256).max, recipient)));
+        uint256 reservation = staking.reservations(address(votes), candidateA);
+        uint256 voteGas = _gas(address(votes), abi.encodeCall(votes.slash, (candidateA, reservation / 2, recipient)));
         vm.prank(staker);
-        staking.startUnstake(max * 1e18);
-        uint256 unstakeGas = vm.lastCallGas().gasTotalUsed;
+        uint256 unstakeGas = _gas(address(staking), abi.encodeCall(staking.startUnstake, (max * 1e18)));
+        assertEq(staking.delegationsOf(candidateA).length, max);
+        assertEq(staking.delegationsOf(staker).length, max);
+        // Calls that empty every delegation.
+        uint256 emptyingVoteGas = _gas(address(votes), abi.encodeCall(votes.slash, (emptied, max * 2e18, recipient)));
+        vm.prank(staker);
+        uint256 emptyingUnstakeGas = _gas(address(staking), abi.encodeCall(staking.startUnstake, (max * 1e18)));
+        assertEq(staking.delegationsOf(emptied).length, 0);
+        assertEq(staking.delegationsOf(staker).length, 0);
+
         console.log("slashBond gas over the most delegations:", bondGas);
         console.log("slash gas over the most delegations:", voteGas);
         console.log("startUnstake gas over the most delegations:", unstakeGas);
-        assertEq(staking.delegationsOf(candidateA).length, max);
-        assertEq(staking.delegationsOf(staker).length, max);
-        // Each within a fifth of the gas Arbitrum One allows a block.
-        assertLt(bondGas, ARBITRUM_BLOCK_GAS / 5);
-        assertLt(voteGas, ARBITRUM_BLOCK_GAS / 5);
-        assertLt(unstakeGas, ARBITRUM_BLOCK_GAS / 5);
+        console.log("slash gas emptying the most delegations:", emptyingVoteGas);
+        console.log("startUnstake gas emptying the most delegations:", emptyingUnstakeGas);
+        uint256[5] memory costs = [bondGas, voteGas, unstakeGas, emptyingVoteGas, emptyingUnstakeGas];
+        for (uint256 i = 0; i < costs.length; ++i) {
+            assertLt(costs[i], ARBITRUM_BLOCK_GAS / 5);
+        }
+    }
+
+    /// @dev Stakes `max` times `each` for `account` and delegates `each` to each of `max` candidates.
+    function _delegateEvenly(address account, uint256 max, uint256 each) private {
+        if (staking.stakes(account) == 0) _stake(account, max * each);
+        vm.startPrank(account);
+        for (uint256 i = 0; i < max; ++i) {
+            staking.delegate(_candidateAt(i), each);
+        }
+        vm.stopPrank();
+    }
+
+    /// @dev The gas, before refunds, of calling `target` with `data` from storage cooled as a new transaction finds it,
+    /// under any prank already set.
+    function _gas(address target, bytes memory data) private returns (uint256) {
+        vm.cool(address(staking));
+        (bool ok,) = target.call(data);
+        assertTrue(ok, "the call succeeds");
+        return vm.lastCallGas().gasTotalUsed;
     }
 
     function _candidateAt(uint256 i) private pure returns (address) {
