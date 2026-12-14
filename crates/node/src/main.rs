@@ -261,7 +261,6 @@ enum Cmd {
     /// verified attestation of the node names, and alert on it. Run it outside the enclave, on a
     /// host independent of the node's.
     CtWatch(CtWatchArgs),
-    /// Follow the operator's log, replay it, and page when a checkpoint the vault accepted does not match it.
     Watch(engine_node::watch::WatchArgs),
 }
 
