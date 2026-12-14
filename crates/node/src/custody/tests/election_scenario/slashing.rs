@@ -1,10 +1,11 @@
 //! The slashing dev scenario on a local Anvil: the registry follows a stand-in vault that names a test dispute
-//! contract. Holders stake and delegate, a trader starts an unstake, the registry elects a candidate, and the dispute
-//! contract slashes part of the trader's pending unstake and stake from its reservation, then the elected member's
-//! whole self-bond. The custody watcher mirrors each `Slashed` into the real sequencer: the account read and
-//! `/v1/monkey` show the lower stake, the next epoch close distributes on it, the contracts' counts and running
-//! hashes read back as the definition the engine shares builds them from the events, `Staking`'s history gives the
-//! trader's weight before the slash, and the log replays.
+//! contract. Holders stake and delegate to a registered member, a trader starts an unstake and rotation turns on;
+//! the dispute contract slashes part of the trader's pending unstake and stake from its reservation, then the
+//! member's whole self-bond, after which the member no longer qualifies. The node names the operator's ML-DSA-65 key,
+//! so its log runs the latest version, and the custody watcher mirrors each `Slashed` into the real sequencer: the
+//! account read and `/v1/monkey` show the lower stake, the next epoch close distributes on it, the contracts' counts
+//! and running hashes read back as the definition the engine shares builds them from the events, `Staking`'s history
+//! gives the trader's weight before the slash, and the log replays.
 
 use std::sync::Arc;
 
@@ -16,13 +17,14 @@ use axum::http::StatusCode;
 use engine_core::emissions::TokenUnits;
 use engine_core::event::Event;
 use engine_core::inputs::InputRecord;
-use engine_core::types::{AccountId, Millis, Side};
+use engine_core::protocol::ProtocolVersion;
+use engine_core::types::{AccountId, Side};
 use k256::ecdsa::SigningKey;
 
 use super::chain::{Chain, delegateCall, setRotationCall, startUnstakeCall};
 use super::node::Node;
 use super::operator_share::{TRADER_KEY, declare, excess_of, next_epoch, round_trip};
-use super::{DIGEST_B, ELECTION_CLOSE_SECS, address, monkey};
+use super::{DIGEST_B, address, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::sequencer::replay_path;
 use crate::tee::EnclaveKey;
@@ -59,7 +61,9 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     let trader_key = SigningKey::from_slice(&hex::decode(TRADER_KEY).unwrap()).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
     let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
+    chain.hybrid_operator = true;
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;
+    assert_eq!(node.query(|e| e.protocol_version()).await, ProtocolVersion::LATEST);
     let [owner, a, b, trader, recipient] =
         [chain.accounts[0], chain.accounts[2], chain.accounts[3], chain.accounts[5], chain.accounts[6]];
     let (member, client, holder) = (AccountId(b.into()), AccountId(trader.into()), AccountId(a.into()));
@@ -82,8 +86,8 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     chain.govern(vec![setCustodyCall { vault_: stand_in, schedule_: Address::ZERO }.abi_encode()]).await;
     chain.send(owner, stand_in, nameCall { account: dispute, named: true }.abi_encode()).await;
 
-    // 3. Three holders stake and delegate to b, which registers with a 2,000 MONKEY self-bond; the trader starts
-    //    an unstake of 8,000 and the close elects b.
+    // 3. Three holders stake and delegate to b, which registers with a 2,000 MONKEY self-bond and qualifies; the
+    //    trader starts an unstake of 8,000, and rotation turns on, so the operator in office takes a fifth of a close.
     for (account, amount) in [(a, 30_000), (b, 40_000), (trader, 20_000)] {
         chain.stake(account, monkey(amount)).await;
     }
@@ -96,17 +100,11 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     chain.send(trader, chain.staking, startUnstakeCall { amount: monkey(8_000) }.abi_encode()).await;
     chain.govern(vec![setRotationCall { enabled: true }.abi_encode()]).await;
     node.wait("rotation to mirror on", |e| e.operator_election().rotation_enabled).await;
-    node.advance_to((ELECTION_CLOSE_SECS as Millis + 60) * 1000).await;
-    chain.close_epoch_at(ELECTION_CLOSE_SECS).await;
-    node.wait("the election to mirror", move |e| {
-        e.operator_election().last.is_some_and(|last| last.candidate == member)
-    })
-    .await;
     assert!(chain.view(chain.registry, isEligibleCall { candidate: b }).await);
 
     // 4. The dispute contract reserves the trader's 20,000 and slashes 10,000 of it: the 8,000 pending, then 2,000 of
-    //    the stake, from its delegation to b; it releases the rest. Then it slashes b's whole self-bond, whatever
-    //    is reserved, and b no longer qualifies.
+    //    the stake, from its delegation to b; it releases the rest. Then it slashes b's whole self-bond for a fault,
+    //    whatever is reserved, and b no longer qualifies.
     let before = chain.provider.request::<_, alloy::primitives::U64>("eth_blockNumber", ()).await.unwrap().to::<u64>();
     chain.send(owner, dispute, reserveCall { account: trader, amount: monkey(20_000) }.abi_encode()).await;
     chain.send(owner, dispute, slashCall { account: trader, amount: monkey(10_000), recipient }.abi_encode()).await;

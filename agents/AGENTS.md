@@ -1456,9 +1456,10 @@ an index: load only the rule whose hint matches the current action.
   leaf registers and pays through the vault's exit; then, from `V50`, an election taking effect halfway
   through an epoch splits the share between the outgoing and incoming candidates, each claimed;
   `dev-stake-slashing.sh`, the stake slashing scenario on Anvil, from `V110`: the registry follows a stand-in vault
-  naming a test dispute contract, holders stake and delegate, a trader starts an unstake, the registry elects a
-  candidate, and the dispute contract slashes the trader's pending unstake and part of its stake from its reservation
-  and the elected member's whole self-bond, which leaves it unqualified; the custody watcher mirrors both, the account
+  naming a test dispute contract, holders stake and delegate to a registered member, a trader starts an unstake and
+  rotation turns on, and the dispute contract slashes the trader's pending unstake and part of its stake from its
+  reservation and the member's whole self-bond, which leaves it unqualified; the node names the operator's ML-DSA-65
+  key, so its log runs the latest version (`Chain::hybrid_operator`), and the custody watcher mirrors both, the account
   read and `/v1/monkey` show the lower stake, the next close distributes on it, the contracts' counts and running
   hashes read back as `engine_core::inputs` builds them from their logs, `Staking`'s history gives the trader's weight
   before the slash, and the log replays;

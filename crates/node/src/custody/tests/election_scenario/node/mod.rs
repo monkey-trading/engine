@@ -182,7 +182,7 @@ impl Node {
                 None,
             ),
         };
-        let mut cfg = setup::scenario_config();
+        let mut cfg = if chain.hybrid_operator { crate::test_support::dev_config() } else { setup::scenario_config() };
         cfg.custody.provider = CustodyProvider::Evm;
         cfg.custody.vault = format!("{:#x}", chain.vault);
         let mut operator = Operator { vault: AccountId(chain.vault.into()), ..cfg.operator().unwrap() };
