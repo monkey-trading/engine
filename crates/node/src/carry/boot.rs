@@ -21,7 +21,7 @@ use anyhow::{Context, anyhow, bail};
 use engine_core::Engine;
 use engine_core::carry::{CarryPart, CarrySource};
 use engine_core::emissions::EmissionSchedule;
-use engine_core::types::AccountId;
+use engine_core::types::{AccountId, Millis};
 use tracing::{error, info, warn};
 
 use crate::carry::chain::{self, MoveContracts, MoveState};
@@ -206,13 +206,7 @@ pub(crate) async fn carried_parts(
     let (state, file) = hold(read_chain, (&expected, &contracts), &carry.file, recheck).await.inspect_err(refused)?;
     let at = state.source_checkpoint.ok_or_else(|| anyhow!("held until the source vault holds a checkpoint"))?;
     check_source(&file, at, &expected).inspect_err(refused)?;
-    let cmds = carried_genesis_commands(&cfg.genesis, &file.parts);
-    let now = clock.now_ms();
-    let engine = check_carried_genesis_at(&cfg.client_auth()?, cfg.operator()?, cmds, now).inspect_err(refused)?;
-    check_finished(&engine, &file).inspect_err(refused)?;
-    if let Some(minter) = minter_schedule {
-        check_recorded(minter, engine.emissions()).inspect_err(refused)?;
-    }
+    check_carried_parts(cfg, &file, minter_schedule, clock.now_ms())?;
     info!(
         seq = file.source.seq,
         root = %file.source.root,
@@ -223,6 +217,30 @@ pub(crate) async fn carried_parts(
         "genesis carries the source's state"
     );
     Ok(file.parts)
+}
+
+/// Checks that the genesis carrying `file`'s parts applies in full on a scratch engine stamped at `now`, carries from
+/// `file`'s source, and records `minter_schedule`, the minter's emission schedule, when the node reads one.
+/// Error cases:
+/// - the config gives no client auth or operator
+/// - the genesis does not apply in full at `now`, carries from another source, or records another emission budget
+///   or start (alert `carry_refused`)
+pub(crate) fn check_carried_parts(
+    cfg: &NodeConfig,
+    file: &CarryFile,
+    minter_schedule: Option<EmissionSchedule>,
+    now: Millis,
+) -> anyhow::Result<()> {
+    let cmds = carried_genesis_commands(&cfg.genesis, &file.parts);
+    let (auth, operator) = (cfg.client_auth()?, cfg.operator()?);
+    let checked = check_carried_genesis_at(&auth, operator, cmds, now).and_then(|engine| {
+        check_finished(&engine, file)?;
+        match minter_schedule {
+            Some(minter) => check_recorded(minter, engine.emissions()),
+            None => Ok(()),
+        }
+    });
+    checked.inspect_err(|e| error!(alert = "carry_refused", "refusing to carry state into genesis: {e:#}"))
 }
 
 /// Checks that the scratch engine a carried genesis ran on, which finished its carry

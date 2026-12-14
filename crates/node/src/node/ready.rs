@@ -1,6 +1,6 @@
 //! What a member's start reads before it connects for its turn's tail (#593): its sealed
 //! certificate, the registry's rotation switch, the checkpoint setup at the vault's finalized checkpoint with its anchor checked
-//! against the replica, the MONKEY emission budget and the staking config's match with the staking contract, the
+//! against the replica, the minter's emission schedule and the staking config's match with the staking contract, the
 //! schedule's governance record, the posted log heads, the generation the turn's
 //! keys are sealed in (a promotion's carried turn too), and a trusted time sample; the schedule's
 //! reassignments its own log check reads are read beside them (`member/turn/open.rs`, `member/promoted.rs`).
@@ -101,7 +101,7 @@ impl Ready {
     /// - the registry's rotation switch is off, or names another API hostname (see `check_rotation`)
     /// - the checkpoint setup fails, the replica does not retain the vault's finalized checkpoint, or
     ///   the vault does not authenticate it (see `Poster::startup`)
-    /// - the emission budget cannot be read or differs from the log's (see `emission_preflight`)
+    /// - the minter's emission schedule cannot be read or differs from the log's (see `emission_preflight`)
     /// - the posted log heads cannot be read, or no trusted time sample can be taken
     pub(crate) async fn read(
         cfg: &NodeConfig,

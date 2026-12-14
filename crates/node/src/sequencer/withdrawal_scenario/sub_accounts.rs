@@ -94,6 +94,8 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
         let events = order(&node.client, &owner, account, Side::Buy, qty).await?;
         ensure!(events.iter().any(|event| matches!(event, Event::Fill(fill) if fill.account == account)), "{events:?}");
     }
+    // The close-out the price makes falls in emission period 0, once it has begun.
+    sleep(Duration::from_millis(u64::try_from(schedule.start_ms - now_ms()).unwrap_or(0))).await;
     node.services.set_price(92);
     node.client.wait_mark(92).await?;
     let position = |read: &Value| read["positions"]["1"]["qty"].as_str().map(str::to_owned);
@@ -197,7 +199,7 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     std::fs::create_dir_all(&dir)?;
     let config = dir.join("node.toml");
     ensure!(!config.exists(), "scenario needs a fresh artifact directory: {}", dir.display());
-    let chain = Chain::start(&dir).await?;
+    let mut chain = Chain::start(&dir).await?;
     let address = chain.deploy(chain.deployer, "SubAccountFactory.sol/SubAccountFactory.json", &[]).await?;
     let init_code_hash = chain.read(address, cloneInitCodeHashCall {}).await?;
     timeout(LOADED_WAIT, async {
@@ -216,6 +218,9 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
         Pins { factory: keccak256(code(address).await?), implementation: keccak256(code(implementation).await?) };
     let domain = eip712::domain(31337, AccountId(chain.vault.into()));
     let services = Services::start(&chain.url, chain.mining.clone(), domain).await?;
+    // The minter this scenario's node reads, its emission start past the two node starts below, each bounded by
+    // `LOADED_WAIT`, so the start has not passed when the scenario initialises the engine's emissions at it.
+    chain.deploy_minter(2 * LOADED_WAIT).await?;
     let (api, metrics) = (free_port()?, free_port()?);
     write_config(&config, &dir, api, metrics, &chain, &services, |_| Ok(()))?;
     let client = Client::new(api, chain.vault)?;
@@ -268,8 +273,7 @@ async fn refused(node: &mut Node, factory: &SubAccountFactory, other: Pins, name
 }
 
 /// Has the timelock point the minter at the vault, then starts MONKEY emissions at the minter's start and period
-/// budget, signed by the dev operator key through the admin route, and waits for the start, so the losses that
-/// follow fall in period 0; the schedule.
+/// budget, signed by the dev operator key through the admin route; the schedule.
 /// Error cases:
 /// - governance fails, the minter's start has passed, or the node refuses the schedule
 async fn start_emissions(node: &Node) -> anyhow::Result<EmissionSchedule> {
@@ -286,7 +290,6 @@ async fn start_emissions(node: &Node) -> anyhow::Result<EmissionSchedule> {
     let request = admin::sign(&key, &operator, AdminCommand::InitEmissions(schedule), nonce, now_ms() + 60_000);
     let events = node.client.post("/v1/admin", &request).await?;
     ensure!(events.last() == Some(&Event::AdminApplied), "starting emissions: {events:?}");
-    sleep(Duration::from_millis(u64::try_from(start_ms - now_ms()).unwrap_or(0))).await;
     Ok(schedule)
 }
 

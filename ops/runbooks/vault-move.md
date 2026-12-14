@@ -130,9 +130,12 @@ schedule, so both must be the alpha's `init-emissions` values.
 
 **If it fails:** if MONKEY's minter is any other address, do not deploy the alpha. The move could
 not keep MONKEY. If the minter's budget or start is not the file's, deploy the contracts again with
-the file's values before the alpha starts, from step 3 of
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts): a new minter means a new token,
-and so a new registry and, as the vault takes its registry only once, a new vault.
+the file's values before the alpha starts, from step 2 of
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) on, from a deployer key that has
+sent nothing so each address is planned again: a new minter means a new token, and so a new registry
+and staking contract and, as the vault takes its registry only once, a new vault and every contract
+that names the vault, the registry or the schedule, as
+[Replace staging's contracts](deploy-and-rollback.md#staging) lists them.
 
 ## Prepare the launch
 

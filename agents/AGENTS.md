@@ -426,7 +426,7 @@ an index: load only the rule whose hint matches the current action.
   following this vault, and Critical `carry_refused` at once, nothing written, unless the registry is the one the source
   vault reads, the staking contract is the one it deployed and the minter mints that contract's token (each read of the
   chain, held or not), or later unless the file names the source vault's last accepted checkpoint, its totals are what its parts carry, and its
-  genesis applies in full at the minter's emission budget, at the start's time and again at the stamp it takes, the
+  genesis applies in full at the minter's emission schedule, at the start's time and again at the stamp it takes, the
   schedule's governance record read again once the hold ends, as before it; every
   start refuses a log whose carried source is not the config's, a member refuses such a copy before it takes a
   turn's keys or registers its standby key (over its open copy, or the operator's archived genesis while it holds none, `carry/archive.rs`), and a whole-log take before it confirms the handover), `engine replay --carry-source` (`carry/replay.rs`: the source log's signed
@@ -919,7 +919,7 @@ an index: load only the rule whose hint matches the current action.
   entitlement, proven against a `claimRoot` of the vault the timelock named (`setVault`: a vault under the
   same timelock, moved to another only once the guardian has retired the current one's signer), less what it already minted
   the account across every vault it followed (`test/MonkeyMinter.t.sol`, `test/MonkeyMinterMove.t.sol`
-  and `test/MonkeyMinterInvariant.t.sol`), refusing (`PastReleased`) a claim that takes the token's supply past
+  and `test/MonkeyMinterInvariant.t.sol`), refusing (`PastReleased`) a claim that takes the total it has minted (`totalClaimed`) past
   `released(block.timestamp)`, the budgets of the periods ended by then, which `test/MonkeyMinterReleased.t.sol`
   holds to the engine's `crates/core/tests/fixtures/emissions_released.json`. `src/Staking.sol` holds
   MONKEY staked for USDC distributions, enforces the unstake cooldown — the constructor refuses a

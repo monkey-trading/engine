@@ -32,9 +32,23 @@ pub(super) async fn emission_preflight<R: CheckpointChain>(
         None => Err(anyhow!("checkpoint custody is not EVM")),
     }
     .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))?;
-    check_recorded(minter, recorded)
-        .inspect_err(|e| error!(alert = "emission_schedule_mismatch", "refusing to serve: {e:#}"))?;
+    held_schedule(Some(minter), recorded)?;
     Ok(minter)
+}
+
+/// `held`, the schedule a member's start read from the minter before it connected (`Ready`), once the log's recorded
+/// schedule, which the start's catch-up and tail may have added since, matches it, with no read of the chain.
+/// Error cases:
+/// - the log records emissions with another period budget or start (alert `emission_schedule_mismatch`)
+pub(super) fn held_schedule(
+    held: Option<EmissionSchedule>,
+    recorded: Option<&Emissions>,
+) -> anyhow::Result<Option<EmissionSchedule>> {
+    if let Some(minter) = held {
+        check_recorded(minter, recorded)
+            .inspect_err(|e| error!(alert = "emission_schedule_mismatch", "refusing to serve: {e:#}"))?;
+    }
+    Ok(held)
 }
 
 /// Refuses a log that records, or a config whose genesis would record, a staking config with another
@@ -162,7 +176,7 @@ pub(crate) async fn governance_preflight(reader: Option<&RecordReader>) -> anyho
     Ok(Some(record))
 }
 
-/// The emission period budget and the staking terms the API checks emission schedules and
+/// The minter's emission schedule and the staking terms the API checks emission schedules and
 /// `InitStaking` against, after refusing a `log` or genesis that records others, and, with a vote or fault
 /// proof contract configured, where the schedule's governance record is published to the sequencer, seeded
 /// with the one read now. A member's start read the contract's terms and the record before it connected
@@ -178,9 +192,10 @@ pub(super) async fn chain_terms(
     setup: Option<&Setup>,
     log: &ReplayedLog,
 ) -> anyhow::Result<(Option<EmissionSchedule>, Option<StakingTerms>, Option<watch::Sender<GovernanceRecord>>)> {
-    // The API also refuses an emission schedule other than the minter's.
+    // The API also refuses an emission schedule other than the minter's. A member's start read the minter before it
+    // connected (`ready`), and checks the final log against it without another read.
     let minter_schedule = match (ready, setup) {
-        (Some(ready), _) => ready.minter_schedule,
+        (Some(ready), _) => held_schedule(ready.minter_schedule, log.emissions())?,
         (None, Some(setup)) => Some(emission_preflight(cfg, &setup.poster, log.emissions()).await?),
         (None, None) => None,
     };

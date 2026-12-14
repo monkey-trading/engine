@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use engine_core::carry::CarryPart;
 use engine_core::command::{Command, Sequenced};
+use engine_core::emissions::EmissionSchedule;
 use engine_core::staking::StakingCheckpoint;
 use engine_core::types::AccountId;
 
@@ -36,6 +37,14 @@ pub(super) fn pre_run(parts: &[CarryPart]) -> engine_core::Engine {
 
 /// `pre_run`, stamped at `ts`, with staking from a day in.
 fn pre_run_at(parts: &[CarryPart], ts: engine_core::types::Millis) -> anyhow::Result<engine_core::Engine> {
+    let cfg = staking_from_a_day_in();
+    let cmds = crate::sequencer::carried_genesis_commands(&cfg.genesis, parts);
+    let (auth, operator) = (cfg.client_auth().unwrap(), cfg.operator().unwrap());
+    crate::sequencer::genesis::check_carried_genesis_at(&auth, operator, cmds, ts)
+}
+
+/// The dev config, its genesis initialising staking from a day in.
+fn staking_from_a_day_in() -> crate::config::NodeConfig {
     let mut cfg = crate::test_support::dev_config();
     cfg.genesis.staking = Some(engine_core::staking::StakingConfig {
         liquidity_floor: engine_core::Fixed::from_int(1),
@@ -43,9 +52,31 @@ fn pre_run_at(parts: &[CarryPart], ts: engine_core::types::Millis) -> anyhow::Re
         start_ms: 86_400_000,
         cooldown_ms: 3 * 86_400_000,
     });
-    let cmds = crate::sequencer::carried_genesis_commands(&cfg.genesis, parts);
-    let (auth, operator) = (cfg.client_auth().unwrap(), cfg.operator().unwrap());
-    crate::sequencer::genesis::check_carried_genesis_at(&auth, operator, cmds, ts)
+    cfg
+}
+
+/// A start carries the source's emission schedule only when it is the minter's, to the millisecond and the base
+/// unit, and refuses any other under Critical `carry_refused`.
+#[test]
+fn a_carried_emission_schedule_must_be_the_minters() {
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    let (cfg, file) = (staking_from_a_day_in(), build(Path::new(CARRIED), None).unwrap());
+    let carried = pre_run(&file.parts).emissions().expect("the source initialised emissions").schedule;
+    boot::check_carried_parts(&cfg, &file, Some(carried), 0).unwrap();
+    boot::check_carried_parts(&cfg, &file, None, 0).unwrap();
+    assert!(alerts.try_recv().is_err(), "the minter's schedule raises nothing");
+
+    let budget = |units| engine_core::emissions::TokenUnits(units);
+    for minter in [
+        EmissionSchedule { start_ms: carried.start_ms + 1, ..carried },
+        EmissionSchedule { start_ms: carried.start_ms - 1, ..carried },
+        EmissionSchedule { period_budget: budget(carried.period_budget.0 + 1), ..carried },
+    ] {
+        let refused = boot::check_carried_parts(&cfg, &file, Some(minter), 0).unwrap_err();
+        assert!(format!("{refused:#}").contains("differs from the minter's"), "{refused:#}");
+        let alert = alerts.try_recv().expect("a mismatch raises Critical");
+        assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("carry_refused", "ERROR"));
+    }
 }
 
 #[test]

@@ -49,8 +49,8 @@ use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::
 ///   client auth or operator, or whose genesis did not apply in full, is not the config's, or is one
 ///   no current config can give), connecting custody, or binding a listener fails
 /// - the engine would reject a genesis command
-/// - with checkpoints configured, the minter's MONKEY cap cannot be read, or it was derived from
-///   another emission period budget than the one the log records
+/// - with checkpoints configured, the minter's emission schedule cannot be read, or the log records another
+///   period budget or start
 /// - with a staking contract configured, it cannot be read, the configured registry did not deploy it, or the log
 ///   or genesis records another epoch or cooldown than it holds (see `preflight::staking_preflight`)
 /// - with a vote or fault proof contract configured, the schedule's governance record cannot be read or names

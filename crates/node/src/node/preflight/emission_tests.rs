@@ -1,6 +1,8 @@
 //! Startup refuses a log whose emission schedule differs from the configured minter's, its period budget or its
 //! start, and a minter that cannot be read, with a Critical alert for each.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use alloy::primitives::Address;
@@ -11,7 +13,7 @@ use engine_core::types::AccountId;
 use crate::checkpoints::{CheckpointChain, Poster, VaultState, View};
 use crate::config::NodeConfig;
 use crate::log::{Checkpoint, CheckpointDomain};
-use crate::node::preflight::emission_preflight;
+use crate::node::preflight::{emission_preflight, held_schedule};
 use crate::test_support::{ANVIL_CONFIG, capture_alerts, dev_config};
 
 /// A chain on which `minter` was deployed with the schedule, or cannot be read; the preflight must ask for that
@@ -19,6 +21,7 @@ use crate::test_support::{ANVIL_CONFIG, capture_alerts, dev_config};
 struct MinterChain {
     minter: Address,
     schedule: Option<EmissionSchedule>,
+    reads: Arc<AtomicUsize>,
 }
 
 impl CheckpointChain for MinterChain {
@@ -32,6 +35,7 @@ impl CheckpointChain for MinterChain {
 
     async fn minter_schedule(&self, minter: Address) -> anyhow::Result<EmissionSchedule> {
         assert_eq!(minter, self.minter, "the preflight reads the configured minter");
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.schedule.ok_or_else(|| anyhow!("the minter has no MONKEY token"))
     }
 }
@@ -71,6 +75,35 @@ async fn startup_refuses_another_schedule_than_the_minters_and_an_unreadable_min
     assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("checkpoint_startup_failed", "ERROR"));
 }
 
+/// A member's start reads the minter while its replica records no emissions yet, and keeps the schedule: an
+/// `InitEmissions` its catch-up or tail adds after that read is checked against it, with no other read and the same
+/// alert.
+#[tokio::test]
+async fn a_schedule_the_tail_adds_is_checked_against_the_one_read_before() {
+    let (_guard, mut alerts) = capture_alerts();
+    let cfg = evm_config();
+    let poster = poster(&cfg, Some(schedule(600_000, 7)));
+    let held = emission_preflight(&cfg, &poster, None).await.unwrap();
+    assert_eq!(poster.chain.reads.load(Ordering::SeqCst), 1);
+    let recorded = |schedule| Emissions { schedule, period: 0, entitled: TokenUnits(0), cancelled: TokenUnits(0) };
+
+    assert_eq!(held_schedule(Some(held), None).unwrap(), Some(held));
+    assert_eq!(held_schedule(Some(held), Some(&recorded(schedule(600_000, 7)))).unwrap(), Some(held));
+    assert!(alerts.try_recv().is_err(), "the minter's schedule raises nothing");
+    for (logged, reason) in [
+        (schedule(600_001, 7), "start 600001 ms differs from the minter's 600000 ms"),
+        (schedule(600_000, 6), "6 differs from the minter's 7"),
+    ] {
+        let refused = held_schedule(Some(held), Some(&recorded(logged))).unwrap_err();
+        assert!(refused.to_string().contains(reason), "{refused:#}");
+        let alert = alerts.try_recv().expect("a mismatch raises Critical");
+        assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("emission_schedule_mismatch", "ERROR"));
+    }
+    assert_eq!(poster.chain.reads.load(Ordering::SeqCst), 1, "the check of the final log read the minter again");
+    // A start that read no minter, as without `[checkpoints]`, holds nothing to compare.
+    assert_eq!(held_schedule(None, Some(&recorded(schedule(0, 1)))).unwrap(), None);
+}
+
 #[tokio::test]
 async fn startup_refuses_checkpoints_without_a_minter_to_read() {
     let (_guard, mut alerts) = capture_alerts();
@@ -93,7 +126,7 @@ fn evm_config() -> NodeConfig {
 fn poster(cfg: &NodeConfig, schedule: Option<EmissionSchedule>) -> Poster<MinterChain> {
     let minter = cfg.custody.evm.as_ref().unwrap().minter;
     Poster {
-        chain: MinterChain { minter, schedule },
+        chain: MinterChain { minter, schedule, reads: Arc::default() },
         registry: None,
         domain: CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) },
         signer: AccountId([1; 20]),

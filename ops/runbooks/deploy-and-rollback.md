@@ -424,7 +424,8 @@ again before the registry records it.**
    `stale_after`. **The placeholder must be an address whose private key nobody holds.** Until the
    enclave's address replaces it, the placeholder is the only key whose checkpoints the vault accepts,
    so a key for it could post a root of its own, pay itself any USDC deposited, and, once the minter
-   follows the vault, mint MONKEY up to the cap. Derive it from a public phrase, so that nobody can
+   follows the vault, mint the MONKEY the schedule has released and no claim has minted. Derive it
+   from a public phrase, so that nobody can
    have chosen it with a key:
 
    ```shell
@@ -932,9 +933,13 @@ Before step 1, complete and check each of the following:
    **If `$START` passes before this instruction is sequenced,** the engine refuses it as before its
    sequenced time, and the trading server refuses every other start, so emissions cannot start on
    this deployment. Stop and call the owner. Emissions then start only from a new deployment at a new
-   `start`: a new minter means a new MONKEY token, so a new `OperatorRegistry` and staking contract,
-   and, as the vault takes its registry only once, a new vault, with a release configuration that
-   names them all.
+   `start`, as [Replace staging's contracts](#staging) describes for staging: a new minter means a new
+   MONKEY token, so a new `OperatorRegistry` and staking contract, and, as the vault takes its
+   registry only once, a new vault and every contract that names the vault, the registry or the
+   schedule. Deploy them from step 2 of [Deploy the contracts](#deploy-the-contracts) on, from a
+   deployer key that has sent nothing so each address is planned again, and the rotation contracts
+   after them; name them in a new release configuration; and start the trading server on new data and
+   log disks, with a fresh log for the new vault.
 
 10. **Record the staking configuration,** with the same `$START`.
 
@@ -1272,7 +1277,7 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
    staging's own `$START` in place of the file's `start` in the minter's deployment: a whole hour far
-   enough ahead to finish this step and sign sub-step 6's instructions before it. A
+   enough ahead to reach and sign sub-step 6's instructions before it. A
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
    1. Give the registry staging's parameters, as its constructor's parameters or later through the

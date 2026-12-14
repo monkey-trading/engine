@@ -39,7 +39,7 @@ pub struct EvmCustodySection {
     /// The USDC contract the vault must hold; the watcher checks it on every poll.
     pub usdc: Address,
     /// The `MonkeyMinter` that mints MONKEY against the vault's checkpoints. With `[checkpoints]`, the
-    /// node reads the emission period budget from its token's cap.
+    /// node reads the emission period budget from its token's cap, and its emission start.
     pub minter: Address,
     /// Trading credit follows this tag, less `confirmations`; production requires `latest`.
     /// Earlier protocols use this tag as the sole final-deposit rule.
