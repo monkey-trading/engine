@@ -289,7 +289,7 @@ impl Sequencer {
             }
         };
         let journal =
-            journal::Journal::recovered(&key, previous, cover.last_command(), (cover.head(), cover.after_head()))?;
+            journal::Journal::recovered(&key, previous, cover.last_command(&own), (cover.head(), cover.after_head()))?;
         let mut sequencer = Self {
             legacy_deposits,
             legacy_approvals,

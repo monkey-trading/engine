@@ -239,6 +239,33 @@ impl KeyStore {
         Release { launch_digest: self.platform.launch_digest, config_sha256: self.config_sha256 }
     }
 
+    /// The enclave addresses of the keys this release sealed in `dir`, in every generation, this code running the
+    /// config whose SHA-256 is `config_sha256`: the keys this node held as the operator; none when there is no `dir`.
+    /// Error cases:
+    /// - the directory cannot be listed, or a file of this release's does not open (`open`)
+    pub fn sealed_enclaves(
+        dir: &Path,
+        sealer: &dyn Sealer,
+        config_sha256: [u8; 32],
+    ) -> anyhow::Result<std::collections::BTreeSet<engine_core::types::AccountId>> {
+        let release = Release { launch_digest: sealer.platform()?.launch_digest, config_sha256 };
+        let prefix = format!("{}-", hex::encode(release.id()));
+        let mut enclaves = std::collections::BTreeSet::new();
+        let files = match std::fs::read_dir(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(enclaves),
+            files => files.with_context(|| format!("listing {}", dir.display()))?,
+        };
+        for file in files {
+            let name = file?.file_name().to_string_lossy().into_owned();
+            let generation = name.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix(".sealed.json"));
+            let Some(generation) = generation.and_then(|generation| generation.parse::<u64>().ok()) else { continue };
+            if let Some(store) = Self::open(dir, sealer, config_sha256, generation)? {
+                enclaves.insert(engine_core::types::AccountId(store.keys().enclave_key()?.address()));
+            }
+        }
+        Ok(enclaves)
+    }
+
     /// The vault's generation of the release the keys are sealed in.
     pub fn generation(&self) -> u64 {
         self.lock().generation

@@ -419,9 +419,11 @@ impl Cover {
         self.clean
     }
 
-    /// The last command the replay took since the last checkpoint and the last seal, which the next seal names.
-    pub(crate) fn last_command(&self) -> Option<Sealable> {
-        self.held.back().filter(|held| held.known_prefix).map(|held| held.command)
+    /// The last command the replay took since the last checkpoint and the last seal, which the next seal names, when
+    /// `sealer` sealed it: a seal names only its own signer's command, so a promoted key's first seals never name the
+    /// outgoing signer's last one.
+    pub(crate) fn last_command(&self, sealer: &AccountId) -> Option<Sealable> {
+        self.held.back().filter(|held| held.known_prefix && held.sealer == Some(*sealer)).map(|held| held.command)
     }
 
     /// Whether `signer` seals: a seal of its verified, here or before the snapshot the replay went on from, or a key of

@@ -167,3 +167,14 @@ impl AgreedBlock for FinalBlock {
         Ok(Bytes::from(out))
     }
 }
+
+/// A tail is this node's own while the keys it sealed name its sealer, unless the copy's latest turn is another
+/// release's: a member that held the turn's keys in an earlier turn holds the same address and cuts quietly.
+#[test]
+fn a_tail_is_this_nodes_own_only_in_a_turn_its_release_took() {
+    let (release, other) = ([1; 32], [2; 32]);
+    let sealed = || [AccountId([7; 20])].into_iter().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(own_sealers(None, release, sealed), sealed(), "with no turn taken, the keys this node sealed");
+    assert_eq!(own_sealers(Some(B256::from(release)), release, sealed), sealed(), "in a turn this release took");
+    assert!(own_sealers(Some(B256::from(other)), release, sealed).is_empty(), "in another release's turn");
+}

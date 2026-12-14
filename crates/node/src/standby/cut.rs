@@ -7,6 +7,7 @@
 //! and a takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end
 //! state before it removes any file.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -54,10 +55,10 @@ pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {
 /// signer's `pq` seal follows with no command between, when commands follow it, the copy's newest segments read back
 /// until one holds such a seal, however small its segments. A promotion went on from that seal or one before it, so
 /// the commands past it are provisional; `None` otherwise, and at once, from the newest segment alone, when `followed`
-/// sealed the copy's last command.
+/// sealed the copy's last command. With the command, the signer whose tail it is.
 /// Error cases:
 /// - a segment cannot be read, or holds a line that is no entry
-pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Result<Option<u64>> {
+pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Result<Provisional> {
     let files = crate::log::list_segments(dir)?;
     let mut window = 1;
     let (last, clean) = loop {
@@ -73,23 +74,35 @@ pub(crate) fn provisional_from(dir: &Path, followed: AccountId) -> anyhow::Resul
         window = window.saturating_mul(2);
     };
     let (Some((tip, Some(sealer))), Some((seq, by))) = (last, clean) else { return Ok(None) };
-    Ok((sealer != followed && by == sealer && seq < tip).then_some(seq))
+    Ok((sealer != followed && by == sealer && seq < tip).then_some((seq, sealer)))
 }
 
 /// A copy's end: its newest segment and that segment's length; `None` for a copy with no segment.
 type CopyEnd = Option<(PathBuf, u64)>;
 
+/// A provisional tail's last clean command and its signer (`provisional_from`).
+type Provisional = Option<(u64, AccountId)>;
+
 /// What a follower's last read of its copy for a provisional tail found (`provisional_from`): the copy's end it read,
-/// the operator in effect it read for, and the command it found. A retry on a copy whose end has not moved, for the
-/// same operator, reads nothing again. Each follower keeps its own.
+/// the operator in effect it read for, and the command it found with its tail's signer. A retry on a copy whose end
+/// has not moved, for the same operator, reads nothing again. Each follower keeps its own.
 #[derive(Default)]
-pub(crate) struct ProvisionalScan(Option<(CopyEnd, AccountId, Option<u64>)>);
+pub(crate) struct ProvisionalScan(Option<(CopyEnd, AccountId, Provisional)>);
 
 impl ProvisionalScan {
     /// `provisional_from` for the copy in `dir` and `followed`, or what the last read found while the copy's end and
     /// `followed` are the same; a copy that cannot be read is taken as holding no provisional tail, under a warning:
-    /// its caller then pages the rollback and keeps the copy as it is.
-    pub(crate) fn of(&mut self, dir: &Path, followed: AccountId) -> Option<u64> {
+    /// its caller then pages the rollback and keeps the copy as it is. The read is of the host's disk, so a seal it
+    /// finds below `verified`, the last clean seal the follower took from its operator and holds in memory, is no
+    /// cut either: the host took seals out of the copy, and the rollback pages. Nor is a tail one of `own` sealed, the
+    /// keys this node held as the operator: a replaced operator's acknowledged commands, which its caller sets aside
+    /// and records.
+    pub(crate) fn of(
+        &mut self,
+        dir: &Path,
+        followed: AccountId,
+        (verified, own): (Option<u64>, &BTreeSet<AccountId>),
+    ) -> Option<u64> {
         let read = copy_end(dir).and_then(|end| match &self.0 {
             Some((read, by, found)) if (read, by) == (&end, &followed) => Ok(*found),
             _ => {
@@ -98,7 +111,13 @@ impl ProvisionalScan {
                 Ok(found)
             }
         });
-        read.inspect_err(|e| warn!("reading the copy for a provisional tail failed: {e:#}")).ok().flatten()
+        let found = read.inspect_err(|e| warn!("reading the copy for a provisional tail failed: {e:#}")).ok().flatten();
+        let (seq, sealer) = found?;
+        if let Some(verified) = verified.filter(|verified| seq < *verified) {
+            warn!(seq, verified, "the copy's last clean seal on disk is below the one its follower took: not cut");
+            return None;
+        }
+        (!own.contains(&sealer)).then_some(seq)
     }
 }
 
@@ -313,7 +332,8 @@ mod tests {
         }
         let (first, lines) = segment.unwrap();
         std::fs::write(split.join(crate::log::segment_name(first)), lines).unwrap();
-        assert_eq!(provisional_from(&split, AccountId([9; 20])).unwrap(), clean, "the seal five segments back");
+        let found = provisional_from(&split, AccountId([9; 20])).unwrap().map(|(seq, _)| seq);
+        assert_eq!(found, clean, "the seal five segments back");
     }
 
     /// The operator in effect's own tip is read from the copy's newest segment alone: no earlier segment is read, as
@@ -350,7 +370,8 @@ mod tests {
         crate::test_support::forge_command(&dir);
         let other = AccountId([9; 20]);
         let mut scan = ProvisionalScan::default();
-        assert_eq!(scan.of(&dir, other), clean, "another signer's tail past its seal");
+        let of = |scan: &mut ProvisionalScan, by| scan.of(&dir, by, (None, &BTreeSet::new()));
+        assert_eq!(of(&mut scan, other), clean, "another signer's tail past its seal");
         // From here on no segment can be read, but each can be listed and its length read.
         let readable = |mode| {
             for (_, path) in crate::log::list_segments(&dir).unwrap() {
@@ -358,14 +379,51 @@ mod tests {
             }
         };
         readable(0o000);
-        assert_eq!(scan.of(&dir, other), clean, "kept for the copy's end");
-        assert_eq!(ProvisionalScan::default().of(&dir, other), None, "a fresh read fails");
-        assert_eq!(scan.of(&dir, AccountId([8; 20])), None, "another operator's is read afresh");
+        assert_eq!(of(&mut scan, other), clean, "kept for the copy's end");
+        assert_eq!(of(&mut ProvisionalScan::default(), other), None, "a fresh read fails");
+        assert_eq!(of(&mut scan, AccountId([8; 20])), None, "another operator's is read afresh");
         readable(0o644);
         crate::test_support::forge_command(&dir);
         readable(0o000);
-        assert_eq!(scan.of(&dir, other), None, "a copy whose end moved is read afresh");
+        assert_eq!(of(&mut scan, other), None, "a copy whose end moved is read afresh");
         readable(0o644);
+    }
+
+    /// A provisional cut stands no lower than the last clean seal the follower took from its operator: a host that took
+    /// the copy's seals after an earlier one out of its disk, so a read finds the earlier one, cuts nothing below the
+    /// seal the live replica verified, or the standby's chain took, and the rollback pages; and a tail this node's own
+    /// keys sealed, a replaced operator's acknowledged commands, is never cut.
+    #[tokio::test]
+    async fn a_cut_holds_to_the_seal_its_follower_took_and_never_to_this_nodes_own_tail() {
+        use crate::log::LogEntry;
+        let dir = crate::test_support::scratch_dir("cut-provisional-verified");
+        sealed_ticks(&dir, 6).await;
+        crate::test_support::forge_command(&dir);
+        let (sealer, other) = (AccountId(crate::tee::EnclaveKey::test_key().address()), AccountId([9; 20]));
+        let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+        // What the follower took before the host's change: the replica's verified clean seal, and the standby's chain.
+        let replica = super::super::Follower::open(&dir, 1024, domain, sealer, [sealer].into(), None, |_| {}).unwrap();
+        let verified = replica.replica().clean().map(|clean| clean.seq);
+        drop(replica);
+        let (_writer, chain) = super::super::open_copy(&dir, 1024, super::super::Chain::new(domain, sealer)).unwrap();
+        assert_eq!(chain.clean(), verified, "the chain took the replica's clean seal");
+        let none = BTreeSet::new();
+        assert_eq!(ProvisionalScan::default().of(&dir, other, (verified, &none)), verified, "the honest cut");
+        // The host takes the last seal out of the copy's disk.
+        let newest = crate::log::list_segments(&dir).unwrap().pop().unwrap().1;
+        let bytes = std::fs::read(&newest).unwrap();
+        let lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+        let last_seal = lines.iter().rposition(|line| matches!(serde_json::from_slice(line), Ok(LogEntry::Pq(_))));
+        let kept: Vec<&[u8]> =
+            lines.iter().enumerate().filter(|(at, _)| Some(*at) != last_seal).map(|(_, l)| *l).collect();
+        std::fs::write(&newest, kept.concat()).unwrap();
+        let stripped = ProvisionalScan::default().of(&dir, other, (None, &none));
+        assert!(stripped.is_some_and(|seq| Some(seq) < verified), "the disk now shows an earlier seal: {stripped:?}");
+        assert_eq!(ProvisionalScan::default().of(&dir, other, (verified, &none)), None, "the replica's seal holds");
+        assert_eq!(ProvisionalScan::default().of(&dir, other, (chain.clean(), &none)), None, "the chain's seal holds");
+        // A tail this node's own keys sealed.
+        let own = [sealer].into();
+        assert_eq!(ProvisionalScan::default().of(&dir, other, (None, &own)), None, "this node's own tail");
     }
 
     /// A copy whose signer seals every batch, `ticks` ticks after its genesis.
@@ -394,7 +452,8 @@ mod tests {
         });
         crate::test_support::forge_command(&dir);
         assert_eq!(provisional_from(&dir, sealer).unwrap(), None, "the operator in effect's own tail was cut");
-        assert_eq!(provisional_from(&dir, other).unwrap(), clean, "another signer's tail past its seal stood");
+        let found = provisional_from(&dir, other).unwrap();
+        assert_eq!(found, clean.map(|seq| (seq, sealer)), "another signer's tail past its seal stood, with its signer");
         let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
         let (_writer, _chain) =
             reopen_at_seal(&dir, clean.unwrap(), 1024, super::super::Chain::new(domain, other)).unwrap();

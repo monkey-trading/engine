@@ -36,6 +36,8 @@ pub(crate) struct Chain {
     repeat: Option<usize>,
     /// The operator's head as its last signed heartbeat named it: how far behind the copy is.
     operator_head: Option<Offset>,
+    /// The last command a `pq` seal of its sealer follows with no command between, as this chain took them.
+    clean: Option<u64>,
 }
 
 /// What an entry the operator streams is to the copy.
@@ -71,7 +73,15 @@ impl Chain {
     /// An empty copy's chain, for the commands the enclave `standby.enclave` names seals in `domain`.
     pub(super) fn new(domain: CheckpointDomain, enclave: AccountId) -> Self {
         let signers = [enclave].into_iter().collect();
-        Self { domain, signers, link: B256::default(), tail: Vec::new(), repeat: None, operator_head: None }
+        Self {
+            domain,
+            signers,
+            link: B256::default(),
+            tail: Vec::new(),
+            repeat: None,
+            operator_head: None,
+            clean: None,
+        }
     }
 
     /// Takes the copy's next entry as read from its own files, which hold only what the stream or
@@ -102,6 +112,12 @@ impl Chain {
         if matches!(entry, LogEntry::Command(_)) {
             self.tail.clear();
         }
+        if let (LogEntry::Pq(seal), Some((_, LogEntry::Command(command)))) = (&entry, self.tail.first())
+            && command.sequenced.seq == seal.seq
+            && command.seal.as_ref().is_some_and(|by| by.signer == seal.signer)
+        {
+            self.clean = Some(seal.seq);
+        }
         self.tail.push((offset, entry));
         self.link = link;
     }
@@ -110,6 +126,13 @@ impl Chain {
     #[cfg(test)]
     pub(super) fn link(&self) -> B256 {
         self.link
+    }
+
+    /// The last command a `pq` seal of its sealer follows with no command between, as this chain took them: a copy's
+    /// own files at its open, then the stream and the archive, so a seal the host takes out of the copy later lowers
+    /// no cut below it (`ProvisionalScan::of`).
+    pub(super) fn clean(&self) -> Option<u64> {
+        self.clean
     }
 
     /// The offset of the copy's last entry, or `None` for an empty copy.

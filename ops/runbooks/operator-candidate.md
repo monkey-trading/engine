@@ -1314,7 +1314,11 @@ quiet. Those commands were acknowledged to clients, but nothing shows that the o
 ML-DSA key covered them, so they cannot stand in a log whose every signer's run must end on its own seal. Every
 other member and standby that holds them cuts its copy back to the same seal once the promoted server's
 log does not hold them, and follows on without paging `operator_log_rollback`. A copy that holds a later
-seal the promoted server's log contradicts still pages it.
+seal the promoted server's log contradicts still pages it, and so does a copy whose files show an earlier
+seal than the last one its trading server took from the operator. The replaced operator does not cut the
+commands its own key sealed: it sets its log aside, as [A replaced operator coming back](#a-replaced-operator-coming-back)
+describes. If the promoted trading server's copy, once cut, does not read back to that seal,
+`promotion_start_refused` pages.
 
 The promoted trading server holds the outgoing operator to the identity its followers checked. With that
 operator's trading server's ML-DSA key checked, the copy must hold that operator's `pq` seals, verified under the
@@ -1478,7 +1482,9 @@ Use this section when `superseded_tail_set_aside` fires. The outgoing operator, 
 still running, follows the promoted member. Its log may hold commands past the last head that its
 signer epoch posted, which no member received. Once a final block shows that epoch ended, the
 trading server sets its log aside as `<log_dir>.superseded-<seq>`, pages `superseded_tail_set_aside`
-with the commands that it dropped, and rebuilds its copy from the promoted member's archive.
+with the commands that it dropped, and rebuilds its copy from the promoted member's archive. This
+includes the commands past its last `pq` seal, which the promoted member cut and the other members and
+standbys drop without a page.
 
 1. Keep the set-aside log for the owner. Clients may have seen answers for the dropped commands.
 

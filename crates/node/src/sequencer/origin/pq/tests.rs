@@ -231,7 +231,8 @@ fn a_floating_seal_covers_the_command_it_names_and_counts_those_after_it() {
     let seal = log.sealed(0);
     log.take(&seal).unwrap();
     assert_eq!(log.cover.coverage(), Coverage { through: Some(0), after: 2, checked: true, classical: false });
-    assert_eq!(log.cover.last_command().map(|command| command.seq), Some(2));
+    assert_eq!(log.cover.last_command(&log.signer()).map(|command| command.seq), Some(2));
+    assert_eq!(log.cover.last_command(&AccountId([9; 20])), None, "another key seals the command");
 }
 
 /// A key the cover took from the log's own `signer` entry is provisional: an expectation of that key leaves what the

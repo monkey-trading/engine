@@ -72,9 +72,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// Starts this member as the operator `promotion` made it, from `opened`, its copy and replica.
     /// Error cases:
     /// - the copy does not stand under the outgoing signer's identity, its seals do not cover it or it does not end on
-    ///   one (`outgoing::covered`), or it lacks a prefix the promotion fixed once every member was asked for the gap
-    ///   (Critical `promotion_start_refused`)
-    /// - the reseal, the record or the start's reads fail
+    ///   one (`outgoing::covered`), cut back to that signer's last seal it does not replay to it, or it lacks a prefix
+    ///   the promotion fixed once every member was asked for the gap (Critical `promotion_start_refused`)
+    /// - the cut, the reseal, the record or the start's reads fail
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -124,17 +124,26 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             let expect = outgoing(follower.replica()).map_or(expect, |identity| vec![identity]);
             drop((follower, stats, history, marks));
             crate::standby::cut_to_seal(&self.cfg.node.log_dir, clean.seq)?;
+            // A cut copy that does not replay, or not to that seal, stays so however often it is read: the start is
+            // refused, as the restart's is; a copy that cannot be read, a failed read of the chain and a stop are not.
             (follower, stats, history, marks) =
-                Box::pin(self.open_admitting(None, (None, expect, None), &keep)).await?;
+                match Box::pin(self.open_admitting(None, (None, expect, None), &keep)).await {
+                    Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {
+                        return Err(refuse_start(standby, &promotion, e.context("the cut copy")).await);
+                    }
+                    rebuilt => rebuilt?,
+                };
             // The copy read again from disk holds exactly the commands the live replica held under that seal.
             let (last, link) = (follower.replica().last_seq(), follower.replica().head_link());
-            anyhow::ensure!(
-                (last, link) == (Some(clean.seq), clean.prefix),
-                "the copy changed on disk under the promotion's cut: it ends at seq {last:?} with prefix {link}, where \
-                 its replica held seq {} with prefix {}",
-                clean.seq,
-                clean.prefix
-            );
+            if (last, link) != (Some(clean.seq), clean.prefix) {
+                let changed = anyhow::anyhow!(
+                    "the copy changed on disk under the promotion's cut: it ends at seq {last:?} with prefix {link}, \
+                     where its replica held seq {} with prefix {}",
+                    clean.seq,
+                    clean.prefix
+                );
+                return Err(refuse_start(standby, &promotion, changed).await);
+            }
         }
         // The vault's checkpoint at the copy's tip may be one no member received: the copy's state
         // there anchors the start when its root is the vault's.

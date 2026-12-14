@@ -227,3 +227,23 @@ fn the_release_id_is_the_vaults_and_the_stand_in_key_depends_on_the_measurement_
     assert_ne!(mock.sealing_key(0).unwrap(), upgrade.sealing_key(0).unwrap());
     assert_ne!(mock.sealing_key(0).unwrap(), mock.sealing_key(1).unwrap());
 }
+
+#[test]
+fn the_sealed_enclaves_are_this_releases_in_every_generation_and_no_other_releases() {
+    let dir = scratch_dir("sealing-enclaves");
+    let sealer = MockSealer { launch_digest: RELEASE };
+    assert!(KeyStore::sealed_enclaves(&dir, &sealer, CONFIG).unwrap().is_empty(), "a missing directory named one");
+    let (first, second) = (KeySet::generate().unwrap(), KeySet::generate().unwrap());
+    KeyStore::create(&dir, &sealer, CONFIG, GEN, first.clone()).unwrap();
+    KeyStore::create(&dir, &sealer, CONFIG, GEN + 1, second.clone()).unwrap();
+    // Another release's keys and another config's are not this node's.
+    KeyStore::create(&dir, &MockSealer { launch_digest: UPGRADE }, CONFIG, GEN, KeySet::generate().unwrap()).unwrap();
+    KeyStore::create(&dir, &sealer, OTHER_CONFIG, GEN, KeySet::generate().unwrap()).unwrap();
+    std::fs::write(dir.join("unrelated.json"), b"{}").unwrap();
+
+    let address = |keys: &KeySet| engine_core::types::AccountId(keys.enclave_key().unwrap().address());
+    assert_eq!(
+        KeyStore::sealed_enclaves(&dir, &sealer, CONFIG).unwrap(),
+        [address(&first), address(&second)].into_iter().collect()
+    );
+}

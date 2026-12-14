@@ -382,16 +382,17 @@ fn readable_twice(path: &Path) -> bool {
 /// The reader: from the first command at or after `from`, chains each command's link from `link` as
 /// the replay does, restarting at each checkpoint, sends each sealed command's seal and link to the
 /// workers as a job and each command to the replay, and each `pq` seal with its signer's key, from `keys`
-/// or else the log's `signer` entry, to the workers and its job to the replay. It stops at the log's end, at
-/// an entry it cannot read, from which the replay checks in place, or once the replay is done (`stop`).
+/// or else the log's `signer` entries (`learned`), to the workers and its job to the replay. It stops at
+/// the log's end, at an entry it cannot read, from which the replay checks in place, or once the replay is
+/// done (`stop`).
 fn read(
     path: &Path,
     (from, link): (u64, B256),
     stop: &AtomicBool,
     (found, found_pq): (SyncSender<Found>, SyncSender<(u64, u64)>),
-    (jobs, mut keys): (SyncSender<Job>, BTreeMap<AccountId, PqPublicKey>),
+    (jobs, keys): (SyncSender<Job>, BTreeMap<AccountId, PqPublicKey>),
 ) {
-    let given: Vec<AccountId> = keys.keys().copied().collect();
+    let mut keys = learned::Keys::new(keys);
     let (mut link, mut started, mut jobs_sent) = (Some(link), false, 0);
     // The read ends at the log's end or at what stops it; either way the replay checks the rest in place.
     let _ = each_entry(path, from, stop, |entry| {
@@ -415,9 +416,9 @@ fn read(
             }
             LogEntry::Checkpoint(checkpoint) if started => link = checkpoint_link(&checkpoint).ok(),
             // Only a key the replay can hold too: one from an entry it applies.
-            LogEntry::Signer(entry) if started && !given.contains(&entry.signer) => {
+            LogEntry::Signer(entry) if started => {
                 if let Ok(key) = entry.key() {
-                    keys.insert(entry.signer, key);
+                    keys.learn(entry.signer, key);
                 }
             }
             LogEntry::Pq(seal) if started => {
@@ -493,5 +494,6 @@ fn each_entry(
     Ok(())
 }
 
+mod learned;
 #[cfg(test)]
 mod tests;

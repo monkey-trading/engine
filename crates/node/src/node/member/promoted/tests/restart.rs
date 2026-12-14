@@ -344,6 +344,71 @@ async fn a_restart_refuses_its_own_checkpoint_put_under_the_outgoing_signers_nam
     assert!(refused.to_string().contains("does not verify"), "{refused}");
 }
 
+/// A promotion past an outgoing operator from a release before the seals, whose copy runs past its last checkpoint,
+/// goes on from the copy's tip, and the promoted key seals only its own commands: its stop before any command, which
+/// seals the log's end, seals none of the outgoing signer's, and the log its restart and first command leave replays
+/// whole and is followed.
+#[tokio::test]
+async fn a_promotion_past_a_copy_from_before_the_seals_seals_only_its_own_commands() {
+    let dir = scratch_dir("promoted-pre-seals-tip");
+    let (sealing, log) = (dir.join("sealing"), dir.join("log"));
+    let node = TestSequencer::start_before_journal(&log, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    // The outgoing operator failed before its next checkpoint: its last commands follow the vault's checkpoint.
+    crate::test_support::drop_last_checkpoint(&log);
+    let vault = log_entries(&log).into_iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+        _ => None,
+    });
+    let vault = vault.expect("the vault's checkpoint");
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let follower = expecting(&log, None);
+    let tip = follower.replica().last_seq().expect("the copy's tip");
+    assert!(tip > vault.seq, "the copy runs past the vault's checkpoint");
+    assert_eq!(confirm_outgoing(follower.replica(), &crate::standby::HeldKeys::default()).unwrap(), None);
+    assert!(provisional(follower.replica()).is_none(), "the copy's tip is final");
+    let keys = StandbyKeys::sealed_for_test(&sealing, LAUNCH, CONFIG);
+    let promoted = std::sync::Arc::new(keys.signing_for_test());
+    let own = AccountId(promoted.address());
+    let parent =
+        crate::log::CheckpointParent { has_checkpoint: true, seq: vault.seq, root: vault.root.parse().unwrap() };
+    let sealed_by_own = |log: &std::path::Path| -> Vec<u64> {
+        let seals = log_entries(log).into_iter().filter_map(|entry| match entry {
+            LogEntry::Pq(seal) if seal.signer == own => Some(seal.seq),
+            _ => None,
+        });
+        seals.collect()
+    };
+    let node = TestSequencer::promoted(
+        &log,
+        follower.into_promoted_log(Some(parent), own, None).unwrap(),
+        promoted.clone(),
+        parent,
+    );
+    node.stop().await;
+    assert_eq!(sealed_by_own(&log), Vec::<u64>::new(), "the promoted key sealed the outgoing signer's command");
+    // Its restart, and its first command.
+    let expects = vec![(own, Some(promoted.pq_public_key().clone())), (signer, None)];
+    let restart = restarted(&log, own, expects, None).expect("the restart replays the copy");
+    assert_eq!(restart.replica().last_seq(), Some(tip), "the restart keeps the tip");
+    let replayed = restart.into_promoted_log(Some(parent), own, None).unwrap();
+    let node = TestSequencer::promoted(&log, replayed, promoted.clone(), parent);
+    node.submit(Command::Tick).await;
+    node.stop().await;
+    let sealed = sealed_by_own(&log);
+    assert!(!sealed.is_empty() && sealed.iter().all(|seq| *seq > tip), "the promoted key's seals: {sealed:?}");
+    // The log replays whole, and a follower of the promoted key follows it to its end.
+    let entries = log_entries(&log);
+    let replayed = crate::sequencer::replay(&entries).expect("the log replays whole");
+    let follower = Follower::open(&log, SEGMENT_COMMANDS, DOMAIN, own, [signer, own].into(), None, |_| {});
+    let follower = follower.expect("a follower takes the log");
+    assert_eq!(follower.replica().last_seq(), replayed.engine.last_seq());
+    assert!(follower.replica().last_seq() > Some(tip), "the promoted key's command");
+}
+
 /// The replica a promoted member's restart builds of the copy in `dir`, which the test key's signer and then
 /// `promoted` sealed, expecting the identities in `expects` and holding its own writes to `journal`.
 /// Error cases:
