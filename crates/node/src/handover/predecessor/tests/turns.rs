@@ -25,17 +25,17 @@ const TURN_GENERATION: u64 = 9;
 
 /// A logged turn: the sequencer whose log accepted it, answering queries, the turn, its member's
 /// key, and its boundary.
-struct Logged {
-    engine: mpsc::Sender<Request>,
+pub(super) struct Logged {
+    pub(super) engine: mpsc::Sender<Request>,
     _run: JoinHandle<anyhow::Result<()>>,
-    turn: u64,
-    key: AccountId,
-    boundary: i64,
+    pub(super) turn: u64,
+    pub(super) key: AccountId,
+    pub(super) boundary: i64,
 }
 
 impl Logged {
     /// A sequencer over a log that accepted a turn for its member's key, which it has yet to apply.
-    fn start(name: &str) -> Self {
+    pub(super) fn start(name: &str) -> Self {
         let (dir, clock, turn, key) = turn_log(name);
         let operator = Operator { address: key, ..crate::test_support::classical_dev_operator() };
         let sequencer = recover_turns(&dir, clock, operator, B256::repeat_byte(1));

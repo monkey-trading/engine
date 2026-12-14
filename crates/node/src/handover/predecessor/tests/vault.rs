@@ -115,6 +115,7 @@ pub(super) struct Majority {
     scheduled: Arc<Mutex<Option<ScheduledTurn>>>,
     rotation: Rotation,
     pub(super) reads: Mutex<Reads>,
+    pub(super) blips: crate::handover::assigned::tests::Blips,
 }
 
 /// What the quorum reads in place of what the test vault reads, where set.
@@ -138,6 +139,7 @@ impl Majority {
             scheduled: vault.scheduled.clone(),
             rotation: vault.rotation.clone(),
             reads: Mutex::default(),
+            blips: Default::default(),
         }
     }
 }
@@ -148,6 +150,7 @@ impl crate::handover::quorum::ReleaseQuorum for Majority {
         _at: &'a Observation,
         now_ms: Option<Millis>,
     ) -> futures_util::future::BoxFuture<'a, anyhow::Result<crate::handover::quorum::Held>> {
+        let lost = self.blips.lose("held");
         let reads = self.reads.lock().unwrap();
         let current = reads.current.unwrap_or(*self.current.lock().unwrap());
         let synced = reads.synced.or(*self.synced.lock().unwrap()).unwrap_or(current.id);
@@ -157,7 +160,7 @@ impl crate::handover::quorum::ReleaseQuorum for Majority {
         let admin_key = dev_config().operator().unwrap().address;
         let named = reads.named.unwrap_or(Some(crate::handover::quorum::Named { admin_key, release: current.id }));
         let held = crate::handover::quorum::Held { current, synced, turn, rotation, named };
-        Box::pin(async move { Ok(held) })
+        Box::pin(async move { lost.map_or(Ok(held), Err) })
     }
 
     fn rotation<'a>(
@@ -166,7 +169,8 @@ impl crate::handover::quorum::ReleaseQuorum for Majority {
     ) -> futures_util::future::BoxFuture<'a, anyhow::Result<(bool, bool)>> {
         let mirrored = (self.rotation.finalized.load(Ordering::SeqCst), self.rotation.latest.load(Ordering::SeqCst));
         let rotation = self.reads.lock().unwrap().rotation.unwrap_or(mirrored);
-        Box::pin(async move { Ok(rotation) })
+        let lost = self.blips.lose("rotation");
+        Box::pin(async move { lost.map_or(Ok(rotation), Err) })
     }
 
     /// No holder's admission reads it.

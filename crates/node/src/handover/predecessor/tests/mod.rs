@@ -24,6 +24,7 @@ mod turns;
 use tail::write_log_tail;
 mod quorum;
 mod requester;
+mod transient;
 use requester::Requesting;
 mod vault;
 use vault::{Majority, Rotation, Vault};
@@ -329,7 +330,7 @@ impl Exchange {
             store: store.clone(),
             attestor: Box::new(MockAttestor),
             vault,
-            quorum: majority.clone(),
+            quorum: Arc::new(crate::handover::quorum::Retrying(majority.clone())),
             log_dir: predecessor_log.clone(),
             trusted: TrustedClock::new(Arc::new(SystemClock), samples_rx, Duration::from_secs(1)),
             drain,
@@ -344,7 +345,7 @@ impl Exchange {
                 Some(_) => Default::default(),
                 None => super::tail::Evidence::running(engine_core::protocol::ProtocolVersion::LATEST),
             }),
-            assignments: Some(assignments.clone()),
+            assignments: Some(Arc::new(crate::handover::assigned::Retrying(assignments.clone()))),
             // With no sequencer to ask, the log's operator key is what a stop retained: the dev config's.
             retained_operator: std::sync::Mutex::new(no_log.then(|| dev_config().operator().unwrap())),
             // As under the dev config, which names the operator's ML-DSA-65 key.

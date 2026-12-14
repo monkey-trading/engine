@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::checkpoints::{CheckpointRpc, ScheduledTurn};
 use crate::config::NodeConfig;
-use crate::custody::StandbyReader;
+use crate::custody::{StandbyReader, until_answered};
 use crate::handover::discovery::{Registered, members};
 use crate::liveness::chain::{promotable, rotationStateCall};
 use crate::standby_key::chain::{
@@ -129,6 +129,40 @@ impl<C: StandbyChain + Send> Assignments for LatestAssignments<C> {
                 None => Ok(None),
             }
         })
+    }
+}
+
+/// `assignments`, each read made again while the custody providers answer too few to agree (`until_answered`):
+/// the reads a take makes before the keys go each must pass, so one lost for a moment must not refuse it. A
+/// disagreement, or a loss that outlasts the bound, still fails the read.
+pub(crate) fn retrying(assignments: Option<Arc<dyn Assignments>>) -> Option<Arc<dyn Assignments>> {
+    assignments.map(|inner| Arc::new(Retrying(inner)) as Arc<dyn Assignments>)
+}
+
+/// `for_config`'s reader, made again as `retrying` says.
+/// Error cases:
+/// - as `for_config`
+pub(crate) fn for_config_retrying(
+    cfg: &NodeConfig,
+    name: &'static str,
+) -> anyhow::Result<Option<Arc<dyn Assignments>>> {
+    Ok(retrying(for_config(cfg, name)?))
+}
+
+/// An `Assignments` that reads again as `retrying` says.
+pub(crate) struct Retrying(pub Arc<dyn Assignments>);
+
+impl Assignments for Retrying {
+    fn assigned(&self) -> BoxFuture<'_, anyhow::Result<Option<Assigned>>> {
+        Box::pin(until_answered(|| self.0.assigned()))
+    }
+
+    fn members<'a>(&'a self, assigned: &'a Assigned) -> BoxFuture<'a, anyhow::Result<Vec<Registered>>> {
+        Box::pin(until_answered(move || self.0.members(assigned)))
+    }
+
+    fn standby(&self, candidate: AccountId) -> BoxFuture<'_, anyhow::Result<Option<AccountId>>> {
+        Box::pin(until_answered(move || self.0.standby(candidate)))
     }
 }
 

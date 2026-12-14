@@ -81,6 +81,48 @@ impl AgreedBlock for &Scripted {
     }
 }
 
+/// How a fake custody read loses its quorum, per read it makes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Loss {
+    #[default]
+    Never,
+    /// Each read finds too few providers answering the first time it is made: every other attempt of a read
+    /// is lost.
+    OnceEach,
+    /// Every read finds too few providers answering.
+    Always,
+    /// Every read finds the providers answering and disagreeing.
+    Disagree,
+}
+
+/// The loss a test scripts for a fake's reads, and what each read made.
+#[derive(Default)]
+pub(crate) struct Blips {
+    pub loss: Mutex<Loss>,
+    lost_last: Mutex<std::collections::BTreeSet<&'static str>>,
+    /// Every attempt of every read, those lost included.
+    pub attempts: std::sync::atomic::AtomicUsize,
+}
+
+impl Blips {
+    /// The error `read` fails with this time, if the scripted loss has it fail.
+    pub(crate) fn lose(&self, read: &'static str) -> Option<anyhow::Error> {
+        self.attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut lost_last = self.lost_last.lock().unwrap();
+        let first = !lost_last.remove(read);
+        let short = || anyhow::Error::new(crate::custody::TooFewAnswers).context("quorum lost");
+        match *self.loss.lock().unwrap() {
+            Loss::Never => None,
+            Loss::OnceEach => first.then(|| {
+                lost_last.insert(read);
+                short()
+            }),
+            Loss::Always => Some(short()),
+            Loss::Disagree => Some(anyhow::anyhow!("quorum lost: the providers disagree")),
+        }
+    }
+}
+
 /// Assignments a test sets, read in order: each read takes the next scripted answer, and the last
 /// stands; with none scripted, `None`.
 #[derive(Default)]
@@ -92,6 +134,7 @@ pub(crate) struct FakeAssignments {
     pub failing: std::sync::atomic::AtomicBool,
     /// The promotable standby key `standby` reads for any candidate; none until a test sets one.
     pub standby: Mutex<Option<AccountId>>,
+    pub blips: Blips,
 }
 
 impl FakeAssignments {
@@ -109,10 +152,17 @@ impl FakeAssignments {
 impl Assignments for FakeAssignments {
     fn assigned(&self) -> BoxFuture<'_, anyhow::Result<Option<Assigned>>> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let lost = self.blips.lose("assigned");
         let mut script = self.script.lock().unwrap();
         let answer = if script.len() > 1 { script.pop_front().flatten() } else { script.front().copied().flatten() };
         let failing = self.failing.load(std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move { if failing { anyhow::bail!("no quorum") } else { Ok(answer) } })
+        Box::pin(async move {
+            match lost {
+                Some(lost) => Err(lost),
+                None if failing => anyhow::bail!("no quorum"),
+                None => Ok(answer),
+            }
+        })
     }
 
     fn members<'a>(&'a self, _assigned: &'a Assigned) -> BoxFuture<'a, anyhow::Result<Vec<Registered>>> {
@@ -121,8 +171,8 @@ impl Assignments for FakeAssignments {
     }
 
     fn standby(&self, _candidate: AccountId) -> BoxFuture<'_, anyhow::Result<Option<AccountId>>> {
-        let standby = *self.standby.lock().unwrap();
-        Box::pin(async move { Ok(standby) })
+        let (standby, lost) = (*self.standby.lock().unwrap(), self.blips.lose("standby"));
+        Box::pin(async move { lost.map_or(Ok(standby), Err) })
     }
 }
 

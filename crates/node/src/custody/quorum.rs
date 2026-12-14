@@ -25,6 +25,7 @@ use crate::custody::rpc::{InvalidRpcResponse, VaultRpc};
 mod calls;
 mod deposits;
 mod posted_head;
+pub(crate) mod retry;
 mod staking;
 
 /// Independent providers and their alert identities; the watcher owns the reader.
@@ -162,7 +163,13 @@ impl<R> Quorum<R> {
                     );
                 }
             }
-            bail!("custody RPC quorum lost for {operation}: need {} identical votes", self.required);
+            let lost = format!("custody RPC quorum lost for {operation}: need {} identical votes", self.required);
+            // Fewer answers than a majority is a loss a later read may not share; a majority answering with
+            // no value agreed on is a disagreement that stays one.
+            return Err(match answers.iter().filter(|a| a.is_ok()).count() < self.required {
+                true => anyhow::Error::new(retry::TooFewAnswers).context(lost),
+                false => anyhow::anyhow!(lost),
+            });
         };
         if alerts.lost.remove(operation) {
             info!(alert_resolved = "custody_rpc_quorum_lost", operation, quorum = self.name, "custody quorum restored");

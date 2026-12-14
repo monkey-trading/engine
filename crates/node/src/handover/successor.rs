@@ -45,7 +45,8 @@ pub(crate) async fn take(
     reached_ms: Option<engine_core::types::Millis>,
     metrics: &Metrics,
 ) -> anyhow::Result<KeyStore> {
-    let assignments = crate::handover::assigned::for_config(cfg, "successor_assignments")?;
+    let assignments =
+        crate::handover::assigned::retrying(crate::handover::assigned::for_config(cfg, "successor_assignments")?);
     take_with(cfg, address, parts, vault, reached_ms, metrics, assignments).await
 }
 
