@@ -312,11 +312,7 @@ fn run(
                 }
             }
             Job::Entry(entry) => {
-                let folded = match (fold.as_mut(), *entry) {
-                    (Some(folding), LogEntry::Withdrawal(withdrawal)) => folding.withdrawal(&withdrawal),
-                    (Some(folding), LogEntry::Checkpoint(checkpoint)) => folding.checkpoint(&checkpoint),
-                    _ => Ok(()),
-                };
+                let folded = fold.as_mut().map_or(Ok(()), |folding| folding.entry(&entry));
                 if let Err(error) = folded {
                     fold = None;
                     fold_stopped(&format!("{error:#}"));

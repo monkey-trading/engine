@@ -186,8 +186,19 @@ async fn an_entry_that_does_not_chain_is_refused_and_leaves_the_copy_as_it_was()
         assert_eq!(copied.check(offset, &entry), Ok(Step::Repeated));
     }
     assert!(copied.confirmed());
-    let (offset, genuine) = fresh.into_iter().next().unwrap();
-    let LogEntry::Command(command) = &genuine else { panic!("the operator's next entry is a command") };
+    // The journal entries before the operator's next command extend the copy as the stream gives them.
+    let mut fresh = fresh.into_iter();
+    let (offset, genuine) = loop {
+        let (offset, entry) = fresh.next().expect("the operator wrote a command");
+        if matches!(entry, LogEntry::Command(_)) {
+            break (offset, entry);
+        }
+        let Ok(Step::Extends(link)) = copied.check(offset, &entry) else {
+            panic!("{entry:?} does not extend the copy")
+        };
+        copied.extend(offset, entry, link);
+    };
+    let LogEntry::Command(command) = &genuine else { unreachable!() };
     let link = command_link(copied.link, command).unwrap();
     let other_domain = CheckpointDomain { chain_id: 1, ..DOMAIN };
     let resealed = |seal: CommandSeal| {

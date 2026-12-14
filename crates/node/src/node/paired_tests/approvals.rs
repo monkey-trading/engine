@@ -68,6 +68,8 @@ async fn a_restart_that_signs_an_unsigned_approval_owes_it_in_the_cache_it_takes
     entries[..=approving].iter().for_each(|entry| _ = writer.append(entry).unwrap());
     writer.sync().unwrap();
     drop(writer);
+    // The approval's batch made durable, with the journal MAC that ends it.
+    crate::test_support::end_with_mac(&cfg.node.log_dir);
     assert_eq!(authorizations(&cfg), 0, "the approval is unsigned");
 
     // The restart writes the approval's checkpoint, which is captured before the approval is signed.

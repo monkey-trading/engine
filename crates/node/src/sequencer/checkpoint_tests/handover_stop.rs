@@ -98,6 +98,8 @@ async fn an_admitted_handover_stop_ends_the_sequencer_at_its_final_checkpoint() 
     let mut newest = None;
     loop {
         match seen.try_recv() {
+            // The journal MAC that ends the final checkpoint's batch follows it.
+            Ok(msg) if matches!(msg.body, StreamBody::Mac(_)) => {}
             Ok(msg) => newest = Some(msg),
             Err(broadcast::error::TryRecvError::Lagged(_)) => {}
             Err(broadcast::error::TryRecvError::Closed | broadcast::error::TryRecvError::Empty) => break,

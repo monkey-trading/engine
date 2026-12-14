@@ -279,6 +279,8 @@ fn held_sequencer_on(label: &str, clock: Arc<TestClock>) -> (Sequencer, StdSende
         ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
     };
     let mut seq = Sequencer::recover(cfg, Arc::new(crate::tee::EnclaveKey::test_key()), stream, withdrawals).unwrap();
+    // A signed seal wakes the loop as a request of its own: these tests time the sync's hold alone.
+    seq.write_no_journal();
     let (permits, verdicts) = channel();
     let verdicts = Mutex::new(verdicts);
     let (started, entered) = channel();

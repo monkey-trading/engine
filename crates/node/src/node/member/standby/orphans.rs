@@ -18,8 +18,10 @@ use tracing::{error, warn};
 use crate::custody::StandbyReader;
 use crate::liveness::chain::{StoredHead, stored_head};
 use crate::node::member::standby::applies;
+use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Sampling};
 use crate::sequencer::replay::LiveReplay;
+use crate::standby::Followed;
 use crate::standby_key::chain::{AgreedBlock, StandbyChain, recent_signers};
 
 /// How far past the last stamp of a copy's tail a final block must be before the tail's key counts as
@@ -119,6 +121,55 @@ fn set_aside(dir: &Path, suffix: &str) -> std::io::Result<OsString> {
 }
 
 impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
+    /// What the member does with its copy when the log of `operator`, the operator in effect, refuses the copy's tail,
+    /// `evidence` saying how: a tail another signer sealed past its last clean seal, which a promotion went on from, is
+    /// provisional and cut back to that seal (`standby::ProvisionalScan`, `cut_provisional`), never below the clean
+    /// seal its replica verified, and never a tail this node wrote (`own_sealers`); an orphaned or superseded tail, a
+    /// replaced operator's own among them, is set aside (`set_aside_tail`), the copy in `follower` closed either way for
+    /// the next open to follow on from there; otherwise, or when the cut fails, it pages the rollback.
+    pub(in crate::node::member) async fn rolled_back(
+        &mut self,
+        follower: &mut Option<Opened>,
+        operator: &Followed,
+        evidence: &str,
+    ) {
+        let replica = follower.as_ref().map(|(replica, ..)| replica.replica());
+        let verified = replica.and_then(LiveReplay::clean).map(|clean| clean.seq);
+        let taken = replica.and_then(|replica| replica.takings().last()).map(|(_, release)| release);
+        let own = own_sealers(taken, self.release.id(), || self.sealed_enclaves());
+        if let Some(seq) = self.provisional.of(&self.cfg.node.log_dir, operator.enclave, (verified, &own)) {
+            *follower = None;
+            if !self.cut_provisional(seq) {
+                self.episodes.rolled_back(&operator.origin, evidence);
+            }
+        } else if let Some((replica, ..)) = follower.as_ref()
+            && Box::pin(self.set_aside_tail(replica, operator.enclave)).await
+        {
+            *follower = None;
+        } else {
+            self.episodes.rolled_back(&operator.origin, evidence);
+        }
+    }
+
+    /// The enclave addresses of the keys this node sealed as the operator, in this release (`KeyStore::sealed_enclaves`);
+    /// none, under a warning, when they cannot be read, so a tail they sealed is then taken as another node's.
+    fn sealed_enclaves(&self) -> std::collections::BTreeSet<AccountId> {
+        let Some(sealing) = &self.cfg.tee.sealing else { return Default::default() };
+        crate::tee::sealing::KeyStore::sealed_enclaves(&sealing.dir, self.sealer.as_ref(), self.release.config_sha256)
+            .inspect_err(|e| warn!("reading the keys this node sealed failed: {e:#}"))
+            .unwrap_or_default()
+    }
+
+    /// Cuts the copy, which no follower holds open, back to the command at `seq`, the one its provisional tail follows
+    /// (`rolled_back`), for the next open to follow the operator in effect on from there, with no rollback page: what it
+    /// drops is a failed operator's provisional tail. Whether it did; a cut that fails leaves the rollback to page.
+    fn cut_provisional(&self, seq: u64) -> bool {
+        warn!(seq, "the copy's tail past its last signer's last seal is provisional: it goes on from that seal");
+        crate::standby::cut_to_seal(&self.cfg.node.log_dir, seq)
+            .inspect_err(|e| warn!("cutting the copy's provisional tail failed: {e:#}"))
+            .is_ok()
+    }
+
     /// Sets the copy aside when the operator in effect's log refuses it and a final block shows its tail
     /// is an orphaned promotion's or a superseded epoch's (see `Tail`): the member then rebuilds its copy
     /// from that operator's archive, and the set-aside copy keeps the tail as evidence. Raises Critical
@@ -185,6 +236,21 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         }
         true
     }
+}
+
+/// The signers whose tail in the copy this node wrote as the operator: the enclave addresses of the keys it sealed
+/// (`sealed`), unless the copy's latest `TurnTaken` names a release other than this node's, `release`, as `taken`
+/// says: under daily turns the keys pass from member to member, so a member that held them in an earlier turn holds
+/// the same address, and a turn's commands are its own member's.
+fn own_sealers(
+    taken: Option<B256>,
+    release: [u8; 32],
+    sealed: impl FnOnce() -> std::collections::BTreeSet<AccountId>,
+) -> std::collections::BTreeSet<AccountId> {
+    if taken.is_some_and(|taken| taken.0 != release) {
+        return Default::default();
+    }
+    sealed()
 }
 
 #[cfg(test)]

@@ -82,8 +82,8 @@ async fn reject_outstanding(cached: bool) {
     let key = EnclaveKey::test_key();
     let signer = AccountId(key.address());
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) };
-    let last = log_entries(&cfg.node.log_dir).pop().unwrap();
-    let LogEntry::Checkpoint(checkpoint) = last else { panic!("signed successor missing") };
+    let last = log_entries(&cfg.node.log_dir).into_iter().rev().find(|entry| !crate::test_support::is_journal(entry));
+    let Some(LogEntry::Checkpoint(checkpoint)) = last else { panic!("signed successor missing") };
     let anchor = checkpoint.parent.unwrap();
     assert!(anchor.seq < successor.seq);
     let mut log =
@@ -196,8 +196,12 @@ async fn old_funded_anchor(name: &str) -> (NodeConfig, CheckpointParent) {
     writer.append(&LogEntry::Checkpoint(cp.clone())).unwrap();
     writer.sync().unwrap();
     drop(writer);
+    // As the enclave ends the batch that writes a checkpoint, with a journal MAC over it.
+    crate::test_support::end_with_mac(&cfg.node.log_dir);
     let audit = replay_path_with_trust(&cfg.node.log_dir, Some(domain), Some(signer), Default::default()).unwrap();
     assert_eq!(audit.engine.last_seq(), Some(cp.seq), "read-only root audit remains supported");
-    assert!(matches!(log_entries(&cfg.node.log_dir).last(), Some(LogEntry::Checkpoint(last)) if last == &cp));
+    let entries = log_entries(&cfg.node.log_dir);
+    let last = entries.iter().rev().find(|entry| !crate::test_support::is_journal(entry));
+    assert!(matches!(last, Some(LogEntry::Checkpoint(last)) if last == &cp));
     (cfg, CheckpointParent { has_checkpoint: true, seq: cp.seq, root: cp.root.parse().unwrap() })
 }

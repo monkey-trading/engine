@@ -346,6 +346,39 @@ impl StandbyKeys {
         self.file.write(serde_json::to_vec(keys).context("encoding the standby keys")?)
     }
 
+    /// Names `end`, the copy a promoted member verified before its first write, and `outgoing`, the outgoing signer's
+    /// identity it confirmed, for the reseal to seal with the keys (`KeySet::promotion_end`, `promotion_outgoing`): a
+    /// restart before that write keeps the copy through the end, and every restart holds the outgoing signer to it.
+    pub(crate) fn end_promotion_at(
+        &self,
+        end: crate::tee::keys::SealedEnd,
+        outgoing: Option<crate::tee::keys::SealedIdentity>,
+    ) {
+        let mut keys = self.lock();
+        (keys.promotion_end, keys.promotion_outgoing) = (Some(end), outgoing);
+    }
+
+    /// The operator key a follower of this member checked, as the keys seal it (`KeySet::held_operator_key`).
+    pub(crate) fn held_operator_key(&self) -> Option<crate::tee::keys::SealedOperatorKey> {
+        self.lock().held_operator_key.clone()
+    }
+
+    /// Seals `held`, the operator key a follower of this member checked, with the keys, once it differs from the one
+    /// they seal; on failure the seal keeps what it held.
+    /// Error cases:
+    /// - encryption, the write, a sync, or the rename fails
+    pub(crate) fn seal_held_operator_key(&self, held: crate::tee::keys::SealedOperatorKey) -> anyhow::Result<()> {
+        let mut keys = self.lock();
+        if keys.held_operator_key.as_ref() == Some(&held) {
+            return Ok(());
+        }
+        let mut changed = keys.clone();
+        changed.held_operator_key = Some(held);
+        self.write(&changed)?;
+        *keys = changed;
+        Ok(())
+    }
+
     /// The keys, whether or not a panic interrupted an earlier holder: `seal_account` replaces them
     /// whole.
     fn lock(&self) -> MutexGuard<'_, KeySet> {

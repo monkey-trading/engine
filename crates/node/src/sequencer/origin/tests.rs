@@ -136,3 +136,19 @@ fn a_copy_refuses_a_missing_or_foreign_seal_once_a_checkpoint_covers_it() {
     origin.checkpoint(&checkpoint, domain, true).unwrap();
     origin.require_attested(&accepted).unwrap();
 }
+
+/// In a copy, a writer's `pq` seal over a command a foreign key resealed stands in the tail its caller cuts back or
+/// refuses, so it is not read: the copy still opens, its tail starting where the reseal does.
+#[test]
+fn a_copy_reads_no_pq_seal_in_its_unaccepted_tail() {
+    let (writer, forger) = (EnclaveKey::test_key(), EnclaveKey::generate());
+    let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([7; 20]) };
+    let mut origin = Origin::copy(domain, [AccountId(writer.address())].into());
+    let mut resealed = command(0);
+    resealed.seal = Some(forger.seal_command(domain, command_link(origin.link, &resealed).unwrap()));
+    origin.command(&resealed, ProtocolVersion::LATEST).unwrap();
+    let (signer, link) = (AccountId(writer.address()), origin.link);
+    let honest = PqSeal { signer, domain, seq: 0, link, prefix: B256::ZERO, previous: None, signature: String::new() };
+    origin.pq(&honest).expect("a seal in the unaccepted tail is not read");
+    assert_eq!(origin.first_untrusted(), Some((0, Some(AccountId(forger.address())))));
+}

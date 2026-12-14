@@ -160,6 +160,7 @@ books.
    | `checkpoint_startup_failed` | The log against the vault, before anything is written. The cause is one of `vault signer differs from this enclave; signer recovery is required`, `log is shorter than the latest posted checkpoint`, `log differs from the latest posted checkpoint at seq N`, `vault did not authenticate the posted checkpoint`, a checkpoint RPC that cannot be read, or a checkpoint sidecar naming work that the log does not hold. | For a log behind or different from the vault, follow [A log shorter than the vault](#a-log-shorter-than-the-vault). For an unreadable RPC, follow [Feed and custody failures](feed-and-custody-failures.md). With a staking configuration in the log or the genesis, the cause `cannot read the staking contract's epoch and cooldown` means that the custody providers' quorum is lost, as [Feed and custody failures](feed-and-custody-failures.md) describes. With `[custody.sub_accounts]`, the cause `reading the sub-account factory` is a failed read of the configured factory, so check the configured address first. An address with no code fails with `decoding the factory's implementation`. A contract that is not the factory reverts every call, so the quorum is lost while each provider's `custody_rpc_provider_failed` warning says `execution reverted`. Either means that the configuration is wrong, so act as for `sub_account_factory_mismatch` below. Otherwise the custody providers have failed, as for the staking contract. |
    | `log_rollback` | With `[log_heads]`, the log against the newest head that this enclave key posted on chain. That head is the current signer epoch's, or, while that epoch holds none, the newest head of the earlier epochs that the key signed. The info line `startup checks the log against the head signer epoch <epoch> posted`, before the alert, names the epoch. The refusal means that the log ends before the posted sequence number, or that the log's cumulative command-prefix digest differs at that number. The disk was rolled back, the host cut the log, or a second copy of the key sequenced a fork. | Follow [A log the posted head does not hold](#a-log-the-posted-head-does-not-hold). |
    | `log_heads_startup_failed` | With `[log_heads]`, whether the posted head can be read through the custody quorum within the finality budget, and whether the poster can be built. After a change of `log_heads.relayer` or `log_heads.contract`, the cause can also be a log-head submission deployment mismatch. The stored reservation carries no authority. | For a read that fails, follow [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers). For a deployment mismatch, move `/data/log/log-head-submission.json` aside, and start again. |
+   | `log_tail_unauthenticated` | The log's newest entries against the journal MACs this enclave writes at the end of every batch. Entries past the last one that an anchor outside the log names, or a log with none of this enclave's MACs, stop the start before anything is written. After the replay, a read of the log that ended where nothing the enclave holds authenticates it stops the start too. A promoted member's anchors also include the checkpoint and the head its promotion fixed and the end of the copy its sealed keys name. Its restart also stops on a copy that ends short of that end, does not stand under the outgoing operator's identity its sealed keys name, or does not end on that operator's seal. | Follow [A log tail the enclave did not write](#a-log-tail-the-enclave-did-not-write). |
    | `log_recovery_failed` | The log against the configuration and the rules. It refuses a configuration that names another operator, client authentication, access policy, chain, vault, genesis or sub-account factory than the log records, or names no sub-account factory where the log records one. It also refuses a signature or root that does not verify, and an instruction after the last checkpoint that the enclave key did not seal. | Compare the configuration with the log's banner, as step 3 describes. A configuration that differs from what the log records is the wrong configuration, so use the one the log was written under. Never edit the log. |
    | `history_recovery_failed`, `marks_cache_failed` | Whether the account history index and the marks cache can be opened or repaired. Both are derived from the log. | Follow [Rebuild the derived stores](#rebuild-the-derived-stores). |
    | `staking_terms_mismatch` | Whether the configured staking contract is the registry's `staking()`, and whether the staking configuration that the log records, or that the configuration's genesis would record, has that contract's `epoch()` and `cooldown()`. | If the staking contract or the genesis differs, fix the configuration and make a new release. If the log differs, it cannot be repaired on a live log, so stop and call the owner. |
@@ -291,6 +292,32 @@ heads are kept for each signer epoch, and the new epoch starts with none.
    **Changes the live system.** The owner must approve replacing the log.
 
 **When to escalate.** Call the owner for a fork, and when no copy holds the missing range.
+
+### A log tail the enclave did not write
+
+Use this procedure when `log_tail_unauthenticated` fires at start, before or after the log replays. Every batch the
+enclave writes ends with a journal MAC under a key only the enclave holds. A start cuts complete entries after its last
+MAC, which are a batch a crash cut short, before their sync, so never acknowledged, unless an anchor outside the log
+names a later sequence number. The anchors are the posted log head, the vault's checkpoint and the final checkpoint that
+a handover's sealed keys carry. On a promoted member they also include the checkpoint and the head its promotion fixed,
+and the end of the copy its sealed keys name, which the log must reach. Then the entries were acknowledged, and the
+host's copy no longer authenticates them, so the server refuses and changes nothing. The alert's message names the last
+entry the enclave verified, the log's last entry and the anchor's sequence number. A message that says `the log changed
+after its tail was checked` comes after the replay: the replay's own read of the log ended where nothing the enclave
+holds authenticates it, or short of a promoted member's sealed end. A message that says `the host changed the log's
+lines` also comes after the replay: a journal MAC among the enclave's own writes, anywhere in the log the replay read,
+does not verify over the lines before it, so a line was put there, removed or changed. A promoted member's restart also
+refuses a copy that does not stand under the outgoing operator's identity that its sealed keys name.
+
+1. Do not start the trading server again, and keep the disk as it is.
+2. If the message says that no journal MAC of this enclave's stands in the log, check whether this release was started
+   directly on a log that an earlier release wrote. That is never supported: the log must reach a release with the
+   PQ-covered log through a handover, as [Know before you start](deploy-and-rollback.md#know-before-you-start)
+   describes. Start the earlier release again on the log, then hand over.
+3. Otherwise the host changed the log's tail or its lines, or lost them, after the enclave wrote them. Get the log from a member's copy
+   or the archive, as [A log the posted head does not hold](#a-log-the-posted-head-does-not-hold) describes for a
+   truncated log, and check it with `engine replay` under the enclave's key before you put it back.
+4. Call the owner before you start the server on a replaced log.
 
 ### Rebuild the derived stores
 

@@ -79,7 +79,7 @@ async fn failed_reads_keep_the_members_confirming_until_the_fence() {
     rig.chain.set(|chain| chain.down = true);
     let stamp = u64::try_from(TRUE_MS).unwrap() + 30_000;
     rig.prefixes.lock().unwrap().insert(11, link(11));
-    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp });
+    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp, past: None });
     rig.answer(Some(11));
     rig.clock.advance(Duration::from_secs(90));
     settle().await;
@@ -105,11 +105,35 @@ async fn a_bound_at_a_confirmed_tip_lapses_when_the_reads_that_renew_it_fail() {
     rig.answer(None);
     let stamp = u64::try_from(TRUE_MS).unwrap() + 1_000;
     rig.prefixes.lock().unwrap().insert(11, link(11));
-    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp });
+    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp, past: None });
     rig.clock.advance(Duration::from_secs(120));
     settle().await;
     assert!(rig.gate.admits(TRUE_MS + 61_000), "within an interval of the first unconfirmed command");
     assert!(!rig.gate.admits(TRUE_MS + 61_001), "no member confirmed it: past the interval it lapses");
+    rig.task.abort();
+}
+
+/// A head stands only at a clean seal, so under flow the log runs past the confirmed head with no newer head to show
+/// it: the commands past it count from the first of them, which the head carries (`Released::past`), the bound lapses
+/// one interval after that command, and the log lags once its last command is more than an interval past it.
+#[tokio::test(start_paused = true)]
+async fn commands_past_a_confirmed_head_count_from_the_first_of_them() {
+    let rig = Rig::spawn(10);
+    rig.answer(Some(10));
+    settle().await;
+    let first = u64::try_from(TRUE_MS).unwrap() + 1_000;
+    let past = crate::liveness::Past { first, last: first + 30_000 };
+    rig._released.send_replace(Released { head: Head { seq: 10, link: link(10) }, stamp: 5, past: Some(past) });
+    rig.clock.advance(Duration::from_secs(5));
+    settle().await;
+    assert!(rig.gate.admits(TRUE_MS + 61_000), "within an interval of the first command past the head");
+    assert!(!rig.gate.admits(TRUE_MS + 61_001), "past an interval of the first command past the head");
+    assert!(rig.gate.sequences(), "the last command is within an interval of the first");
+    let past = crate::liveness::Past { first, last: first + 61_000 };
+    rig._released.send_replace(Released { head: Head { seq: 10, link: link(10) }, stamp: 5, past: Some(past) });
+    rig.clock.advance(Duration::from_secs(5));
+    settle().await;
+    assert!(!rig.gate.sequences(), "the log ran unconfirmed past an interval behind a head that did not move");
     rig.task.abort();
 }
 
@@ -295,7 +319,7 @@ async fn a_waiting_checkpoint_takes_the_first_status_that_reaches_it_not_the_slo
     .await;
     // The tip moves to 11, which the quick member's copy holds; a checkpoint at 11 starts to wait.
     rig.prefixes.lock().unwrap().insert(11, link(11));
-    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp: 6 });
+    rig._released.send_replace(Released { head: Head { seq: 11, link: link(11) }, stamp: 6, past: None });
     rig.answer(Some(11));
     let waited = tokio::time::Instant::now();
     rig.gate.want(11);
@@ -341,7 +365,7 @@ async fn a_slow_round_does_not_move_the_unconfirmed_runs_start_later() {
     let first = u64::try_from(TRUE_MS).unwrap() + 1_000;
     for (seq, stamp) in [(11, first), (12, first + 30_000)] {
         rig.prefixes.lock().unwrap().insert(seq, link(seq));
-        rig._released.send_replace(Released { head: Head { seq, link: link(seq) }, stamp });
+        rig._released.send_replace(Released { head: Head { seq, link: link(seq) }, stamp, past: None });
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     tokio::time::sleep(Duration::from_secs(8)).await;

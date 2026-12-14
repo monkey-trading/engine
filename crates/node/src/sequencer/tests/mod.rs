@@ -14,7 +14,7 @@ use crate::clock::test_clock::TestClock;
 use crate::log::{CommandEntry, Manifest, Offset, segment_seq};
 use crate::test_support::{
     SEGMENT_COMMANDS, TRADER, TestSequencer, deposit, dev_config, log_entries, log_messages, sample_around,
-    scratch_dir, sequencer_config, trusted_now, withdraw,
+    scratch_dir, sequencer_config, trusted_now, withdraw, without_journal,
 };
 use tokio::sync::oneshot;
 
@@ -22,7 +22,7 @@ const V1_DEV: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/v1-dev
 const V3_REFERENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/v3.jsonl");
 
 #[tokio::test]
-async fn one_withdrawal_puts_command_withdrawal_and_checkpoint_at_one_seq() {
+async fn one_withdrawal_puts_command_seal_checkpoint_and_withdrawal_at_one_seq() {
     let dir = scratch_dir("seq-offsets");
     let node = TestSequencer::start_legacy(&dir, 1024);
     let mut live = node.stream.subscribe();
@@ -33,18 +33,22 @@ async fn one_withdrawal_puts_command_withdrawal_and_checkpoint_at_one_seq() {
     let at_seq: Vec<_> = std::iter::from_fn(|| live.try_recv().ok()).filter(|m| m.offset.seq == seq).collect();
     let kinds: Vec<_> = at_seq
         .iter()
-        .map(|m| match &m.body {
-            StreamBody::Command(_) => (m.offset.index, "command"),
-            StreamBody::Withdrawal(_) => (m.offset.index, "withdrawal"),
-            StreamBody::Checkpoint(_) => (m.offset.index, "checkpoint"),
+        .filter_map(|m| match &m.body {
+            StreamBody::Command(_) => Some("command"),
+            StreamBody::Withdrawal(_) => Some("withdrawal"),
+            StreamBody::Checkpoint(_) => Some("checkpoint"),
+            StreamBody::Pq(_) => Some("pq"),
+            StreamBody::Mac(_) | StreamBody::Signer(_) => None,
         })
         .collect();
-    assert_eq!(kinds, [(0, "command"), (1, "checkpoint"), (2, "withdrawal")]);
+    // The checkpoint's seal goes before it, and the journal's MACs and keys between them.
+    assert_eq!(kinds, ["command", "pq", "checkpoint", "withdrawal"]);
+    assert!(at_seq.iter().enumerate().all(|(index, m)| m.offset.index as usize == index), "offsets in order");
     // The stream and the log carry the same messages at the same offsets.
     let published: Vec<_> = at_seq.iter().map(|m| serde_json::to_string(&**m).unwrap()).collect();
     let logged = log_messages(&dir, Offset::start_of(0));
     let start = logged.iter().position(|m| *m == published[0]).expect("command on disk");
-    assert_eq!(logged[start..start + 3], published);
+    assert_eq!(logged[start..start + published.len()], published);
 }
 
 #[test]
@@ -187,7 +191,7 @@ async fn replay_refuses_a_checkpoint_after_an_approval_whose_signed_entry_is_mis
     node.submit(withdraw(40)).await;
     node.stop().await;
     let mut entries = log_entries(&dir);
-    assert!(matches!(entries.last(), Some(LogEntry::Checkpoint(_))));
+    assert!(crate::test_support::final_checkpoint(&entries).is_some());
     let at = entries.iter().position(|e| matches!(e, LogEntry::Withdrawal(_))).unwrap();
     entries.remove(at);
     let err = replay(&entries).err().unwrap();
@@ -244,9 +248,10 @@ fn protocol_activation_and_genesis_wait_for_trusted_time_then_go_in_order() {
 fn a_restart_with_the_recorded_client_auth_sequences_nothing() {
     let dir = scratch_dir("activation-restart");
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    let written = log_entries(&dir).len();
+    // A start sequences nothing, and adds no journal entry before a command of its own.
+    let written = log_entries(&dir);
     recover(&dir, &signed(31_337)).activate_protocol().unwrap();
-    assert_eq!(log_entries(&dir).len(), written);
+    assert_eq!(log_entries(&dir), written);
 }
 
 #[test]
@@ -260,7 +265,7 @@ fn a_log_holding_only_client_auth_activates_on_restart() {
     assert_eq!(commands(&written).iter().filter(|cmd| **cmd == auth).count(), 1);
     assert_eq!(replay(&written).unwrap().engine.protocol_version(), ProtocolVersion::LATEST);
     recover(&dir, &client_auth).activate_protocol().unwrap();
-    assert_eq!(log_entries(&dir).len(), written.len());
+    assert_eq!(without_journal(log_entries(&dir)).len(), without_journal(written).len());
 }
 
 #[test]

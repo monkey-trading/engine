@@ -6,12 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use engine_core::Engine;
 use engine_core::Fixed;
 use engine_core::eip712::B256;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
+use engine_wire::PqPublicKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -56,6 +57,23 @@ pub(crate) struct Carried {
     /// fresh decision after it resolves (`sequencer::access::AccessAlerts`).
     #[serde(default)]
     pub access_failed_since: Option<engine_core::types::Millis>,
+    /// Each signer's last `pq` seal through the checkpoint, by the seq it names: a replay that goes on from the
+    /// checkpoint holds that signer's run ends to seals and its next seal's `previous` to this (`Cover::resume`).
+    /// Absent from the encoding while no signer has sealed, as before the seals, so such a state encodes as it did.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sealed_by: BTreeMap<AccountId, u64>,
+    /// Each signer's ML-DSA-65 public key in standard base64, from the log's `signer` entries through the checkpoint:
+    /// a replay that goes on from the checkpoint reads none of them, so it verifies that signer's seals after it under
+    /// this key, which must still meet the identity it expects of the signer (`Cover::resume`). Absent from the
+    /// encoding while no signer has given one, as `sealed_by`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pq_keys: BTreeMap<AccountId, String>,
+    /// The candidate keys waiting at the checkpoint, oldest first, in standard base64: `signer` entries no seal of their
+    /// signer has verified under yet, as one a checkpoint falls between and its signer's first seal, which a replay that
+    /// goes on from the checkpoint adopts once that seal verifies under it (`Cover::candidates`). Absent from the
+    /// encoding while none waits, as `sealed_by`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pq_candidates: Vec<(AccountId, String)>,
 }
 
 impl Carried {
@@ -64,6 +82,30 @@ impl Carried {
     /// - the state cannot be encoded
     pub(crate) fn digest(&self) -> anyhow::Result<[u8; 32]> {
         Ok(Sha256::digest(serde_json::to_vec(self).context("encoding the carried replay state")?).into())
+    }
+
+    /// The ML-DSA keys the state carries, decoded.
+    /// Error cases:
+    /// - a key is not 1,952 bytes of standard base64
+    pub(crate) fn decoded_keys(&self) -> anyhow::Result<BTreeMap<AccountId, PqPublicKey>> {
+        let decode = |(signer, key): (&AccountId, &String)| {
+            let decoded =
+                PqPublicKey::from_base64(key).with_context(|| format!("the carried ML-DSA key of {signer}"))?;
+            Ok((*signer, decoded))
+        };
+        self.pq_keys.iter().map(decode).collect()
+    }
+
+    /// The candidate keys the state carries, decoded, oldest first.
+    /// Error cases:
+    /// - a key is not 1,952 bytes of standard base64
+    pub(crate) fn decoded_candidates(&self) -> anyhow::Result<Vec<(AccountId, PqPublicKey)>> {
+        let decode = |(signer, key): &(AccountId, String)| {
+            let decoded =
+                PqPublicKey::from_base64(key).with_context(|| format!("a carried candidate ML-DSA key of {signer}"))?;
+            Ok((*signer, decoded))
+        };
+        self.pq_candidates.iter().map(decode).collect()
     }
 
     /// The key that sealed the latest sealed command the links hold.
@@ -78,6 +120,7 @@ impl Carried {
     /// - the state names no command, logs no checkpoint at the checkpoint's seq with its root and signer, or its
     ///   links do not end at the checkpoint's command with the command prefix
     /// - an approval the engine holds is not in payout order, or one there is not the engine's
+    /// - a signer whose last seal it carries has no ML-DSA key in it, as in a state from before the keys were carried
     /// - a deferred approval is after the checkpoint, or the state is not one a snapshot may stand for
     ///   (`legacy::check_snapshot_provenance`)
     pub(crate) fn check(&self, engine: &Engine, checkpoint: &Checkpoint) -> anyhow::Result<()> {
@@ -121,6 +164,11 @@ impl Carried {
             self.authorized.iter().all(|withdrawal| approvals.contains(&(withdrawal.account, withdrawal.nonce))),
             "a carried authorization is of no approval the engine holds"
         );
+        // A replay from the checkpoint reads no `signer` entry before it, so it would hold such a signer's next seal
+        // to no key: the whole log carries it.
+        if let Some(signer) = self.sealed_by.keys().find(|signer| !self.pq_keys.contains_key(signer)) {
+            bail!("the carried state holds the last pq seal of {signer} but not its ML-DSA key");
+        }
         ensure!(
             self.deferred.iter().all(|(seq, ..)| *seq <= checkpoint.seq),
             "a carried deferred approval is after the checkpoint"
@@ -153,6 +201,7 @@ impl Replay {
     /// vault's finalized checkpoint takes the snapshot's as its anchor when they are one.
     /// Error cases:
     /// - the state does not stand for the engine and the checkpoint (`Carried::check`)
+    /// - a key it carries does not decode, or does not meet the identity expected of its signer (`Cover::resume`)
     /// - the engine's root is not the checkpoint's
     /// - a recovery's finalized checkpoint is before the snapshot's, which then needs custody work the snapshot
     ///   does not carry
@@ -165,6 +214,9 @@ impl Replay {
     ) -> anyhow::Result<Self> {
         carried.check(&engine, &checkpoint)?;
         self.origin.link = crate::log::command_seal::checkpoint_link(&checkpoint)?;
+        let base = Some((B256::from(carried.command_prefix.0), engine.now()));
+        self.origin.resume_cover(checkpoint.seq, base, carried.sealed_by.clone(), carried.decoded_keys()?)?;
+        self.origin.resume_candidates(carried.decoded_candidates()?);
         let mut takings = carried.takings;
         // The replay verifies no range before the commands after the snapshot's.
         takings.set_applied_from(checkpoint.seq.saturating_add(1));

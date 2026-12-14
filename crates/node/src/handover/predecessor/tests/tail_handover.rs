@@ -330,9 +330,9 @@ impl Tailed {
             stopped.await.unwrap().unwrap();
             node.stop().await;
             alter(&operator);
-            let Some(LogEntry::Checkpoint(last)) = log_entries(&operator).pop() else {
-                panic!("the drained log ends at its final checkpoint")
-            };
+            let entries = log_entries(&operator);
+            let last = crate::test_support::final_checkpoint(&entries).cloned();
+            let last = last.expect("the drained log ends at its final checkpoint");
             let head = Head { seq: last.seq, root: root.unwrap_or(last.root) };
             let _ = reply.send(Ok(head));
             last.seq

@@ -13,11 +13,9 @@ use crate::log::catalog_access::CatalogRead;
 use crate::log::catalog_head::{CatalogDomain, VerifiedCatalogHead};
 use crate::log::catalog_owner::CatalogOwner;
 use crate::log::catalog_prefix::dense_completion;
-use crate::log::checked::{self, CheckedChunks};
-use crate::log::segments::{Segment, command_seq, listing_line, segment_name};
-use crate::log::{
-    ActivePrefix, LogEntry, MANIFEST, Manifest, Offset, ReadAuthority, SegmentInfo, SegmentedLog, offset_of, parse_line,
-};
+use crate::log::journal::lines::Lines;
+use crate::log::segments::{listing_line, segment_name};
+use crate::log::{ActivePrefix, LogEntry, MANIFEST, Manifest, ReadAuthority, SegmentInfo, SegmentedLog};
 
 const MAX_MANIFEST_LINE_BYTES: u64 = 4096;
 
@@ -106,6 +104,7 @@ impl SegmentedLog {
         let mut last = None;
         let mut boundary_pending = true;
         let mut expected_first = prefix.info.first_seq;
+        let mut lines = Lines::before_segment(dir, expected_first)?;
         let mut line = Vec::new();
         while let Some(input) = manifest.as_mut() {
             line.clear();
@@ -135,7 +134,7 @@ impl SegmentedLog {
                 expected_first,
                 Some(&listed),
                 boundary_pending.then_some(boundary),
-                &mut last,
+                (&mut last, &mut lines),
                 &mut visit,
             )?;
             boundary_pending = false;
@@ -182,7 +181,7 @@ impl SegmentedLog {
                 expected_first,
                 None,
                 boundary_pending.then_some(boundary),
-                &mut last,
+                (&mut last, &mut lines),
                 &mut visit,
             )?)
         } else {
@@ -208,6 +207,7 @@ impl SegmentedLog {
             catalog_owner: None,
             catalog_domain: Some(boundary.domain.clone()),
             catalog_rewound: false,
+            lines,
         };
         // The writer lists and syncs a segment before its catalog takes it, so storage lost synced
         // writes or the host truncated the log.
@@ -291,7 +291,14 @@ impl SegmentedLog {
         for ordinal in boundary.catalog.completed_segments..completed.min(tip.certified().completed_segments) {
             let dense = tip.at(ordinal)?;
             let info = &dense.info;
-            let segment = recover_segment(&self.dir, info.first_seq, Some(info), None, &mut last, &mut |_| Ok(()))?;
+            let segment = recover_segment(
+                &self.dir,
+                info.first_seq,
+                Some(info),
+                None,
+                (&mut last, &mut Lines::default()),
+                &mut |_| Ok(()),
+            )?;
             completions.push(Completion { dense, checkpoints: segment.checkpoints.into() });
         }
         completions.extend(tip.delta.iter().cloned());
@@ -373,7 +380,14 @@ impl SegmentedLog {
             if catalog.live_full() {
                 catalog = catalog.fold(&mut owner, None)?;
             }
-            let segment = recover_segment(&self.dir, info.first_seq, Some(info), None, &mut last, &mut |_| Ok(()))?;
+            let segment = recover_segment(
+                &self.dir,
+                info.first_seq,
+                Some(info),
+                None,
+                (&mut last, &mut Lines::default()),
+                &mut |_| Ok(()),
+            )?;
             catalog = catalog.append(info.clone(), segment.checkpoints.into())?;
         }
         catalog = catalog.fold(&mut owner, None)?;
@@ -402,86 +416,5 @@ fn same_checkpoints(catalog: &LazyCatalogView, locators: &[CheckpointLocator]) -
     Ok(())
 }
 
-/// Decodes one physical segment and hashes exactly those bytes; the boundary prefix is withheld. An
-/// unlisted segment's last line with no break, which a crash while appending leaves, is left out, as
-/// `Segment::read` leaves it.
-/// Error cases:
-/// - IO, exact prefix framing/hash, completed descriptors, or replay validation fails
-fn recover_segment(
-    dir: &Path,
-    first_seq: u64,
-    listed: Option<&SegmentInfo>,
-    boundary: Option<&CatalogBoundary>,
-    last: &mut Option<Offset>,
-    visit: &mut impl FnMut(LogEntry) -> anyhow::Result<()>,
-) -> anyhow::Result<Segment> {
-    let path = dir.join(segment_name(first_seq));
-    let mut input: Box<dyn BufRead> = match listed {
-        Some(info) => Box::new(BufReader::new(CheckedChunks::open(&path, checked::check(&path, info)?, 0)?)),
-        None => Box::new(BufReader::new(File::open(&path)?)),
-    };
-    let mut segment = Segment::empty(first_seq);
-    let mut boundary_seen = boundary.is_none();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if input.read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
-        if !line.ends_with(b"\n") {
-            ensure!(listed.is_none(), "suffix segment ends mid-line");
-            segment.torn = line.len() as u64;
-            break;
-        }
-        let start = segment.bytes;
-        let entry = parse_line(0, &line)?;
-        if let Some(entry) = &entry {
-            if segment.commands == 0 {
-                ensure!(command_seq(entry) == Some(first_seq), "suffix segment first command mismatch");
-            }
-            if !matches!(entry, LogEntry::Command(_)) {
-                ensure!(last.is_some_and(|last| last.index < u32::MAX), "suffix offset overflow");
-            }
-            *last = Some(offset_of(*last, entry)?);
-            if let LogEntry::Checkpoint(checkpoint) = entry {
-                segment.checkpoints.push(CheckpointLocator {
-                    segment_first_seq: first_seq,
-                    offset: (*last).context("checkpoint before command")?,
-                    start,
-                    end: start + line.len() as u64,
-                    checkpoint: checkpoint.clone(),
-                });
-            }
-        }
-        segment.record(&line, entry.as_ref().and_then(command_seq));
-        if !boundary_seen {
-            let boundary = boundary.expect("a withheld prefix has a boundary");
-            ensure!(segment.bytes <= boundary.checkpoint.end, "checkpoint boundary is not a physical line end");
-            if segment.bytes == boundary.checkpoint.end {
-                ensure!(
-                    start == boundary.checkpoint.start && *last == Some(boundary.checkpoint.offset),
-                    "checkpoint offset/framing mismatch"
-                );
-                ensure!(
-                    matches!(&entry, Some(LogEntry::Checkpoint(c)) if c == &boundary.checkpoint.checkpoint),
-                    "checkpoint entry mismatch"
-                );
-                ensure!(segment.info() == boundary.prefix.info, "boundary prefix bytes mismatch");
-                boundary_seen = true;
-            }
-            continue;
-        }
-        // No claimed-seq comparison may discard a physical entry after the boundary.
-        if let Some(entry) = entry {
-            visit(entry)?;
-        }
-    }
-    ensure!(boundary_seen, "checkpoint boundary missing");
-    if let Some(info) = listed {
-        ensure!(segment.info() == *info, "completed suffix descriptor mismatch");
-    }
-    if segment.commands == 0 {
-        ensure!(last.map_or(0, |last| last.seq.saturating_add(1)) == first_seq, "empty suffix segment name");
-    }
-    Ok(segment)
-}
+mod segment;
+use segment::recover_segment;

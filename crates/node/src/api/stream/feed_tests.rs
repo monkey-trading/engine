@@ -45,7 +45,9 @@ async fn a_feed_resumed_between_two_messages_of_one_seq_starts_at_the_second() {
 
     let expected = log_messages(&dir, after.next());
     let got = take(&mut feed, expected.len()).await;
-    assert!(got[0].starts_with(&format!(r#"{{"offset":"{seq}:1","type":"checkpoint""#)), "{}", got[0]);
+    // The checkpoint's seal, then the checkpoint, follow its command.
+    assert!(got[0].starts_with(&format!(r#"{{"offset":"{seq}:1","#)), "{}", got[0]);
+    assert!(got.iter().any(|msg| msg.contains(r#""type":"checkpoint""#)), "{got:?}");
     assert_eq!(got, expected);
     assert_next_is_the_next_command(&node, &mut feed).await;
 }

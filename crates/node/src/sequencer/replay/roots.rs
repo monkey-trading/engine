@@ -229,7 +229,9 @@ impl Replay {
             self.origin.drop_run();
             return Err(self.roots.check_due().err().unwrap_or(failed));
         }
-        self.apply_entry(entry).map_err(|failed| self.earlier_fault().unwrap_or(failed))
+        self.apply_entry(entry).map_err(|failed| self.earlier_fault().unwrap_or(failed))?;
+        self.origin.ended_with(entry, self.last_offset, self.engine.last_seq());
+        Ok(())
     }
 
     /// What `read`, this replay's read of a log, gives, with its roots and seals settled: an error the
@@ -239,13 +241,16 @@ impl Replay {
     /// the last run of seals checked. A replay that checks roots ahead or run ends settles its read with it.
     /// Error cases:
     /// - the read fails, or a root still due differs from the log's, or the root thread has stopped
-    /// - the last run's seal does not verify (`Origin::end_run`)
+    /// - the last run's seal does not verify (`Origin::end_run`), or the seals do not cover the log
+    ///   (`Origin::settle_cover`)
     pub(in crate::sequencer) fn settled<T>(&mut self, read: anyhow::Result<T>) -> anyhow::Result<T> {
         match read {
             Err(failed) => Err(self.earlier_fault().unwrap_or(failed)),
             Ok(read) => {
                 self.roots.take_back(&mut self.engine)?;
                 self.origin.end_run()?;
+                // A range of an audit ends before the log does: its runs' cover is the next range's to settle.
+                self.origin.settle_cover(self.range.is_none())?;
                 Ok(read)
             }
         }

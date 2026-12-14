@@ -24,7 +24,7 @@ pub(super) fn lagging(tip: Released, confirmed: Option<Signable>, since: Option<
     match (confirmed, since) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(_), Some(since)) => tip.stamp.saturating_sub(since) > interval_ms,
+        (Some(_), Some(since)) => tip.tip_stamp().saturating_sub(since) > interval_ms,
     }
 }
 

@@ -61,10 +61,13 @@ impl LogWriter {
         let view = self.manifest.borrow().clone();
         let (segment, _) = self.open.as_ref().context("checkpoint has no active segment")?;
         let last = self.last.context("checkpoint has no physical offset")?;
-        let prefix = ActivePrefix { info: segment.info(), last };
         let checkpoint = segment.checkpoints.last().context("checkpoint locator missing")?.clone();
+        // The batch that wrote the checkpoint ends with a journal MAC: the boundary stands at the checkpoint, the
+        // segment's bytes as they were there.
+        let at = self.at_checkpoint.clone().filter(|at| at.last == checkpoint.offset);
+        let prefix = at.unwrap_or(ActivePrefix { info: segment.info(), last });
         ensure!(
-            checkpoint.offset == last && checkpoint.end == prefix.info.bytes,
+            checkpoint.offset == prefix.last && checkpoint.end == prefix.info.bytes,
             "frontier is not an exact checkpoint"
         );
         let domain = self.catalog_owner.as_ref().context("catalog owner missing")?.domain().clone();

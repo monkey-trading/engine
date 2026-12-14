@@ -46,7 +46,8 @@ impl Sequencer {
         capture: Option<crate::log_heads::Head>,
         mut observe: impl FnMut(&LogEntry),
     ) -> Result<(ReplayedLog, Plan)> {
-        match Self::read_paired_cache(cfg, signer, parent, stats.as_ref(), capture, None, &mut observe)? {
+        let trust = (signer, authorities.own_pq.clone(), authorities.own_journal.clone().map(|journal| *journal));
+        match Self::read_paired_cache(cfg, trust, parent, stats.as_ref(), capture, None, &mut observe)? {
             Some(recovered) => Ok(recovered),
             None => Self::replay_paired_log(cfg, signer, parent, authorities, stats, capture, observe),
         }
@@ -58,12 +59,18 @@ impl Sequencer {
     /// the posted-head check, and a posted seq at or under the snapshot base is bound to the snapshot's
     /// history by the commands since it before the snapshot is accepted (a refusal is fatal, not a
     /// candidate rejection). `daily`, a signed daily snapshot at or under the vault's finalized checkpoint,
-    /// starts the pass over the log's prefix a cache's check makes with no head posted.
+    /// starts the pass over the log's prefix a cache's check makes with no head posted. With `own`, this enclave's
+    /// ML-DSA key, the suffix holds the trusted signer's seals to it (`Expected::Own`), and with `journal` every MAC in
+    /// a run of its writes (`Origin::hold_journal`).
     /// Error cases:
     /// - snapshots are absent, or the posted head conflicts with the log below a cache's base
     pub(crate) fn read_paired_cache(
         cfg: &NodeConfig,
-        signer: Option<AccountId>,
+        (signer, own, journal): (
+            Option<AccountId>,
+            Option<engine_wire::PqPublicKey>,
+            Option<crate::log::journal::frontier::OwnJournal>,
+        ),
         parent: Option<CheckpointParent>,
         stats: Option<&crate::stats::Stats>,
         capture: Option<crate::log_heads::Head>,
@@ -82,7 +89,7 @@ impl Sequencer {
         match candidates {
             Ok(paths) => {
                 for path in paths {
-                    let checks = (signer, parent, capture, daily);
+                    let checks = ((signer, own.clone(), journal.clone()), parent, capture, daily);
                     match candidate(cfg, snapshots, &path, domain, checks, stats, observe) {
                         Ok(recovered) => return Ok(Some(recovered)),
                         // A posted head the log does not hold refuses startup; it is not a cache to
@@ -180,6 +187,16 @@ impl AnchorChain {
     }
 }
 
+/// What a cache's check trusts: the signer the cache's suffix is this enclave's, with this enclave's ML-DSA key, the
+/// vault's finalized checkpoint, the posted log head, and the daily snapshot the pass over the log's prefix starts
+/// from.
+type Checks<'a> = (
+    (Option<AccountId>, Option<engine_wire::PqPublicKey>, Option<crate::log::journal::frontier::OwnJournal>),
+    Option<CheckpointParent>,
+    Option<crate::log_heads::Head>,
+    Option<&'a Signed>,
+);
+
 /// Accepts no later head as checkpoint C's paired history; a head before C is bound to C by the commands
 /// between them, and history resumes from it and indexes them again. Every suffix entry still passes
 /// current strict Replay.
@@ -199,12 +216,7 @@ fn candidate(
     snapshots: &SnapshotSection,
     path: &Path,
     domain: CheckpointDomain,
-    (signer, parent, capture, daily): (
-        Option<AccountId>,
-        Option<CheckpointParent>,
-        Option<crate::log_heads::Head>,
-        Option<&Signed>,
-    ),
+    ((signer, own, journal), parent, capture, daily): Checks<'_>,
     stats: Option<&crate::stats::Stats>,
     observe: &mut impl FnMut(&LogEntry),
 ) -> Result<(ReplayedLog, Plan)> {
@@ -271,7 +283,15 @@ fn candidate(
     let h_seq = history_h.as_ref().and_then(|(history_h, _)| history_h.head.last_seq());
     let boundary = pair.catalog.clone();
     let mut chain = AnchorChain::new(&snapshot.checkpoint, parent)?;
+    let checkpoint = LogEntry::Checkpoint(snapshot.checkpoint.clone());
     let mut replay = Replay::from_snapshot(engine, snapshot, domain, signer, parent)?;
+    if let Some(own) = own {
+        replay.expect_own(own)?;
+    }
+    // The suffix's MACs in this enclave's runs from the cache's checkpoint on, which the cache's signature binds.
+    if let Some(journal) = journal {
+        replay.hold_journal(journal, Some((boundary.checkpoint.offset, &checkpoint)));
+    }
     // A start from a cache with no replay state of its own would fold none, so it would publish no daily snapshot,
     // and no later cache would carry the state either: a start that is not from such a cache seeds the fold again.
     ensure!(

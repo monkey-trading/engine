@@ -8,7 +8,7 @@ use crate::daily_snapshots::Signed;
 use crate::log::{CheckpointDomain, LogEntry, ReplayWorkers};
 use crate::sequencer::replay::LiveReplay;
 use crate::standby::Follower;
-use crate::standby::replica::{Records, recording};
+use crate::standby::replica::{Records, recording_from};
 
 impl Follower {
     /// `open_pinned`, pinning nothing, with the replica built from `base`, a state no log holds, which
@@ -23,7 +23,7 @@ impl Follower {
         (base, snapshot): (impl Fn() -> engine_core::Engine, Option<Signed>),
         observe: impl FnMut(&LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
-        let fresh = || recording(LiveReplay::seeded(domain, signers.clone(), base()), &records);
+        let fresh = || recording_from(LiveReplay::seeded(domain, signers.clone(), base()), &records, None);
         let ids = (domain, enclave, signers.clone());
         Self::open_starting(copy, ids, fresh, &records, (None, &[]), snapshot, observe)
     }

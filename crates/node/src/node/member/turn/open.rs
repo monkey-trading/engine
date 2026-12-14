@@ -8,6 +8,7 @@ use engine_core::eip712::B256;
 use crate::checkpoints::Observation;
 use crate::daily_snapshots::{AcceptedRoots, Fetching, SnapshotBucket, VaultRoots};
 use crate::handover::Requester;
+use crate::log::journal::frontier::OwnJournal;
 use crate::sequencer::replay::RETAINED_LINKS;
 use crate::standby::archive::archive_client;
 
@@ -27,19 +28,21 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// - the archive, the vault, the history index or the copy cannot be read, or, for a copy that holds nothing yet,
     ///   the schedule or trusted time under `[daily_snapshots]`, or the copy does not replay (`CopyRefused`)
     pub(in crate::node::member) async fn open(&self, operator: Option<&Followed>) -> anyhow::Result<Opened> {
-        self.open_admitting(operator, None, &[]).await
+        self.open_admitting(operator, (None, Vec::new(), None), &[]).await
     }
 
     /// `open`, with `admitted` among the signers the copy replays under: the key a standing promotion
     /// made the vault's signer, whose seals and checkpoints the copy holds before finality names it;
-    /// the links and checkpoints at `keep` are kept past retention, and the replica starts from no snapshot
-    /// at or after the first of them.
+    /// the signers' ML-DSA keys in `expect` expected from the start, or with none, the operator's key a follower
+    /// of this member checked; the MACs of this enclave's writes in the copy held to `journal`, a promoted restart's;
+    /// the links and checkpoints at `keep` are kept past retention, and the replica starts from no snapshot at or after
+    /// the first of them.
     /// Error cases:
     /// - as `open`
     pub(in crate::node::member) async fn open_admitting(
         &self,
         operator: Option<&Followed>,
-        admitted: Option<AccountId>,
+        (admitted, expect, journal): (Option<AccountId>, Vec<crate::standby::Expect>, Option<OwnJournal>),
         keep: &[u64],
     ) -> anyhow::Result<Opened> {
         let dir = self.cfg.node.log_dir.as_path();
@@ -113,7 +116,15 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let daily = self.cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
         let rows =
             Arc::new(RowsStore::new(&self.cfg.history.dir, self.cfg.history.retention_ms()?).with_snapshots(daily));
-        let kept = (Some(stats.clone()), Some(marks.clone()), Some(self.checked.clone()), Some(rows));
+        // With no other expectation, the copy's seals are held from the start to the operator's key a follower of this
+        // member checked, so a copy whose entries name another key is refused at the seals that key made.
+        let expecting = if expect.is_empty() {
+            crate::standby::held_expect(&self.operator_keys).into_iter().collect()
+        } else {
+            expect.clone()
+        };
+        let (checked, journal_held) = (self.checked.clone(), journal.clone());
+        let kept = (Some(stats.clone()), Some(marks.clone()), Some(checked), Some(rows), expecting, journal_held);
         let stopping = &self.stopping;
         let pins = (posted, keep);
         let workers = self.cfg.node.replay_workers;
@@ -148,7 +159,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 if crate::archive::restore_whole(self.cfg, dir).await? == 0 {
                     return Err(e.context(CopyRefused));
                 }
-                return Box::pin(self.open_admitting(operator, admitted, keep)).await;
+                return Box::pin(self.open_admitting(operator, (admitted, expect, journal), keep)).await;
             }
             Err(e) => return Err(e.context(CopyRefused)),
         };

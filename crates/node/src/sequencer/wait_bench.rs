@@ -1,7 +1,6 @@
-//! What a price command can wait behind on the sequencer's thread, per occurrence, at 100k accounts:
-//! the command's own stamp, the batch's log write and sync, the reads answered after it, a
-//! checkpoint's root, signature and captures, and the requests the sequencer answers itself. Run in
-//! a quiet CPU window:
+//! What a price command can wait behind on the sequencer's thread, per occurrence, at 100k accounts: the command's own
+//! stamp, the batch's log write and sync, the reads answered after it, a checkpoint's root, signature and captures,
+//! a clean seal held into place (`clean`), and the requests the sequencer answers itself. Run in a quiet CPU window:
 //! `cargo test -p engine-node --lib sequencer::wait_bench -- --ignored --nocapture --test-threads=1`.
 
 use crate::common::rerun::{rerun_once, verdict};
@@ -26,6 +25,7 @@ use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{dev_config, empty_custody_frontier, sample_around, scratch_dir, sequencer_config};
 
+mod clean;
 mod mass;
 mod portfolio;
 mod proofs;

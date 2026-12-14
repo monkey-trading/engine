@@ -9,6 +9,7 @@ pub(crate) mod harness;
 mod http;
 mod lagging;
 mod log_heads;
+mod own_seals;
 mod publication;
 mod restart;
 mod retention;

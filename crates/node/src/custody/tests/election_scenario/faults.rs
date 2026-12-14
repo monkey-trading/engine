@@ -204,7 +204,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     let signed_secs = chain.latest_timestamp().await + 1;
     chain.mine_at(signed_secs).await;
     let reached = signed_secs as Millis * 1000;
-    let enclave = |link, stamp| Released { head: Head { seq, link }, stamp };
+    let enclave = |link, stamp| Released { head: Head { seq, link }, stamp, past: None };
     let a = enclave_head(&heads, keys, enclave(link_a, stamp_a), reached, (&signing, chain.vault, epoch)).await;
     let other = enclave_head(&heads, keys, enclave(link_b, stamp_b), reached, (&signing, chain.vault, epoch)).await;
     assert_eq!((a.0.turn, a.0.position, a.0.release), (turn, assignment.position, releases[1]));
@@ -263,7 +263,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     //    epoch, and two the new key signs for that assignment, which left office before its epoch began,
     //    name no one.
     // B's enclave's head of the later turn, read while the turn names it, past the epoch's heartbeat.
-    let released = Released { head: Head { seq: seq + 1, link: link_a }, stamp: stamp_a };
+    let released = Released { head: Head { seq: seq + 1, link: link_a }, stamp: stamp_a, past: None };
     let later_keys = (releases[1], assignment.generation);
     let a = enclave_head(&heads, later_keys, released, node.clock.now_ms(), (&signing, chain.vault, epoch)).await;
     let start = chain.latest_timestamp().await;

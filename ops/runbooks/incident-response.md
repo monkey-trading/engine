@@ -198,13 +198,16 @@ when an account's balance does not follow from its events.
 The log is the record. Replay checks every instruction and checkpoint in it against the rules and
 the signer.
 
-1. Replay the downloaded log against the signer:
+1. Replay the downloaded log against the signer and its ML-DSA key, saved from the signer's verified
+   `/v1/attestation` as `pq-key`:
 
    ```shell
-   $ENGINE replay --log archive --signer $SIGNER
+   $ENGINE replay --log archive --signer $SIGNER --pq-key pq-key
    ```
 
-   The last line begins `verified:`. **Any other result is an integrity incident.**
+   The replay prints a line that begins `verified:`, and one that reads `PQ-covered through seq <n>;
+   <m> commands after it`. **Any other result is an integrity incident.** A few commands after the last
+   seal are expected: the log's newest second.
 
 2. If the replay fails, make every market reduce-only, as [Make markets reduce-only](reduce-only.md)
    describes.

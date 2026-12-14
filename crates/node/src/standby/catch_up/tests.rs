@@ -299,7 +299,13 @@ async fn serve(dir: &Path, app: Router) -> String {
 /// How many entries the completed segments the manifest in `dir` lists hold.
 fn completed(dir: &Path) -> usize {
     let listed = Manifest::load(dir).unwrap().segments.iter().map(|listed| listed.last_seq).max().unwrap();
-    log_entries(dir).iter().take_while(|entry| entry_seq(entry) <= listed).count()
+    let mut previous = None;
+    let mut at = |entry: &LogEntry| {
+        let offset = crate::log::offset_of(previous, entry).unwrap();
+        previous = Some(offset);
+        offset.seq
+    };
+    log_entries(dir).iter().take_while(|entry| at(entry) <= listed).count()
 }
 
 /// The seq of `entry`, the command's or the one it follows.
@@ -307,7 +313,7 @@ fn entry_seq(entry: &LogEntry) -> u64 {
     match entry {
         LogEntry::Command(command) => command.sequenced.seq,
         LogEntry::Checkpoint(checkpoint) => checkpoint.seq,
-        LogEntry::Withdrawal(_) => u64::MAX,
+        LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => u64::MAX,
     }
 }
 
@@ -345,7 +351,7 @@ fn forge_segment(dir: &Path, file: &str, forge: Forge) -> engine_core::types::Ac
         link = match entry {
             LogEntry::Command(command) => command_link(link, command).unwrap(),
             LogEntry::Checkpoint(checkpoint) => checkpoint_link(checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) => link,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => link,
         };
     }
     let mut forged = false;

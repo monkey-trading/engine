@@ -101,7 +101,7 @@ fn a_v3_log_takes_the_state_tree_at_its_next_seq_and_still_verifies() {
     let replayed = replay(&written).unwrap();
     assert_eq!(replayed.activations, [(ProtocolVersion::V3, 1), (ProtocolVersion::LATEST, activated)]);
     assert!(replayed.checkpoints > before.checkpoints);
-    let Some(LogEntry::Checkpoint(last)) = written.last() else { panic!("the activation is checkpointed") };
+    let last = crate::test_support::final_checkpoint(&written).expect("the activation is checkpointed");
     let account = *replayed.engine.accounts().keys().next().unwrap();
     let proof = replayed.engine.account_proof(account).unwrap();
     assert_eq!((proof.seq, proof.verify(last.root.parse().unwrap())), (activated, true));

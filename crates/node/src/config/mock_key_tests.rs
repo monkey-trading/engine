@@ -89,7 +89,8 @@ async fn configured_mock_authority_recovers_completed_withdrawal_history_without
     .unwrap();
     drop(recovered);
     assert!(signed_rx.try_recv().is_err(), "completed history never signs twice");
-    assert_eq!(serde_json::to_value(log_entries(&dir)).unwrap(), serde_json::to_value(&before).unwrap());
+    // The start signs nothing, and adds no journal entry before a command of its own.
+    assert_eq!(log_entries(&dir), before);
     let wrong = Sequencer::recover(
         sequencer_config(&dir, watch::channel(Manifest::default()).0),
         Arc::new(EnclaveKey::generate()),

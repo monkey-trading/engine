@@ -278,11 +278,25 @@ pub(crate) fn startup(pending: Option<Pending>, log: &crate::sequencer::Replayed
     // The watch starts at the recovered head: for a snapshot with an empty suffix that is the
     // certified cumulative prefix at the base (the value `prefix::since` binds the posted head
     // to, and what a sync-only release republishes) — never the checkpoint link, which restarts
-    // only the internal seal chain.
-    let head = Head { seq: log.last_seq().unwrap_or(0), link: log.head_link() };
-    let (tx, rx) = watch::channel(head);
-    let stamp = u64::try_from(log.replayed.engine.now()).unwrap_or(0);
-    let (released, _) = watch::channel(crate::liveness::Released { head, stamp });
+    // only the internal seal chain. With the log's `pq` seals, a head names only a command a seal follows with no
+    // command between (`Sequencer::released_head`).
+    let cover = log.replayed.origin.cover();
+    let stamp = |ts: engine_core::types::Millis| u64::try_from(ts).unwrap_or(0);
+    let released = match cover.head() {
+        // The last clean seal's command, else the last checkpoint's, which its seal precedes: never a command no seal
+        // covers, which a later start may cut.
+        Some(sealed) => {
+            let past = cover.after_head().zip(log.replayed.engine.last_seq().map(|_| log.replayed.engine.now()));
+            let past = past.map(|(first, last)| crate::liveness::Past { first: stamp(first), last: stamp(last) });
+            let head = Head { seq: sealed.seq, link: sealed.prefix };
+            crate::liveness::Released { head, stamp: stamp(sealed.ts), past }
+        }
+        // An empty log: nothing is released before the first seal.
+        None if log.last_seq().is_some() => crate::liveness::Released::default(),
+        None => crate::liveness::Released { head: Head { seq: 0, link: log.head_link() }, stamp: 0, past: None },
+    };
+    let (tx, rx) = watch::channel(released.head);
+    let (released, _) = watch::channel(released);
     let (hold, _) = watch::channel(super::Hold::Live);
     Ok(Some(Setup { poster, tx, rx, freeze, released, hold, gate: Default::default(), liveness: None }))
 }

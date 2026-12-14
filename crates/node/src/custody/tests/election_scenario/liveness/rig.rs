@@ -289,7 +289,7 @@ impl Log {
     pub(super) fn extend(&self, rig: &Rig, members: &[Member], operator: usize, seq: u64) {
         let link = keccak256(seq.to_be_bytes());
         let stamp = u64::try_from(crate::clock::SystemClock.now_ms()).unwrap();
-        let released = Released { head: Head { seq, link }, stamp };
+        let released = Released { head: Head { seq, link }, stamp, past: None };
         self.0.lock().unwrap().insert(seq, released);
         rig.tip.send_replace(released.head);
         rig.released.send_replace(released);

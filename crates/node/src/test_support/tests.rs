@@ -2,6 +2,7 @@
 //! when a scratch directory is removed or kept.
 
 use super::*;
+use tokio::time::timeout;
 
 #[tokio::test(start_paused = true)]
 async fn the_time_refresher_samples_every_second_and_ends_with_the_queue() {

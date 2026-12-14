@@ -86,12 +86,11 @@ impl Captures {
         use crate::log::LogEntry;
         let Some(fold) = self.fold.as_mut() else { return };
         let folded = match entry {
-            LogEntry::Withdrawal(withdrawal) => fold.withdrawal(withdrawal),
-            LogEntry::Checkpoint(checkpoint) => fold.checkpoint(checkpoint),
             LogEntry::Command(command) => Err(anyhow::anyhow!(
                 "the command at seq {} was logged before the stats worker started",
                 command.sequenced.seq
             )),
+            entry => fold.entry(entry),
         };
         if let Err(e) = folded {
             self.fold = None;

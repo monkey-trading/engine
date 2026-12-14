@@ -14,7 +14,7 @@ pub(super) fn publish(tx: &broadcast::Sender<Arc<StreamMsg>>, entry: LogEntry) {
     let seq = match &entry {
         LogEntry::Command(command) => command.sequenced.seq,
         LogEntry::Checkpoint(cp) => cp.seq,
-        LogEntry::Withdrawal(_) => 0,
+        LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => 0,
     };
     let _ = tx.send(Arc::new(StreamMsg::new(Offset::start_of(seq), entry)));
 }

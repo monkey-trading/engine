@@ -47,6 +47,9 @@ async fn custody_alerts_keep_one_key_per_subject_and_resolve_under_it() {
     while node.balance(TRADER).await.is_none() {
         sleep(Duration::from_millis(5)).await;
     }
+    // A read sees the credit before its batch is released while a clean seal holds it, and the watcher resolves its
+    // alerts only once its reply comes.
+    released(&node).await;
     sleep(Duration::from_millis(50)).await;
     run.abort();
 
@@ -126,6 +129,8 @@ async fn an_rpc_outage_alerts_once_escalates_once_and_crediting_resumes_after_it
     }
 
     assert_eq!(node.balance(TRADER).await, Some(usdc("3")));
+    // The watcher resumes once its reply comes, after the batch a read already sees is released.
+    released(&node).await;
     for _ in 0..100 {
         if logs.count("deposit watcher resumed") > 0 {
             break;
@@ -379,4 +384,27 @@ async fn a_deposit_whose_stamp_the_sequencer_refuses_is_retried_without_an_alert
     assert_eq!(logs.count("alert="), 0);
     assert!(!run.is_finished(), "a refused stamp must not stop the watcher");
     run.abort();
+}
+
+// ── Helpers ──
+
+/// Waits until every batch sequenced before it is released, its replies sent, without moving paused time. A read can
+/// show a command whose batch a clean seal holds, and the hold ends when the `pq-seal` thread signs, in real time; an
+/// idle runtime would meanwhile run paused time through its timers, past the 60 s an alert's throttle counts.
+async fn released(node: &Node) {
+    let (reply, mut released) = oneshot::channel();
+    node.tx.send(Request::Sync(reply)).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match released.try_recv() {
+            Err(oneshot::error::TryRecvError::Empty) => {
+                assert!(std::time::Instant::now() < deadline, "the sequencer released no batch in 30s");
+                tokio::task::yield_now().await;
+            }
+            answer => {
+                answer.expect("the sequencer stopped");
+                return;
+            }
+        }
+    }
 }

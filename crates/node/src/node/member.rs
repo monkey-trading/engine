@@ -240,6 +240,8 @@ pub(crate) struct Member<'a, C = CheckpointRpc, H = PostedHeads, T = Roughtime> 
     /// The operator's ML-DSA key its followers took, kept across rebuilds and its own turns, so it follows
     /// its successor under the key it held before (`standby::HeldKeys`).
     operator_keys: crate::standby::HeldKeys,
+    /// What its last read of its copy for a provisional tail found, by the copy's end (`standby::ProvisionalScan`).
+    provisional: crate::standby::ProvisionalScan,
     /// Its answers to the operator's log checks while it follows, without `[tee.sealing.handover]`
     /// none.
     answering: Option<Arc<Answering>>,
@@ -295,6 +297,7 @@ impl<'a> Member<'a> {
             stopping: Arc::default(),
             checked,
             operator_keys,
+            provisional: Default::default(),
             answering,
             fallback,
             sends,
@@ -345,6 +348,7 @@ impl<'a, T: Sampling> Member<'a, CheckpointRpc, PostedHeads, T> {
             stopping: Arc::default(),
             checked,
             operator_keys,
+            provisional: Default::default(),
             answering: answering.map(Arc::new),
             fallback: Default::default(),
             sends: Arc::default(),

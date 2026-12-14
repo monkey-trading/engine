@@ -15,9 +15,10 @@
 //!
 //! `sign_hybrid` signs an API answer, and a stream frame at a chain point, with both keys;
 //! `sign_chained` signs a frame between chain points with ECDSA alone, since the next point's ML-DSA
-//! half covers it. Every other signature here is ECDSA alone until the feature named at its site makes
-//! it hybrid; `crates/node/clippy.toml` refuses any new caller of the classical primitives outside the
-//! hybrid signer.
+//! half covers it, and `seal_command` a command, which the log's next `pq` seal covers (`sign_pq`).
+//! Every other signature here is ECDSA alone until the feature named at its site makes it hybrid;
+//! `crates/node/clippy.toml` refuses any new caller of the classical primitives outside the hybrid
+//! signer.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -155,6 +156,12 @@ impl EnclaveKey {
             hash.finalize().into()
         }
         derive(&self.journal_key)
+    }
+
+    /// The key the log's journal MACs are made under (`log::journal`): derived from the journal key under its
+    /// own tag, apart from the chart history's.
+    pub(crate) fn journal_mac_key(&self) -> crate::log::JournalKey {
+        crate::log::JournalKey::derive(&self.journal_key)
     }
 
     /// The keys these secrets hold, from sealed or handed-over keys: the secp256k1 scalar, the
@@ -304,8 +311,9 @@ impl EnclaveKey {
         self.sign_digest(checkpoint_digest_v2(chain_id, vault, seq, root, parent))
     }
 
-    /// Signs journal integrity only; this signature grants no custody authority.
-    #[expect(clippy::disallowed_methods, reason = "ECDSA alone until the PQ-covered log (#1597)")]
+    /// Signs journal integrity only; this signature grants no custody authority. A command's seal is an element
+    /// of the command seal chain: the next `pq` seal's ML-DSA signature covers it (`log::journal`).
+    #[expect(clippy::disallowed_methods, reason = "a command seal chain element the next ML-DSA seal covers")]
     pub(crate) fn seal_command(&self, domain: crate::log::CheckpointDomain, link: B256) -> crate::log::CommandSeal {
         crate::log::CommandSeal {
             domain,

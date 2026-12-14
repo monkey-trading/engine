@@ -4,6 +4,7 @@
 //! checkpoint gate at the vault's finalized checkpoint, and the latest commands' cumulative prefixes,
 //! the evidence that the replica holds a posted log head or a predecessor's tip.
 
+mod cover;
 mod retained;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -224,6 +225,7 @@ impl LiveReplay {
                 }
             }
             LogEntry::Withdrawal(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     }
@@ -309,6 +311,16 @@ impl LiveReplay {
     /// from here on (see `Replay::admit`).
     pub(crate) fn admit(&mut self, signer: AccountId) {
         self.replay.admit(signer);
+    }
+
+    /// Where the replica's read of the copy ended (`Origin::tail`).
+    pub(crate) fn tail(&self) -> &crate::sequencer::origin::tail::Tail {
+        self.replay.origin.tail()
+    }
+
+    /// The offset of the copy's last entry the replica applied and the seal link after it (`Origin::end`).
+    pub(crate) fn end(&self) -> Option<(crate::log::Offset, B256)> {
+        self.replay.origin.end()
     }
 
     /// The latest links the replica retains, oldest first, at most `crate::liveness::link`'s window.

@@ -342,7 +342,7 @@ async fn member_replica(snapshots: &Path, copy: &Path, node: &Path) -> u64 {
         .await
         .expect("the member's snapshot is usable");
     let workers = ReplayWorkers::available();
-    let records = (None, None, None, None);
+    let records = (None, None, None, None, Vec::new(), None);
     let follower = crate::standby::Follower::open_pinned(
         copy,
         SEGMENT_COMMANDS,

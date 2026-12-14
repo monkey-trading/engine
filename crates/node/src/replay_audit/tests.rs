@@ -159,6 +159,7 @@ async fn reissues_on_an_old_root_survive_two_rotations_without_an_intermediate_c
             LogEntry::Command(command) => command.sequenced.seq <= 4,
             LogEntry::Checkpoint(cp) => cp.seq == 4,
             LogEntry::Withdrawal(payout) => payout.authorization.as_ref().unwrap().checkpoint_seq == 4,
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => false,
         });
         fixture.chain.accepted.lock().unwrap().remove(&5);
         let accepted = fixture.chain.accepted.lock().unwrap().get(&4).unwrap().clone();
@@ -236,7 +237,7 @@ async fn unknown_tail_still_requires_the_independently_trusted_current_signer() 
         let mut engine = crate::sequencer::replay_path_with_authorities(
             &fixture.path,
             fixture.domain,
-            fixture.signer(),
+            (fixture.signer(), &Default::default()),
             fixture.parent(),
             fixture.history(),
             seals,
@@ -296,7 +297,7 @@ async fn a_long_accepted_history_costs_one_anchor_read_and_one_read_per_signer_e
     let mut engine = crate::sequencer::replay_path_with_authorities(
         &fixture.path,
         fixture.domain,
-        fixture.signer(),
+        (fixture.signer(), &Default::default()),
         fixture.parent(),
         fixture.history(),
         Default::default(),
@@ -393,12 +394,17 @@ async fn segmented_log_audit_never_repairs_an_incomplete_manifest_tail() {
 async fn mock_custody_config_cannot_enable_historical_signer_trust() {
     let fixture = Fixture::new("audit-mock-config");
     assert!(
-        replay_path_with_custody(&fixture.path, &dev_config(), fixture.signer(), Default::default())
-            .await
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("EVM")
+        replay_path_with_custody(
+            &fixture.path,
+            &dev_config(),
+            (fixture.signer(), &Default::default()),
+            Default::default()
+        )
+        .await
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("EVM")
     );
 }
 
@@ -418,7 +424,7 @@ async fn replay_pass_rechecks_the_finalized_anchor_after_candidate_collection() 
         crate::sequencer::replay_path_with_authorities(
             &fixture.path,
             fixture.domain,
-            fixture.signer(),
+            (fixture.signer(), &Default::default()),
             trust.parent,
             trust.authorities,
             Default::default(),

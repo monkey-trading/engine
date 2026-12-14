@@ -25,7 +25,7 @@ use crate::standby::tests::{DOMAIN, copy_log, ticks};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
     SEGMENT_COMMANDS, TestSequencer, dev_config, drop_last_checkpoint, log_entries, rewrite_command,
-    rewrite_last_checkpoint_signer, sample_around, scratch_dir, unprefixed, upper_case, upper_case_seal,
+    rewrite_last_checkpoint_signer, sample_around, scratch_dir, strip_journal, unprefixed, upper_case, upper_case_seal,
 };
 
 /// A copy that spells a command's seal in upper case, or without its `0x`, at the log's first command
@@ -48,8 +48,7 @@ async fn a_copy_whose_seals_are_spelt_otherwise_holds_its_writers_head() {
             });
             let mut member = replica(&copy).unwrap_or_else(|e| panic!("{what}: the replica refused it: {e:#}"));
             assert_eq!(member.pin(last, head), Some(true), "{what}: the copy holds another head than the operator's");
-            crate::sequencer::replay::replay_copy(&copy, DOMAIN, [enclave()].into(), Default::default())
-                .unwrap_or_else(|e| panic!("{what}: the copy's replay refused it: {e:#}"));
+            replay_copy(&copy).unwrap_or_else(|e| panic!("{what}: the copy's replay refused it: {e:#}"));
         }
     }
 }
@@ -61,6 +60,8 @@ async fn a_copy_whose_seals_are_spelt_otherwise_holds_its_writers_head() {
 async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
     let operator = scratch_dir("copies-unsealed-operator");
     ticks(&operator, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     let other = EnclaveKey::generate();
     let between = SEGMENT_COMMANDS + 1;
     for (case, seq) in [("first", 0), ("between", between)] {
@@ -76,13 +77,9 @@ async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
             rewrite_command(&copy, seq, change);
             crate::sequencer::replay_path_with_attested(&copy, Some(DOMAIN), [enclave()].into(), Default::default())
                 .unwrap_or_else(|e| panic!("{what}: a later checkpoint no longer covers it: {e:#}"));
-            for (taker, refused) in [
-                ("the replica", replica(&copy).err()),
-                (
-                    "a copy's replay",
-                    crate::sequencer::replay::replay_copy(&copy, DOMAIN, [enclave()].into(), Default::default()).err(),
-                ),
-            ] {
+            for (taker, refused) in
+                [("the replica", replica(&copy).err()), ("a copy's replay", replay_copy(&copy).err())]
+            {
                 let refused = refused.unwrap_or_else(|| panic!("{what}: {taker} took the copy"));
                 assert!(
                     format!("{refused:#}").contains(&format!("seq {seq} carries no seal by an accepted signer")),
@@ -102,6 +99,8 @@ async fn a_copy_that_dropped_or_replaced_a_seal_is_refused() {
 async fn a_replica_drops_an_unaccepted_tail_back_to_its_last_checkpoint() {
     let operator = scratch_dir("copies-tail-operator");
     ticks(&operator, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     // The copy's last checkpoints dropped, as an archive whose segments end between checkpoints lists.
     let uncut = scratch_dir("copies-tail-uncut");
     copy_log(&operator, &uncut);
@@ -167,6 +166,8 @@ async fn a_replica_cut_back_from_an_unaccepted_tail_folds_none_of_its_marks() {
         node.tx.send(crate::sequencer::Request::TimeSample(sample_around(clock.as_ref()))).await.unwrap();
     }
     node.stop().await;
+    // The command seals alone are under test: the journal's seals would refuse the resealed tail first.
+    strip_journal(&operator);
     let copy = scratch_dir("copies-marks-copy");
     copy_log(&operator, &copy);
     while uncovered(&copy).len() < 3 {
@@ -281,6 +282,8 @@ async fn a_restart_from_a_respelt_tail_signs_the_head_link_it_signed_before() {
 async fn a_handover_confirms_only_a_log_the_successor_starts_from() {
     let predecessor = scratch_dir("copies-handover-predecessor");
     ticks(&predecessor, 10).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&predecessor);
     let (seq, link) = replica(&predecessor).unwrap().tip().expect("the predecessor's log holds commands");
     let posted = crate::log_heads::Head { seq, link };
     for (case, change) in [
@@ -311,6 +314,8 @@ async fn a_handover_confirms_only_a_log_the_successor_starts_from() {
 async fn a_takeover_refuses_a_copy_that_dropped_or_replaced_a_seal() {
     let operator = scratch_dir("copies-takeover-operator");
     ticks(&operator, 6).await;
+    // The command seals alone are under test: the journal's seals would refuse the changed commands first.
+    strip_journal(&operator);
     let other = EnclaveKey::generate();
     for how in ["dropped", "replaced"] {
         let dir = scratch_dir(&format!("copies-takeover-{how}"));
@@ -336,7 +341,7 @@ async fn a_takeover_refuses_a_copy_that_dropped_or_replaced_a_seal() {
         let copied = Chain::new(DOMAIN, enclave());
         let refused = finalize(
             &archive,
-            (DOMAIN, [enclave()].into(), Default::default()),
+            (DOMAIN, ([enclave()].into(), Default::default()), Default::default()),
             &origins,
             (&dir, None),
             (&takeover, Default::default()),
@@ -417,7 +422,7 @@ fn sealed_by(dir: &std::path::Path, seq: u64) -> String {
 /// What a member's replica of the copy in `dir` folds of its marks, with the seq it ends at.
 fn folded(dir: &std::path::Path) -> (Option<u64>, Option<(Vec<crate::history::marks::fold::Folded>, Millis)>) {
     let marks = Rc::new(RefCell::new(MarkFold::default()));
-    let kept = (None, Some(marks.clone()), None, None);
+    let kept = (None, Some(marks.clone()), None, None, Vec::new(), None);
     let follower = Follower::open_pinned(
         dir,
         SEGMENT_COMMANDS,
@@ -453,7 +458,7 @@ fn link_before(dir: &std::path::Path, seq: u64) -> B256 {
             LogEntry::Command(command) if command.sequenced.seq == seq => return link,
             LogEntry::Command(command) => link = command_link(link, &command).unwrap(),
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(&checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
     }
     panic!("no command at seq {seq}")
@@ -463,8 +468,7 @@ fn link_before(dir: &std::path::Path, seq: u64) -> B256 {
 /// confirmation that ends the predecessor (its refusal, as `Err`), then the start `node::run` makes
 /// against `posted`, the head the predecessor posted (its refusal, as `Ok(Some)`).
 fn confirmed_then_started(dir: &std::path::Path, posted: crate::log_heads::Head) -> Result<Option<String>, String> {
-    crate::sequencer::replay::replay_copy(dir, DOMAIN, [enclave()].into(), Default::default())
-        .map_err(|refused| format!("{refused:#}"))?;
+    replay_copy(dir).map_err(|refused| format!("{refused:#}"))?;
     let log = crate::sequencer::Sequencer::read_log_with_authorities(
         dir,
         Some(DOMAIN),
@@ -482,4 +486,9 @@ fn confirmed_then_started(dir: &std::path::Path, posted: crate::log_heads::Head)
     std::fs::create_dir_all(&rpc_dir).unwrap();
     let pending = crate::log_heads::setup::Pending::for_test(Some(posted), &rpc_dir);
     Ok(crate::log_heads::setup::startup(Some(pending), &log).err().map(|refusal| format!("{refusal:#}")))
+}
+
+/// The copy in `dir` replayed as a handover's or a takeover's replay reads it, expecting no ML-DSA key.
+fn replay_copy(dir: &std::path::Path) -> anyhow::Result<crate::sequencer::Replayed> {
+    crate::sequencer::replay::replay_copy(dir, DOMAIN, [enclave()].into(), (Default::default(), &Default::default()))
 }

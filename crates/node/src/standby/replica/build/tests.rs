@@ -14,7 +14,9 @@ use crate::tee::EnclaveKey;
 use crate::test_support::capture_alerts;
 use crate::test_support::{SEGMENT_COMMANDS, log_entries, scratch_dir};
 
+mod confirms;
 mod fetch;
+mod keys;
 mod local;
 mod refused;
 mod vault_root;
@@ -42,6 +44,36 @@ async fn a_follower_builds_its_replica_from_a_signed_snapshot() {
     assert!(alerts.try_recv().is_err(), "a usable snapshot pages nothing");
     drop(whole);
     from.into_log(None, signer(), None).expect("the replica from the snapshot starts its turn");
+}
+
+/// A replica built from a snapshot, and a node's start from one, read past it more `pq` seals than the seal reader's
+/// pairing queue holds, whose signer's key neither holds before the segment's `signer` entry: neither waits on the
+/// reader, and each ends where a whole replay does.
+#[tokio::test]
+async fn a_build_and_a_start_from_a_snapshot_read_many_seals_past_it() {
+    let (dir, snapshots) = (scratch_dir("build-snapshot-sealed"), scratch_dir("build-snapshot-sealed-daily"));
+    crate::sequencer::fixture_tests::write_funded_log_sealing(&dir, 4, 100);
+    let seq = publish_middle(&dir, &snapshots, &recorded());
+    let past = log_entries(&dir).iter().filter(|entry| matches!(entry, LogEntry::Pq(seal) if seal.seq > seq)).count();
+    assert!(past > 64, "{past} seals past the snapshot's checkpoint");
+    let signed = || async { usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot") };
+    let (from, whole) = (open(&dir, Some(signed().await)), open(&dir, None));
+    assert_eq!(from.replica().head_link(), whole.replica().head_link());
+    let trust = (Some(DOMAIN), Some(signer()), None);
+    let workers = crate::log::ReplayWorkers::available();
+    let started = crate::sequencer::Sequencer::read_log_starting(
+        signed().await,
+        &dir,
+        trust,
+        Default::default(),
+        |_| {},
+        None,
+        None,
+        None,
+        workers,
+    )
+    .expect("the start goes on from the snapshot");
+    assert_eq!(started.replayed.engine.last_seq(), whole.replica().last_seq());
 }
 
 /// A snapshot its checkpoint's recorded signer signed whose state or carried replay state does not stand for its
@@ -207,6 +239,8 @@ async fn a_snapshot_of_another_signers_checkpoint_falls_back_to_a_whole_replay()
 async fn a_replica_from_a_snapshot_is_rebuilt_after_an_unaccepted_tail_is_cut() {
     let (dir, snapshots) = (scratch_dir("build-snapshot-cut"), scratch_dir("build-snapshot-cut-daily"));
     write_log(&dir).await;
+    // The command seals alone are under test: the journal's seals would refuse the resealed tail first.
+    crate::test_support::strip_journal(&dir);
     let seq = publish_middle(&dir, &snapshots, &recorded());
     // The copy's last checkpoints dropped, as an archive whose segments end between checkpoints lists, and the tail
     // after the one left sealed by a key the vault has not recorded.
@@ -392,7 +426,7 @@ fn try_open(
     signers: BTreeSet<AccountId>,
     checked: Option<CheckedHeads>,
 ) -> anyhow::Result<Follower> {
-    let records = (None, None, checked, None);
+    let records = (None, None, checked, None, Vec::new(), None);
     let workers = ReplayWorkers::available();
     Follower::open_pinned(
         dir,

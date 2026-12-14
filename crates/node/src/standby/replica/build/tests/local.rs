@@ -35,7 +35,7 @@ async fn a_copy_without_the_segments_before_its_snapshot_builds_its_replica_from
 /// applies, as a member's does.
 fn open_marking(dir: &Path, snapshot: Option<Signed>) -> Follower {
     let marks = MarkFold::new(crate::history::marks::Retentions::defaults());
-    let records = (None, Some(std::rc::Rc::new(std::cell::RefCell::new(marks))), None, None);
+    let records = (None, Some(std::rc::Rc::new(std::cell::RefCell::new(marks))), None, None, Vec::new(), None);
     let workers = ReplayWorkers::available();
     let opened = Follower::open_pinned(
         dir,

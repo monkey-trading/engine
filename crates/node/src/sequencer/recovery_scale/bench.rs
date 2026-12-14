@@ -165,7 +165,7 @@ fn member_start_bench() {
         let follower = Follower::open_seeded(
             (&copy, SEGMENT_COMMANDS, workers),
             ids,
-            (None, None, None, None),
+            (None, None, None, None, Vec::new(), None),
             (|| base.engine(), snapshot),
             |_| Ok(()),
         );
@@ -295,7 +295,7 @@ fn apply_bench() {
                 rooted += at.elapsed();
                 assert_eq!(format!("{root}"), cp.root, "the root at seq {}", cp.seq);
             }
-            LogEntry::Withdrawal(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     })

@@ -77,7 +77,8 @@ fn an_intermediate_seals_bytes_are_left_to_every_seal_and_to_a_copy() {
     replay_path_with_trust(&dir, Some(DOMAIN), Some(signer), SealChecks::RunEnds).unwrap();
     for refused in [
         replay_path_with_trust(&dir, Some(DOMAIN), Some(signer), every_seal()).map(drop),
-        replay_copy(&dir, DOMAIN, BTreeSet::from([signer]), ReplayWorkers::available()).map(drop),
+        replay_copy(&dir, DOMAIN, BTreeSet::from([signer]), (ReplayWorkers::available(), &Default::default()))
+            .map(drop),
     ] {
         let refused = refused.unwrap_err();
         assert!(format!("{refused:#}").contains("invalid command origin signature"), "{refused:#}");

@@ -2,7 +2,8 @@
 # Dev scenario for restarting from checkpoint snapshots, on a node with config/dev.toml's mocks, a
 # synthetic signed access source, checkpoints every 100 commands, and `[snapshots]` added, capturing
 # every checkpoint:
-#   1. run the node, take its enclave address from the attestation line, and pin it;
+#   1. run the node, take its enclave address from the attestation line, and pin it, and its ML-DSA key from
+#      `/v1/attestation`;
 #   2. sequence 400 dev deposits and a withdrawal, which mock custody approves and signs, let history
 #      catch up and the snapshot writer store the newest checkpoint, stop the node, and restart it
 #      from its newest paired cache, taken after the approval;
@@ -286,6 +287,8 @@ wait_for_log boot 'enclave, config, and TLS key attested'
 enclave="$(sed -n '/enclave=0x/{s/.*enclave=\(0x[0-9a-fA-F]\{40\}\).*/\1/p;q;}' "$work/boot.log")"
 [[ -n "$enclave" ]] || fail "no enclave address in the attestation line"
 wait_for_log boot 'first trusted time sample: sequencing started'
+curl -sk --max-time 10 "https://127.0.0.1:$api_port/v1/attestation" | jq -r .pq_public_key > "$work/pq-key"
+[[ "$(tr -d '\n' < "$work/pq-key" | wc -c | tr -d ' ')" == 2604 ]] || fail "no ML-DSA-65 key in the attestation"
 stop_node
 sed -i.bak "s|^trusted_signers = \[\]|trusted_signers = [\"$enclave\"]|" "$work/node.toml"
 grep -qF "trusted_signers = [\"$enclave\"]" "$work/node.toml" || fail "pin not written"
@@ -358,7 +361,8 @@ stop_node
 expect_one_authorization fallback
 
 step "audit the whole log, including the checkpoints written after the fallback"
-"$engine" replay --log "$work/log" --signer "$enclave" | tee "$work/replay.log"
+"$engine" replay --log "$work/log" --signer "$enclave" --pq-key "$work/pq-key" | tee "$work/replay.log"
 grep -q '^verified: ' "$work/replay.log" || fail "replay did not verify"
+grep -q '^PQ-covered through seq ' "$work/replay.log" || fail "replay did not report the log's ML-DSA cover"
 
 echo "PASS: each restart used a cache past the approval and a bounded suffix and signed nothing again, and the corrupt cache fell back to an earlier one"

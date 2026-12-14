@@ -59,8 +59,8 @@ async fn a_replica_from_a_snapshot_holds_what_a_whole_replay_holds() {
     }
 }
 
-/// The stats worker's fold, fed each command an engine applies with its link and seal, and each withdrawal and
-/// checkpoint entry, carries at every checkpoint what a whole replay of the log holds there; and a replay that
+/// The stats worker's fold, fed each command an engine applies with its link and seal, and each other entry, its seals
+/// included, carries at every checkpoint what a whole replay of the log holds there; and a replay that
 /// starts from a snapshot carries what the whole replay carries at every later checkpoint, so the snapshots a
 /// node writes after a snapshot start are the ones a whole replay checks.
 #[tokio::test]
@@ -70,6 +70,9 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
     let entries = log_entries(&dir);
     let carried = whole_carried(&entries);
     assert!(carried.len() >= 4, "the log holds checkpoints: {}", carried.len());
+    let last = carried.values().last().unwrap();
+    let key = EnclaveKey::test_key().pq_public_key().to_base64();
+    assert_eq!(last.pq_keys.get(&signer()), Some(&key), "the state carries no ML-DSA key of the log's signer");
     let mut fold = Fold::of(&Replay::default()).unwrap();
     let (mut engine, mut link) = (Engine::default(), [0; 32]);
     for (index, entry) in entries.iter().enumerate() {
@@ -81,12 +84,12 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
                 let sealer = command.seal.as_ref().map(|seal| seal.signer);
                 fold.command(&engine, &command.sequenced, &events, before, (B256::from(link), sealer)).unwrap();
             }
-            LogEntry::Withdrawal(withdrawal) => fold.withdrawal(withdrawal).unwrap(),
             LogEntry::Checkpoint(checkpoint) => {
-                fold.checkpoint(checkpoint).unwrap();
+                fold.entry(entry).unwrap();
                 let folded = fold.carried(checkpoint.seq).unwrap();
                 assert_eq!(digest(&folded), digest(&carried[&index]), "the fold at entry {index}");
             }
+            entry => fold.entry(entry).unwrap(),
         }
     }
     let first = *snapshot_starts(&entries).first().unwrap();
@@ -100,6 +103,59 @@ async fn the_fold_and_a_resumed_replay_carry_what_a_whole_replay_carries() {
             assert_eq!(digest(&resumed), digest(&carried[&index]), "after the snapshot, at entry {index}");
         }
     }
+}
+
+/// The fold and every replay of a log hold the same candidate keys past `CANDIDATES`, whatever the replay expects of a
+/// signer: a flood of `signer` lines for the log's own signer and for another, outside any MAC, before the signer's
+/// genuine one leaves the fold carrying at every checkpoint what a whole replay carries, with an identity for the
+/// signer and with none, and the genuine key adopted at its seal.
+#[tokio::test]
+async fn the_fold_carries_what_every_replay_carries_past_a_flood_of_candidates() {
+    let dir = scratch_dir("carried-candidate-flood");
+    crate::sequencer::fixture_tests::write_funded_log(&dir, 4);
+    let mut entries = log_entries(&dir);
+    let genuine = entries.iter().position(|entry| matches!(entry, LogEntry::Signer(_))).expect("a signer entry");
+    // Another signer's one line first, then a flood of the log's own signer's, so the candidate that gives way is never
+    // simply the oldest.
+    let other = AccountId([0x5c; 20]);
+    let planted = (0..crate::sequencer::origin::pq::CANDIDATES + 8).map(|n| {
+        let by = if n == 0 { other } else { signer() };
+        LogEntry::Signer(crate::log::SignerKey::of(by, EnclaveKey::generate().pq_public_key()))
+    });
+    entries.splice(genuine..genuine, planted);
+    let unexpecting = whole_carried(&entries);
+    let mut expecting = Replay::copy(DOMAIN, [signer()].into());
+    let key = EnclaveKey::test_key().pq_public_key().clone();
+    assert!(expecting.origin.expect(signer(), crate::sequencer::Expected::Key(key.clone())));
+    let mut fold = Fold::of(&Replay::default()).unwrap();
+    let (mut engine, mut link) = (Engine::default(), [0; 32]);
+    for (index, entry) in entries.iter().enumerate() {
+        expecting.apply(entry).unwrap();
+        match entry {
+            LogEntry::Command(command) => {
+                let before = engine.protocol_version();
+                let events = engine.apply(&command.sequenced).unwrap();
+                link = crate::log::extend_command_prefix(link, crate::log::command_digest(command).unwrap());
+                let sealer = command.seal.as_ref().map(|seal| seal.signer);
+                fold.command(&engine, &command.sequenced, &events, before, (B256::from(link), sealer)).unwrap();
+            }
+            LogEntry::Checkpoint(checkpoint) => {
+                fold.entry(entry).unwrap();
+                let folded = digest(&fold.carried(checkpoint.seq).unwrap());
+                assert_eq!(folded, digest(&unexpecting[&index]), "the fold and an unexpecting replay at entry {index}");
+                let expected = digest(&expecting.carried().unwrap());
+                assert_eq!(folded, expected, "the fold and a replay expecting the key at entry {index}");
+            }
+            entry => fold.entry(entry).unwrap(),
+        }
+    }
+    let last = unexpecting.values().last().unwrap();
+    assert_eq!(last.pq_keys.get(&signer()), Some(&key.to_base64()), "the genuine key was not adopted");
+    assert_eq!(
+        last.pq_candidates.iter().map(|(by, _)| *by).collect::<Vec<_>>(),
+        [other],
+        "the other signer's key waits"
+    );
 }
 
 /// An access source failure episode open at a snapshot's checkpoint stays open in a replay that goes on from it,
@@ -184,8 +240,10 @@ async fn a_carried_state_that_does_not_stand_for_its_snapshot_is_refused() {
     assert!(!carried.payout_order.is_empty(), "the snapshot holds approvals");
     assert!(!carried.authorized.is_empty(), "the snapshot holds authorizations");
     type Alter = fn(&mut Carried);
-    let cases: [(&str, Alter); 11] = [
+    let cases: [(&str, Alter); 12] = [
         ("payout order is not the engine's approvals", |carried| _ = carried.payout_order.pop()),
+        // As a snapshot from before the keys were carried: a replay from it would hold the next seal to no key.
+        ("but not its ML-DSA key", |carried| carried.pq_keys.clear()),
         ("lacks its checkpoint's root", |carried| carried.checkpoint_roots.clear()),
         ("lacks its checkpoint's signer", |carried| carried.checkpoint_signers.clear()),
         ("do not end at the checkpoint's command", |carried| _ = carried.links.pop()),
@@ -221,6 +279,43 @@ async fn a_carried_state_that_does_not_stand_for_its_snapshot_is_refused() {
     engine.restore_indexes();
     let error = format!("{:#}", resume_with(&entries, at, None, Some(engine)).err().expect("refused"));
     assert!(error.contains("state root mismatch"), "{error}");
+}
+
+/// A state that holds no signer's seal or key, as every state from before the seals, encodes as one did then: with
+/// main's fields alone, neither `sealed_by` nor `pq_keys`, so its digest, which a replay compares with a snapshot's,
+/// is unchanged; one that holds them encodes both.
+#[test]
+fn a_state_with_no_seals_encodes_as_before_the_seals() {
+    let unsealed = Carried { commands: 3, checkpoint_signers: [signer()].into(), ..Carried::default() };
+    let encoded = serde_json::to_string(&unsealed).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    let fields: std::collections::BTreeSet<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    let before = [
+        "commands",
+        "command_prefix",
+        "links",
+        "checkpoints",
+        "accounting",
+        "genesis",
+        "activations",
+        "params_seq",
+        "checkpoint_signers",
+        "checkpoint_roots",
+        "takings",
+        "payout_order",
+        "signed",
+        "authorized",
+        "deferred",
+        "requires_checkpoint_gate",
+        "access_failed_since",
+    ];
+    assert_eq!(fields, before.into(), "{encoded}");
+    let decoded: Carried = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), encoded, "the state does not encode as it decoded");
+    let key = EnclaveKey::test_key().pq_public_key().to_base64();
+    let sealed = Carried { sealed_by: [(signer(), 3)].into(), pq_keys: [(signer(), key)].into(), ..unsealed };
+    let value = serde_json::to_value(&sealed).unwrap();
+    assert!(value.get("sealed_by").is_some() && value.get("pq_keys").is_some(), "{value}");
 }
 
 // ── Helpers ──
