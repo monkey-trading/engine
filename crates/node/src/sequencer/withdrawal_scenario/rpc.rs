@@ -216,10 +216,9 @@ impl Chain {
         let vault = (chain.token, Address::from(key.address()), chain.timelock, deployer, exit.0, exit.1, exit.2);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode()).await?;
         // The MONKEY period budget, 1 MONKEY, is a development value. The emission schedule starts at the
-        // chain's time now, before any start a scenario initialises the engine with.
-        let latest: Value = chain.request("eth_getBlockByNumber", json!(["latest", false])).await?;
-        let start: U256 = serde_json::from_value(latest["timestamp"].clone()).context("a block timestamp")?;
-        let schedule = (chain.timelock, U256::from(10).pow(U256::from(18)), start).abi_encode();
+        // Unix epoch, so the minter has released the whole schedule, room for the MONKEY the registry's
+        // helpers mint in place of claims beside the claims it pays.
+        let schedule = (chain.timelock, U256::from(10).pow(U256::from(18)), U256::ZERO).abi_encode();
         chain.minter = chain.deploy(deployer, "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await?;
         // The node's custody startup reads at the withdrawal finality tag, which trails `safe`.
         timeout(LOADED_WAIT, async {
