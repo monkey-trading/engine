@@ -5,7 +5,6 @@ import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
-import {LogHeads} from "./LogHeads.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {InputRecords} from "./InputRecords.sol";
 import {Staking} from "./Staking.sol";
