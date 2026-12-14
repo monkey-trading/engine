@@ -64,7 +64,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use engine_core::auth::{ClientAuth, Operator, RequestAuth};
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::merkle::{AccountProof, EntitlementProof};
 use engine_core::types::{AccountId, Millis};
 use engine_core::{Engine, Fixed};
@@ -174,9 +174,9 @@ pub struct ApiState {
     /// The bucket `[archive]` names, to whose objects the archive redirects a listed segment the host no longer
     /// holds; `None` keeps every segment to the host.
     pub(crate) archive_objects: Option<crate::archive::Bucket>,
-    /// The emission period budget the configured minter's MONKEY cap was derived from, which an
-    /// emission schedule must match; `None` when the node reads no minter, as without `[checkpoints]`.
-    pub emission_budget: Option<TokenUnits>,
+    /// The emission schedule the configured minter was deployed with, its period budget and start, which
+    /// `InitEmissions` must match; `None` when the node reads no minter, as without `[checkpoints]`.
+    pub minter_schedule: Option<EmissionSchedule>,
     /// The configured staking contract's epoch and cooldown, which `InitStaking` must match; read
     /// when it is sent. `None` when the node reads no staking contract, as under mock custody.
     pub staking_terms: Option<crate::custody::StakingTerms>,

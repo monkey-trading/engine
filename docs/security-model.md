@@ -1340,10 +1340,12 @@ roots of the vault it follows, and counts what it has minted each account across
 followed, so an entitlement a later vault's log carries mints only what was not minted before. It
 never mints more in total than the emission schedule has released by the block's time: the budget
 of each period that has ended, the most the engine can have allocated by then, from the start and
-the period budget it was deployed with, which `init-emissions` must repeat. A false root that passes
-every check can therefore redirect only MONKEY that is released and not yet claimed, and cannot mint
-stake ahead of the schedule. The staking contract holds staked MONKEY, enforces the unstake
-cooldown, and emits the events that the engine mirrors from finalised blocks. The trading server
+the period budget it was deployed with. The trading server refuses an emission schedule with another
+budget or start before it sequences one, and a log or carried genesis that records one before it
+writes anything. A false root that passes every check can therefore redirect only MONKEY that is
+released and not yet claimed, and cannot mint stake ahead of the schedule. The staking contract
+holds staked MONKEY, enforces the unstake cooldown, and emits the events that the engine mirrors from
+finalised blocks. The trading server
 mirrors only the staking contract that the configured registry records as the one it deployed, and
 checks `InitStaking`'s epoch and cooldown against that contract alone, so a configuration cannot name
 a contract that merely answers as the registry's own. The staking mirror's references to those
@@ -1422,10 +1424,10 @@ Known limits:
 - The minter counts released emissions by the block's time, and the engine allocates them by its
   sequenced time. A claim of a period's allocation in a block whose time is before that period's end
   waits for a later block, which happens only while Arbitrum's block time trails the engine's
-  trusted time by more than it takes to post and claim the checkpoint. The trading server does not
-  check that the engine's emission start is the minter's: an earlier one would have every claim wait
-  for the minter's schedule to catch up, and a later one would leave released and unallocated
-  budgets that a false root could mint.
+  trusted time by more than it takes to post and claim the checkpoint. While Arbitrum's sequencer
+  sets block times ahead of the engine's, within the bound the chain allows it, the minter releases
+  the periods that end in that lead before the engine allocates them, and a false root could mint
+  them early.
 - The quorum alone stands behind a window's range read for a block from which it returns no event. If
   a strict majority of providers have log backends that lag behind their own header at the window's
   end, and all return the same range without some block's every event, the mirror passes that block.
@@ -1613,7 +1615,7 @@ vault. The configured registry must be the one the old vault reads, the configur
 must be the one that registry records as the one it deployed, whose events the old log mirrored, and
 `MonkeyMinter` must mint the token that contract holds. A configuration author therefore cannot carry
 from an older root of the old vault, nor continue the carried stakes on another staking contract. The
-carried emission budget must match the cap that `MonkeyMinter`'s token holds.
+carried emission schedule must have the period budget and start that `MonkeyMinter` was deployed with.
 
 `MonkeyMinter` keeps one count of the MONKEY each account has claimed across every vault it has
 followed, so an account can claim from the new vault only what its carried entitlement adds to what

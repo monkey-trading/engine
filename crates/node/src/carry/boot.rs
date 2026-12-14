@@ -4,7 +4,7 @@
 //! effect; and MONKEY's minter following this node's vault; and the carry file in place. The configured registry
 //! must then be the one the source vault reads, the configured staking contract the one that registry deployed, the
 //! minter must mint the token the staking contract holds, the file must name the source vault's last accepted
-//! checkpoint, and the genesis it carries must apply in full on a scratch engine at the minter's emission budget, or
+//! checkpoint, and the genesis it carries must apply in full on a scratch engine at the minter's emission schedule, or
 //! the start stops with Critical `carry_refused` before anything is written. Once the move is done the start reads
 //! the schedule's governance record again (`governance_preflight`), as the record it read before the wait may have
 //! changed, and refuses under Critical `governance_record_mismatch` one that names another configured contract.
@@ -20,13 +20,13 @@ use alloy::primitives::{Address, B256};
 use anyhow::{Context, anyhow, bail};
 use engine_core::Engine;
 use engine_core::carry::{CarryPart, CarrySource};
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::types::AccountId;
 use tracing::{error, info, warn};
 
 use crate::carry::chain::{self, MoveContracts, MoveState};
 use crate::carry::{CarryFile, read};
-use crate::checkpoints::emission_budget::check_recorded;
+use crate::checkpoints::minter_schedule::check_recorded;
 use crate::clock::Clock;
 use crate::config::NodeConfig;
 use crate::custody::{ContractQuorum, RecordReader};
@@ -171,15 +171,15 @@ where
 
 /// The parts a fresh log's genesis carries: none without `[genesis.carry]`. With it, holds as `hold` does, then
 /// checks the file names the source vault's last accepted checkpoint, and that the genesis it carries applies in
-/// full on a scratch engine, stamped at `clock`'s time once the hold ends, with an emission budget matching
-/// `emission_budget`, the minter's: a hold past the genesis's staking start is refused here, not at its stamp.
+/// full on a scratch engine, stamped at `clock`'s time once the hold ends, with an emission schedule matching
+/// `minter_schedule`, the minter's: a hold past the genesis's staking start is refused here, not at its stamp.
 /// Error cases:
 /// - the custody quorum cannot be built, or a configured address does not parse
 /// - the file does not read, names another source, or carries a genesis that does not apply in full at the time,
-///   or another emission budget (alert `carry_refused`)
+///   or another emission budget or start (alert `carry_refused`)
 pub(crate) async fn carried_parts(
     cfg: &NodeConfig,
-    emission_budget: Option<TokenUnits>,
+    minter_schedule: Option<EmissionSchedule>,
     clock: &dyn Clock,
 ) -> anyhow::Result<Vec<CarryPart>> {
     let Some(carry) = &cfg.genesis.carry else { return Ok(Vec::new()) };
@@ -210,8 +210,8 @@ pub(crate) async fn carried_parts(
     let now = clock.now_ms();
     let engine = check_carried_genesis_at(&cfg.client_auth()?, cfg.operator()?, cmds, now).inspect_err(refused)?;
     check_finished(&engine, &file).inspect_err(refused)?;
-    if let Some(budget) = emission_budget {
-        check_recorded(budget, engine.emissions()).inspect_err(refused)?;
+    if let Some(minter) = minter_schedule {
+        check_recorded(minter, engine.emissions()).inspect_err(refused)?;
     }
     info!(
         seq = file.source.seq,
@@ -243,12 +243,12 @@ pub(crate) fn check_finished(engine: &Engine, file: &CarryFile) -> anyhow::Resul
 pub(crate) async fn genesis(
     cfg: &NodeConfig,
     seq: &mut Sequencer,
-    emission_budget: Option<TokenUnits>,
+    minter_schedule: Option<EmissionSchedule>,
     clock: &dyn Clock,
 ) -> anyhow::Result<()> {
     check_recovered(cfg, seq).inspect_err(|e| error!(alert = "carry_refused", "refusing to serve: {e:#}"))?;
     if seq.needs_genesis() {
-        let carry = carried_parts(cfg, emission_budget, clock).await?;
+        let carry = carried_parts(cfg, minter_schedule, clock).await?;
         info!(
             markets = cfg.genesis.markets.len(),
             carried = !carry.is_empty(),

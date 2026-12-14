@@ -24,6 +24,10 @@ use crate::tee::EnclaveKey;
 use crate::test_support::LOADED_WAIT;
 use crate::test_support::dev_config;
 
+/// How long after the minter's deployment its emission schedule starts: room for a scenario's node to start and
+/// initialise the engine's emissions at the same start.
+const EMISSIONS_LEAD_SECS: u64 = 120;
+
 sol! {
     struct Withdrawal {
         address account;
@@ -215,10 +219,12 @@ impl Chain {
         let exit = crate::test_support::DEV_EXIT_SCHEDULE;
         let vault = (chain.token, Address::from(key.address()), chain.timelock, deployer, exit.0, exit.1, exit.2);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode()).await?;
-        // The MONKEY period budget, 1 MONKEY, is a development value. The emission schedule starts at the
-        // Unix epoch, so the minter has released the whole schedule, room for the MONKEY the registry's
-        // helpers mint in place of claims beside the claims it pays.
-        let schedule = (chain.timelock, U256::from(10).pow(U256::from(18)), U256::ZERO).abi_encode();
+        // The MONKEY period budget, 1 MONKEY, is a development value. The emission schedule starts a lead after
+        // the deployment, the start a scenario initialises the engine's emissions with.
+        let latest: Value = chain.request("eth_getBlockByNumber", json!(["latest", false])).await?;
+        let now: U256 = serde_json::from_value(latest["timestamp"].clone()).context("a block timestamp")?;
+        let start = now + U256::from(EMISSIONS_LEAD_SECS);
+        let schedule = (chain.timelock, U256::from(10).pow(U256::from(18)), start).abi_encode();
         chain.minter = chain.deploy(deployer, "MonkeyMinter.sol/MonkeyMinter.json", &schedule).await?;
         // The node's custody startup reads at the withdrawal finality tag, which trails `safe`.
         timeout(LOADED_WAIT, async {

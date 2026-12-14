@@ -102,6 +102,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         minter.claimEmissions(bob, BUDGET, seq, new bytes32[](0));
         vm.warp(start + 5 * PERIOD);
         assertEq(minter.claimEmissions(bob, BUDGET, seq, new bytes32[](0)), BUDGET);
+        assertEq(minter.totalClaimed(), 4 * BUDGET + 1);
         assertEq(monkey.totalSupply(), 4 * BUDGET + 1);
     }
 
@@ -131,11 +132,12 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         vm.assume(released != 0);
         _post(_leaf(alice, released));
         assertEq(minter.claimEmissions(alice, released, seq, new bytes32[](0)), released);
+        assertEq(minter.totalClaimed(), released);
         assertEq(monkey.totalSupply(), released);
     }
 
-    /// The bound reads the token's supply, so a move to a launch vault, whose carried log entitles
-    /// each account afresh, counts what every vault followed minted.
+    /// The minter's total spans every vault it followed, so a move to a launch vault, whose carried log
+    /// entitles each account afresh, counts what the vault before it minted.
     function testAMoveKeepsTheTotalMinted() public {
         address alice = makeAddr("alice");
         address bob = makeAddr("bob");
@@ -154,6 +156,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         minter.claimEmissions(bob, room + 1, 1, new bytes32[](0));
         _sign(launch, KEY + 1, 2, _leaf(bob, room));
         assertEq(minter.claimEmissions(bob, room, 2, new bytes32[](0)), room);
+        assertEq(minter.totalClaimed(), released);
         assertEq(monkey.totalSupply(), released);
     }
 

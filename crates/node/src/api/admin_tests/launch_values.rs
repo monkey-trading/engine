@@ -1,6 +1,6 @@
-//! The admin route's checks against what the contracts hold: an emission schedule's period budget
-//! against the minter's MONKEY cap, and a staking config's epoch and cooldown against the staking
-//! contract's. A refused command stays out of the log.
+//! The admin route's checks against what the contracts hold: an emission schedule's period budget and start
+//! against the minter's, and a staking config's epoch and cooldown against the staking contract's. A refused
+//! command stays out of the log.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,19 +13,27 @@ use super::*;
 use crate::custody::StakingTerms;
 
 #[tokio::test]
-async fn an_emission_schedule_must_have_the_period_budget_the_minters_cap_was_derived_from() {
-    let mut node = Node::start("emission-budget").await;
-    node.state.emission_budget = Some(TokenUnits(1_000));
-    let init =
-        |budget| AdminCommand::InitEmissions(EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(budget) });
-    let (status, body) =
-        node.post("/v1/admin", serde_json::to_value(node.sign(0, init(1_001), NOW + 60_000)).unwrap()).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.to_string().contains("1001 differs from the minter's 1000"), "{body}");
+async fn an_emission_schedule_must_have_the_minters_period_budget_and_start() {
+    let mut node = Node::start("emission-schedule").await;
+    node.state.minter_schedule = Some(EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(1_000) });
+    let init = |start_ms, budget| {
+        AdminCommand::InitEmissions(EmissionSchedule { start_ms, period_budget: TokenUnits(budget) })
+    };
+    let refused = [
+        (init(NOW, 1_001), "1001 differs from the minter's 1000".to_owned()),
+        (init(NOW + 1, 1_000), format!("start {} ms differs from the minter's {NOW} ms", NOW + 1)),
+        (init(NOW + 600_000, 1_000), format!("start {} ms differs from the minter's {NOW} ms", NOW + 600_000)),
+    ];
+    for (command, reason) in refused {
+        let (status, body) =
+            node.post("/v1/admin", serde_json::to_value(node.sign(0, command, NOW + 60_000)).unwrap()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.to_string().contains(&reason), "{body}");
+    }
     assert!(admin_entries(&node.entries()).is_empty(), "a refused schedule stays out of the log");
 
     let (status, events) =
-        node.post("/v1/admin", serde_json::to_value(node.sign(0, init(1_000), NOW + 60_000)).unwrap()).await;
+        node.post("/v1/admin", serde_json::to_value(node.sign(0, init(NOW, 1_000), NOW + 60_000)).unwrap()).await;
     assert_eq!((status, events), (StatusCode::OK, serde_json::json!([{ "type": "admin_applied" }])));
 }
 

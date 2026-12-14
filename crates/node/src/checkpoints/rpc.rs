@@ -14,12 +14,12 @@ use alloy::sol_types::SolCall;
 use alloy::transports::http::reqwest::redirect::Policy;
 use alloy::transports::http::reqwest::{Certificate, Client};
 use anyhow::{Context, anyhow, ensure};
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::types::Millis;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
-use crate::checkpoints::emission_budget::budget_from_cap;
+use crate::checkpoints::minter_schedule::{budget_from_cap, start_from_seconds};
 use crate::checkpoints::{
     AcceptedCheckpoint, ApprovalId, ApprovalStatus, CheckpointChain, CurrentRelease, HandoverSource, LifecycleEvidence,
     Observation, RegistryOperator, ScheduledTurn, VaultState, View,
@@ -57,6 +57,7 @@ sol! {
     function balanceOf(address account) external view returns (uint256);
     function monkey() external view returns (address);
     function cap() external view returns (uint256);
+    function emissionsStart() external view returns (uint256);
     function exitStartedAt() external view returns (uint64);
     function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature) external;
     function currentRelease() external view returns (bytes32);
@@ -296,16 +297,19 @@ impl CheckpointRpc {
 }
 
 impl CheckpointChain for CheckpointRpc {
-    /// The emission period budget `minter`'s MONKEY cap was derived from. Both are immutable, so the
-    /// latest block serves.
+    /// The emission schedule `minter` was deployed with: the period budget its MONKEY cap was derived from,
+    /// and its emissions start. All are immutable, so the latest block serves.
     /// Error cases:
     /// - transport, timeout, EVM, or decoding errors, as from an address that is no `MonkeyMinter`
-    /// - a cap that no period budget the engine accepts gives (see `budget_from_cap`)
-    async fn emission_budget(&self, minter: Address) -> anyhow::Result<TokenUnits> {
+    /// - a cap that no period budget the engine accepts gives (see `budget_from_cap`), or a start past the
+    ///   latest stamp
+    async fn minter_schedule(&self, minter: Address) -> anyhow::Result<EmissionSchedule> {
         let at = BlockId::Number(BlockNumberOrTag::Latest);
         let monkey = monkeyCall::abi_decode_returns(&self.call(minter, monkeyCall {}.abi_encode(), at).await?)?;
         let cap = capCall::abi_decode_returns(&self.call(monkey, capCall {}.abi_encode(), at).await?)?;
-        budget_from_cap(cap)
+        let start =
+            emissionsStartCall::abi_decode_returns(&self.call(minter, emissionsStartCall {}.abi_encode(), at).await?)?;
+        Ok(EmissionSchedule { start_ms: start_from_seconds(start)?, period_budget: budget_from_cap(cap)? })
     }
 
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {

@@ -57,6 +57,10 @@ contract MonkeyMinter {
     /// @notice MONKEY base units minted to each account so far, across every vault followed.
     mapping(address account => uint256 claimed) public emissionsClaimed;
 
+    /// @notice MONKEY base units minted so far, to every account across every vault followed: the sum of
+    /// `emissionsClaimed`, never above what is `released` by the block it last grew in.
+    uint256 public totalClaimed;
+
     /// @notice The timelock moved minting from `previous`, zero for the first, to `next`.
     event VaultSet(address indexed previous, address indexed next);
 
@@ -131,9 +135,8 @@ contract MonkeyMinter {
     /// vault's checkpoint `checkpointSeq` (`Vault.claimRoot`), and only while the MONKEY minted stays
     /// within what the schedule has released by the block's time. Anyone may relay a claim; the tokens
     /// always go to `account`.
-    /// @dev The record moves before the mint, and the token makes no call out. The token's supply is
-    /// what this contract has minted, across every vault it followed, and never above `released` at the
-    /// block it last grew in, which no later block's lowers.
+    /// @dev The records move before the mint, and the token makes no call out. `totalClaimed` is never
+    /// above `released` at the block it last grew in, which no later block's lowers.
     /// @return amount The base units minted.
     function claimEmissions(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -147,10 +150,11 @@ contract MonkeyMinter {
         uint256 claimed = emissionsClaimed[account];
         if (entitled <= claimed) revert NothingToClaim(entitled, claimed);
         amount = entitled - claimed;
-        uint256 minted = monkey.totalSupply();
+        uint256 minted = totalClaimed;
         uint256 releasedNow = released(block.timestamp);
         if (amount > releasedNow - minted) revert PastReleased(amount, minted, releasedNow);
         emissionsClaimed[account] = entitled;
+        totalClaimed = minted + amount;
         emit EmissionsClaimed(account, amount, entitled, checkpointSeq);
         monkey.mint(account, amount);
     }

@@ -369,7 +369,7 @@ impl Node {
             history: Reader::new(dir.join(INDEX_FILE), watch::channel(true).1).with_derived(derived, None),
             marks: crate::test_support::marks_reader(),
             stats: stats_record,
-            emission_budget: None,
+            minter_schedule: None,
             staking_terms: None,
             status: Default::default(),
             collateral: None,

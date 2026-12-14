@@ -129,9 +129,10 @@ schedule, so both must be the alpha's `init-emissions` values.
 **Approval:** the owner, as part of the alpha's deployment.
 
 **If it fails:** if MONKEY's minter is any other address, do not deploy the alpha. The move could
-not keep MONKEY. If the minter's budget or start is not the file's, deploy the minter again with the
-file's values, as step 3 of
-[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts) describes, before the alpha starts.
+not keep MONKEY. If the minter's budget or start is not the file's, deploy the contracts again with
+the file's values before the alpha starts, from step 3 of
+[Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts): a new minter means a new token,
+and so a new registry and, as the vault takes its registry only once, a new vault.
 
 ## Prepare the launch
 
@@ -517,7 +518,7 @@ At every read, before it waits, it checks that the configuration's registry is t
 the configuration's staking contract is the one that registry deployed, whose events the alpha mirrored, and that
 the minter mints the token the staking contract holds, so a wrong address refuses at once instead of waiting. Once every condition holds it checks that the carry file's
 source is the alpha vault's `latestSeq` and its root there, that the genesis with the carry applies
-in full, and that the carried emission budget matches the minter's cap. It sequences its genesis with the carry, and then its first checkpoint. Carried MONKEY
+in full, and that the carried emission schedule has the minter's budget and start. It sequences its genesis with the carry, and then its first checkpoint. Carried MONKEY
 is claimable from that checkpoint. Its custody watcher then mirrors the staking contract's events
 again, from `deployment_block` to the point to which the alpha had mirrored them, a window after a
 window with no wait between them, and no distribution epoch closes until it reaches that point with the
@@ -654,8 +655,8 @@ Use this section when `carry_waiting` or `carry_refused` fires on the launch tra
   the configured staking contract is not the one that registry deployed, the configured minter mints
   another token than the staking contract holds, the carry file's source is not the alpha vault's final checkpoint, the file does
   not parse or its totals are not what its parts carry, the genesis with the carry does not apply in
-  full at the start's time or at the stamp it takes, or the carried emission budget differs from the
-  minter's cap. Nothing is written, and the trading server stops. A refusal at the stamp, such as a
+  full at the start's time or at the stamp it takes, or the carried emission schedule differs from the
+  minter's budget or start. Nothing is written, and the trading server stops. A refusal at the stamp, such as a
   `[genesis.staking]` start that the hold ran past, needs a new release, as step 4 describes. Build the file again from the alpha vault's `latestSeq` with step 9, put it on the data
   disk, and start the trading server again. If the configuration is wrong, prepare a new release,
   which takes the timelock's three-day delay. Before any deposit, you may instead abandon the log:

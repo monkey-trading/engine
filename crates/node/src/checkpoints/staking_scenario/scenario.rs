@@ -17,7 +17,7 @@ use axum::extract::ConnectInfo;
 use axum::{Extension, Router};
 use engine_core::Fixed;
 use engine_core::auth::{ClientAuth, Operator};
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::staking::StakingConfig;
 use engine_core::types::AccountId;
 use governor::Quota;
@@ -298,7 +298,7 @@ impl Scenario {
             history: Reader::new(self.dir.join(INDEX_FILE), watch::channel(true).1),
             marks: crate::test_support::marks_reader(),
             stats: crate::test_support::stats(),
-            emission_budget: Some(TokenUnits(DEV_PERIOD_BUDGET)),
+            minter_schedule: Some(EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET) }),
             staking_terms: None,
             status: Default::default(),
             payouts_enabled: true,

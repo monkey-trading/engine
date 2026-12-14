@@ -442,10 +442,12 @@ again before the registry records it.**
    `period_budget`, and the file's `start` in seconds since the Unix epoch. It deploys the MONKEY
    token, capped at `2 x 26,280 x period_budget`. It never mints more in total than the emission
    schedule from `start` has released by the block's time: each ten-minute period's budget once the
-   period ends, halved every 26,280 periods. Neither value
-   can change, and both must be the ones that step 9 of [First deployment](#first-deployment) signs.
-   The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, with
-   `InvalidPeriodBudget` for a budget of zero or one whose cap would not fit 128 bits, and with
+   period ends, halved every 26,280 periods. Neither value can change, and the trading server takes
+   only the emission schedule that step 9 of [First deployment](#first-deployment) signs with both.
+   **Settle the opening day before this step:** if `start` passes before step 9 is sequenced, emissions
+   can start only from a new deployment, as step 9 says. The constructor reverts with
+   `InvalidGovernance` when the timelock has no code or no delay, with `InvalidPeriodBudget` for a
+   budget of zero or one whose cap would not fit 128 bits, and with
    `InvalidEmissionsStart` for a start after the year 9999, such as one in milliseconds. It mints
    nothing until the timelock names the vault in step 5. From `contracts/` in a checkout of the
    release's commit:
@@ -922,10 +924,17 @@ Before step 1, complete and check each of the following:
    ```
 
    The budget is 100,000 MONKEY a period, which is 10^23 base units, and it caps the maximum supply
-   at 5,256,000,000 MONKEY. It must equal the minter's budget, and the trading server refuses any
-   other value with `emission_budget_mismatch`. `$START` must be the minter's start, which
-   `cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC` prints in seconds. With an earlier
-   start, the engine would entitle MONKEY before the minter releases it, and claims would wait.
+   at 5,256,000,000 MONKEY. `$START` and the budget must be the minter's, which
+   `cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC` prints in seconds and
+   `cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC` in base units. The trading server
+   refuses any other value, naming both, and records nothing.
+
+   **If `$START` passes before this instruction is sequenced,** the engine refuses it as before its
+   sequenced time, and the trading server refuses every other start, so emissions cannot start on
+   this deployment. Stop and call the owner. Emissions then start only from a new deployment at a new
+   `start`: a new minter means a new MONKEY token, so a new `OperatorRegistry` and staking contract,
+   and, as the vault takes its registry only once, a new vault, with a release configuration that
+   names them all.
 
 10. **Record the staking configuration,** with the same `$START`.
 
@@ -1261,8 +1270,9 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 **Production cannot run on this host until its firmware reports 0x1D.**
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
-   [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with the
-   time of the minter's deployment, in seconds, as its start in place of the file's `start`. A
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
+   staging's own `$START` in place of the file's `start` in the minter's deployment: a whole hour far
+   enough ahead to finish this step and sign sub-step 6's instructions before it. A
    trading server started with new keys refuses to start while the registry's rotation is off, and
    staging's configurations turn rotation on, so turn it on before A's first start:
    1. Give the registry staging's parameters, as its constructor's parameters or later through the
@@ -1289,14 +1299,13 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
       enclave that the operator's candidacy names, so A's candidate account first calls the
       registry's `setEnclave` with the enclave address that A's attestation names. For steps 9 and
-      10, `$START` is staging's own, not `production-deployment.toml`'s `start`. Choose it after the
-      owner has approved both commands, such as the next whole hour, so that the trading server
-      sequences both instructions before it. It must be at or after the minter's start, which
-      `cast call $MINTER 'emissionsStart()(uint256)'` prints in seconds, so that no claim waits for
-      the minter to release MONKEY that the engine has entitled. The engine refuses a start before
-      its sequenced time, and both instructions take the same start. A refused instruction records
-      nothing. If the start passes before an instruction is sequenced, choose a later start for each
-      instruction not yet recorded, and have the owner approve it again. Step 9's midnight start
+      10, `$START` is staging's own, the start its minter was deployed with, which
+      `cast call $MINTER 'emissionsStart()(uint256)'` prints in seconds, not
+      `production-deployment.toml`'s `start`. The engine refuses a start before its sequenced time, and
+      the trading server refuses an emission start other than the minter's. A refused instruction
+      records nothing. If the start passes before step 9 is sequenced, replace staging's contracts as
+      step 4 describes, with a later start. If it passes after step 9 but before step 10, choose a
+      later start for step 10 alone, and have the owner approve it again. Step 9's midnight start
       applies to production alone. Staging's members earn their stake from staging's emissions. A
       log records its schedule once. With production's start, the day mainnet trading opens, no
       member could stake and no turn would rotate before that day.

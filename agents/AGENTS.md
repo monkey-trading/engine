@@ -1046,7 +1046,8 @@ an index: load only the rule whose hint matches the current action.
   unpriced. `[feeds.venues]`'s `ping_interval` and `max_delay` bound how far behind a venue's stream
   may be, with `docs/security-model.md` stating the resulting bound on a price's age. `anvil.toml` runs EVM custody against the vault on a local Anvil chain, its
   `[custody.evm] minter` the `MonkeyMinter` the scenarios deploy right after the vault; with `[checkpoints]` the node
-  reads the emission period budget from that minter's token cap. The optional
+  reads the emission period budget from that minter's token cap and its emission start, which an emission schedule
+  must have (`checkpoints/minter_schedule.rs`, Critical `emission_schedule_mismatch` at a start). The optional
   `[api.tls.acme]` names the API's domain and the ACME CA that certifies its key. The `[genesis]`
   section is protocol: it is sequenced into the log as admin commands on first boot, all or
   nothing, and credits house capital from config only under mock custody. Loading refuses a genesis
@@ -2173,7 +2174,7 @@ Run from the repo root:
   sequencer, API, and checkpoint worker; needs Anvil, Forge, and installed Soldeer dependencies)
 - Minter's released emissions dev scenario: `./scripts/dev-minter-released.sh` (starts Anvil, deploys the
   timelock, a stand-in vault (`test/mocks/ClaimRootStandIn.sol`) and the minter, and claims against roots proving
-  more and less than the schedule has released; needs Anvil, Forge, Cast, and installed Soldeer dependencies)
+  more and less than the schedule has released; needs Anvil, Forge, Cast, `jq`, and installed Soldeer dependencies)
 - MONKEY staking dev scenario: `./scripts/dev-monkey-staking.sh` (starts Anvil, deploys the vault,
   the minter with its token, and the staking contract, and drives staking mirrored into the engine, an epoch above
   the liquidity floor paying pro-rata in USDC against posted checkpoint roots, an unstake through

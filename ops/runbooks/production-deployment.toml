@@ -14,8 +14,11 @@
 
 # The deployment's single time origin: emissions' period 0 and staking's epoch 0 both start here, at
 # 00:00:00 UTC on the day restricted mainnet trading opens. The minter takes it in seconds and mints no
-# more than the emissions released since. Sign both initialisations before it, and never reset it
-# (#36): a start before trading opens cancels each idle period's budget for good.
+# more than the emissions released since, and the trading server accepts only an emission schedule that
+# starts here. Settle it before the minter deploys: if it passes before `init-emissions` is sequenced,
+# emissions start only from a new deployment (deploy-and-rollback.md, "First deployment" step 9). Sign
+# both initialisations before it, and never reset it (#36): a start before trading opens cancels each
+# idle period's budget for good.
 start = "2027-01-01T00:00:00Z" # OWNER: 00:00:00 UTC on the day restricted mainnet trading opens
 
 # `TimelockController` and the `Vault` constructor, in seconds (ops/runbooks/deploy-and-rollback.md,

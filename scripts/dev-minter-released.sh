@@ -5,7 +5,7 @@
 # MONKEY is refused with `PastReleased`, naming the 3 released; a claim of 2 within it pays; at six
 # periods the 5 are still refused, as only 4 are released and unminted; and at seven they pay, the
 # total minted then the 7 released.
-# Needs Anvil, Forge, Cast and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Cast, jq and installed Soldeer dependencies. No external RPC or keys are used.
 # ANVIL_PORT overrides 19566.
 set -euo pipefail
 

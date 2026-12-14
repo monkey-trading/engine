@@ -41,6 +41,9 @@ use node::Node;
 
 /// The chain's genesis time and the node's first sequenced time: Tue 20 Oct 2026 14:00 UTC.
 const T0_SECS: u64 = 1_792_504_800;
+/// The minter's emission start, which the move scenario initialises the engine with: an hour after the rotation
+/// set it adopts closes, a day and three hours after the genesis.
+const EMISSIONS_START_SECS: u64 = T0_SECS + 86_400 + 4 * 3_600;
 /// The staking contract's distribution epoch and unstake cooldown, which the genesis records too.
 const DISTRIBUTION_EPOCH_SECS: u64 = 86_400;
 const COOLDOWN_SECS: u64 = 3 * 86_400;

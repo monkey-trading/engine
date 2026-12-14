@@ -9,7 +9,7 @@ use tracing::field::display;
 use tracing::{Span, debug, info, warn};
 
 use crate::api::{ApiError, ApiResult, ApiState};
-use crate::checkpoints::emission_budget::check_budget;
+use crate::checkpoints::minter_schedule::check_schedule;
 use crate::config::{is_published_operator, is_published_pq_key};
 use crate::custody::StakingTermsRefused;
 
@@ -98,8 +98,8 @@ async fn sequence_admin(s: &ApiState, req: AdminRequest, seen: &mut Option<u64>)
         debug!("admin request refused: rotation to a published test key");
         return Err(ApiError::BadRequest("the operator may not rotate to a published test key".into()));
     }
-    if let (AdminCommand::InitEmissions(schedule), Some(minter)) = (&req.command, s.emission_budget)
-        && let Err(reason) = check_budget(minter, schedule.period_budget)
+    if let (AdminCommand::InitEmissions(schedule), Some(minter)) = (&req.command, s.minter_schedule)
+        && let Err(reason) = check_schedule(minter, *schedule)
     {
         debug!("admin request refused: {reason}");
         return Err(ApiError::BadRequest(reason));

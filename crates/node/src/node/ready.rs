@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
-use engine_core::emissions::TokenUnits;
+use engine_core::emissions::EmissionSchedule;
 use engine_core::types::{AccountId, Millis};
 use tracing::{error, info};
 
@@ -41,8 +41,8 @@ pub(crate) struct Ready {
     pub setup: Option<Setup>,
     /// The replica's checkpoint at the vault's finalized seq, which the vault authenticated.
     pub anchor: Option<Checkpoint>,
-    /// The emission period budget the minter's MONKEY cap was derived from.
-    pub emission_budget: Option<TokenUnits>,
+    /// The emission schedule the minter was deployed with: its period budget and start.
+    pub minter_schedule: Option<EmissionSchedule>,
     /// The staking contract's immutable epoch and cooldown, with one configured: the final replica's
     /// staking config is checked against them before the member serves, with no read of the chain.
     pub staking_terms: Option<ContractTerms>,
@@ -130,7 +130,7 @@ impl Ready {
             })?),
             None => None,
         };
-        let emission_budget = match &setup {
+        let minter_schedule = match &setup {
             Some(setup) => {
                 setup.poster.startup(anchor.as_ref()).await.context("checking the vault's anchor")?;
                 Some(emission_preflight(cfg, &setup.poster, replica.engine().emissions()).await?)
@@ -143,7 +143,7 @@ impl Ready {
         Ok(Self {
             setup,
             anchor,
-            emission_budget,
+            minter_schedule,
             staking_terms,
             governance_record,
             heads,
@@ -213,7 +213,7 @@ impl Ready {
             })?),
             None => None,
         };
-        let emission_budget = match &setup {
+        let minter_schedule = match &setup {
             Some(setup) => {
                 let fixed = (promotion.checkpoint_seq, promotion.checkpoint_root);
                 setup.poster.startup_promoted(anchor.as_ref(), fixed).await.context("checking the vault's anchor")?;
@@ -228,7 +228,7 @@ impl Ready {
         Ok(Self {
             setup,
             anchor,
-            emission_budget,
+            minter_schedule,
             staking_terms,
             governance_record,
             heads,

@@ -92,7 +92,8 @@ contract MonkeyMinterHandler is GovernanceTest {
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(amountsAt[index][seq]);
         bytes32[] memory siblings = TreeBuilder.proof(keys, values, actor);
         uint256 claimed = minter.emissionsClaimed(account);
-        uint256 supplyBefore = monkey.totalSupply();
+        // The handler mints only through claims, so the minter's total is the token's supply.
+        uint256 totalBefore = minter.totalClaimed();
         uint256 released = minter.released(block.timestamp);
 
         bool refused = true;
@@ -102,10 +103,10 @@ contract MonkeyMinterHandler is GovernanceTest {
                 vm.expectRevert(MonkeyMinter.InvalidEntitlementProof.selector);
             } else if (entitled <= claimed) {
                 vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.NothingToClaim.selector, entitled, claimed));
-            } else if (entitled - claimed > released - supplyBefore) {
+            } else if (entitled - claimed > released - totalBefore) {
                 vm.expectRevert(
                     abi.encodeWithSelector(
-                        MonkeyMinter.PastReleased.selector, entitled - claimed, supplyBefore, released
+                        MonkeyMinter.PastReleased.selector, entitled - claimed, totalBefore, released
                     )
                 );
             } else {
@@ -116,12 +117,14 @@ contract MonkeyMinterHandler is GovernanceTest {
         }
         uint256 amount = minter.claimEmissions(account, entitled, seq, siblings);
         if (refused) {
-            assertEq(monkey.totalSupply(), supplyBefore, "a refused claim mints nothing");
+            assertEq(monkey.totalSupply(), totalBefore, "a refused claim mints nothing");
             assertEq(minter.emissionsClaimed(account), claimed, "a refused claim moves no record");
+            assertEq(minter.totalClaimed(), totalBefore, "a refused claim moves no total");
             return;
         }
         assertEq(amount, entitled - claimed, "a claim mints what its root adds to the record");
-        assertEq(monkey.totalSupply(), supplyBefore + amount);
+        assertEq(monkey.totalSupply(), totalBefore + amount);
+        assertEq(minter.totalClaimed(), totalBefore + amount);
         mints++;
         if (moves != 0) mintsAfterMove++;
     }
@@ -260,9 +263,11 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
         assertEq(monkey.totalSupply(), minted);
     }
 
-    /// @dev Across every move, the MONKEY minted is within the emissions released by the block's time.
+    /// @dev Across every move, the minter's total is what it minted, within the emissions released by the
+    /// block's time.
     function invariant_NothingMintsPastTheReleased() public view {
-        assertLe(monkey.totalSupply(), minter.released(block.timestamp));
+        assertEq(minter.totalClaimed(), monkey.totalSupply());
+        assertLe(minter.totalClaimed(), minter.released(block.timestamp));
     }
 
     /// @dev The one record is exactly what each account holds, whichever vault's root minted it.

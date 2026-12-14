@@ -72,10 +72,14 @@ async fn dev_scenario_emissions_share_fixed_budgets_halve_survive_restart_and_cl
         tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr).finish(),
     );
     let mut s = Scenario::start().await;
-    // A schedule with another budget than the minter's cap was derived from never reaches the log.
-    let mismatched = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET / 2) };
-    let (status, body) = s.post("/v1/admin", s.signed(AdminCommand::InitEmissions(mismatched))).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // A schedule with another budget than the minter's cap was derived from, or another start than the minter's,
+    // never reaches the log.
+    let other_budget = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET / 2) };
+    let other_start = EmissionSchedule { start_ms: NOW + 1_000, period_budget: TokenUnits(DEV_PERIOD_BUDGET) };
+    for mismatched in [other_budget, other_start] {
+        let (status, body) = s.post("/v1/admin", s.signed(AdminCommand::InitEmissions(mismatched))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
     let schedule = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET) };
     let (status, events) = s.post("/v1/admin", s.signed(AdminCommand::InitEmissions(schedule))).await;
     assert_eq!((status, events.as_array().unwrap().last()), (StatusCode::OK, Some(&json!({"type": "admin_applied"}))));
@@ -292,8 +296,9 @@ impl Scenario {
             episodes: Default::default(),
             relayer_gas: None,
         };
-        let emission_budget = poster.chain.emission_budget(self.minter).await.unwrap();
-        assert_eq!(emission_budget, TokenUnits(DEV_PERIOD_BUDGET), "the minter's MONKEY cap gives its budget back");
+        let minter_schedule = poster.chain.minter_schedule(self.minter).await.unwrap();
+        let deployed = EmissionSchedule { start_ms: NOW, period_budget: TokenUnits(DEV_PERIOD_BUDGET) };
+        assert_eq!(minter_schedule, deployed, "the minter gives back the schedule it was deployed with");
         let parent = match poster.chain.state(View::Finalized).await.unwrap().checkpoint {
             Some((seq, root)) => CheckpointParent { has_checkpoint: true, seq, root: root.parse().unwrap() },
             None => CheckpointParent::default(),
@@ -344,7 +349,7 @@ impl Scenario {
             manifest,
             limits: Arc::new(ApiLimits::with_quota(&dev_config().api, unlimited, DefaultClock::default())),
             history: Reader::new(self.dir.join(INDEX_FILE), watch::channel(true).1),
-            emission_budget: Some(emission_budget),
+            minter_schedule: Some(minter_schedule),
             ..crate::api::tests::api_state(false).0
         };
         let app = router(state.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
