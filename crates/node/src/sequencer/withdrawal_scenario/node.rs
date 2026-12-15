@@ -21,7 +21,7 @@ use crate::test_support::LOADED_WAIT;
 
 /// A child process and the log its output goes to.
 pub(crate) struct ChildProcess {
-    child: Child,
+    pub(crate) child: Child,
     log: PathBuf,
 }
 

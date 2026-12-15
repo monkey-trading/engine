@@ -126,6 +126,16 @@ impl Seat {
         self.child.take().context("not running")?.kill().await
     }
 
+    /// Sends its node `signal`, as `kill` names it, such as `STOP` or `CONT`.
+    /// Error cases:
+    /// - it does not run, or the signal cannot be sent
+    pub(super) async fn signal(&self, signal: &str) -> anyhow::Result<()> {
+        let id = self.child.as_ref().and_then(|child| child.child.id()).context("not running")?.to_string();
+        let kill = tokio::process::Command::new("kill").args([format!("-{signal}"), id]).status();
+        ensure!(timeout(Duration::from_secs(10), kill).await??.success(), "could not send SIG{signal} to the node");
+        Ok(())
+    }
+
     /// Stops its node by the ordinary drain.
     /// Error cases:
     /// - it does not run, or the drain fails
@@ -318,4 +328,9 @@ fn one_market(genesis: &mut serde_json::Value) -> anyhow::Result<()> {
     genesis["params"]["house_total_cap_floor"] = "1000000".into();
     genesis["params"]["stress_levels"].as_array_mut().context("stress levels")?.truncate(1);
     Ok(())
+}
+
+/// True time on this host, in whole seconds: the chain follows it once the turns are drawn.
+pub(super) fn now_s() -> u64 {
+    u64::try_from(crate::clock::now_ms() / 1000).expect("the host clock is past the epoch")
 }
