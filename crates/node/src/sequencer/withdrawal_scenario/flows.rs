@@ -179,6 +179,7 @@ pub(super) async fn payments_and_crashes() -> anyhow::Result<()> {
     ensure!(log.iter().filter(|entry| matches!(entry, LogEntry::Command(command) if matches!(command.sequenced.cmd, Command::AccessWithdraw { .. }))).count() == 3,
         "crash/retry duplicated a withdrawal command");
     replay(&node)?;
+    super::custody_audit::check(&node).await?;
     println!(
         "PASS: actual TLS/stream withdrawals, exact units, tamper refusal, double claim, pre-log SIGKILL, durable restart, old root and paid reconciliation"
     );
