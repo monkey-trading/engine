@@ -18,6 +18,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::time::{sleep, timeout};
 
 use crate::log::LogEntry;
+use crate::sequencer::SignedWithdrawal;
 use crate::sequencer::withdrawal_scenario::client::{Client, User};
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq};
 use crate::sequencer::withdrawal_scenario::node::{ChildProcess, gate_admits};
@@ -265,10 +266,23 @@ pub(super) async fn key_lifecycle() -> anyhow::Result<()> {
     }
     // The survivor's stream replays its history from the start.
     let paid = survivor.api()?.stream().await?.payout(trader.account, 20).await?;
-    // The stopped copy released no authorization the surviving history does not hold.
+    // The stopped copy released no authorization the surviving history does not hold. Each copy signs its
+    // ML-DSA half afresh (hedged), so an authorization both signed differs there: it is the same one when all else
+    // is, and the stopped copy's half verifies under the release's key.
+    let held: Vec<_> = survivor_entries
+        .iter()
+        .filter_map(|entry| match entry {
+            LogEntry::Withdrawal(signed) => Some(classical(signed)),
+            _ => None,
+        })
+        .collect();
     for entry in entries(&stopped.data.join("log"))? {
         if let LogEntry::Withdrawal(signed) = &entry {
-            ensure!(survivor_entries.contains(&entry), "the stopped copy signed a withdrawal of its own: {signed:?}");
+            ensure!(held.contains(&classical(signed)), "the stopped copy signed a withdrawal of its own: {signed:?}");
+            let digest = crate::withdrawals::digest(signed)?;
+            let release = engine_wire::Signer::hybrid(identity.0.0, identity.1.clone());
+            engine_wire::verify_hybrid(&release, &digest.0, &signed.signature, signed.pq_signature.as_deref())
+                .context("the stopped copy's authorization under the release's key")?;
         }
     }
     let claim = chain.claim(&paid)?.abi_encode();
@@ -472,4 +486,9 @@ impl ReleaseNode {
     async fn exited(&mut self) -> anyhow::Result<std::process::ExitStatus> {
         self.child.take().context("no running process")?.exited(LOADED_WAIT).await
     }
+}
+
+/// A withdrawal with its ML-DSA half set aside, which each signing draws afresh.
+fn classical(signed: &SignedWithdrawal) -> SignedWithdrawal {
+    SignedWithdrawal { pq_signature: None, ..signed.clone() }
 }
