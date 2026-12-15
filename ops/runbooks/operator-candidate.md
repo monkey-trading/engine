@@ -1488,13 +1488,16 @@ with the commands that it dropped, and rebuilds its copy from the promoted membe
 includes the commands past its last `pq` seal, which the promoted member cut and the other members and
 standbys drop without a page.
 
-A member that cannot read the keys its release sealed sets its log aside the same way, since it cannot rule out
-that it wrote the tail. Its log names the file in the warning `reading the keys this node sealed failed`.
+A member that cannot rule out that it wrote the tail sets its log aside the same way, at the cost of a rebuild
+from the archive. That is a member that held the tail's key and cannot read the keys its release sealed (its log
+names the file in the warning `reading the keys this node sealed failed`), or cannot tell the tail was another
+member's: when the copy's latest `TurnTaken` is its own, or another key sealed it, or a promotion or skip of the
+turn was mirrored after it, or a later turn began before the tail's end.
 
 1. Keep the set-aside log for the owner. Clients may have seen answers for the dropped commands.
 2. If the warning `reading the keys this node sealed failed` names a sealed key file, restore that file from the
    member's backup, or move it out of the sealing directory if no backup holds it. Until then the member sets its
-   log aside at every promotion past another operator while no daily turn runs, or in a turn its own release took.
+   log aside at every promotion past another operator whose tail it cannot show was another member's.
 
 ### Assumptions the rule rests on
 

@@ -2176,8 +2176,14 @@ pair holds while either half holds.
   member's log does not hold them, and follow on, never below the last such seal they took from the operator into
   memory, since the host may take seals out of a copy's files; a copy whose files show an earlier one pages the
   rollback. The replaced operator's own trading server does not cut the commands its keys sealed: it sets its log
-  aside as evidence and pages `superseded_tail_set_aside`. A member that cannot read the keys its release sealed, or
-  the tail's sealer, takes the tail as its own and keeps it the same way. It reads only the keys its own release
+  aside as evidence and pages `superseded_tail_set_aside`. Handovers pass a turn's key from member to member, so a
+  member that held it in an earlier turn cuts the tail quietly only when the copy shows it was another member's: its
+  latest `TurnTaken` names another member, under the tail's key, with no promotion or skip of the turn mirrored since
+  and no later turn begun by the tail's end. A member that cannot read the keys its release sealed, or the tail's
+  sealer, or cannot show the tail was another member's, takes it as its own and keeps it the same way. A member a
+  skip passed a turn to, whose own `TurnTaken` and the skip's mirror both come only once the skip is final, and that
+  fails before the mirror reaches its copy, while the skipped member's `TurnTaken` stands in the same turn, cuts its own
+  tail unrecorded, as the skipped member's. It reads only the keys its own release
   sealed, so a replaced operator that comes back under another release cuts its tail as any other member does,
   unrecorded. A promoted member whose copy, once cut, does not read back to the seal is refused under Critical
   `promotion_start_refused`. A promotion holds the outgoing signer to the identity its
