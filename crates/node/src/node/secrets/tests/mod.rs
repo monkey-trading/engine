@@ -22,6 +22,8 @@ mod wiring;
 /// How long a test waits for what must happen; a hold is checked over a shorter wait.
 const WAIT: Duration = Duration::from_secs(30);
 const HOLDING: Duration = Duration::from_millis(300);
+/// How often `holds_until` looks for what it waits for.
+const LOOK: Duration = Duration::from_millis(20);
 /// Shorter than a failed start's hold in a test build.
 const UNDER_THE_HOLD: Duration = Duration::from_secs(4);
 
@@ -48,6 +50,18 @@ fn sealed_earlier(cfg: &NodeConfig, bundle: crate::secrets::Bundle) {
     let sealer: Box<dyn Sealer> = Box::new(MockSealer { launch_digest: RELEASE });
     let store = SecretStore::open(&sealing_dir(cfg), sealer, CONFIG).unwrap();
     store.replace(bundle.sign(domain_of(cfg), &operator_key())).unwrap();
+}
+
+/// Waits within `WAIT` for `reached`, `running` holding meanwhile, then shows it goes on holding for `HOLDING`: what
+/// a holding start does, at a loaded runner's pace.
+/// Panics if `running` ends, or `reached` does not come within `WAIT`.
+async fn holds_until<F: Future + Unpin>(running: &mut F, reached: impl Fn() -> bool, what: &str) {
+    let deadline = Instant::now() + WAIT;
+    while !reached() {
+        assert!(Instant::now() < deadline, "{what} did not come within {WAIT:?}");
+        assert!(timeout(LOOK, &mut *running).await.is_err(), "it ended before {what}");
+    }
+    assert!(timeout(HOLDING, &mut *running).await.is_err(), "it ended after {what}, and did not hold");
 }
 
 /// Runs `startup` on its own task, returning what it set.
@@ -124,7 +138,7 @@ async fn a_start_without_its_required_secrets_holds_until_they_are_delivered_and
     let address = listen(&cfg);
     let tool = config("startup-hold-tool");
     let mut starting = spawn_startup(cfg);
-    assert!(timeout(HOLDING, &mut starting).await.is_err(), "it did not hold for its chain key");
+    holds_until(&mut starting, || logs.critical("secret_missing") >= 3, "an alert per missing field").await;
     assert_eq!(logs.critical("secret_missing"), 3, "one per field, each once");
 
     // A bundle without the chain key leaves it holding.
@@ -172,7 +186,7 @@ async fn sealed_secrets_that_do_not_open_are_an_alert_and_a_hold_and_a_delivery_
     let tool = config("startup-unreadable-tool");
 
     let mut starting = spawn_startup(cfg);
-    assert!(timeout(HOLDING, &mut starting).await.is_err(), "it went on without its secrets");
+    holds_until(&mut starting, || logs.critical("secrets_unreadable") >= 1, "the unreadable secrets' alert").await;
     assert_eq!(logs.critical("secrets_unreadable"), 1);
     assert!(matches!(deliver(&tool, &address, full(1, "b")).await, Reply::Sealed { .. }));
     let (cfg, _, delivered) = timeout(WAIT, starting).await.expect("it still holds").unwrap();
@@ -273,7 +287,7 @@ async fn a_start_that_fails_with_a_chain_key_named_takes_a_delivery_and_exits() 
     let (address, tool) = (listen(&cfg), config("startup-failed-tool"));
     let running = Box::pin(crate::node::run_with_cpu(cfg, telemetry(), None, start()));
     tokio::pin!(running);
-    assert!(timeout(HOLDING, &mut running).await.is_err(), "the node stopped, and the listener with it");
+    holds_until(&mut running, || logs.critical("secrets_start_failed") >= 1, "the failed start's alert").await;
     assert_eq!(logs.critical("secrets_start_failed"), 1);
 
     let Reply::Sealed { receipt, .. } = deliver(&tool, &address, full(2, "b")).await else { panic!("refused") };
@@ -395,8 +409,9 @@ async fn a_holding_start_raises_what_it_lacks_once_the_move_has_failed() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let start = KeyStart { predecessor: Some(closed), ..start() };
     let mut telemetry = telemetry();
-    let held = timeout(Duration::from_secs(1), startup(&mut cfg, &mut telemetry, &start)).await;
-    assert!(held.is_err(), "it went on without its chain key");
+    let holding = startup(&mut cfg, &mut telemetry, &start);
+    tokio::pin!(holding);
+    holds_until(&mut holding, || logs.critical("secret_missing") >= 3, "an alert per missing field").await;
     assert_eq!(logs.critical("secret_missing"), 3, "the chain key, the vendor key, and the webhook");
 }
 
