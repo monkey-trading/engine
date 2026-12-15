@@ -38,7 +38,7 @@ pub(crate) mod archive;
 mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
-mod cut;
+pub(crate) mod cut;
 pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};

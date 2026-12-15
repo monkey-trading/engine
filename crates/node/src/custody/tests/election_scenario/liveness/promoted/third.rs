@@ -1,5 +1,6 @@
 //! The member the promotion did not name, through the promoted member's cut: it holds the failed operator's commands
-//! past its last clean seal, which A wrote under load and the promoted member's log does not, as provisional. It cuts
+//! past its last clean seal, which A wrote under load and the promoted member's log does not, as provisional, A killed
+//! only once every member's copy holds such a tail (`a_tail_past_its_clean_seal`). It cuts
 //! its copy back to that seal, follows the promoted member with no rollback page, and confirms its log, so the promoted
 //! member's heads move on.
 
@@ -13,6 +14,25 @@ use super::nodes::Seat;
 use super::until;
 use crate::custody::tests::election_scenario::chain::Chain;
 use crate::custody::tests::election_scenario::liveness::headsCall;
+
+/// Waits until each member's copy holds commands of A's past A's last clean seal, as A writes under flow, for A to be
+/// killed at once: the tail the promoted member cuts, and the one the other member then cuts
+/// (`the_other_member_follows`). The kill follows the check at once, so only a clean seal of A's landing between the two
+/// could take the tail away.
+/// Error cases:
+/// - a member's copy holds no such tail within a minute
+pub(super) async fn a_tail_past_its_clean_seal(seats: &mut [Seat]) -> anyhow::Result<()> {
+    let copies: Vec<_> = seats[1..].iter().map(Seat::log_dir).collect();
+    // No key but A's sealed A's commands, so any other address reads their tail as another signer's.
+    let other = engine_core::types::AccountId([0; 20]);
+    let what = "the members' copies to hold A's commands past its last clean seal";
+    until(what, Duration::from_secs(60), seats, async || {
+        let tail =
+            |copy: &std::path::PathBuf| matches!(crate::standby::cut::provisional_from(copy, other), Ok(Some(_)));
+        copies.iter().all(tail).then_some(())
+    })
+    .await
+}
 
 /// The last command's seq the copy in `dir` holds, a line its live writer has not finished left out.
 fn last_command(dir: &Path) -> u64 {

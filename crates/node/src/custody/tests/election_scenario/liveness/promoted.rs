@@ -186,6 +186,7 @@ async fn run() -> anyhow::Result<()> {
 
     // A dies. The callers witness its missed slots and promote the next member.
     let last_head = chain.view(log_heads, headsCall { epoch: latched_seq.signerEpoch }).await;
+    third::a_tail_past_its_clean_seal(&mut seats).await?;
     seats[0].kill().await?;
     let killed = Instant::now();
     // From here nothing mines but the test, a block a second, and it looks for the promotion between blocks every
