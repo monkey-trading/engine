@@ -2,9 +2,10 @@
 //! binds an epoch, latches an assignment or moves what the key holder is read from; every other head lands on its
 //! ECDSA half, which binds the ML-DSA half its post carried (`hybrid`). Before the node acts on a posted head, by
 //! freezing on it or refusing to start below it, it verifies that half under the signer epoch's PQ key: the half is
-//! read from the post's transaction (`Quorum::posted_half`) by the keccak-256 `LogHeads` stored, and checked over
-//! the digest stored beside it (`pqCommitments`), both read through the custody quorum. A head whose half fails had
-//! its ECDSA half forged: the node never acts on it, and raises Critical `log_head_pq_invalid`.
+//! read from the head's log, which carries it (`Quorum::posted_half`), by the keccak-256 `LogHeads` stored, and checked
+//! over the digest stored beside it (`pqCommitments`), both read through the custody quorum. A head whose half fails
+//! had its ECDSA half forged: the node never acts on it, and raises Critical `log_head_pq_invalid` for its signer
+//! epoch, which a read finding a head the node can stand on resolves, also after a restart.
 
 use alloy::primitives::{Address, B256};
 use alloy::sol;
@@ -14,7 +15,6 @@ use engine_wire::PqPublicKey;
 use tracing::{error, info, warn};
 
 use super::{Head, HeadsChain};
-use crate::custody::PostedHalf;
 use crate::standby_key::chain::AgreedBlock;
 
 // `LogHeads`' and the vault's reads, as `contracts/src/` declares them.
@@ -23,6 +23,7 @@ sol! {
     function verifiedHeads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
     function pqCommitments(uint64 epoch) external view returns (bytes32 digest, bytes32 pqHash);
     function verifyHead(uint64 epoch, bytes pqSignature) external;
+    function signerAtEpoch(uint64 epoch) external view returns (address signer);
     function signerPqAtEpoch(uint64 epoch) external view returns (bytes32);
 }
 
@@ -32,8 +33,7 @@ pub(crate) enum Verdict {
     /// The epoch's signer signed it: its ML-DSA half verifies under the epoch's PQ key, or the epoch holds none and
     /// checks ECDSA alone (#1602).
     Signed,
-    /// Its ML-DSA half does not verify, or its post carried no ML-DSA-65 signature, and why: its ECDSA half was
-    /// forged.
+    /// Its ML-DSA half does not verify, and why: its ECDSA half was forged.
     Forged(String),
 }
 
@@ -41,7 +41,8 @@ pub(crate) enum Verdict {
 /// key the checker holds for the epoch's signer, if any. Every read is at `block`.
 /// Error cases:
 /// - a read fails or does not decode, the head is not the epoch's newest at `block`, the vault names a PQ key for the
-///   epoch and the checker holds none or another, or no provider shows the post's half (`Quorum::posted_half`)
+///   epoch and the checker holds none or another, or no provider shows the head's log with its half
+///   (`Quorum::posted_half`)
 pub(crate) async fn verdict(
     block: &impl AgreedBlock,
     (contract, vault): (Address, Address),
@@ -66,64 +67,113 @@ pub(crate) async fn verdict(
     let commitment = block.call("log_head_pq", contract, pqCommitmentsCall { epoch }.abi_encode().into()).await?;
     let commitment = pqCommitmentsCall::abi_decode_returns(&commitment).context("decoding the head's ML-DSA hash")?;
     let half = block.posted_half(contract, (epoch, head.seq), held.postedAt, commitment.pqHash).await?;
-    Ok(match half {
-        PostedHalf::Malformed => Verdict::Forged("its post carried no ML-DSA-65 signature".into()),
-        PostedHalf::Found(half) => {
-            let half = engine_wire::encode_pq_signature(&half);
-            match engine_wire::verify_pq(key, &commitment.digest.0, &half) {
-                Ok(()) => Verdict::Signed,
-                Err(e) => Verdict::Forged(format!("its ML-DSA half does not verify under the epoch's key: {e}")),
-            }
-        }
+    let half = engine_wire::encode_pq_signature(&half);
+    Ok(match engine_wire::verify_pq(key, &commitment.digest.0, &half) {
+        Ok(()) => Verdict::Signed,
+        Err(e) => Verdict::Forged(format!("its ML-DSA half does not verify under the epoch's key: {e}")),
     })
 }
 
-/// The head a start binds its log to (`rpc::startup_heads`): `newest`, the newest head signer epoch `.0` holds over
-/// the starting key's log at `block`, when its signer signed it (`verdict`, under `key`). A forged one is never acted
-/// on, so no start is refused on it: it raises Critical `log_head_pq_invalid`, and the epoch's verified head, whose
-/// ML-DSA half `LogHeads` checked, stands in its place, or none while the epoch holds none.
+/// The head a start binds its log to (`rpc::startup_heads`), read at `block`: signer epoch `epoch`'s newest head,
+/// `current`, when its signer signed it (`verdict`, under `key`), else the epoch's verified head, whose ML-DSA half
+/// `LogHeads` checked. While the epoch holds neither, and `signer` signs it, the same of each earlier epoch of the same
+/// signer pair, newest first, back to the first another pair signed: a `setSigner` that reinstalls the pair starts an
+/// empty epoch whose earlier epochs' heads still bind this log. A forged head is never acted on, so no start is refused
+/// on it: it raises Critical `log_head_pq_invalid` for its epoch.
 /// Error cases:
-/// - as `verdict`, or the verified head's read fails or does not decode
-pub(crate) async fn start_check(
+/// - a read fails or does not decode, or as `verdict`
+pub(crate) async fn start_anchor(
     block: &impl AgreedBlock,
     (contract, vault): (Address, Address),
-    newest: Option<(u64, Head)>,
+    (signer, key): (Address, Option<&PqPublicKey>),
+    (epoch, current): (u64, Option<Head>),
+) -> anyhow::Result<Option<(u64, Head)>> {
+    if let Some(head) = current
+        && let Some(anchor) = epoch_anchor(block, (contract, vault), (epoch, head), key).await?
+    {
+        return Ok(Some(anchor));
+    }
+    if epoch <= 1 {
+        return Ok(None);
+    }
+    let pair = pair_at(block, vault, epoch).await?;
+    if pair.0 != signer {
+        return Ok(None);
+    }
+    for earlier in (1..epoch).rev() {
+        if pair_at(block, vault, earlier).await? != pair {
+            break;
+        }
+        let held = block.call("earlier_log_head", contract, headsCall { epoch: earlier }.abi_encode().into()).await?;
+        let held = headsCall::abi_decode_returns(&held).context("decoding an earlier epoch's log head")?;
+        // Seq 0 is the unattested empty log, as in the current epoch's read.
+        if held.seq == 0 {
+            continue;
+        }
+        let head = Head { seq: held.seq, link: held.link };
+        if let Some(anchor) = epoch_anchor(block, (contract, vault), (earlier, head), key).await? {
+            return Ok(Some(anchor));
+        }
+    }
+    Ok(None)
+}
+
+/// What signer epoch `epoch`'s newest head, `head`, binds a start to (`start_anchor`): the head, when its signer
+/// signed it, else, raising Critical `log_head_pq_invalid`, the epoch's verified head, or none.
+/// Error cases:
+/// - a read fails or does not decode, or as `verdict`
+async fn epoch_anchor(
+    block: &impl AgreedBlock,
+    (contract, vault): (Address, Address),
+    (epoch, head): (u64, Head),
     key: Option<&PqPublicKey>,
 ) -> anyhow::Result<Option<(u64, Head)>> {
-    let Some((epoch, head)) = newest else { return Ok(None) };
     let why = match verdict(block, (contract, vault), (epoch, head), key).await? {
-        Verdict::Signed => return Ok(newest),
+        Verdict::Signed => return Ok(Some((epoch, head))),
         Verdict::Forged(why) => why,
     };
     let verified = block.call("verified_log_head", contract, verifiedHeadsCall { epoch }.abi_encode().into()).await?;
     let verified = verifiedHeadsCall::abi_decode_returns(&verified).context("decoding the epoch's verified head")?;
     let standing = (verified.seq > 0).then_some((epoch, Head { seq: verified.seq, link: verified.link }));
+    let instead = match standing {
+        Some((_, head)) => format!("the epoch's verified head, at seq {}", head.seq),
+        None => "an earlier epoch's head of the same signer pair, if one holds one".to_owned(),
+    };
     error!(
         alert = "log_head_pq_invalid",
         epoch,
-        seq = head.seq,
-        link = %head.link,
-        "the on-chain log head at seq {} carries an ML-DSA half that is not the signer's ({why}): its ECDSA half was \
-         forged; the start checks the log against the epoch's verified head, at seq {}, instead",
+        "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not the signer's ({why}): its ECDSA \
+         half was forged; the start checks the log against {instead}",
         head.seq,
-        verified.seq
+        head.link
     );
     Ok(standing)
 }
 
-/// The poster's head checks: the forged head it last raised `log_head_pq_invalid` for, and whether a check's read
-/// failed, which the poster's read episode carries.
+/// Signer epoch `epoch`'s pair as the vault records it: its address and its PQ key id.
+/// Error cases:
+/// - a read fails or does not decode
+async fn pair_at(block: &impl AgreedBlock, vault: Address, epoch: u64) -> anyhow::Result<(Address, B256)> {
+    let signer = block.call("signer_at_epoch", vault, signerAtEpochCall { epoch }.abi_encode().into()).await?;
+    let signer = signerAtEpochCall::abi_decode_returns(&signer).context("decoding the vault's signer at an epoch")?;
+    let id = block.call("signer_pq_at_epoch", vault, signerPqAtEpochCall { epoch }.abi_encode().into()).await?;
+    Ok((signer, signerPqAtEpochCall::abi_decode_returns(&id).context("decoding the epoch's PQ key id")?))
+}
+
+/// The poster's head checks: the forged head it last raised `log_head_pq_invalid` for, and whether it has found a head
+/// to stand on since it started, before which the alert's state is unknown.
 #[derive(Debug, Default)]
 pub(super) struct Checks {
     forged: Option<(u64, Head)>,
+    reconciled: bool,
 }
 
 impl Checks {
     /// Whether the poster freezes on `posted`, signer epoch `epoch`'s on-chain head, which runs ahead of its log or
     /// names another prefix at a seq it holds: only when `key` signed it. A forged head raises Critical
-    /// `log_head_pq_invalid`, once while it stands, and a head the check could not read raises `log_head_read_failed`
-    /// in the poster's read episode (`read_failed`); neither freezes. A head found forged stays so while it stands, with
-    /// no read again; one the check could not read is checked again at the next read.
+    /// `log_head_pq_invalid` for its epoch, once while it stands, and a head the check could not read raises
+    /// `log_head_read_failed` in the poster's read episode (`read_failed`); neither freezes. A head found forged stays
+    /// so while it stands, with no read again; one the check could not read is checked again at the next read.
     pub(super) async fn freezes_on(
         &mut self,
         chain: &impl HeadsChain,
@@ -135,17 +185,19 @@ impl Checks {
             return false;
         }
         match chain.verdict(epoch, posted, Some(key)).await {
-            Ok(Verdict::Signed) => true,
+            Ok(Verdict::Signed) => {
+                self.stands(epoch);
+                true
+            }
             Ok(Verdict::Forged(why)) => {
                 self.forged = Some((epoch, posted));
                 error!(
                     alert = "log_head_pq_invalid",
                     epoch,
-                    seq = posted.seq,
-                    link = %posted.link,
-                    "the on-chain log head at seq {} carries an ML-DSA half that is not this enclave's ({why}): its \
-                     ECDSA half was forged; acting on nothing it says",
-                    posted.seq
+                    "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not this enclave's \
+                     ({why}): its ECDSA half was forged; acting on nothing it says",
+                    posted.seq,
+                    posted.link
                 );
                 false
             }
@@ -163,13 +215,22 @@ impl Checks {
             && (forged_epoch, Some(forged)) != (epoch, on_chain)
         {
             self.forged = None;
+            self.reconciled = true;
             info!(
                 alert_resolved = "log_head_pq_invalid",
                 epoch = forged_epoch,
-                seq = forged.seq,
-                link = %forged.link,
-                "the forged log head is no longer the epoch's posted head"
+                "the forged log head at seq {} is no longer the epoch's posted head",
+                forged.seq
             );
+        }
+    }
+
+    /// Signer epoch `epoch`'s on-chain head is one the poster stands on: one this log holds, one its signer signed, or
+    /// none. The first time since a start, this ends a `log_head_pq_invalid` episode for the epoch that the start's
+    /// check, or an earlier process, opened; one with none open is dropped.
+    pub(super) fn stands(&mut self, epoch: u64) {
+        if self.forged.is_none() && !std::mem::replace(&mut self.reconciled, true) {
+            info!(alert_resolved = "log_head_pq_invalid", epoch, "the epoch's posted log head is not forged");
         }
     }
 }
@@ -199,7 +260,7 @@ mod tests {
         let state = ChainState { epoch: 1, head: (4, 1_000, 900), pq, verified: (verified, 0), ..Default::default() };
         let chain = std::sync::Arc::new(FakeChain::new(state));
         let block = chain.latest().await?;
-        start_check(&block, (LOG_HEADS, VAULT), Some((1, head(4))), Some(key.pq_public_key())).await
+        start_anchor(&block, (LOG_HEADS, VAULT), (Address::ZERO, Some(key.pq_public_key())), (1, Some(head(4)))).await
     }
 
     fn signed_half() -> Vec<u8> {
@@ -214,7 +275,7 @@ mod tests {
     }
 
     /// A forged newest head refuses no start: the epoch's verified head stands in its place, or none, and Critical
-    /// `log_head_pq_invalid` names the forged head.
+    /// `log_head_pq_invalid` names the forged head's epoch.
     #[tokio::test]
     async fn a_forged_newest_head_gives_way_to_the_epochs_verified_head() {
         let (_guard, mut router) = crate::alerts::capture_until_dropped();
@@ -231,7 +292,8 @@ mod tests {
         let state = ChainState { epoch: 1, head: (4, 1_000, 900), pq, ..Default::default() };
         let chain = std::sync::Arc::new(FakeChain::new(state));
         let block = chain.latest().await.unwrap();
-        let refused = start_check(&block, (LOG_HEADS, VAULT), Some((1, head(4))), None).await.unwrap_err();
+        let refused = start_anchor(&block, (LOG_HEADS, VAULT), (Address::ZERO, None), (1, Some(head(4)))).await;
+        let refused = refused.unwrap_err();
         assert!(format!("{refused:#}").contains("no ML-DSA key is held"), "{refused:#}");
     }
 }

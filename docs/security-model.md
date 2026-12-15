@@ -776,7 +776,7 @@ holds instructions rebuilds its replica by a whole replay, as every later start 
 Before a restarted trading server writes anything, it reads the posted head through the custody RPC
 quorum. It refuses to start on a log that lacks that head, and raises the Critical alert
 `log_rollback`, naming the missing range or the sequence number whose digest differs. It first checks
-the head's ML-DSA signature, read from the transaction that posted it. A head whose signature fails
+the head's ML-DSA signature, read from the log the head's post emitted. A head whose signature fails
 refuses no start: the trading server raises the Critical alert `log_head_pq_invalid` and checks its
 log against the signer epoch's newest head whose ML-DSA signature `LogHeads` verified instead. A start from a
 snapshot at or past the posted head hashes the instructions after the head, through the snapshot's
@@ -2209,8 +2209,9 @@ pair holds while either half holds.
   epoch's verified head, which names the key holder and is the head a promotion or skip fixes, so a head
   whose ML-DSA signature was never verified moves neither. A member's liveness caller verifies the newest
   head before it promotes, so the promotion fixes that one. Every other head moves only the heartbeat
-  clock on its ECDSA signature. Off chain, the trading server checks each head's ML-DSA signature, read from
-  the transaction that posted it, before it freezes on the head or refuses to start below it, and each
+  clock on its ECDSA signature. `LogHeads` emits each head's ML-DSA signature in the head's log, whoever relayed
+  the head and however. Off chain, the trading server checks each head's ML-DSA signature, read from that
+  log, before it freezes on the head or refuses to start below it, and each
   member's liveness caller checks it before it records the head as one its copy has seen. A head whose
   signature fails is never acted on and raises the Critical alert `log_head_pq_invalid`. `FaultProof`
   checks both signatures of both heads.

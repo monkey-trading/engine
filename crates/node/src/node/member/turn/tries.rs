@@ -239,6 +239,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         match follower.pin(head.seq, head.link) {
             Some(true) => {
                 self.episodes.posted_held();
+                self.episodes.stands(epoch);
                 self.episodes.cleared(Step::PinPostedHead);
             }
             Some(false) if self.signed((epoch, head)).await => {
@@ -256,7 +257,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     }
 
     /// Whether `posted`, the newest posted head with its signer epoch, which the copy does not hold, is the operator's:
-    /// its ML-DSA half, read from its post, verifies under the key the member holds for the operator
+    /// its ML-DSA half, read from its log, verifies under the key the member holds for the operator
     /// (`log_heads::pq::verdict`). A forged one pages Critical `log_head_pq_invalid` once while it stands; a check
     /// that cannot be read counts a failure of pinning the posted head, until a posted head the copy holds. A head is
     /// checked again only after a check that could not be read.

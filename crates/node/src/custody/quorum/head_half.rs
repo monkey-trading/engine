@@ -1,38 +1,24 @@
-//! The ML-DSA half a log head's post carried, which an off-chain checker verifies (`log_heads::pq`): each provider
-//! finds the blocks stamped with the head's posting time, reads the head's posts there with their transactions, and
-//! takes the 3,309 bytes the stored hash names from a post's input, a direct call's or one made through another
-//! contract. The caller reads that hash through the quorum, so the bytes any one provider returns are the posted half
-//! or nothing: one honest provider finds it. A post whose transaction holds no such bytes carries no ML-DSA-65
-//! signature, which only a strict majority of the providers may report.
+//! The ML-DSA half a log head's post carried, which an off-chain checker verifies (`log_heads::pq`). `LogHeads` emits
+//! the half in the head's `HeadPosted` or `HeadPostedV2` log, whoever relayed the head and however, so each provider
+//! finds the blocks stamped with the head's posting time and reads the head's logs there. The caller reads the stored
+//! hash through the quorum: a log whose bytes hash to it is the posted half, so one honest provider finds it, and the
+//! first that does answers. A provider whose logs show no such bytes fails its read: `LogHeads` never emits a half
+//! that is not the one whose hash it stores.
 
 use alloy::primitives::{Address, B256, keccak256};
 use anyhow::{bail, ensure};
-use futures_util::future::join_all;
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
 
 use super::Quorum;
 use crate::custody::evm::{BlockRef, VaultReader};
 
-/// An ML-DSA-65 signature's length.
-const HALF_BYTES: usize = engine_wire::PQ_SIGNATURE_BYTES;
-/// The longest transaction input searched for a half: a direct post is about 4 KB, and one made through another
-/// contract a few times that.
-const MAX_INPUT_BYTES: usize = 64 * 1024;
-
-/// What the providers show of a log head's posted ML-DSA half.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PostedHalf {
-    /// The posted half: bytes whose keccak-256 is the stored hash.
-    Found(Vec<u8>),
-    /// A strict majority returned the post's transaction and it holds no 3,309 bytes the stored hash names: the
-    /// half posted is no ML-DSA-65 signature.
-    Malformed,
-}
-
 impl<R: VaultReader + Sync> Quorum<R> {
     /// The ML-DSA half of head `seq` of signer epoch `epoch` that `contract` holds, posted at block time `posted_at`,
-    /// in seconds, at or before block `at`, whose keccak-256 `pq_hash` the caller read through the quorum.
+    /// in seconds, at or before block `at`, whose keccak-256 `pq_hash` the caller read through the quorum: the bytes of
+    /// the first provider's log that hash to it.
     /// Error cases:
-    /// - no provider finds the half, and fewer than a strict majority return the post's transaction without one
+    /// - no provider shows a log of the head whose bytes hash to `pq_hash`
     pub(crate) async fn posted_half(
         &self,
         contract: Address,
@@ -40,42 +26,38 @@ impl<R: VaultReader + Sync> Quorum<R> {
         posted_at: u64,
         at: BlockRef,
         pq_hash: B256,
-    ) -> anyhow::Result<PostedHalf> {
-        let answers = join_all(self.providers.iter().enumerate().map(|(i, (_, reader))| async move {
-            self.qualified(i)?;
-            let (from, to) = blocks_at(reader, posted_at, at.number).await?;
-            let mut returned = false;
-            for post in reader.head_posts(contract, (epoch, seq), from, to).await? {
-                let Some(input) = post.input.filter(|_| post.pq_hash == pq_hash) else { continue };
-                ensure!(input.len() <= MAX_INPUT_BYTES, "a post's transaction input is too long to search");
-                returned = true;
-                if let Some(half) = find_half(&input, pq_hash) {
-                    return Ok(Some(half));
-                }
+    ) -> anyhow::Result<Vec<u8>> {
+        let mut answers: FuturesUnordered<_> = self
+            .providers
+            .iter()
+            .enumerate()
+            .map(|(i, (name, reader))| async move {
+                let read = async {
+                    self.qualified(i)?;
+                    let (from, to) = blocks_at(reader, posted_at, at.number).await?;
+                    let posts = reader.head_posts(contract, (epoch, seq), from, to).await?;
+                    let half = posts.into_iter().find(|post| post.pq_hash == pq_hash).map(|post| post.half);
+                    let Some(half) = half else { bail!("no log of the head names the stored hash") };
+                    ensure!(keccak256(&half) == pq_hash, "the head's log carries bytes that are not the stored half");
+                    Ok(half.to_vec())
+                };
+                read.await.map_err(|e| format!("{name}: {e:#}"))
+            })
+            .collect();
+        let mut failures = Vec::new();
+        while let Some(answer) = answers.next().await {
+            match answer {
+                Ok(half) => return Ok(half),
+                Err(failure) => failures.push(failure),
             }
-            ensure!(returned, "no transaction of the head's post returned");
-            Ok(None)
-        }))
-        .await;
-        if let Some(half) = answers.iter().find_map(|answer| answer.as_ref().ok().cloned().flatten()) {
-            return Ok(PostedHalf::Found(half));
         }
-        if answers.iter().filter(|answer| matches!(answer, Ok(None))).count() >= self.required {
-            return Ok(PostedHalf::Malformed);
-        }
-        let failures: Vec<String> = answers.iter().filter_map(|a| a.as_ref().err().map(|e| format!("{e:#}"))).collect();
         bail!("no provider showed the ML-DSA half of log head {seq} of signer epoch {epoch}: {failures:?}")
     }
 }
 
-/// The 3,309 bytes of `input` whose keccak-256 is `pq_hash`: a call carries its `bytes` arguments whole, so the half
-/// is one window of `input`, wherever the call's encoding, or a contract that made it, put it.
-pub(crate) fn find_half(input: &[u8], pq_hash: B256) -> Option<Vec<u8>> {
-    input.windows(HALF_BYTES).find(|window| keccak256(window) == pq_hash).map(<[u8]>::to_vec)
-}
-
-/// The blocks `reader` stamps with `posted_at`, at or below block `upper`: from the first whose time is at least it
-/// to the last whose time is at most it, found by doubling back from `upper` and then halving.
+/// The blocks `reader` stamps with `posted_at`, at or below block `upper`: the whole run of them, from the first
+/// whose time is at least it to the last whose time is at most it, as several blocks share a second on a chain whose
+/// blocks are sub-second; found by doubling back from `upper` and then halving.
 /// Error cases:
 /// - a header read fails, or no block at or below `upper` is stamped `posted_at`
 async fn blocks_at(reader: &impl VaultReader, posted_at: u64, upper: u64) -> anyhow::Result<(u64, u64)> {

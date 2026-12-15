@@ -38,8 +38,9 @@ function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32)
 /// that enclave's candidate for the schedule's skips and promotions.
 /// @notice Every head carries the enclave's ML-DSA-65 signature over its digest beside the ECDSA one,
 /// which signs the digest bound to the ML-DSA half's keccak-256 (`hybridHeadDigest`), so the pair is the
-/// signer's as a whole and a relayer cannot swap in another half; the contract stores and emits that
-/// hash (`pqCommitments`). The ECDSA half is
+/// signer's as a whole and a relayer cannot swap in another half; the contract stores that hash
+/// (`pqCommitments`) and emits it with the half itself, which off-chain checkers read from the log
+/// whoever relayed the head and however. The ECDSA half is
 /// checked on every head, and is all an ordinary head needs: it moves the heartbeat clock (`postedAt`)
 /// and the chain of heads, and nothing else. The ML-DSA half is checked here, through the vault's
 /// `pqVerifier` against the epoch's PQ key, only for a head that binds an epoch or latches an
@@ -50,7 +51,7 @@ function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32)
 /// stored hash (`verifyHead`), as before a promotion fixes the epoch's head. Release, key holder and
 /// promotion read only the verified head (`verifiedHeads`), so a head whose ML-DSA half fails is
 /// passed over and the last verified head stands. Off-chain checkers verify every head's ML-DSA half
-/// from its posting transaction. An epoch a promotion began holds no PQ key and checks ECDSA alone, so
+/// as its `HeadPosted` or `HeadPostedV2` log carries it. An epoch a promotion began holds no PQ key and checks ECDSA alone, so
 /// its every head is verified as it posts (#1602).
 /// Trust: the same single accepted operator dependency as the vault's checkpoints — the attested
 /// enclave key the vault names. There is no admin: the vault reference is immutable, and a new
@@ -125,7 +126,7 @@ contract LogHeads {
     mapping(uint64 epoch => Head) public verifiedHeads;
 
     /// The digest of each epoch's newest posted head and the keccak-256 of the ML-DSA-65 signature it
-    /// carried, which off-chain checkers find its posting transaction by.
+    /// carried, which `verifyHead` and off-chain checkers hold a submitted or logged half to.
     mapping(uint64 epoch => PqCommitment) public pqCommitments;
 
     /// The latch of each turn's assignment, by its position; empty until the first head binding it.
@@ -139,10 +140,11 @@ contract LogHeads {
     /// the keys whatever assignment it binds, so a member taking a turn asks it first (#596).
     mapping(uint64 epoch => bytes32 release) public headRelease;
 
-    /// @notice A v1 head was recorded as the epoch's newest head; `pqHash` is the keccak-256 of the ML-DSA-65
-    /// signature its post carried.
-    event HeadPosted(uint64 indexed epoch, uint64 indexed seq, bytes32 link, bytes32 pqHash);
-    /// @notice A v2 heartbeat was recorded as the epoch's newest head, `pqHash` as `HeadPosted`'s.
+    /// @notice A v1 head was recorded as the epoch's newest head; `pqSignature` is the ML-DSA-65 signature its
+    /// post carried, and `pqHash` its keccak-256, as `pqCommitments` stores it.
+    event HeadPosted(uint64 indexed epoch, uint64 indexed seq, bytes32 link, bytes32 pqHash, bytes pqSignature);
+    /// @notice A v2 heartbeat was recorded as the epoch's newest head, `pqHash` and `pqSignature` as
+    /// `HeadPosted`'s.
     event HeadPostedV2(
         uint64 indexed epoch,
         uint64 indexed seq,
@@ -151,7 +153,8 @@ contract LogHeads {
         uint16 position,
         uint8 hold,
         uint64 signedAt,
-        bytes32 pqHash
+        bytes32 pqHash,
+        bytes pqSignature
     );
     /// @notice The epoch's newest head became its verified head: both its halves verified.
     event HeadVerified(uint64 indexed epoch, uint64 indexed seq, bytes32 link);
@@ -213,7 +216,7 @@ contract LogHeads {
         bytes32 pqHash = _checkSigner(digest, signature, pqSignature);
         _extend(epoch, seq, link, parentSeq, parentLink, false);
         heads[epoch] = Head(seq, link, 0, 0, uint64(block.timestamp));
-        emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqHash));
+        emit HeadPosted(epoch, seq, link, _commit(epoch, digest, pqHash), pqSignature);
         // An epoch with no PQ key checks ECDSA alone, so its every head is verified as it posts (#1602).
         if (vault.signerPqAtEpoch(epoch) == 0) _verified(epoch);
     }
@@ -253,7 +256,9 @@ contract LogHeads {
         _extend(epoch, head.seq, head.link, head.parentSeq, head.parentLink, head.hold != LIVE);
         uint64 bound = _checkFresh(schedule, heads[epoch], head);
         heads[epoch] = Head(head.seq, head.link, head.signedAt, bound, uint64(block.timestamp));
-        emit HeadPostedV2(epoch, head.seq, head.link, head.turn, head.position, head.hold, head.signedAt, pqHash);
+        emit HeadPostedV2(
+            epoch, head.seq, head.link, head.turn, head.position, head.hold, head.signedAt, pqHash, pqSignature
+        );
     }
 
     /// @dev Makes `head`, `epoch`'s newest head, its verified head once its ML-DSA half verifies over

@@ -9,7 +9,7 @@ import {LivenessTest} from "./helpers/LivenessTest.sol";
 
 /// Reports, before refunds and with cold storage as in their own transactions, a live and a held
 /// heartbeat in steady state (the epoch already holding a head and the turn latched), each carrying an
-/// ML-DSA-65 signature's 3,309 bytes that it stores the hash of and does not verify, a witness of a
+/// ML-DSA-65 signature's 3,309 bytes that it stores the hash of, emits and does not verify, a witness of a
 /// new slot after an earlier one, a promotion past one member of four, and a standby key
 /// registration.
 contract LivenessGasTest is LivenessTest {
@@ -78,10 +78,11 @@ contract LivenessGasTest is LivenessTest {
         // `lastCallGas` meters a top-level call as a transaction: 21,000, its calldata at 16 gas a nonzero byte and 4 a
         // zero byte, and the call itself (`_pricedCalldata` checks it). The bounds take out the ML-DSA half's 3,309
         // bytes of calldata, 52,944 gas, and hold the rest: the 21,000, the head's other calldata, the ECDSA check,
-        // the stored hash and digest, and the reads of the epoch's PQ key, release and verified head.
+        // the stored hash and digest, the half's bytes again in the event's data (about 27,800 gas), and the reads of
+        // the epoch's PQ key, release and verified head.
         uint256 pqCalldata = _pricedCalldata(pq);
-        assertLt(liveGas - pqCalldata, 130_000);
-        assertLt(heldGas - pqCalldata, 140_000);
+        assertLt(liveGas - pqCalldata, 160_000);
+        assertLt(heldGas - pqCalldata, 170_000);
         assertLt(witnessGas, 95_000);
         assertLt(promoteGas, 550_000);
         assertLt(registerGas, 115_000);

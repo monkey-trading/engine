@@ -89,8 +89,8 @@ pub(crate) struct ChainState {
     /// the block its first fix landed in; every other turn has a relayed seed.
     pub seed: (u64, B256, B256, u64),
     /// The epoch's PQ key id, zero for one that checks ECDSA alone; the stored head's digest and the keccak-256 of
-    /// the ML-DSA half its post carried; and that half as its post's transaction holds it, `None` for a post no
-    /// provider returns.
+    /// the ML-DSA half its post carried; and that half as the head's log carries it, `None` for a log no provider
+    /// returns.
     pub pq: (B256, B256, B256, Option<Vec<u8>>),
     /// The epoch's verified head: seq and posted-at.
     pub verified: (u64, u64),
@@ -205,9 +205,9 @@ impl AgreedBlock for FakeBlock<'_> {
         _head: (u64, u64),
         _posted_at: u64,
         _pq_hash: B256,
-    ) -> anyhow::Result<crate::custody::PostedHalf> {
+    ) -> anyhow::Result<Vec<u8>> {
         let half = self.0.0.lock().unwrap().pq.3.clone();
-        half.map(crate::custody::PostedHalf::Found).context("no provider returned the head's post")
+        half.context("no provider returned the head's post")
     }
 }
 

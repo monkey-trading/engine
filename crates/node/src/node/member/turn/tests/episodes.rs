@@ -112,11 +112,11 @@ async fn a_forged_posted_head_pages_its_ml_dsa_half_once_and_no_rollback() {
     let mut member = fixture.member();
     let drive = async {
         let paged = next(&mut alerts, "log_head_pq_invalid").await;
-        assert_eq!(paged["seq"], seq.to_string());
+        assert!(paged["message"].contains(&format!("at seq {seq} ")), "{paged:?}");
         operator.wait_for_connections(operator.connections() + 2).await;
         *fixture.heads.0.lock().unwrap() = Some(Head { seq: later, link: held.prefix_at(later).unwrap() });
         let ended = next(&mut resolved, "log_head_pq_invalid").await;
-        assert_eq!(ended["seq"], paged["seq"]);
+        assert_eq!(ended["epoch"], paged["epoch"], "the episode is the signer epoch's");
         let pages: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
         let named = |name: &str| pages.iter().filter(|alert| alert["alert"] == name).count();
         assert_eq!((named("log_head_pq_invalid"), named("operator_log_rollback")), (0, 0), "{pages:?}");
@@ -141,4 +141,22 @@ pub(super) async fn next(lines: &mut tokio::sync::mpsc::UnboundedReceiver<Alert>
         }
     })
     .await
+}
+
+/// A started member does not know whether an earlier process left a `log_head_pq_invalid` episode open: the first
+/// posted head it stands on ends the epoch's, once, and a forged head still posted ends nothing.
+#[test]
+fn a_started_member_ends_an_earlier_invalid_head_episode_once() {
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let resolved = |lines: &[crate::alerts::AlertLine]| {
+        lines.iter().filter(|line| line.name == "log_head_pq_invalid" && line.severity.is_none()).count()
+    };
+    let mut episodes = Episodes::default();
+    episodes.stands(1);
+    episodes.stands(1);
+    assert_eq!(resolved(&router.take()), 1);
+    let mut episodes = Episodes::default();
+    episodes.head_checked((1, Head { seq: 3, link: B256::repeat_byte(0x99) }), Some("a junk half"));
+    episodes.stands(1);
+    assert_eq!(resolved(&router.take()), 0, "the forged head is still the posted one");
 }

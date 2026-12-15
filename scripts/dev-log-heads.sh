@@ -184,9 +184,10 @@ done
 # measured (about 11.6 s locally):
 # - up to `read_interval` for the poster's next read (the default is 30 s);
 # - the read itself: four sequential quorum stages (identity, latest block, headers, head), and its check of
-#   the head's ML-DSA half: about four more (the head again, the epoch's ML-DSA key id, the stored digest and
-#   hash, and the post's blocks and transaction), each bounded by `custody.evm.rpc_timeout` (5 s), so 40 s
-#   only if every stage stalls to its timeout;
+#   the head's ML-DSA half: three more (the head again, the epoch's ML-DSA key id, the stored digest and hash)
+#   and the search for the blocks stamped with the head's posting time, about twice log2(blocks back) header
+#   reads a provider, then one log read. Each read is bounded by `custody.evm.rpc_timeout` (5 s); the wait
+#   counts eight stages, 40 s, which holds here because the head is a few Anvil blocks back;
 # - the freeze and the sequencer's drain, which take milliseconds;
 # - the alert drain, which waits its whole 10 s grace (`SHUTDOWN_GRACE`) because this scenario's Critical
 #   route is a closed port, so the log_rollback page is never delivered;
@@ -474,7 +475,7 @@ forged_link="0x$(printf '11%.0s' $(seq 1 32))"
 forged_seq=$((ours + 1000))
 post_head "$forged_seq" "$forged_link" forged >/dev/null
 forged_ms="$(now_ms)"
-# The poster's next read finds the head, reads its ML-DSA half from the post's transaction, and finds it
+# The poster's next read finds the head, reads its ML-DSA half from the head's log, and finds it
 # is not the enclave's: it pages and acts on nothing the head says.
 paged=""
 for _ in $(seq 1 $((freeze_wait_secs * 5))); do

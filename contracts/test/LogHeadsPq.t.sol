@@ -41,7 +41,7 @@ contract LogHeadsPqTest is LivenessTest {
         bytes memory honest = _pqSign(forged);
 
         vm.expectEmit(address(logHeads));
-        emit LogHeads.HeadPostedV2(1, forged.seq, forged.link, turn, 0, 0, forged.signedAt, keccak256(FORGED));
+        emit LogHeads.HeadPostedV2(1, forged.seq, forged.link, turn, 0, 0, forged.signedAt, keccak256(FORGED), FORGED);
         logHeads.postV2(forged, signature, FORGED);
 
         LogHeads.Head memory held = _heldHead();
@@ -235,7 +235,7 @@ contract LogHeadsPqTest is LivenessTest {
         vm.expectRevert(LogHeads.InvalidSigner.selector);
         logHeads.post(10, link, 0, bytes32(0), abi.encodePacked(r, s, v), FORGED);
         vm.expectEmit(address(logHeads));
-        emit LogHeads.HeadPosted(1, 10, link, keccak256(pq));
+        emit LogHeads.HeadPosted(1, 10, link, keccak256(pq), pq);
         logHeads.post(10, link, 0, bytes32(0), abi.encodePacked(r, s, v), pq);
         (bytes32 committed, bytes32 pqHash) = logHeads.pqCommitments(1);
         assertEq(committed, digest);

@@ -1,5 +1,5 @@
 //! A member's caller checks the chain's head before its copy records it as seen: one whose ML-DSA half, read from its
-//! post, verifies under the key the member holds for the vault's signer is recorded; a forged one is not, and raises
+//! log, verifies under the key the member holds for the vault's signer is recorded; a forged one is not, and raises
 //! Critical `log_head_pq_invalid` once; one the member holds no key for, or whose post no provider returns, waits. A
 //! promotion first makes the chain's newest head the epoch's verified head when it is not.
 
@@ -19,7 +19,7 @@ use crate::tee::EnclaveKey;
 const DIGEST: [u8; 32] = [0x6d; 32];
 
 /// A chain whose epoch 1 head at seq 4 names the test key's PQ id, with `half` as the ML-DSA half its post carried.
-fn chain(half: Option<Vec<u8>>) -> Arc<FakeChain> {
+pub(super) fn chain(half: Option<Vec<u8>>) -> Arc<FakeChain> {
     let key = EnclaveKey::test_key();
     let id = B256::from(key.pq_public_key().key_id());
     let hash = half.as_deref().map_or(B256::ZERO, keccak256);
@@ -28,7 +28,7 @@ fn chain(half: Option<Vec<u8>>) -> Arc<FakeChain> {
 }
 
 /// The test key's ML-DSA half over the stored head's digest.
-fn signed_half() -> Vec<u8> {
+pub(super) fn signed_half() -> Vec<u8> {
     crate::log_heads::pq_bytes(&EnclaveKey::test_key().sign_pq(DIGEST).unwrap()).unwrap()
 }
 
@@ -43,7 +43,7 @@ fn copy() -> Copy {
 }
 
 /// The keys a member holds for the fake chain's signer, 0x51…51: the test key's ML-DSA key.
-fn keys() -> crate::standby::HeldKeys {
+pub(super) fn keys() -> crate::standby::HeldKeys {
     let key = EnclaveKey::test_key().pq_public_key().clone();
     crate::standby::operator_key::held_for_test(AccountId([0x51; 20]), key)
 }

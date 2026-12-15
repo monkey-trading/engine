@@ -1,28 +1,34 @@
 //! What a member's liveness caller checks of the heads on chain (#1601). `LogHeads` takes an ordinary head on its ECDSA
 //! half, so before the caller records the chain's head as one its copy has seen, which its status reports to the
 //! operator's liveness rule, it checks the head's ML-DSA half: a head the stream brought already had its pair checked
-//! by the follower; any other's half is read from its post and verified under the key the member holds for the vault's
-//! signer (`log_heads::pq::verdict`). A head whose half fails is never recorded, and raises Critical
-//! `log_head_pq_invalid`. Before a promotion, which fixes the epoch's verified head, the caller makes the chain's
-//! newest head the verified one when it is not (`LogHeads.verifyHead`), with the half its post carried.
+//! by the follower; any other's half is read from the head's log and verified under the key the member holds for the
+//! vault's signer (`log_heads::pq::verdict`). A head whose half fails is never recorded, and raises Critical
+//! `log_head_pq_invalid` for its epoch; a check that stays unreadable raises Warning `liveness_head_unchecked`. Before a
+//! promotion, which fixes the epoch's verified head, the caller makes the chain's newest head the verified one when it
+//! is not (`LogHeads.verifyHead`), with its posted half.
 
-use alloy::primitives::Bytes;
+use alloy::primitives::{Bytes, keccak256};
 use alloy::sol_types::SolCall;
 use anyhow::Context as _;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
-use crate::custody::PostedHalf;
 use crate::liveness::chain::{LivenessDomain, View};
 use crate::log_heads::pq::{Verdict, headsCall, pqCommitmentsCall, verdict, verifiedHeadsCall, verifyHeadCall};
 use crate::log_heads::{Head, SignedHead};
 use crate::standby::HeldKeys;
 use crate::standby_key::chain::{AgreedBlock, StandbyChain};
 
+/// The polls in a row a chain head's check may stay unreadable before `liveness_head_unchecked` pages.
+const UNCHECKED_POLLS: u32 = 2;
+
 /// What the caller checked of the chain's heads: the last head and its result, so a head is checked once while it
-/// stands, and the keys the member holds for the vault's signer.
+/// stands, the keys the member holds for the vault's signer, the unreadable checks in a row, and whether it has found
+/// a head to stand on since it started, before which the `log_head_pq_invalid` alert's state is unknown.
 pub(crate) struct ChainHeads {
     pub keys: HeldKeys,
     checked: Option<(u64, Head, bool)>,
+    unread: u32,
+    reconciled: bool,
 }
 
 /// What a check of a chain head found.
@@ -38,7 +44,7 @@ pub(crate) enum Checked {
 
 impl ChainHeads {
     pub(crate) fn new(keys: HeldKeys) -> Self {
-        Self { keys, checked: None }
+        Self { keys, checked: None, unread: 0, reconciled: false }
     }
 
     /// Whether `head`, `view`'s epoch's head on chain, is the vault's signer's: the stream's `signed` head, whose pair
@@ -51,6 +57,8 @@ impl ChainHeads {
         (head, signed): (Head, Option<&SignedHead>),
     ) -> Checked {
         if signed.is_some_and(|signed| signed.epoch == view.epoch && signed.head.head == head) {
+            self.read_again();
+            self.stands(view.epoch);
             return Checked::Signed;
         }
         if let Some((epoch, checked, signed)) = self.checked
@@ -66,27 +74,41 @@ impl ChainHeads {
         let read: futures_util::future::BoxFuture<'_, anyhow::Result<Verdict>> = Box::pin(read);
         match read.await {
             Ok(Verdict::Signed) => {
+                self.read_again();
                 self.checked = Some((view.epoch, head, true));
+                self.stands(view.epoch);
                 Checked::Signed
             }
             Ok(Verdict::Forged(why)) => {
+                self.read_again();
                 if let Some((epoch, was, false)) = self.checked.replace((view.epoch, head, false)) {
-                    info!(alert_resolved = "log_head_pq_invalid", epoch, seq = was.seq, link = %was.link,
-                        "the forged log head is no longer the epoch's posted head");
+                    info!(
+                        alert_resolved = "log_head_pq_invalid",
+                        epoch, "the forged log head at seq {} is no longer the epoch's posted head", was.seq
+                    );
                 }
                 error!(
                     alert = "log_head_pq_invalid",
                     epoch = view.epoch,
-                    seq = head.seq,
-                    link = %head.link,
-                    "the on-chain log head at seq {} carries an ML-DSA half that is not the vault's signer's ({why}): its \
-                     ECDSA half was forged; this member records nothing of it",
-                    head.seq
+                    "the on-chain log head at seq {} (link {}) carries an ML-DSA half that is not the vault's signer's \
+                     ({why}): its ECDSA half was forged; this member records nothing of it",
+                    head.seq,
+                    head.link
                 );
                 Checked::Forged
             }
             Err(e) => {
-                debug!(seq = head.seq, "checking the chain head's ML-DSA half failed: {e:#}");
+                self.unread += 1;
+                if self.unread == UNCHECKED_POLLS {
+                    warn!(
+                        alert = "liveness_head_unchecked",
+                        "checking the chain head's ML-DSA half failed {UNCHECKED_POLLS} polls in a row, at seq {}: the \
+                         copy's conflict check against the chain waits: {e:#}",
+                        head.seq
+                    );
+                } else {
+                    debug!(seq = head.seq, "checking the chain head's ML-DSA half failed: {e:#}");
+                }
                 Checked::Unread
             }
         }
@@ -99,17 +121,36 @@ impl ChainHeads {
             && (epoch, forged) != (view.epoch, on_chain)
         {
             self.checked = None;
-            info!(alert_resolved = "log_head_pq_invalid", epoch, seq = forged.seq, link = %forged.link,
-                "the forged log head is no longer the epoch's posted head");
+            self.reconciled = true;
+            info!(
+                alert_resolved = "log_head_pq_invalid",
+                epoch, "the forged log head at seq {} is no longer the epoch's posted head", forged.seq
+            );
+        }
+    }
+
+    /// A check read: ends a `liveness_head_unchecked` episode.
+    fn read_again(&mut self) {
+        if std::mem::take(&mut self.unread) >= UNCHECKED_POLLS {
+            info!(alert_resolved = "liveness_head_unchecked", "the chain head's ML-DSA half is checked again");
+        }
+    }
+
+    /// Signer epoch `epoch`'s chain head is the signer's. The first time since a start, this ends a
+    /// `log_head_pq_invalid` episode for the epoch that an earlier process opened; one with none open is dropped.
+    fn stands(&mut self, epoch: u64) {
+        if !std::mem::replace(&mut self.reconciled, true) {
+            info!(alert_resolved = "log_head_pq_invalid", epoch, "the epoch's chain head is not forged");
         }
     }
 }
 
 /// The `verifyHead` call that makes signer epoch `epoch`'s newest head at `block` its verified head, before a promotion
 /// fixes the verified head; `None` when it is the verified head already. Its ML-DSA half is the stream's `signed` head's
-/// when that is the head, else the half its post carried.
+/// when that is the half the head's post carried, by the stored hash, as a held head can repeat another's seq and link
+/// with another half; else the half the head's log carries.
 /// Error cases:
-/// - a read fails or does not decode, or no provider shows the post's half
+/// - a read fails or does not decode, or no provider shows the head's log with its half
 pub(crate) async fn verify_newest(
     block: &impl AgreedBlock,
     domain: &LivenessDomain,
@@ -126,19 +167,16 @@ pub(crate) async fn verify_newest(
     {
         return Ok(None);
     }
-    let pq = match signed
+    let commitment = block.call("liveness_head_pq", contract, pqCommitmentsCall { epoch }.abi_encode().into()).await?;
+    let commitment = pqCommitmentsCall::abi_decode_returns(&commitment).context("decoding the head's hash")?;
+    let streamed = signed
         .filter(|signed| signed.epoch == epoch && signed.head.head == Head { seq: newest.seq, link: newest.link })
-    {
-        Some(signed) => crate::log_heads::pq_bytes(&signed.pq_signature)?,
-        None => {
-            let commitment =
-                block.call("liveness_head_pq", contract, pqCommitmentsCall { epoch }.abi_encode().into()).await?;
-            let commitment = pqCommitmentsCall::abi_decode_returns(&commitment).context("decoding the head's hash")?;
-            match block.posted_half(contract, (epoch, newest.seq), newest.postedAt, commitment.pqHash).await? {
-                PostedHalf::Found(half) => half,
-                PostedHalf::Malformed => anyhow::bail!("the epoch's newest head carries no ML-DSA-65 signature"),
-            }
-        }
+        .map(|signed| crate::log_heads::pq_bytes(&signed.pq_signature))
+        .transpose()?
+        .filter(|pq| keccak256(pq) == commitment.pqHash);
+    let pq = match streamed {
+        Some(pq) => pq,
+        None => block.posted_half(contract, (epoch, newest.seq), newest.postedAt, commitment.pqHash).await?,
     };
     Ok(Some(verifyHeadCall { epoch, pqSignature: Bytes::from(pq) }.abi_encode()))
 }

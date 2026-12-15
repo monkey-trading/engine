@@ -58,6 +58,9 @@ pub(crate) struct Episodes {
     /// The last posted head, with its signer epoch, whose ML-DSA half the member checked, and whether it verified:
     /// a forged one's `log_head_pq_invalid` episode stays open while it is the posted head.
     checked: Option<((u64, Head), bool)>,
+    /// Whether the member has found a posted head to stand on since it started, before which the state of a
+    /// `log_head_pq_invalid` episode an earlier process opened is unknown.
+    reconciled: bool,
 }
 
 impl Episodes {
@@ -155,24 +158,33 @@ impl Episodes {
     }
 
     /// Records the check of `posted`'s ML-DSA half: `forged` says why it failed, which pages Critical
-    /// `log_head_pq_invalid` once while the head stands.
+    /// `log_head_pq_invalid` for its signer epoch once while the head stands.
     pub(crate) fn head_checked(&mut self, posted: (u64, Head), forged: Option<&str>) {
         self.posted_now(Some(posted));
-        if let Some(why) = forged
-            && self.checked(posted).is_none()
-        {
-            let (epoch, head) = posted;
-            error!(
+        let (epoch, head) = posted;
+        match forged {
+            Some(why) if self.checked(posted).is_none() => error!(
                 alert = "log_head_pq_invalid",
                 epoch,
-                seq = head.seq,
-                link = %head.link,
-                "the posted log head at seq {} carries an ML-DSA half that is not the operator's ({why}): its ECDSA \
-                 half was forged; this member acts on nothing it says",
-                head.seq
-            );
+                "the posted log head at seq {} (link {}) carries an ML-DSA half that is not the operator's ({why}): its \
+                 ECDSA half was forged; this member acts on nothing it says",
+                head.seq,
+                head.link
+            ),
+            Some(_) => {}
+            None => self.stands(epoch),
         }
         self.checked = Some((posted, forged.is_none()));
+    }
+
+    /// Signer epoch `epoch`'s posted head is one the member stands on: its copy holds it, or its ML-DSA half is the
+    /// operator's. The first time since a start, this ends a `log_head_pq_invalid` episode for the epoch that an earlier
+    /// process opened; one with none open is dropped.
+    pub(crate) fn stands(&mut self, epoch: u64) {
+        let forged = self.checked.is_some_and(|(_, signed)| !signed);
+        if !forged && !std::mem::replace(&mut self.reconciled, true) {
+            info!(alert_resolved = "log_head_pq_invalid", epoch, "the epoch's posted log head is not forged");
+        }
     }
 
     /// `posted` is the newest posted head, or none is: ends the `log_head_pq_invalid` episode of a forged head
@@ -181,13 +193,10 @@ impl Episodes {
         if let Some(((epoch, forged), false)) = self.checked
             && Some((epoch, forged)) != posted
         {
-            self.checked = None;
+            (self.checked, self.reconciled) = (None, true);
             info!(
                 alert_resolved = "log_head_pq_invalid",
-                epoch,
-                seq = forged.seq,
-                link = %forged.link,
-                "the forged log head is no longer the epoch's posted head"
+                epoch, "the forged log head at seq {} is no longer the epoch's posted head", forged.seq
             );
         }
     }

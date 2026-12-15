@@ -28,12 +28,9 @@ use crate::log::CheckpointDomain;
 use crate::standby_key::chain::StandbyDomain;
 use crate::tee::HybridSignature;
 
-// The LogHeads contract's ABI, as `contracts/src/LogHeads.sol` declares it, and the vault's signer
-// history, as `contracts/src/Vault.sol` declares it.
+// The LogHeads contract's v1 post, as `contracts/src/LogHeads.sol` declares it.
 sol! {
     function post(uint64 seq, bytes32 link, uint64 parentSeq, bytes32 parentLink, bytes signature, bytes pqSignature) external;
-    function heads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
-    function signerAtEpoch(uint64 epoch) external view returns (address signer);
 }
 
 /// The vault's current signer epoch and its newest posted head, read through the custody RPC
@@ -60,20 +57,19 @@ pub(crate) struct StartupHeads {
     pub epoch: u64,
     /// The current epoch's posted head: the parent the poster's first post names.
     pub current: Option<Head>,
-    /// The newest head the chain holds over this log for the starting key, with the epoch that
-    /// posted it: the current epoch's or, while it holds none, the newest of the earlier epochs
-    /// that key signed back to the first epoch another key signed.
+    /// The head the chain holds over this log for the starting key that startup binds to, with the
+    /// epoch that posted it (`pq::start_anchor`): the current epoch's newest, its signer's, or else
+    /// its verified head, or, while it holds neither, the same of the earlier epochs of that signer
+    /// pair back to the first epoch another pair signed.
     pub newest: Option<(u64, Head)>,
 }
 
-/// `posted`, and, while the current epoch holds no head and `signer` is its signer, the walk back
-/// through the epochs before it while `signer` signed them, to the newest head one holds, all at the
-/// agreed block: `setSigner` starts a new, empty epoch even when it reinstalls the same key, whose
-/// earlier heads still bind this log. Each step is a vault signer change, so the walk is as long as
-/// that key's unbroken run of epochs. The newest is checked under `key`, the signer's ML-DSA key
-/// (`pq::start_check`).
+/// `posted`, and the head startup binds the log to, all at the agreed block (`pq::start_anchor`):
+/// `setSigner` starts a new, empty epoch even when it reinstalls the same pair, whose earlier heads
+/// still bind this log. Each step back is a vault signer change, so the walk is as long as that
+/// pair's unbroken run of epochs. Each head is checked under `key`, the signer's ML-DSA key.
 /// Error cases:
-/// - identity admission or a quorum read fails, or an answer does not decode, or as `pq::start_check`
+/// - identity admission or a quorum read fails, or an answer does not decode, or as `pq::start_anchor`
 pub(crate) async fn startup_heads<R: VaultReader + Send + Sync>(
     quorum: &Quorum<R>,
     (contract, vault): (Address, Address),
@@ -84,25 +80,9 @@ pub(crate) async fn startup_heads<R: VaultReader + Send + Sync>(
     ensure!(identity.chain_id == chain_id, "the custody quorum serves another chain");
     ensure!(identity.token.is_some(), "no vault answers on the custody quorum's chain");
     let (posted, at) = quorum.posted_head(contract).await?;
-    let signer_at = |epoch| async move {
-        let out = quorum.call_as("signer_at_epoch", at, vault, signerAtEpochCall { epoch }.abi_encode().into()).await?;
-        signerAtEpochCall::abi_decode_returns(&out).context("decoding the vault's signer at an epoch")
-    };
     let current = posted.head.map(|(seq, link)| Head { seq, link });
-    let (mut newest, mut epoch) = (current.map(|head| (posted.epoch, head)), posted.epoch);
-    if newest.is_none() && signer_at(epoch).await? == signer {
-        while newest.is_none() && epoch > 1 {
-            epoch -= 1;
-            if signer_at(epoch).await? != signer {
-                break;
-            }
-            let out = quorum.call_as("earlier_log_head", at, contract, headsCall { epoch }.abi_encode().into()).await?;
-            let held = headsCall::abi_decode_returns(&out).context("decoding an earlier epoch's log head")?;
-            // Seq 0 is the unattested empty log, as in the current epoch's read.
-            newest = (held.seq > 0).then_some((epoch, Head { seq: held.seq, link: held.link }));
-        }
-    }
-    let newest = super::pq::start_check(&QuorumBlock::at(quorum, at).await?, (contract, vault), newest, key).await?;
+    let block = QuorumBlock::at(quorum, at).await?;
+    let newest = super::pq::start_anchor(&block, (contract, vault), (signer, key), (posted.epoch, current)).await?;
     Ok(StartupHeads { epoch: posted.epoch, current, newest })
 }
 

@@ -254,6 +254,9 @@ impl<R: HeadsChain> Poster<R> {
                 confirmed = None;
             }
             checks.read(epoch, on_chain);
+            if on_chain.is_none() {
+                checks.stands(epoch);
+            }
             if let Some(posted) = on_chain {
                 if posted.seq > on_chain_seq {
                     on_chain_seq = posted.seq;
@@ -286,6 +289,7 @@ impl<R: HeadsChain> Poster<R> {
                 match anchors.prefix_at(posted.seq).or_else(|| released_ring.prefix_at(posted.seq)) {
                     Some(expected) if expected == posted.link => {
                         unfamiliar = false;
+                        checks.stands(epoch);
                         // The chain holds a head this log holds: the next post extends it,
                         // whether the read advanced past the confirmed head or a same-epoch reorg
                         // (reads are at `latest`) restored an ancestor.

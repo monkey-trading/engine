@@ -17,6 +17,7 @@ const SLOT_READ: Duration = Duration::from_secs(15);
 
 mod gas;
 mod pq;
+mod pq_episodes;
 
 /// A call sent: where to, and its data.
 type SentCall = (Address, Vec<u8>);

@@ -200,6 +200,8 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         // brings from then on is read for at once, by the later of that block time and the clock.
         let mut stale_at: Option<(u64, u64)> = None;
         let mut heads = ChainHeads::new(self.keys.clone());
+        // The epoch and chain time of the first failure in a row to verify the newest head before a promotion.
+        let mut verifying = None;
         loop {
             let woken = tokio::select! {
                 _ = poll.tick() => false,
@@ -272,6 +274,9 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                 info!(alert_resolved = "liveness_key_holder_unknown", "no skip or promotion is due");
             }
             for call in decided {
+                if matches!(call, Call::Promote) && !self.verified_before_promotion(&view, now, &mut verifying).await {
+                    continue;
+                }
                 let mut account = self.sends.lock().await;
                 self.send(&call, view.epoch, (&mut account.unfunded, &mut failing, &mut unowned)).await;
             }
@@ -289,9 +294,6 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
     /// estimates resolves. A skip or promotion refused with `KeyHolderUnknown` pages
     /// `liveness_key_holder_unknown` for `epoch`'s newest head's release, until one is not refused.
     async fn send(&self, call: &Call, epoch: u64, (unfunded, failing, unowned): (&mut bool, &mut bool, &mut bool)) {
-        if matches!(call, Call::Promote) {
-            self.verify_newest(epoch).await;
-        }
         let (to, data) = match call {
             Call::Witness => (self.domain.standby.schedule, witnessCall {}.abi_encode()),
             Call::Promote => (self.domain.standby.schedule, promoteCall {}.abi_encode()),
@@ -351,10 +353,37 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
 }
 
 impl<C: StandbyChain, S: Sending> Caller<C, S> {
+    /// Whether a promotion due in `view`'s epoch goes now: once the epoch's newest head is its verified head, or the
+    /// chain refused the head's half (`verify_newest`), so the verified head stands; after a read or send failure, only
+    /// once the failures have lasted a heartbeat interval of chain time from the first, so that a head whose half no
+    /// provider shows holds no promotion off for longer. `failing` holds the epoch and time of the first failure in a
+    /// row.
+    async fn verified_before_promotion(&self, view: &View, now: u64, failing: &mut Option<(u64, u64)>) -> bool {
+        let time = view.time.max(now);
+        if self.verify_newest(view.epoch).await {
+            *failing = None;
+            return true;
+        }
+        let since = match *failing {
+            Some((epoch, since)) if epoch == view.epoch => since,
+            _ => failing.insert((view.epoch, time)).1,
+        };
+        let waited = time.saturating_sub(since) >= view.rule.interval;
+        if waited {
+            warn!(
+                epoch = view.epoch,
+                "verifying the epoch's newest head failed for a heartbeat interval: the promotion goes on from the \
+                 epoch's verified head"
+            );
+        }
+        waited
+    }
+
     /// Makes signer epoch `epoch`'s newest head on chain its verified head before a promotion fixes the verified
-    /// head (`heads::verify_newest`), when it is not; a newest head whose half fails is refused by the chain's estimate
-    /// and the verified head stands, so the promotion goes on either way.
-    async fn verify_newest(&self, epoch: u64) {
+    /// head (`heads::verify_newest`), when it is not, and says whether that is settled: the head is the verified one,
+    /// `verifyHead` went out, or the chain's estimate refused the head's half, so the verified head stands. A read or
+    /// send that failed settles nothing.
+    async fn verify_newest(&self, epoch: u64) -> bool {
         let signed = self.copy.signed();
         let read = async {
             let block = self.chain.latest().await?;
@@ -363,12 +392,24 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         let read: BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> = Box::pin(read);
         match read.await {
             Ok(Some(data)) => match self.sending.send(self.domain.log_heads, data).await {
-                Ok(Some(hash)) => info!(epoch, %hash, "verifying the epoch's newest head before the promotion"),
-                Ok(None) => debug!(epoch, "the chain refuses the newest head's ML-DSA half: the verified head stands"),
-                Err(e) => debug!(epoch, "verifying the newest head before the promotion failed: {e:#}"),
+                Ok(Some(hash)) => {
+                    info!(epoch, %hash, "verifying the epoch's newest head before the promotion");
+                    true
+                }
+                Ok(None) => {
+                    debug!(epoch, "the chain refuses the newest head's ML-DSA half: the verified head stands");
+                    true
+                }
+                Err(e) => {
+                    debug!(epoch, "verifying the newest head before the promotion failed: {e:#}");
+                    false
+                }
             },
-            Ok(None) => {}
-            Err(e) => debug!(epoch, "reading the newest head before the promotion failed: {e:#}"),
+            Ok(None) => true,
+            Err(e) => {
+                debug!(epoch, "reading the newest head before the promotion failed: {e:#}");
+                false
+            }
         }
     }
 }

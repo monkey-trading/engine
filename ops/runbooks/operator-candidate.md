@@ -1175,8 +1175,8 @@ With `[liveness]`, the trading server also does all of these from the caller acc
   head carries the head's ML-DSA signature, and a relayed head that latches an assignment has it
   verified on chain, about 1.6 million gas more.
 - It records a head on chain as one its copy has seen only once the head's ML-DSA signature, read
-  from the transaction that posted it, verifies under the operator's key. A head whose signature fails
-  raises `log_head_pq_invalid`.
+  from the head's log, verifies under the operator's key. A head whose signature fails raises
+  `log_head_pq_invalid`; a check that cannot read for two polls in a row raises `liveness_head_unchecked`.
 - For the trading server's whole life, whether following or holding a turn, it fixes the fallback of
   a turn whose draw deadline passed with no relayed seed. The fix is `SeedReceiver.fixFallback`,
   sent as two calls 5 seconds apart, and lets the turn be drawn for the rest of its window.

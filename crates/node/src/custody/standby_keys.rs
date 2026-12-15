@@ -109,7 +109,7 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for ReaderBlock<'_, R> {
         head: (u64, u64),
         posted_at: u64,
         pq_hash: B256,
-    ) -> anyhow::Result<crate::custody::PostedHalf> {
+    ) -> anyhow::Result<Vec<u8>> {
         self.reader.quorum.posted_half(contract, head, posted_at, self.at, pq_hash).await
     }
 }
@@ -163,7 +163,7 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for QuorumBlock<'_, R> {
         head: (u64, u64),
         posted_at: u64,
         pq_hash: B256,
-    ) -> anyhow::Result<crate::custody::PostedHalf> {
+    ) -> anyhow::Result<Vec<u8>> {
         self.quorum.posted_half(contract, head, posted_at, self.at, pq_hash).await
     }
 }

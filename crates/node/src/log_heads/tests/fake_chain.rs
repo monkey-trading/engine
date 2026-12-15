@@ -274,7 +274,7 @@ impl HeadsChain for FakeChain {
         state.verdicts += 1;
         if state.verdict_failures > 0 {
             state.verdict_failures -= 1;
-            anyhow::bail!("no provider returned the post's transaction");
+            anyhow::bail!("no provider showed the head's log");
         }
         Ok(match state.forged.contains(&(epoch, head.seq)) {
             true => crate::log_heads::pq::Verdict::Forged("its ML-DSA half does not verify".into()),

@@ -180,9 +180,8 @@ pub trait VaultReader {
     }
 
     /// The posts of log head `seq` of signer epoch `epoch` that the LogHeads contract at `contract` recorded in blocks
-    /// `from..=to` (`HeadPosted` and `HeadPostedV2`), each with the keccak-256 of the ML-DSA half its event names and
-    /// the input of the transaction that made it, `None` where the endpoint does not return the transaction. A reader
-    /// that cannot read them refuses.
+    /// `from..=to` (`HeadPosted` and `HeadPostedV2`), each with the ML-DSA half its event carries and the keccak-256 the
+    /// event names for it. A reader that cannot read them refuses.
     /// Error cases:
     /// - the log read fails or times out, or a log does not decode
     fn head_posts(
@@ -204,12 +203,11 @@ pub trait VaultReader {
     }
 }
 
-/// One post of a log head: the keccak-256 of the ML-DSA half its event names, and the input of its transaction, `None`
-/// where the endpoint does not return the transaction.
+/// One post of a log head, as its event shows it: the keccak-256 the event names for the ML-DSA half, and the half.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadPost {
     pub pq_hash: B256,
-    pub input: Option<Bytes>,
+    pub half: Bytes,
 }
 
 /// The vault's current signer epoch and, for it, the newest head the LogHeads contract holds.

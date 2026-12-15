@@ -1,7 +1,7 @@
 //! The poster's check of an on-chain head it would freeze on: one whose ML-DSA half verifies freezes as before; a
 //! forged one raises Critical `log_head_pq_invalid` once while it stands, freezes nothing and is not checked again,
 //! and its episode ends when the chain's head moves on; one whose check cannot be read freezes nothing until a later
-//! read shows it signed.
+//! read shows it signed. A started poster ends an episode an earlier process opened once it stands on a head.
 
 use std::time::Duration;
 
@@ -69,4 +69,20 @@ async fn an_unreadable_check_freezes_nothing_until_a_read_shows_the_head_signed(
     let lines = router.take();
     assert!(named(&lines, "log_head_read_failed", false) >= 1, "{lines:?}");
     assert_eq!(named(&lines, "log_head_pq_invalid", false), 0, "{lines:?}");
+}
+
+/// A started poster does not know whether an earlier process left a `log_head_pq_invalid` episode open: the first
+/// on-chain head it stands on, one this log holds, ends the epoch's, once.
+#[tokio::test(start_paused = true)]
+async fn a_started_poster_ends_an_earlier_episode_once_it_stands_on_a_head() {
+    let chain = FakeChain::new(Some(Head { seq: 3, link: B256::from([3; 32]) }));
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let (tx, task) = spawn(chain.clone(), Duration::from_secs(60));
+    tx.send_replace(Head { seq: 3, link: B256::from([3; 32]) });
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let lines = router.take();
+    assert_eq!(named(&lines, "log_head_pq_invalid", true), 1, "{lines:?}");
+    assert_eq!(named(&lines, "log_head_pq_invalid", false), 0, "{lines:?}");
+    drop(tx);
+    assert!(task.await.unwrap().is_ok());
 }

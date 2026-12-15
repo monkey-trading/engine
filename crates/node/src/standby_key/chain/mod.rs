@@ -131,17 +131,17 @@ pub(crate) trait AgreedBlock: Send + Sync {
     ) -> impl Future<Output = anyhow::Result<Bytes>> + Send;
 
     /// The ML-DSA half that log head `seq` of signer epoch `epoch` at `contract`, posted at block time `posted_at`,
-    /// carried, by its keccak-256 `pq_hash` (`Quorum::posted_half`), at or before the block. A block that cannot read
-    /// it refuses.
+    /// carried, the bytes its log carries that hash to `pq_hash` (`Quorum::posted_half`), at or before the block. A
+    /// block that cannot read it refuses.
     /// Error cases:
-    /// - no provider shows the half, and fewer than a strict majority show its post without one
+    /// - no provider shows a log of the head whose bytes hash to `pq_hash`
     fn posted_half(
         &self,
         contract: Address,
         head: (u64, u64),
         posted_at: u64,
         pq_hash: B256,
-    ) -> impl Future<Output = anyhow::Result<crate::custody::PostedHalf>> + Send {
+    ) -> impl Future<Output = anyhow::Result<Vec<u8>>> + Send {
         let _ = (contract, head, posted_at, pq_hash);
         async { anyhow::bail!("this block does not read log-head posts") }
     }

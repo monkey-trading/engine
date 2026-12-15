@@ -312,7 +312,7 @@ async fn a_v2_head_carries_gas_for_a_turns_first_head_whatever_its_estimate() {
     let gas: Vec<_> = endpoint.sent().iter().map(|tx| tx["gas"].as_str().unwrap().to_string()).collect();
     assert_eq!(gas, [format!("{HEAD_GAS_FLOOR:#x}"), format!("{:#x}", 3_000_000)]);
     // `contracts/snapshots/LogHeads.json`'s cold verified first head, with its transaction's and calldata's own.
-    const _: () = assert!(HEAD_GAS_FLOOR >= 1_918_013 + 85_000, "the floor covers a verified first head's cost");
+    const _: () = assert!(HEAD_GAS_FLOOR >= 1_943_905 + 85_000, "the floor covers a verified first head's cost");
 }
 
 // ── Helpers ──

@@ -845,7 +845,8 @@ an index: load only the rule whose hint matches the current action.
   digest bound to its keccak-256 (`log_heads/hybrid.rs`, `EnclaveKey::sign_log_head`), the post carrying both;
   a posted head is acted on, by a freeze, the start's check (which binds to the epoch's verified head instead),
   a member's pin of the posted head or its liveness caller's record of a chain head, only once its ML-DSA half,
-  read from its post's transaction by the keccak-256 `LogHeads` stores (`custody/quorum/head_half.rs`), verifies
+  read from the head's `HeadPosted`/`HeadPostedV2` log, which carries it, in the blocks stamped with its posting
+  time, and held to the keccak-256 `LogHeads` stores (`custody/quorum/head_half.rs`), verifies
   under the epoch's key (`log_heads/pq.rs`, Critical `log_head_pq_invalid` otherwise), and a member's caller
   sends `verifyHead` for the newest head before a promotion (`liveness/caller/heads.rs`). Minute-scale liveness
   (#595, `liveness/`): while a turn names the operator the
@@ -1060,7 +1061,8 @@ an index: load only the rule whose hint matches the current action.
   head once (`latches`), recording each signer epoch whose head binds an assignment while it is current
   (`boundUnder`). From #1601 every head takes the enclave's ML-DSA-65 signature beside the ECDSA one, which signs
   the head's digest bound to the ML-DSA half's keccak-256 (`hybridHeadDigest`), so no relayer pairs a head with
-  another half, and stores that hash with the head's digest (`pqCommitments`, and in `HeadPosted`/`HeadPostedV2`); the
+  another half, stores that hash with the head's digest (`pqCommitments`), and emits the hash and the half itself in
+  `HeadPosted`/`HeadPostedV2`, where off-chain checkers read it however the head was relayed; the
   ML-DSA half is checked through `vault.pqVerifier()` against `signerPqAtEpoch`, by `PqCheck` in
   `src/PqVerifier.sol`, only for a v2 head that binds an epoch, latches, names another release than
   `headRelease` or is signed since `registryTurn` began while the verified head was not, which reverts unless

@@ -106,9 +106,9 @@ contract LogHeadsV2Test is LivenessTest {
     function test_ALiveHeadRecordsItsSigningAndPostingTimes() public {
         vm.warp(block.timestamp + 7);
         LogHeads.HeadV2 memory head = _nextHead();
-        bytes32 pqHash = keccak256(_pqSign(head));
+        bytes memory pq = _pqSign(head);
         vm.expectEmit(address(logHeads));
-        emit LogHeads.HeadPostedV2(1, head.seq, head.link, turn, 0, 0, head.signedAt, pqHash);
+        emit LogHeads.HeadPostedV2(1, head.seq, head.link, turn, 0, 0, head.signedAt, keccak256(pq), pq);
         _post(head);
         LogHeads.Head memory held = _heldHead();
         assertEq(held.seq, head.seq);

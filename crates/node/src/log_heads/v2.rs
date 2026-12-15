@@ -46,9 +46,9 @@ sol! {
 }
 
 /// The least gas limit a v2 head is sent with. A turn's first head writes the latch and `boundUnder` and has
-/// its ML-DSA half verified on chain: about 1,920,000 gas cold (`contracts/snapshots/LogHeads.json`), with
-/// about 75,000 more of the transaction's own and its calldata's, against about 160,000 for a head that is
-/// not verified. An estimate taken on a block before the boundary and sent after it would run out of gas at
+/// its ML-DSA half verified on chain: about 1,945,000 gas cold, its log carrying the half included
+/// (`contracts/snapshots/LogHeads.json`), with about 75,000 more of the transaction's own and its calldata's,
+/// against about 186,000 for a head that is not verified. An estimate taken on a block before the boundary and sent after it would run out of gas at
 /// the estimate plus its margin, as would one taken before the head that a release change or a promotion's
 /// first head verifies. The verifier is given at most 2,000,000 (`PqVerifier.VERIFY_GAS`); the floor leaves the
 /// 63/64 each call forwards on top of it. Unused gas is refunded, so the floor costs nothing on the heads that
