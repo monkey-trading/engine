@@ -2,6 +2,7 @@
 
 mod admission;
 pub(crate) mod client;
+mod custody_audit;
 mod exit;
 pub(crate) mod exit_log;
 mod exit_wallet;

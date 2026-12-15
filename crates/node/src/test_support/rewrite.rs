@@ -121,6 +121,17 @@ pub fn resign_checkpoint(
     resigned
 }
 
+/// Removes the ML-DSA half of the log's checkpoint at `seq` in `dir`, as a copy of the public log may.
+pub fn strip_checkpoint_pq(dir: &std::path::Path, seq: u64) {
+    rewrite(dir, seq, |entry| match entry {
+        LogEntry::Checkpoint(checkpoint) if checkpoint.seq == seq && checkpoint.pq_signature.is_some() => {
+            checkpoint.pq_signature = None;
+            true
+        }
+        _ => false,
+    });
+}
+
 /// Removes the last checkpoint of the log in `dir`, every other line keeping its bytes, and relists its
 /// segment: the commands since the checkpoint before it become a tail no checkpoint covers.
 pub fn drop_last_checkpoint(dir: &std::path::Path) {
