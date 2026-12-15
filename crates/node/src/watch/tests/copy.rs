@@ -196,3 +196,22 @@ async fn a_seq_with_no_entry_that_the_start_was_told_of_has_its_root_taken_as_th
     let mut not_told = open(&operator);
     assert_eq!(not_told.root_at(between), Shown::Gone, "a seq the start was not told of holds none");
 }
+
+#[tokio::test]
+async fn a_checkpoints_root_and_a_kept_link_outlast_the_replicas_windows() {
+    let operator = scratch_dir("watch-copy-windows");
+    ticks(&operator, 14).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let mut replica = crate::sequencer::replay::LiveReplay::new(DOMAIN, [signer()].into());
+    for entry in log_entries(&operator) {
+        replica.apply(&entry).unwrap();
+    }
+    let tip = replica.last_seq().unwrap();
+    let kept_link = replica.link_at(tip).expect("the tip's link").link;
+    replica.keep_link_present(tip);
+    // A replay far past the windows: the retained links and checkpoints are gone.
+    replica.forget_retained();
+    assert_eq!(replica.root_at(seq), Some(root), "the root of an entry the replay verified is kept for good");
+    assert_eq!(replica.link_at(tip).map(|link| link.link), Some(kept_link), "a link kept while in the window stays");
+    assert_eq!(replica.link_at(tip - 1), None, "one that was not kept left with the window");
+}

@@ -57,3 +57,12 @@ fn the_key_to_follow_with_is_named_once() {
     let both = refusal("[follow]", "[follow]\nalpha_classical = true");
     assert!(both.contains("not both"), "refused as {both}");
 }
+
+#[test]
+fn skipping_the_certificate_check_needs_a_mock_run() {
+    let (path, text) = edited("danger_accept_invalid_certs = true", "danger_accept_invalid_certs = true");
+    std::fs::write(&path, text).unwrap();
+    assert!(WatchConfig::load(&path, true).is_ok());
+    let refused = format!("{:#}", WatchConfig::load(&path, false).unwrap_err());
+    assert!(refused.contains("needs --allow-mock"), "refused as {refused}");
+}
