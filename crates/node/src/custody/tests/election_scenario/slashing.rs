@@ -60,7 +60,7 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     let key_b = SigningKey::from_slice(&[0x56; 32]).unwrap();
     let trader_key = SigningKey::from_slice(&hex::decode(TRADER_KEY).unwrap()).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, address(&deployer)).await;
     chain.hybrid_operator = true;
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;
     assert_eq!(node.query(|e| e.protocol_version()).await, ProtocolVersion::LATEST);

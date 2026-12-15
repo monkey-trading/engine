@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::log::{Checkpoint, LogEntry};
+use crate::log::{Checkpoint, LogEntry, SignerKey};
 use crate::replay_audit::pq::{self, Epochs, Newest, PqReport, Verdict};
 use crate::tee::EnclaveKey;
 
@@ -21,6 +21,22 @@ async fn each_half_is_held_to_its_epochs_key_and_the_newest_checkpoint_is_report
     assert!(shown.contains("2 verified under the vault's keys, 2 unchecked, 0 in epochs with no PQ key"), "{shown}");
     let verdict = format!("seq {second}, signer epoch 2: both halves verify under ML-DSA key id 0x");
     assert!(shown.contains(&verdict), "{shown}");
+}
+
+/// An earlier epoch's halves verify under the key a `signer` entry of the log carries, which the epoch's id binds;
+/// a `signer` entry carrying another key leaves them unchecked.
+#[tokio::test]
+async fn an_earlier_epochs_halves_verify_under_the_key_its_signer_entry_carries() {
+    for (case, carried, verified, unchecked) in [("own", true, 4, 0), ("another", false, 2, 2)] {
+        let fixture = Fixture::new(&format!("audit-pq-signer-entry-{case}"));
+        let key = if carried { fixture.old.pq_public_key() } else { fixture.current.pq_public_key() };
+        let signer = SignerKey { signer: AccountId(fixture.old.address()), pq_public_key: key.to_base64() };
+        let mut entries = fixture.entries.clone();
+        entries.insert(1, LogEntry::Signer(signer));
+        write_file(&fixture.path, &entries);
+        let report = check(&fixture).await.unwrap();
+        assert_eq!((report.verified, report.unchecked, report.classical), (verified, unchecked, 0), "{case}");
+    }
 }
 
 /// A checkpoint or payout whose ML-DSA half an epoch requires refuses the replay, naming it, when the half
