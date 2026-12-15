@@ -35,6 +35,8 @@ pub(super) struct Chain {
     pub(super) epoch_pages: Arc<Mutex<Vec<HistoryQuery>>>,
     /// Each epoch's PQ key id, as `signerPqAtEpoch` records it.
     pub(super) pq_ids: Arc<Mutex<BTreeMap<u64, [u8; 32]>>>,
+    /// Each page of seqs whose recorded epoch was read, as `checkpointEpochAt` answers them.
+    pub(super) checkpoint_pages: Arc<Mutex<Vec<Vec<u64>>>>,
 }
 
 impl CheckpointChain for Chain {
@@ -111,6 +113,7 @@ impl CheckpointChain for Chain {
         assert_eq!(at.view, View::Finalized);
         assert!(sequences.len() <= APPROVAL_PAGE_SIZE);
         assert_eq!(at.lifecycle.as_ref().unwrap().block_hash, self.at.lifecycle.as_ref().unwrap().block_hash);
+        self.checkpoint_pages.lock().unwrap().push(sequences.to_vec());
         let accepted = self.accepted.lock().unwrap();
         Ok(sequences.iter().map(|seq| accepted.get(seq).map_or(0, |cp| cp.signer_epoch)).collect())
     }
@@ -193,6 +196,7 @@ impl Fixture {
                 (1, old.pq_public_key().key_id()),
                 (2, current.pq_public_key().key_id()),
             ]))),
+            checkpoint_pages: Default::default(),
         };
         // The retired key sealed the commands up to its checkpoint, and the current one those after it.
         seal(&mut entries, domain, |seq| if seq <= first.seq { &old } else { &current });

@@ -123,6 +123,7 @@ async fn a_checkpoint_is_held_to_the_epoch_the_vault_recorded_it_under() {
         let mut entries = fixture.entries.clone();
         tamper(&mut entries);
         write_file(&fixture.path, &entries);
+        let first = fixture.first().seq;
         match refusal {
             Some(refusal) => {
                 let refused = check(&fixture).await.unwrap_err();
@@ -134,6 +135,8 @@ async fn a_checkpoint_is_held_to_the_epoch_the_vault_recorded_it_under() {
                 assert_eq!(report.newest, Some(newest), "{case}");
             }
         }
+        // The checkpoint and its parent, read once, in one page.
+        assert_eq!(*fixture.chain.checkpoint_pages.lock().unwrap(), vec![vec![first, second]], "{case}");
     }
 }
 

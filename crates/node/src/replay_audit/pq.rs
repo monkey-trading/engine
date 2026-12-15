@@ -118,25 +118,50 @@ pub(super) fn narrow(epochs: Vec<u64>, own: u64, parent: u64) -> Vec<u64> {
     if later.is_empty() { epochs } else { later }
 }
 
-/// The epochs the checkpoint `cp`, signed by `address`, is checked under: `Epochs::of_checkpoint`'s, and where their
-/// PQ key ids differ, those the vault's record of it and its parent at `at` narrows them to (`narrow`).
+/// A v2 checkpoint as its epochs are read: its seq, its parent's seq, and its signer.
+type Slot = (u64, Option<u64>, AccountId);
+
+/// The slot of the v2 checkpoint `cp`.
 /// Error cases:
-/// - the vault's record of the checkpoint or its parent cannot be read
-async fn checkpoint_epochs(
+/// - its signer is malformed
+fn slot(cp: &Checkpoint) -> anyhow::Result<Slot> {
+    let parent = cp.parent.filter(|parent| parent.has_checkpoint).map(|parent| parent.seq);
+    Ok((cp.seq, parent, cp.signer.parse().context("checkpoint signer")?))
+}
+
+/// The epoch the vault recorded each checkpoint of `slots` and its parent under at `at`, zero for a seq it took no
+/// checkpoint at, for those whose address's epochs hold different PQ key ids: each seq read once, a page at a time.
+/// Error cases:
+/// - the vault's record cannot be read
+async fn recorded_epochs(
     chain: &impl CheckpointChain,
     (at, epochs): (&Observation, &Epochs),
-    cp: &Checkpoint,
-    address: AccountId,
-) -> anyhow::Result<Vec<u64>> {
-    let candidates = epochs.of_checkpoint(cp.seq, address);
-    if !epochs.mixed(&candidates) {
-        return Ok(candidates);
+    slots: &[Slot],
+) -> anyhow::Result<BTreeMap<u64, u64>> {
+    let seqs: BTreeSet<u64> = slots
+        .iter()
+        .filter(|(seq, _, address)| epochs.mixed(&epochs.of_checkpoint(*seq, *address)))
+        .flat_map(|(seq, parent, _)| std::iter::once(*seq).chain(*parent))
+        .collect();
+    let seqs: Vec<u64> = seqs.into_iter().collect();
+    let mut recorded = BTreeMap::new();
+    for page in seqs.chunks(APPROVAL_PAGE_SIZE) {
+        let read = chain.checkpoint_epochs(at, page).await?;
+        ensure!(read.len() == page.len(), "the vault answered another page");
+        recorded.extend(page.iter().copied().zip(read));
     }
-    let parent = cp.parent.filter(|parent| parent.has_checkpoint).map(|parent| parent.seq);
-    let seqs: Vec<u64> = std::iter::once(cp.seq).chain(parent).collect();
-    let recorded = chain.checkpoint_epochs(at, &seqs).await?;
-    ensure!(recorded.len() == seqs.len(), "the vault answered another page");
-    Ok(narrow(candidates, recorded[0], recorded.get(1).copied().unwrap_or(0)))
+    Ok(recorded)
+}
+
+/// The epochs the checkpoint of `slot` is checked under: `Epochs::of_checkpoint`'s, and where their PQ key ids
+/// differ, those the vault's record of it and its parent, `recorded`, narrows them to (`narrow`).
+fn checkpoint_epochs(epochs: &Epochs, recorded: &BTreeMap<u64, u64>, (seq, parent, address): Slot) -> Vec<u64> {
+    let candidates = epochs.of_checkpoint(seq, address);
+    if !epochs.mixed(&candidates) {
+        return candidates;
+    }
+    let at = |seq| recorded.get(&seq).copied().unwrap_or(0);
+    narrow(candidates, at(seq), parent.map_or(0, at))
 }
 
 /// Checks every v2 checkpoint entry and typed payout in the log at `path` against the vault's signer epochs at
@@ -165,13 +190,21 @@ pub(super) async fn check(
         Entry::Key(key) => Some((key.key_id(), key.clone())),
         _ => None,
     }));
+    let slots: Vec<Slot> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Checkpoint(cp) => Some(slot(cp)),
+            _ => None,
+        })
+        .collect::<anyhow::Result<_>>()?;
+    let recorded = recorded_epochs(chain, (&at, &epochs), &slots).await?;
     let mut report = PqReport { verified: 0, unchecked: 0, classical: 0, newest: None };
     for entry in entries {
         let (name, seq, rows, verdict) = match &entry {
             Entry::Key(_) => continue,
             Entry::Checkpoint(cp) => {
-                let address: AccountId = cp.signer.parse().context("checkpoint signer")?;
-                let rows = checkpoint_epochs(chain, (&at, &epochs), cp, address).await?;
+                let slot = slot(cp)?;
+                let (address, rows) = (slot.2, checkpoint_epochs(&epochs, &recorded, slot));
                 let name = format!("the checkpoint at seq {}", cp.seq);
                 let digest = checkpoint_digest(cp, domain)?;
                 let found = verdict(&name, &select(&epochs, &rows, address)?, &keys, (address, digest), signed(cp))?;
