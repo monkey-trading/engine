@@ -259,9 +259,10 @@ impl KeyStore {
             let name = file?.file_name().to_string_lossy().into_owned();
             let generation = name.strip_prefix(&prefix).and_then(|rest| rest.strip_suffix(".sealed.json"));
             let Some(generation) = generation.and_then(|generation| generation.parse::<u64>().ok()) else { continue };
-            if let Some(store) = Self::open(dir, sealer, config_sha256, generation)? {
-                enclaves.insert(engine_core::types::AccountId(store.keys().enclave_key()?.address()));
-            }
+            let opened = Self::open(dir, sealer, config_sha256, generation)
+                .and_then(|store| store.map(|store| store.keys().enclave_key()).transpose())
+                .with_context(|| format!("opening {}", dir.join(&name).display()))?;
+            enclaves.extend(opened.map(|key| engine_core::types::AccountId(key.address())));
         }
         Ok(enclaves)
     }

@@ -130,7 +130,7 @@ impl Chain {
 
     /// The last command a `pq` seal of its sealer follows with no command between, as this chain took them: a copy's
     /// own files at its open, then the stream and the archive, so a seal the host takes out of the copy later lowers
-    /// no cut below it (`ProvisionalScan::of`).
+    /// no cut below it (`standby_cut`).
     pub(super) fn clean(&self) -> Option<u64> {
         self.clean
     }

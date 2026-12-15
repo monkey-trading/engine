@@ -124,7 +124,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     /// What the member does with its copy when the log of `operator`, the operator in effect, refuses the copy's tail,
     /// `evidence` saying how: a tail another signer sealed past its last clean seal, which a promotion went on from, is
     /// provisional and cut back to that seal (`standby::ProvisionalScan`, `cut_provisional`), never below the clean
-    /// seal its replica verified, and never a tail this node wrote (`own_sealers`); an orphaned or superseded tail, a
+    /// seal its replica verified, and never a tail this node wrote (`owns`); an orphaned or superseded tail, a
     /// replaced operator's own among them, is set aside (`set_aside_tail`), the copy in `follower` closed either way for
     /// the next open to follow on from there; otherwise, or when the cut fails, it pages the rollback.
     pub(in crate::node::member) async fn rolled_back(
@@ -135,9 +135,14 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     ) {
         let replica = follower.as_ref().map(|(replica, ..)| replica.replica());
         let verified = replica.and_then(LiveReplay::clean).map(|clean| clean.seq);
-        let taken = replica.and_then(|replica| replica.takings().last()).map(|(_, release)| release);
-        let own = own_sealers(taken, self.release.id(), || self.sealed_enclaves());
-        if let Some(seq) = self.provisional.of(&self.cfg.node.log_dir, operator.enclave, (verified, &own)) {
+        let (cfg, sealer, release) = (self.cfg, self.sealer.as_ref(), self.release);
+        // Asked only once the copy holds a provisional tail: the keys' every read derives a sealing key.
+        let own = || {
+            let sealed = || sealed_enclaves(cfg, sealer, release.config_sha256);
+            let taken = replica.and_then(|replica| replica.takings().last()).map(|(_, release)| release);
+            owns(replica.and_then(LiveReplay::tip_sealer), taken, release.id(), sealed)
+        };
+        if let Some(seq) = self.provisional.cut(&cfg.node.log_dir, operator.enclave, verified, own) {
             *follower = None;
             if !self.cut_provisional(seq) {
                 self.episodes.rolled_back(&operator.origin, evidence);
@@ -149,15 +154,6 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         } else {
             self.episodes.rolled_back(&operator.origin, evidence);
         }
-    }
-
-    /// The enclave addresses of the keys this node sealed as the operator, in this release (`KeyStore::sealed_enclaves`);
-    /// none, under a warning, when they cannot be read, so a tail they sealed is then taken as another node's.
-    fn sealed_enclaves(&self) -> std::collections::BTreeSet<AccountId> {
-        let Some(sealing) = &self.cfg.tee.sealing else { return Default::default() };
-        crate::tee::sealing::KeyStore::sealed_enclaves(&sealing.dir, self.sealer.as_ref(), self.release.config_sha256)
-            .inspect_err(|e| warn!("reading the keys this node sealed failed: {e:#}"))
-            .unwrap_or_default()
     }
 
     /// Cuts the copy, which no follower holds open, back to the command at `seq`, the one its provisional tail follows
@@ -238,19 +234,36 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     }
 }
 
-/// The signers whose tail in the copy this node wrote as the operator: the enclave addresses of the keys it sealed
-/// (`sealed`), unless the copy's latest `TurnTaken` names a release other than this node's, `release`, as `taken`
-/// says: under daily turns the keys pass from member to member, so a member that held them in an earlier turn holds
-/// the same address, and a turn's commands are its own member's.
-fn own_sealers(
+/// Whether the copy's provisional tail is this node's own writes as the operator: its sealer, `sealer` as the replica
+/// holds it, is one of the keys this node sealed (`sealed`), unless the copy's latest `TurnTaken` names a release other
+/// than this node's, `release`, as `taken` says: under daily turns the keys pass from member to member, so a member
+/// that held them in an earlier turn holds the same address, and a turn's commands are its own member's. A sealer, or
+/// keys, it cannot read count as its own: the caller then cuts nothing, and sets the copy aside or pages the rollback.
+fn owns(
+    sealer: Option<AccountId>,
     taken: Option<B256>,
     release: [u8; 32],
-    sealed: impl FnOnce() -> std::collections::BTreeSet<AccountId>,
-) -> std::collections::BTreeSet<AccountId> {
+    sealed: impl FnOnce() -> Option<std::collections::BTreeSet<AccountId>>,
+) -> bool {
     if taken.is_some_and(|taken| taken.0 != release) {
-        return Default::default();
+        return false;
     }
-    sealed()
+    let Some(sealer) = sealer else { return true };
+    sealed().is_none_or(|sealed| sealed.contains(&sealer))
+}
+
+/// The enclave addresses of the keys this node sealed as the operator in `cfg`'s sealing directory, in this release,
+/// `sealer` running the config whose SHA-256 is `config_sha256` (`KeyStore::sealed_enclaves`); `None`, under a warning,
+/// when they cannot be read.
+fn sealed_enclaves(
+    cfg: &crate::config::NodeConfig,
+    sealer: &dyn crate::tee::sealing::Sealer,
+    config_sha256: [u8; 32],
+) -> Option<std::collections::BTreeSet<AccountId>> {
+    let Some(sealing) = &cfg.tee.sealing else { return Some(Default::default()) };
+    crate::tee::sealing::KeyStore::sealed_enclaves(&sealing.dir, sealer, config_sha256)
+        .inspect_err(|e| warn!("reading the keys this node sealed failed: {e:#}"))
+        .ok()
 }
 
 #[cfg(test)]

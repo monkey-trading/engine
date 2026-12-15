@@ -265,7 +265,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
             }
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
-                if let Some(seq) = provisional.of(dir, operator.enclave, (copied.clean(), &Default::default())) {
+                if let Some(seq) = cut::standby_cut(&mut provisional, dir, operator.enclave, &copied) {
                     drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
                     (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;

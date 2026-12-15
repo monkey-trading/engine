@@ -42,6 +42,16 @@ async fn a_rollback_resolves_only_once_a_stint_repeats_the_copys_tail() {
 /// copy, and whose later ones send one naming the copy's head, then the log's entries from the
 /// copy's last command when `repeats`, and hold the connection open to the end of the stint.
 pub(super) async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Operator {
+    rolled_back_after(log, repeats, || {}).await
+}
+
+/// `rolled_back_then`, running `first` as its first connection opens, before it sends anything.
+pub(super) async fn rolled_back_after(
+    log: &std::path::Path,
+    repeats: bool,
+    first: impl Fn() + Send + Sync + 'static,
+) -> Operator {
+    let first = Arc::new(first);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let connected = Arc::new(AtomicUsize::new(0));
@@ -54,6 +64,9 @@ pub(super) async fn rolled_back_then(log: &std::path::Path, repeats: bool) -> Op
             "/v1/stream",
             get(move |ws: WebSocketUpgrade, uri: Uri| {
                 let (n, log) = (counted.fetch_add(1, Ordering::SeqCst), log.clone());
+                if n == 0 {
+                    first();
+                }
                 let secret = *signing.lock().unwrap();
                 async move { ws.on_upgrade(move |socket| held(socket, uri, log, n, repeats, secret)) }
             }),

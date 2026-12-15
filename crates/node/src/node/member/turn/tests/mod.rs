@@ -49,6 +49,7 @@ mod episodes;
 mod following;
 mod moved;
 mod moving;
+mod provisional;
 mod rollback;
 mod snapshot;
 mod stop;
