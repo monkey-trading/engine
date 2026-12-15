@@ -159,6 +159,17 @@ curl -sf $ALPHA_API/v1/benchmarks | jq -r .protocol_version
 
 The command prints `v90`, or a later version.
 
+The release must also be built from a commit before the vault's signer pair, one whose tree holds no
+`contracts/src/PqVerifier.sol`. A release with the pair reads the vault's `signerPqAtEpoch` at a start and posts
+checkpoints with an ML-DSA signature; the alpha vault, which predates the pair, has no such getter and refuses such a
+post, so its start fails or, after a handover, checkpoints and withdrawals stop. Check the release's commit:
+
+```shell
+git cat-file -e <release commit>:contracts/src/PqVerifier.sol 2>/dev/null && echo has-the-pair
+```
+
+The command prints nothing.
+
 **Changes the live system.** The owner approves each release, and the multisig signs the timelock's
 approvals.
 
@@ -701,9 +712,10 @@ open no keys until then. `<alpha candidate>` and `<alpha admin key>` are the can
 of the release that the alpha ran in step 7.
 
 The restored alpha runs a release of its own configuration with `operator.rotation_enabled = false`,
-prepared as [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes: once the
-installation has ended the drawn turns, a trading server whose configuration turns rotation on
-refuses to start. `<alpha digest>` is that release's launch measurement, and `<alpha config hash>`
+prepared as [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes from a commit before the
+vault's signer pair, such as the one the alpha ran in step 7, checked as step 2 checks it: once the installation has
+ended the drawn turns, a trading server whose configuration turns rotation on refuses to start, and a release with
+the pair cannot run against the alpha vault. `<alpha digest>` is that release's launch measurement, and `<alpha config hash>`
 its configuration hash.
 
 1. If batch B ran, the guardian retires the launch vault's placeholder signer, which `setCustody`
