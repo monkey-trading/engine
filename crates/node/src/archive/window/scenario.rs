@@ -103,7 +103,11 @@ async fn dev_scenario_log_window() {
     node.write(3).await;
     let view = node.view();
     let member = node.run.join("member");
+    // A removal the stopped window began may still be running on its blocking thread: the hold waits for it, and no
+    // later one passes it, while the copy is read.
+    let hold = view.holds.hold(0);
     copy_log(&node.dir, &member);
+    drop(hold);
     let lost = view.segments.iter().find(|listed| listed.first_seq >= held * range_seqs()).cloned().unwrap();
     assert!(view.segments.last().is_some_and(|newest| newest.first_seq > lost.first_seq), "not the newest");
     let bytes = std::fs::read(node.dir.join(&lost.file)).unwrap();
