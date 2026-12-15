@@ -9,7 +9,7 @@ use futures_util::SinkExt;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::follow::stream_url;
+use super::follow::{follow, stream_url};
 use super::*;
 use crate::log::{Checkpoint, CommandEntry, LogEntry, Offset, SegmentedLog, truncate_to_checkpoint};
 use crate::tee::EnclaveKey;

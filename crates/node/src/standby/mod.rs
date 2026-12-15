@@ -38,13 +38,13 @@ pub(crate) mod archive;
 mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
-pub(crate) mod cut;
+mod cut;
 pub(crate) use cut::{ProvisionalScan, cut_marked, cut_to_seal, finish as finish_cut};
 mod follow;
 use chain::{Chain, rollback_of};
-pub(crate) use follow::ReplicaRefused;
 #[cfg(test)]
-use follow::follow;
+pub(crate) use cut::provisional_from;
+pub(crate) use follow::ReplicaRefused;
 mod operator;
 pub(crate) use operator::{Followed, resolve};
 pub(crate) mod operator_key;

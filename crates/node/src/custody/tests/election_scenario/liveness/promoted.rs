@@ -50,7 +50,7 @@ use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::tee::EnclaveKey;
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::{KeyStore, MockSealer};
-use nodes::{Deployment, Seat};
+use nodes::{Deployment, Seat, now_s};
 
 alloy::sol! {
     function latestSeq() external view returns (uint64);
@@ -184,9 +184,9 @@ async fn run() -> anyhow::Result<()> {
     .await?;
     println!("PASS: A's heads moved on from seq {first} to {advanced} as B and C confirmed its log");
 
-    // A dies. The callers witness its missed slots and promote the next member.
+    // A dies, stopped past its last clean seal. The callers witness its missed slots and promote the next member.
+    third::stop_a_past_its_clean_seal(&mut seats).await?;
     let last_head = chain.view(log_heads, headsCall { epoch: latched_seq.signerEpoch }).await;
-    third::a_tail_past_its_clean_seal(&mut seats).await?;
     seats[0].kill().await?;
     let killed = Instant::now();
     // From here nothing mines but the test, a block a second, and it looks for the promotion between blocks every
@@ -373,11 +373,6 @@ fn mine(chain: &Chain) -> tokio::task::JoinHandle<()> {
             sleep(Duration::from_secs(1)).await;
         }
     })
-}
-
-/// True time on this host, in whole seconds: the chain follows it once the turns are drawn.
-fn now_s() -> u64 {
-    u64::try_from(now_ms() / 1000).expect("the host clock is past the epoch")
 }
 
 /// The boundary of `turn`.
