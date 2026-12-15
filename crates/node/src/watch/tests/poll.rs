@@ -150,6 +150,123 @@ async fn a_false_checkpoint_pages_every_poll_and_does_not_hold_the_walk_and_a_re
     assert_eq!(again["seq"], false_seq.to_string().as_str());
 }
 
+#[tokio::test]
+async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_dropped_once_a_reorganisation_undoes_it() {
+    let (operator, dir) = (scratch_dir("watch-poll-latest-operator"), scratch_dir("watch-poll-latest-data"));
+    ticks(&operator, 12).await;
+    let held = checkpoints(&operator);
+    let tip = open(&operator).last_seq().unwrap();
+    let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
+    let mut observed = Observed {
+        at: block(40),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((false_seq, FALSE_ROOT)),
+        head: None,
+        finalized: Some(block(10)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let mut watcher =
+        watcher(&cfg, &operator, Scripted { observed, events: vec![posted(false_seq, FALSE_ROOT, 30)] }, 0);
+
+    // The vault's latest is judged before the walk has read its block, and again once it has: block 30, past the
+    // finalized block, where a reorganisation can still undo it.
+    watcher.judge(&observed).unwrap();
+    watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert_eq!(paged.len(), 2, "paged at each poll: {paged:?}");
+    assert!(paged.iter().all(|alert| alert["alert"] == "watch_root_mismatch"));
+
+    // A reorganisation undoes the posting, and the vault's latest is the honest checkpoint again.
+    watcher.chain.events.clear();
+    observed.latest = Some(held[0]);
+    watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    assert!(alerts.try_recv().is_err(), "the undone posting is not paged again");
+    assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
+    let kept = StateFile::in_dir(&dir).load().unwrap().expect("the progress is saved");
+    assert_eq!(kept.open, Vec::new(), "the undone posting is not carried to a restart");
+}
+
+#[tokio::test]
+async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once_its_block_is_final() {
+    let (operator, dir) = (scratch_dir("watch-poll-final-operator"), scratch_dir("watch-poll-final-data"));
+    ticks(&operator, 12).await;
+    let held = checkpoints(&operator);
+    let tip = open(&operator).last_seq().unwrap();
+    let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
+    let mut observed = Observed {
+        at: block(40),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((false_seq, FALSE_ROOT)),
+        head: None,
+        finalized: Some(block(40)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let mut watcher =
+        watcher(&cfg, &operator, Scripted { observed, events: vec![posted(false_seq, FALSE_ROOT, 30)] }, 0);
+
+    // Judged as the vault's latest before the walk reads its block, then read at a block that is final.
+    watcher.judge(&observed).unwrap();
+    watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    let kept = StateFile::in_dir(&dir).load().unwrap().expect("the progress is saved");
+    assert_eq!((kept.settled_through, kept.open), (40, vec![(false_seq, FALSE_ROOT)]), "carried to a restart");
+
+    // A later posting replaces it as the latest and the next pass starts past its block: it is still paged.
+    observed.latest = Some(held[0]);
+    watcher.scan.read(&watcher.chain, block(40), 1_000).await.unwrap();
+    while alerts.try_recv().is_ok() {}
+    watcher.judge(&observed).unwrap();
+    let paged = alerts.try_recv().expect("the posting is still paged");
+    assert_eq!(paged["alert"], "watch_root_mismatch");
+    assert_eq!(paged["seq"], false_seq.to_string().as_str());
+}
+
+#[tokio::test]
+async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_head_it_replaces_is_let_go() {
+    let (operator, dir) = (scratch_dir("watch-poll-head-operator"), scratch_dir("watch-poll-head-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let link = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq").link;
+    let mut observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((seq, root)),
+        head: Some((seq, link)),
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let mut watcher = watcher(&cfg, &operator, Scripted { observed, events: vec![posted(seq, root, 5)] }, 0);
+
+    // The checkpoint at the head's seq matches and settles, which lets go of what the replica kept for it but not
+    // the head's link; the replica then goes far past both.
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    assert_eq!(watcher.scan.settled_through(), 20, "the checkpoint settled");
+    watcher.following.follower().unwrap().replica_mut().forget_retained();
+    watcher.judge(&observed).unwrap();
+    assert!(alerts.try_recv().is_err(), "the newest head is still judged against its link, and matches");
+
+    // A newer head replaces it, with the next pass past the checkpoint's block: the replaced head's link is let go.
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    assert!(watcher.scan.events().is_empty(), "the settled checkpoint is not read again");
+    let tip = watcher.following.follower().unwrap().last_seq().unwrap();
+    observed.head = Some((tip + 10, B256::ZERO));
+    watcher.judge(&observed).unwrap();
+    let replica = watcher.following.follower().unwrap().replica();
+    assert_eq!(replica.link_at(seq), None, "the replaced head's link is let go");
+}
+
 #[test]
 fn an_unreadable_chain_pages_after_the_grace_at_start_and_in_a_poll_alike_and_resolves_once() {
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();

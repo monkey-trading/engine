@@ -156,6 +156,12 @@ impl Follower {
         &self.replica
     }
 
+    /// The replica, for a test that moves it as a long replay would.
+    #[cfg(test)]
+    pub(crate) fn replica_mut(&mut self) -> &mut LiveReplay {
+        &mut self.replica
+    }
+
     /// Records the replica's anchor work at its tip when the copy holds no checkpoint entry there (see
     /// `LiveReplay::capture_tip`).
     pub(crate) fn capture_tip(&mut self) {

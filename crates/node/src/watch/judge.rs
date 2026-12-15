@@ -107,8 +107,11 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
             }
             if let Some((seq, link)) = observed.head {
-                // The link of a head it replaces is let go; the newest's is kept while it stays the newest.
-                if let Some(previous) = self.last_head.replace(seq).filter(|previous| *previous != seq) {
+                // The link of a head it replaces is let go, unless a posting not yet matched names its seq; the
+                // newest's is kept while it stays the newest.
+                if let Some(previous) = self.last_head.replace(seq).filter(|previous| *previous != seq)
+                    && !postings.iter().any(|posting| posting.0 == previous && !self.matched.contains(posting))
+                {
                     follower.release(previous);
                 }
                 let what = Judged::Head(seq, link);
@@ -208,10 +211,11 @@ impl<C: WatchChain> Watcher<'_, C> {
             matched.contains(&posting) || open.contains_key(&posting)
         });
         let settled = self.scan.settled_through();
-        // What the replica kept for a posting that has settled is let go: the walk never reads it again.
+        // What the replica kept for a posting that has settled is let go, the walk never reading it again, unless the
+        // newest head is at its seq.
         if let Some(follower) = self.following.follower() {
             for (posting, block) in blocks_of(&self.scan) {
-                if block <= settled && self.matched.contains(&posting) {
+                if block <= settled && self.matched.contains(&posting) && self.last_head != Some(posting.0) {
                     follower.release(posting.0);
                 }
             }
