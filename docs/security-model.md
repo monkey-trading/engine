@@ -2178,8 +2178,8 @@ pair holds while either half holds.
   rollback. The replaced operator's own trading server does not cut the commands its keys sealed: it sets its log
   aside as evidence and pages `superseded_tail_set_aside`. Handovers pass a turn's key from member to member, so a
   member that held it in an earlier turn cuts the tail quietly only when the copy shows it was another member's: its
-  latest `TurnTaken` names another member, under the tail's key, with no promotion or skip of the turn mirrored since
-  and no later turn begun by the tail's end. A member that cannot read the keys its release sealed, or the tail's
+  latest `TurnTaken` names another member, under the tail's key, with no promotion or skip of the turn to this member
+  mirrored since and no later turn begun by the tail's end. A member that cannot read the keys its release sealed, or the tail's
   sealer, or cannot show the tail was another member's, takes it as its own and keeps it the same way. A member a
   skip passed a turn to, whose own `TurnTaken` and the skip's mirror both come only once the skip is final, and that
   fails before the mirror reaches its copy, while the skipped member's `TurnTaken` stands in the same turn, cuts its own
