@@ -4,7 +4,8 @@
 # clock. A, B and C register with standby keys the vault's signer vouches for, a close adopts them,
 # and a turn is drawn; its member, the operator, runs the real head poster and liveness rule, asking
 # the other members' real member links for their copies, and the others run the real liveness caller.
-# It checks: v2 heads land at the confirmed seqs and the first latches the turn; with the operator's
+# It checks: v2 heads land at the confirmed seqs and the first latches the turn, its ML-DSA half verified
+# on chain; with the operator's
 # relayer silenced the members relay its heads and nothing is promoted; through a benchmark-sync hold
 # and then a trusted-time halt in which no enclave gets a sample past the grace, each past the detection
 # window, held heads land and nothing is promoted; through a paused chain the operator stops by its own clock and resumes on its first read

@@ -282,6 +282,8 @@ jobs:
                 # The scenarios' signed access source and request signer.
                 crates/node/examples/access_source.rs | crates/core/examples/sign_request.rs)
                   areas+=" rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart" ;;
+                # The log heads scenario's signer of the mock enclave's ML-DSA halves.
+                crates/node/examples/mock_pq_sign.rs) areas+=" rust log_heads" ;;
                 # The latency budget's engine-core benchmarks, and the harness they share.
                 crates/core/tests/hot_path_benchmark* | crates/core/tests/launch_book_benchmark* \
                   | crates/core/tests/mass_events_benchmark* | crates/core/tests/binaries_benchmark*)
@@ -805,6 +807,7 @@ jobs:
         run: |
           cargo build --locked -p engine-node
           cargo build --locked -p engine-node --example access_source
+          cargo build --locked -p engine-node --example mock_pq_sign
           cargo build --locked -p engine-core --example sign_request
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -812,6 +815,7 @@ jobs:
           path: |
             target/debug/engine
             target/debug/examples/access_source
+            target/debug/examples/mock_pq_sign
             target/debug/examples/sign_request
           retention-days: 3
           compression-level: 1
@@ -1380,7 +1384,9 @@ jobs:
           name: engine-build
           path: target/debug
       - name: Make the downloaded build executable
-        run: chmod +x target/debug/engine target/debug/examples/access_source target/debug/examples/sign_request
+        run: |
+          chmod +x target/debug/engine target/debug/examples/access_source target/debug/examples/sign_request \
+            target/debug/examples/mock_pq_sign
       - uses: ./.github/actions/install-foundry
       - name: Install contract dependencies
         working-directory: contracts

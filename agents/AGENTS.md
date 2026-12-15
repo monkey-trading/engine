@@ -1514,7 +1514,9 @@ an index: load only the rule whose hint matches the current action.
   is refused at its index, one reduce-only order closes the pair, restart and replay;
   `dev-log-heads.sh`, the on-chain log heads scenario on Anvil: the poster releases the head on chain,
   a clean restart accepts, a log cut below the posted head is refused with Critical `log_rollback`
-  naming the range, and a second copy on the same key posting an overtaking head freezes sequencing;
+  naming the range, an overtaking head with a junk ML-DSA half freezes nothing and pages Critical
+  `log_head_pq_invalid`, and a second copy on the same key posting an overtaking head with both halves, signed
+  by the `mock_pq_sign` example (`crates/node/examples/mock_pq_sign.rs`), freezes sequencing;
   `dev-monkey-emissions.sh`, the MONKEY emissions scenario on Anvil;
   `dev-minter-released.sh`, the minter's limit on released emissions on Anvil: a stand-in vault's root proving more
   MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
@@ -1587,7 +1589,8 @@ an index: load only the rule whose hint matches the current action.
   either boundary, and the promoted member prices within its start budget;
   `dev-operator-faults.sh`, the operator faults scenario on Anvil, from `V70`: B's enclave, restarted
   by its host from an older copy of its log during B's turn, signs heads of two histories at one seq,
-  anyone proves them to `FaultProof`, the next closes cut B's share by the decaying haircut, a later turn
+  anyone proves them to `FaultProof`, while a head carrying the other's ML-DSA half neither latches B's
+  assignment nor proves anything, the next closes cut B's share by the decaying haircut, a later turn
   is paid whole, and a pair across a promotion's signer change proves nothing;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
@@ -2329,8 +2332,9 @@ Run from the repo root:
 - Stake slashing dev scenario: `./scripts/dev-stake-slashing.sh` (the same requirements; CI runs it in the vault
   deposit job)
 - Operator faults dev scenario: `./scripts/dev-operator-faults.sh` (the same requirements; a rolled-back
-  member's two signed heads proven on the real `FaultProof`, mirrored into the real sequencer, the
-  haircut's cut at each close and its restoration, and a pair across a promotion refused)
+  member's two signed heads proven on the real `FaultProof`, a latching head and a pair with a forged ML-DSA half
+  refused, mirrored into the real sequencer, the haircut's cut at each close and its restoration, and a pair
+  across a promotion refused)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the
@@ -2377,7 +2381,8 @@ Run from the repo root:
   `curl`, `jq`, `python3`, installed Soldeer dependencies, and the public Roughtime servers
   `config/anvil.toml` names; its own ports; `ENGINE_PREBUILT=1` skips the build: the node posts its
   released head, restarts and accepts it, refuses a log cut below the posted head naming the range,
-  and freezes on an overtaking head)
+  pages `log_head_pq_invalid` and freezes nothing on an overtaking head with a junk ML-DSA half, and freezes on
+  an overtaking head with both halves)
 - Signed withdrawal and FIFO dev scenario: `./scripts/dev-withdrawals.sh` (needs Anvil, Forge,
   Cargo and pinned contract dependencies; uses local signed time and price servers and a loopback
   alert webhook, ends with the guardian pause and signer retirement flow, and preserves
