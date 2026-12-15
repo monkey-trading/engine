@@ -37,6 +37,9 @@ use crate::sequencer::withdrawal_scenario::rpc::{
 use crate::sequencer::withdrawal_scenario::services::Services;
 use crate::test_support::{DEV_EXIT_SCHEDULE, LOADED_WAIT};
 
+/// How far past the emission start the scenario moves the price: past the second the node's clock may lag by.
+const START_MARGIN_MS: i64 = 5_000;
+
 sol! {
     function cloneInitCodeHash() external view returns (bytes32);
     function implementation() external view returns (address);
@@ -94,8 +97,11 @@ pub(super) async fn sub_accounts_and_the_exit() -> anyhow::Result<()> {
         let events = order(&node.client, &owner, account, Side::Buy, qty).await?;
         ensure!(events.iter().any(|event| matches!(event, Event::Fill(fill) if fill.account == account)), "{events:?}");
     }
-    // The close-out the price makes falls in emission period 0, once it has begun.
-    sleep(Duration::from_millis(u64::try_from(schedule.start_ms - now_ms()).unwrap_or(0))).await;
+    // The close-out the price makes falls in emission period 0, once it has begun by the node's clock. The stand-in
+    // Roughtime servers answer to the second, so that clock may run up to a second behind this one, and a close-out
+    // stamped before the start weighs in no period: the price moves `START_MARGIN_MS` past it.
+    let start = schedule.start_ms + START_MARGIN_MS;
+    sleep(Duration::from_millis(u64::try_from(start - now_ms()).unwrap_or(0))).await;
     node.services.set_price(92);
     node.client.wait_mark(92).await?;
     let position = |read: &Value| read["positions"]["1"]["qty"].as_str().map(str::to_owned);
@@ -315,19 +321,38 @@ async fn claim_monkey(
     sleep(Duration::from_millis(u64::try_from(wait).unwrap_or(0))).await;
     let entitled = |answer: &Value| answer["entitled"].as_str().and_then(|units| units.parse::<u128>().ok());
     let path = format!("/v1/accounts/{}/emissions", owner.account);
+    // The last answer, whose accepted and newest seqs say which part never came: the vault's checkpoint past the
+    // period, or the proof at it.
+    let last = std::cell::RefCell::new(Value::Null);
     let proof = timeout(LOADED_WAIT, async {
         loop {
-            if let Ok(answer) = node.client.get(&path).await
-                && answer["claimable"] == json!(true)
-                && entitled(&answer).is_some_and(|units| units > 0)
-            {
-                return answer;
+            match node.client.get(&path).await {
+                Ok(answer)
+                    if answer["claimable"] == json!(true) && entitled(&answer).is_some_and(|units| units > 0) =>
+                {
+                    return answer;
+                }
+                Ok(answer) => *last.borrow_mut() = answer,
+                Err(error) => *last.borrow_mut() = json!({ "error": format!("{error:#}") }),
             }
             sleep(Duration::from_millis(500)).await;
         }
     })
     .await
-    .context("the owner's entitlement becoming claimable")?;
+    .with_context(|| {
+        let last = last.borrow();
+        let field = |name: &str| last[name].to_string();
+        format!(
+            "the owner's entitlement becoming claimable: last answer accepted_seq {}, newest_seq {}, claimable {}, \
+             entitled {}, newest_entitled {}, error {}",
+            field("accepted_seq"),
+            field("newest_seq"),
+            field("claimable"),
+            field("entitled"),
+            field("newest_entitled"),
+            field("error")
+        )
+    })?;
     let units = entitled(&proof).context("an entitlement")?;
     ensure!(units == schedule.period_budget.0, "the owner holds the whole budget: {proof}");
     // A sub-account holds no entitlement: none to prove, or a proof of nothing.

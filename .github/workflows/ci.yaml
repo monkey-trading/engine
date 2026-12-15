@@ -688,6 +688,16 @@ jobs:
         run: ../image/retry forge build src/ArbSys.sol
       - name: Run the sub-accounts dev scenario on Anvil
         run: ./scripts/dev-sub-accounts.sh
+        env:
+          SCENARIO_LOG_DIR: ${{ github.workspace }}/scenario-logs
+      - name: Keep the scenario nodes' logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sub-accounts-node-logs
+          path: scenario-logs/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   dev-daily-rotation:
     needs: changes
