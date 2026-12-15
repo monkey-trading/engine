@@ -3,7 +3,9 @@
 //! before the last checkpoint in the cache's suffix, which no later seal names, is refused, and only for the enclave's
 //! own key the start expects (`Expected::Own`).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use tokio::time::timeout;
 
 use crate::node::paired_tests::harness::{Node, configuration};
 use crate::snapshot;
@@ -40,14 +42,16 @@ async fn written(name: &str) -> (crate::config::NodeConfig, u64) {
     let node = Node::start(cfg).await.unwrap();
     // A cache is written beside the history index, and a capture that finds the last still in flight is skipped, so
     // the deposits go on, each indexed before the next, until three caches are written.
-    let deadline = Instant::now() + CACHES_WITHIN;
-    let mut n = 0;
-    while n < 12 || snapshot::candidates_readonly(&caches).unwrap().len() < 3 {
-        assert!(Instant::now() < deadline, "{n} deposits wrote fewer than three caches within {CACHES_WITHIN:?}");
-        node.submit(deposit(3, &format!("own-seals-{n}"))).await;
-        node.history_caught_up().await;
-        n += 1;
-    }
+    let depositing = async {
+        let mut n = 0;
+        while n < 12 || snapshot::candidates_readonly(&caches).unwrap().len() < 3 {
+            node.submit(deposit(3, &format!("own-seals-{n}"))).await;
+            node.history_caught_up().await;
+            n += 1;
+        }
+    };
+    let deposited = timeout(CACHES_WITHIN, depositing).await;
+    deposited.unwrap_or_else(|_| panic!("the deposits wrote fewer than three caches within {CACHES_WITHIN:?}"));
     let (cfg, reader) = node.stop().await;
     drop(reader);
     let candidates = snapshot::candidates_readonly(cfg.snapshots.as_ref().unwrap()).unwrap();
