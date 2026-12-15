@@ -168,18 +168,47 @@ impl AgreedBlock for FinalBlock {
     }
 }
 
-/// A tail is this node's own while the keys it sealed name its sealer, unless the copy's latest turn is another
-/// release's: a member that held the turn's keys in an earlier turn holds the same address and cuts quietly. A sealer
-/// or keys that cannot be read count as its own, so nothing is cut, and the keys are not read in another's turn.
+/// A tail is this node's own while the keys it sealed name its sealer, unless the copy's latest `TurnTaken` is another
+/// release's, sealed by the tail's own key in the turn the tail ends in: a member that held the turn's keys in an earlier
+/// turn holds the same address and cuts quietly, and does not read its keys. A key a promotion put in office past that
+/// `TurnTaken`, a turn begun after it, as a skip's, and a sealer or keys that cannot be read leave the tail to the keys
+/// this node sealed, so its own is kept.
 #[test]
-fn a_tail_is_this_nodes_own_only_in_a_turn_its_release_took_or_when_unknown() {
-    let (release, other, sealer) = ([1; 32], [2; 32], AccountId([7; 20]));
-    let sealed = || Some([sealer].into_iter().collect::<std::collections::BTreeSet<_>>());
+fn a_tail_is_another_releases_only_in_its_turn_under_the_tails_own_key() {
+    let (release, other, sealer, promoted) = ([1; 32], [2; 32], AccountId([7; 20]), AccountId([9; 20]));
+    let sealed = || Some([sealer, promoted].into_iter().collect::<std::collections::BTreeSet<_>>());
+    let taken = |release: [u8; 32], by: Option<AccountId>, later_turn| {
+        Some(Taken { release: B256::from(release), sealer: by, later_turn })
+    };
     assert!(owns(Some(sealer), None, release, sealed), "with no turn taken, a key this node sealed");
-    assert!(owns(Some(sealer), Some(B256::from(release)), release, sealed), "in a turn this release took");
+    assert!(owns(Some(sealer), taken(release, Some(sealer), false), release, sealed), "in a turn this release took");
     assert!(!owns(Some(AccountId([8; 20])), None, release, sealed), "a key this node never sealed");
     let unread = || -> Option<std::collections::BTreeSet<AccountId>> { panic!("the keys read in another's turn") };
-    assert!(!owns(Some(sealer), Some(B256::from(other)), release, unread), "in another release's turn");
+    assert!(!owns(Some(sealer), taken(other, Some(sealer), false), release, unread), "another release's turn");
+    assert!(owns(Some(promoted), taken(other, Some(sealer), false), release, sealed), "a key promoted past it");
+    assert!(owns(Some(sealer), taken(other, Some(sealer), true), release, sealed), "a turn begun after it");
+    assert!(owns(Some(sealer), taken(other, None, false), release, sealed), "its seal unread");
+    assert!(!owns(Some(AccountId([8; 20])), taken(other, None, false), release, sealed), "and the key never sealed");
     assert!(owns(Some(AccountId([8; 20])), None, release, || None), "keys that cannot be read");
-    assert!(owns(None, None, release, sealed), "a sealer the replica does not hold");
+    assert!(owns(None, taken(other, Some(sealer), false), release, sealed), "a sealer the replica does not hold");
+}
+
+/// The key that sealed a command is read from the copy's segment holding it; a command the copy lacks has none.
+#[tokio::test]
+async fn the_sealer_of_a_command_is_read_from_its_segment() {
+    let dir = scratch_dir("orphans-sealer-at");
+    let node = TestSequencer::start(&dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let key = AccountId(EnclaveKey::test_key().address());
+    let last = crate::test_support::log_entries(&dir).into_iter().rev().find_map(|entry| match entry {
+        crate::log::LogEntry::Command(command) => Some(command.sequenced.seq),
+        _ => None,
+    });
+    let last = last.expect("a command");
+    assert_eq!(sealer_at(&dir, 0), Some(key), "the first command");
+    assert_eq!(sealer_at(&dir, last), Some(key), "the last command");
+    assert_eq!(sealer_at(&dir, last + 1), None, "a command the copy lacks");
 }

@@ -139,7 +139,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         // Asked only once the copy holds a provisional tail: the keys' every read derives a sealing key.
         let own = || {
             let sealed = || sealed_enclaves(cfg, sealer, release.config_sha256);
-            let taken = replica.and_then(|replica| replica.takings().last()).map(|(_, release)| release);
+            let taken = replica.and_then(|replica| taken(replica, &cfg.node.log_dir));
             owns(replica.and_then(LiveReplay::tip_sealer), taken, release.id(), sealed)
         };
         if let Some(seq) = self.provisional.cut(&cfg.node.log_dir, operator.enclave, verified, own) {
@@ -234,21 +234,55 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     }
 }
 
+/// The copy's latest `TurnTaken`, as `owns` reads it.
+struct Taken {
+    /// The release it names.
+    release: B256,
+    /// The key that sealed it, as the copy holds it, if it does.
+    sealer: Option<AccountId>,
+    /// Whether a later turn had begun by the copy's last command: that turn's member, a skip's, sequenced before its
+    /// own `TurnTaken`.
+    later_turn: bool,
+}
+
+/// The copy's latest `TurnTaken`, from `replica`, its seal read from the copy in `dir`; `None` when it holds none.
+fn taken(replica: &LiveReplay, dir: &Path) -> Option<Taken> {
+    let takings = replica.takings();
+    let (seq, release) = takings.last()?;
+    let later_turn = replica.last_seq().is_some_and(|tip| takings.began_by(tip) > takings.began_by(seq));
+    Some(Taken { release, sealer: sealer_at(dir, seq), later_turn })
+}
+
+/// The key that sealed the command at `seq` in the copy in `dir`, if the copy holds it sealed and can be read.
+fn sealer_at(dir: &Path, seq: u64) -> Option<AccountId> {
+    let segments = crate::log::list_segments(dir).ok()?;
+    let (_, path) = segments.iter().rev().find(|(first, _)| *first <= seq)?;
+    let bytes = std::fs::read(path).ok()?;
+    bytes.split(|byte| *byte == b'\n').find_map(|line| match serde_json::from_slice(line) {
+        Ok(crate::log::LogEntry::Command(command)) if command.sequenced.seq == seq => {
+            command.seal.map(|seal| seal.signer)
+        }
+        _ => None,
+    })
+}
+
 /// Whether the copy's provisional tail is this node's own writes as the operator: its sealer, `sealer` as the replica
-/// holds it, is one of the keys this node sealed (`sealed`), unless the copy's latest `TurnTaken` names a release other
-/// than this node's, `release`, as `taken` says: under daily turns the keys pass from member to member, so a member
-/// that held them in an earlier turn holds the same address, and a turn's commands are its own member's. A sealer, or
-/// keys, it cannot read count as its own: the caller then cuts nothing, and sets the copy aside or pages the rollback.
+/// holds it, is one of the keys this node sealed (`sealed`), unless the copy's latest `TurnTaken`, `taken`, names a
+/// release other than this node's, `release`, and was sealed by that same key in the turn the tail ends in. Handovers
+/// pass a turn's keys from member to member, so a member that held them in an earlier turn holds the same address,
+/// and such a turn's commands are its own member's; a key a promotion put in office past that `TurnTaken` is the
+/// promoted member's alone, and a turn begun after it, a skip's, is one whose member is unknown. A sealer, or keys, it
+/// cannot read count as its own: the caller then cuts nothing, and sets the copy aside or pages the rollback.
 fn owns(
     sealer: Option<AccountId>,
-    taken: Option<B256>,
+    taken: Option<Taken>,
     release: [u8; 32],
     sealed: impl FnOnce() -> Option<std::collections::BTreeSet<AccountId>>,
 ) -> bool {
-    if taken.is_some_and(|taken| taken.0 != release) {
+    let Some(sealer) = sealer else { return true };
+    if taken.is_some_and(|taken| !taken.later_turn && taken.release.0 != release && taken.sealer == Some(sealer)) {
         return false;
     }
-    let Some(sealer) = sealer else { return true };
     sealed().is_none_or(|sealed| sealed.contains(&sealer))
 }
 
