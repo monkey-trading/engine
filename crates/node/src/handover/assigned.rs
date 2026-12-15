@@ -206,9 +206,10 @@ impl Bound {
     }
 
     /// Reads the latest assignment again (`recheck`), then seals `keys` in `dir` in `generation`: the step
-    /// a whole-log and a tail handover both end with before the confirmation.
+    /// a whole-log and a tail handover both end with before the confirmation. A skip's keys are sealed after
+    /// the record of the skip (`skip_taken`), which this member's restart reads its own commands by.
     /// Error cases:
-    /// - as `recheck`, or the keys cannot be sealed
+    /// - as `recheck`, or the record cannot be written, or the keys cannot be sealed
     pub(crate) async fn seal(
         &self,
         release: &Release,
@@ -217,6 +218,10 @@ impl Bound {
         keys: KeySet,
     ) -> anyhow::Result<KeyStore> {
         self.recheck(release).await?;
+        if let Some(binding) = self.binding.filter(|_| self.skip) {
+            let key = AccountId(keys.enclave_key()?.address());
+            skip_taken::write(dir, release, generation, skip_taken::SkipTaken { turn: binding.turn, key })?;
+        }
         KeyStore::create(dir, sealer, release.config_sha256, generation, keys)
     }
 
@@ -409,6 +414,8 @@ pub(crate) async fn call<C: SolCall>(
     let out = block.call(operation, to, request.abi_encode().into()).await?;
     C::abi_decode_returns(&out).with_context(|| format!("decoding {operation}"))
 }
+
+pub(crate) mod skip_taken;
 
 #[cfg(test)]
 pub(crate) mod tests;

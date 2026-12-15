@@ -168,18 +168,141 @@ impl AgreedBlock for FinalBlock {
     }
 }
 
-/// A tail is this node's own while the keys it sealed name its sealer, unless the copy's latest turn is another
-/// release's: a member that held the turn's keys in an earlier turn holds the same address and cuts quietly. A sealer
-/// or keys that cannot be read count as its own, so nothing is cut, and the keys are not read in another's turn.
+/// A tail is another member's only when the copy's latest `TurnTaken` names none of this node's candidates, under the
+/// tail's own key, in the turn the tail ends in: a member that held the turn's keys in an earlier turn holds the same
+/// address and cuts quietly, reading neither its keys nor more than it needs. A key a promotion put in office past that
+/// `TurnTaken`, a turn this node's candidate took, as before an upgrade, one a promotion or skip reassigned to it, one
+/// begun after it, a seal or own candidates that cannot be read, and a sealer or keys that cannot be read all leave the
+/// tail to the keys this node sealed, so its own is kept.
 #[test]
-fn a_tail_is_this_nodes_own_only_in_a_turn_its_release_took_or_when_unknown() {
-    let (release, other, sealer) = ([1; 32], [2; 32], AccountId([7; 20]));
-    let sealed = || Some([sealer].into_iter().collect::<std::collections::BTreeSet<_>>());
-    assert!(owns(Some(sealer), None, release, sealed), "with no turn taken, a key this node sealed");
-    assert!(owns(Some(sealer), Some(B256::from(release)), release, sealed), "in a turn this release took");
-    assert!(!owns(Some(AccountId([8; 20])), None, release, sealed), "a key this node never sealed");
+fn a_tail_is_another_members_only_in_its_turn_under_the_tails_own_key() {
+    let (sealer, promoted, never) = (AccountId([7; 20]), AccountId([9; 20]), AccountId([8; 20]));
+    let (ours, them) = (AccountId([0xa0; 20]), AccountId([0xb0; 20]));
+    let us: std::collections::BTreeSet<AccountId> = [ours].into();
+    let own = Some(&us);
+    let sealed = || Some([sealer, promoted].into_iter().collect::<std::collections::BTreeSet<_>>());
     let unread = || -> Option<std::collections::BTreeSet<AccountId>> { panic!("the keys read in another's turn") };
-    assert!(!owns(Some(sealer), Some(B256::from(other)), release, unread), "in another release's turn");
-    assert!(owns(Some(AccountId([8; 20])), None, release, || None), "keys that cannot be read");
-    assert!(owns(None, None, release, sealed), "a sealer the replica does not hold");
+    let taken = |candidates: &[AccountId], later_turn| {
+        Some(Taken { seq: 10, turn: 41, candidates: candidates.iter().copied().collect(), later_turn })
+    };
+    let by = |key| move |seq| (seq == 10).then_some(key);
+    let none = || None;
+    assert!(owns(Some(sealer), None, own, by(sealer), none, sealed), "with no turn taken, a key this node sealed");
+    assert!(!owns(Some(never), None, own, by(sealer), none, sealed), "a key this node never sealed");
+    assert!(!owns(Some(sealer), taken(&[them], false), own, by(sealer), none, unread), "another member's turn");
+    assert!(
+        owns(Some(sealer), taken(&[ours], false), own, by(sealer), none, sealed),
+        "its own turn, under any release"
+    );
+    assert!(owns(Some(promoted), taken(&[them], false), own, by(sealer), none, sealed), "a key promoted past it");
+    assert!(owns(Some(sealer), taken(&[them, ours], false), own, by(sealer), none, sealed), "a turn reassigned to it");
+    assert!(owns(Some(sealer), taken(&[them], true), own, by(sealer), none, sealed), "a turn begun after it");
+    assert!(owns(Some(sealer), taken(&[them], false), own, |_| None, none, sealed), "its seal unread");
+    assert!(owns(Some(sealer), taken(&[them], false), None, by(sealer), none, sealed), "own candidates unknown");
+    assert!(!owns(Some(never), taken(&[them], false), own, |_| None, none, sealed), "and the key never sealed");
+    assert!(owns(Some(never), None, own, by(sealer), none, || None), "keys that cannot be read");
+    assert!(owns(None, taken(&[them], false), own, by(sealer), none, unread), "a sealer the replica does not hold");
+}
+
+/// What the records say of a tail's writers: the latest `TurnTaken`'s member, each promotion or skip mirrored after it,
+/// and whether a later turn had begun by the tail's end; nothing when no `TurnTaken` names who held the turn.
+#[test]
+fn a_tails_writers_are_the_turn_taken_and_the_reassignments_after_it() {
+    use engine_core::event::Event;
+    use engine_core::turns::TurnReason;
+    let (turn, first, skipped_to) = (20_000, AccountId([0xa0; 20]), AccountId([0xb0; 20]));
+    let at = |turn| engine_core::turns::boundary(turn).unwrap();
+    let turn_taken = Event::TurnTaken { turn, candidate: first, release: B256::repeat_byte(1) };
+    let mut takings = crate::log_check::Takings::default();
+    assert!(taken(&takings, 5).is_none(), "no records");
+    takings.command(5, &[]);
+    takings.stamped(5, at(turn) - 1);
+    assert!(taken(&takings, 5).is_none(), "no turn taken");
+    takings.command(10, std::slice::from_ref(&turn_taken));
+    takings.stamped(10, at(turn));
+    takings.command(20, &[]);
+    takings.stamped(20, at(turn) + 1);
+    let same = taken(&takings, 20).expect("a turn taken");
+    assert_eq!((same.seq, same.later_turn), (10, false));
+    assert_eq!(same.candidates, [first].into());
+    let skip = Event::TurnAssigned {
+        turn,
+        position: 1,
+        reason: TurnReason::Skip,
+        candidate: skipped_to,
+        admin_key: skipped_to,
+        applies_at: 0,
+    };
+    takings.command(25, &[skip]);
+    takings.stamped(25, at(turn) + 2);
+    assert_eq!(taken(&takings, 25).unwrap().candidates, [first, skipped_to].into(), "a skip mirrored after it");
+    takings.command(30, &[]);
+    takings.stamped(30, at(turn + 1));
+    assert!(taken(&takings, 30).unwrap().later_turn, "a turn begun after it");
+}
+
+/// A skip's member that fails before the skip's mirror reaches its copy, the skipped member's `TurnTaken` standing in
+/// the same turn under the same key, keeps its own tail on its restart: the record it wrote beside the keys it sealed
+/// for the skip names that turn and key. A record of an earlier turn or of another key keeps nothing, and neither does
+/// one beneath a later holding's keys.
+#[tokio::test]
+async fn a_skips_member_keeps_its_tail_before_the_skip_is_mirrored() {
+    use crate::handover::assigned::skip_taken;
+    use crate::tee::keys::KeySet;
+    use crate::tee::sealing::{KeyStore, MockSealer, Release};
+    use engine_core::event::Event;
+    let (turn, skipped, member, key) = (20_000, AccountId([0xa0; 20]), AccountId([0xb0; 20]), AccountId([7; 20]));
+    let at = |turn| engine_core::turns::boundary(turn).unwrap();
+    // The copy: the skipped member's `TurnTaken`, then the skip's member's commands in the same turn, no mirror.
+    let mut takings = crate::log_check::Takings::default();
+    takings.command(10, &[Event::TurnTaken { turn, candidate: skipped, release: B256::repeat_byte(1) }]);
+    takings.stamped(10, at(turn));
+    takings.command(30, &[]);
+    takings.stamped(30, at(turn) + 60_000);
+    let own: std::collections::BTreeSet<AccountId> = [member].into();
+    let sealed = || Some([key].into_iter().collect::<std::collections::BTreeSet<_>>());
+    let by_key = |_| Some(key);
+    let (dir, release) =
+        (scratch_dir("orphans-skip-taken"), Release { launch_digest: [0x5e; 48], config_sha256: [0xc1; 32] });
+    let sealer = MockSealer { launch_digest: release.launch_digest };
+    let seal = |generation| {
+        KeyStore::create(&dir, &sealer, release.config_sha256, generation, KeySet::generate().unwrap()).unwrap()
+    };
+    let decide = || {
+        let skipped = || skip_taken::newest(&dir, &release);
+        owns(Some(key), taken(&takings, 30), Some(&own), by_key, skipped, sealed)
+    };
+    assert!(!decide(), "with no record, the skipped member's turn");
+    skip_taken::write(&dir, &release, 7, skip_taken::SkipTaken { turn, key }).unwrap();
+    seal(7);
+    assert!(decide(), "the record of the skip keeps the tail");
+    // A record of an earlier turn, or of another key, keeps nothing.
+    skip_taken::write(&dir, &release, 7, skip_taken::SkipTaken { turn: turn - 1, key }).unwrap();
+    assert!(!decide(), "a record of an earlier turn");
+    skip_taken::write(&dir, &release, 7, skip_taken::SkipTaken { turn, key: AccountId([8; 20]) }).unwrap();
+    assert!(!decide(), "a record of another key");
+    // A record beneath a later holding's keys keeps nothing.
+    skip_taken::write(&dir, &release, 7, skip_taken::SkipTaken { turn, key }).unwrap();
+    seal(9);
+    assert!(!decide(), "a record of an earlier generation");
+}
+
+/// The key that sealed a command is read from the copy's segment holding it; a command the copy lacks has none.
+#[tokio::test]
+async fn the_sealer_of_a_command_is_read_from_its_segment() {
+    let dir = scratch_dir("orphans-sealer-at");
+    let node = TestSequencer::start(&dir, 1024);
+    for _ in 0..6 {
+        node.submit(Command::Tick).await;
+    }
+    node.stop().await;
+    let key = AccountId(EnclaveKey::test_key().address());
+    let last = crate::test_support::log_entries(&dir).into_iter().rev().find_map(|entry| match entry {
+        crate::log::LogEntry::Command(command) => Some(command.sequenced.seq),
+        _ => None,
+    });
+    let last = last.expect("a command");
+    assert_eq!(sealer_at(&dir, 0), Some(key), "the first command");
+    assert_eq!(sealer_at(&dir, last), Some(key), "the last command");
+    assert_eq!(sealer_at(&dir, last + 1), None, "a command the copy lacks");
 }

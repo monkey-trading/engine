@@ -873,7 +873,8 @@ an index: load only the rule whose hint matches the current action.
   fetching any gap of the promotion's prefixes from members, its checkpoints after the promotion's
   finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`).
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
-  (`handover/assigned.rs`), which the holder checks before its stop and before the keys go and the
+  (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
+  by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
   member before it seals them (`handover/predecessor/assignment.rs`), a skip's member takes the turn
   before the skip is final (`node/member/turn/skip.rs`), and the keys are sought where the newest
   head's release runs first (`handover/discovery.rs`); the liveness caller also skips.

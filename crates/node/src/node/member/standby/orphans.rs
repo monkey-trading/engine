@@ -16,7 +16,9 @@ use futures_util::future::BoxFuture;
 use tracing::{error, warn};
 
 use crate::custody::StandbyReader;
+use crate::handover::assigned::skip_taken::{self, SkipTaken};
 use crate::liveness::chain::{StoredHead, stored_head};
+use crate::log_check::own_candidates;
 use crate::node::member::standby::applies;
 use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Sampling};
@@ -74,6 +76,18 @@ struct Final {
     named: Vec<AccountId>,
     /// The ended epoch, and the newest head `LogHeads` holds for it.
     ended: Option<(u64, StoredHead)>,
+}
+
+/// Who may have written a copy's provisional tail, as its records say (`taken`), for `owns`.
+struct Taken {
+    /// The seq of the copy's latest `TurnTaken`, and the turn it names.
+    seq: u64,
+    turn: u64,
+    /// The members that may have sequenced from that `TurnTaken` through the tail's end: its own, and each the schedule
+    /// promoted or skipped to after it, as the log mirrored them (`Takings::sequenced`).
+    candidates: std::collections::BTreeSet<AccountId>,
+    /// Whether a later turn than the `TurnTaken`'s had begun by the tail's end.
+    later_turn: bool,
 }
 
 /// What the final block `block` shows for a tail `sealer` sealed, with the vault and `LogHeads` at
@@ -139,8 +153,12 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         // Asked only once the copy holds a provisional tail: the keys' every read derives a sealing key.
         let own = || {
             let sealed = || sealed_enclaves(cfg, sealer, release.config_sha256);
-            let taken = replica.and_then(|replica| replica.takings().last()).map(|(_, release)| release);
-            owns(replica.and_then(LiveReplay::tip_sealer), taken, release.id(), sealed)
+            let records = replica.and_then(|replica| taken(replica.takings(), replica.last_seq()?));
+            let operator = cfg.operator().map(|operator| operator.address);
+            let own = replica.zip(operator.ok()).map(|(replica, operator)| own_candidates(replica.engine(), operator));
+            let seal = |seq| sealer_at(&cfg.node.log_dir, seq);
+            let skipped = || cfg.tee.sealing.as_ref().and_then(|sealing| skip_taken::newest(&sealing.dir, &release));
+            owns(replica.and_then(LiveReplay::tip_sealer), records, own.as_ref(), seal, skipped, sealed)
         };
         if let Some(seq) = self.provisional.cut(&cfg.node.log_dir, operator.enclave, verified, own) {
             *follower = None;
@@ -234,21 +252,60 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
     }
 }
 
+/// The key that sealed the command at `seq` in the copy in `dir`, if the copy holds it sealed and can be read.
+fn sealer_at(dir: &Path, seq: u64) -> Option<AccountId> {
+    let segments = crate::log::list_segments(dir).ok()?;
+    let (_, path) = segments.iter().rev().find(|(first, _)| *first <= seq)?;
+    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut found = None;
+    // The read stops at the command, or ends at the segment's end or a line it cannot read: either way, done.
+    let _ = crate::log::read_lines(file, |n, line| match crate::log::parse_line(n, line) {
+        Ok(Some(crate::log::LogEntry::Command(command))) if command.sequenced.seq == seq => {
+            found = command.seal.map(|seal| seal.signer);
+            Err(crate::log::Stop.into())
+        }
+        _ => Ok(()),
+    });
+    found
+}
+
+/// What the copy's `takings` say of who may have written its tail, ending at the command at `tip` (`Taken`); `None`
+/// when no `TurnTaken` names who held the turn then.
+fn taken(takings: &crate::log_check::Takings, tip: u64) -> Option<Taken> {
+    let (seq, _) = takings.last()?;
+    let sequencers = takings.sequenced(None, tip)?;
+    let (turn, candidates) = (sequencers.in_office.0, sequencers.candidates);
+    Some(Taken { seq, turn, candidates, later_turn: takings.began_by(tip) > takings.began_by(seq) })
+}
+
 /// Whether the copy's provisional tail is this node's own writes as the operator: its sealer, `sealer` as the replica
-/// holds it, is one of the keys this node sealed (`sealed`), unless the copy's latest `TurnTaken` names a release other
-/// than this node's, `release`, as `taken` says: under daily turns the keys pass from member to member, so a member
-/// that held them in an earlier turn holds the same address, and a turn's commands are its own member's. A sealer, or
-/// keys, it cannot read count as its own: the caller then cuts nothing, and sets the copy aside or pages the rollback.
+/// holds it, is one of the keys this node sealed (`sealed`), unless `taken` shows another member's turn under that
+/// same key: the copy's latest `TurnTaken`, sealed by it (read through `sealer_at`), names none of this node's
+/// candidates, `own` when known, nor does any promotion or skip mirrored after it, nor the skip that passed this member
+/// that turn under that key, as the record beside its keys tells (`skipped`, a skip's mirror reaching the log only once
+/// it is final), and no later turn had begun by the tail's end.
+/// Handovers pass a turn's keys from member to member, so a member that held them in an earlier turn holds the same
+/// address, and such a turn's commands are its own member's; a key a promotion put in office past that `TurnTaken` is
+/// the promoted member's alone, and a turn reassigned since, or begun after it, has a member this cannot name. A
+/// sealer, or keys, it cannot read count as its own: the caller then cuts nothing, and sets the copy aside or pages.
 fn owns(
     sealer: Option<AccountId>,
-    taken: Option<B256>,
-    release: [u8; 32],
+    taken: Option<Taken>,
+    own: Option<&std::collections::BTreeSet<AccountId>>,
+    sealer_at: impl FnOnce(u64) -> Option<AccountId>,
+    skipped: impl FnOnce() -> Option<SkipTaken>,
     sealed: impl FnOnce() -> Option<std::collections::BTreeSet<AccountId>>,
 ) -> bool {
-    if taken.is_some_and(|taken| taken.0 != release) {
+    let Some(sealer) = sealer else { return true };
+    let another = taken.is_some_and(|taken| {
+        !taken.later_turn
+            && own.is_some_and(|own| taken.candidates.is_disjoint(own))
+            && sealer_at(taken.seq) == Some(sealer)
+            && !skipped().is_some_and(|skip| skip.turn == taken.turn && skip.key == sealer)
+    });
+    if another {
         return false;
     }
-    let Some(sealer) = sealer else { return true };
     sealed().is_none_or(|sealed| sealed.contains(&sealer))
 }
 
