@@ -525,7 +525,18 @@ every key the vault checks then must already be in the replacement's store.
    rule out a replacement built from other code, such as a verifier that accepts every signature, and the flipped
    and forged signatures catch one that accepts what no key made.
 
-6. **Schedule the repoint,** as
+6. **Check the epoch in force again, then schedule the repoint.** A `setSigner` scheduled after step 2 may have
+   executed since, and its installer, finding no pending repoint, deployed its key into `$PQ_KEY_STORE` alone.
+   Read the epoch's key id again and check that `$NEW_PQ_KEY_STORE` holds its blob:
+
+   ```shell
+   KEY_ID=$(cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC)
+   cast call $NEW_PQ_KEY_STORE 'blobs(bytes32)(address,address,bytes32,bytes32)' $KEY_ID --rpc-url $RPC
+   ```
+
+   The second command prints two nonzero addresses. If it prints zero addresses, or `$KEY_ID` is not the id step 4
+   deployed, deploy and check that key in `$NEW_PQ_KEY_STORE` as step 4 and step 5's key check do, and run step 5's
+   last check again on the next checkpoint, under `$KEY_ID`. Then schedule the repoint, as
    [Calling a contract through the timelock](#calling-a-contract-through-the-timelock) describes:
 
    ```shell
@@ -537,8 +548,9 @@ every key the vault checks then must already be in the replacement's store.
    `setPqVerifier` reverts with `ZeroAddress` for an address with no code.
 
 7. **Before the executor runs it,** list the pending calls again, as step 2 does, and deploy and check in
-   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Then
-   execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
+   `$NEW_PQ_KEY_STORE` the key of any `setSigner` scheduled since, as step 4 and step 5's key check do. Read the
+   epoch's key id again too and check its blob in `$NEW_PQ_KEY_STORE`, as step 6 does, for a `setSigner` that
+   executed since. Then execute. Once it has executed, `cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC` prints
    `$NEW_PQ_VERIFIER`, the next post succeeds, and `latestSeq()` rises. Set `PQ_VERIFIER` and `PQ_KEY_STORE` to
    the replacement's.
 
