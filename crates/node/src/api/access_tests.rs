@@ -89,9 +89,9 @@ async fn a_pending_deposit_admits_the_signed_declaration_that_credits_it_and_hea
     let client = key(1);
     let account = eip712::address(client.verifying_key());
     let unsigned = json!({"account":account,"class":"professional"});
-    let before = node.entries().len();
+    let before = node.commands();
     assert_eq!(node.post("/v1/eligibility", unsigned).await.0, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(node.entries().len(), before);
+    assert_eq!(node.commands(), before);
     assert!(node.source.lock().unwrap().requests.is_empty());
     let pending = node.post("/v1/dev/deposit", json!({"account":account,"amount":"100000"})).await.1;
     assert_eq!(pending[0]["type"], "deposit_pending");
@@ -171,9 +171,9 @@ async fn account_sanctions_and_bad_source_signatures_fail_closed_without_a_bogus
     assert_eq!(refused[0]["reason"]["reason"], "source_invalid");
     let mut forged = order(&key(2), 3);
     forged["account"] = json!(account);
-    let (entries, queries) = (node.entries().len(), node.source.lock().unwrap().requests.len());
+    let (entries, queries) = (node.commands(), node.source.lock().unwrap().requests.len());
     assert_eq!(node.post("/v1/orders", forged).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(node.entries().len(), entries);
+    assert_eq!(node.commands(), entries);
     assert_eq!(node.source.lock().unwrap().requests.len(), queries);
     assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 3);
 }
@@ -437,6 +437,12 @@ impl Node {
 
     fn entries(&self) -> Vec<LogEntry> {
         log_entries(&self.dir)
+    }
+
+    /// The commands the node's log holds: what a refused request leaves as it was, whatever else the sequencer appends
+    /// meanwhile: a `pq` seal and its `signer` and `mac`, or a checkpoint.
+    fn commands(&self) -> usize {
+        crate::test_support::logged_commands(&self.dir)
     }
 
     /// Credits 100000 to `client`'s account the way a new client is onboarded: its own deposit, screened

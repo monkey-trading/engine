@@ -162,14 +162,14 @@ async fn an_elected_published_key_signs_nothing_on_a_real_enclave() {
             node.state.attestation = Arc::new(attestation);
         }
         let request = sign(&published, &node.state.operator, reduce_only(Some(1)), 0, after_the_notice() + 60_000);
-        let logged = node.entries().len();
+        let logged = node.commands();
         let (status, body) = node.post("/v1/admin", serde_json::to_value(&request).unwrap()).await;
         if real {
             assert_eq!(
                 (status, body["error"].as_str()),
                 (StatusCode::UNAUTHORIZED, Some("signed by a published test key"))
             );
-            assert_eq!(node.entries().len(), logged);
+            assert_eq!(node.commands(), logged);
         } else {
             // A mock enclave takes the published key the election named.
             assert_eq!(status, StatusCode::OK);

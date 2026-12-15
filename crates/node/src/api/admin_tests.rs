@@ -92,12 +92,12 @@ async fn a_rotated_key_reaches_the_log_only_once_its_notice_has_run_and_the_old_
     let early = sign(&next, &node.state.operator, reduce_only(Some(1)), 0, NOW + 60_000);
     let stranger =
         sign(&SigningKey::from_slice(&[7; 32]).unwrap(), &node.state.operator, reduce_only(Some(1)), 0, NOW + 60_000);
-    let logged = node.entries().len();
+    let logged = node.commands();
     for req in [&early, &stranger] {
         let (status, body) = node.post("/v1/admin", serde_json::to_value(req).unwrap()).await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
     }
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 
     // After the notice the log's operator is the new key: it applies, and the old key is refused
     // before the log.
@@ -113,10 +113,10 @@ async fn a_rotated_key_reaches_the_log_only_once_its_notice_has_run_and_the_old_
         (StatusCode::OK, Some(serde_json::json!({ "type": "admin_applied" })))
     );
     let old = node.sign(1, reduce_only(Some(2)), expires_at);
-    let logged = node.entries().len();
+    let logged = node.commands();
     let (status, body) = node.post("/v1/admin", serde_json::to_value(&old).unwrap()).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -125,7 +125,7 @@ async fn a_rotation_to_a_published_test_key_is_refused_before_the_log_under_real
     // The dev operator's key is one the repository publishes; rotating to it would hand a real enclave
     // an operator key anyone can read.
     let published = AdminCommand::RotateOperator { address: node.state.operator.address, pq_key_id: None };
-    let logged = node.entries().len();
+    let logged = node.commands();
     let mut real = (*node.state.attestation).clone();
     real.provider = "tdx".into();
     node.state.attestation = Arc::new(real);
@@ -135,7 +135,7 @@ async fn a_rotation_to_a_published_test_key_is_refused_before_the_log_under_real
         (status, body["error"].as_str()),
         (StatusCode::BAD_REQUEST, Some("the operator may not rotate to a published test key"))
     );
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
     // The mock enclave leaves it to the engine, which refuses its own key.
     let mock = Node::start_on("rotation-published-mock", true).await;
     let (status, events) =
@@ -154,12 +154,12 @@ async fn an_admin_request_the_operator_did_not_sign_stays_out_of_the_log() {
     altered.command = reduce_only(None);
     let elsewhere = Operator { chain_id: 1, ..node.state.operator };
     let other_chain = sign(&SigningKey::from_slice(&DEV_KEY).unwrap(), &elsewhere, reduce_only(None), 0, expires_at);
-    let logged = node.entries().len();
+    let logged = node.commands();
     for req in [forged, altered, other_chain] {
         let (status, body) = node.post("/v1/admin", serde_json::to_value(&req).unwrap()).await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
     }
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -239,13 +239,13 @@ async fn a_command_only_the_node_sequences_is_refused_before_the_log() {
         AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST },
         AdminCommand::ActivateCustodyFinality { version: ProtocolVersion::LATEST, legacy_deposits: vec![] },
     ];
-    let logged = node.entries().len();
+    let logged = node.commands();
     for command in node_only {
         let req = node.sign(0, command, NOW + 60_000);
         let (status, body) = node.post("/v1/admin", serde_json::to_value(&req).unwrap()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -406,6 +406,12 @@ impl Node {
     /// Every entry of the node's log, as flushed so far.
     fn entries(&self) -> Vec<LogEntry> {
         log_entries(&self.dir)
+    }
+
+    /// The commands the node's log holds: what a refused request leaves as it was, whatever else the sequencer appends
+    /// meanwhile: a `pq` seal and its `signer` and `mac`, or a checkpoint.
+    fn commands(&self) -> usize {
+        crate::test_support::logged_commands(&self.dir)
     }
 
     /// The status and JSON body of a POST of `body` to `path`.

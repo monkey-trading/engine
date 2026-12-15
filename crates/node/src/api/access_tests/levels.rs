@@ -139,11 +139,11 @@ async fn an_order_naming_levels_is_signed_over_them_and_the_account_read_shows_t
     let named = levels(Some("102000"), Some("98000"));
 
     // A level altered after signing fails the signature, so the order never reaches the log.
-    let before = node.entries().len();
+    let before = node.commands();
     let mut altered = signed_order(&node, &client, BTC, Side::Buy, "1", market("100000"), named).await;
     altered["stop_loss"] = json!("99000");
     assert_eq!(node.post("/v1/orders", altered).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(node.entries().len(), before);
+    assert_eq!(node.commands(), before);
 
     let (status, events) = order(&node, &client, BTC, Side::Buy, "1", market("100000"), named).await;
     assert_eq!(status, StatusCode::OK, "{events}");
@@ -213,7 +213,7 @@ async fn levels_requests_are_refused_for_a_stale_nonce_a_forged_or_altered_signa
     let (client, stranger) = (key(0x74), key(0x75));
     node.onboard(&client).await;
     let named = levels(None, Some("98000"));
-    let (entries, screened) = (node.entries().len(), node.source.lock().unwrap().requests.len());
+    let (entries, screened) = (node.commands(), node.source.lock().unwrap().requests.len());
 
     let (status, body) =
         node.post("/v1/positions/levels", levels_body(&client, &client, 7, NOW + 60_000, BTC, named)).await;
@@ -228,7 +228,7 @@ async fn levels_requests_are_refused_for_a_stale_nonce_a_forged_or_altered_signa
         node.post("/v1/positions/levels", levels_body(&stranger, &stranger, 0, NOW + 60_000, BTC, named)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("account has never been credited")));
 
-    assert_eq!(node.entries().len(), entries, "none of them reached the log");
+    assert_eq!(node.commands(), entries, "none of them reached the log");
     assert_eq!(node.source.lock().unwrap().requests.len(), screened, "none of them was screened");
 }
 
@@ -239,7 +239,7 @@ async fn a_guaranteed_stop_named_with_a_trail_is_refused_before_admission_on_bot
     let id = eip712::address(client.verifying_key());
     node.onboard(&client).await;
     let both = PositionLevels { trail: Some(engine_core::levels::Trail::named(100)), ..guaranteed("98000") };
-    let (entries, screened) = (node.entries().len(), node.source.lock().unwrap().requests.len());
+    let (entries, screened) = (node.commands(), node.source.lock().unwrap().requests.len());
     let nonce = node.get(&format!("/v1/accounts/{id}/nonce")).await["next_nonce"].clone();
 
     let (status, body) = order(&node, &client, BTC, Side::Buy, "1", market("100000"), both).await;
@@ -253,7 +253,7 @@ async fn a_guaranteed_stop_named_with_a_trail_is_refused_before_admission_on_bot
         (StatusCode::BAD_REQUEST, Some("a guaranteed stop needs a stop loss and no trail"))
     );
 
-    assert_eq!(node.entries().len(), entries, "neither reached the log");
+    assert_eq!(node.commands(), entries, "neither reached the log");
     assert_eq!(node.source.lock().unwrap().requests.len(), screened, "neither was screened");
     assert_eq!(node.get(&format!("/v1/accounts/{id}/nonce")).await["next_nonce"], nonce, "neither used a nonce");
 }

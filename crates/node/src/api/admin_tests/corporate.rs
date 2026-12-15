@@ -27,7 +27,7 @@ async fn corporate_action_signatures_cover_the_required_rate_and_calendar_bounda
         },
     };
     let signed = node.sign(0, AdminCommand::ScheduleCorporateAction(action), NOW + 60_000);
-    let count = node.entries().len();
+    let count = node.commands();
     let mut rate = serde_json::to_value(&signed).unwrap();
     rate["command"]["adjustment"]["withholding_rate"] = serde_json::json!("0");
     let mut boundary = serde_json::to_value(&signed).unwrap();
@@ -47,7 +47,7 @@ async fn corporate_action_signatures_cover_the_required_rate_and_calendar_bounda
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert!(std::str::from_utf8(&body).unwrap().contains("withholding_rate"));
-    assert_eq!(node.entries().len(), count, "unverified or incomplete instructions stay out of the log");
+    assert_eq!(node.commands(), count, "unverified or incomplete instructions stay out of the log");
 }
 
 #[tokio::test]

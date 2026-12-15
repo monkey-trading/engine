@@ -364,7 +364,7 @@ async fn a_subscription_naming_the_whole_claim_is_refused_before_it_spends_a_non
     fund(&node, &client, 5_000).await;
     node.forget_decisions();
     let nonce = node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap();
-    let (screened, logged) = (node.source.lock().unwrap().requests.len(), node.entries().len());
+    let (screened, logged) = (node.source.lock().unwrap().requests.len(), node.commands());
     let signed = |whole: bool| {
         let mut request = NotesRequest { account, amount: Fixed::from_int(1_000), whole, auth: None };
         let expires_at = node.clock.now_ms() + 60_000;
@@ -378,7 +378,7 @@ async fn a_subscription_naming_the_whole_claim_is_refused_before_it_spends_a_non
         (StatusCode::BAD_REQUEST, Some("a subscription names its amount, not the whole claim"))
     );
     assert_eq!(node.source.lock().unwrap().requests.len(), screened, "no screening request");
-    assert_eq!(node.entries().len(), logged, "no command reached the log");
+    assert_eq!(node.commands(), logged, "no command reached the log");
     assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), nonce);
     let (status, events) = node.post("/v1/notes/subscribe", signed(false)).await;
     assert_eq!((status, events[0]["type"].as_str()), (StatusCode::OK, Some("notes_subscribed")), "{events}");

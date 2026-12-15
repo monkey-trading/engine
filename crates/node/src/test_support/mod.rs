@@ -23,7 +23,7 @@ pub use dev_config::{dev_config, dev_config_with_binaries, dev_config_with_fixtu
 pub use events::every_event;
 pub use journal::{
     assert_checkpoints_follow_their_signers_commands, end_with_mac, final_checkpoint, forge_command, is_journal,
-    last_written, sealed_ticks, without_journal,
+    last_written, logged_commands, sealed_ticks, without_journal,
 };
 pub use operator::{
     DEV_PQ_PASSPHRASE, classical_dev_operator, classical_operator, classical_operator_env, dev_operator_env,

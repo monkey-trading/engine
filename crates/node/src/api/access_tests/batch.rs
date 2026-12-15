@@ -93,7 +93,7 @@ async fn batch_requests_are_refused_for_a_stale_nonce_a_forged_signature_and_a_s
     let node = Node::start("batch-refusals", true).await;
     let (account, stranger) = (key(1), key(8));
     node.onboard(&account).await;
-    let before = node.entries().len();
+    let before = node.commands();
 
     let (status, body) = node.post("/v1/orders/cancel-all", cancel_all(&account, &account, 7)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("invalid nonce")));
@@ -114,7 +114,7 @@ async fn batch_requests_are_refused_for_a_stale_nonce_a_forged_signature_and_a_s
     let mut altered = close_all(&account, &account, 1, &[1], 100000);
     altered["closes"][0]["quoted"] = json!("1");
     assert_eq!(node.post("/v1/positions/close-all", altered).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(node.entries().len(), before, "none of them reached the log");
+    assert_eq!(node.commands(), before, "none of them reached the log");
 }
 
 #[tokio::test]

@@ -10,12 +10,12 @@ async fn a_rotation_naming_an_ml_dsa_key_stays_out_of_a_log_recording_no_id() {
     let next = SigningKey::from_slice(&[0x55; 32]).unwrap();
     let address = engine_core::eip712::address(next.verifying_key());
     let pq_key_id = Some(crate::admin::PqKey::twin(&next).public_key().key_id());
-    let logged = node.entries().len();
+    let logged = node.commands();
     let pair = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id }, NOW + 60_000);
     let (status, body) = node.post("/v1/admin", serde_json::to_value(&pair).unwrap()).await;
     let refused = Some(crate::api::admin::PAIR_ROTATION_TOO_EARLY);
     assert_eq!((status, body["error"].as_str()), (StatusCode::BAD_REQUEST, refused));
-    assert_eq!(node.entries().len(), logged, "the request entered the log");
+    assert_eq!(node.commands(), logged, "the request entered the log");
     // The address alone rotates, on the nonce the refusal left unspent.
     let alone = node.sign(0, AdminCommand::RotateOperator { address, pq_key_id: None }, NOW + 60_000);
     let (status, events) = node.post("/v1/admin", serde_json::to_value(&alone).unwrap()).await;

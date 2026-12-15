@@ -276,7 +276,9 @@ fn stopped_mid_catch_up(name: &str, stop: fn(&crate::log_heads::FreezeLatch, &cr
     // — genesis, the pre-freeze deposit, the first tick — is durable and stands.
     seq.stamp_once(tick_at, Command::Tick).unwrap();
     seq.flush().unwrap();
-    let before = log_entries(&dir).len();
+    // A seal asked for before the stop, over a command already logged, may still be appended with its MAC.
+    let entries = || crate::test_support::without_journal(log_entries(&dir));
+    let before = entries().len();
     // The poster detects the rollback, or the fence closes, while the request is mid-catch-up.
     stop(&freeze, &gate);
     let events = seq.stamp(ts, crate::test_support::deposit(50, "dep-1")).unwrap();
@@ -285,9 +287,5 @@ fn stopped_mid_catch_up(name: &str, stop: fn(&crate::log_heads::FreezeLatch, &cr
     // stopped logs nothing.
     assert!(seq.stamp_once(tick_at, Command::Tick).unwrap().is_empty(), "stamp_once refuses while stopped");
     seq.flush().unwrap();
-    assert_eq!(
-        log_entries(&dir).len(),
-        before,
-        "no later catch-up tick and no command the stopped request carried are logged"
-    );
+    assert_eq!(entries().len(), before, "no later catch-up tick and no command the stopped request carried are logged");
 }
