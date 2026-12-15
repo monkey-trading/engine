@@ -29,7 +29,7 @@ pub(super) async fn stop_a_past_its_clean_seal(seats: &mut [Seat]) -> anyhow::Re
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         seats[0].signal("STOP").await?;
-        settled(&copies).await;
+        settled(&copies, deadline).await;
         if tails_past_every_clean_seal(&copies) {
             return Ok(());
         }
@@ -42,12 +42,12 @@ pub(super) async fn stop_a_past_its_clean_seal(seats: &mut [Seat]) -> anyhow::Re
     }
 }
 
-/// Waits until the copies in `copies` have held still for a second: longer than a member's writer takes to sync what
-/// its stream took.
-async fn settled(copies: &[PathBuf]) {
+/// Waits until the copies in `copies` have held still for a second, longer than a member's writer takes to sync what
+/// its stream took, or `deadline` passes.
+async fn settled(copies: &[PathBuf], deadline: Instant) {
     let ends = || copies.iter().map(|dir| copy_end(dir)).collect::<Vec<_>>();
     let (mut seen, mut since) = (ends(), Instant::now());
-    while since.elapsed() < Duration::from_secs(1) {
+    while since.elapsed() < Duration::from_secs(1) && Instant::now() < deadline {
         sleep(Duration::from_millis(50)).await;
         let now = ends();
         if now != seen {
