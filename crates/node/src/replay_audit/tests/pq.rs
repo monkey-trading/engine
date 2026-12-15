@@ -89,6 +89,69 @@ async fn an_epoch_with_no_pq_key_checks_ecdsa_alone() {
     assert!(report.to_string().ends_with("the epoch holds no PQ key; ECDSA alone"), "{report}");
 }
 
+/// An address that held an epoch with no PQ key and one with a key has each checkpoint the vault took held to the
+/// epoch the vault recorded it under: one taken under the keyed epoch refuses the replay with its half stripped or
+/// another entry's, and one taken under the epoch with no key checks ECDSA alone.
+#[tokio::test]
+async fn a_checkpoint_is_held_to_the_epoch_the_vault_recorded_it_under() {
+    let second = Fixture::new("audit-pq-recorded-seq").parent().seq;
+    let cases: [(&str, u64, Tamper, Option<String>); 3] = [
+        (
+            "keyed-stripped",
+            3,
+            |entries| checkpoints(entries).pop().unwrap().pq_signature = None,
+            Some(format!("the checkpoint at seq {second} carries no ML-DSA half")),
+        ),
+        (
+            "keyed-swapped",
+            3,
+            |entries| {
+                let payout = payouts(entries).pop().unwrap().pq_signature.clone();
+                checkpoints(entries).pop().unwrap().pq_signature = payout;
+            },
+            Some(format!("the checkpoint at seq {second}'s ML-DSA half does not verify")),
+        ),
+        ("unkeyed-stripped", 2, |entries| checkpoints(entries).pop().unwrap().pq_signature = None, None),
+    ];
+    for (case, recorded, tamper, refusal) in cases {
+        let mut fixture = Fixture::new(&format!("audit-pq-recorded-{case}"));
+        // The current key's address holds epoch 2, which a promotion began, and epoch 3, which installed its key.
+        fixture.chain.epochs.lock().unwrap().insert(3, fixture.signer());
+        fixture.chain.pq_ids.lock().unwrap().extend([(2, [0; 32]), (3, key_id(&fixture.current))]);
+        fixture.chain.at.lifecycle.as_mut().unwrap().signer_epoch = 3;
+        fixture.chain.accepted.lock().unwrap().get_mut(&second).unwrap().signer_epoch = recorded;
+        let mut entries = fixture.entries.clone();
+        tamper(&mut entries);
+        write_file(&fixture.path, &entries);
+        match refusal {
+            Some(refusal) => {
+                let refused = check(&fixture).await.unwrap_err();
+                assert!(refused.to_string().contains(&refusal), "{case}: {refused:#}");
+            }
+            None => {
+                let report = check(&fixture).await.unwrap();
+                let newest = Newest { seq: second, epochs: vec![2], verdict: Verdict::NoPqKey };
+                assert_eq!(report.newest, Some(newest), "{case}");
+            }
+        }
+    }
+}
+
+/// Epochs whose PQ key ids differ are narrowed to the one the vault recorded a checkpoint under, else to those no
+/// earlier than its parent's, and left as they are by a record that leaves none of them.
+#[test]
+fn a_checkpoints_epochs_are_narrowed_by_the_vaults_record() {
+    let a = AccountId([0xa; 20]);
+    let rows = BTreeMap::from([(1, (a, [1; 32])), (2, (a, [0; 32])), (3, (a, [1; 32])), (4, (a, [4; 32]))]);
+    let epochs = Epochs { rows, current: 4, accepted: Some(10) };
+    assert!(epochs.mixed(&[1, 2]) && epochs.mixed(&[3, 4]));
+    assert!(!epochs.mixed(&[1, 3]), "two epochs of one key id check alike");
+    assert_eq!(pq::narrow(vec![1, 2, 3, 4], 3, 0), vec![3], "the epoch the vault took it under");
+    assert_eq!(pq::narrow(vec![1, 2, 3, 4], 0, 3), vec![3, 4], "none earlier than its parent's");
+    assert_eq!(pq::narrow(vec![1, 2], 0, 3), vec![1, 2], "a record that leaves none");
+    assert_eq!(pq::narrow(vec![1, 2], 0, 0), vec![1, 2], "no record of it or a parent");
+}
+
 /// A `--pq-key` that no epoch of the `--signer` holds is refused rather than leaving every half unchecked.
 #[tokio::test]
 async fn a_key_no_epoch_of_the_signer_holds_is_refused() {

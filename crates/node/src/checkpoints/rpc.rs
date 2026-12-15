@@ -332,6 +332,10 @@ impl CheckpointChain for CheckpointRpc {
         self.read_epoch_pq_ids(at, epochs).await
     }
 
+    async fn checkpoint_epochs(&self, at: &Observation, sequences: &[u64]) -> anyhow::Result<Vec<u64>> {
+        self.read_checkpoint_epochs(at, sequences).await
+    }
+
     async fn deposited_through(&self, at: &Observation, count: u64) -> anyhow::Result<engine_core::Fixed> {
         self.read_deposited_through(at, count).await
     }

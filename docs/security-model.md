@@ -2089,8 +2089,9 @@ pair holds while either half holds.
   verifies under the epoch's key, as [the vault's governance](#the-vaults-governance) describes. A
   trading server whose vault names its address with another key id serves only its attestation, under
   `signer_unregistered`, as it does for another address, until the timelock installs its pair. `engine replay --custody-config` with the signer's key from `--pq-key`
-  checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, refuses one that
-  fails or is missing, and reports the newest checkpoint's verdict.
+  checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, a checkpoint the
+  vault took under the epoch it recorded it under, refuses one that fails or is missing, and reports the
+  newest checkpoint's verdict.
 - **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every
   administrative instruction, every secrets bundle that the operator delivers, and every admission
   by the operator key that the log records carry an ML-DSA-65 signature beside the ECDSA one, and

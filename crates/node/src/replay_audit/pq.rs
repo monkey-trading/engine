@@ -3,7 +3,9 @@
 //! signs it (`signerPqAtEpoch`), with the key `--pq-key` names for the `--signer` and each key a `signer` entry
 //! of the log carries, which the id, its keccak-256, binds. A checkpoint the vault has not
 //! taken yet, past its finalized one, is checked under the epoch in force, as the vault will check it; an earlier
-//! one under the epochs of its signer's address; a payout under the epoch its authorization names. An entry an
+//! one under the epochs of its signer's address, and where their PQ key ids differ under the epoch the vault recorded
+//! it under (`checkpointEpochAt`), or, when it took none at its seq, those no earlier than its parent's; a payout
+//! under the epoch its authorization names. An entry an
 //! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
 //! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
 //! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone.
@@ -19,7 +21,7 @@ use engine_core::types::AccountId;
 use engine_wire::{PqPublicKey, Signer};
 use tracing::debug;
 
-use crate::checkpoints::{APPROVAL_PAGE_SIZE, CheckpointChain, View};
+use crate::checkpoints::{APPROVAL_PAGE_SIZE, CheckpointChain, Observation, View};
 use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry};
 use crate::sequencer::SignedWithdrawal;
 
@@ -96,6 +98,45 @@ impl Epochs {
         }
         self.rows.iter().filter(|(_, (at, _))| *at == signer).map(|(epoch, _)| *epoch).collect()
     }
+
+    /// Whether `epochs` hold PQ key ids that differ, so which of them signed an entry changes its verdict.
+    pub(super) fn mixed(&self, epochs: &[u64]) -> bool {
+        let ids: BTreeSet<_> = epochs.iter().filter_map(|epoch| self.rows.get(epoch).map(|(_, id)| id)).collect();
+        ids.len() > 1
+    }
+}
+
+/// Narrows `epochs`, those of one address a checkpoint may be signed under, by the vault's record: to `own`, the
+/// epoch the vault recorded the checkpoint under, which checked its halves when it took it; else, as the vault took
+/// the checkpoint's signed parent before the checkpoint was signed, to those no earlier than `parent`, the epoch it
+/// recorded the parent under. A record that leaves none of `epochs` leaves them as they are.
+pub(super) fn narrow(epochs: Vec<u64>, own: u64, parent: u64) -> Vec<u64> {
+    if own != 0 {
+        return vec![own];
+    }
+    let later: Vec<u64> = epochs.iter().copied().filter(|epoch| *epoch >= parent).collect();
+    if later.is_empty() { epochs } else { later }
+}
+
+/// The epochs the checkpoint `cp`, signed by `address`, is checked under: `Epochs::of_checkpoint`'s, and where their
+/// PQ key ids differ, those the vault's record of it and its parent at `at` narrows them to (`narrow`).
+/// Error cases:
+/// - the vault's record of the checkpoint or its parent cannot be read
+async fn checkpoint_epochs(
+    chain: &impl CheckpointChain,
+    (at, epochs): (&Observation, &Epochs),
+    cp: &Checkpoint,
+    address: AccountId,
+) -> anyhow::Result<Vec<u64>> {
+    let candidates = epochs.of_checkpoint(cp.seq, address);
+    if !epochs.mixed(&candidates) {
+        return Ok(candidates);
+    }
+    let parent = cp.parent.filter(|parent| parent.has_checkpoint).map(|parent| parent.seq);
+    let seqs: Vec<u64> = std::iter::once(cp.seq).chain(parent).collect();
+    let recorded = chain.checkpoint_epochs(at, &seqs).await?;
+    ensure!(recorded.len() == seqs.len(), "the vault answered another page");
+    Ok(narrow(candidates, recorded[0], recorded.get(1).copied().unwrap_or(0)))
 }
 
 /// Checks every v2 checkpoint entry and typed payout in the log at `path` against the vault's signer epochs at
@@ -111,7 +152,7 @@ pub(super) async fn check(
     domain: CheckpointDomain,
     (signer, key): (AccountId, &PqPublicKey),
 ) -> anyhow::Result<PqReport> {
-    let epochs = read_epochs(chain).await?;
+    let (at, epochs) = read_epochs(chain).await?;
     // An epoch a promotion began holds no key to hold `key` to.
     ensure!(
         epochs.rows.values().any(|(at, id)| *at == signer && [key.key_id(), [0; 32]].contains(id)),
@@ -130,7 +171,7 @@ pub(super) async fn check(
             Entry::Key(_) => continue,
             Entry::Checkpoint(cp) => {
                 let address: AccountId = cp.signer.parse().context("checkpoint signer")?;
-                let rows = epochs.of_checkpoint(cp.seq, address);
+                let rows = checkpoint_epochs(chain, (&at, &epochs), cp, address).await?;
                 let name = format!("the checkpoint at seq {}", cp.seq);
                 let digest = checkpoint_digest(cp, domain)?;
                 let found = verdict(&name, &select(&epochs, &rows, address)?, &keys, (address, digest), signed(cp))?;
@@ -162,10 +203,11 @@ pub(super) async fn check(
     Ok(report)
 }
 
-/// The vault's signer epochs, every one of them, with their signers and PQ key ids, at one finalized block.
+/// The vault's signer epochs, every one of them, with their signers and PQ key ids, at one finalized block, which
+/// it returns too.
 /// Error cases:
 /// - the observation, or a page of signers or ids, cannot be read
-async fn read_epochs(chain: &impl CheckpointChain) -> anyhow::Result<Epochs> {
+async fn read_epochs(chain: &impl CheckpointChain) -> anyhow::Result<(Observation, Epochs)> {
     let at = chain.observe(View::Finalized, &[]).await?;
     at.validate(&[])?;
     let evidence = at.lifecycle.as_ref().context("the vault's signer epochs need a pinned finalized block")?;
@@ -177,7 +219,9 @@ async fn read_epochs(chain: &impl CheckpointChain) -> anyhow::Result<Epochs> {
         ensure!(signers.len() == page.len() && ids.len() == page.len(), "the vault answered another page");
         rows.extend(page.iter().zip(signers.into_iter().zip(ids)).map(|(epoch, row)| (*epoch, row)));
     }
-    Ok(Epochs { rows, current: evidence.signer_epoch, accepted: at.state.checkpoint.as_ref().map(|(seq, _)| *seq) })
+    let accepted = at.state.checkpoint.as_ref().map(|(seq, _)| *seq);
+    let current = evidence.signer_epoch;
+    Ok((at, Epochs { rows, current, accepted }))
 }
 
 /// The ids of `epochs`, each of which must be `address`'s.

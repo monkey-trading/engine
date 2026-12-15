@@ -106,6 +106,14 @@ impl CheckpointChain for Chain {
         let ids = self.pq_ids.lock().unwrap();
         epochs.iter().map(|epoch| ids.get(epoch).copied().ok_or_else(|| anyhow::anyhow!("missing PQ key id"))).collect()
     }
+
+    async fn checkpoint_epochs(&self, at: &Observation, sequences: &[u64]) -> anyhow::Result<Vec<u64>> {
+        assert_eq!(at.view, View::Finalized);
+        assert!(sequences.len() <= APPROVAL_PAGE_SIZE);
+        assert_eq!(at.lifecycle.as_ref().unwrap().block_hash, self.at.lifecycle.as_ref().unwrap().block_hash);
+        let accepted = self.accepted.lock().unwrap();
+        Ok(sequences.iter().map(|seq| accepted.get(seq).map_or(0, |cp| cp.signer_epoch)).collect())
+    }
 }
 
 // ── Helpers ──
