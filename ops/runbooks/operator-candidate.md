@@ -1492,7 +1492,8 @@ A member that cannot rule out that it wrote the tail sets its log aside the same
 from the archive. That is a member that held the tail's key and cannot read the keys its release sealed (its log
 names the file in the warning `reading the keys this node sealed failed`), or cannot tell the tail was another
 member's: when the copy's latest `TurnTaken` is its own, or another key sealed it, or a promotion or skip of the
-turn to this member was mirrored after it, or a later turn began before the tail's end.
+turn to this member was mirrored after it, or this member took the turn by a skip (the record
+`<release>-<generation>.skip.json` beside its sealed keys), or a later turn began before the tail's end.
 
 1. Keep the set-aside log for the owner. Clients may have seen answers for the dropped commands.
 2. If the warning `reading the keys this node sealed failed` names a sealed key file, restore that file from the

@@ -2179,13 +2179,12 @@ pair holds while either half holds.
   aside as evidence and pages `superseded_tail_set_aside`. Handovers pass a turn's key from member to member, so a
   member that held it in an earlier turn cuts the tail quietly only when the copy shows it was another member's: its
   latest `TurnTaken` names another member, under the tail's key, with no promotion or skip of the turn to this member
-  mirrored since and no later turn begun by the tail's end. A member that cannot read the keys its release sealed, or the tail's
-  sealer, or cannot show the tail was another member's, takes it as its own and keeps it the same way. A member a
-  skip passed a turn to, whose own `TurnTaken` and the skip's mirror both come only once the skip is final, and that
-  fails before the mirror reaches its copy, while the skipped member's `TurnTaken` stands in the same turn, cuts its own
-  tail unrecorded, as the skipped member's. It reads only the keys its own release
-  sealed, so a replaced operator that comes back under another release cuts its tail as any other member does,
-  unrecorded. A promoted member whose copy, once cut, does not read back to the seal is refused under Critical
+  mirrored since and no later turn begun by the tail's end. A skip's mirror and its member's own `TurnTaken` reach the
+  log only once the skip is final, so a member a skip passes a turn to writes a record of it beside the keys it seals
+  for it, before its first command, and keeps a tail under that key in that turn by it. A member that cannot read the
+  keys its release sealed, or the tail's sealer, or cannot show the tail was another member's, takes it as its own and
+  keeps it the same way. It reads only the keys its own release sealed, so a replaced operator that comes back under
+  another release cuts its tail as any other member does, unrecorded. A promoted member whose copy, once cut, does not read back to the seal is refused under Critical
   `promotion_start_refused`. A promotion holds the outgoing signer to the identity its
   followers checked, never to what the copy alone shows: with its ML-DSA key checked, a copy holding none of its
   seals is refused, since a host could strip them, and a `signer` entry is no seal; with an identity checked that

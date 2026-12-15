@@ -436,3 +436,21 @@ fn a_binding_changes_the_report_data_by_each_of_its_fields() {
     }
     assert_ne!(crate::handover::bound_report_data(domain, &[6u8; 64], &binding), bound, "the request it binds");
 }
+
+/// A skip's keys are sealed after the record of the skip, naming its turn and their key; a draw's keys come with none.
+#[tokio::test]
+async fn a_skips_keys_are_sealed_after_the_record_of_the_skip() {
+    use crate::tee::sealing::MockSealer;
+    let dir = crate::test_support::scratch_dir("assigned-skip-record");
+    let release = Release { launch_digest: [0x5e; 48], config_sha256: [0xc1; 32] };
+    let sealer = MockSealer { launch_digest: release.launch_digest };
+    let binding = Binding { epoch: 2, turn: TURN, position: 3, generation: 9 };
+    let keys = KeySet::generate().unwrap();
+    let key = AccountId(keys.enclave_key().unwrap().address());
+    let drawn = Bound { binding: Some(binding), skip: false, assignments: None };
+    drawn.seal(&release, (&dir, &sealer), 8, KeySet::generate().unwrap()).await.unwrap();
+    assert_eq!(skip_taken::newest(&dir, &release), None, "a draw's keys");
+    let skipped = Bound { binding: Some(binding), skip: true, assignments: None };
+    skipped.seal(&release, (&dir, &sealer), binding.generation, keys).await.unwrap();
+    assert_eq!(skip_taken::newest(&dir, &release), Some(skip_taken::SkipTaken { turn: TURN, key }));
+}

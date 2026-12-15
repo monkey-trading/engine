@@ -16,6 +16,7 @@ use futures_util::future::BoxFuture;
 use tracing::{error, warn};
 
 use crate::custody::StandbyReader;
+use crate::handover::assigned::skip_taken::{self, SkipTaken};
 use crate::liveness::chain::{StoredHead, stored_head};
 use crate::log_check::own_candidates;
 use crate::node::member::standby::applies;
@@ -79,8 +80,9 @@ struct Final {
 
 /// Who may have written a copy's provisional tail, as its records say (`taken`), for `owns`.
 struct Taken {
-    /// The seq of the copy's latest `TurnTaken`.
+    /// The seq of the copy's latest `TurnTaken`, and the turn it names.
     seq: u64,
+    turn: u64,
     /// The members that may have sequenced from that `TurnTaken` through the tail's end: its own, and each the schedule
     /// promoted or skipped to after it, as the log mirrored them (`Takings::sequenced`).
     candidates: std::collections::BTreeSet<AccountId>,
@@ -155,7 +157,8 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
             let operator = cfg.operator().map(|operator| operator.address);
             let own = replica.zip(operator.ok()).map(|(replica, operator)| own_candidates(replica.engine(), operator));
             let seal = |seq| sealer_at(&cfg.node.log_dir, seq);
-            owns(replica.and_then(LiveReplay::tip_sealer), records, own.as_ref(), seal, sealed)
+            let skipped = || cfg.tee.sealing.as_ref().and_then(|sealing| skip_taken::newest(&sealing.dir, &release));
+            owns(replica.and_then(LiveReplay::tip_sealer), records, own.as_ref(), seal, skipped, sealed)
         };
         if let Some(seq) = self.provisional.cut(&cfg.node.log_dir, operator.enclave, verified, own) {
             *follower = None;
@@ -270,15 +273,17 @@ fn sealer_at(dir: &Path, seq: u64) -> Option<AccountId> {
 /// when no `TurnTaken` names who held the turn then.
 fn taken(takings: &crate::log_check::Takings, tip: u64) -> Option<Taken> {
     let (seq, _) = takings.last()?;
-    let candidates = takings.sequenced(None, tip)?.candidates;
-    Some(Taken { seq, candidates, later_turn: takings.began_by(tip) > takings.began_by(seq) })
+    let sequencers = takings.sequenced(None, tip)?;
+    let (turn, candidates) = (sequencers.in_office.0, sequencers.candidates);
+    Some(Taken { seq, turn, candidates, later_turn: takings.began_by(tip) > takings.began_by(seq) })
 }
 
 /// Whether the copy's provisional tail is this node's own writes as the operator: its sealer, `sealer` as the replica
 /// holds it, is one of the keys this node sealed (`sealed`), unless `taken` shows another member's turn under that
 /// same key: the copy's latest `TurnTaken`, sealed by it (read through `sealer_at`), names none of this node's
-/// candidates, `own` when known, nor does any promotion or skip mirrored after it, and no later turn had begun by the
-/// tail's end.
+/// candidates, `own` when known, nor does any promotion or skip mirrored after it, nor the skip that passed this member
+/// that turn under that key, as the record beside its keys tells (`skipped`, a skip's mirror reaching the log only once
+/// it is final), and no later turn had begun by the tail's end.
 /// Handovers pass a turn's keys from member to member, so a member that held them in an earlier turn holds the same
 /// address, and such a turn's commands are its own member's; a key a promotion put in office past that `TurnTaken` is
 /// the promoted member's alone, and a turn reassigned since, or begun after it, has a member this cannot name. A
@@ -288,6 +293,7 @@ fn owns(
     taken: Option<Taken>,
     own: Option<&std::collections::BTreeSet<AccountId>>,
     sealer_at: impl FnOnce(u64) -> Option<AccountId>,
+    skipped: impl FnOnce() -> Option<SkipTaken>,
     sealed: impl FnOnce() -> Option<std::collections::BTreeSet<AccountId>>,
 ) -> bool {
     let Some(sealer) = sealer else { return true };
@@ -295,6 +301,7 @@ fn owns(
         !taken.later_turn
             && own.is_some_and(|own| taken.candidates.is_disjoint(own))
             && sealer_at(taken.seq) == Some(sealer)
+            && !skipped().is_some_and(|skip| skip.turn == taken.turn && skip.key == sealer)
     });
     if another {
         return false;
