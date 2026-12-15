@@ -31,6 +31,12 @@ pub fn without_journal(entries: Vec<LogEntry>) -> Vec<LogEntry> {
     entries.into_iter().filter(|entry| !is_journal(entry)).collect()
 }
 
+/// The number of commands the log in `dir` holds.
+pub fn logged_commands(dir: &std::path::Path) -> usize {
+    let entries = crate::test_support::log_entries(dir);
+    entries.iter().filter(|entry| matches!(entry, LogEntry::Command(_))).count()
+}
+
 /// The last of `entries` other than a journal entry: what a batch wrote before the `mac` that ends it.
 pub fn last_written(entries: &[LogEntry]) -> Option<&LogEntry> {
     entries.iter().rev().find(|entry| !is_journal(entry))

@@ -142,22 +142,22 @@ async fn an_unsigned_request_is_refused_before_it_is_sequenced() {
         ("/v1/orders/cancel-all", serde_json::json!({ "account": account })),
         ("/v1/positions/close-all", serde_json::json!({ "account": account, "closes": [] })),
     ];
-    let logged = node.entries().len();
+    let logged = node.commands();
     for (path, body) in requests {
         let (status, body) = node.post(path, body).await;
         assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("missing signature")), "{path}");
     }
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
 async fn a_signed_request_from_an_account_never_credited_stays_out_of_the_log() {
     let node = Node::start("uncredited", signed()).await;
     let stranger = SigningKey::from_slice(&[9; 32]).unwrap();
-    let logged = node.entries().len();
+    let logged = node.commands();
     let (status, body) = node.post("/v1/orders", signed_order(&stranger, 0, "0.1")).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("account has never been credited")));
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -165,11 +165,11 @@ async fn an_expired_request_stays_out_of_the_log_and_a_too_far_one_uses_its_nonc
     let node = Node::start("expiry", signed()).await;
     let client = SigningKey::from_slice(&[1; 32]).unwrap();
     node.fund(&client).await;
-    let logged = node.entries().len();
+    let logged = node.commands();
     let (status, body) = node.post("/v1/orders", signed_order_until(&client, 0, "0.1", NOW - 1)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().starts_with("request expired"), "{body}");
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 
     // Refused by the engine, which uses the nonce, so the request can never run once its expiry
     // comes within the bound.
@@ -186,11 +186,11 @@ async fn a_request_expired_by_the_clock_stays_out_of_the_log_though_sequenced_ti
     let node = Node::start_with_clock("clock", signed(), Arc::new(TestClock::at(NOW + 60_001))).await;
     let client = SigningKey::from_slice(&[1; 32]).unwrap();
     node.fund(&client).await;
-    let logged = node.entries().len();
+    let logged = node.commands();
     let (status, body) = node.post("/v1/orders", signed_order(&client, 0, "0.1")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().starts_with("request expired"), "{body}");
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -200,11 +200,11 @@ async fn a_request_expired_by_sequenced_time_stays_out_of_the_log_though_the_clo
     let client = SigningKey::from_slice(&[1; 32]).unwrap();
     node.fund(&client).await;
     let last_sequenced = node.state.query(|e| e.now()).await.expect("the sequencer is running");
-    let logged = node.entries().len();
+    let logged = node.commands();
     let (status, body) = node.post("/v1/orders", signed_order_until(&client, 0, "0.1", last_sequenced - 1)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().starts_with("request expired"), "{body}");
-    assert_eq!(node.entries().len(), logged);
+    assert_eq!(node.commands(), logged);
 }
 
 #[tokio::test]
@@ -420,6 +420,12 @@ impl Node {
     /// Every entry of the node's log, as flushed so far.
     fn entries(&self) -> Vec<LogEntry> {
         log_entries(&self.dir)
+    }
+
+    /// The commands the node's log holds: what a refused request leaves as it was, whatever the sequencer appends
+    /// beside them meanwhile, as the `pq` seal it asks for once the log has been quiet a second.
+    fn commands(&self) -> usize {
+        crate::test_support::logged_commands(&self.dir)
     }
 
     /// Credits `client`'s account through the dev deposit and prices BTC at 100000.

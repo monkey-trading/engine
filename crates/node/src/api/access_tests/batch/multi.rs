@@ -158,14 +158,14 @@ async fn the_preview_prices_the_legs_the_order_fills_and_moves_nothing() {
     let id = eip712::address(account.verifying_key());
     node.onboard(&account).await;
     price(&node, 2, "3000").await;
-    let entries = node.entries().len();
+    let entries = node.commands();
     let preview = node.get(&format!("/v1/accounts/{id}/preview/multi?legs=1:buy:0.05,2:sell:1")).await;
     assert_eq!(preview["account"], json!(id), "{preview}");
     assert!(preview["refused"].is_null(), "{preview}");
     let priced: Vec<_> =
         preview["legs"].as_array().unwrap().iter().map(|leg| leg["market"].as_u64().unwrap()).collect();
     assert_eq!(priced, [1, 2], "{preview}");
-    assert_eq!(node.entries().len(), entries, "a preview logs nothing");
+    assert_eq!(node.commands(), entries, "a preview logs nothing");
 
     let nonce = next_nonce(&node, &account).await;
     let (_, events) = node.post("/v1/orders/multi", multi(&account, &account, nonce, pair(), false)).await;
