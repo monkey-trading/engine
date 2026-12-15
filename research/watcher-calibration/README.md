@@ -123,11 +123,12 @@ each unless the row says otherwise:
   minutes, beside a proof's 3. The published trades a voter checks are fetched during the vote's 24 hours, so their
   outage delays no challenge. This holds for crypto, whose venues a watcher can record. The other classes' watchers
   would take the trading server's vendors, a shared path, until each has a source apart from them.
-- **A venue's own outage is the case left open.** A quote logged while its venue is down has no reference trade, so
-  the vote on it ends inconclusive however soon the challenge lands. Failing a quote that sits in a gap of a minute or
-  more in its source's published trades would make it evidence. In the hours recorded the longest honest gap was
-  32.4 seconds (Kraken, ETH-USD) and Coinbase's 15.8, so a minute leaves room, but a venue that keeps its book up while
-  it stops matching would fail honest quotes under such a rule. The week's recording and the owner decide it.
+- **A quote logged while its venue is down stays inconclusive, as the owner decided.** It has no reference trade, so
+  a vote on it ends inconclusive however soon the challenge lands, and no rule fails a quote for sitting in a gap in
+  its source's published trades. A rule failing quotes in gaps of a minute or more had room on the hours recorded,
+  whose longest honest gap was 32.4 seconds (Kraken, ETH-USD) and Coinbase's 15.8, but a venue that keeps its book up
+  while it stops matching would fail honest quotes under it. A signer can therefore skew a quote its venue's outage
+  hides, and the window's price rows count a challenge of one as landing, not as striking.
 - **A watcher's independence is what counts.** Watchers that share one chain provider are blind together while it
   is down, and an attacker that reads the provider's status page posts as its outage starts. Each watcher failing
   over across three providers removes that. The same holds for hosting.
@@ -211,7 +212,7 @@ trade range within each window, in bps, and how often the window held no trade:
   hours. The hours since the last save have none yet, so the rule's empty windows, 53% to 64% so far, measure the
   schedule, not the venue.
 - **The longest honest gap in the published trades** was 6.1 seconds on Coinbase's BTC-USD and 32.4 on Kraken's
-  ETH-USD, over the three hours (`report.md`), which bears on the open rule for a venue's own outage above.
+  ETH-USD, over the three hours (`report.md`).
 - **The hourly fill test.** At each logged command's stamp, the index's distance from the mean of both venues' trades
   within 10 seconds has a standard deviation of 1.16 bps on BTC-USD, 1.52 on ETH-USD and 1.77 on SOL-USD, and its
   size averages 0.89, 1.05 and 1.29 bps over the honest hours. The test takes that size over an hour's fills, weighted
@@ -279,7 +280,7 @@ quiet month, picking at each step the challenge that costs least an hour, which 
   the proposed 80%, against 449 for lost ones. A forfeit of 80%, $80k of the price bond, covers the house's $76k loss
   over one 24-hour hold at the low distributions, as each bond covers its kind's. The cost falls on an honest watcher
   too: one that challenges a false quote in a window with no trade forfeits 80% of its bond, so the signer gains by
-  skewing quotes there, 0.31% of quotes at most under the proposed rule, until a rule decides them.
+  skewing quotes there, 0.31% of quotes at most under the proposed rule, which the owner leaves inconclusive.
 - **A patient griefer** waiting out each 30-day halving holds withdrawals one day a month for $80k at the proposed
   price bond, through an inconclusive challenge, 292 hours a year for $973k.
 - **The interval's length moves the replay hold.** The replay bench's hour of launch flow held 173 commands a second
@@ -522,20 +523,23 @@ deviation, against which a skew's rise in the mean size is computed.
 ## Data and sources
 
 - **The venues, from two vantage points.** `fetch/record_venues.py` records Coinbase's and Kraken's books, trades and
-  clocks for BTC-USD, ETH-USD and SOL-USD on the channels the trading server reads: Coinbase Advanced Trade's
-  `level2`, Coinbase Exchange's `level2_batch` and Kraken's v2 `book` at depth 10. It writes the top of book each time
-  it changes, and the stamp of an update that leaves the top standing at most once a second, both stamped with the
-  venue's time and the recording machine's clock, every trade, and the venue's clock from heartbeats and pings. It
-  checks Kraken's checksum and Coinbase's sequence numbers as the trading server's adapters do, reconnects when either
-  fails, and closes each hour's file whole when stopped. It runs from 2026-12-14 17:09 UTC at two vantage points, in
-  the United Kingdom and in Poland (an OVH server whose clock NTP holds within a millisecond). Lines that leave the top
-  standing are recorded from 18:29 UTC. Both recorders were restarted once, at 21:15 UTC, to take a fix to how they
-  resync a book, each down about a minute. Two more vantage points, OVH Public Cloud instances in the United States
-  and Asia, wait on the account's key.
+  clocks for BTC-USD, ETH-USD and SOL-USD on the channels the trading server reads: Coinbase Advanced Trade's `level2`,
+  Coinbase Exchange's `level2_batch` and Kraken's v2 `book` at depth 10. It writes the top of book each time it changes,
+  and the stamp of an update that leaves the top standing at most once a second, both stamped with the venue's time and
+  the recording machine's clock, every trade, and the venue's clock from heartbeats and pings. It checks Kraken's
+  checksum and Coinbase's sequence numbers as the trading server's adapters do, reconnects when either fails, and closes
+  each hour's file whole when stopped. It runs from 2026-12-14 17:09 UTC at two vantage points, in the United Kingdom
+  and in Poland (an OVH server whose clock NTP holds within a millisecond). Lines that leave the top standing are
+  recorded from 18:29 UTC. Both recorders were restarted once, at 21:15 UTC, to take a fix to how they resync a book,
+  each down about a minute. On 2026-12-15 at 07:57 UTC the local recorder, the trading server and the recording so far
+  moved to a directory outside every checkout of the repository, so that removing a checkout cannot take them, and
+  restarted from there. The local recorder was down about 3 seconds. Two more vantage points, OVH Public Cloud instances
+  in the United States and Asia, wait on the account's key.
 - **The trading server's log.** A development trading server built from `main` at `e76e932c7` prices the same
   markets from the live venues, connected as production connects (`fetch/node_config.py`), and logs each quote it
   takes as a `Prices` command. It runs beside the recording, and each finished segment's quotes are kept and the
-  segment removed, so a week fits the recording machine.
+  segment removed, so a week fits the recording machine. Its move at 07:57 UTC on 2026-12-15 started it on a fresh
+  log, its old log's last command at 07:57:27.6 and its new log's first price at 07:57:30.0.
 - **The venues' published trades.** `fetch/history.py` pulls every Coinbase Exchange and Kraken trade of each recorded
   hour through the rogue-operator study's checked pulls, an hour at a time as the recording goes. Coinbase Advanced
   Trade and Exchange report the same trades. `fetch/kraken_ohlc.py` saves Kraken's one-minute candles every six hours.
@@ -639,5 +643,6 @@ python -I derive/replay.py data/derived/replay_bench.json launch=<launch output>
   launch_every_seal=<every-seal output> 10x=<ten times output>
 ```
 
-Raw data goes to `data/raw/`, which is gitignored. The models are in [`model/`](model), their tests in
+Raw data goes to `data/raw/`, which is gitignored; a recording meant to outlive the checkout, as this one does, goes to
+a directory outside it instead, the same layout under another root. The models are in [`model/`](model), their tests in
 [`tests/`](tests), and every result in [`results/`](results).

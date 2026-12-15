@@ -53,10 +53,9 @@ equity = 10 # interim
 # ms around the quote's effective time, a quote re-dated at an answered ping included: within 2 s, Kraken printed no
 # trade for 24% to 29% of ETH-USD and SOL-USD quotes, so a vote on each would end inconclusive.
 reference_window = 10000
-# Open, for the owner: a quote logged while its venue is down has no reference trade, so a vote on it ends
-# inconclusive. Failing a quote that sits in a gap of a minute or more in its source's published trades would make it
-# evidence; the longest honest gap in the hours recorded is 32.4 s (Kraken, ETH-USD), and the week decides whether a
-# minute holds.
+# Decided by the owner: a quote logged while its venue is down, with no reference trade, leaves its vote inconclusive;
+# no rule fails a quote for sitting in a gap in its source's published trades, and the inconclusive forfeit below
+# stands.
 
 # The hourly test of the index at fills (crypto): over each hour's fills of a market, the signer's own included,
 # weighted by notional, the mean size of the index's distance from the mean of both venues' published trades within
