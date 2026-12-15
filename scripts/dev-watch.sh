@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 # Dev scenario for `engine watch`, on a local Anvil chain with a node on a config derived from
 # config/anvil.toml and a watcher on a config derived from config/watch.toml:
-#   1. follows: the node sequences under its own price feed and posts a checkpoint every 50 commands and its
-#      log heads; the watcher backfills its copy from the node's archive, follows the signed stream, replays,
-#      matches every checkpoint the vault accepts and every head LogHeads holds, and raises no alert;
-#   2. a restart with nothing kept: the watcher's copy is rebuilt from the node's archive, replayed, and followed on,
-#      and it matches the checkpoints the vault goes on to accept;
-#   3. a false checkpoint: a checkpoint extending the vault's latest with a false root, signed with the mock
-#      TEE's published test key, is posted at a seq the copy has passed with no checkpoint entry; the watcher raises
-#      Critical `watch_root_mismatch` naming the seq and the posted root, and that the copy holds no checkpoint
-#      there, within a few polls of the posting;
-#   4. a restart that keeps its copy raises it again;
+#   1. follows: the node trades under a steady load of signed orders from three funded accounts (market orders,
+#      limits through the book, and limits that rest and are cancelled, through the API) and posts a checkpoint
+#      every 50 commands and its log heads; the watcher backfills its copy from the node's archive, follows the
+#      signed stream, replays, matches every checkpoint the vault accepts and every head LogHeads holds, and raises
+#      no alert;
+#   2. a restart with nothing kept, under the load: the watcher's copy is rebuilt from the node's archive, replayed,
+#      and followed on, and it matches the checkpoints the vault goes on to accept;
+#   3. a false checkpoint, mid-load: a checkpoint extending the vault's latest with a false root, signed with the
+#      mock TEE's published test key, is posted at a seq the copy has passed with no checkpoint entry; the watcher
+#      restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the posted root, and that the
+#      copy holds no checkpoint there, no later than the first block after the posting's block plus its poll
+#      interval, measured against the blocks' timestamps;
+#   4. the node refuses the foreign checkpoint and stops (`checkpoint_conflict`), which ends the load; a restart of
+#      the watcher that keeps its copy raises the page again;
 #   5. a watcher that starts after the node has refused the foreign checkpoint and stopped reads the archive's bucket
 #      alone (`scripts/dev-watch-late.sh`, an engine-node lib test on the in-process bucket stand-in, as
 #      `dev-log-tail.sh` is): it matches the node's checkpoints, and the false checkpoint, which extends the vault's
 #      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them.
+#
+# Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
+# timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.
 #
 # The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
 # ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
@@ -25,8 +32,9 @@
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
-# build, as CI's scenario lane does. ANVIL_PORT, RPC_{A,B,C}_PORT, API_PORT, METRICS_PORT and WATCH_METRICS_PORT
-# override 20545, 20546-20548, 20443, 20464 and 20465. SCENARIO_LOG_DIR keeps the logs.
+# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does. ANVIL_PORT, RPC_{A,B,C}_PORT,
+# API_PORT, METRICS_PORT, WATCH_METRICS_PORT and ACCESS_SOURCE_PORT override 20545, 20546-20548, 20443, 20464, 20465
+# and 20466. SCENARIO_LOG_DIR keeps the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,7 +49,7 @@ rpc_c_port="${RPC_C_PORT:-20548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
 # Anvil's default test mnemonic: account 0 deploys, 2 deploys the timelock, 3 relays checkpoints, 4 relays log
-# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA verifier's stand-in.
+# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA verifier's stand-in, and 7 to 9 trade.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -54,6 +62,13 @@ thief_relayer_key="$(key 5)"
 mock_key="0x4343434343434343434343434343434343434343434343434343434343434343"
 mock_enclave="0x5975c152fE58cDcB7E25586A3c9b994A16dbB615"
 false_root="0x6666666666666666666666666666666666666666666666666666666666666666"
+trader_keys=("$(key 7)" "$(key 8)" "$(key 9)")
+usdc_units=1000000
+# The scenario's watcher polls every 250 ms. It reads the chain at a poll's start and judges what it read at the
+# poll's end, so it pages a posting within two polls and a read of the posting's block.
+watch_poll_ms=250
+export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-20466}"
+load_pids=()
 anvil_pid=""
 node_pid=""
 watch_pid=""
@@ -65,9 +80,14 @@ export ENGINE_WATCH_CRITICAL_URL="http://127.0.0.1:9/alerts"
 export ENGINE_WATCH_WARNING_URL="http://127.0.0.1:9/alerts"
 
 cleanup() {
+  for pid in ${load_pids[@]+"${load_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   [[ -n "$watch_pid" ]] && { kill "$watch_pid" 2>/dev/null || true; wait "$watch_pid" 2>/dev/null || true; }
   [[ -n "$node_pid" ]] && { kill "$node_pid" 2>/dev/null || true; wait "$node_pid" 2>/dev/null || true; }
   [[ -n "$anvil_pid" ]] && { kill "$anvil_pid" 2>/dev/null || true; wait "$anvil_pid" 2>/dev/null || true; }
+  [[ -n "${access_fixture_pid:-}" ]] && { kill "$access_fixture_pid" 2>/dev/null || true; wait "$access_fixture_pid" 2>/dev/null || true; }
   for pid in ${proxy_pids[@]+"${proxy_pids[@]}"}; do
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
@@ -89,7 +109,8 @@ fail() {
   exit 1
 }
 
-for port in "$anvil_port" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" "$watch_metrics_port"; do
+for port in "$anvil_port" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" "$watch_metrics_port" \
+  "$ACCESS_SOURCE_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use"; fi
 done
 
@@ -97,9 +118,12 @@ step "Build the node (skipped when ENGINE_PREBUILT names CI's artifact build)"
 [ -n "${ENGINE_PREBUILT:-}" ] || cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
 # Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
 engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)/debug/engine"
+# The synthetic access source the node screens requests with, and the request signer the load uses.
+source "$root/scripts/dev-access-fixture.sh"
+build_access_tools
 
-step "Start Anvil; with one slot per epoch its safe block trails the head by one"
-anvil --port "$anvil_port" --slots-in-an-epoch 1 --silent &
+step "Start Anvil, a block a second; with one slot per epoch its safe block trails the head by one"
+anvil --port "$anvil_port" --block-time 1 --slots-in-an-epoch 1 --silent &
 anvil_pid=$!
 anvil_up=""
 for _ in $(seq 1 50); do
@@ -192,7 +216,9 @@ relayer = "$heads_relayer"
 interval = "10s"
 read_interval = "2s"
 CONFIG
-for edit in "127.0.0.1:$api_port" "$work/log" "segment_commands = 100" "checkpoint_every = 50" "[log_heads]"; do
+start_access_fixture
+write_access_config "$work/anvil.toml"
+for edit in "127.0.0.1:$api_port" "$work/log" "segment_commands = 100" "checkpoint_every = 50" "[log_heads]" "[access]"; do
   grep -qF "$edit" "$work/anvil.toml" || fail "config edit missing: $edit"
 done
 
@@ -206,6 +232,127 @@ for _ in $(seq 1 100); do
   sleep 0.2
 done
 curl -skf "$api/v1/health" >/dev/null || fail "node did not come up"
+
+step "Fund the house and three traders through the vault, and start the trading load"
+# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+send() {
+  local out
+  out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "cast send $1 $2 reverted in $(jq -r .transactionHash <<<"$out")"
+}
+balance_of() { curl -sk "$api/v1/accounts/$1" | jq -r '.balance // "none"'; }
+house="$(cast wallet address --private-key "$house_key")"
+send "$usdc" "mint(address,uint256)" "$house" $((5000000 * usdc_units)) --private-key "$deployer_key"
+send "$usdc" "approve(address,uint256)" "$vault" $((5000000 * usdc_units)) --private-key "$house_key"
+send "$vault" "depositToHouse(uint256)" $((5000000 * usdc_units)) --private-key "$house_key"
+traders=()
+for trader_key in "${trader_keys[@]}"; do
+  trader="$(cast wallet address --private-key "$trader_key")"
+  traders+=("$trader")
+  send "$usdc" "mint(address,uint256)" "$trader" $((10000 * usdc_units)) --private-key "$deployer_key"
+  send "$usdc" "approve(address,uint256)" "$vault" $((10000 * usdc_units)) --private-key "$trader_key"
+  send "$vault" "deposit(uint256)" $((10000 * usdc_units)) --private-key "$trader_key"
+done
+# A trader's deposit credits once it is final and the trader has declared its eligibility.
+for trader_key in "${trader_keys[@]}"; do access_attest "$trader_key"; done
+for trader in "${traders[@]}"; do
+  credited=""
+  for _ in $(seq 1 120); do
+    [[ "$(balance_of "$trader")" == 10000 ]] && credited=yes && break
+    sleep 0.5
+  done
+  [[ -n "$credited" ]] || fail "trader $trader was not credited: balance $(balance_of "$trader")"
+done
+[[ "$(curl -sk "$api/v1/house" | jq -r .nav)" == 5000000 ]] || fail "the house's deposit was not credited"
+
+# The load: each trader, on a loop of its own, rests a buy limit at half the mark and cancels it, sends a market order,
+# and sends a limit 5% through the book, sides alternating each round, every request signed with its next nonce.
+# Each outcome is a line of load.log, a refusal with its reason; the load goes on past a refusal.
+next_nonce() { curl --max-time 5 -skf "$api/v1/accounts/$1/nonce" | jq -er .next_nonce; }
+# Posts the request `$5` of kind `$4` to route `$3`, signed by `$1` for account `$2`, and prints the answer. The API
+# reads nonces from a copy that takes each batch once it is durable, so it waits for the copy to pass this one.
+load_request() {
+  local key="$1" account="$2" route="$3" kind="$4" body="$5" nonce expires signed raw answer
+  nonce="$(next_nonce "$account")" \
+    || { echo "nonce unread: http $(curl --max-time 5 -sk -o /dev/null -w '%{http_code}' "$api/v1/accounts/$account/nonce")"; return; }
+  expires=$(($(date +%s) * 1000 + 60000))
+  signed="$(SIGNER_KEY="${key#0x}" "$access_signer" 31337 "$vault" "$nonce" "$expires" "$kind" "$body" 2>&1)" \
+    || { echo "unsigned: $signed"; return; }
+  # An answer with no body is logged by its status and time.
+  raw="$(curl --max-time 10 -sk -w '\n%{http_code} %{time_total}s' "$api$route" -H 'content-type: application/json' \
+    -d "$signed")"
+  answer="${raw%$'\n'*}"
+  [[ -n "$answer" ]] || answer="http ${raw##*$'\n'}"
+  for _ in $(seq 1 20); do
+    [[ "$(next_nonce "$account" || echo 0)" -gt "$nonce" ]] && break
+    sleep 0.1
+  done
+  echo "$answer"
+}
+# The outcome of an answer for load.log: `$1` when it holds an event of type `$2`, else `refused` and why.
+outcome() {
+  if jq -e --arg type "$2" 'any(.[]?; .type == $type)' <<<"$3" >/dev/null 2>&1; then
+    echo "$1"
+  else
+    local why
+    why="$(jq -c 'if type == "array" then ([.[] | select(.type | endswith("rejected")) | .reason][0] // map(.type))
+      else (.error? // .) end' <<<"$3" 2>/dev/null | head -n 1)"
+    echo "refused ${why:-$(tr -d '\n' <<<"${3:-no answer}")}" | cut -c1-160
+  fi
+}
+# One trader's loop: `$1` indexes `trader_keys` and `traders`.
+run_load() {
+  set +e
+  local round=0 side key="${trader_keys[$1]}" account="${traders[$1]}" mark answer order_id kind through
+  while true; do
+    side=buy
+    ((round % 2)) && side=sell
+    round=$((round + 1))
+    if ! mark="$(curl --max-time 5 -skf "$api/v1/markets" | jq -er '.[] | select(.id == 1) | .mark')"; then
+      echo failed
+      sleep 1
+      continue
+    fi
+    kind="$(awk -v mark="$mark" 'BEGIN { printf "{\"kind\":\"limit\",\"price\":\"%.2f\"}", mark / 2 }')"
+    answer="$(load_request "$key" "$account" /v1/orders order \
+      "{\"account\":\"$account\",\"client_id\":$((round * 10 + 1)),\"market\":1,\"side\":\"buy\",\"qty\":\"0.01\",\"kind\":$kind}")"
+    outcome rested order_accepted "$answer"
+    order_id="$(jq -er '.[]? | select(.type == "order_accepted") | .order_id' <<<"$answer" 2>/dev/null)"
+    if [[ -n "$order_id" ]]; then
+      answer="$(load_request "$key" "$account" /v1/orders/cancel cancel "{\"account\":\"$account\",\"order_id\":$order_id}")"
+      outcome cancelled order_cancelled "$answer"
+    fi
+    # Assigned apart: bash 3.2 ends a command substitution at a quoted `)` inside a `for` list.
+    through="$(awk -v mark="$mark" -v side="$side" 'BEGIN { printf "{\"kind\":\"limit\",\"price\":\"%.2f\"}", mark * (side == "buy" ? 1.05 : 0.95) }')"
+    for kind in "{\"kind\":\"market\",\"quoted\":\"$mark\"}" "$through"; do
+      answer="$(load_request "$key" "$account" /v1/orders order \
+        "{\"account\":\"$account\",\"client_id\":$((round * 10 + 2)),\"market\":1,\"side\":\"$side\",\"qty\":\"0.01\",\"kind\":$kind}")"
+      outcome filled fill "$answer"
+    done
+    sleep 0.2
+  done
+}
+for index in "${!trader_keys[@]}"; do
+  run_load "$index" >>"$work/load.log" 2>/dev/null &
+  load_pids+=("$!")
+done
+# Counts the load's outcomes of kind $1 so far.
+load_count() { grep -c "^$1\$" "$work/load.log" 2>/dev/null || true; }
+# The load's outcomes so far, counted by kind.
+load_summary() { cut -d' ' -f1 "$work/load.log" | sort | uniq -c | tr '\n' ' '; }
+# Fails unless the load has filled and cancelled orders since the counts $1 and $2 were taken, naming leg $3.
+load_moved() {
+  [[ "$(load_count filled)" -gt "$1" && "$(load_count cancelled)" -gt "$2" ]] \
+    || fail "the load filled or cancelled nothing during $3: $(load_summary)"
+}
+loaded=""
+for _ in $(seq 1 120); do
+  [[ "$(load_count filled)" -ge 3 && "$(load_count cancelled)" -ge 3 ]] && loaded=yes && break
+  kill -0 "${load_pids[0]}" 2>/dev/null || fail "the load stopped"
+  sleep 0.5
+done
+[[ -n "$loaded" ]] || fail "the load filled and cancelled too little: $(load_summary)"
+echo "the load is running: $(load_summary)"
 
 vault_has_checkpoint() { [[ "$(cast call "$vault" "hasCheckpoint()(bool)" --rpc-url "$rpc")" == true ]]; }
 vault_latest_seq() { cast call "$vault" "latestSeq()(uint64)" --rpc-url "$rpc" | awk '{print $1}'; }
@@ -227,13 +374,15 @@ echo "the vault holds a checkpoint at seq $(vault_latest_seq)"
 step "Write the watcher's config from config/watch.toml"
 pq_key_id="$(curl -sk "$api/v1/attestation" | jq -r .pq_public_key | base64 -d | xxd -p -c 100000 | sed 's/^/0x/' | xargs cast keccak)"
 [[ "$pq_key_id" =~ ^0x[0-9a-f]{64}$ ]] || fail "no ML-DSA key id from the node's attestation: $pq_key_id"
-python3 - "$root/config/watch.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$watch_metrics_port" "$pq_key_id" >"$work/watch.toml" <<'PY_WATCH'
+python3 - "$root/config/watch.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$watch_metrics_port" "$pq_key_id" \
+  "$watch_poll_ms" >"$work/watch.toml" <<'PY_WATCH'
 import re
 import sys
 from pathlib import Path
 
-source, work, rpc_a, rpc_b, rpc_c, api, metrics, pq = sys.argv[1:]
+source, work, rpc_a, rpc_b, rpc_c, api, metrics, pq, poll_ms = sys.argv[1:]
 replacements = {
+    'poll_interval = "1s"': f'poll_interval = "{poll_ms}ms"',
     "data/watch-alerts": work + "/watch-alerts",
     "data/watch": work + "/watch",
     "127.0.0.1:8545": "127.0.0.1:" + rpc_a,
@@ -246,7 +395,8 @@ replacements = {
 pattern = "|".join(map(re.escape, replacements))
 print(re.sub(pattern, lambda match: replacements[match[0]], Path(source).read_text()), end="")
 PY_WATCH
-for edit in "127.0.0.1:$api_port" "$work/watch\"" "$pq_key_id" "127.0.0.1:$watch_metrics_port"; do
+for edit in "127.0.0.1:$api_port" "$work/watch\"" "$pq_key_id" "127.0.0.1:$watch_metrics_port" \
+  "poll_interval = \"${watch_poll_ms}ms\""; do
   grep -qF "$edit" "$work/watch.toml" || fail "watch config edit missing: $edit"
 done
 
@@ -265,6 +415,7 @@ log_lines() { wc -l <"$work/watch.log" | tr -d ' '; }
 
 step "Leg 1 (follows): the watcher builds its copy from the archive and the stream and matches what the vault holds"
 : >"$work/watch.log"
+leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
 start_watch
 caught=""
 for _ in $(seq 1 240); do
@@ -284,9 +435,11 @@ done
 [[ -n "$matched" ]] || fail "the watcher matched fewer than three posted checkpoints"
 if grep -q 'alert=' "$work/watch.log"; then fail "the watcher raised an alert while the operator was honest: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
 [[ -n "$(find "$work/watch/evidence" -name heads.jsonl -size +0 2>/dev/null)" ]] || echo "note: no signed head arrived on the stream yet"
-echo "PASS: leg 1 (follows): copy at seq $(copy_seq) of $(last_log_seq); $(grep -c 'the vault.s checkpoint matches the replay' "$work/watch.log") checkpoints matched; no alert"
+load_moved "$leg_filled" "$leg_cancelled" "leg 1"
+echo "PASS: leg 1 (follows): copy at seq $(copy_seq) of $(last_log_seq); $(grep -c 'the vault.s checkpoint matches the replay' "$work/watch.log") checkpoints matched; no alert; under load"
 
 step "Leg 2 (restart from the archive): a watcher that keeps nothing rebuilds its copy from the node's archive"
+leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
 stop_watch
 rm -rf "$work/watch"
 before="$(log_lines)"
@@ -306,9 +459,10 @@ for _ in $(seq 1 120); do
 done
 [[ -n "$matched" ]] || fail "the rebuilt watcher matched fewer than two checkpoints"
 if tail -n +"$((before + 1))" "$work/watch.log" | grep -q 'alert='; then fail "the rebuilt watcher raised an alert: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
-echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match"
+load_moved "$leg_filled" "$leg_cancelled" "leg 2"
+echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
 
-step "Leg 3 (a false checkpoint): the signer's key posts a root the log does not reach; the watcher pages"
+step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
 # The digest `Vault.postCheckpoint` verifies: keccak256(abi.encodePacked("engine.checkpoint.v2", chainid, vault,
 # seq, root, hasParent, parentSeq, parentRoot)), signed raw, as the enclave key signs it.
 checkpoint_digest() {
@@ -324,6 +478,13 @@ sys.stdout.write("0x" + data.hex())
 PY_DIGEST
 }
 before="$(log_lines)"
+# Posted while the load is filling and cancelling orders.
+leg_filled="$(load_count filled)" leg_cancelled="$(load_count cancelled)"
+for _ in $(seq 1 60); do
+  [[ "$(load_count filled)" -gt "$leg_filled" && "$(load_count cancelled)" -gt "$leg_cancelled" ]] && break
+  sleep 0.5
+done
+load_moved "$leg_filled" "$leg_cancelled" "leg 3, before the post"
 false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
@@ -333,14 +494,16 @@ for attempt in 1 2 3 4 5 6 7 8; do
   data="$(checkpoint_digest 31337 "$vault" "$false_seq" "$false_root" "$parent_seq" "$parent_root")"
   signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$(cast keccak "$data")")"
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
-  posted_at="$(date +%s)"
   # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed.
   # The ML-DSA half is any bytes: the vault's verifier stand-in accepts them.
   out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$false_seq" "$false_root" \
     true "$parent_seq" "$parent_root" "$signature" 0x00 --gas-limit 1000000 --private-key "$thief_relayer_key" \
     --rpc-url "$rpc" --json)" ||
     fail "the false post failed (cast's error is above)"
-  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] && break
+  if [[ "$(jq -r .status <<<"$out")" == 0x1 ]]; then
+    received_ms="$(python3 -c 'import time; print(int(time.time() * 1000))')"
+    break
+  fi
   # The node's own post landed between the read and the send (a stale parent): read it again.
   echo "the false post reverted (attempt $attempt); reading the vault's latest again"
   false_seq=""
@@ -356,13 +519,44 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [[ -n "$paged" ]] || fail "the watcher raised no watch_root_mismatch within 30s of the false post"
-latency=$(($(date +%s) - posted_at))
+# The bound, on the chain: the page lands no later than the first block after the posting's block, plus the poll
+# interval. Block timestamps are whole seconds, so that block existed by the end of its timestamp's second.
+posted_block=$(($(jq -r .blockNumber <<<"$out")))
+posted_ts="$(cast block "$posted_block" --field timestamp --rpc-url "$rpc")"
+for _ in $(seq 1 50); do
+  next_ts="$(cast block $((posted_block + 1)) --field timestamp --rpc-url "$rpc" 2>/dev/null || true)"
+  [[ "$next_ts" =~ ^[0-9]+$ ]] && break
+  sleep 0.2
+done
+[[ "$next_ts" =~ ^[0-9]+$ ]] || fail "no block followed the posting's block $posted_block"
+# A chain stamping ahead of the wall clock would loosen the bound.
+((posted_ts * 1000 <= received_ms + 1000)) || fail "block $posted_block's timestamp $posted_ts is ahead of the receipt at ${received_ms} ms"
+paged_ms="$(python3 -c 'import sys, datetime; print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp() * 1000))' "${paged%% *}")"
+deadline_ms=$(((next_ts + 1) * 1000 + watch_poll_ms))
+echo "posting: block $posted_block at ${posted_ts}s, receipt at ${received_ms} ms; next block at ${next_ts}s; page at ${paged_ms} ms," \
+  "$((paged_ms - posted_ts * 1000)) ms after the posting block's second; deadline ${deadline_ms} ms (next block's second + ${watch_poll_ms} ms poll)"
+((paged_ms <= deadline_ms)) || fail "the page came $((paged_ms - deadline_ms)) ms after the first block after the posting plus the poll interval"
 grep -qF "seq=$false_seq" <<<"$paged" || fail "the page does not name seq $false_seq: $paged"
 grep -qF "$false_root" <<<"$paged" || fail "the page does not name the posted root: $paged"
 grep -q "replay none: the copy holds no checkpoint there" <<<"$paged" || fail "the page does not say what the copy holds: $paged"
-echo "PASS: leg 3 (false checkpoint): Critical watch_root_mismatch for seq $false_seq about ${latency}s after the post"
+echo "PASS: leg 3 (false checkpoint): Critical watch_root_mismatch for seq $false_seq, $((paged_ms - posted_ts * 1000)) ms after its block's second, within the next block and a poll; under load"
 
-step "Leg 4 (restart): a watcher that keeps its copy pages the same"
+step "Leg 4 (restart): the node refuses the foreign checkpoint and stops; a watcher that keeps its copy pages the same"
+stopped=""
+for _ in $(seq 1 120); do
+  kill -0 "$node_pid" 2>/dev/null || { stopped=yes; break; }
+  sleep 0.5
+done
+[[ -n "$stopped" ]] || fail "the node did not stop after the foreign checkpoint"
+wait "$node_pid" 2>/dev/null || true
+node_pid=""
+grep -q 'alert="checkpoint_conflict"' "$work/node.log" || fail "the node stopped without checkpoint_conflict"
+for pid in "${load_pids[@]}"; do
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+done
+load_pids=()
+echo "the node stopped on checkpoint_conflict, which ended the load: $(load_summary)"
 stop_watch
 before="$(log_lines)"
 start_watch

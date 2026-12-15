@@ -1650,14 +1650,16 @@ an index: load only the rule whose hint matches the current action.
   `dev-ct-watch.sh`, the Certificate Transparency watcher against a mock node and a loopback
   stand-in log (`dev-ct-log.py`), a webhook stand-in, a foreign-key certificate, a restart
   rotation, and a log outage;
-  `dev-watch.sh`, `engine watch` on Anvil beside a dev node: the watcher backfills its copy from the node's
-  archive, follows its stream, matches every checkpoint the vault accepts and raises nothing, a false
-  checkpoint signed with the mock key, whose ML-DSA half the vault checks through a stand-in verifier that accepts
-  every signature (`MockPqVerifier`), and posted extending the vault's latest raises Critical
-  `watch_root_mismatch` naming the seq and the posted root, and the replay's, or that the copy holds no
-  checkpoint at the seq it had passed, a restart that keeps nothing before it rebuilds the copy from the archive,
-  a restart that keeps its copy raises the page again, and a late start reads the bucket stand-in alone
-  (`dev-watch-late.sh`);
+  `dev-watch.sh`, `engine watch` on Anvil, a block a second, beside a dev node trading under a load of signed
+  orders from three funded accounts (market orders, limits through the book, and limits rested and cancelled): the
+  watcher backfills its copy from the node's archive, follows its stream, matches every checkpoint the vault accepts
+  and raises nothing, a restart that keeps nothing rebuilds the copy from the archive, a false checkpoint signed with
+  the mock key, whose ML-DSA half the vault checks through a stand-in verifier that accepts every signature
+  (`MockPqVerifier`), posted mid-load extending the vault's latest raises Critical `watch_root_mismatch` naming the
+  seq and the posted root, and the replay's, or that the copy holds no checkpoint at the seq it had passed, no later
+  than the first block after the posting's plus the watcher's 250 ms poll, which it prints, the node stops on
+  `checkpoint_conflict`, a restart that keeps its copy raises the page again, and a late start reads the bucket
+  stand-in alone (`dev-watch-late.sh`);
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
@@ -2105,7 +2107,8 @@ Run from the repo root:
 - Log watcher: `cargo run -p engine-node -- watch --config config/watch.toml` (outside the enclave;
   `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
   `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
-  dependencies; a dev node, then the watcher's legs through a false checkpoint and two restarts), and its
+  dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
+  its page bounded by the next block and a poll), and its
   replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
   sequencer::recovery_scale::watch_bench -- --ignored --nocapture` (written beside `replay_bench`'s log)
 - Snapshot restart dev scenario: `./scripts/dev-snapshot-restart.sh` (needs `python3`, `curl`, and
