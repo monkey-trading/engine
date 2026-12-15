@@ -155,6 +155,29 @@ fn a_checkpoints_epochs_are_narrowed_by_the_vaults_record() {
     assert_eq!(pq::narrow(vec![1, 2], 0, 0), vec![1, 2], "no record of it or a parent");
 }
 
+/// A log directory, scanned in segments several at once, gives the report, and of two stripped halves the refusal of
+/// the first in log order, that a read of the same entries as one file gives, with segments of every size.
+#[tokio::test]
+async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
+    let fixture = Fixture::new("audit-pq-scan");
+    let report = check(&fixture).await.unwrap();
+    let mut stripped = fixture.entries.clone();
+    checkpoints(&mut stripped).into_iter().for_each(|cp| cp.pq_signature = None);
+    write_file(&fixture.path, &stripped);
+    let refusal = check(&fixture).await.unwrap_err().to_string();
+    let first = format!("the checkpoint at seq {} carries no ML-DSA half", fixture.first().seq);
+    assert!(refusal.contains(&first), "{refusal}");
+    let key = (fixture.signer(), fixture.current.pq_public_key());
+    for segment_commands in [1, 2, 100] {
+        let dir = segmented(&format!("audit-pq-scan-{segment_commands}"), &fixture.entries, segment_commands);
+        let scanned = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap();
+        assert_eq!(scanned, report, "{segment_commands} a segment");
+        let dir = segmented(&format!("audit-pq-scan-stripped-{segment_commands}"), &stripped, segment_commands);
+        let refused = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap_err();
+        assert_eq!(refused.to_string(), refusal, "{segment_commands} a segment");
+    }
+}
+
 /// A `--pq-key` that no epoch of the `--signer` holds is refused rather than leaving every half unchecked.
 #[tokio::test]
 async fn a_key_no_epoch_of_the_signer_holds_is_refused() {
@@ -188,6 +211,18 @@ type Tamper = fn(&mut [LogEntry]);
 
 async fn check(fixture: &Fixture) -> anyhow::Result<PqReport> {
     pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.current.pq_public_key())).await
+}
+
+/// A log directory holding `entries`, `segment_commands` commands a segment.
+fn segmented(name: &str, entries: &[LogEntry], segment_commands: u64) -> std::path::PathBuf {
+    let dir = scratch_dir(name);
+    let segmented = SegmentedLog::open(&dir, |_| Ok(())).unwrap();
+    let mut writer = segmented.into_writer(segment_commands, watch::channel(Manifest::default()).0).unwrap();
+    for entry in entries {
+        writer.append(entry).unwrap();
+    }
+    writer.sync().unwrap();
+    dir
 }
 
 fn key_id(key: &EnclaveKey) -> [u8; 32] {

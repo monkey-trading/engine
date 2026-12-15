@@ -55,7 +55,7 @@ pub(crate) use malformed::{LogMalformed, classify, unreadable};
 mod holds;
 pub use holds::{Hold, Holds};
 mod scan;
-pub(crate) use scan::uncommanded;
+pub(crate) use scan::{try_uncommanded, uncommanded};
 mod span;
 pub use segments::{LogWriter, MANIFEST, Manifest, SegmentInfo, SegmentedLog};
 

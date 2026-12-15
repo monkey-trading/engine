@@ -5,7 +5,8 @@
 //! taken yet, past its finalized one, is checked under the epoch in force, as the vault will check it; an earlier
 //! one under the epochs of its signer's address, and where their PQ key ids differ under the epoch the vault recorded
 //! it under (`checkpointEpochAt`), or, when it took none at its seq, those no earlier than its parent's; a payout
-//! under the epoch its authorization names. An entry an
+//! under the epoch its authorization names. It reads the log twice, first for the keys and what each checkpoint's epochs
+//! need, then checking each entry as it reads it, so it holds no entry past its check. An entry an
 //! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
 //! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
 //! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone.
@@ -14,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, bail, ensure};
 use engine_core::eip712::B256;
@@ -23,7 +26,6 @@ use tracing::debug;
 
 use crate::checkpoints::{APPROVAL_PAGE_SIZE, CheckpointChain, Observation, View};
 use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry};
-use crate::sequencer::SignedWithdrawal;
 
 /// What the check found: the entries whose halves verify, those whose key the replay does not hold, those
 /// in epochs with no PQ key, and the newest checkpoint's verdict.
@@ -54,11 +56,46 @@ pub enum Verdict {
     NoPqKey,
 }
 
-/// An entry the check reads: a v2 checkpoint, a typed payout, or a signer's ML-DSA key.
-enum Entry {
-    Checkpoint(Checkpoint),
-    Payout(SignedWithdrawal),
+/// What the first pass keeps of the log: a signer's ML-DSA key, or a v2 checkpoint's slot.
+enum Indexed {
     Key(PqPublicKey),
+    Checkpoint(Slot),
+}
+
+/// The second pass's sums, added up across the scan's threads.
+#[derive(Default)]
+struct Tally {
+    verified: AtomicUsize,
+    unchecked: AtomicUsize,
+    classical: AtomicUsize,
+    newest: Mutex<Option<Newest>>,
+}
+
+impl Tally {
+    /// Counts `verdict`, and keeps it with a checkpoint's seq and the epochs it was checked under while it is the
+    /// newest checkpoint's.
+    fn add(&self, verdict: Verdict, checkpoint: Option<(u64, Vec<u64>)>) {
+        let count = match verdict {
+            Verdict::Verified(_) => &self.verified,
+            Verdict::Unchecked(_) => &self.unchecked,
+            Verdict::NoPqKey => &self.classical,
+        };
+        count.fetch_add(1, Ordering::Relaxed);
+        let Some((seq, epochs)) = checkpoint else { return };
+        let mut newest = self.newest.lock().expect("no thread panics holding the newest verdict");
+        if newest.as_ref().is_none_or(|newest| newest.seq < seq) {
+            *newest = Some(Newest { seq, epochs, verdict });
+        }
+    }
+
+    fn report(self) -> PqReport {
+        PqReport {
+            verified: self.verified.into_inner(),
+            unchecked: self.unchecked.into_inner(),
+            classical: self.classical.into_inner(),
+            newest: self.newest.into_inner().expect("no thread panics holding the newest verdict"),
+        }
+    }
 }
 
 /// The vault's signer epochs at one finalized block: each epoch's signer and PQ key id.
@@ -184,56 +221,71 @@ pub(super) async fn check(
         "--pq-key's ML-DSA key id 0x{} is not the PQ key id of any signer epoch of {signer}",
         hex::encode(key.key_id())
     );
-    let entries = entries(path)?;
+    // The first pass: the keys, and each checkpoint's slot, whose recorded epochs are read where they decide.
     let mut keys = BTreeMap::from([(key.key_id(), key.clone())]);
-    keys.extend(entries.iter().filter_map(|entry| match entry {
-        Entry::Key(key) => Some((key.key_id(), key.clone())),
-        _ => None,
-    }));
-    let slots: Vec<Slot> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Checkpoint(cp) => Some(slot(cp)),
-            _ => None,
-        })
-        .collect::<anyhow::Result<_>>()?;
-    let recorded = recorded_epochs(chain, (&at, &epochs), &slots).await?;
-    let mut report = PqReport { verified: 0, unchecked: 0, classical: 0, newest: None };
-    for entry in entries {
-        let (name, seq, rows, verdict) = match &entry {
-            Entry::Key(_) => continue,
-            Entry::Checkpoint(cp) => {
-                let slot = slot(cp)?;
-                let (address, rows) = (slot.2, checkpoint_epochs(&epochs, &recorded, slot));
-                let name = format!("the checkpoint at seq {}", cp.seq);
-                let digest = checkpoint_digest(cp, domain)?;
-                let found = verdict(&name, &select(&epochs, &rows, address)?, &keys, (address, digest), signed(cp))?;
-                (name, Some(cp.seq), rows, found)
+    let mut slots = Vec::new();
+    for indexed in scan(path, index)? {
+        match indexed {
+            Indexed::Key(key) => {
+                keys.insert(key.key_id(), key);
             }
-            Entry::Payout(payout) => {
-                let auth = payout.authorization.as_ref().context("a typed payout's authorization")?;
-                let name = format!("the authorization of {}'s nonce {}", payout.account, payout.nonce);
-                let digest = crate::withdrawals::digest(payout)?.0;
-                let rows = vec![auth.signer_epoch];
-                let signed = (payout.signature.as_str(), payout.pq_signature.as_deref());
-                let found =
-                    verdict(&name, &select(&epochs, &rows, auth.signer)?, &keys, (auth.signer, digest), signed)?;
-                (name, None, rows, found)
-            }
-        };
-        debug!(entry = %name, ?verdict, "ML-DSA half checked");
-        match verdict {
-            Verdict::Verified(_) => report.verified += 1,
-            Verdict::Unchecked(_) => report.unchecked += 1,
-            Verdict::NoPqKey => report.classical += 1,
-        }
-        if let Some(seq) = seq
-            && report.newest.as_ref().is_none_or(|newest| newest.seq < seq)
-        {
-            report.newest = Some(Newest { seq, epochs: rows, verdict });
+            Indexed::Checkpoint(slot) => slots.push(slot),
         }
     }
-    Ok(report)
+    let recorded = recorded_epochs(chain, (&at, &epochs), &slots).await?;
+    drop(slots);
+    // The second pass checks each entry as it reads it, keeping the sums; its first refusal in log order stops it.
+    let tally = Tally::default();
+    scan(path, |entry| check_entry(entry, (&epochs, &recorded, &keys), domain, &tally).map(|()| None::<()>))?;
+    Ok(tally.report())
+}
+
+/// What the first pass keeps of `entry`: a `signer` entry's key, which gives none when it does not parse, as the
+/// replay before this check refuses it, or a v2 checkpoint's slot; nothing of any other entry.
+/// Error cases:
+/// - a v2 checkpoint's signer is malformed
+fn index(entry: LogEntry) -> anyhow::Result<Option<Indexed>> {
+    Ok(match entry {
+        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(Indexed::Checkpoint(slot(&cp)?)),
+        LogEntry::Signer(signer) => PqPublicKey::from_base64(&signer.pq_public_key).ok().map(Indexed::Key),
+        _ => None,
+    })
+}
+
+/// Checks `entry`'s ML-DSA half, a v2 checkpoint under the epochs `checkpoint_epochs` gives it from `recorded` and a
+/// typed payout under the epoch its authorization names, and adds its verdict to `tally`; every other entry passes.
+/// Error cases:
+/// - its signer is malformed, or holds no epoch, or it lacks the ML-DSA half an epoch requires, or its half verifies
+///   under none of the keys it may be signed under, all held
+fn check_entry(
+    entry: LogEntry,
+    (epochs, recorded, keys): (&Epochs, &BTreeMap<u64, u64>, &BTreeMap<[u8; 32], PqPublicKey>),
+    domain: CheckpointDomain,
+    tally: &Tally,
+) -> anyhow::Result<()> {
+    match entry {
+        LogEntry::Checkpoint(cp) if cp.parent.is_some() => {
+            let slot = slot(&cp)?;
+            let (address, rows) = (slot.2, checkpoint_epochs(epochs, recorded, slot));
+            let name = format!("the checkpoint at seq {}", cp.seq);
+            let digest = checkpoint_digest(&cp, domain)?;
+            let found = verdict(&name, &select(epochs, &rows, address)?, keys, (address, digest), signed(&cp))?;
+            debug!(entry = %name, ?found, "ML-DSA half checked");
+            tally.add(found, Some((cp.seq, rows)));
+        }
+        LogEntry::Withdrawal(payout) if payout.authorization.is_some() => {
+            let auth = payout.authorization.as_ref().context("a typed payout's authorization")?;
+            let name = format!("the authorization of {}'s nonce {}", payout.account, payout.nonce);
+            let digest = crate::withdrawals::digest(&payout)?.0;
+            let signed = (payout.signature.as_str(), payout.pq_signature.as_deref());
+            let ids = select(epochs, &[auth.signer_epoch], auth.signer)?;
+            let found = verdict(&name, &ids, keys, (auth.signer, digest), signed)?;
+            debug!(entry = %name, ?found, "ML-DSA half checked");
+            tally.add(found, None);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The vault's signer epochs, every one of them, with their signers and PQ key ids, at one finalized block, which
@@ -318,26 +370,31 @@ fn checkpoint_digest(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Resul
     Ok(crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent))
 }
 
-/// The log's v2 checkpoints, typed payouts and signers' ML-DSA keys, in log order: from a directory's segments
-/// several at once, parsing only what are not commands (`log::uncommanded`), or from a single file. A `signer`
-/// entry whose key does not parse gives none, as the replay that precedes this check refuses it.
+/// What `keep` gives for each entry of the log at `path`, in log order: from a directory's segments several at once,
+/// parsing only what are not commands (`log::try_uncommanded`), or from a single file. `keep`'s first refusal in log
+/// order stops the scan.
 /// Error cases:
-/// - the log cannot be read
-fn entries(path: &Path) -> anyhow::Result<Vec<Entry>> {
-    let keep = |entry| match entry {
-        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(Entry::Checkpoint(cp)),
-        LogEntry::Withdrawal(payout) if payout.authorization.is_some() => Some(Entry::Payout(payout)),
-        LogEntry::Signer(signer) => PqPublicKey::from_base64(&signer.pq_public_key).ok().map(Entry::Key),
-        _ => None,
-    };
+/// - the log cannot be read, or `keep` refuses an entry
+fn scan<T: Send>(path: &Path, keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync) -> anyhow::Result<Vec<T>> {
     if path.is_dir() {
         let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-        return log::uncommanded(path, jobs, keep);
+        return log::try_uncommanded(path, jobs, keep);
     }
-    let mut kept = Vec::new();
-    log::read_file(path, |entry| {
-        kept.extend(keep(entry));
-        Ok(())
-    })?;
+    // A refusal stops the read and is returned as it is, as a segment's is, not under the read's context.
+    let (mut kept, mut refused) = (Vec::new(), None);
+    let read = log::read_file(path, |entry| match keep(entry) {
+        Ok(found) => {
+            kept.extend(found);
+            Ok(())
+        }
+        Err(refusal) => {
+            refused = Some(refusal);
+            bail!("refused")
+        }
+    });
+    if let Some(refused) = refused {
+        return Err(refused);
+    }
+    read?;
     Ok(kept)
 }
