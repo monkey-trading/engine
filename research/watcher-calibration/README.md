@@ -123,12 +123,13 @@ each unless the row says otherwise:
   minutes, beside a proof's 3. The published trades a voter checks are fetched during the vote's 24 hours, so their
   outage delays no challenge. This holds for crypto, whose venues a watcher can record. The other classes' watchers
   would take the trading server's vendors, a shared path, until each has a source apart from them.
-- **A quote logged while its venue is down stays inconclusive, as the owner decided.** It has no reference trade, so
-  a vote on it ends inconclusive however soon the challenge lands, and no rule fails a quote for sitting in a gap in
-  its source's published trades. A rule failing quotes in gaps of a minute or more had room on the hours recorded,
-  whose longest honest gap was 32.4 seconds (Kraken, ETH-USD) and Coinbase's 15.8, but a venue that keeps its book up
-  while it stops matching would fail honest quotes under it. A signer can therefore skew a quote its venue's outage
-  hides, and the window's price rows count a challenge of one as landing, not as striking.
+- **A quote logged while its venue is down stays inconclusive, as the owner decided.** It has no reference trade, so a
+  vote on it ends inconclusive however soon the challenge lands, and no rule fails a quote for sitting in a gap in its
+  source's published trades. A rule failing quotes in gaps of a minute or more had room on the hours recorded, whose
+  longest honest gap was 32.4 seconds (Kraken, ETH-USD) and Coinbase's 15.8, but a venue that keeps its book up while it
+  stops matching would fail honest quotes under it. A signer can therefore skew a quote its venue's outage hides. The
+  window's price rows count a challenge that lands within the window as stopping the attack, but a challenge of such a
+  quote lands and cannot strike, so for these quotes the rows overstate the protection.
 - **A watcher's independence is what counts.** Watchers that share one chain provider are blind together while it
   is down, and an attacker that reads the provider's status page posts as its outage starts. Each watcher failing
   over across three providers removes that. The same holds for hosting.
@@ -152,14 +153,15 @@ each unless the row says otherwise:
 | 33% | 2 of 10 | 15% |
 | 50% | 1 of 10 | 9% |
 
-The stated bound is that the attacker's 99.9th percentile take, an attack timed to the worst moment it can observe,
-is zero. Two watchers on three providers each, each taking market data by a path of its own, meet it at every window
-tried, for proofs, replays, availability and prices. The window stays at 60 minutes, since it costs each withdrawal
-an hour and outlasts the shortest sequencer outage on record. The bound fails only where the watchers share a market
-data path, the vendor-quoted classes at launch, where a price attack timed to the vendor's outage takes the whole cap
-at the 99.9th percentile: $7.6M at 10% and $25.0M at 33%. The cap therefore stays at 10% until those classes'
-watchers each have a source apart from the trading server's vendors, a second subscription each at about $100 a
-month a vendor, and then rises to 33%, which the reference venue's withdrawals reached on two days in ten.
+The stated bound is that the attacker's 99.9th percentile take, an attack timed to the worst moment it can observe, is
+zero. Two watchers on three providers each, each taking market data by a path of its own, meet it at every window tried,
+for proofs, replays, availability and prices. The window stays at 60 minutes, since it costs each withdrawal an hour and
+outlasts the shortest sequencer outage on record. The bound fails in two places. One is where the watchers share a
+market data path, the vendor-quoted classes at launch, where a price attack timed to the vendor's outage takes the whole
+cap at the 99.9th percentile: $7.6M at 10% and $25.0M at 33%. The other is a quote skewed during its own venue's outage,
+whose challenge lands but stays inconclusive, as the owner decided. The cap therefore stays at 10% until those classes'
+watchers each have a source apart from the trading server's vendors, a second subscription each at about $100 a month a
+vendor, and then rises to 33%, which the reference venue's withdrawals reached on two days in ten.
 
 No window covers two cases. An Arbitrum sequencer that censors watchers, whose forced inclusion through Ethereum
 takes about a day, defeats any window shorter than that. A false checkpoint that survives its window and every
@@ -530,16 +532,17 @@ deviation, against which a skew's rise in the mean size is computed.
   checksum and Coinbase's sequence numbers as the trading server's adapters do, reconnects when either fails, and closes
   each hour's file whole when stopped. It runs from 2026-12-14 17:09 UTC at two vantage points, in the United Kingdom
   and in Poland (an OVH server whose clock NTP holds within a millisecond). Lines that leave the top standing are
-  recorded from 18:29 UTC. Both recorders were restarted once, at 21:15 UTC, to take a fix to how they resync a book,
-  each down about a minute. On 2026-12-15 at 07:57 UTC the local recorder, the trading server and the recording so far
-  moved to a directory outside every checkout of the repository, so that removing a checkout cannot take them, and
-  restarted from there. The local recorder was down about 3 seconds. Two more vantage points, OVH Public Cloud instances
-  in the United States and Asia, wait on the account's key.
+  recorded from 18:29 UTC. Both recorders were restarted at 21:15 UTC to take a fix to how they resync a book, each down
+  about a minute. On 2026-12-15 at 07:57 UTC the recorder in the United Kingdom and the trading server, with the data
+  recorded so far, moved to a directory outside every checkout of the repository, so that removing a checkout cannot
+  take them, and the two restarted from there. The recorder stopped at 07:57:27 and started again at 07:57:29. Two more
+  vantage points, OVH Public Cloud instances in the United States and Asia, wait on the account's key.
 - **The trading server's log.** A development trading server built from `main` at `e76e932c7` prices the same
   markets from the live venues, connected as production connects (`fetch/node_config.py`), and logs each quote it
   takes as a `Prices` command. It runs beside the recording, and each finished segment's quotes are kept and the
   segment removed, so a week fits the recording machine. Its move at 07:57 UTC on 2026-12-15 started it on a fresh
-  log, its old log's last command at 07:57:27.6 and its new log's first price at 07:57:30.0.
+  log, its old log's last command at 07:57:27.6 and its new log's first price at 07:57:30.0, and every segment of the
+  old log the extractor had not yet reached was kept as its quotes before the restart.
 - **The venues' published trades.** `fetch/history.py` pulls every Coinbase Exchange and Kraken trade of each recorded
   hour through the rogue-operator study's checked pulls, an hour at a time as the recording goes. Coinbase Advanced
   Trade and Exchange report the same trades. `fetch/kraken_ohlc.py` saves Kraken's one-minute candles every six hours.
@@ -591,10 +594,11 @@ deviation, against which a skew's rise in the mean size is computed.
 - **Fills 10 seconds apart are taken as independent.** Each fill's reference averages 20 seconds of trades, so fills in
   neighbouring slots share half of them, and a correlation that outlasts 10 seconds leaves an hour fewer independent
   fills than counted, a noisier statistic and more honest failures. The week's stamps can measure it.
-- **Only crypto's watchers have a data path of their own.** The other classes' watchers would take the trading
-  server's vendors, Massive, TraderMade and Alpaca, so an outage of one is the shared-path case for those classes,
-  and the price rows of the window's table hold for them only once each watcher has a source apart from those
-  vendors. A vendor's outage that also stops the trading server's feed is the open case of a venue's own outage.
+- **Only crypto's watchers have a data path of their own.** The other classes' watchers would take the trading server's
+  vendors, Massive, TraderMade and Alpaca, so an outage of one is the shared-path case for those classes, and the price
+  rows of the window's table hold for them only once each watcher has a source apart from those vendors. A vendor's
+  outage that also stops the trading server's feed is a venue's own outage, in which a vote on a quote stays
+  inconclusive.
 - **The skew's skimming figure is a bound,** and its round trips leave out the toxicity score's add-on and the
   exposure clients' own positions take of the caps.
 - **The reference venue's withdrawals** come from ten days after its launch, at higher churn than a mature book.

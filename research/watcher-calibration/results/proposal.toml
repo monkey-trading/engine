@@ -11,7 +11,8 @@
 # interim length. The cap stays at its interim 10% while the FX, index, commodity and equity watchers take the trading
 # server's own vendors, a shared path, where the tail take is the cap: $7.6M at 10%, $25.0M at 33%. Once every class's
 # watchers take market data apart from those vendors, the tail take is zero at either cap and it rises to 33%, which
-# holds 15% of honest withdrawal dollars for a day on the reference venue's days against 64% at 10%.
+# holds 15% of honest withdrawal dollars for a day on the reference venue's days against 64% at 10%. A quote skewed
+# during its own venue's outage is the exception: its challenge lands but stays inconclusive, as decided below.
 [challenge_window]
 window = 3600 # 60 minutes, unchanged
 young_checkpoint_cap_bps = 1000 # of the vault's USDC, paid against young checkpoints in any 24 hours; 3300 as above
@@ -54,8 +55,8 @@ equity = 10 # interim
 # trade for 24% to 29% of ETH-USD and SOL-USD quotes, so a vote on each would end inconclusive.
 reference_window = 10000
 # Decided by the owner: a quote logged while its venue is down, with no reference trade, leaves its vote inconclusive;
-# no rule fails a quote for sitting in a gap in its source's published trades, and the inconclusive forfeit below
-# stands.
+# no rule fails a quote for sitting in a gap in its source's published trades, and the inconclusive forfeit under
+# `[challenge_bonds]` stands.
 
 # The hourly test of the index at fills (crypto): over each hour's fills of a market, the signer's own included,
 # weighted by notional, the mean size of the index's distance from the mean of both venues' published trades within
