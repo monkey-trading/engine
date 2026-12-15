@@ -7,6 +7,7 @@ import {MonkeyMinter} from "../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
 /// `crates/core/tests/fixtures/emissions_released.json` holds what the engine finalised by a command
@@ -215,7 +216,17 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
     }
 
     function _vault(uint256 key) private returns (Vault) {
-        return new Vault(IERC20(address(1)), vm.addr(key), governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+        return new Vault(
+            IERC20(address(1)),
+            vm.addr(key),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            EXIT_PERIOD,
+            CLAIM_WINDOW,
+            STALE_AFTER
+        );
     }
 
     function _leaf(address account, uint256 entitled) private pure returns (bytes32) {
@@ -244,6 +255,6 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
-        to.postCheckpoint(checkpointSeq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v));
+        to.postCheckpoint(checkpointSeq, root, hasParent, parentSeq, parentRoot, abi.encodePacked(r, s, v), "");
     }
 }
