@@ -298,9 +298,9 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
        `latestSeq()` and `latestRoot()`. The public archive holds completed segments only, so replay a copy
        of the trading server's log that holds the segment it is still writing, from its host, as
        [Where things live on the host](reference.md#where-things-live-on-the-host) describes, with
-       `--custody-config <copy of the node config> --signer $SIGNER --pq-key pq-key`, which checks each
-       checkpoint's pair against the vault's epochs with the Rust verifier. The copy's `[checkpoints] rpc_url` is
-       a read-only endpoint with its key written in, as
+       `--custody-config <copy of the node config> --signer $SIGNER --pq-key pq-key`, which checks
+       each checkpoint's pair against the vault's epochs with the Rust verifier. The copy's
+       `[checkpoints] rpc_url` is a read-only endpoint with its key written in, as
        [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
        describes. If the replay prints `newest checkpoint: seq <that seq>, signer epoch <the epoch in force>:
        both halves verify`, the vault's verifier refuses a valid signature: follow

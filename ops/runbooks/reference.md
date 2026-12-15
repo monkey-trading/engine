@@ -622,12 +622,12 @@ anyone can replay them.
 `--signer $SIGNER --pq-key pq-key`, with the key file step 2 of [The trading server's attested key and its
 pin](#the-trading-servers-attested-key-and-its-pin) writes; `--signer` alone is refused. For a log whose signer has changed, give one `--attestation` and `--release`
 pair for each signer, in order. To check the signer history and each checkpoint's and authorisation's
-ML-DSA half against the vault's signer epochs too, add the trading server's node configuration. Its
-`[checkpoints] rpc_url` names its key by a delivered secret, `{checkpoint_rpc_key}`, which nothing delivers
-outside the enclave, and that endpoint also signs the relayer's transactions. So give the replay a copy of the
-configuration whose `rpc_url` is a read-only endpoint of the vault's chain, from any provider, with its key written
-into the URL, such as `rpc_url = "https://<provider>/v2/<key>"`. The replay only reads the vault, at a finalized
-block:
+ML-DSA half against the vault's signer epochs too, add the trading server's node configuration.
+Its `[checkpoints] rpc_url` names its key by a delivered secret, `{checkpoint_rpc_key}`, which
+nothing delivers outside the enclave, and that endpoint also signs the relayer's transactions. So
+give the replay a copy of the configuration whose `rpc_url` is a read-only endpoint of the vault's
+chain, from any provider, with its key written into the URL, such as
+`rpc_url = "https://<provider>/v2/<key>"`. The replay only reads the vault at a finalized block:
 
 ```shell
 $ENGINE replay --log archive --custody-config <copy of the node config> --signer $SIGNER --pq-key pq-key
