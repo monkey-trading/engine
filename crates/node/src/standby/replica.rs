@@ -190,9 +190,9 @@ impl Follower {
         self.replica.want_root(seq)
     }
 
-    /// Keeps the checkpoint held at `seq` now (see `LiveReplay::keep_present`).
-    pub(crate) fn keep_present(&mut self, seq: u64) {
-        self.replica.keep_present(seq);
+    /// Keeps the command link held at `seq` now (see `LiveReplay::keep_link_present`).
+    pub(crate) fn keep_link_present(&mut self, seq: u64) {
+        self.replica.keep_link_present(seq);
     }
 
     /// Lets go of what was kept for `seq` (see `LiveReplay::release`).

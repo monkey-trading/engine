@@ -1,6 +1,6 @@
-//! The watcher's progress, kept between runs: how far the vault's checkpoints were all accounted for, and the
-//! postings it paged for, which a restart judges again whether or not its walk passes their blocks. Nothing in it
-//! is trusted: the copy replays on start, and each posting is judged against the replay again.
+//! The watcher's progress, kept between runs: how far the vault's checkpoints were all accounted for (matched, or
+//! paged for), and the postings it paged for, which a restart judges again whether or not its walk passes their
+//! blocks. Nothing in it is trusted: the copy replays on start, and each posting is judged against the replay again.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ const FILE: &str = "state.json";
 pub(super) struct State {
     pub chain_id: u64,
     pub vault: String,
-    /// Every `CheckpointPosted` event in blocks through this one matched the copy's replay.
+    /// Every `CheckpointPosted` event in blocks through this one matched the copy's replay, or is in `open`.
     pub settled_through: u64,
     /// The postings that differed from the replay or named commands the copy could not get, which the walk went
     /// past; they are judged at every poll until the chain stops showing them.

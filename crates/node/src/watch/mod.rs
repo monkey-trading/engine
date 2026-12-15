@@ -140,6 +140,8 @@ pub(super) struct Watcher<'a, C> {
     open_postings: BTreeMap<(u64, B256), Option<u64>>,
     /// The open postings the progress file holds.
     saved_open: Vec<(u64, B256)>,
+    /// The seq of the head `LogHeads` held at the last poll, whose link the replica keeps while it is the newest.
+    last_head: Option<u64>,
     /// The alerts open now, to resolve the ones a poll no longer finds.
     open: BTreeSet<judge::Open>,
     /// The signer of the vault at the last read, whose log is followed.
@@ -200,6 +202,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             matched: BTreeSet::new(),
             open_postings: carried.iter().map(|posting| (*posting, None)).collect(),
             saved_open: carried,
+            last_head: None,
             open: BTreeSet::new(),
             signer: observed.signer,
             unreadable: None,

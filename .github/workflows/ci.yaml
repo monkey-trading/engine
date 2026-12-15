@@ -1454,6 +1454,8 @@ jobs:
       - name: Run the log watcher dev scenario
         env:
           ENGINE_PREBUILT: "1"
+          # Its late-start leg is an engine-node lib test, which `dev-scenario-tests` runs on its cached build.
+          WATCH_SKIP_LATE: "1"
           SCENARIO_LOG_DIR: ${{ github.workspace }}/scenario-logs
         run: ./scripts/dev-watch.sh
       - name: Keep the scenario's logs

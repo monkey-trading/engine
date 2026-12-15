@@ -365,6 +365,12 @@ grep -qF "$false_root" <<<"$paged" || fail "the restarted page does not name the
 echo "PASS: leg 4 (restart): the page names seq $false_seq and the posted root"
 
 step "Leg 5 (a late start): a watcher that starts after the node has stopped reads the bucket alone"
+# CI's prebuilt lane has no compiled lib tests, and `dev-scenario-tests` runs the same test on its cached build.
+if [[ -n "${WATCH_SKIP_LATE:-}" ]]; then
+  echo "SKIP: leg 5 (late start): WATCH_SKIP_LATE is set; scripts/dev-watch-late.sh runs it"
+  echo "dev-watch: all legs passed"
+  exit 0
+fi
 # The in-process legs: a real sequencer uploads to the loopback bucket stand-in under a stand-in vault, a false
 # checkpoint is posted, the node stops, and a watcher with nothing kept reads the bucket (scripts/dev-watch-late.sh).
 "$root/scripts/dev-watch-late.sh" >"$work/late.log" 2>&1 || { tail -n 30 "$work/late.log" >&2; fail "the late-start test failed"; }

@@ -31,8 +31,17 @@ impl WatchChain for Scripted {
         Ok(self.observed)
     }
 
-    async fn checkpoints(&self, from: u64, to: u64, _agreed: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
-        Ok(self.events.iter().filter(|event| (from..=to).contains(&event.block)).copied().collect())
+    async fn checkpoints(
+        &self,
+        from: u64,
+        to: u64,
+        _agreed: BlockRef,
+    ) -> anyhow::Result<(Vec<PostedCheckpoint>, BlockRef)> {
+        Ok((self.events.iter().filter(|event| (from..=to).contains(&event.block)).copied().collect(), block(to)))
+    }
+
+    async fn header(&self, number: u64) -> anyhow::Result<BlockRef> {
+        Ok(block(number))
     }
 
     async fn signers(&self, _at: BlockRef, _epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
@@ -76,6 +85,7 @@ fn watcher<'a>(cfg: &'a WatchConfig, copy: &std::path::Path, chain: Scripted, se
         matched: BTreeSet::new(),
         open_postings: carried.iter().map(|posting| (*posting, None)).collect(),
         saved_open: carried,
+        last_head: None,
         open: BTreeSet::new(),
         signer: signer(),
         unreadable: None,

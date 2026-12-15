@@ -19,11 +19,21 @@ pub(crate) trait WatchChain {
     /// - the providers have no quorum, or serve another chain
     async fn observe(&self) -> anyhow::Result<Observed>;
 
-    /// The vault's `CheckpointPosted` events over blocks `from..=to`, where `agreed` is the block the last read
-    /// agreed on, at or above `to`.
+    /// The vault's `CheckpointPosted` events over blocks `from..=to`, with the block `to` they are bound to, where
+    /// `agreed` is the block the last read agreed on.
     /// Error cases:
     /// - the providers have no quorum on the range
-    async fn checkpoints(&self, from: u64, to: u64, agreed: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>>;
+    async fn checkpoints(
+        &self,
+        from: u64,
+        to: u64,
+        agreed: BlockRef,
+    ) -> anyhow::Result<(Vec<PostedCheckpoint>, BlockRef)>;
+
+    /// The agreed header of block `number`.
+    /// Error cases:
+    /// - the providers have no quorum on the header
+    async fn header(&self, number: u64) -> anyhow::Result<BlockRef>;
 
     /// Every signer of epochs `1..=epoch` at the agreed block `at`.
     /// Error cases:
@@ -38,9 +48,19 @@ impl<R: VaultReader + Send + Sync> WatchChain for WatchReader<R> {
     }
 
     /// The window read, bound to the hash of its last block.
-    async fn checkpoints(&self, from: u64, to: u64, agreed: BlockRef) -> anyhow::Result<Vec<PostedCheckpoint>> {
+    async fn checkpoints(
+        &self,
+        from: u64,
+        to: u64,
+        agreed: BlockRef,
+    ) -> anyhow::Result<(Vec<PostedCheckpoint>, BlockRef)> {
         let end = if to == agreed.number { agreed } else { self.block(to).await? };
-        WatchReader::checkpoints(self, from, end).await
+        Ok((WatchReader::checkpoints(self, from, end).await?, end))
+    }
+
+    /// See `WatchReader::block`.
+    async fn header(&self, number: u64) -> anyhow::Result<BlockRef> {
+        self.block(number).await
     }
 
     /// See `WatchReader::signers`.
@@ -56,6 +76,9 @@ pub(super) struct Scan {
     /// The last block this pass has read, and the block it reads through.
     walked: u64,
     target: u64,
+    /// The block the pass last read through, as the window that read it was bound to it: a pass that goes on after a
+    /// poll first finds it still the chain's, or starts over.
+    boundary: Option<BlockRef>,
     /// The events of the blocks after `settled_through` up to `walked`, in chain order.
     events: Vec<PostedCheckpoint>,
 }
@@ -63,7 +86,7 @@ pub(super) struct Scan {
 impl Scan {
     /// A walk whose first pass starts after block `settled_through`.
     pub(super) fn after(settled_through: u64) -> Self {
-        Self { settled_through, walked: settled_through, target: settled_through, events: Vec::new() }
+        Self { settled_through, walked: settled_through, target: settled_through, boundary: None, events: Vec::new() }
     }
 
     /// The last block before which every event matched.
@@ -87,9 +110,17 @@ impl Scan {
     /// Error cases:
     /// - a window cannot be read
     pub(super) async fn read(&mut self, chain: &impl WatchChain, at: BlockRef, range: u64) -> anyhow::Result<()> {
+        // A pass the last poll left unfinished goes on only while the block it read through is still the chain's: a
+        // reorganisation there makes the events read so far another chain's.
+        if let (false, Some(boundary)) = (self.pass_done(), self.boundary)
+            && chain.header(boundary.number).await? != boundary
+        {
+            self.walked = self.target;
+        }
         if self.pass_done() {
             self.walked = self.settled_through;
             self.target = at.number.max(self.settled_through);
+            self.boundary = None;
             self.events.clear();
         }
         for _ in 0..MAX_WINDOWS_PER_POLL {
@@ -98,9 +129,10 @@ impl Scan {
             }
             let from = self.walked + 1;
             let to = self.target.min(from.saturating_add(range - 1));
-            let window = chain.checkpoints(from, to, at).await.with_context(|| format!("blocks {from} to {to}"))?;
+            let (window, end) =
+                chain.checkpoints(from, to, at).await.with_context(|| format!("blocks {from} to {to}"))?;
             self.events.extend(window);
-            self.walked = to;
+            (self.walked, self.boundary) = (to, Some(end));
         }
         Ok(())
     }

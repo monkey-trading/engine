@@ -143,8 +143,8 @@ impl WatchConfig {
             "follow names the operators' ML-DSA key id (pq_key_id), or alpha_classical for the alpha deployment, not both"
         );
         ensure!(
-            !(self.follow.danger_accept_invalid_certs && cfg!(feature = "production")),
-            "follow.danger_accept_invalid_certs is refused in a production build"
+            !self.follow.danger_accept_invalid_certs || (allow_mock && !cfg!(feature = "production")),
+            "follow.danger_accept_invalid_certs needs --allow-mock, and is refused in a production build"
         );
         self.alerts.outbox.validate().context("alerts.outbox")?;
         // A watcher runs outside the enclave, so no bundle delivers a secret to it.

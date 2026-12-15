@@ -211,6 +211,7 @@ impl LiveReplay {
             }
             LogEntry::Checkpoint(checkpoint) => {
                 self.retained.checkpoint(checkpoint);
+                self.record_entry_root(checkpoint);
                 let engine = &self.replay.engine;
                 let work = Work::capture(checkpoint.clone(), self.replay.accounting, engine);
                 // A second checkpoint at one seq extends no outstanding chain in recovery's replay

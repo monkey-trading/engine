@@ -40,13 +40,25 @@ impl<C: WatchChain> Watcher<'_, C> {
             self.scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
         let mut postings: BTreeSet<(u64, B256)> = blocks.keys().copied().collect();
         postings.extend(observed.latest);
+        // An open posting first seen as the latest, before its block was read, gets its block once it is read.
+        for (posting, block) in &mut self.open_postings {
+            if block.is_none()
+                && let Some(read) = blocks.get(posting)
+            {
+                *block = Some(*read);
+            }
+        }
         // A posting seen past the progress that a whole pass over the chain no longer shows was undone by a
-        // reorganisation: it is no longer posted, so it is not judged, and its alert resolves.
+        // reorganisation: it is no longer posted, so it is not judged, and its alert resolves. One the progress file
+        // holds, or at a block the progress has passed, was final when it was kept.
         if self.scan.pass_done() {
             let settled = self.scan.settled_through();
-            let latest = observed.latest;
+            let (latest, saved) = (observed.latest, &self.saved_open);
             self.open_postings.retain(|posting, block| {
-                block.is_none_or(|block| block <= settled) || blocks.contains_key(posting) || latest == Some(*posting)
+                saved.contains(posting)
+                    || block.is_some_and(|block| block <= settled)
+                    || blocks.contains_key(posting)
+                    || latest == Some(*posting)
             });
         }
         postings.extend(self.open_postings.keys().copied());
@@ -95,6 +107,10 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
             }
             if let Some((seq, link)) = observed.head {
+                // The link of a head it replaces is let go; the newest's is kept while it stays the newest.
+                if let Some(previous) = self.last_head.replace(seq).filter(|previous| *previous != seq) {
+                    follower.release(previous);
+                }
                 let what = Judged::Head(seq, link);
                 match self.checks.judge(what, follower, now) {
                     Verdict::Differs { held } => {
@@ -201,10 +217,11 @@ impl<C: WatchChain> Watcher<'_, C> {
             }
         }
         // An open posting seen at a block past the progress is found again by the walk; one at or before it is not.
+        let saved = &self.saved_open;
         let kept: Vec<(u64, B256)> = self
             .open_postings
             .iter()
-            .filter(|(_, block)| block.is_none_or(|block| block <= settled))
+            .filter(|(posting, block)| saved.contains(posting) || block.is_some_and(|block| block <= settled))
             .map(|(posting, _)| *posting)
             .collect();
         if moved || kept != self.saved_open {

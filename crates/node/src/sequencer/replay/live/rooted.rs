@@ -12,6 +12,9 @@ use crate::sequencer::replay::LiveReplay;
 pub(super) struct Rooted {
     pub(super) wanted: BTreeSet<u64>,
     pub(super) taken: BTreeMap<u64, B256>,
+    /// The root of the first checkpoint entry the replica verified at each seq, which it keeps for good: a posting
+    /// judged long after the entry left the replica's window still finds it.
+    pub(super) entries: BTreeMap<u64, B256>,
 }
 
 impl LiveReplay {
@@ -39,11 +42,18 @@ impl LiveReplay {
         self.rooted.wanted.insert(seq);
     }
 
-    /// Keeps the checkpoint the replica holds at `seq` now, past the window that would drop it, for a posting judged
+    /// Records the root of `checkpoint`, an entry the replay has verified against its own state.
+    pub(super) fn record_entry_root(&mut self, checkpoint: &crate::log::Checkpoint) {
+        if let Ok(root) = checkpoint.root.parse() {
+            self.rooted.entries.entry(checkpoint.seq).or_insert(root);
+        }
+    }
+
+    /// Keeps the command link the replica retains at `seq` now, past the window that would drop it, for a head judged
     /// again after the replica has gone far past it.
-    pub(crate) fn keep_present(&mut self, seq: u64) {
-        if let Some(checkpoint) = self.checkpoints.get(&seq).map(|(work, _)| work.checkpoint.clone()) {
-            self.retained.kept_checkpoints.entry(seq).or_insert(checkpoint);
+    pub(crate) fn keep_link_present(&mut self, seq: u64) {
+        if let Some(link) = self.retained.link_at(seq) {
+            self.retained.kept.entry(seq).or_insert(link);
         }
     }
 
@@ -65,7 +75,7 @@ impl LiveReplay {
     /// The state root after the command at `seq`: the root a checkpoint entry of the copy holds there, whose
     /// replay checked it, or the one `want_root` took.
     pub(crate) fn root_at(&self, seq: u64) -> Option<B256> {
-        let entry = self.checkpoint_at(seq).and_then(|checkpoint| checkpoint.root.parse().ok());
+        let entry = self.rooted.entries.get(&seq).copied();
         entry.or_else(|| self.rooted.taken.get(&seq).copied())
     }
 

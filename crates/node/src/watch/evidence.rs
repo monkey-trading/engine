@@ -73,8 +73,13 @@ impl Heads {
                 self.pending.pop_front();
                 continue;
             }
+            // A write that fails part way leaves a prefix of the line: the file goes back to where the write began.
+            let began = self.file.metadata().map(|meta| meta.len()).ok();
             let written = self.file.write_all(format!("{line}\n").as_bytes()).and_then(|()| self.file.sync_data());
             if let Err(e) = written {
+                if let Some(began) = began {
+                    let _ = self.file.set_len(began);
+                }
                 warn!(alert = "watch_evidence_failed", "a signed head could not be written, and stays queued: {e}");
                 self.failing = true;
                 return;
