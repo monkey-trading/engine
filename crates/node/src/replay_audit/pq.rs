@@ -225,7 +225,7 @@ pub(super) async fn check(
     let mut keys = BTreeMap::from([(key.key_id(), key.clone())]);
     let mut slots = Vec::new();
     for indexed in scan(path, index)? {
-        match indexed? {
+        match indexed {
             Indexed::Key(key) => {
                 keys.insert(key.key_id(), key);
             }
@@ -234,27 +234,22 @@ pub(super) async fn check(
     }
     let recorded = recorded_epochs(chain, (&at, &epochs), &slots).await?;
     drop(slots);
-    // The second pass checks each entry as it reads it, keeping the sums and each refusal, the first in log order.
+    // The second pass checks each entry as it reads it, keeping the sums; its first refusal in log order stops it.
     let tally = Tally::default();
-    let refused = scan(path, |entry| check_entry(entry, (&epochs, &recorded, &keys), domain, &tally).err())?;
-    if let Some(refused) = refused.into_iter().next() {
-        return Err(refused);
-    }
+    scan(path, |entry| check_entry(entry, (&epochs, &recorded, &keys), domain, &tally).map(|()| None::<()>))?;
     Ok(tally.report())
 }
 
 /// What the first pass keeps of `entry`: a `signer` entry's key, which gives none when it does not parse, as the
-/// replay before this check refuses it, or a v2 checkpoint's slot.
+/// replay before this check refuses it, or a v2 checkpoint's slot; nothing of any other entry.
 /// Error cases:
 /// - a v2 checkpoint's signer is malformed
-fn index(entry: LogEntry) -> Option<anyhow::Result<Indexed>> {
-    match entry {
-        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(slot(&cp).map(Indexed::Checkpoint)),
-        LogEntry::Signer(signer) => {
-            PqPublicKey::from_base64(&signer.pq_public_key).ok().map(|key| Ok(Indexed::Key(key)))
-        }
+fn index(entry: LogEntry) -> anyhow::Result<Option<Indexed>> {
+    Ok(match entry {
+        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(Indexed::Checkpoint(slot(&cp)?)),
+        LogEntry::Signer(signer) => PqPublicKey::from_base64(&signer.pq_public_key).ok().map(Indexed::Key),
         _ => None,
-    }
+    })
 }
 
 /// Checks `entry`'s ML-DSA half, a v2 checkpoint under the epochs `checkpoint_epochs` gives it from `recorded` and a
@@ -376,18 +371,30 @@ fn checkpoint_digest(cp: &Checkpoint, domain: CheckpointDomain) -> anyhow::Resul
 }
 
 /// What `keep` gives for each entry of the log at `path`, in log order: from a directory's segments several at once,
-/// parsing only what are not commands (`log::uncommanded`), or from a single file.
+/// parsing only what are not commands (`log::try_uncommanded`), or from a single file. `keep`'s first refusal in log
+/// order stops the scan.
 /// Error cases:
-/// - the log cannot be read
-fn scan<T: Send>(path: &Path, keep: impl Fn(LogEntry) -> Option<T> + Sync) -> anyhow::Result<Vec<T>> {
+/// - the log cannot be read, or `keep` refuses an entry
+fn scan<T: Send>(path: &Path, keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync) -> anyhow::Result<Vec<T>> {
     if path.is_dir() {
         let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-        return log::uncommanded(path, jobs, keep);
+        return log::try_uncommanded(path, jobs, keep);
     }
-    let mut kept = Vec::new();
-    log::read_file(path, |entry| {
-        kept.extend(keep(entry));
-        Ok(())
-    })?;
+    // A refusal stops the read and is returned as it is, as a segment's is, not under the read's context.
+    let (mut kept, mut refused) = (Vec::new(), None);
+    let read = log::read_file(path, |entry| match keep(entry) {
+        Ok(found) => {
+            kept.extend(found);
+            Ok(())
+        }
+        Err(refusal) => {
+            refused = Some(refusal);
+            bail!("refused")
+        }
+    });
+    if let Some(refused) = refused {
+        return Err(refused);
+    }
+    read?;
     Ok(kept)
 }

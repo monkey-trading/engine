@@ -35,6 +35,18 @@ pub(crate) fn uncommanded<T: Send>(
     jobs: NonZeroUsize,
     keep: impl Fn(LogEntry) -> Option<T> + Sync,
 ) -> anyhow::Result<Vec<T>> {
+    try_uncommanded(dir, jobs, |entry| Ok(keep(entry)))
+}
+
+/// `uncommanded` with a `keep` that may refuse an entry: its first refusal in log order fails the scan, as a segment
+/// that cannot be read does, and no segment after it is read.
+/// Error cases:
+/// - as `uncommanded`'s, or `keep` refuses an entry
+pub(crate) fn try_uncommanded<T: Send>(
+    dir: &Path,
+    jobs: NonZeroUsize,
+    keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync,
+) -> anyhow::Result<Vec<T>> {
     // Listed before the manifest is read: a listing past the files is of a segment completed since.
     let segments = list_segments(dir)?;
     let (mut manifest, _) = Manifest::read(dir)?;
@@ -73,8 +85,12 @@ pub(crate) fn uncommanded<T: Send>(
 /// time; `listed` is its length in the manifest, for a completed segment.
 /// Error cases:
 /// - the file cannot be read, is of another length than `listed`, or, listed, ends with no break
-/// - a line that does not begin as a command's is not a valid entry
-fn segment<T>(path: &Path, listed: Option<u64>, keep: &impl Fn(LogEntry) -> Option<T>) -> anyhow::Result<Vec<T>> {
+/// - a line that does not begin as a command's is not a valid entry, or `keep` refuses an entry
+fn segment<T>(
+    path: &Path,
+    listed: Option<u64>,
+    keep: &impl Fn(LogEntry) -> anyhow::Result<Option<T>>,
+) -> anyhow::Result<Vec<T>> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     if let Some(bytes) = listed {
         let held = file.metadata().with_context(|| format!("reading {}", path.display()))?.len();
@@ -99,7 +115,7 @@ fn segment<T>(path: &Path, listed: Option<u64>, keep: &impl Fn(LogEntry) -> Opti
         let entry = serde_json::from_slice(whole).with_context(|| format!("{} line {n}", path.display()))?;
         // A command written otherwise than the log writes it is parsed, and left out all the same.
         if !matches!(entry, LogEntry::Command(_)) {
-            entries.extend(keep(entry));
+            entries.extend(keep(entry)?);
         }
     }
 }

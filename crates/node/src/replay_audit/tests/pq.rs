@@ -155,16 +155,18 @@ fn a_checkpoints_epochs_are_narrowed_by_the_vaults_record() {
     assert_eq!(pq::narrow(vec![1, 2], 0, 0), vec![1, 2], "no record of it or a parent");
 }
 
-/// A log directory, scanned in segments several at once, gives the report, and the refusal of a stripped half, that a
-/// read of the same entries as one file gives, with segments of every size.
+/// A log directory, scanned in segments several at once, gives the report, and of two stripped halves the refusal of
+/// the first in log order, that a read of the same entries as one file gives, with segments of every size.
 #[tokio::test]
 async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
     let fixture = Fixture::new("audit-pq-scan");
     let report = check(&fixture).await.unwrap();
     let mut stripped = fixture.entries.clone();
-    checkpoints(&mut stripped).pop().unwrap().pq_signature = None;
+    checkpoints(&mut stripped).into_iter().for_each(|cp| cp.pq_signature = None);
     write_file(&fixture.path, &stripped);
     let refusal = check(&fixture).await.unwrap_err().to_string();
+    let first = format!("the checkpoint at seq {} carries no ML-DSA half", fixture.first().seq);
+    assert!(refusal.contains(&first), "{refusal}");
     let key = (fixture.signer(), fixture.current.pq_public_key());
     for segment_commands in [1, 2, 100] {
         let dir = segmented(&format!("audit-pq-scan-{segment_commands}"), &fixture.entries, segment_commands);
