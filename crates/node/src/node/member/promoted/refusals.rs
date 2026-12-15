@@ -7,7 +7,7 @@ use crate::sequencer::replay::LiveReplay;
 
 /// Whether an open of the copy that failed with `e` refused the copy for good: it does not replay (`CopyRefused`),
 /// and the failure was neither a stop (`Stopping`) nor a read that failed for want of reading it (`log::unreadable`).
-pub(super) fn refused_for_good(e: &anyhow::Error) -> bool {
+pub(in crate::node::member) fn refused_for_good(e: &anyhow::Error) -> bool {
     e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(e)
 }
 

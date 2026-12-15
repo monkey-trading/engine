@@ -99,9 +99,18 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
             );
             // With no copy open, one the host left empty bootstraps from the followed operator's
             // archive, as the follow loop's own first open does.
+            // A copy that does not replay is refused as the start's own rebuilds refuse it.
             let opened = match follower.take() {
                 Some(opened) => opened,
-                None => self.open(operator).await?,
+                None => match self.open(operator).await {
+                    Ok(opened) => opened,
+                    Err(e) if crate::node::member::promoted::refused_for_good(&e) => {
+                        let standby = standby.take().expect("open above");
+                        let refused = e.context("the copy opened for the promotion");
+                        return Err(crate::node::member::promoted::refuse_start(standby, &promotion, refused).await);
+                    }
+                    Err(e) => return Err(e.context("opening the copy for the promotion")),
+                },
             };
             let standby = standby.take().expect("open above");
             let start = self.start_promoted(standby, promotion, opened, operator).await?;

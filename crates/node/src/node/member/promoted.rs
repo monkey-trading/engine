@@ -75,8 +75,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     ///   one (`outgoing::covered`), a rebuild of it does not replay (`refused_for_good`), cut back to that signer's
     ///   last seal it does not read back to it (`read_back`), or it lacks a prefix the promotion fixed once every
     ///   member was asked for the gap (Critical `promotion_start_refused`)
-    /// - a rebuild is stopped, or cannot read the copy or the chain, or the cut, the reseal, the record or the start's
-    ///   reads fail: the start is tried again
+    /// - a rebuild cannot read the copy or the chain, or the cut, the reseal, the record or the start's reads fail: the
+    ///   start is tried again; a stop ends the member
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -102,7 +102,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     Err(e) if refused_for_good(&e) => {
                         return Err(refuse_start(standby, &promotion, e.context("the copy rebuilt for the gap")).await);
                     }
-                    rebuilt => rebuilt?,
+                    rebuilt => rebuilt.context("rebuilding the copy for the gap")?,
                 };
         }
         // The copy stands only under the outgoing signer's identity as a follower of this member checked it: a replica
@@ -119,7 +119,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     Err(e) if refused_for_good(&e) => {
                         Err(e.context("the copy does not stand under the key a follower of this member checked"))
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        return Err(e.context("rebuilding the copy under the key a follower of this member checked"));
+                    }
                 }
             }
             confirmed => confirmed.map(drop),
@@ -334,7 +336,11 @@ fn refuse_copy(refused: anyhow::Error) -> anyhow::Error {
 
 /// Pages Critical `promotion_start_refused` for `promotion` with why the promoted member cannot start from its copy,
 /// `refused`, and stops the standby side, so the next promotion passes this member; returns `refused`.
-async fn refuse_start(standby: Standby, promotion: &Promotion, refused: anyhow::Error) -> anyhow::Error {
+pub(in crate::node::member) async fn refuse_start(
+    standby: Standby,
+    promotion: &Promotion,
+    refused: anyhow::Error,
+) -> anyhow::Error {
     error!(
         alert = "promotion_start_refused",
         turn = promotion.turn,
@@ -484,9 +490,10 @@ mod gap;
 mod outgoing;
 use outgoing::{confirm_outgoing, covered, outgoing, provisional, restart_expects};
 mod record;
-mod refusals;
 pub(crate) use record::{RECORD, Record, Standing};
-use refusals::{read_back, refused_for_good};
+mod refusals;
+use refusals::read_back;
+pub(in crate::node::member) use refusals::refused_for_good;
 #[cfg(test)]
 mod tests;
 pub(crate) mod watch;
