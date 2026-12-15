@@ -1317,8 +1317,10 @@ log does not hold them, and follows on without paging `operator_log_rollback`. A
 seal the promoted server's log contradicts still pages it, and so does a copy whose files show an earlier
 seal than the last one its trading server took from the operator. The replaced operator does not cut the
 commands its own key sealed: it sets its log aside, as [A replaced operator coming back](#a-replaced-operator-coming-back)
-describes. A member that cannot read the keys its release sealed keeps the tail the same way. If the promoted
-trading server's copy, once cut, does not read back to that seal, `promotion_start_refused` pages.
+describes. A trading server reads only the keys its own release sealed, so bring a replaced operator back under the
+release that sealed its keys, on its own sealing directory: under another release it cuts its tail unrecorded. A
+member that cannot read the keys its release sealed keeps the tail the same way. If the promoted trading server's
+copy, once cut, does not read back to that seal, `promotion_start_refused` pages.
 
 The promoted trading server holds the outgoing operator to the identity its followers checked. With that
 operator's trading server's ML-DSA key checked, the copy must hold that operator's `pq` seals, verified under the
@@ -1489,12 +1491,10 @@ standbys drop without a page.
 A member that cannot read the keys its release sealed sets its log aside the same way, since it cannot rule out
 that it wrote the tail. Its log names the file in the warning `reading the keys this node sealed failed`.
 
-1. Bring a replaced operator back under the release that sealed its keys, on its own sealing directory. A trading
-   server reads only the keys its own release sealed, so under another release it cuts its tail unrecorded.
-2. Keep the set-aside log for the owner. Clients may have seen answers for the dropped commands.
-3. If the warning `reading the keys this node sealed failed` names a sealed key file, restore that file from the
+1. Keep the set-aside log for the owner. Clients may have seen answers for the dropped commands.
+2. If the warning `reading the keys this node sealed failed` names a sealed key file, restore that file from the
    member's backup, or move it out of the sealing directory if no backup holds it. Until then the member sets its
-   log aside at every promotion past another operator.
+   log aside at every promotion past another operator while no daily turn runs, or in a turn its own release took.
 
 ### Assumptions the rule rests on
 
