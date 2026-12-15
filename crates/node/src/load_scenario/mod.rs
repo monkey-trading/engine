@@ -343,14 +343,8 @@ async fn drive(plan: &Plan, node: &Node) -> Vec<Run> {
                     );
                     probe_off_said = true;
                 }
-                // The probe's longest block and what its disks did over it and over the generator's window.
-                let probe = reading.map_or_else(
-                    || "n/a".to_owned(),
-                    |reading| {
-                        let (block, window) = (reading.block, reading.window);
-                        format!("[blocked_ms={} {}] window=[{window}]", block.blocked.as_millis(), block.host)
-                    },
-                );
+                // The probe's longest block, its median and slow blocks, and what its disks did.
+                let probe = storage::describe(reading.as_ref());
                 println!(
                     "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} excused={excused:?}",
                     window_figures(&delta)
