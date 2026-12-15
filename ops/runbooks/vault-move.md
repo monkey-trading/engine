@@ -159,16 +159,19 @@ curl -sf $ALPHA_API/v1/benchmarks | jq -r .protocol_version
 
 The command prints `v90`, or a later version.
 
-The release must also be built from a commit before the vault's signer pair, one whose tree holds no
-`contracts/src/PqVerifier.sol`. A release with the pair reads the vault's `signerPqAtEpoch` at a start and posts
-checkpoints with an ML-DSA signature; the alpha vault, which predates the pair, has no such getter and refuses such a
-post, so its start fails or, after a handover, checkpoints and withdrawals stop. Check the release's commit:
+The release must also be built from a commit before the vault's signer pair, one whose tree holds
+no `contracts/src/PqVerifier.sol`. The alpha vault predates the pair. A release with the pair reads
+the vault's `signerPqAtEpoch` at a start, which the alpha vault lacks, so the start fails. A release
+with the pair that takes the keys by a handover starts, but posts checkpoints with an ML-DSA
+signature, which the alpha vault refuses, so checkpoints and withdrawals stop. Check the release's
+commit from a checkout that holds it:
 
 ```shell
-git cat-file -e <release commit>:contracts/src/PqVerifier.sol 2>/dev/null && echo has-the-pair
+COMMIT=$(git rev-parse --verify '<release commit>^{commit}') && if git cat-file -e "${COMMIT}:contracts/src/PqVerifier.sol" 2>/dev/null; then echo has-the-pair; else echo before-the-pair; fi
 ```
 
-The command prints nothing.
+The command prints `before-the-pair`. If it prints `has-the-pair`, or an error for a commit the
+checkout does not hold, do not move the alpha to that release.
 
 **Changes the live system.** The owner approves each release, and the multisig signs the timelock's
 approvals.
@@ -711,12 +714,14 @@ named, until the timelock installs an operator and names a release, as
 open no keys until then. `<alpha candidate>` and `<alpha admin key>` are the candidate and admin key
 of the release that the alpha ran in step 7.
 
-The restored alpha runs a release of its own configuration with `operator.rotation_enabled = false`,
-prepared as [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes from a commit before the
-vault's signer pair, such as the one the alpha ran in step 7, checked as step 2 checks it: once the installation has
-ended the drawn turns, a trading server whose configuration turns rotation on refuses to start, and a release with
-the pair cannot run against the alpha vault. `<alpha digest>` is that release's launch measurement, and `<alpha config hash>`
-its configuration hash.
+The restored alpha runs a release of its own configuration, prepared as
+[Prepare a release](deploy-and-rollback.md#prepare-a-release) describes, with two constraints.
+Its configuration sets `operator.rotation_enabled = false`: once the installation has ended the
+drawn turns, a trading server whose configuration turns rotation on refuses to start. And it is
+built from a commit before the vault's signer pair, such as the one the alpha ran in step 7,
+checked as step 2 checks it: a release with the pair cannot run against the alpha vault.
+`<alpha digest>` is that release's launch measurement, and `<alpha config hash>` its configuration
+hash.
 
 1. If batch B ran, the guardian retires the launch vault's placeholder signer, which `setCustody`
    and `setVault` require before they leave the launch vault:
