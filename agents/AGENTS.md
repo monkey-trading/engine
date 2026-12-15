@@ -787,7 +787,8 @@ an index: load only the rule whose hint matches the current action.
   `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
   signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
   with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
-  `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, and printing the newest
+  `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, a checkpoint the vault took under
+  the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
   checkpoint's verdict (`replay_audit/pq.rs`), at most one signed checkpoint on its way to
   finality at a time (`sequencer/checkpoints/hold_back.rs`), with strict signature replay and startup checks
   against the vault's finalized commitment before history writes, plus authenticated withdrawal

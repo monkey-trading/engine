@@ -192,6 +192,15 @@ pub(crate) trait CheckpointChain: Send + Sync {
         anyhow::bail!("this checkpoint chain reads no PQ key ids")
     }
 
+    /// Reads the signer epoch the vault recorded each of `sequences` under at the already pinned finalized
+    /// block, in query order: zero for a seq it took no checkpoint at.
+    /// Error cases:
+    /// - the adapter reads no checkpoint epochs, or the query exceeds its work bound
+    async fn checkpoint_epochs(&self, at: &Observation, sequences: &[u64]) -> anyhow::Result<Vec<u64>> {
+        let _ = (at, sequences);
+        anyhow::bail!("this checkpoint chain reads no checkpoint epochs")
+    }
+
     /// Relays a signed checkpoint. Receipt loss is safe: the next state read detects the post.
     /// Error cases:
     /// - submission fails, times out, or reverts

@@ -312,4 +312,26 @@ impl CheckpointRpc {
         }
         Ok(ids)
     }
+
+    /// The signer epoch the vault recorded each of `sequences` under at `at`'s finalized block, in query order:
+    /// zero for a seq it took no checkpoint at; a few reads at a time.
+    /// Error cases:
+    /// - the page exceeds its bound, the observation is not finalized and pinned, or a read fails
+    pub(super) async fn read_checkpoint_epochs(&self, at: &Observation, sequences: &[u64]) -> anyhow::Result<Vec<u64>> {
+        ensure!(sequences.len() <= APPROVAL_PAGE_SIZE, "checkpoint epoch query exceeds page size");
+        ensure!(at.view == View::Finalized, "checkpoint epochs require a finalized observation");
+        let evidence = at.lifecycle.as_ref().context("checkpoint epochs require a pinned canonical observation")?;
+        let block = BlockId::hash_canonical(evidence.block_hash);
+        let vault = Address::from(self.domain.vault.0);
+        stream::iter(sequences.iter().copied())
+            .map(|seq| async move {
+                let call = checkpointEpochAtCall { seq }.abi_encode();
+                Ok::<_, anyhow::Error>(checkpointEpochAtCall::abi_decode_returns(
+                    &self.call(vault, call, block).await?,
+                )?)
+            })
+            .buffered(CLAIM_READS_IN_FLIGHT)
+            .try_collect()
+            .await
+    }
 }
