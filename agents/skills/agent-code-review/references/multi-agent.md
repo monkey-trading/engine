@@ -56,7 +56,8 @@ report.
 Launch every reviewer in a **fresh** [ask-agent](../../ask-agent/SKILL.md)
 session concurrently after saving `.branch.diff` or `.pr.diff`, the Claude one run from the worktree
 under review with the main checkout added. It reads source with `Read` and cannot `git show`, so
-that worktree must be clean and at the recorded head SHA. Give each
+that worktree must be clean and at the recorded head SHA: check that `git status --porcelain` is
+empty and `git rev-parse HEAD` is that SHA before launching it. Give each
 reviewer only that captured diff; a delta round ([the review
 loop](../SKILL.md#the-review-loop)) gives it `.residual.diff` and `.change.diff`
 to review and `.reviewed.diff` as context. Do not provide a session ID,
