@@ -32,6 +32,7 @@ mod chain;
 mod credit;
 mod cursor;
 mod evm;
+pub(crate) mod minter;
 mod mock_frontier;
 pub(crate) mod pending;
 use crate::custody::evm::DepositWatcher;

@@ -186,9 +186,9 @@ struct Pins {
 }
 
 /// A fresh chain with the vault and `SubAccountFactory` deployed, and a node whose config names the factory and
-/// pins the code it and its implementation run, started once the factory is in the final block the node's start
-/// reads it at, after a start pinning other factory code is refused with nothing written; the factory, and the
-/// pins.
+/// pins the code it and its implementation run, started once the factory and the minter are in the final block the
+/// node's start reads them at, after a start pinning other factory code is refused with nothing written; the factory,
+/// and the pins.
 /// Error cases:
 /// - a deployment, the config, the refusal or the node's start fails
 async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
@@ -202,14 +202,7 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     let mut chain = Chain::start(&dir).await?;
     let address = chain.deploy(chain.deployer, "SubAccountFactory.sol/SubAccountFactory.json", &[]).await?;
     let init_code_hash = chain.read(address, cloneInitCodeHashCall {}).await?;
-    timeout(LOADED_WAIT, async {
-        while chain.request::<String>("eth_getCode", json!([address, "finalized"])).await? == "0x" {
-            sleep(Duration::from_millis(100)).await;
-        }
-        anyhow::Ok(())
-    })
-    .await
-    .context("the factory's deployment reaching the finalized block")??;
+    finalized(&chain, address, "the factory's deployment").await?;
     let factory =
         SubAccountFactory { factory: AccountId(address.into()), init_code_hash: B256::from(init_code_hash.0) };
     let implementation = chain.read(address, implementationCall {}).await?;
@@ -221,6 +214,7 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     // The minter this scenario's node reads, its emission start past the two node starts below, each bounded by
     // `LOADED_WAIT`, so the start has not passed when the scenario initialises the engine's emissions at it.
     chain.deploy_minter(2 * LOADED_WAIT).await?;
+    finalized(&chain, chain.minter, "the minter's deployment").await?;
     let (api, metrics) = (free_port()?, free_port()?);
     write_config(&config, &dir, api, metrics, &chain, &services, |_| Ok(()))?;
     let client = Client::new(api, chain.vault)?;
@@ -237,6 +231,20 @@ async fn start(name: &str) -> anyhow::Result<(Node, SubAccountFactory, Pins)> {
     configure(&node, &factory, pins)?;
     node.restart().await?;
     Ok((node, factory, pins))
+}
+
+/// Waits until `address` has code at the finalized block, which trails every tag the node's start reads at.
+/// Error cases:
+/// - a read fails, or `what` is not final within `LOADED_WAIT`
+async fn finalized(chain: &Chain, address: Address, what: &str) -> anyhow::Result<()> {
+    timeout(LOADED_WAIT, async {
+        while chain.request::<String>("eth_getCode", json!([address, "finalized"])).await? == "0x" {
+            sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .with_context(|| format!("{what} reaching the finalized block"))?
 }
 
 /// Rewrites `node`'s config to name `factory` and pin `pins`.

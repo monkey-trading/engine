@@ -216,15 +216,16 @@ impl Chain {
         let vault = (chain.token, Address::from(key.address()), chain.timelock, deployer, exit.0, exit.1, exit.2);
         chain.vault = chain.deploy(deployer, "Vault.sol/Vault.json", &vault.abi_encode()).await?;
         chain.deploy_minter(Duration::ZERO).await?;
-        // The node's custody startup reads at the withdrawal finality tag, which trails `safe`.
+        // The node's start reads the vault at the withdrawal finality tag, which trails `safe`, and the minter,
+        // deployed after it, at the credit tag.
         timeout(LOADED_WAIT, async {
-            while chain.request::<String>("eth_getCode", json!([chain.vault, "finalized"])).await? == "0x" {
+            while chain.request::<String>("eth_getCode", json!([chain.minter, "finalized"])).await? == "0x" {
                 sleep(Duration::from_millis(100)).await;
             }
             anyhow::Ok(())
         })
         .await
-        .context("Vault deployment reaching the finalized block")??;
+        .context("the Vault and minter deployments reaching the finalized block")??;
         Ok(chain)
     }
 

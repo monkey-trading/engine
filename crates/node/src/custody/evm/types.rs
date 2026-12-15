@@ -150,6 +150,18 @@ pub trait VaultReader {
         async { anyhow::bail!("this reader does not make contract calls") }
     }
 
+    /// `contract_call`, but `None` where the call reverts, as a call of a function the contract lacks does. A
+    /// reader that cannot make it refuses.
+    fn contract_call_or_revert(
+        &self,
+        at: BlockRef,
+        to: Address,
+        data: Bytes,
+    ) -> impl Future<Output = anyhow::Result<Option<Bytes>>> + Send {
+        let _ = (at, to, data);
+        async { anyhow::bail!("this reader does not make contract calls") }
+    }
+
     /// The runtime code at `address` in the canonical block `at`, empty where it has none. A reader that cannot
     /// read it refuses.
     fn contract_code(&self, at: BlockRef, address: Address) -> impl Future<Output = anyhow::Result<Bytes>> + Send {

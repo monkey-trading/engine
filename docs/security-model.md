@@ -1342,10 +1342,11 @@ roots of the vault it follows, and counts what it has minted each account across
 followed, so an entitlement a later vault's log carries mints only what was not minted before. It
 never mints more in total than the emission schedule has released by the block's time: the budget
 of each period that has ended, the most the engine can have allocated by then, from the start and
-the period budget it was deployed with. The trading server refuses an emission schedule with another
-budget or start before it sequences one, and a log or carried genesis that records one before it
-writes anything. A false root that passes every check can therefore redirect only MONKEY that is
-released and not yet claimed, and cannot mint stake ahead of the schedule. The staking contract
+the period budget it was deployed with. The trading server reads that budget and start through the
+custody quorum at a final block, and refuses an emission schedule with another budget or start
+before it sequences one, and a log or carried genesis that records one before it writes anything.
+A false root that passes every check can therefore redirect only MONKEY that is released and not
+yet claimed, and cannot mint stake ahead of the schedule. The staking contract
 holds staked MONKEY, enforces the unstake cooldown, and emits the events that the engine mirrors from
 finalised blocks. The trading server
 mirrors only the staking contract that the configured registry records as the one it deployed, and
@@ -1447,10 +1448,6 @@ Known limits:
   rotation is on.
 - An award is paid only by closes that distribute. While the house's net asset value is at or below
   the liquidity floor, or nobody is staked, the queue waits.
-- The trading server reads the minter's emission start and its token's cap through its checkpoint
-  endpoint, one provider, not through the custody quorum that it reads the staking contract's terms
-  with. An endpoint that answers falsely can let through an emission schedule other than the
-  minter's, or refuse the minter's.
 - The minter counts released emissions by the block's time, and the engine allocates them by its
   sequenced time. A claim of a period's allocation in a block whose time is before that period's end
   waits for a later block, which happens only while Arbitrum's block time trails the engine's

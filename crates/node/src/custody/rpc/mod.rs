@@ -18,6 +18,7 @@ use alloy::rpc::client::RpcClient;
 use alloy::rpc::types::{Block, Filter, Header, Log, TransactionRequest};
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolEvent};
+use alloy::transports::RpcError;
 use alloy::transports::http::reqwest::redirect::Policy;
 use alloy::transports::http::reqwest::{Certificate, Client};
 use anyhow::{Context, anyhow, bail};
@@ -293,6 +294,23 @@ impl VaultReader for VaultRpc {
     async fn contract_call(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         let request = TransactionRequest::default().to(to).input(data.into());
         self.deadline("eth_call", self.client.request("eth_call", (request, BlockId::hash_canonical(at.hash)))).await
+    }
+
+    /// `contract_call`, but `None` where the call reverts.
+    /// Error cases:
+    /// - the call fails other than by a revert, or times out, or the endpoint does not hold the block as canonical
+    async fn contract_call_or_revert(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        let request = TransactionRequest::default().to(to).input(data.into());
+        self.deadline("eth_call", async {
+            match self.client.request::<_, Bytes>("eth_call", (request, BlockId::hash_canonical(at.hash))).await {
+                Ok(out) => Ok(Some(out)),
+                // A contract with no such function and no fallback reverts, with no data; a provider that
+                // lacks the block, or any other failure, is an error.
+                Err(RpcError::ErrorResp(payload)) if payload.message.contains("revert") => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
+        .await
     }
 
     /// The runtime code at `address` in the canonical block `at`, by hash as `contract_call` reads.

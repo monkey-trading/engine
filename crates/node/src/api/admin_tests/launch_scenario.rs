@@ -20,10 +20,8 @@ use tokio::time::sleep;
 use super::launch_values::send;
 use super::*;
 use crate::checkpoints::scenario::{Anvil, deploy};
-use crate::checkpoints::{CheckpointChain, CheckpointRpc};
-use crate::config::{CheckpointSection, CustodySection, FinalityTag};
+use crate::config::CustodySection;
 use crate::custody::StakingTerms;
-use crate::log::CheckpointDomain;
 
 const INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/production-deployment.toml");
 
@@ -147,28 +145,9 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     assert_eq!(read(call(staking, cooldownCall {}.abi_encode()).await), U256::from(28 * 86_400));
     assert_eq!(read(call(minter, emissionsStartCall {}.abi_encode()).await), U256::from(start_ms / 1000));
 
-    // The node reads the minter's budget and, through the custody quorum, the staking contract's terms.
+    // The node reads the minter's schedule and the staking contract's terms through the custody quorum.
     let dir = scratch_dir("launch-values-chain");
     std::fs::create_dir_all(&dir).unwrap();
-    let section: CheckpointSection = toml::from_str(&format!(
-        "rpc_url = {url:?}\nrelayer = '{:#x}'\nretry_interval = '40ms'\nrpc_timeout = '2s'",
-        accounts[9]
-    ))
-    .unwrap();
-    let domain = CheckpointDomain { chain_id: 31337, vault: engine_core::types::AccountId(vault.into()) };
-    let chain = CheckpointRpc::new(
-        &section,
-        domain,
-        usdc,
-        FinalityTag::Latest,
-        0,
-        &dir,
-        engine_core::types::AccountId(signer.address()),
-    )
-    .unwrap();
-    let minter_schedule = chain.minter_schedule(minter).await.unwrap();
-    let decided = EmissionSchedule { start_ms, period_budget: TokenUnits(budget) };
-    assert_eq!(minter_schedule, decided, "the minter gives back the decided budget and start");
     let custody: CustodySection = toml::from_str(&format!(
         r#"provider = "evm"
 chain_id = 31337
@@ -199,6 +178,9 @@ contract = "{registry:#x}"
         dir = dir.display()
     ))
     .unwrap();
+    let minter_schedule = crate::custody::minter::read(&custody, minter).await.unwrap();
+    let decided = EmissionSchedule { start_ms, period_budget: TokenUnits(budget) };
+    assert_eq!(minter_schedule, decided, "the minter gives back the decided budget and start");
     let mut node = Node::start_on("launch-values", true).await;
     node.state.minter_schedule = Some(minter_schedule);
     node.state.staking_terms = Some(StakingTerms::connect(&custody).unwrap().expect("a staking contract"));

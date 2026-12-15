@@ -1,5 +1,5 @@
-//! The quorum's contract reads: a call's return data and a contract's code, each voted under its own operation,
-//! and the schedule's governance record.
+//! The quorum's contract reads: a call's return data or its revert and a contract's code, each voted under its own
+//! operation, and the schedule's governance record.
 
 use alloy::primitives::{Address, Bytes};
 use futures_util::future::join_all;
@@ -24,6 +24,28 @@ impl<R: VaultReader + Sync> Quorum<R> {
             async move {
                 self.qualified(i)?;
                 r.contract_call(at, to, data).await
+            }
+        }))
+        .await;
+        self.vote(operation, answers).map(|v| v.0)
+    }
+
+    /// `call_as`, a revert voting as `None`: a provider that reverts where the majority answers cannot drop the
+    /// answer, nor one that answers where the majority reverts supply one.
+    /// Error cases:
+    /// - no quorum
+    pub(crate) async fn call_or_revert_as(
+        &self,
+        operation: &'static str,
+        at: BlockRef,
+        to: Address,
+        data: Bytes,
+    ) -> anyhow::Result<Option<Bytes>> {
+        let answers = join_all(self.providers.iter().enumerate().map(|(i, (_, r))| {
+            let data = data.clone();
+            async move {
+                self.qualified(i)?;
+                r.contract_call_or_revert(at, to, data).await
             }
         }))
         .await;

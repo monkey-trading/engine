@@ -7,10 +7,9 @@ use alloy::primitives::{Address, Bytes};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
 use alloy::sol_types::SolCall;
-use alloy::transports::RpcError;
 use anyhow::Context;
 
-use crate::custody::evm::{BlockRef, GovernanceRecord};
+use crate::custody::evm::{BlockRef, GovernanceRecord, VaultReader};
 use crate::custody::rpc::VaultRpc;
 
 sol! {
@@ -29,16 +28,8 @@ impl VaultRpc {
     pub(super) async fn read_governance_record(&self, at: BlockRef) -> anyhow::Result<GovernanceRecord> {
         let schedule = self.schedule.context("no schedule is configured")?;
         let block = BlockId::hash_canonical(at.hash);
-        let request = TransactionRequest::default().to(schedule).input(governanceRecordCall {}.abi_encode().into());
         let answer = self
-            .deadline("eth_call", async {
-                match self.client.request::<_, Bytes>("eth_call", (request, block)).await {
-                    Ok(out) => Ok(Some(out)),
-                    // A contract with no such function and no fallback reverts, with no data.
-                    Err(RpcError::ErrorResp(payload)) if payload.message.contains("revert") => Ok(None),
-                    Err(error) => Err(error),
-                }
-            })
+            .contract_call_or_revert(at, schedule, governanceRecordCall {}.abi_encode().into())
             .await
             .context("reading the schedule's governance record")?;
         let Some(out) = answer else { return Ok(GovernanceRecord::Absent) };

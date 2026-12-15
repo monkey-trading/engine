@@ -14,7 +14,6 @@ use alloy::sol_types::SolCall;
 use alloy::transports::http::reqwest::redirect::Policy;
 use alloy::transports::http::reqwest::{Certificate, Client};
 use anyhow::{Context, anyhow, ensure};
-use engine_core::emissions::EmissionSchedule;
 use engine_core::types::Millis;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -28,7 +27,6 @@ use crate::custody::BalanceQuorum;
 use crate::log::{Checkpoint, CheckpointDomain};
 
 mod authority;
-mod minter;
 mod observation;
 mod schedule;
 mod submission;
@@ -55,8 +53,6 @@ sol! {
     function distributionsPaid() external view returns (uint256);
     function usdc() external view returns (address);
     function balanceOf(address account) external view returns (uint256);
-    function monkey() external view returns (address);
-    function cap() external view returns (uint256);
     function exitStartedAt() external view returns (uint64);
     function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature) external;
     function currentRelease() external view returns (bytes32);
@@ -296,11 +292,6 @@ impl CheckpointRpc {
 }
 
 impl CheckpointChain for CheckpointRpc {
-    /// The emission schedule `minter` was deployed with (`CheckpointRpc::read_minter_schedule`).
-    async fn minter_schedule(&self, minter: Address) -> anyhow::Result<EmissionSchedule> {
-        self.read_minter_schedule(minter).await
-    }
-
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {
         Ok(self.submissions()?.read()?.map(|reservation| reservation.checkpoint))
     }

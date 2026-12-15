@@ -1079,7 +1079,8 @@ an index: load only the rule whose hint matches the current action.
   unpriced. `[feeds.venues]`'s `ping_interval` and `max_delay` bound how far behind a venue's stream
   may be, with `docs/security-model.md` stating the resulting bound on a price's age. `anvil.toml` runs EVM custody against the vault on a local Anvil chain, its
   `[custody.evm] minter` the `MonkeyMinter` the scenarios deploy right after the vault; with `[checkpoints]` the node
-  reads the emission period budget from that minter's token cap and its emission start, which an emission schedule
+  reads the emission period budget from that minter's token cap and its emission start through the custody quorum at
+  a final block (`custody/minter.rs`), which an emission schedule
   must have (`checkpoints/minter_schedule.rs`, Critical `emission_schedule_mismatch` at a start, and
   `minter_outdated` for a minter deployed before it had an emission start). The optional
   `[api.tls.acme]` names the API's domain and the ACME CA that certifies its key. The `[genesis]`
@@ -2226,7 +2227,7 @@ Run from the repo root:
 - Launch values dev scenario: `./scripts/dev-launch-values.sh` (the same requirements; deploys the
   vault, the minter with its token, the timelock and the staking contract at the values in
   `ops/runbooks/production-deployment.toml`, and posts `InitEmissions` and `InitStaking` to a node whose
-  checks read the contracts (the staking one through the custody quorum): the decided values apply, a budget, epoch or
+  checks read the contracts through the custody quorum: the decided values apply, a budget, epoch or
   cooldown that differs is refused and stays out of the log; then, on a second Anvil, the rotation contracts at the
   file's values, which the node accepts; needs Python 3 too)
 - Deliver secrets into an enclave as the operator: `cargo run -p engine-node -- admin --config <config>
