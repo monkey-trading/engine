@@ -3,6 +3,7 @@
 //! before any screening call.
 
 use super::*;
+use crate::test_support::without_journal;
 
 impl Node {
     /// A node with the checkpoint gate EVM custody has, its collateral reconciled, so a withdrawal's
@@ -32,7 +33,7 @@ async fn a_reissue_is_refused_for_an_account_sanctioned_or_geo_blocked_since_its
     let hash = crate::api::reissue::reissue_hash(&eip712::domain(31_337, VAULT), account, 1, 0);
     let body = json!({ "replaces_expires_at": 0, "signature": eip712::sign(&client, &hash) });
     let path = format!("/v1/accounts/{account}/withdrawals/1/reissue");
-    let before = node.entries();
+    let before = without_journal(node.entries());
     let queries = node.source.lock().unwrap().requests.len();
     node.source.lock().unwrap().sanctioned.insert(account);
     node.forget_decisions();
@@ -57,7 +58,7 @@ async fn a_reissue_is_refused_for_an_account_sanctioned_or_geo_blocked_since_its
     for request in requests {
         assert_eq!(request, json!({ "account": account, "payer": null, "peer": "127.0.0.1" }));
     }
-    assert_eq!(node.entries(), before, "a reissue refusal sequences nothing");
+    assert_eq!(without_journal(node.entries()), before, "a reissue refusal sequences nothing");
 }
 
 #[tokio::test]
@@ -74,7 +75,7 @@ async fn a_reissue_for_an_approval_that_does_not_exist_is_refused_before_it_scre
         let body = json!({ "replaces_expires_at": 0, "signature": eip712::sign(signer, &hash) });
         (format!("/v1/accounts/{account}/withdrawals/{payout_nonce}/reissue"), body)
     };
-    let (before, queries) = (node.entries(), node.source.lock().unwrap().requests.len());
+    let (before, queries) = (without_journal(node.entries()), node.source.lock().unwrap().requests.len());
 
     // Keys that never held an approval, and a nonce the real account never was given, spend no
     // screening call, however many ask.
@@ -85,7 +86,7 @@ async fn a_reissue_for_an_approval_that_does_not_exist_is_refused_before_it_scre
         assert_eq!(node.post(&path, body).await.0, StatusCode::NOT_FOUND);
     }
     assert_eq!(node.source.lock().unwrap().requests.len(), queries, "no request was screened");
-    assert_eq!(node.entries(), before, "a refused reissue sequences nothing");
+    assert_eq!(without_journal(node.entries()), before, "a refused reissue sequences nothing");
 
     // The account that holds the approval is screened and queued as before: with no fresh decision
     // kept, that screening is a call to the source.

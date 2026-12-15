@@ -408,8 +408,8 @@ impl Node {
         log_entries(&self.dir)
     }
 
-    /// The commands the node's log holds: what a refused request leaves as it was, whatever the sequencer appends
-    /// beside them meanwhile, as the `pq` seal it asks for once the log has been quiet a second.
+    /// The commands the node's log holds: what a refused request leaves as it was, whatever else the sequencer appends
+    /// meanwhile: a `pq` seal and its `signer` and `mac`, or a checkpoint.
     fn commands(&self) -> usize {
         crate::test_support::logged_commands(&self.dir)
     }
