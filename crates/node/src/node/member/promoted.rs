@@ -37,7 +37,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::checkpoints::CheckpointChain;
 use crate::node::member::standby::Standby;
-use crate::node::member::turn::{CopyRefused, Opened, Stopping};
+use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Replica, Sampling};
 use crate::node::ready::{Moved, Ready, Start};
 use crate::sequencer::replay::LiveReplay;
@@ -72,9 +72,11 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// Starts this member as the operator `promotion` made it, from `opened`, its copy and replica.
     /// Error cases:
     /// - the copy does not stand under the outgoing signer's identity, its seals do not cover it or it does not end on
-    ///   one (`outgoing::covered`), cut back to that signer's last seal it does not replay to it, or it lacks a prefix
-    ///   the promotion fixed once every member was asked for the gap (Critical `promotion_start_refused`)
-    /// - the cut, the reseal, the record or the start's reads fail
+    ///   one (`outgoing::covered`), a rebuild of it does not replay (`refused_for_good`), cut back to that signer's
+    ///   last seal it does not read back to it (`read_back`), or it lacks a prefix the promotion fixed once every
+    ///   member was asked for the gap (Critical `promotion_start_refused`)
+    /// - a rebuild cannot read the copy or the chain, or the cut, the reseal, the record or the start's reads fail: the
+    ///   start is tried again; a stop ends the member
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -94,8 +96,14 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             // A refused entry may have left the replica ahead of the copy: it is built again from the copy.
             warn!(?source, "the copy refused a source's entries for the gap: asking the others on a rebuilt replica");
             refused.insert(source);
+            // A rebuild whose copy does not replay stays so however often it is read; any other failure is retried.
             (follower, stats, history, marks) =
-                Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await?;
+                match Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await {
+                    Err(e) if refused_for_good(&e) => {
+                        return Err(refuse_start(standby, &promotion, e.context("the copy rebuilt for the gap")).await);
+                    }
+                    rebuilt => rebuilt.context("rebuilding the copy for the gap")?,
+                };
         }
         // The copy stands only under the outgoing signer's identity as a follower of this member checked it: a replica
         // that took its key from the copy's own entries is built again expecting it, and must then stand under it.
@@ -108,7 +116,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                             again.map_or(Ok(()), |_| Err(anyhow::anyhow!("the rebuilt replica expects no key")))
                         })
                     }
-                    Err(e) => Err(e.context("the copy does not stand under the key a follower of this member checked")),
+                    Err(e) if refused_for_good(&e) => {
+                        Err(e.context("the copy does not stand under the key a follower of this member checked"))
+                    }
+                    Err(e) => {
+                        return Err(e.context("rebuilding the copy under the key a follower of this member checked"));
+                    }
                 }
             }
             confirmed => confirmed.map(drop),
@@ -128,20 +141,13 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             // refused, as the restart's is; a copy that cannot be read, a failed read of the chain and a stop are not.
             (follower, stats, history, marks) =
                 match Box::pin(self.open_admitting(None, (None, expect, None), &keep)).await {
-                    Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {
+                    Err(e) if refused_for_good(&e) => {
                         return Err(refuse_start(standby, &promotion, e.context("the cut copy")).await);
                     }
                     rebuilt => rebuilt?,
                 };
             // The copy read again from disk holds exactly the commands the live replica held under that seal.
-            let (last, link) = (follower.replica().last_seq(), follower.replica().head_link());
-            if (last, link) != (Some(clean.seq), clean.prefix) {
-                let changed = anyhow::anyhow!(
-                    "the copy changed on disk under the promotion's cut: it ends at seq {last:?} with prefix {link}, \
-                     where its replica held seq {} with prefix {}",
-                    clean.seq,
-                    clean.prefix
-                );
+            if let Err(changed) = read_back(follower.replica(), &clean) {
                 return Err(refuse_start(standby, &promotion, changed).await);
             }
         }
@@ -295,9 +301,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         let journal = crate::node::recovery::own_journal(self.cfg, &store.keys().enclave_key()?, anchored.clone())?;
         let admitting = (Some(record.key), expecting, Some(journal));
         let mut opened = match Box::pin(self.open_admitting(None, admitting, &keep)).await {
-            Err(e) if e.is::<CopyRefused>() && !e.is::<Stopping>() && !crate::log::unreadable(&e) => {
-                return Err(refuse_copy(e));
-            }
+            Err(e) if refused_for_good(&e) => return Err(refuse_copy(e)),
             opened => opened?,
         };
         let (key, replica, lines) = (store.keys().enclave_key()?, opened.0.replica(), opened.0.lines());
@@ -332,7 +336,11 @@ fn refuse_copy(refused: anyhow::Error) -> anyhow::Error {
 
 /// Pages Critical `promotion_start_refused` for `promotion` with why the promoted member cannot start from its copy,
 /// `refused`, and stops the standby side, so the next promotion passes this member; returns `refused`.
-async fn refuse_start(standby: Standby, promotion: &Promotion, refused: anyhow::Error) -> anyhow::Error {
+pub(in crate::node::member) async fn refuse_start(
+    standby: Standby,
+    promotion: &Promotion,
+    refused: anyhow::Error,
+) -> anyhow::Error {
     error!(
         alert = "promotion_start_refused",
         turn = promotion.turn,
@@ -483,6 +491,9 @@ mod outgoing;
 use outgoing::{confirm_outgoing, covered, outgoing, provisional, restart_expects};
 mod record;
 pub(crate) use record::{RECORD, Record, Standing};
+mod refusals;
+use refusals::read_back;
+pub(in crate::node::member) use refusals::refused_for_good;
 #[cfg(test)]
 mod tests;
 pub(crate) mod watch;

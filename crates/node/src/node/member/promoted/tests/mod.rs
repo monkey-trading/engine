@@ -419,4 +419,5 @@ async fn sealed_copy(dir: &std::path::Path) -> (AccountId, engine_wire::PqPublic
     (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone())
 }
 
+mod refusals;
 mod restart;
