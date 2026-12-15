@@ -1317,7 +1317,7 @@ log does not hold them, and follows on without paging `operator_log_rollback`. A
 seal the promoted server's log contradicts still pages it, and so does a copy whose files show an earlier
 seal than the last one its trading server took from the operator. The replaced operator does not cut the
 commands its own key sealed: it sets its log aside, as [A replaced operator coming back](#a-replaced-operator-coming-back)
-describes. If the promoted trading server's copy, once cut, does not read back to that seal,
+describes. A member that cannot read its own sealed keys keeps the tail the same way. If the promoted trading server's copy, once cut, does not read back to that seal,
 `promotion_start_refused` pages.
 
 The promoted trading server holds the outgoing operator to the identity its followers checked. With that

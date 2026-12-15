@@ -2152,7 +2152,8 @@ pair holds while either half holds.
   member's log does not hold them, and follow on, never below the last such seal they took from the operator into
   memory, since the host may take seals out of a copy's files; a copy whose files show an earlier one pages the
   rollback. The replaced operator's own trading server does not cut the commands its keys sealed: it sets its log
-  aside as evidence and pages `superseded_tail_set_aside`. A promoted member whose copy, once cut, does not read back
+  aside as evidence and pages `superseded_tail_set_aside`. A member that cannot read its sealed keys, or the tail's
+  sealer, takes the tail as its own, so it never drops acknowledged commands it may have written without that record. A promoted member whose copy, once cut, does not read back
   to the seal is refused under Critical `promotion_start_refused`. A promotion holds the outgoing signer to the identity its
   followers checked, never to what the copy alone shows: with its ML-DSA key checked, a copy holding none of its
   seals is refused, since a host could strip them, and a `signer` entry is no seal; with an identity checked that
