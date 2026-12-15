@@ -67,16 +67,29 @@ findings.
 ```bash
 prompt_file='<prompt-file>'
 agent_prompt="$(< "$prompt_file")"
-claude -p --model <model> --effort xhigh --output-format json "$agent_prompt" \
-  < /dev/null > <response-json> 2> <stderr>
-test $? -eq 0 || exit 1
+cd <worktree-under-review> || exit 1
+claude -p --model <model> --effort xhigh --output-format json --add-dir <main-checkout> \
+  --tools "Read,Grep,Glob,Bash" --allowedTools "Read" "Grep" "Glob" "Bash(git show:*)" \
+  "Bash(git diff:*)" "Bash(git log:*)" "Bash(git blame:*)" "Bash(rg:*)" --permission-prompts none \
+  "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
+rc=$?
+echo "claude exit $rc" > <status-file>
+test $rc -eq 0 || exit 1
 jq -r -e '.result | select(type == "string" and length > 0)' <response-json> \
   > <output-file> || exit 1
 test -s <output-file> || exit 1
 jq -r -e '.session_id | select(type == "string" and length > 0)' <response-json> \
   > <session-id-file> || exit 1
 test -s <session-id-file> || exit 1
+jq -r -e '.permission_denials | arrays | "claude permission denials: \(length)"' <response-json> \
+  >> <status-file> || exit 1
 ```
+
+A Claude session runs from `<worktree-under-review>` with `<main-checkout>` added, so the code
+under review and the main checkout's fix notes lie inside its reach, and only the tools above are
+allowed: a call outside them is refused, and counted. Write the run's files by absolute path, since
+the script has changed directory. `<status-file>` is the session's own file, replaced each time it
+runs.
 
 ### Codex
 
@@ -107,13 +120,20 @@ Keep the same model and effort as the fresh call.
 ```bash
 prompt_file='<prompt-file>'
 agent_prompt="$(< "$prompt_file")"
+cd <worktree-under-review> || exit 1
 claude -p --resume "$(cat <session-id-file>)" --model <model> --effort xhigh \
-  --output-format json "$agent_prompt" \
-  < /dev/null > <response-json> 2> <stderr>
-test $? -eq 0 || exit 1
+  --output-format json --add-dir <main-checkout> \
+  --tools "Read,Grep,Glob,Bash" --allowedTools "Read" "Grep" "Glob" "Bash(git show:*)" \
+  "Bash(git diff:*)" "Bash(git log:*)" "Bash(git blame:*)" "Bash(rg:*)" --permission-prompts none \
+  "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
+rc=$?
+echo "claude exit $rc" > <status-file>
+test $rc -eq 0 || exit 1
 jq -r -e '.result | select(type == "string" and length > 0)' <response-json> \
   > <output-file> || exit 1
 test -s <output-file> || exit 1
+jq -r -e '.permission_denials | arrays | "claude permission denials: \(length)"' <response-json> \
+  >> <status-file> || exit 1
 ```
 
 ### Codex
@@ -138,6 +158,9 @@ test -s <output-file> || exit 1
   the caller's gitignored run directory.
 - Treat a failed command, unparsable response, or empty output or session ID as
   an incomplete run. Do not resume, cross-validate, or consolidate it.
+- Treat a Claude session whose `claude permission denials` count in the status file is not 0 as
+  incomplete too: it was refused reads and may have reviewed from the diff alone. Re-run it; never
+  consolidate it.
 - A resumed session is appropriate for a follow-up that needs its own prior
   reasoning. Start a new session when independence matters.
 - Do not use sandbox-bypass flags. The caller's prompt must say which files it

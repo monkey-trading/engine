@@ -48,13 +48,15 @@ name the absolute paths of [agents/AGENTS.md](../../../AGENTS.md),
 finding format. It must require the reviewer to read all three files, load every
 selected rule and implementation skill, walk every applicable checklist section,
 grade each finding with the severity guide, return only complete findings, and
-avoid all other review reports. Permit only the named instruction files, captured
+avoid all other review reports. Name the commands it may run (`git show`, `git diff`,
+`git log`, `git blame` and `rg`, one to a call). Permit only the named instruction files, captured
 diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
 Git mutations, tests, fixes, delegation, and output other than the requested
 report.
 
 Launch every reviewer in a **fresh** [ask-agent](../../ask-agent/SKILL.md)
-session concurrently after saving `.branch.diff` or `.pr.diff`. Give each
+session concurrently after saving `.branch.diff` or `.pr.diff`, the Claude one run from the worktree
+under review with the main checkout added. Give each
 reviewer only that captured diff; a delta round ([the review
 loop](../SKILL.md#the-review-loop)) gives it `.residual.diff` and `.change.diff`
 to review and `.reviewed.diff` as context. Do not provide a session ID,
@@ -82,6 +84,9 @@ The run also contains:
 - `validation-<reviewer>.md` — validation of every other initial report.
 - `<reviewer>.session-id`, `<reviewer>.response.{json,jsonl}`, and
   `<reviewer>.stderr` — `ask-agent` bookkeeping.
+- `<reviewer>.initial.status` and `<reviewer>.validate.status` — a Claude session's exit status and
+  `claude permission denials: N`, replaced each time that session runs. A session with N above 0
+  is re-run, not consolidated.
 - `consolidated.md` — distinct candidates with reports and verdicts.
 
 The current agent dedupes candidates by affected code and issue in
