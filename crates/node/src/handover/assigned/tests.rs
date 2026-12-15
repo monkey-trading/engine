@@ -437,7 +437,8 @@ fn a_binding_changes_the_report_data_by_each_of_its_fields() {
     assert_ne!(crate::handover::bound_report_data(domain, &[6u8; 64], &binding), bound, "the request it binds");
 }
 
-/// A skip's keys are sealed after the record of the skip, naming its turn and their key; a draw's keys come with none.
+/// A skip's keys are sealed after the record of the skip, naming its turn and their key, and not when the record cannot
+/// be written; a draw's keys come with none.
 #[tokio::test]
 async fn a_skips_keys_are_sealed_after_the_record_of_the_skip() {
     use crate::tee::sealing::MockSealer;
@@ -451,6 +452,12 @@ async fn a_skips_keys_are_sealed_after_the_record_of_the_skip() {
     drawn.seal(&release, (&dir, &sealer), 8, KeySet::generate().unwrap()).await.unwrap();
     assert_eq!(skip_taken::newest(&dir, &release), None, "a draw's keys");
     let skipped = Bound { binding: Some(binding), skip: true, assignments: None };
+    // A record that cannot be put in place, a directory where its file goes: no keys are sealed after it.
+    let refused = Binding { generation: 10, ..binding };
+    std::fs::create_dir_all(dir.join(format!("{}-10.skip.json", hex::encode(release.id())))).unwrap();
+    let refusing = Bound { binding: Some(refused), skip: true, assignments: None };
+    assert!(refusing.seal(&release, (&dir, &sealer), 10, KeySet::generate().unwrap()).await.is_err());
+    assert!(!crate::tee::sealing::file_for(&dir, &release, 10).exists(), "keys sealed without their record");
     skipped.seal(&release, (&dir, &sealer), binding.generation, keys).await.unwrap();
     assert_eq!(skip_taken::newest(&dir, &release), Some(skip_taken::SkipTaken { turn: TURN, key }));
 }

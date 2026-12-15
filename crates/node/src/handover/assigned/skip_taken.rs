@@ -2,11 +2,13 @@
 //! the signer key unchanged, and its mirror and the member's own `TurnTaken` reach the log only once the skip is final,
 //! so the commands the member sequences before then follow the skipped member's `TurnTaken`. Should the member fail
 //! then and be passed over, the record is what tells its restart those commands are its own
-//! (`node::member::standby::orphans`).
+//! (`node::member::standby::orphans`). The record is the host's to forge or remove, which costs no more than the host
+//! can already do: a forged one makes the member keep a tail it could have cut, a set-aside and a rebuild, and a
+//! removed one makes it cut a tail the host could delete from its disk anyway.
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::Context as _;
 use engine_core::types::AccountId;
 use serde::{Deserialize, Serialize};
 
@@ -27,19 +29,13 @@ fn file(dir: &Path, release: &Release, generation: u64) -> PathBuf {
     dir.join(format!("{}-{generation}.skip.json", hex::encode(release.id())))
 }
 
-/// Writes `taken` for `release`'s keys in `generation` in `dir`, synced, before they are sealed there, the directory
-/// made first if a member seals its first keys.
+/// Writes `taken` for `release`'s keys in `generation` in `dir` before they are sealed there, as the directory's other
+/// files are written (`write_replacing`).
 /// Error cases:
-/// - the file cannot be written and synced
+/// - the file cannot be written, synced and put in place
 pub(crate) fn write(dir: &Path, release: &Release, generation: u64, taken: SkipTaken) -> anyhow::Result<()> {
-    let path = file(dir, release, generation);
-    let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
-        let mut file = std::fs::File::create(&path)?;
-        std::io::Write::write_all(&mut file, &serde_json::to_vec(&taken)?)?;
-        file.sync_all()
-    };
-    write().with_context(|| format!("writing {}", path.display()))
+    let bytes = serde_json::to_vec(&taken).context("encoding the skip's record")?;
+    crate::tee::sealing::write_replacing(&file(dir, release, generation), &bytes)
 }
 
 /// The record of the skip that passed this member the turn its newest sealed keys in `dir` were sealed for, as
@@ -77,10 +73,12 @@ mod tests {
         write(&dir, &release, 3, taken).unwrap();
         seal(3);
         assert_eq!(newest(&dir, &release), Some(taken), "the skip the newest keys were sealed for");
-        seal(5);
-        assert_eq!(newest(&dir, &release), None, "a later holding by no skip");
+        // Another release's keys and record, sealed at a newer generation, are not this release's.
         let other = Release { config_sha256: [0xc2; 32], ..release };
         write(&dir, &other, 6, SkipTaken { turn: 42, ..taken }).unwrap();
-        assert_eq!(newest(&dir, &release), None, "another release's record");
+        KeyStore::create(&dir, &sealer, other.config_sha256, 6, KeySet::generate().unwrap()).unwrap();
+        assert_eq!(newest(&dir, &release), Some(taken), "another release's record");
+        seal(5);
+        assert_eq!(newest(&dir, &release), None, "a later holding by no skip");
     }
 }
