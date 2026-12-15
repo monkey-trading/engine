@@ -199,15 +199,35 @@ impl Sampling for Roughtime {
 
 /// Where a member reads the latest posted log head.
 pub(crate) trait PostedHead {
-    /// The newest head the vault's current signer epoch holds, if any.
+    /// The newest head the vault's current signer epoch holds, with the epoch, if any.
     /// Error cases:
     /// - the read fails
-    async fn posted_head(&self) -> anyhow::Result<Option<Head>>;
+    async fn posted_head(&self) -> anyhow::Result<Option<(u64, Head)>>;
+
+    /// The verdict on `head`, signer epoch `epoch`'s newest posted head, under `key`, the ML-DSA key the member holds
+    /// for the operator (`log_heads::pq::verdict`).
+    /// Error cases:
+    /// - the read fails, or as `log_heads::pq::verdict`
+    async fn verdict(
+        &self,
+        epoch: u64,
+        head: Head,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::log_heads::pq::Verdict>;
 }
 
 impl PostedHead for PostedHeads {
-    async fn posted_head(&self) -> anyhow::Result<Option<Head>> {
+    async fn posted_head(&self) -> anyhow::Result<Option<(u64, Head)>> {
         self.latest().await
+    }
+
+    async fn verdict(
+        &self,
+        epoch: u64,
+        head: Head,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::log_heads::pq::Verdict> {
+        PostedHeads::verdict(self, epoch, head, key).await
     }
 }
 

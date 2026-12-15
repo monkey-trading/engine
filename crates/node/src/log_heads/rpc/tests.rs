@@ -49,14 +49,15 @@ fn a_reconciliation_rebroadcasts_the_reserved_heads_bytes() {
         super::super::submission::SubmissionStore::pending(&dir, Address::from([2; 20]), Address::from([1; 20]), 31337)
             .unwrap();
     let reserved = Head { seq: 3, link: B256::from([3; 32]) };
-    let signature = format!("0x{}", hex::encode([7u8; 65]));
+    let signature = pair(7);
     let mut reservation = match store.reserve(9, 1, reserved, 1_000).unwrap() {
         super::super::submission::Reserve::Nonce(reservation) => reservation,
         other => panic!("a fresh store reserves a nonce: {other:?}"),
     };
     reservation.nonce = 9;
     reservation.tx_hash = Some(B256::from([8; 32]));
-    reservation.signature = Some(signature.clone());
+    reservation.signature = Some(signature.ecdsa.clone());
+    reservation.calldata = Some(v1_calldata(reserved, None, &signature).unwrap().into());
     store.update(&reservation).unwrap();
     let loaded = match store.reserve(9, 1, Head { seq: 9, link: B256::from([9; 32]) }, 2_000).unwrap() {
         super::super::submission::Reserve::Pending(pending) => pending,
@@ -69,7 +70,8 @@ fn a_reconciliation_rebroadcasts_the_reserved_heads_bytes() {
         link: reserved.link,
         parentSeq: 0,
         parentLink: B256::ZERO,
-        signature: signature.parse().unwrap(),
+        signature: signature.ecdsa.parse().unwrap(),
+        pqSignature: crate::log_heads::pq_bytes(&signature.pq).unwrap().into(),
     }
     .abi_encode();
     assert_eq!(
@@ -94,14 +96,15 @@ fn a_replacement_reservation_records_the_call_being_sent() {
         other => panic!("a fresh store reserves a nonce: {other:?}"),
     };
     reservation.tx_hash = Some(B256::from([8; 32]));
-    reservation.signature = Some(format!("0x{}", hex::encode([7u8; 65])));
+    reservation.signature = Some(pair(7).ecdsa);
+    reservation.calldata = Some(v1_calldata(first, None, &pair(7)).unwrap().into());
     store.update(&reservation).unwrap();
     // H1 dropped: the endpoint knows no transaction at the stored hash. The send path —
     // `HeadsRpc::post`, modelled here — rewrites the record to the replacement call before
     // sending, and stores the hash with the rewritten record; the restart then sees a
     // pending replacement, not an unsent one.
     let second = Head { seq: 2, link: B256::from([2; 32]) };
-    let second_signature = format!("0x{}", hex::encode([9u8; 65]));
+    let second_signature = pair(9);
     let parent = Head { seq: 1, link: B256::from([1; 32]) };
     let mut replacement = match store.reserve(7, 1, second, 2_000).unwrap() {
         super::super::submission::Reserve::Pending(pending) => pending,
@@ -109,7 +112,8 @@ fn a_replacement_reservation_records_the_call_being_sent() {
     };
     replacement.record_send(1, second, Some(parent));
     replacement.tx_hash = Some(B256::from([10; 32]));
-    replacement.signature = Some(second_signature.clone());
+    replacement.signature = Some(second_signature.ecdsa.clone());
+    replacement.calldata = Some(v1_calldata(second, Some(parent), &second_signature).unwrap().into());
     store.update(&replacement).unwrap();
     // A restart sees the pending replacement; reconciliation rebuilds its exact bytes.
     let reloaded = match store.reserve(7, 1, second, 3_000).unwrap() {
@@ -117,14 +121,15 @@ fn a_replacement_reservation_records_the_call_being_sent() {
         other => panic!("the replacement is pending after restart: {other:?}"),
     };
     assert_eq!(reloaded.head, Some((1, second)), "the record carries the sent head, not the dropped one");
-    assert_eq!(reloaded.signature.as_deref(), Some(second_signature.as_str()), "and its signature, paired");
+    assert_eq!(reloaded.signature.as_deref(), Some(second_signature.ecdsa.as_str()), "and its signature, paired");
     let tx = rebroadcast_call(Address::from([1; 20]), Address::from([2; 20]), 31337, &reloaded).unwrap();
     let expected: Vec<u8> = postCall {
         seq: 2,
         link: second.link,
         parentSeq: 1,
         parentLink: parent.link,
-        signature: second_signature.parse().unwrap(),
+        signature: second_signature.ecdsa.parse().unwrap(),
+        pqSignature: crate::log_heads::pq_bytes(&second_signature.pq).unwrap().into(),
     }
     .abi_encode();
     assert_eq!(tx.input.into_input().unwrap().as_ref(), expected.as_slice());
@@ -183,7 +188,8 @@ async fn the_complete_call_is_durable_before_the_broadcast() {
     let rpc = crate::log_heads::tests::heads_rpc(&endpoint.url, &dir);
     let head = Head { seq: 5, link: B256::from([5; 32]) };
     let parent = Head { seq: 3, link: B256::from([3; 32]) };
-    let signature = format!("0x{}", hex::encode([7u8; 65]));
+    let signature = pair(7);
+    let call = v1_calldata(head, Some(parent), &signature).unwrap();
     let error = rpc.post(1, head, Some(parent), &signature).await.unwrap_err();
     assert!(format!("{error:#}").contains("log-head RPC failed"), "{error:#}");
     let at_send = endpoint.state.lock().unwrap().at_send.clone().expect("the broadcast reached the endpoint");
@@ -193,7 +199,12 @@ async fn the_complete_call_is_durable_before_the_broadcast() {
         assert_eq!(record["head"], serde_json::to_value((1u64, head)).unwrap(), "{record}");
         assert_eq!(record["parent_seq"], 3, "{record}");
         assert_eq!(record["parent_link"], serde_json::to_value(parent.link).unwrap(), "{record}");
-        assert_eq!(record["signature"], signature.as_str(), "the signature is durable before the send: {record}");
+        assert_eq!(record["signature"], signature.ecdsa.as_str(), "the signature is durable before the send: {record}");
+        assert_eq!(
+            record["calldata"],
+            format!("0x{}", hex::encode(&call)),
+            "with the whole call, both halves: {record}"
+        );
         assert!(record.get("tx_hash").is_none(), "no hash before the endpoint answers: {record}");
     }
 }
@@ -207,7 +218,7 @@ async fn post_sends_waits_then_reconciles_a_pending_send_by_its_hash() {
     std::fs::create_dir_all(&dir).unwrap();
     let record = dir.join("log-head-submission.json");
     let endpoint = Endpoint::start(record.clone()).await;
-    let signature = format!("0x{}", hex::encode([7u8; 65]));
+    let signature = pair(7);
     let (first, second) = (Head { seq: 5, link: B256::from([5; 32]) }, Head { seq: 6, link: B256::from([6; 32]) });
     let rpc = crate::log_heads::tests::heads_rpc(&endpoint.url, &dir);
     assert_eq!(rpc.post(1, first, None, &signature).await.unwrap(), PostOutcome::Accepted);
@@ -239,7 +250,7 @@ async fn a_pending_heartbeat_is_replaced_at_its_nonce_by_the_head_now_being_sent
     let dir = crate::test_support::scratch_dir("log-head-heartbeat-replaced");
     std::fs::create_dir_all(&dir).unwrap();
     let endpoint = Endpoint::start(dir.join("log-head-submission.json")).await;
-    let signature = format!("0x{}", hex::encode([7u8; 65]));
+    let signature = pair(7);
     let heartbeat = |seq: u64, signed_at: u64| crate::log_heads::v2::HeadV2 {
         head: Head { seq, link: B256::from([seq as u8; 32]) },
         parent: None,
@@ -263,20 +274,21 @@ async fn a_pending_heartbeat_is_replaced_at_its_nonce_by_the_head_now_being_sent
     let sent = endpoint.sent();
     assert_eq!((sent.len(), sent[1]["nonce"].as_str()), (2, Some("0x7")), "sent again at the same nonce");
     let input = sent[1].get("input").or_else(|| sent[1].get("data")).and_then(Value::as_str).unwrap();
-    assert_eq!(input, format!("0x{}", hex::encode(second.calldata(&signature).unwrap())), "the fresh head's call");
+    let call = second.calldata(&signature.ecdsa, &signature.pq).unwrap();
+    assert_eq!(input, format!("0x{}", hex::encode(call)), "the fresh head's call, both halves");
     let record: Value = serde_json::from_slice(&std::fs::read(dir.join("log-head-submission.json")).unwrap()).unwrap();
     assert_eq!(record["head"][1]["seq"], 6, "the record names the call now in flight: {record}");
 }
 
-/// A turn's first head costs about 224,000 gas and a head before its turn about 115,000: a head sent
-/// on an estimate taken before the boundary carries enough for the first head, and a larger estimate
-/// keeps its quarter.
+/// A turn's first head, whose ML-DSA half `LogHeads` verifies, costs about 1,920,000 gas and an ordinary
+/// head about 160,000: a head sent on an estimate taken before the boundary carries enough for the first head,
+/// and a larger estimate keeps its quarter.
 #[tokio::test]
 async fn a_v2_head_carries_gas_for_a_turns_first_head_whatever_its_estimate() {
     let dir = crate::test_support::scratch_dir("log-head-gas-floor");
     std::fs::create_dir_all(&dir).unwrap();
     let endpoint = Endpoint::start(dir.join("log-head-submission.json")).await;
-    let signature = format!("0x{}", hex::encode([7u8; 65]));
+    let signature = pair(7);
     let heartbeat = |seq: u64| crate::log_heads::v2::HeadV2 {
         head: Head { seq, link: B256::from([seq as u8; 32]) },
         parent: None,
@@ -292,17 +304,26 @@ async fn a_v2_head_carries_gas_for_a_turns_first_head_whatever_its_estimate() {
         block_hash: B256::ZERO,
     };
     let rpc = crate::log_heads::tests::heads_rpc(&endpoint.url, &dir);
-    endpoint.estimating(115_000);
+    endpoint.estimating(160_000);
     assert_eq!(rpc.post_v2(1, &heartbeat(5), &signature).await.unwrap(), PostOutcome::Accepted);
-    endpoint.estimating(400_000);
+    endpoint.estimating(2_400_000);
     let restarted = crate::log_heads::tests::heads_rpc(&endpoint.url, &dir);
     assert_eq!(restarted.post_v2(1, &heartbeat(6), &signature).await.unwrap(), PostOutcome::Accepted);
     let gas: Vec<_> = endpoint.sent().iter().map(|tx| tx["gas"].as_str().unwrap().to_string()).collect();
-    assert_eq!(gas, [format!("{HEAD_GAS_FLOOR:#x}"), format!("{:#x}", 500_000)]);
-    const _: () = assert!(HEAD_GAS_FLOOR >= 224_188, "the floor covers a first head's measured cost");
+    assert_eq!(gas, [format!("{HEAD_GAS_FLOOR:#x}"), format!("{:#x}", 3_000_000)]);
+    // `contracts/snapshots/LogHeads.json`'s cold verified first head, with its transaction's and calldata's own.
+    const _: () = assert!(HEAD_GAS_FLOOR >= 1_943_905 + 85_000, "the floor covers a verified first head's cost");
 }
 
 // ── Helpers ──
+
+/// Both halves of a signature at their sizes: an ECDSA half of `byte`s and a full-size ML-DSA half.
+fn pair(byte: u8) -> HybridSignature {
+    HybridSignature {
+        ecdsa: format!("0x{}", hex::encode([byte; 65])),
+        pq: engine_wire::encode_pq_signature(&[byte; engine_wire::PQ_SIGNATURE_BYTES]),
+    }
+}
 
 /// A loopback endpoint for the post path's RPCs, with the relayer's count at seven.
 struct Endpoint {

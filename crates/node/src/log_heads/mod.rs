@@ -15,10 +15,16 @@ mod rpc;
 pub(crate) use rpc::StartupHeads;
 #[cfg(test)]
 pub(crate) use rpc::{HeadsRpc, posted, startup_heads};
+mod chain;
 pub(crate) mod setup;
 mod submission;
 #[cfg(test)]
 mod tests;
+pub(crate) use chain::{HeadsChain, PostOutcome};
+mod hybrid;
+use hybrid::{sign_v1, sign_v2};
+pub(crate) mod pq;
+pub(crate) use hybrid::{hybrid_head_digest, pq_bytes, pq_hash, verify as verify_head_pair};
 pub(crate) mod v2;
 pub(crate) use v2::{HEAD_GAS_FLOOR, HeadV2, Heartbeat, Hold, SignedHead, TurnHeads, is_v2_head_call};
 
@@ -26,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::B256;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
@@ -97,45 +103,6 @@ impl Publisher {
 pub(crate) struct Head {
     pub seq: u64,
     pub link: B256,
-}
-
-/// Chain access the poster reads and posts through.
-pub(crate) trait HeadsChain: Send + Sync {
-    /// The vault's current signer epoch and its newest posted head, read through the custody RPC
-    /// quorum at one agreed block.
-    /// Error cases:
-    /// - the quorum is lost or a read fails
-    async fn posted(&self) -> anyhow::Result<(u64, Option<Head>)>;
-
-    /// Relays one signed head under the poster's dedicated relayer, naming the previously accepted
-    /// head it extends (`None` for the first post of the signer epoch). A send whose receipt is
-    /// lost is safe: the next read detects the post, and the sender dedups an in-flight send.
-    /// `Waiting` — a pending send still inside its bounded wait — is not progress: it neither
-    /// paces nor proves anything.
-    /// Error cases:
-    /// - nonce allocation or the submission fails
-    async fn post(&self, epoch: u64, head: Head, parent: Option<Head>, signature: &str) -> anyhow::Result<PostOutcome>;
-
-    /// While a turn of the schedule names the operator, what a v2 head binds and is checked against,
-    /// read through the custody RPC quorum at one agreed block; `None` otherwise.
-    /// Error cases:
-    /// - the quorum is lost or a read fails
-    async fn turn(&self) -> anyhow::Result<Option<TurnHeads>>;
-
-    /// Relays one signed v2 head under the poster's relayer, as `post` relays a v1 head.
-    /// Error cases:
-    /// - as `post`
-    async fn post_v2(&self, epoch: u64, head: &HeadV2, signature: &str) -> anyhow::Result<PostOutcome>;
-}
-
-/// What a post attempt did, so the poster paces and alarms on accepted sends only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PostOutcome {
-    /// The signed head was handed to the endpoint.
-    Accepted,
-    /// A send is pending at the outstanding nonce and the bounded wait has not elapsed: nothing
-    /// was sent.
-    Waiting,
 }
 
 /// Posts the newest released head at the configured interval and freezes sequencing on a rollback.
@@ -224,6 +191,8 @@ impl<R: HeadsChain> Poster<R> {
         let mut released_ring = self.prefix_ring;
         // Whether the no-evidence warning for the currently observed head has been logged.
         let mut unfamiliar = false;
+        // The forged on-chain head last reported, if any (`pq::Checks`).
+        let mut checks = pq::Checks::default();
         // Transport failure episodes: each warns once and resolves on the next success, with the
         // changing seqs in the message so the episode key stays stable.
         let mut read_failed = false;
@@ -284,6 +253,10 @@ impl<R: HeadsChain> Poster<R> {
                 confirmed_epoch = epoch;
                 confirmed = None;
             }
+            checks.read(epoch, on_chain);
+            if on_chain.is_none() {
+                checks.stands(epoch);
+            }
             if let Some(posted) = on_chain {
                 if posted.seq > on_chain_seq {
                     on_chain_seq = posted.seq;
@@ -291,6 +264,12 @@ impl<R: HeadsChain> Poster<R> {
                     if std::mem::take(&mut stalled) {
                         info!(alert_resolved = "log_head_stalled", "the on-chain log head advanced");
                     }
+                }
+                // A head runs ahead of this log, or names another prefix below: only one this enclave's key signed,
+                // its ML-DSA half verified, freezes; a forged one is reported and acted on in no way.
+                let (ahead, key) = (posted.seq > head.seq, self.key.pq_public_key());
+                if ahead && !checks.freezes_on(&self.chain, key, (epoch, posted), &mut read_failed).await {
+                    continue;
                 }
                 if posted.seq > head.seq {
                     error!(
@@ -310,10 +289,14 @@ impl<R: HeadsChain> Poster<R> {
                 match anchors.prefix_at(posted.seq).or_else(|| released_ring.prefix_at(posted.seq)) {
                     Some(expected) if expected == posted.link => {
                         unfamiliar = false;
+                        checks.stands(epoch);
                         // The chain holds a head this log holds: the next post extends it,
                         // whether the read advanced past the confirmed head or a same-epoch reorg
                         // (reads are at `latest`) restored an ancestor.
                         confirmed = Some(posted);
+                    }
+                    Some(_) if !checks.freezes_on(&self.chain, key, (epoch, posted), &mut read_failed).await => {
+                        continue;
                     }
                     Some(expected) => {
                         error!(
@@ -422,7 +405,14 @@ impl<R: HeadsChain> Poster<R> {
                 }
                 let Some(next) = v2::next(&turn, bound, keys, inputs) else { continue };
                 anchors.record(next.head.seq, next.head.link);
-                let signature = sign_v2(&self.key, &next, self.domain, epoch);
+                let signature = match sign_v2(&self.key, &next, self.domain, epoch) {
+                    Ok(signature) => signature,
+                    Err(cause) => {
+                        post_failed = true;
+                        warn!(alert = "log_head_post_failed", "signing the log head failed: {cause:#}");
+                        continue;
+                    }
+                };
                 last_signed = last_signed.max(next.signed_at);
                 let (paced_v2, first_head) = (posted_v2_at, first_head_due);
                 (posted_at, posted_v2_at, first_head_due) = (Some(tick), Some(tick), false);
@@ -432,7 +422,13 @@ impl<R: HeadsChain> Poster<R> {
                     retry = interval_at(tick + retry.period(), retry.period());
                     retry.set_missed_tick_behavior(MissedTickBehavior::Skip);
                 }
-                heartbeat.signed.send_replace(Some(SignedHead { epoch, head: next, signature: signature.clone() }));
+                let signed = SignedHead {
+                    epoch,
+                    head: next,
+                    signature: signature.ecdsa.clone(),
+                    pq_signature: signature.pq.clone(),
+                };
+                heartbeat.signed.send_replace(Some(signed));
                 match self.chain.post_v2(epoch, &next, &signature).await {
                     Ok(PostOutcome::Accepted) => {
                         if std::mem::take(&mut post_failed) {
@@ -459,14 +455,14 @@ impl<R: HeadsChain> Poster<R> {
             // Signed, the head can land whatever the send's outcome — a lost response, a write
             // that outran its bound, a crash after the broadcast — so it is an anchor from here.
             anchors.record(head.seq, head.link);
-            let signature = self.key.sign_log_head(
-                self.domain.chain_id,
-                &self.domain.vault.0,
-                epoch,
-                head.seq,
-                &head.link.0,
-                confirmed.map(|parent| (parent.seq, parent.link)),
-            );
+            let signature = match sign_v1(&self.key, head, confirmed, self.domain, epoch) {
+                Ok(signature) => signature,
+                Err(cause) => {
+                    post_failed = true;
+                    warn!(alert = "log_head_post_failed", "signing the log head failed: {cause:#}");
+                    continue;
+                }
+            };
             posted_at = Some(tick);
             first_post = first_post.or(posted_at);
             match self.chain.post(epoch, head, confirmed, &signature).await {
@@ -485,10 +481,4 @@ impl<R: HeadsChain> Poster<R> {
             }
         }
     }
-}
-
-/// The enclave key's signature over `head`, a v2 log head, for `domain` under signer `epoch`.
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid log heads (#1601)")]
-fn sign_v2(key: &EnclaveKey, head: &HeadV2, domain: CheckpointDomain, epoch: u64) -> String {
-    key.sign_digest(head.digest(domain.chain_id, Address::from(domain.vault.0), epoch))
 }

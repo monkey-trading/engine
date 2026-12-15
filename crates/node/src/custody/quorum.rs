@@ -24,6 +24,7 @@ use crate::custody::rpc::{InvalidRpcResponse, VaultRpc};
 
 mod calls;
 mod deposits;
+mod head_half;
 mod posted_head;
 pub(crate) mod retry;
 mod staking;

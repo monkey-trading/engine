@@ -6,12 +6,15 @@
 # seqs. The enclave's key signs an engine.log-head.v2 head of each at one seq, binding B's assignment,
 # the first lands on LogHeads as B's heartbeat, and an account with no role submits both to the real
 # FaultProof contract.
-# It checks: FaultProven names B and the custody watcher mirrors it; the next distribution cuts B's part
-# of the operator's share by the haircut's average, starting at the penalty, with the withheld part
-# going to stakers; the next epoch's cut is smaller as the haircut falls linearly, and once it has
-# decayed B's next turn is paid whole; and after a promotion moves the vault's signer to a standby key
-# in a new signer epoch, a head the new key signs paired with B's proves nothing under either epoch, and
-# two heads the new key signs for B's assignment, which left office before that epoch began, name no one.
+# It checks: a head carrying the other's ML-DSA half, its ECDSA half signed over that as a forger of the
+# ECDSA key alone would, is refused: the first, which latches B's assignment, does not post with it, and
+# a pair with it proves nothing; FaultProven names B and the custody watcher mirrors it; the next
+# distribution cuts B's part of the operator's share by the haircut's average, starting at the penalty,
+# with the withheld part going to stakers; the next epoch's cut is smaller as the haircut falls
+# linearly, and once it has decayed B's next turn is paid whole; and after a promotion moves the
+# vault's signer to a standby key in a new signer epoch, a head the new key signs paired with B's
+# proves nothing under either epoch, and two heads the new key signs for B's assignment, which left
+# office before that epoch began, name no one.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

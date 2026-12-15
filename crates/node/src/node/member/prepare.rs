@@ -41,8 +41,8 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
             }
             {
                 if standby.is_none() {
-                    let (answering, metrics, sends) =
-                        (self.answering.clone(), self.metrics.clone(), self.sends.clone());
+                    let (answering, metrics) = (self.answering.clone(), self.metrics.clone());
+                    let sends = (self.sends.clone(), self.operator_keys.clone());
                     let reached = self.reached().await.ok();
                     let timing = (self.clock.clone(), self.collateral.clone(), reached);
                     match Standby::open(self.cfg, &self.start, answering, metrics, sends, timing).await {

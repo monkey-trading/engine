@@ -6,12 +6,17 @@
 #   2. clean restart: a node recovering a log that holds the posted head starts normally;
 #   3. truncation refused: a log cut below the posted head is refused at startup with Critical
 #      `log_rollback`, naming the missing range;
-#   4. runtime freeze: a second copy on the same (published mock) enclave key posting a head this
-#      node never released freezes sequencing: Critical `log_rollback` and the node stops.
+#   4. forged head ignored: a head that overtakes this node's log, posted with a valid ECDSA half over a
+#      junk ML-DSA half, as a holder of the enclave's secp256k1 key alone could post it, lands on chain,
+#      freezes nothing and raises Critical `log_head_pq_invalid`; the node goes on serving;
+#   5. runtime freeze: a second copy on the same (published mock) enclave key posting a head this
+#      node never released, with both halves, freezes sequencing: Critical `log_rollback` and the node
+#      stops.
 #
-# The vault is deployed with the published mock enclave key (0x5975c1…, config/test-keys.toml) as
-# its checkpoint signer — the same identity the node's mock TEE signs log heads with — so the
-# LogHeads contract's signature check passes.
+# The vault is deployed with the published mock enclave's pair (0x5975c1…, config/test-keys.toml, and
+# its ML-DSA-65 key) as its checkpoint signer — the identity the node's mock TEE signs log heads with —
+# so the LogHeads contract's signature check passes, and the node checks a head's ML-DSA half under it.
+# The scenario signs its own heads' ML-DSA halves with `crates/node/examples/mock_pq_sign.rs`.
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge
 # soldeer install` in contracts/) and the public Roughtime servers config/anvil.toml names. Set
@@ -31,7 +36,7 @@ rpc_c_port="${RPC_C_PORT:-19548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
 # Anvil's default test mnemonic: account 0 deploys, 3 relays checkpoints, 4 relays log heads,
-# 5 relays the overtaking post of the fourth leg.
+# 5 relays the overtaking posts of the fourth and fifth legs.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -73,7 +78,7 @@ step() { echo "==> $*"; }
 fail() {
   echo "FAIL: $*" >&2
   [[ -f "$work/node.log" ]] && tail -n 40 "$work/node.log" >&2
-  [[ -f "$work/node4.log" ]] && { echo "--- node4.log (leg 4's node), last 60 lines:" >&2; tail -n 60 "$work/node4.log" >&2; }
+  [[ -f "$work/node4.log" ]] && { echo "--- node4.log (legs 4 and 5's node), last 60 lines:" >&2; tail -n 60 "$work/node4.log" >&2; }
   exit 1
 }
 
@@ -102,10 +107,15 @@ for port in "$anvil_port" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" 
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use"; fi
 done
 
-step "Build the node (skipped when ENGINE_PREBUILT names CI's artifact build)"
-[ -n "${ENGINE_PREBUILT:-}" ] || cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
+step "Build the node and the ML-DSA signer (skipped when ENGINE_PREBUILT names CI's artifact build)"
+if [ -z "${ENGINE_PREBUILT:-}" ]; then
+  cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
+  cargo build -q --locked -p engine-node --example mock_pq_sign --manifest-path "$root/Cargo.toml"
+fi
 # Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
-engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)/debug/engine"
+target="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
+engine="$target/debug/engine"
+mock_pq_sign="$target/debug/examples/mock_pq_sign"
 
 step "Start Anvil; with one slot per epoch its safe block trails the head by one"
 anvil --port "$anvil_port" --slots-in-an-epoch 1 --silent &
@@ -170,20 +180,24 @@ for port in "$rpc_a_port" "$rpc_b_port" "$rpc_c_port"; do
   done
 done
 
-# Leg 4 waits for the node to stop after an overtaking post. The path, as measured (about 11.6 s locally):
+# Leg 5 waits for the node to stop after an overtaking post, and leg 4 as long for its page. The path, as
+# measured (about 11.6 s locally):
 # - up to `read_interval` for the poster's next read (the default is 30 s);
-# - the read itself: four sequential quorum stages (identity, latest block, headers, head), each bounded
-#   by `custody.evm.rpc_timeout` (5 s), so 20 s only if every stage stalls to its timeout;
+# - the read itself: four sequential quorum stages (identity, latest block, headers, head), and its check of
+#   the head's ML-DSA half: three more (the head again, the epoch's ML-DSA key id, the stored digest and hash)
+#   and the search for the blocks stamped with the head's posting time, about twice log2(blocks back) header
+#   reads a provider, then one log read. Each read is bounded by `custody.evm.rpc_timeout` (5 s); the wait
+#   counts eight stages, 40 s, which holds here because the head is a few Anvil blocks back;
 # - the freeze and the sequencer's drain, which take milliseconds;
 # - the alert drain, which waits its whole 10 s grace (`SHUTDOWN_GRACE`) because this scenario's Critical
 #   route is a closed port, so the log_rollback page is never delivered;
 # - a margin for a slow runner.
 read_interval_secs=2
 rpc_timeout_secs=5
-read_stages=4
+read_stages=8
 alert_drain_secs=10
 freeze_margin_secs=10
-grep -qF "rpc_timeout = \"${rpc_timeout_secs}s\"" "$root/config/anvil.toml" || fail "config/anvil.toml's custody rpc_timeout is not ${rpc_timeout_secs}s, which leg 4's wait assumes"
+grep -qF "rpc_timeout = \"${rpc_timeout_secs}s\"" "$root/config/anvil.toml" || fail "config/anvil.toml's custody rpc_timeout is not ${rpc_timeout_secs}s, which legs 4 and 5's waits assume"
 freeze_wait_secs=$((read_interval_secs + read_stages * rpc_timeout_secs + alert_drain_secs + freeze_margin_secs))
 
 step "Write the node's config: anvil.toml's rewrites plus [checkpoints] and [log_heads]"
@@ -273,6 +287,54 @@ parent_seq = int(sys.argv[6]).to_bytes(8, "big")
 parent_link = bytes.fromhex(sys.argv[7].removeprefix("0x"))
 sys.stdout.write("0x" + (prefix + chain_id + vault + epoch + seq + link + parent_seq + parent_link).hex())
 PY_DIGEST
+
+# A head's ML-DSA half is 3,309 bytes. The digest its ECDSA half signs: $1, the head's digest, bound to $2, its
+# ML-DSA half (both 0x hex), as LogHeads.hybridHeadDigest builds it:
+# keccak256("engine.log-head.hybrid.v1" ‖ digest ‖ keccak256(pqSignature)).
+bound_digest() {
+  local domain pq_hash
+  domain="$(python3 -c 'print(b"engine.log-head.hybrid.v1".hex())')"
+  pq_hash="$(cast keccak "$2")"
+  cast keccak "0x$domain${1#0x}${pq_hash#0x}"
+}
+
+# Posts a v1 head over this log's epoch from the junk relayer: seq $1 at link $2, extending the epoch's latest
+# head, its ML-DSA half `forged` (3,309 random bytes, as a holder of the secp256k1 key alone could post) or
+# `signed` (the mock enclave's, from mock_pq_sign), and its ECDSA half the mock enclave key's over the digest bound
+# to that half. A post that reverts is most likely the poster's own landing between the read and the send
+# (NotParent, selector 0xe20becd3): it reads the parent again, within five attempts. Prints the posted head's
+# parent seq on success.
+post_head() {
+  local seq="$1" link="$2" half="$3" attempt parent parent_seq parent_link data digest pq signature out
+  for attempt in 1 2 3 4 5; do
+    parent="$(posted_head)"
+    parent_seq="$(sed -n 1p <<<"$parent" | tr -d '[:space:]')"
+    parent_link="$(sed -n 2p <<<"$parent" | tr -d '[:space:]')"
+    data="$(python3 "$work/log_head_digest.py" 31337 "$vault" "$(vault_epoch)" "$seq" "$link" "$parent_seq" "$parent_link")"
+    digest="$(cast keccak "$data")"
+    case "$half" in
+      forged) pq="0x$(python3 -c 'import os; print(os.urandom(3309).hex())')" ;;
+      signed) pq="$("$mock_pq_sign" "$digest")" ;;
+    esac
+    [[ "$pq" =~ ^0x[0-9a-f]+$ && "${#pq}" -eq 6620 ]] || fail "no 3,309-byte ML-DSA half for the head at seq $seq"
+    signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$(bound_digest "$digest" "$pq")")"
+    [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte ECDSA half for the head at seq $seq"
+    # cast sends its estimate as the gas limit with no margin, and post() writes slots (postedAt) whose cost
+    # is higher when mined in a later second than when estimated, so an estimated limit can run out of gas; a
+    # fixed limit well above what post() uses needs no estimate. cast also exits 0 on a mined receipt that
+    # reverted, so the receipt's status and the posted head decide whether the post landed.
+    out="$(cast send "$logheads" "post(uint64,bytes32,uint64,bytes32,bytes,bytes)" "$seq" "$link" "$parent_seq" \
+      "$parent_link" "$signature" "$pq" --gas-limit 1000000 --private-key "$junk_relayer_key" --rpc-url "$rpc" --json)" ||
+      fail "the post of seq $seq failed (cast's error is above)"
+    if [[ "$(jq -r .status <<<"$out")" == 0x1 ]]; then
+      [[ "$(posted_seq)" == "$seq" ]] || fail "the post of seq $seq succeeded but the posted head is not seq $seq"
+      echo "$parent_seq"
+      return 0
+    fi
+    echo "the post of seq $seq reverted in $(jq -r .transactionHash <<<"$out") (attempt $attempt); reading the parent again" >&2
+  done
+  fail "the head at seq $seq did not land in 5 attempts: $out"
+}
 
 # Starts the node on the scenario's config, logging to $1 (default node.log).
 start_node() {
@@ -387,17 +449,15 @@ grep -q "seqs $((cut_at + 1))..=$posted" "$work/node3.log" \
   || fail "the refusal did not name the range $((cut_at + 1))..=$posted: $(tail -n 5 "$work/node3.log")"
 echo "PASS: leg 3 (truncation refused): Critical log_rollback names seqs $((cut_at + 1))..=$posted; the node refuses"
 
-step "Leg 4 (runtime freeze): a second copy on the same key overtakes; sequencing freezes"
+step "Leg 4 (forged head ignored): a head with a junk ML-DSA half overtakes; nothing freezes"
 rm -rf "$work/log"
 cp -R "$work/log-full" "$work/log"
 start_node "$work/node4.log"
 ours="$(last_log_seq)"
 [[ "$ours" =~ ^[0-9]+$ ]] || fail "no seq in the restored log"
 # The restarted node holds a longer log than the posted head, so its own poster releases a newer
-# head on chain shortly after the start, and again every posting interval. The overtaking head must
-# extend whatever head is latest when it lands, so first wait for the node's own first post, then
-# read the parent and post, and read and sign again if a poster's post slipped in between (the
-# contract reverts NotParent, selector 0xe20becd3).
+# head on chain shortly after the start, and again every posting interval. An overtaking head must
+# extend whatever head is latest when it lands, so first wait for the node's own first post.
 leg3_posted="$posted"
 node_posted=""
 for _ in $(seq 1 450); do
@@ -407,43 +467,40 @@ for _ in $(seq 1 450); do
   sleep 0.2
 done
 [[ -n "$node_posted" ]] || fail "the restarted node did not post a head past $leg3_posted within 90s"
-# A head this node never released: seq ours+1000 over a junk cumulative prefix, extending the latest
-# confirmed head as its parent (only a first post of the epoch may name none) — far enough ahead
-# that this log's own head, which keeps moving on mock feed prices (~13 commands a second), cannot
-# overtake it before the poster's next read — signed by the published mock enclave key (the
-# vault's checkpoint signer), relayed by any funded account. The digest is
-# keccak256(abi.encodePacked("engine.log-head.v1", chainid, vault, epoch, seq, link, parentSeq,
-# parentLink)), built byte-for-byte as the node and LogHeads.sol build it; cast wallet sign
-# --no-hash signs the raw digest, the same form the enclave key signs.
-junk_link="0x$(printf '11%.0s' $(seq 1 32))"
-junk_seq=$((ours + 1000))
-sent=""
-send_out=""
-for attempt in 1 2 3 4 5; do
-  parent_head="$(posted_head)"
-  parent_seq="$(sed -n 1p <<<"$parent_head" | tr -d '[:space:]')"
-  parent_link="$(sed -n 2p <<<"$parent_head" | tr -d '[:space:]')"
-  data="$(python3 "$work/log_head_digest.py" 31337 "$vault" "$(vault_epoch)" "$junk_seq" "$junk_link" "$parent_seq" "$parent_link")"
-  digest="$(cast keccak "$data")"
-  signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$digest")"
-  [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the overtaking head"
-  # cast sends its estimate as the gas limit with no margin, and post() writes a slot (postedAt) whose
-  # cost is higher when mined in a later second than when estimated, so an estimated limit can run out
-  # of gas; a fixed limit well above what post() uses needs no estimate. cast also exits 0 on a mined
-  # receipt that reverted, so the receipt's status and the posted head decide whether the post landed.
-  send_out="$(cast send "$logheads" "post(uint64,bytes32,uint64,bytes32,bytes)" "$junk_seq" "$junk_link" "$parent_seq" "$parent_link" "$signature" \
-    --gas-limit 1000000 --private-key "$junk_relayer_key" --rpc-url "$rpc" --json)" ||
-    fail "the overtaking post failed (cast's error is above)"
-  if [[ "$(jq -r .status <<<"$send_out")" == 0x1 ]]; then
-    [[ "$(posted_seq)" == "$junk_seq" ]] || fail "the overtaking post succeeded but the posted head is not seq $junk_seq"
-    sent=yes
-    break
-  fi
-  # A reverted post is most likely the poster's own landing between the read and the send (NotParent,
-  # selector 0xe20becd3); read the parent again, within the bounded attempts.
-  echo "leg 4: the overtaking post reverted in $(jq -r .transactionHash <<<"$send_out") (attempt $attempt); reading the parent again"
+# A head this node never released: seq ours+1000 over a junk cumulative prefix, far enough ahead that
+# this log's own head, which keeps moving on mock feed prices (~13 commands a second), cannot overtake
+# it before the poster's next reads. Its ECDSA half is the vault's signer's, which LogHeads checks on
+# every head; its ML-DSA half is junk, which LogHeads stores the hash of and does not check on a v1 head.
+forged_link="0x$(printf '11%.0s' $(seq 1 32))"
+forged_seq=$((ours + 1000))
+post_head "$forged_seq" "$forged_link" forged >/dev/null
+forged_ms="$(now_ms)"
+# The poster's next read finds the head, reads its ML-DSA half from the head's log, and finds it
+# is not the enclave's: it pages and acts on nothing the head says.
+paged=""
+for _ in $(seq 1 $((freeze_wait_secs * 5))); do
+  kill -0 "$node_pid" 2>/dev/null || fail "the node stopped on a head whose ML-DSA half is forged"
+  grep -q 'alert="log_head_pq_invalid"' "$work/node4.log" && paged=yes && break
+  sleep 0.2
 done
-[[ -n "$sent" ]] || fail "the overtaking head did not land in 5 attempts: $send_out"
+[[ -n "$paged" ]] || fail "no Critical log_head_pq_invalid within ${freeze_wait_secs}s of the forged head"
+echo "leg 4: the node paged log_head_pq_invalid $(( $(now_ms) - forged_ms )) ms after the forged post"
+# Two more of the poster's reads find the same head, and freeze nothing.
+sleep $((2 * read_interval_secs + 2))
+kill -0 "$node_pid" 2>/dev/null || fail "the node stopped after paging the forged head"
+curl -skf "$api/v1/health" >/dev/null || fail "the node does not serve after the forged head"
+grep -q 'alert="log_rollback"' "$work/node4.log" && fail "the node raised log_rollback on a forged head"
+grep -c 'alert="log_head_pq_invalid"' "$work/node4.log" | grep -qx 1 \
+  || fail "log_head_pq_invalid paged more than once for one standing forged head"
+echo "PASS: leg 4 (forged head ignored): an on-chain head at seq $forged_seq with a junk ML-DSA half froze nothing and paged Critical log_head_pq_invalid once"
+
+step "Leg 5 (runtime freeze): a second copy on the same key overtakes with both halves; sequencing freezes"
+# A head this node never released, extending the forged head, as a second copy running on this enclave's
+# key would post it: both halves the mock enclave's, relayed by any funded account.
+junk_link="0x$(printf '22%.0s' $(seq 1 32))"
+junk_seq=$((forged_seq + 1000))
+parent_seq="$(post_head "$junk_seq" "$junk_link" signed)"
+[[ "$parent_seq" == "$forged_seq" ]] || fail "the overtaking head extends seq $parent_seq, not the forged head $forged_seq"
 posted_ms="$(now_ms)"
 # The poster reads at a majority-agreed latest block: the overtaking head is visible to its next
 # read, at most `read_interval_secs` away, without advancing the chain.
@@ -455,15 +512,16 @@ done
 [[ -n "$frozen" ]] || fail "the node did not stop within ${freeze_wait_secs}s of the overtaking head"
 if wait "$node_pid"; then fail "the frozen node exited zero"; fi
 node_pid=""
-echo "leg 4: the node stopped $(( $(now_ms) - posted_ms )) ms after the overtaking post"
+echo "leg 5: the node stopped $(( $(now_ms) - posted_ms )) ms after the overtaking post"
 grep -q 'alert="log_rollback"' "$work/node4.log" || fail "no Critical log_rollback in the freeze: $(tail -n 5 "$work/node4.log")"
 grep -Eq "over seqs [0-9]+\.\.=$junk_seq([^0-9]|\$)" "$work/node4.log" \
   || fail "the freeze did not name the range up to $junk_seq: $(tail -n 5 "$work/node4.log")"
-echo "PASS: leg 4 (runtime freeze): an on-chain head at seq $junk_seq over this log's $ours froze sequencing; the node stopped"
+echo "PASS: leg 5 (runtime freeze): an on-chain head at seq $junk_seq over this log's $ours froze sequencing; the node stopped"
 
 step "Summary"
 echo "PASS: leg 1 (posts): the poster released log head seq $leg1_head on chain"
 echo "PASS: leg 2 (clean restart accepts): a log holding the posted head restarts and serves"
 echo "PASS: leg 3 (truncation refused): a log cut below the posted head is refused, naming the range"
-echo "PASS: leg 4 (runtime freeze): a second copy on the same key freezes sequencing with Critical log_rollback"
+echo "PASS: leg 4 (forged head ignored): a head whose ML-DSA half is forged freezes nothing and pages log_head_pq_invalid"
+echo "PASS: leg 5 (runtime freeze): a second copy on the same key freezes sequencing with Critical log_rollback"
 echo "All legs passed; every process this scenario started is stopped."

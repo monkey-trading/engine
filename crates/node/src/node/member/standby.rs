@@ -76,6 +76,8 @@ pub(crate) struct Standby {
     vouching: Option<Arc<Service<StandbyReader>>>,
     /// Held for each send from the liveness caller's account, shared with the process's fallback fixer.
     sends: Arc<crate::liveness::fallback::Sends>,
+    /// The ML-DSA key the member holds for the vault's signer, which its liveness caller checks chain heads under.
+    operator_keys: crate::standby::HeldKeys,
     /// The process's clock, which the member link and the standby certificate read.
     clock: Arc<dyn Clock>,
 }
@@ -154,7 +156,7 @@ impl Standby {
         start: &KeyStart,
         answering: Option<Arc<Answering>>,
         metrics: Arc<Metrics>,
-        sends: Arc<crate::liveness::fallback::Sends>,
+        (sends, operator_keys): (Arc<crate::liveness::fallback::Sends>, crate::standby::HeldKeys),
         (clock, collateral, reached): (Arc<dyn Clock>, Arc<CollateralCache>, Option<Millis>),
     ) -> anyhow::Result<(Self, Option<Promotion>)> {
         let log_heads = cfg.log_heads.as_ref().context("[log_heads]")?.contract;
@@ -207,6 +209,7 @@ impl Standby {
             certificates: certificate::store(cfg, start).map(|store| (store, metrics)),
             vouching: None,
             sends,
+            operator_keys,
             clock,
         };
         let samples = standby.samples.subscribe();
@@ -265,6 +268,7 @@ impl Standby {
                 poll: liveness.read_interval,
                 clock: Arc::new(Reached(TrustedClock::new(self.clock.clone(), samples, cfg.time.max_drift))),
                 sends: self.sends.clone(),
+                keys: self.operator_keys.clone(),
             };
             self.tasks.spawn(async move {
                 if let Err(e) = caller.run().await {

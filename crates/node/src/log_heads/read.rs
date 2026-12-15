@@ -28,10 +28,24 @@ impl PostedHeads {
         Ok(Some(Self { chain: HeadsRpc::new(checkpoints, log_heads, domain, &cfg.node.log_dir, quorum)? }))
     }
 
-    /// The newest head the vault's current signer epoch holds, if any.
+    /// The newest head the vault's current signer epoch holds, with the epoch, if any.
     /// Error cases:
     /// - the quorum read fails
-    pub(crate) async fn latest(&self) -> anyhow::Result<Option<Head>> {
-        Ok(self.chain.posted().await?.1)
+    pub(crate) async fn latest(&self) -> anyhow::Result<Option<(u64, Head)>> {
+        let (epoch, head) = self.chain.posted().await?;
+        Ok(head.map(|head| (epoch, head)))
+    }
+
+    /// The verdict on `head`, signer epoch `epoch`'s newest posted head, under `key`, the ML-DSA key held for the
+    /// epoch's signer (`pq::verdict`).
+    /// Error cases:
+    /// - as `HeadsChain::verdict`
+    pub(crate) async fn verdict(
+        &self,
+        epoch: u64,
+        head: Head,
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<super::pq::Verdict> {
+        self.chain.verdict(epoch, head, key).await
     }
 }

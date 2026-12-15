@@ -156,6 +156,10 @@ impl World {
                     poll: crate::config::default_liveness_read_interval(),
                     clock: clock.clone(),
                     sends: sends.clone(),
+                    keys: crate::standby::operator_key::held_for_test(
+                        engine_core::types::AccountId(signing.address()),
+                        signing.pq_public_key().clone(),
+                    ),
                 };
                 let fixer = crate::liveness::fallback::Fixer {
                     chain: reader("fixer").unwrap(),

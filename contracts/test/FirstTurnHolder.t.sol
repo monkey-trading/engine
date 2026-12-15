@@ -635,7 +635,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         vm.warp(schedule.boundary(turn) + 10);
         // The chain resumes: one block on from the one the head binds, and no slot witnessed since.
         ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
-        logHeads.postV2(keptBack, signature);
+        logHeads.postV2(keptBack, signature, UNCHECKED_PQ);
         (,,,, uint64 postedAt) = logHeads.heads(vault.signerEpoch());
         assertEq(postedAt, block.timestamp, "relayed after the turn's boundary");
         assertEq(_holderNow(), alice, "a head signed before the turn began names no holder");

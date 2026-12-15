@@ -147,16 +147,22 @@ impl Pending {
 /// - `[log_heads]` is set without `[checkpoints]` or EVM custody (config validation rules out),
 ///   a client or the nonce store cannot be built, or the read budget elapses with no quorum read
 pub(crate) async fn read_posted(cfg: &NodeConfig, key: &Arc<EnclaveKey>) -> anyhow::Result<Option<Pending>> {
-    let Some(heads) = read_heads(cfg, AccountId(key.address())).await? else { return Ok(None) };
+    let Some(heads) = read_heads(cfg, (AccountId(key.address()), Some(key.pq_public_key()))).await? else {
+        return Ok(None);
+    };
     pending(cfg, key, heads).map(Some)
 }
 
 /// The heads startup checks `signer`'s log against, read through the custody RPC quorum, with
-/// `[log_heads]`: a member reads them before it connects for its turn's tail, so its start reads
-/// nothing after the confirmation.
+/// `[log_heads]`, the newest checked under `key`, the ML-DSA key held for `signer` (`pq::start_check`): a
+/// member reads them before it connects for its turn's tail, so its start reads nothing after the
+/// confirmation.
 /// Error cases:
 /// - as `read_posted`
-pub(crate) async fn read_heads(cfg: &NodeConfig, signer: AccountId) -> anyhow::Result<Option<StartupHeads>> {
+pub(crate) async fn read_heads(
+    cfg: &NodeConfig,
+    (signer, key): (AccountId, Option<&engine_wire::PqPublicKey>),
+) -> anyhow::Result<Option<StartupHeads>> {
     let Some(chain) = heads_chain(cfg)? else { return Ok(None) };
     let checkpoints = cfg.checkpoints.as_ref().context("[log_heads] requires [checkpoints]")?;
     let (retry, budget) = (
@@ -164,7 +170,7 @@ pub(crate) async fn read_heads(cfg: &NodeConfig, signer: AccountId) -> anyhow::R
         cfg.custody.evm.as_ref().map_or(Duration::from_secs(30), |evm| evm.finality_stalled_after),
     );
     let signer = alloy::primitives::Address::from(signer.0);
-    read_posted_with_retry(&chain, signer, retry, budget).await.map(Some)
+    read_posted_with_retry(&chain, (signer, key), retry, budget).await.map(Some)
 }
 
 /// The poster for `key` over `heads`, read already: it builds clients and reads nothing.
@@ -211,14 +217,14 @@ fn heads_chain(cfg: &NodeConfig) -> anyhow::Result<Option<HeadsRpc>> {
 /// - the budget elapses with no quorum read
 async fn read_posted_with_retry(
     chain: &HeadsRpc,
-    signer: alloy::primitives::Address,
+    (signer, key): (alloy::primitives::Address, Option<&engine_wire::PqPublicKey>),
     retry: Duration,
     budget: Duration,
 ) -> anyhow::Result<StartupHeads> {
     tokio::time::timeout(budget, async {
         let mut failed = false;
         loop {
-            match chain.startup_heads(signer).await {
+            match chain.startup_heads(signer, key).await {
                 Ok(posted) => {
                     if std::mem::take(&mut failed) {
                         info!(alert_resolved = "log_head_read_failed", "reading the posted log head recovered");

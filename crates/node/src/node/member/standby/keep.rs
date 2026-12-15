@@ -47,7 +47,8 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     return Ok(Kept::Wait);
                 }
             }
-            let (answering, metrics, sends) = (self.answering.clone(), self.metrics.clone(), self.sends.clone());
+            let (answering, metrics) = (self.answering.clone(), self.metrics.clone());
+            let sends = (self.sends.clone(), self.operator_keys.clone());
             // The attestation the member link serves from its first answer is quoted at trusted time.
             let reached = self.reached().await.inspect_err(|e| warn!("no trusted time to quote at: {e:#}")).ok();
             let timing = (self.clock.clone(), self.collateral.clone(), reached);

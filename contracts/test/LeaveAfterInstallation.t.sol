@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {LogHeads} from "../src/LogHeads.sol";
+import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {encodingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// A member whose turn an installation ended may leave. Alice takes her turn, so the signer epoch's newest
 /// v2 head names her release; the timelock then turns rotation off and installs the deployment's operator,
@@ -54,8 +55,8 @@ contract LeaveAfterInstallationTest is LivenessTest {
                 heldLink
             )
         );
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), digest);
-        logHeads.post(seq, link, heldSeq, heldLink, abi.encodePacked(r, s, v));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), hybridHeadDigest(digest, keccak256(UNCHECKED_PQ)));
+        logHeads.post(seq, link, heldSeq, heldLink, abi.encodePacked(r, s, v), UNCHECKED_PQ);
     }
 
     /// Before bob's turn starts, alice's ended turn holds no one: bob, its member, holds his, the installed
@@ -79,6 +80,27 @@ contract LeaveAfterInstallationTest is LivenessTest {
         assertFalse(registry.holdsTurn(alice));
         vm.prank(alice);
         registry.deregister();
+    }
+
+    /// A v2 head from alice's release signed once bob's turn has started changes no release but makes hers fresh,
+    /// so it is verified as it posts: one whose ML-DSA half fails reverts, and she may still leave.
+    function test_AFreshHeadIsVerifiedBeforeItHoldsItsOwner() public {
+        vm.prank(address(governance));
+        vault.setPqVerifier(encodingPqVerifier());
+        vm.warp(schedule.boundary(later) + 30);
+        LogHeads.HeadV2 memory head = _nextHead();
+        (head.turn, head.position, head.release, head.generation) = (turn, 0, registry.candidateOf(alice).release, 1);
+        assertEq(logHeads.headRelease(vault.signerEpoch()), head.release, "the release the verified head names");
+        // A forger of the ECDSA key alone signs the head bound to a half it made up.
+        bytes memory forged = "not an ML-DSA-65 signature";
+        bytes memory signature = _signWith(head, _signerKey(), forged);
+        vm.expectRevert(LogHeads.InvalidPqSignature.selector);
+        logHeads.postV2(head, signature, forged);
+        assertEq(logHeads.freshRelease(), bytes32(0));
+        assertFalse(registry.holdsTurn(alice));
+        _post(head);
+        assertEq(logHeads.freshRelease(), registry.candidateOf(alice).release);
+        assertTrue(registry.holdsTurn(alice));
     }
 
     /// A v2 head from alice's release signed once bob's turn has started, which binds no assignment of it,

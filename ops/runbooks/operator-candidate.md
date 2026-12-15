@@ -1165,11 +1165,18 @@ standby key, with the copy's latest entries, and with vouches for other candidat
 With `[liveness]`, the trading server also does all of these from the caller account:
 
 - It witnesses each slot.
-- It skips a turn once `skipDueAt()` passes, and promotes once `promotionDueAt()` passes.
+- It skips a turn once `skipDueAt()` passes, and promotes once `promotionDueAt()` passes. Before a
+  promotion it sends `LogHeads.verifyHead` with the newest head's ML-DSA signature, about 1.7 million
+  gas, unless that head is verified already, so the promotion starts from the newest head.
 - It relays the operator's signed heads from its stream when the chain's head is older than five
   sixths of an interval. The operator's own heads are due every half interval, so the caller relays a
   head only when the operator's posts fail or are slow to land. A head the stream brings after that
-  point is relayed at once, with a read of its own, rather than at the caller's next read.
+  point is relayed at once, with a read of its own, rather than at the caller's next read. A relayed
+  head carries the head's ML-DSA signature, and a relayed head that latches an assignment has it
+  verified on chain, about 1.6 million gas more.
+- It records a head on chain as one its copy has seen only once the head's ML-DSA signature, read
+  from the head's log, verifies under the operator's key. A head whose signature fails raises
+  `log_head_pq_invalid`; a check that cannot read for two polls in a row raises `liveness_head_unchecked`.
 - For the trading server's whole life, whether following or holding a turn, it fixes the fallback of
   a turn whose draw deadline passed with no relayed seed. The fix is `SeedReceiver.fixFallback`,
   sent as two calls 5 seconds apart, and lets the turn be drawn for the rest of its window.
@@ -1197,7 +1204,8 @@ cost.
    `caller` is an account that the checkpoint endpoint signs for. It must differ from the checkpoint
    relayer, the log-head relayer and the seed relayer.
 
-2. Fund `liveness.caller`.
+2. Fund `liveness.caller` with enough for a few promotions and latching relays, each about
+   1.7 million gas, beside its witnesses.
 
    **Changes the live system.** The owner must approve the transfer.
 
@@ -1300,8 +1308,10 @@ cast call $SCHEDULE 'heldKeys(uint64,address)(bool)' <turn> <candidate address> 
 
 The promoted trading server first takes what any member holds past its copy. It asks the member that
 confirmed the head, then every other member, and then the outgoing operator's archive. It starts
-sequencing from its copy at once if the copy holds the outgoing epoch's latest head and the vault's
-latest checkpoint that the promotion fixed. `promotion_start_refused` pages a copy that cannot
+sequencing from its copy at once if the copy holds the outgoing epoch's latest verified head
+(`LogHeads.verifiedHeads`) and the vault's latest checkpoint, which the promotion fixed. A head is
+verified once `LogHeads` has checked its ML-DSA signature, and `LogHeads.verifyHead` makes the newest
+posted head the verified one, as a member's liveness caller does before it promotes. `promotion_start_refused` pages a copy that cannot
 start, and the next promotion passes over that member.
 
 Once the outgoing operator's log carries ML-DSA seals, the promoted trading server first cuts its copy
@@ -1383,7 +1393,7 @@ The command prints the window in slots, followed by its minimum and maximum.
 Once the window passes with no latch, anyone's `skip()` names the next listed member in the turn's
 order that has held no assignment of the turn, other than the key holder. The skip creates a new
 generation, with no signer change. The key holder is the candidate whose enclave holds the signer
-epoch's keys. It is the candidate that owns the release which signed the newest head, as the
+epoch's keys. It is the candidate that owns the release which signed the newest verified head, as the
 registry's `releaseOwner` reads it, whatever release that candidate has moved to since. That head
 counts when it was signed since the latest turn drawn while the registry named its own operator
 began. Before such a head, the keys are where the epoch found them. To read the key holder, and that
@@ -1395,7 +1405,7 @@ cast call $SCHEDULE 'registryTurn()(uint64)' --rpc-url $RPC
 ```
 
 The first command prints zero when nothing names a holder. While a turn names the operator, zero
-means that the newest head's release belongs to no candidate, and every skip and promotion then
+means that the newest verified head's release belongs to no candidate, and every skip and promotion then
 reverts with `KeyHolderUnknown`. To read that release and its owner, run:
 
 ```shell
@@ -1411,7 +1421,7 @@ when the timelock approves that release for the candidate whose enclave runs it.
 
 Use this procedure when `liveness_key_holder_unknown` fires. A member's liveness caller estimated a
 skip or promotion that is due, and the schedule refused it with `KeyHolderUnknown`. The alert names
-the newest head's release. While it lasts, no skip or promotion can pass.
+the newest verified head's release. While it lasts, no skip or promotion can pass.
 
 1. Read the release's owner, as the commands above show. The last command prints zero.
 

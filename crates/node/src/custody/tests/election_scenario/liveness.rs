@@ -5,8 +5,8 @@
 //! The operator runs the real head poster, posting `engine.log-head.v2` heads at the seq its rule lets
 //! it sign, and the real liveness rule, asking the other members' real member links for their
 //! copies; the other members run the real liveness caller from their own accounts. It checks:
-//! 1. heartbeats: v2 heads land at the seqs the members confirmed, the first latches the turn, and the
-//!    operator's gate opens only once a member answered;
+//! 1. heartbeats: v2 heads land at the seqs the members confirmed, the first latches the turn with its ML-DSA
+//!    half verified on chain, and the operator's gate opens only once a member answered;
 //! 2. relays: with the operator's relayer silenced, the members relay its signed heads from the stream
 //!    and nothing is promoted;
 //! 3. holds: through a benchmark-sync hold, and then a trusted-time halt in which no enclave gets a
@@ -61,6 +61,7 @@ sol! {
     function setRegistry(address registry_) external;
     function draw(uint64 turn) external returns (address);
     function heads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
+    function verifiedHeads(uint64 epoch) external view returns (uint64 seq, bytes32 link, uint64 signedAt, uint64 boundBlock, uint64 postedAt);
     function latches(uint64 turn, uint16 position) external view returns (uint64 at, uint64 signerEpoch, address member, bytes32 release, uint64 generation);
     function signerEpoch() external view returns (uint64);
     function checkpointSigner() external view returns (address);
@@ -258,6 +259,10 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
                 poll: crate::config::default_liveness_read_interval(),
                 clock: clock.clone(),
                 sends: Arc::default(),
+                keys: crate::standby::operator_key::held_for_test(
+                    engine_core::types::AccountId(signing.address()),
+                    signing.pq_public_key().clone(),
+                ),
             };
             tokio::spawn(caller.run())
         })
@@ -273,8 +278,11 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
     assert!(posted.seq >= 4 && posted.signedAt > 0, "v2 heads land: seq {}, signed at {}", posted.seq, posted.signedAt);
     let latch = chain.view(log_heads, latchesCall { turn, position: drawn.position }).await;
     assert_eq!(latch.member, named, "the first head latched the turn's assignment");
+    // `LogHeads` checked the latching head's ML-DSA half as it posted; the later heads move only the clock.
+    let verified = chain.view(log_heads, verifiedHeadsCall { epoch }).await;
+    assert!(0 < verified.seq && verified.seq < posted.seq, "the latching head is verified: {}", verified.seq);
     assert!(rig.gate.sequences(), "a member answered and confirms the log");
-    println!("PASS: v2 heads land at the confirmed seqs every interval, and the first latched turn {turn}");
+    println!("PASS: v2 heads land at the confirmed seqs every interval, and the first, verified, latched turn {turn}");
 
     // 2. The operator's relayer is silenced: the members relay its signed heads, nothing is promoted.
     rig.silence(&chain).await;

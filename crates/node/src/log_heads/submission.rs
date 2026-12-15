@@ -24,7 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Head;
 
-const RECORD_LIMIT: u64 = 4096;
+/// A reservation's largest size: its call, a v2 head with both halves of its signature, is about 4 KB, which
+/// the record holds as hex.
+const RECORD_LIMIT: u64 = 16_384;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,8 +47,8 @@ pub(super) struct Reservation {
     /// endpoint received the transaction still leaves the call that may land.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
-    /// A v2 head's whole `postV2` call, which a rebroadcast sends as it is; `None` for a v1 head,
-    /// whose call is rebuilt from the head, the parent and the signature.
+    /// The head's whole call, `post` or `postV2` with both halves of its signature, which a rebroadcast sends
+    /// as it is; `None` before the first send at the nonce.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calldata: Option<alloy::primitives::Bytes>,
     /// The parent head the stored call extends; zeroes for the first post of the signer epoch.

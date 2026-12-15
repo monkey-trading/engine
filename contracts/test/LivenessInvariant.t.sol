@@ -107,7 +107,7 @@ contract LivenessInvariantTest is LivenessTest {
         LogHeads.HeadV2 memory head = _nextHead();
         if (held) head = _held(head, 1, uint64(ARB.arbBlockNumber() - 1));
         bytes memory signature = _sign(head, _signerKey());
-        try logHeads.postV2(head, signature) {
+        try logHeads.postV2(head, signature, UNCHECKED_PQ) {
             ++headsPosted;
         } catch {}
     }
@@ -149,7 +149,7 @@ contract LivenessInvariantTest is LivenessTest {
     function handleIncumbentHead() external {
         LogHeads.HeadV2 memory head = _nextHead();
         (head.turn, head.position, head.generation) = (turn - 1, 0, 1);
-        try logHeads.postV2(head, _sign(head, _signerKey())) {
+        try logHeads.postV2(head, _sign(head, _signerKey()), UNCHECKED_PQ) {
             ++headsPosted;
         } catch {}
         _track();

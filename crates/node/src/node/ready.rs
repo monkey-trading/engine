@@ -88,7 +88,7 @@ pub(crate) struct Moved {
 impl Ready {
     /// Opens the sealed certificate the start serves, as a start under `start`'s flags does, then
     /// reads what the start needs from the chain for `signer`, the vault's signer whose key the
-    /// handover brings, against `replica`, for `turn`'s keys sealed in `generation`, its member's
+    /// handover brings, with `key`, the ML-DSA key the member holds for it, against `replica`, for `turn`'s keys sealed in `generation`, its member's
     /// registered hostname the one the certificate names, then takes the
     /// trusted time sample `sample` gives, last, so it is fresh when the start stamps under it.
     /// Error cases:
@@ -107,7 +107,7 @@ impl Ready {
         cfg: &NodeConfig,
         start: &KeyStart,
         metrics: &Metrics,
-        signer: AccountId,
+        (signer, key): (AccountId, Option<&engine_wire::PqPublicKey>),
         replica: &LiveReplay,
         (turn, generation): (&ScheduledTurn, u64),
         sample: impl Future<Output = anyhow::Result<Sample>>,
@@ -137,7 +137,7 @@ impl Ready {
             }
             None => None,
         };
-        let heads = crate::log_heads::setup::read_heads(cfg, signer).await?;
+        let heads = crate::log_heads::setup::read_heads(cfg, (signer, key)).await?;
         let generations = BTreeMap::from([(turn.turn, generation)]);
         let sample = sample.await.context("taking the trusted time sample the start stamps under")?;
         Ok(Self {
@@ -221,7 +221,8 @@ impl Ready {
             }
             None => None,
         };
-        let heads = crate::log_heads::setup::read_heads(cfg, signer).await?;
+        // A promoted standby key's epoch holds no ML-DSA key: its heads check ECDSA alone (#1602).
+        let heads = crate::log_heads::setup::read_heads(cfg, (signer, None)).await?;
         // The turn in effect the generation is carried into too, so the first command there is its `TurnTaken`.
         let generations = promotion.generations();
         let sample = sample.await.context("taking the trusted time sample the start stamps under")?;

@@ -3,10 +3,13 @@
 //! thousand MONKEY, a close adopts them, and a turn is drawn for B. The node, the enclave holding the
 //! vault's signing key, takes B's turn; its host stops it, keeps a copy of its log, lets it sequence on,
 //! then restarts it from the copy, so it sequences a second history over the same seqs. The enclave's
-//! key signs an `engine.log-head.v2` head of each history at one seq, binding B's assignment, the first
-//! lands on `LogHeads` as B's heartbeat, and an account with no role submits both to the real
-//! `FaultProof`. It checks:
-//! 1. `FaultProven` names B, and the custody watcher mirrors it into the real sequencer;
+//! key signs an `engine.log-head.v2` head of each history at one seq with both halves of its hybrid
+//! signature, binding B's assignment, the first lands on `LogHeads` as B's heartbeat, and an account with
+//! no role submits both to the real `FaultProof`. It checks:
+//! 1. a head carrying the other head's ML-DSA half, its ECDSA half signed over that as a forger of the ECDSA key
+//!    alone would, is refused (`InvalidPqSignature`): the first head, which latches B's assignment, does not post
+//!    with the second's, and a pair whose second head carries the first's proves nothing; the pair as signed proves
+//!    the fault, `FaultProven` names B, and the custody watcher mirrors it into the real sequencer;
 //! 2. the next distribution cuts B's part of the operator's share by the haircut's average over its
 //!    time in office, starting at the penalty, the withheld part going to stakers;
 //! 3. the next epoch's cut is smaller, as the haircut falls linearly, and once it has decayed a later
@@ -34,15 +37,13 @@ use super::operator_share::{FLOOR_UNITS, next_epoch};
 use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, address, completed_through, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
-use crate::config::NodeConfig;
 use crate::liveness::Released;
-use crate::liveness::operator::Signing;
-use crate::log::CheckpointDomain;
-use crate::log_heads::v2::{Assignment, Inputs, next};
-use crate::log_heads::{Head, HeadV2, HeadsChain, HeadsRpc, Hold};
-use crate::seed_relay::schedule::next_boundary;
+use crate::log_heads::Head;
 use crate::tee::EnclaveKey;
 use crate::tee::sealing::Release;
+
+mod heads;
+use heads::{abi, enclave_head, evidence, forged, heads_rpc, signed};
 
 sol! {
     struct Turn { address candidate; uint16 position; uint8 reason; uint32 setId; uint64 generation; uint64 prior; bytes32 seed; address source; }
@@ -63,11 +64,12 @@ sol! {
     function checkpointSigner() external view returns (address);
     function witness() external returns (bool);
     function promote() external returns (uint64, uint16);
-    struct Evidence { ProvenHead head; bytes signature; uint256 revision; }
+    struct Evidence { ProvenHead head; bytes signature; bytes pqSignature; uint256 revision; }
     function prove(uint64 epoch, Evidence a, Evidence b) external returns (address);
-    function postV2(ProvenHead head, bytes signature) external;
+    function postV2(ProvenHead head, bytes signature, bytes pqSignature) external;
     event FaultProven(address indexed member, uint64 indexed turn, uint16 position, uint64 signerEpoch, uint64 seq);
     error InvalidSigner();
+    error InvalidPqSignature();
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
 }
 
@@ -208,8 +210,19 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     let a = enclave_head(&heads, keys, enclave(link_a, stamp_a), reached, (&signing, chain.vault, epoch)).await;
     let other = enclave_head(&heads, keys, enclave(link_b, stamp_b), reached, (&signing, chain.vault, epoch)).await;
     assert_eq!((a.0.turn, a.0.position, a.0.release), (turn, assignment.position, releases[1]));
-    let heartbeat = postV2Call { head: abi(&a.0), signature: a.1.clone() };
+    // The first head latches B's assignment, so `LogHeads` checks its ML-DSA half as it posts.
+    let latching = forged(&a.0, &other.2, (&signing, chain.vault, epoch));
+    let latching = postV2Call { head: abi(&latching.0), signature: latching.1, pqSignature: latching.2 };
+    let reverted = chain.reverted(chain.accounts[5], log_heads, latching.abi_encode()).await;
+    assert_eq!(reverted.as_ref(), InvalidPqSignature {}.abi_encode().as_slice());
+    println!("PASS: B's latching head with a forged ML-DSA half reverts");
+    let heartbeat = postV2Call { head: abi(&a.0), signature: a.1.clone(), pqSignature: a.2.clone() };
     chain.send(chain.accounts[5], log_heads, heartbeat.abi_encode()).await;
+    let forged = forged(&other.0, &a.2, (&signing, chain.vault, epoch));
+    let call = proveCall { epoch, a: evidence(&a, 0), b: evidence(&forged, 0) };
+    let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
+    assert_eq!(reverted.as_ref(), InvalidPqSignature {}.abi_encode().as_slice());
+    println!("PASS: a pair with one head's ML-DSA half forged proves nothing");
     let call = proveCall { epoch, a: evidence(&a, 0), b: evidence(&other, 0) };
     let receipt = chain.send(chain.accounts[7], fault_proof, call.abi_encode()).await;
     let proven = receipt.inner.logs().iter().find_map(|log| FaultProven::decode_log(&log.inner).ok());
@@ -237,7 +250,7 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
         let expected = average_haircut(since, from.max(taken_at), to);
         assert!(cut.abs_diff(expected) <= 2, "cut {cut} bps against an average haircut of {expected} bps: {events:?}");
         // The stakers share the rest of the excess: only the pro-rata dust of three stakers is left.
-        assert!(excess(&events) - allocated(&events) <= 3, "the withheld part goes to stakers: {events:?}");
+        assert!(unallocated(&events) <= 3, "the withheld part goes to stakers: {events:?}");
         cuts.push(cut);
         println!(
             "PASS: the close cut B's part by {cut} bps ({withheld} of {}), the haircut's average",
@@ -281,13 +294,13 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     // The same head over another history, signed by the promoted standby key under the new epoch.
     let mut discarded = a.0;
     discarded.head.link = keccak256(b"the promoted member's history");
-    let discarded = (discarded, key.sign_digest(discarded.digest(31337, chain.vault, promoted)).parse().unwrap());
+    let discarded = signed(discarded, key, chain.vault, promoted);
     for under in [epoch, promoted] {
         let call = proveCall { epoch: under, a: evidence(&a, 0), b: evidence(&discarded, 0) };
         let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
         assert_eq!(reverted.as_ref(), InvalidSigner {}.abi_encode().as_slice(), "under epoch {under}");
     }
-    let resigned = (a.0, key.sign_digest(a.0.digest(31337, chain.vault, promoted)).parse().unwrap());
+    let resigned = signed(a.0, key, chain.vault, promoted);
     let call = proveCall { epoch: promoted, a: evidence(&resigned, 0), b: evidence(&discarded, 0) };
     let reverted = chain.reverted(chain.accounts[7], fault_proof, call.abi_encode()).await;
     let unbound = EpochNotBound { epoch: promoted, turn: later, position: a.0.position };
@@ -363,83 +376,6 @@ fn head_at(dir: &Path, replayed: &crate::sequencer::Replayed, seq: u64) -> (B256
     (link, u64::try_from(stamp).unwrap())
 }
 
-/// The custody quorum's reads of the turn naming the operator, as the log-head poster makes them.
-fn heads_rpc(chain: &Chain, log_heads: Address, dir: &Path) -> HeadsRpc {
-    std::fs::create_dir_all(dir).unwrap();
-    let anvil = std::fs::read_to_string(crate::test_support::ANVIL_CONFIG).unwrap();
-    let mut cfg: NodeConfig = toml::from_str(&format!(
-        "{anvil}\n[checkpoints]\nrpc_url = \"{}\"\nrelayer = \"{:#x}\"\nretry_interval = \"1s\"\nrpc_timeout = \"5s\"\n\n\
-         [log_heads]\ncontract = \"{log_heads:#x}\"\nrelayer = \"{:#x}\"\ninterval = \"1h\"\n",
-        chain.url, chain.accounts[8], chain.accounts[5]
-    ))
-    .unwrap();
-    cfg.custody = super::node::custody_section(chain, dir, cfg.custody);
-    cfg.custody.vault = format!("{:#x}", chain.vault);
-    let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: AccountId(chain.vault.into()) };
-    let quorum = Arc::new(crate::custody::heads_reader(&cfg.custody).unwrap());
-    HeadsRpc::new(cfg.checkpoints.as_ref().unwrap(), cfg.log_heads.as_ref().unwrap(), domain, dir, quorum).unwrap()
-}
-
-/// The v2 head the enclave signs for `released`, built and signed as its log-head poster builds and
-/// signs one: the turn naming the operator read from the chain, the assignment bound when `keys`, the
-/// release and generation the enclave's keys are sealed in, are that turn's, the head from both, and
-/// its digest under `epoch` of `vault` signed by `key`.
-async fn enclave_head(
-    heads: &HeadsRpc,
-    keys: (B256, u64),
-    released: Released,
-    reached: Millis,
-    (key, vault, epoch): (&EnclaveKey, Address, u64),
-) -> (HeadV2, Bytes) {
-    // As the poster does: the signer epoch's posted head, the parent a head extends (none here),
-    // then the turn read at the block it was agreed at.
-    let (posted_epoch, parent) = heads.posted().await.unwrap();
-    assert_eq!(posted_epoch, epoch);
-    let turn = heads.turn().await.unwrap().expect("a turn names the operator");
-    let bound = Assignment::held(&turn, Some(keys));
-    // The permission is good until the next turn boundary after the read's time, as the liveness rule
-    // gives it, `reached` standing for the read's time.
-    let until = next_boundary(u64::try_from(reached).unwrap() / 1000).saturating_mul(1000);
-    let inputs = Inputs {
-        signing: Signing::Tip(Some((epoch, turn.set)), until),
-        tip: released,
-        hold: Hold::Live,
-        parent,
-        reached: Some(reached),
-        last_signed: 0,
-        epoch,
-    };
-    let head = next(&turn, bound, Some(keys), inputs).expect("a head to sign");
-    let signature = key.sign_digest(head.digest(31337, vault, epoch)).parse().unwrap();
-    (head, signature)
-}
-
-/// A signed head as `prove` takes it, naming the assignment's revision at `revision`.
-fn evidence((head, signature): &(HeadV2, Bytes), revision: u64) -> Evidence {
-    Evidence { head: abi(head), signature: signature.clone(), revision: U256::from(revision) }
-}
-
-/// `head` as `prove` takes it.
-fn abi(head: &HeadV2) -> ProvenHead {
-    let (parent_seq, parent_link) = head.parent.map_or((0, B256::ZERO), |parent| (parent.seq, parent.link));
-    ProvenHead {
-        seq: head.head.seq,
-        link: head.head.link,
-        parentSeq: parent_seq,
-        parentLink: parent_link,
-        turn: head.turn,
-        position: head.position,
-        release: head.release,
-        generation: head.generation,
-        stamp: head.stamp,
-        signedAt: head.signed_at,
-        hold: head.hold.code(),
-        confirmer: head.confirmer,
-        blockNumber: head.block_number,
-        blockHash: head.block_hash,
-    }
-}
-
 /// `member`'s part of the operator's share among a close's events, and what its haircut withheld.
 fn part(events: &[Event], member: AccountId) -> (u128, u128) {
     let find = |withheld: bool| {
@@ -468,22 +404,12 @@ fn average_haircut(since: Millis, from: Millis, to: Millis) -> u128 {
     (integral / (to - from) as i128) as u128
 }
 
-/// What a close allocated, and the excess it measured.
-fn allocated(events: &[Event]) -> u128 {
+/// What a close measured as its excess and did not allocate.
+fn unallocated(events: &[Event]) -> u128 {
     events
         .iter()
         .find_map(|event| match event {
-            Event::DistributionEpochClosed { allocated, .. } => Some(allocated.0),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no epoch closed: {events:?}"))
-}
-
-fn excess(events: &[Event]) -> u128 {
-    events
-        .iter()
-        .find_map(|event| match event {
-            Event::DistributionEpochClosed { excess, .. } => Some(excess.0),
+            Event::DistributionEpochClosed { allocated, excess, .. } => Some(excess.0 - allocated.0),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no epoch closed: {events:?}"))

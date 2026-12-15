@@ -90,6 +90,7 @@ for example in crates/node/examples/access_source.rs crates/core/examples/sign_r
     "rust vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart engine_build" \
     "$example"
 done
+case_ pull_request "rust log_heads engine_build" crates/node/examples/mock_pq_sign.rs
 case_ pull_request "rust vault_deposits $api" crates/node/src/api/stream/quotes/mod.rs crates/node/src/limits/mod.rs
 case_ pull_request "rust $api" crates/node/src/api/account.rs crates/node/src/tls/mod.rs
 case_ pull_request "rust attestation_verifier $api" crates/node/src/api/attestation.rs
@@ -135,6 +136,7 @@ case_ pull_request "contracts $anvil production_secrets log_heads engine_build" 
 case_ pull_request "contracts" contracts/test/Vault.t.sol
 case_ pull_request "rust contracts" contracts/test/fixtures/withdrawal.json
 case_ pull_request "rust contracts log_heads engine_build" contracts/test/fixtures/hybrid.json
+case_ pull_request "rust contracts" contracts/test/fixtures/log-heads-hybrid.json
 case_ pull_request "vault_deposits production_secrets log_heads engine_build" scripts/dev-pq-stack.sh
 case_ pull_request "rust contracts" crates/core/tests/fixtures/sub_accounts.json
 case_ pull_request "rust contracts release" contracts/test/fixtures/sub_account_code.json

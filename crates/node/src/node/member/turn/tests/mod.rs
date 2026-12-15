@@ -256,13 +256,25 @@ impl CheckpointChain for Registry {
     }
 }
 
-/// The latest posted log head.
+/// The latest posted log head, of signer epoch 1, and the heads whose ML-DSA half fails.
 #[derive(Clone, Default)]
-struct Heads(Arc<Mutex<Option<Head>>>);
+struct Heads(Arc<Mutex<Option<Head>>>, Arc<Mutex<Vec<Head>>>);
 
 impl PostedHead for Heads {
-    async fn posted_head(&self) -> anyhow::Result<Option<Head>> {
-        Ok(*self.0.lock().unwrap())
+    async fn posted_head(&self) -> anyhow::Result<Option<(u64, Head)>> {
+        Ok(self.0.lock().unwrap().map(|head| (1, head)))
+    }
+
+    async fn verdict(
+        &self,
+        _epoch: u64,
+        head: Head,
+        _key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::log_heads::pq::Verdict> {
+        Ok(match self.1.lock().unwrap().contains(&head) {
+            true => crate::log_heads::pq::Verdict::Forged("its ML-DSA half does not verify".into()),
+            false => crate::log_heads::pq::Verdict::Signed,
+        })
     }
 }
 

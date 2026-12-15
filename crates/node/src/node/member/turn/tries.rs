@@ -225,27 +225,62 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
 
     /// Keeps the latest posted log head as one the replica holds, once it has passed it; a head the
     /// copy contradicts pages Critical `operator_log_rollback`, and one that cannot be read, or that
-    /// the replica passed without keeping, pages `member_follow_blocked` once it persists.
+    /// the replica passed without keeping, pages `member_follow_blocked` once it persists. Neither pages
+    /// for a head whose ML-DSA half fails (`signed`).
     pub(super) async fn pin_posted(&mut self, follower: &mut Follower) {
         let Some(heads) = &self.heads else { return };
-        let head = match heads.posted_head().await {
-            Ok(head) => head,
+        let posted = match heads.posted_head().await {
+            Ok(posted) => posted,
             Err(e) => return self.episodes.blocked(Step::ReadPostedHead, &e.context("reading the posted log head")),
         };
         self.episodes.cleared(Step::ReadPostedHead);
-        let Some(head) = head else { return self.episodes.posted_held() };
+        self.episodes.posted_now(posted);
+        let Some((epoch, head)) = posted else { return self.episodes.posted_held() };
         match follower.pin(head.seq, head.link) {
             Some(true) => {
                 self.episodes.posted_held();
+                self.episodes.stands(epoch);
                 self.episodes.cleared(Step::PinPostedHead);
             }
-            Some(false) => self.episodes.posted_contradicts(head.seq, head.link.to_string()),
-            None if follower.replica().last_seq().is_some_and(|last| last >= head.seq) => {
+            Some(false) if self.signed((epoch, head)).await => {
+                self.episodes.posted_contradicts(head.seq, head.link.to_string());
+            }
+            None if follower.replica().last_seq().is_some_and(|last| last >= head.seq)
+                && self.signed((epoch, head)).await =>
+            {
                 let e =
                     anyhow::anyhow!("the replica passed the posted log head at seq {} without keeping it", head.seq);
                 self.episodes.blocked(Step::PinPostedHead, &e);
             }
-            None => {}
+            Some(false) | None => {}
+        }
+    }
+
+    /// Whether `posted`, the newest posted head with its signer epoch, which the copy does not hold, is the operator's:
+    /// its ML-DSA half, read from its log, verifies under the key the member holds for the operator
+    /// (`log_heads::pq::verdict`). A forged one pages Critical `log_head_pq_invalid` once while it stands; a check
+    /// that cannot be read counts a failure of pinning the posted head, until a posted head the copy holds. A head is
+    /// checked again only after a check that could not be read.
+    async fn signed(&mut self, posted: (u64, crate::log_heads::Head)) -> bool {
+        if let Some(signed) = self.episodes.checked(posted) {
+            return signed;
+        }
+        let Some(heads) = &self.heads else { return false };
+        let key = crate::standby::held_expect(&self.operator_keys).and_then(|(_, key)| key);
+        match heads.verdict(posted.0, posted.1, key.as_ref()).await {
+            Ok(crate::log_heads::pq::Verdict::Signed) => {
+                self.episodes.head_checked(posted, None);
+                true
+            }
+            Ok(crate::log_heads::pq::Verdict::Forged(why)) => {
+                self.episodes.head_checked(posted, Some(&why));
+                false
+            }
+            Err(e) => {
+                let e = e.context("checking the posted log head's ML-DSA half");
+                self.episodes.blocked(Step::PinPostedHead, &e);
+                false
+            }
         }
     }
 }

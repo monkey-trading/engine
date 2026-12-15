@@ -2300,7 +2300,10 @@ With `status=1`, the connection receives the body of `GET /v1/status`, with `"ty
 the start and whenever it changes. With `notice=1`, it receives the body of `GET /v1/notice`, with
 `"type": "notice"`, in the same way. Both are checked every `api.quote_interval`. With `heads=1`,
 the connection also receives each signed log head as a `log_head` message, which members of the
-operator rotation relay.
+operator rotation relay. It carries the head, its signer `epoch`, its ECDSA `signature` in hex and its
+ML-DSA-65 `pq_signature` in base64. The ML-DSA signature signs the head's digest, and the ECDSA signature
+signs that digest bound to the ML-DSA signature's keccak-256, so a member takes a head only when both
+verify.
 
 ### Executable quotes
 

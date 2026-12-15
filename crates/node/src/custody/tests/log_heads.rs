@@ -159,7 +159,7 @@ async fn startup_walks_back_to_the_newest_head_an_unbroken_run_of_this_keys_epoc
     // call at the agreed block.
     let chains = reinstalled([(1, KEY, Some((2, B256::from([2; 32])))), (2, KEY, None), (3, KEY, None)]);
     let quorum = quorum(&chains).await;
-    let heads = crate::log_heads::startup_heads(&quorum, LOG_HEADS, VAULT, KEY, CHAIN_ID).await.unwrap();
+    let heads = crate::log_heads::startup_heads(&quorum, (LOG_HEADS, VAULT), (KEY, None), CHAIN_ID).await.unwrap();
     assert_eq!((heads.epoch, heads.current), (3, None));
     assert_eq!(heads.newest, Some((1, crate::log_heads::Head { seq: 2, link: B256::from([2; 32]) })));
     for chain in &chains {
@@ -178,7 +178,7 @@ async fn startup_stops_the_walk_at_an_epoch_another_key_signed() {
         (3, KEY, None),
     ]);
     let quorum = quorum(&chains).await;
-    let heads = crate::log_heads::startup_heads(&quorum, LOG_HEADS, VAULT, KEY, CHAIN_ID).await.unwrap();
+    let heads = crate::log_heads::startup_heads(&quorum, (LOG_HEADS, VAULT), (KEY, None), CHAIN_ID).await.unwrap();
     assert_eq!(heads.newest, None);
 }
 
@@ -186,7 +186,7 @@ async fn startup_stops_the_walk_at_an_epoch_another_key_signed() {
 async fn startup_walks_back_only_when_this_key_signs_the_current_epoch() {
     let chains = reinstalled([(2, KEY, Some((5, B256::from([5; 32])))), (3, OTHER, None)]);
     let quorum = quorum(&chains).await;
-    let heads = crate::log_heads::startup_heads(&quorum, LOG_HEADS, VAULT, KEY, CHAIN_ID).await.unwrap();
+    let heads = crate::log_heads::startup_heads(&quorum, (LOG_HEADS, VAULT), (KEY, None), CHAIN_ID).await.unwrap();
     assert_eq!(heads.newest, None, "another key's epoch starts no walk");
 }
 
@@ -197,7 +197,7 @@ async fn startup_reads_no_earlier_epoch_while_the_current_one_holds_a_head() {
         chain.0.lock().unwrap().posted = Some((7, B256::from([7; 32])));
     }
     let quorum = quorum(&chains).await;
-    let heads = crate::log_heads::startup_heads(&quorum, LOG_HEADS, VAULT, KEY, CHAIN_ID).await.unwrap();
+    let heads = crate::log_heads::startup_heads(&quorum, (LOG_HEADS, VAULT), (KEY, None), CHAIN_ID).await.unwrap();
     let current = Some(crate::log_heads::Head { seq: 7, link: B256::from([7; 32]) });
     assert_eq!((heads.current, heads.newest), (current, current.map(|head| (3, head))));
     assert!(chains.iter().all(|chain| chain.0.lock().unwrap().epochs.reads.is_empty()));
