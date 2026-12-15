@@ -1652,7 +1652,8 @@ an index: load only the rule whose hint matches the current action.
   rotation, and a log outage;
   `dev-watch.sh`, `engine watch` on Anvil beside a dev node: the watcher backfills its copy from the node's
   archive, follows its stream, matches every checkpoint the vault accepts and raises nothing, a false
-  checkpoint signed with the mock key and posted extending the vault's latest raises Critical
+  checkpoint signed with the mock key, whose ML-DSA half the vault checks through a stand-in verifier that accepts
+  every signature (`MockPqVerifier`), and posted extending the vault's latest raises Critical
   `watch_root_mismatch` naming the seq and the posted root, and the replay's, or that the copy holds no
   checkpoint at the seq it had passed, a restart that keeps nothing before it rebuilds the copy from the archive,
   a restart that keeps its copy raises the page again, and a late start reads the bucket stand-in alone

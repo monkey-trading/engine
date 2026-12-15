@@ -16,9 +16,12 @@
 #      `dev-log-tail.sh` is): it matches the node's checkpoints, and the false checkpoint, which extends the vault's
 #      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them.
 #
-# The vault is deployed with the published mock enclave key (0x5975c1…, config/test-keys.toml) as its checkpoint
-# signer, the identity the node's mock TEE signs with, so the false checkpoint passes the vault's signature check:
-# the scenario plays the thief that holds the signing key.
+# The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
+# ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
+# passes the vault's ECDSA check: the scenario plays the thief that holds the signing key. The thief holds the ML-DSA
+# half too, so the vault checks that half through a stand-in that accepts every signature
+# (`contracts/test/mocks/MockPqVerifier.sol`), as no tool here signs ML-DSA with the mock key; the watcher judges
+# roots, never signatures.
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
@@ -38,7 +41,7 @@ rpc_c_port="${RPC_C_PORT:-20548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
 # Anvil's default test mnemonic: account 0 deploys, 2 deploys the timelock, 3 relays checkpoints, 4 relays log
-# heads, 5 relays the false checkpoint.
+# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA verifier's stand-in.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -106,7 +109,7 @@ for _ in $(seq 1 50); do
 done
 [[ -n "$anvil_up" ]] || fail "anvil did not come up"
 
-step "Deploy the mock USDC, the vault (checkpoint signer: the mock enclave key), the MONKEY minter, and LogHeads"
+step "Deploy the mock USDC, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
 cd "$root/contracts"
 # `--constructor-args` takes every argument after it, so the contract and its arguments go last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
@@ -117,8 +120,15 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
-vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$governance" \
-  0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
+# The verifier's stand-in answers every query with `PqVerifier.verify`'s selector, its accepting word; from a deployer
+# of its own for the same reason.
+source "$root/scripts/dev-pq-stack.sh"
+mock_pq_id="$(cast keccak "$(mock_enclave_pq_key)")"
+pq_verifier="$(forge create --rpc-url "$rpc" --private-key "$(key 6)" --broadcast --json \
+  test/mocks/MockPqVerifier.sol:MockPqVerifier --constructor-args "$(cast sig 'verify(bytes32,bytes32,bytes)')" \
+  | jq -r '.deployedTo')"
+vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"
@@ -131,6 +141,8 @@ grep -qi "vault = \"$vault\"" config/anvil.toml || fail "vault deployed at $vaul
 grep -qi "usdc = \"$usdc\"" config/anvil.toml || fail "USDC deployed at $usdc, not the address config/anvil.toml names"
 grep -qi "minter = \"$minter\"" config/anvil.toml || fail "minter deployed at $minter, not the address config/anvil.toml names"
 grep -qi "log_heads = \"$logheads\"" config/watch.toml || fail "LogHeads deployed at $logheads, not the address config/watch.toml names"
+[[ "$(cast call "$vault" "checkpointSignerPq()(bytes32)" --rpc-url "$rpc")" == "$mock_pq_id" ]] \
+  || fail "the vault's PQ key id is not the mock enclave's $mock_pq_id"
 echo "vault $vault, log heads $logheads"
 
 step "Start three local RPC proxies for the custody quorum"
@@ -323,8 +335,10 @@ for attempt in 1 2 3 4 5 6 7 8; do
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
   posted_at="$(date +%s)"
   # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed.
-  out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes)" "$false_seq" "$false_root" true \
-    "$parent_seq" "$parent_root" "$signature" --gas-limit 1000000 --private-key "$thief_relayer_key" --rpc-url "$rpc" --json)" ||
+  # The ML-DSA half is any bytes: the vault's verifier stand-in accepts them.
+  out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$false_seq" "$false_root" \
+    true "$parent_seq" "$parent_root" "$signature" 0x00 --gas-limit 1000000 --private-key "$thief_relayer_key" \
+    --rpc-url "$rpc" --json)" ||
     fail "the false post failed (cast's error is above)"
   [[ "$(jq -r .status <<<"$out")" == 0x1 ]] && break
   # The node's own post landed between the read and the send (a stale parent): read it again.
