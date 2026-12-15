@@ -243,11 +243,16 @@ impl Node {
     async fn settled(&self) -> String {
         let started = Instant::now();
         loop {
-            let (view, first) = (self.view(), self.first_local());
+            // A hold on every segment while their stamps are read, as a reader holds what it reads: the window,
+            // running beside the read, removes none it holds, so the oldest listed then stays until the hold drops.
+            let view = self.view();
+            let hold = view.holds.hold(0);
+            let first = self.first_local();
             let newest = view.segments.last().cloned().unwrap();
             let now = first_stamp(&self.dir, &newest);
             let oldest = view.segments.iter().find(|listed| listed.first_seq == first).cloned().unwrap();
             let span = now - first_stamp(&self.dir, &oldest);
+            drop(hold);
             let snapshot = read_manifest(&self.snapshots).unwrap().last().map_or(0, |listing| now - listing.ts);
             if span <= WINDOW_MS + DAY_MS + 2 * STEP.as_millis() as Millis {
                 assert!(span >= WINDOW_MS, "the host keeps the window: {span} ms");
