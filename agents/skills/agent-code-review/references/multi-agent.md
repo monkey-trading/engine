@@ -48,15 +48,15 @@ name the absolute paths of [agents/AGENTS.md](../../../AGENTS.md),
 finding format. It must require the reviewer to read all three files, load every
 selected rule and implementation skill, walk every applicable checklist section,
 grade each finding with the severity guide, return only complete findings, and
-avoid all other review reports. Name the commands it may run (`git show`, `git diff`,
-`git log`, `git blame` and `rg`, one to a call). Permit only the named instruction files, captured
-diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
+avoid all other review reports. Tell it to read `.branch.diff` and `.branch.stat` (or
+`.pr.diff`) for what changed. Permit only the named instruction files, captured diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
 Git mutations, tests, fixes, delegation, and output other than the requested
 report.
 
 Launch every reviewer in a **fresh** [ask-agent](../../ask-agent/SKILL.md)
 session concurrently after saving `.branch.diff` or `.pr.diff`, the Claude one run from the worktree
-under review with the main checkout added. Give each
+under review with the main checkout added. It reads source with `Read` and cannot `git show`, so
+that worktree must be clean and at the recorded head SHA. Give each
 reviewer only that captured diff; a delta round ([the review
 loop](../SKILL.md#the-review-loop)) gives it `.residual.diff` and `.change.diff`
 to review and `.reviewed.diff` as context. Do not provide a session ID,

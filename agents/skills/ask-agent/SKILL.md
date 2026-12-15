@@ -69,8 +69,7 @@ prompt_file='<prompt-file>'
 agent_prompt="$(< "$prompt_file")"
 cd <worktree-under-review> || exit 1
 claude -p --model <model> --effort xhigh --output-format json --add-dir <main-checkout> \
-  --tools "Read,Grep,Glob,Bash" --allowedTools "Read" "Grep" "Glob" "Bash(git show:*)" \
-  "Bash(git diff:*)" "Bash(git log:*)" "Bash(git blame:*)" "Bash(rg:*)" --permission-prompts none \
+  --tools "Read,Grep,Glob" --allowedTools "Read" "Grep" "Glob" --permission-prompts none \
   "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
 rc=$?
 echo "claude exit $rc" > <status-file>
@@ -85,11 +84,12 @@ jq -r -e '.permission_denials | arrays | "claude permission denials: \(length)"'
   >> <status-file> || exit 1
 ```
 
-A Claude session runs from `<worktree-under-review>` with `<main-checkout>` added, so the code
-under review and the main checkout's fix notes lie inside its reach, and only the tools above are
-allowed: a call outside them is refused, and counted. Write the run's files by absolute path, since
-the script has changed directory. `<status-file>` is the session's own file, replaced each time it
-runs.
+A Claude session runs from `<worktree-under-review>` with `<main-checkout>`, the checkout holding the
+run directory and the fix notes, added, so those files lie inside its reach, and only the tools above
+are allowed: a call outside them is refused, and counted. This is the review default; a caller that
+needs Bash or writes names its own `--tools` and `--allowedTools` in its plan. Write the run's files
+by absolute path, since the script has changed directory. `<status-file>` is the session's own file,
+replaced each time it runs.
 
 ### Codex
 
@@ -123,8 +123,7 @@ agent_prompt="$(< "$prompt_file")"
 cd <worktree-under-review> || exit 1
 claude -p --resume "$(cat <session-id-file>)" --model <model> --effort xhigh \
   --output-format json --add-dir <main-checkout> \
-  --tools "Read,Grep,Glob,Bash" --allowedTools "Read" "Grep" "Glob" "Bash(git show:*)" \
-  "Bash(git diff:*)" "Bash(git log:*)" "Bash(git blame:*)" "Bash(rg:*)" --permission-prompts none \
+  --tools "Read,Grep,Glob" --allowedTools "Read" "Grep" "Glob" --permission-prompts none \
   "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
 rc=$?
 echo "claude exit $rc" > <status-file>
