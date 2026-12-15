@@ -1,0 +1,30 @@
+{
+ "eth_usd": 1441.43,
+ "fit": {
+  "base": 20877.357306435435,
+  "l1_base": 2514.890376682328,
+  "l1_per_byte": 0.8561804327792353,
+  "max_tx_bytes": 94884,
+  "per_byte": 17.782376847029443,
+  "per_entry": 0.0,
+  "slot_gas": 22450.0
+ },
+ "max_tx_gas_limit": 32000000,
+ "one": {
+  "base_fee_wei": 20000000,
+  "block": 533297970,
+  "block_gas_limit": 1125899906842624,
+  "gas_pool_max": 32000000,
+  "l1_base_fee_estimate_wei": 5965953,
+  "max_tx_gas_limit": 32000000,
+  "per_arbgas_base_wei": 20000000,
+  "per_arbgas_congestion_wei": 10000,
+  "per_arbgas_total_wei": 20010000,
+  "per_l1_calldata_byte_wei": 95455248,
+  "per_l2_tx_wei": 13363734720,
+  "per_storage_allocation_wei": 400200000000,
+  "read_at": 1797269477,
+  "speed_limit_per_second": 7000000
+ },
+ "speed_limit_per_second": 7000000
+}

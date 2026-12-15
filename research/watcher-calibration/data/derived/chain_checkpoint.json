@@ -1,0 +1,70 @@
+{
+ "deploy": {
+  "block": 337710502,
+  "effective_gas_price": 20000001,
+  "gas_used": 7121482,
+  "gas_used_for_l1": 0,
+  "status": 1,
+  "tx": "0x8354a19a74059850032f83c709cc86398a9cc50b36fed4425d606d11da3cefe7"
+ },
+ "latest_seq": 40000,
+ "posts": [
+  {
+   "block": 337710507,
+   "calldata_bytes": 324,
+   "effective_gas_price": 20020001,
+   "gas_used": 174907,
+   "gas_used_for_l1": 0,
+   "has_parent": false,
+   "one_base_fee_wei": 20000000,
+   "one_l1_base_fee_wei": 8129325,
+   "one_l1_gas": 2673,
+   "seq": 10000,
+   "status": 1,
+   "tx": "0x81c17de77faa755a3683df8ac53500e27afe3f12f942e1af222cccf78cf909a5"
+  },
+  {
+   "block": 337710518,
+   "calldata_bytes": 324,
+   "effective_gas_price": 20002001,
+   "gas_used": 141294,
+   "gas_used_for_l1": 0,
+   "has_parent": true,
+   "one_base_fee_wei": 20000000,
+   "one_l1_base_fee_wei": 8129325,
+   "one_l1_gas": 3063,
+   "seq": 20000,
+   "status": 1,
+   "tx": "0x2eee9ed7dbaa7470daf7d567198499d4cdae5fff304bcaccec4f553b428b9c0b"
+  },
+  {
+   "block": 337710529,
+   "calldata_bytes": 324,
+   "effective_gas_price": 20000001,
+   "gas_used": 141270,
+   "gas_used_for_l1": 0,
+   "has_parent": true,
+   "one_base_fee_wei": 20024000,
+   "one_l1_base_fee_wei": 8129325,
+   "one_l1_gas": 3009,
+   "seq": 30000,
+   "status": 1,
+   "tx": "0x19148eea5d153f104d5486ee435bf1d0474e80a07d25d6f8fd6c38bf6b4c9ddc"
+  },
+  {
+   "block": 337710546,
+   "calldata_bytes": 324,
+   "effective_gas_price": 20016001,
+   "gas_used": 141294,
+   "gas_used_for_l1": 0,
+   "has_parent": true,
+   "one_base_fee_wei": 20068000,
+   "one_l1_base_fee_wei": 8129325,
+   "one_l1_gas": 3017,
+   "seq": 40000,
+   "status": 1,
+   "tx": "0xcaf517f87aa84020a2ebcae8a157dbe81c9473563ae9374fcda366b27905de03"
+  }
+ ],
+ "vault": "0x247e541978396C7249416B0035155b6409783804"
+}
