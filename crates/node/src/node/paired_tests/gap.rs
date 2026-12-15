@@ -47,6 +47,7 @@ async fn a_cache_paired_with_a_history_head_it_cannot_hold_refuses_the_start() {
     let (cfg, reader) = node.stop().await;
     drop(reader);
     let caches = snapshot::candidates_readonly(cfg.snapshots.as_ref().unwrap()).unwrap();
+    assert!(caches.len() > 1, "the newest cache and the one before it, found {caches:?}");
     assert!(paired_head(&cfg, &caches[0]) > seq_of(&caches[1]), "the newest cache's head follows the next one's");
     let later = read(&cfg, &caches[0]).pair.expect("a paired cache").history;
     resign(&cfg, &caches[1], |cache| cache.pair.as_mut().unwrap().history = later);
