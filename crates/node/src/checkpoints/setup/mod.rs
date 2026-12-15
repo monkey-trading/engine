@@ -16,12 +16,16 @@ use crate::log::CheckpointDomain;
 use crate::metrics::Metrics;
 use crate::tee::EnclaveKey;
 
-/// The vault names another signer than this enclave's key, at its latest or finalized block.
+/// The vault names another signer than this enclave's key, at its latest or finalized block, or this
+/// enclave's address under another ML-DSA key.
 #[derive(Debug)]
 pub(crate) struct Unregistered {
     pub vault_signer: AccountId,
     /// The finalized block names this key and the latest another: a change of signer moves past it.
     pub superseded: bool,
+    /// The PQ key id the vault's signer epoch holds and this enclave's, when the address is this enclave's
+    /// and the ids differ.
+    pub pq: Option<([u8; 32], [u8; 32])>,
 }
 
 pub(crate) struct Setup {
@@ -37,9 +41,18 @@ pub(crate) struct Setup {
 }
 
 impl std::fmt::Display for Unregistered {
-    /// Names the vault's signer.
+    /// Names the vault's signer, and both PQ key ids when they differ.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the vault names {} as its signer, not this enclave", self.vault_signer)
+        match self.pq {
+            Some((vault, own)) => write!(
+                f,
+                "the vault names {} with ML-DSA key id 0x{} as its signer, not this enclave's key id 0x{}",
+                self.vault_signer,
+                hex::encode(vault),
+                hex::encode(own)
+            ),
+            None => write!(f, "the vault names {} as its signer, not this enclave", self.vault_signer),
+        }
     }
 }
 
@@ -107,7 +120,7 @@ async fn at_latest<C: CheckpointChain>(chain: &C, signer: AccountId) -> anyhow::
     latest.validate(&[])?;
     anyhow::ensure!(!latest.state.signer_retired(), "the vault's guardian retired its signer");
     if latest.state.signer != signer {
-        return Err(Unregistered { vault_signer: latest.state.signer, superseded: false }.into());
+        return Err(Unregistered { vault_signer: latest.state.signer, superseded: false, pq: None }.into());
     }
     Ok(latest)
 }
@@ -141,7 +154,7 @@ async fn views<C: CheckpointChain>(
     let superseded = finalized.state.signer == signer && latest.state.signer != signer;
     for view in [&latest, &finalized] {
         if view.state.signer != signer {
-            return Err(Unregistered { vault_signer: view.state.signer, superseded }.into());
+            return Err(Unregistered { vault_signer: view.state.signer, superseded, pq: None }.into());
         }
     }
     Ok((latest, finalized))
@@ -157,13 +170,14 @@ fn same_epoch(latest: &Observation, finalized: &Observation) -> bool {
 /// the same finalized block, before log recovery.
 /// Error cases:
 /// - configuration, transport, or vault reads fail
-/// - the vault names another signer (`Unregistered`)
+/// - the vault names another signer, or this enclave's address under another ML-DSA key id (`Unregistered`)
 pub(crate) async fn connect(
     cfg: &NodeConfig,
     key: &Arc<EnclaveKey>,
     metrics: &Metrics,
 ) -> anyhow::Result<Option<Setup>> {
-    connect_with(cfg, AccountId(key.address()), metrics, Start::Quiescent).await
+    let signer = (AccountId(key.address()), Some(key.pq_public_key().key_id()));
+    connect_with(cfg, signer, metrics, Start::Quiescent).await
 }
 
 /// `connect` for a member, the enclave whose address is `signer`, before the handover brings it the
@@ -176,7 +190,7 @@ pub(crate) async fn connect_successor(
     signer: AccountId,
     metrics: &Metrics,
 ) -> anyhow::Result<Option<Setup>> {
-    connect_with(cfg, signer, metrics, Start::Successor).await
+    connect_with(cfg, (signer, None), metrics, Start::Successor).await
 }
 
 /// `connect` for a member a promotion made the vault's signer (#595), before the promotion is final:
@@ -190,7 +204,7 @@ pub(crate) async fn connect_promoted(
     signer: AccountId,
     metrics: &Metrics,
 ) -> anyhow::Result<Option<Setup>> {
-    connect_with(cfg, signer, metrics, Start::Promoted).await
+    connect_with(cfg, (signer, None), metrics, Start::Promoted).await
 }
 
 /// Waits until the vault's finalized view names `signer`, as it does once a promotion that made it
@@ -231,10 +245,13 @@ async fn authority<C: CheckpointChain>(chain: &C, start: Start, state: &Observat
 }
 
 /// `connect` for `signer`, at the view `start` reads: a restart must not sign from a finalized parent
-/// while its own latest inclusion is pending.
+/// while its own latest inclusion is pending. With its own PQ key id, `pq`, the vault's signer epoch must
+/// hold that id or none, as an epoch a promotion began does.
+/// Error cases:
+/// - see `connect`; the vault's epoch holds another PQ key id (`Unregistered`), or it cannot be read
 async fn connect_with(
     cfg: &NodeConfig,
-    signer: AccountId,
+    (signer, pq): (AccountId, Option<[u8; 32]>),
     metrics: &Metrics,
     start: Start,
 ) -> anyhow::Result<Option<Setup>> {
@@ -255,6 +272,9 @@ async fn connect_with(
         Start::Promoted => at_latest(&chain, signer).await?,
     };
     let finalized = authority(&chain, start, &state).await?;
+    if let Some(own) = pq {
+        check_pq_key(&chain, &finalized, signer, own).await?;
+    }
     chain.authenticate_reservation(&finalized, start == Start::Promoted).await?;
     let registry_operator = chain.registry_operator_at(&finalized).await?;
     let parent = match &state.state.checkpoint {
@@ -289,6 +309,26 @@ async fn connect_with(
         observation: state,
         registry_operator,
     }))
+}
+
+/// Refuses a start whose vault holds another PQ key id for its signer epoch than this enclave's `own`,
+/// as after the timelock installed this address under another key: the vault would refuse every checkpoint
+/// and withdrawal it signs. An epoch with none, as a promotion begins, checks ECDSA alone.
+/// Error cases:
+/// - the epoch's id cannot be read, as on a vault from before the signer pair
+/// - it is neither zero nor `own` (`Unregistered`)
+async fn check_pq_key<C: CheckpointChain>(
+    chain: &C,
+    finalized: &Observation,
+    signer: AccountId,
+    own: [u8; 32],
+) -> anyhow::Result<()> {
+    let epoch = finalized.lifecycle.as_ref().context("the vault's signer epoch is unread")?.signer_epoch;
+    let id = *chain.epoch_pq_ids(finalized, &[epoch]).await?.first().context("the vault's PQ key id is unread")?;
+    if id != [0; 32] && id != own {
+        return Err(Unregistered { vault_signer: signer, superseded: false, pq: Some((id, own)) }.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

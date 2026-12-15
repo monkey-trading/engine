@@ -208,6 +208,7 @@ mod tests {
             signature: format!("0x{}", "00".repeat(65)),
             signer: signer.to_string(),
             domain: None,
+            pq_signature: None,
             deferred_withdrawals: false,
         }
     }

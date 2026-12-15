@@ -46,7 +46,7 @@ async fn dev_scenario_the_operator_list_and_distribution_history_are_signed_read
     let trader_key = SigningKey::from_slice(&hex::decode(TRADER_KEY).unwrap()).unwrap();
     let trader = address(&trader_key);
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, address(&deployer)).await;
     chain.deploy_lens().await;
     let signer = engine_wire::Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;

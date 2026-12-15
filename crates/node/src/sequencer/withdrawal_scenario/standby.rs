@@ -226,10 +226,11 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
     // The vault names B's release at finalized before a --new-key start reads it there.
     node.chain.wait_finalized_release(pending.release).await?;
 
-    // The timelock's setSigner accepts only the enclave B registered: scheduling the admin key
-    // and executing it reverts, through the timelock's own path.
+    // The timelock's setSigner accepts only the enclave B registered: scheduling the admin key, under a key id
+    // that passes the zero check, and executing it reverts, through the timelock's own path.
     let salt = alloy::primitives::B256::from(rand::random::<[u8; 32]>());
-    let payload = setSignerCall { signer: b_admin_address }.abi_encode();
+    let signer_pq = crate::test_support::pq_stack::key_id(&node.chain.signer_pq);
+    let payload = setSignerCall { signer: b_admin_address, signerPq: signer_pq }.abi_encode();
     node.chain
         .send(
             node.chain.deployer,
@@ -265,7 +266,9 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
     let b_enclave = timeout(LOADED_WAIT, async {
         loop {
             if let Ok(value) = b_client.get("/v1/attestation").await {
-                return anyhow::Ok(value["enclave_address"].as_str().context("attested enclave")?.to_owned());
+                let pq = value["pq_public_key"].as_str().context("attested ML-DSA key")?;
+                let pq = engine_wire::PqPublicKey::from_base64(pq).context("B's attested ML-DSA key")?;
+                return anyhow::Ok((value["enclave_address"].as_str().context("attested enclave")?.to_owned(), pq));
             }
             b_child.check()?;
             sleep(Duration::from_millis(200)).await;
@@ -273,6 +276,7 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
     })
     .await
     .context("B never served its attestation")??;
+    let (b_enclave, b_pq) = b_enclave;
     let b_enclave: Address = b_enclave.parse().context("B's attested enclave")?;
     // For a few seconds B must answer nothing but its attestation.
     for _ in 0..15 {
@@ -284,7 +288,7 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
         sleep(Duration::from_millis(200)).await;
     }
     node.chain.send(b_candidate, node.chain.registry, setEnclaveCall { enclave: b_enclave }.abi_encode()).await?;
-    node.chain.govern(setSignerCall { signer: b_enclave }.abi_encode()).await?;
+    node.chain.install_signer(AccountId(b_enclave.into()), &b_pq).await?;
     timeout(LOADED_WAIT, async {
         loop {
             if b_client.get("/v1/markets").await.is_ok() {

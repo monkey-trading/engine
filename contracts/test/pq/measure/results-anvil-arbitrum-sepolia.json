@@ -1,0 +1,951 @@
+{
+ "anvil": {
+  "deployHelper": 4716322,
+  "deployVerifier": 5242460,
+  "deployExpander": 1896689,
+  "deployProbe": 281591,
+  "expandOnly": {
+   "estimate": 11079563,
+   "intrinsic": 52456,
+   "execution": 11027107
+  },
+  "setKey": {
+   "gasUsed": 8710069,
+   "intrinsic": 515792,
+   "calldataBytes": 40388,
+   "halfBytes": [
+    20160,
+    20160
+   ]
+  },
+  "expandAndDeploy": {
+   "keys": 47,
+   "min": 19273944,
+   "max": 19276008,
+   "intrinsic": 52444
+  },
+  "probe": [
+   {
+    "name": "random key 0: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543787,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 0: RustCrypto, a context",
+    "valid": true,
+    "gas": 1544390,
+    "msgBytes": 0,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 0: libcrux",
+    "valid": true,
+    "gas": 1544115,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 1: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1544582,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 1: RustCrypto, a context",
+    "valid": true,
+    "gas": 1588212,
+    "msgBytes": 37,
+    "ctxBytes": 61
+   },
+   {
+    "name": "random key 1: libcrux",
+    "valid": true,
+    "gas": 1545457,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 2: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1540623,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 2: RustCrypto, a context",
+    "valid": true,
+    "gas": 1585433,
+    "msgBytes": 74,
+    "ctxBytes": 122
+   },
+   {
+    "name": "random key 2: libcrux",
+    "valid": true,
+    "gas": 1542900,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 3: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543974,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 3: RustCrypto, a context",
+    "valid": true,
+    "gas": 1628372,
+    "msgBytes": 111,
+    "ctxBytes": 183
+   },
+   {
+    "name": "random key 3: libcrux",
+    "valid": true,
+    "gas": 1540299,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 4: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546877,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 4: RustCrypto, a context",
+    "valid": true,
+    "gas": 1668057,
+    "msgBytes": 148,
+    "ctxBytes": 244
+   },
+   {
+    "name": "random key 4: libcrux",
+    "valid": true,
+    "gas": 1544395,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 5: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543250,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 5: RustCrypto, a context",
+    "valid": true,
+    "gas": 1627759,
+    "msgBytes": 185,
+    "ctxBytes": 49
+   },
+   {
+    "name": "random key 5: libcrux",
+    "valid": true,
+    "gas": 1541366,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 6: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1538744,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 6: RustCrypto, a context",
+    "valid": true,
+    "gas": 1584262,
+    "msgBytes": 22,
+    "ctxBytes": 110
+   },
+   {
+    "name": "random key 6: libcrux",
+    "valid": true,
+    "gas": 1540794,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 7: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1542444,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 7: RustCrypto, a context",
+    "valid": true,
+    "gas": 1627373,
+    "msgBytes": 59,
+    "ctxBytes": 171
+   },
+   {
+    "name": "random key 7: libcrux",
+    "valid": true,
+    "gas": 1540795,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 8: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1542787,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 8: RustCrypto, a context",
+    "valid": true,
+    "gas": 1624482,
+    "msgBytes": 96,
+    "ctxBytes": 232
+   },
+   {
+    "name": "random key 8: libcrux",
+    "valid": true,
+    "gas": 1543330,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 9: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546123,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 9: RustCrypto, a context",
+    "valid": true,
+    "gas": 1586420,
+    "msgBytes": 133,
+    "ctxBytes": 37
+   },
+   {
+    "name": "random key 9: libcrux",
+    "valid": true,
+    "gas": 1550053,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 10: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1547527,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 10: RustCrypto, a context",
+    "valid": true,
+    "gas": 1623647,
+    "msgBytes": 170,
+    "ctxBytes": 98
+   },
+   {
+    "name": "random key 10: libcrux",
+    "valid": true,
+    "gas": 1544178,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 11: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1539730,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 11: RustCrypto, a context",
+    "valid": true,
+    "gas": 1586690,
+    "msgBytes": 7,
+    "ctxBytes": 159
+   },
+   {
+    "name": "random key 11: libcrux",
+    "valid": true,
+    "gas": 1543392,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 12: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546415,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 12: RustCrypto, a context",
+    "valid": true,
+    "gas": 1622615,
+    "msgBytes": 44,
+    "ctxBytes": 220
+   },
+   {
+    "name": "random key 12: libcrux",
+    "valid": true,
+    "gas": 1549580,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 13: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543753,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 13: RustCrypto, a context",
+    "valid": true,
+    "gas": 1591103,
+    "msgBytes": 81,
+    "ctxBytes": 25
+   },
+   {
+    "name": "random key 13: libcrux",
+    "valid": true,
+    "gas": 1546194,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 14: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546726,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 14: RustCrypto, a context",
+    "valid": true,
+    "gas": 1583636,
+    "msgBytes": 118,
+    "ctxBytes": 86
+   },
+   {
+    "name": "random key 14: libcrux",
+    "valid": true,
+    "gas": 1542907,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 15: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543164,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 15: RustCrypto, a context",
+    "valid": true,
+    "gas": 1632570,
+    "msgBytes": 155,
+    "ctxBytes": 147
+   },
+   {
+    "name": "random key 15: libcrux",
+    "valid": true,
+    "gas": 1543949,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 16: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1544955,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 16: RustCrypto, a context",
+    "valid": true,
+    "gas": 1668228,
+    "msgBytes": 192,
+    "ctxBytes": 208
+   },
+   {
+    "name": "random key 16: libcrux",
+    "valid": true,
+    "gas": 1541389,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 17: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1541073,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 17: RustCrypto, a context",
+    "valid": true,
+    "gas": 1542271,
+    "msgBytes": 29,
+    "ctxBytes": 13
+   },
+   {
+    "name": "random key 17: libcrux",
+    "valid": true,
+    "gas": 1546641,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 18: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1545160,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 18: RustCrypto, a context",
+    "valid": true,
+    "gas": 1584158,
+    "msgBytes": 66,
+    "ctxBytes": 74
+   },
+   {
+    "name": "random key 18: libcrux",
+    "valid": true,
+    "gas": 1543607,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 19: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1544096,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 19: RustCrypto, a context",
+    "valid": true,
+    "gas": 1628584,
+    "msgBytes": 103,
+    "ctxBytes": 135
+   },
+   {
+    "name": "random key 19: libcrux",
+    "valid": true,
+    "gas": 1545055,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 20: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1545804,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 20: RustCrypto, a context",
+    "valid": true,
+    "gas": 1626247,
+    "msgBytes": 140,
+    "ctxBytes": 196
+   },
+   {
+    "name": "random key 20: libcrux",
+    "valid": true,
+    "gas": 1544102,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 21: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1548603,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 21: RustCrypto, a context",
+    "valid": true,
+    "gas": 1585339,
+    "msgBytes": 177,
+    "ctxBytes": 1
+   },
+   {
+    "name": "random key 21: libcrux",
+    "valid": true,
+    "gas": 1543846,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 22: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1542637,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 22: RustCrypto, a context",
+    "valid": true,
+    "gas": 1582448,
+    "msgBytes": 14,
+    "ctxBytes": 62
+   },
+   {
+    "name": "random key 22: libcrux",
+    "valid": true,
+    "gas": 1547716,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 23: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546899,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 23: RustCrypto, a context",
+    "valid": true,
+    "gas": 1587358,
+    "msgBytes": 51,
+    "ctxBytes": 123
+   },
+   {
+    "name": "random key 23: libcrux",
+    "valid": true,
+    "gas": 1541144,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 24: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1542831,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 24: RustCrypto, a context",
+    "valid": true,
+    "gas": 1621468,
+    "msgBytes": 88,
+    "ctxBytes": 184
+   },
+   {
+    "name": "random key 24: libcrux",
+    "valid": true,
+    "gas": 1544562,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 25: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1539794,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 25: RustCrypto, a context",
+    "valid": true,
+    "gas": 1671474,
+    "msgBytes": 125,
+    "ctxBytes": 245
+   },
+   {
+    "name": "random key 25: libcrux",
+    "valid": true,
+    "gas": 1545140,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 26: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1545069,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 26: RustCrypto, a context",
+    "valid": true,
+    "gas": 1625839,
+    "msgBytes": 162,
+    "ctxBytes": 50
+   },
+   {
+    "name": "random key 26: libcrux",
+    "valid": true,
+    "gas": 1544101,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 27: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1546318,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 27: RustCrypto, a context",
+    "valid": true,
+    "gas": 1625211,
+    "msgBytes": 199,
+    "ctxBytes": 111
+   },
+   {
+    "name": "random key 27: libcrux",
+    "valid": true,
+    "gas": 1542747,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 28: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1545833,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 28: RustCrypto, a context",
+    "valid": true,
+    "gas": 1626022,
+    "msgBytes": 36,
+    "ctxBytes": 172
+   },
+   {
+    "name": "random key 28: libcrux",
+    "valid": true,
+    "gas": 1546297,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 29: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1547063,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 29: RustCrypto, a context",
+    "valid": true,
+    "gas": 1620968,
+    "msgBytes": 73,
+    "ctxBytes": 233
+   },
+   {
+    "name": "random key 29: libcrux",
+    "valid": true,
+    "gas": 1546633,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 30: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1542588,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 30: RustCrypto, a context",
+    "valid": true,
+    "gas": 1583707,
+    "msgBytes": 110,
+    "ctxBytes": 38
+   },
+   {
+    "name": "random key 30: libcrux",
+    "valid": true,
+    "gas": 1545168,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 31: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1544814,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "random key 31: RustCrypto, a context",
+    "valid": true,
+    "gas": 1627039,
+    "msgBytes": 147,
+    "ctxBytes": 99
+   },
+   {
+    "name": "random key 31: libcrux",
+    "valid": true,
+    "gas": 1543960,
+    "msgBytes": 64,
+    "ctxBytes": 0
+   },
+   {
+    "name": "gas: valid, fewest hints (21)",
+    "valid": true,
+    "gas": 1536680,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "gas: valid, most hints (55)",
+    "valid": true,
+    "gas": 1551179,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "gas: valid, most SampleInBall bytes (71)",
+    "valid": true,
+    "gas": 1552128,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "gas: crafted, 55 hints and a ground c~ (80 SampleInBall bytes)",
+    "valid": false,
+    "gas": 1552746,
+    "msgBytes": 48,
+    "ctxBytes": 0
+   },
+   {
+    "name": "ACVP 31 (invalid: modified signature - hint)",
+    "valid": false,
+    "gas": 51875,
+    "msgBytes": 7087,
+    "ctxBytes": 179
+   },
+   {
+    "name": "ACVP 32 (valid: valid signature and message - signature should verify successfully)",
+    "valid": true,
+    "gas": 1623928,
+    "msgBytes": 1,
+    "ctxBytes": 217
+   },
+   {
+    "name": "ACVP 33 (invalid: modified message)",
+    "valid": false,
+    "gas": 1665322,
+    "msgBytes": 163,
+    "ctxBytes": 233
+   },
+   {
+    "name": "ACVP 34 (invalid: modified message)",
+    "valid": false,
+    "gas": 2916666,
+    "msgBytes": 4282,
+    "ctxBytes": 252
+   },
+   {
+    "name": "ACVP 35 (invalid: modified signature - hint)",
+    "valid": false,
+    "gas": 50331,
+    "msgBytes": 2890,
+    "ctxBytes": 81
+   },
+   {
+    "name": "ACVP 36 (invalid: modified signature - commitment)",
+    "valid": false,
+    "gas": 3744301,
+    "msgBytes": 7041,
+    "ctxBytes": 119
+   },
+   {
+    "name": "ACVP 37 (invalid: modified signature - z)",
+    "valid": false,
+    "gas": 3533522,
+    "msgBytes": 6220,
+    "ctxBytes": 247
+   },
+   {
+    "name": "ACVP 38 (invalid: modified signature - commitment)",
+    "valid": false,
+    "gas": 2002294,
+    "msgBytes": 1437,
+    "ctxBytes": 80
+   },
+   {
+    "name": "ACVP 39 (invalid: modified signature - commitment)",
+    "valid": false,
+    "gas": 3499746,
+    "msgBytes": 6167,
+    "ctxBytes": 250
+   },
+   {
+    "name": "ACVP 40 (invalid: modified signature - hint)",
+    "valid": false,
+    "gas": 49903,
+    "msgBytes": 909,
+    "ctxBytes": 0
+   },
+   {
+    "name": "ACVP 41 (invalid: modified message)",
+    "valid": false,
+    "gas": 3827158,
+    "msgBytes": 7258,
+    "ctxBytes": 255
+   },
+   {
+    "name": "ACVP 42 (invalid: modified signature - z)",
+    "valid": false,
+    "gas": 4117818,
+    "msgBytes": 8192,
+    "ctxBytes": 254
+   },
+   {
+    "name": "ACVP 43 (valid: valid signature and message - signature should verify successfully)",
+    "valid": true,
+    "gas": 2254920,
+    "msgBytes": 2196,
+    "ctxBytes": 118
+   },
+   {
+    "name": "ACVP 44 (valid: valid signature and message - signature should verify successfully)",
+    "valid": true,
+    "gas": 1710390,
+    "msgBytes": 565,
+    "ctxBytes": 5
+   },
+   {
+    "name": "ACVP 45 (invalid: modified signature - z)",
+    "valid": false,
+    "gas": 3706053,
+    "msgBytes": 6917,
+    "ctxBytes": 127
+   }
+  ],
+  "probeEngineMessage": {
+   "cases": 36,
+   "min": 1536680,
+   "max": 1552746
+  },
+  "leastCap": [
+   {
+    "name": "random key 0: AWS-LC, the engine's message",
+    "leastCap": 1545331
+   },
+   {
+    "name": "random key 0: RustCrypto, a context",
+    "leastCap": 1545933
+   },
+   {
+    "name": "gas: valid, fewest hints (21)",
+    "leastCap": 1538224
+   },
+   {
+    "name": "gas: valid, most hints (55)",
+    "leastCap": 1552723
+   },
+   {
+    "name": "gas: valid, most SampleInBall bytes (71)",
+    "leastCap": 1553672
+   },
+   {
+    "name": "gas: crafted, 55 hints and a ground c~ (80 SampleInBall bytes)",
+    "leastCap": 1554290
+   }
+  ],
+  "directVerifyTx": {
+   "gasUsed": 1617416,
+   "intrinsic": 76436,
+   "calldataBytes": 3716
+  },
+  "block": 107
+ },
+ "arbitrumSepolia": {
+  "block": 335508636,
+  "chainId": 421614,
+  "probe": [
+   {
+    "name": "random key 0: AWS-LC, the engine's message",
+    "valid": true,
+    "gas": 1543787
+   },
+   {
+    "name": "random key 0: RustCrypto, a context",
+    "valid": true,
+    "gas": 1544390
+   },
+   {
+    "name": "gas: valid, fewest hints (21)",
+    "valid": true,
+    "gas": 1536680
+   },
+   {
+    "name": "gas: valid, most hints (55)",
+    "valid": true,
+    "gas": 1551179
+   },
+   {
+    "name": "gas: valid, most SampleInBall bytes (71)",
+    "valid": true,
+    "gas": 1552128
+   },
+   {
+    "name": "gas: crafted, 55 hints and a ground c~ (80 SampleInBall bytes)",
+    "valid": false,
+    "gas": 1552746
+   }
+  ],
+  "leastCap": [
+   {
+    "name": "gas: crafted, 55 hints and a ground c~ (80 SampleInBall bytes)",
+    "leastCap": 1554290
+   }
+  ],
+  "directVerifyTxEstimate": 1631420,
+  "expandAndDeployEstimate": 19428926,
+  "setKeyEstimate": 8780364,
+  "gasEstimateComponents": {
+   "directVerifyTx": {
+    "gasEstimate": 77322,
+    "gasEstimateForL1": 0,
+    "baseFee": 20040000,
+    "l1BaseFeeEstimate": 0
+   },
+   "expandAndDeploy": {
+    "gasEstimate": 53235,
+    "gasEstimateForL1": 0,
+    "baseFee": 20040000,
+    "l1BaseFeeEstimate": 0
+   },
+   "setKey": {
+    "gasEstimate": 521053,
+    "gasEstimateForL1": 0,
+    "baseFee": 20040000,
+    "l1BaseFeeEstimate": 0
+   }
+  },
+  "getPricesInWei": [
+   0,
+   0,
+   400680000000,
+   20000000,
+   34000,
+   20034000
+  ]
+ },
+ "addresses": {
+  "helper": "0x82e01223d51eb87e16a03e24687edf0f294da6f1",
+  "verifier": "0x2bdcc0de6be1f7d2ee689a0342d76f52e8efaba3",
+  "expander": "0x7969c5ed335650692bc04293b07f5bf2e7a673c0",
+  "probe": "0x7bc06c482dead17c0e297afbc32f6e63d3846650"
+ }
+}

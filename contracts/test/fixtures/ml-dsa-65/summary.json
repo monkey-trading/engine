@@ -1,0 +1,27 @@
+{
+  "cases-acvp.json": {
+    "cases": 15,
+    "expectedDiffersFromRecorded": []
+  },
+  "cases-wycheproof.json": {
+    "cases": 210,
+    "expectedDiffersFromRecorded": []
+  },
+  "notes": {
+    "grindTrials": 4194304,
+    "groundSampleInBallBytes": 80,
+    "hintsPerValidSignature": {
+      "max": 55,
+      "min": 21
+    },
+    "sampleInBallBytesPerValidSignature": {
+      "max": 71
+    },
+    "validSamples": 2048
+  },
+  "rustDisagreements": [],
+  "zknoxKatBlob": {
+    "file": "mldsa65_kat0.json",
+    "halvesEqual": true
+  }
+}

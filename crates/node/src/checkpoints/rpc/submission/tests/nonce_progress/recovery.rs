@@ -300,13 +300,10 @@ async fn unrelated_or_unauthorized_nonce_consumers_preserve_the_reservation() {
         let successor_input = crate::checkpoints::rpc::submission::posting::checkpoint_input(&b).unwrap();
         let mut other_parent = a.clone();
         other_parent.parent = successor(&checkpoint(9), 10).parent;
-        other_parent.signature = EnclaveKey::test_key().sign_checkpoint_v2(
-            domain().chain_id,
-            &domain().vault.0,
-            a.seq,
-            &[0x11; 32],
-            other_parent.parent.unwrap(),
-        );
+        other_parent.signature = EnclaveKey::test_key()
+            .sign_checkpoint_v2(domain().chain_id, &domain().vault.0, a.seq, &[0x11; 32], other_parent.parent.unwrap())
+            .unwrap()
+            .ecdsa;
         let other_parent_input = crate::checkpoints::rpc::submission::posting::checkpoint_input(&other_parent).unwrap();
         for (field, value) in [
             ("to", json!(Address::repeat_byte(4))),

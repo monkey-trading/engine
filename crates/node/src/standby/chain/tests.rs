@@ -378,6 +378,7 @@ fn checkpoint(seq: u64) -> LogEntry {
         signature: format!("0x{}", "00".repeat(65)),
         signer: format!("0x{}", "11".repeat(20)),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     })
 }
@@ -399,6 +400,7 @@ async fn a_checkpoint_signed_by_a_predecessor_enclave_extends_the_copy_and_admit
         signature: predecessor.sign_checkpoint(DOMAIN.chain_id, &DOMAIN.vault.0, 0, &root),
         signer: predecessor.address_hex(),
         domain: Some(DOMAIN),
+        pq_signature: None,
         deferred_withdrawals: false,
     });
     extend(&mut copied, checkpoint);
@@ -423,6 +425,7 @@ async fn a_checkpoint_whose_signature_recovers_to_another_enclave_is_refused() {
         signature: signed_by.sign_checkpoint(DOMAIN.chain_id, &DOMAIN.vault.0, 0, &root),
         signer: named.address_hex(),
         domain: Some(DOMAIN),
+        pq_signature: None,
         deferred_withdrawals: false,
     });
     let head = copied.head().unwrap();
@@ -451,6 +454,7 @@ async fn a_checkpoint_whose_root_is_spelt_otherwise_is_refused() {
             signature: signature.clone(),
             signer: format!("0x{}", hex::encode(followed.address())),
             domain: Some(DOMAIN),
+            pq_signature: None,
             deferred_withdrawals: false,
         });
         let refused = copied.check(offset_of(Some(head), &entry).unwrap(), &entry).unwrap_err();

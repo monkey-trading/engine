@@ -335,6 +335,7 @@ pub(crate) fn publish_ticks(dir: &Path, seq: u64, ts: Millis) -> Listed {
         signature: String::new(),
         signer: format!("0x{}", hex::encode([1; 20])),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     let engine = crate::snapshot::sealing::Encoding::Encoded(serde_json::to_string(&engine).expect("it encodes"));

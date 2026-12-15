@@ -151,6 +151,8 @@ jobs:
                   | crates/core/tests/fixtures/exit.json | crates/core/tests/fixtures/sub_accounts.json \
                   | contracts/test/fixtures/withdrawal.json)
                   areas+=" rust contracts" ;;
+                # The hybrid signature vector too, whose ML-DSA key the log heads scenario's vault takes.
+                contracts/test/fixtures/hybrid.json) areas+=" rust contracts log_heads" ;;
                 # The sub-account contracts' code hashes, which the release's configurations pin and the writer
                 # of its configurations checks.
                 contracts/test/fixtures/sub_account_code.json) areas+=" rust contracts release" ;;
@@ -333,6 +335,7 @@ jobs:
                 scripts/dev-short-turns.sh) areas+=" short_turns" ;;
                 scripts/dev-sub-accounts.sh) areas+=" sub_accounts" ;;
                 scripts/dev-rpc-proxy.py) areas+=" $anvil production_secrets log_heads" ;;
+                scripts/dev-pq-stack.sh) areas+=" vault_deposits production_secrets log_heads" ;;
                 scripts/dev-alert-audit.py) areas+=" vault_deposits log_heads" ;;
                 scripts/dev-access-fixture.sh)
                   areas+=" vault_deposits dashboard_data proxy_protocol batch_orders production_secrets snapshot_restart" ;;
@@ -588,8 +591,11 @@ jobs:
         run: forge fmt --check
       - name: Build
         run: forge build
+      # The gas figures in `snapshots/` must match the tests' measurements, which a run leaves unchanged.
       - name: Test
         run: forge test
+        env:
+          FORGE_SNAPSHOT_CHECK: "true"
 
   dev-vault-deposits:
     needs: changes

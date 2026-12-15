@@ -15,6 +15,7 @@ use crate::test_support::{TRADER, dev_config, scratch_dir};
 mod archive;
 mod attested;
 mod fixture;
+mod pq;
 mod ranges;
 mod snapshot_history;
 use fixture::{Fixture, accepted, append_command, checkpoint, checkpoint_parent, seal_modes, write_file};
@@ -185,7 +186,7 @@ async fn reissues_on_an_old_root_survive_two_rotations_without_an_intermediate_c
             let auth = reissued.authorization.as_mut().unwrap();
             auth.signer = AccountId(key.address());
             auth.signer_epoch = epoch;
-            reissued.signature = key.sign_payout(&reissued).unwrap();
+            (reissued.signature, reissued.pq_signature) = key.sign_payout(&reissued).unwrap().fields();
             fixture.entries.push(LogEntry::Withdrawal(reissued));
         }
         write_file(&fixture.path, &fixture.entries);
@@ -220,7 +221,7 @@ async fn tampered_withdrawal_proof_roots_fail_the_custody_backed_replay() {
         })
         .unwrap();
     withdrawal.authorization.as_mut().unwrap().checkpoint_root = B256::repeat_byte(0xff);
-    withdrawal.signature = fixture.old.sign_payout(withdrawal).unwrap();
+    (withdrawal.signature, withdrawal.pq_signature) = fixture.old.sign_payout(withdrawal).unwrap().fields();
     write_file(&fixture.path, &fixture.entries);
     assert!(
         replay_with_chain(&fixture.path, &fixture.chain, fixture.domain, fixture.signer(), Default::default())
@@ -266,7 +267,7 @@ async fn unknown_tail_still_requires_the_independently_trusted_current_signer() 
         auth.checkpoint_seq = proof.seq;
         auth.checkpoint_root = proof.root;
         auth.siblings = proof.siblings;
-        payout.signature = fixture.current.sign_payout(&payout).unwrap();
+        (payout.signature, payout.pq_signature) = fixture.current.sign_payout(&payout).unwrap().fields();
         fixture.entries.push(LogEntry::Withdrawal(payout));
         write_file(&fixture.path, &fixture.entries);
         let error = replay_with_chain(&fixture.path, &fixture.chain, fixture.domain, fixture.signer(), seals)
@@ -277,13 +278,17 @@ async fn unknown_tail_still_requires_the_independently_trusted_current_signer() 
         assert!(matches!(fixture.entries.pop(), Some(LogEntry::Withdrawal(_))));
         let LogEntry::Checkpoint(tail) = fixture.entries.last_mut().unwrap() else { unreachable!() };
         tail.signer = fixture.old.address_hex();
-        tail.signature = fixture.old.sign_checkpoint_v2(
-            fixture.domain.chain_id,
-            &fixture.domain.vault.0,
-            tail.seq,
-            &tail.root.parse::<engine_core::eip712::B256>().unwrap().0,
-            tail.parent.unwrap(),
-        );
+        (tail.signature, tail.pq_signature) = fixture
+            .old
+            .sign_checkpoint_v2(
+                fixture.domain.chain_id,
+                &fixture.domain.vault.0,
+                tail.seq,
+                &tail.root.parse::<engine_core::eip712::B256>().unwrap().0,
+                tail.parent.unwrap(),
+            )
+            .unwrap()
+            .fields();
         write_file(&fixture.path, &fixture.entries);
         assert!(
             replay_with_chain(&fixture.path, &fixture.chain, fixture.domain, fixture.signer(), seals).await.is_err()
@@ -336,13 +341,17 @@ async fn a_checkpoint_off_the_signed_parent_chain_never_gains_historical_trust()
             && cp.seq != first.seq
         {
             cp.parent = Some(unlinked);
-            cp.signature = fixture.current.sign_checkpoint_v2(
-                fixture.domain.chain_id,
-                &fixture.domain.vault.0,
-                cp.seq,
-                &cp.root.parse::<B256>().unwrap().0,
-                unlinked,
-            );
+            (cp.signature, cp.pq_signature) = fixture
+                .current
+                .sign_checkpoint_v2(
+                    fixture.domain.chain_id,
+                    &fixture.domain.vault.0,
+                    cp.seq,
+                    &cp.root.parse::<B256>().unwrap().0,
+                    unlinked,
+                )
+                .unwrap()
+                .fields();
         }
     }
     write_file(&fixture.path, &fixture.entries);

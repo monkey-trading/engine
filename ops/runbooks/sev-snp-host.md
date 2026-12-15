@@ -633,8 +633,8 @@ same real attestation, key sealing and launch flags as the production variant.
 
 ### Prepare each guest
 
-`scripts/snp-local-chain.sh prepare` deploys a mock USDC, a timelock with a one-second delay, and a
-vault whose signer is a placeholder. It writes the guest's `node.toml` from `config/anvil.toml`,
+`scripts/snp-local-chain.sh prepare` deploys a mock USDC, a timelock with a one-second delay, the
+ML-DSA-65 verifier with its key store and `PqVerifier`, and a vault whose signer pair is a placeholder. It writes the guest's `node.toml` from `config/anvil.toml`,
 with real attestation, paths under `/data` and the chain at `$CHAIN_HOST`. It has the timelock name
 the release, which is the image's launch digest and the SHA-256 of `node.toml`. It also writes
 `release.toml`, a fresh operator key, the chain's addresses in `chain.env`, and the data disk's two
@@ -819,18 +819,21 @@ report data's binding of the enclave address, the configuration and the TLS key.
 
 ### Register each guest's key and confirm it runs
 
-1. Have each guest's timelock install the enclave address that its verified attestation names:
+1. Have each guest's timelock install the signer pair that its verified attestation names, the enclave
+   address and its ML-DSA key, whose blob the step deploys first:
 
    **Changes the host:** the step sends timelock calls on the local chain.
 
    ```shell
    for guest in a b c; do
      enclave=$(jq -r .enclave_address $SNP/$guest/attestation.json)
-     scripts/snp-local-chain.sh register $SNP/$guest $enclave
+     pq_key=$(jq -r .pq_public_key $SNP/$guest/attestation.json)
+     scripts/snp-local-chain.sh register $SNP/$guest $enclave $pq_key
    done
    ```
 
-   Each run ends with `the vault's signer is 0x...`, the guest's enclave address.
+   Each run ends with `the vault's signer is 0x..., with ML-DSA key 0x...`, the guest's enclave address and
+   the `ML-DSA key` that `verify-attestation` printed for it.
 
 2. Wait about a minute, then check that each trading server serves its whole API and posts
    checkpoints:

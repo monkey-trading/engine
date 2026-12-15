@@ -254,6 +254,7 @@ fn apply_engine(engine: &mut Engine, accounting: &mut Accounting, command: Comma
         signature: key.sign_checkpoint(operator.chain_id, &operator.vault.0, seq, &root),
         domain: Some(crate::log::CheckpointDomain { chain_id: operator.chain_id, vault: operator.vault }),
         parent: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     let work = crate::checkpoints::Work::capture(checkpoint, *accounting, engine);

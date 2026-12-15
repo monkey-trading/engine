@@ -163,6 +163,17 @@ pub fn encode_pq_signature(signature: &[u8]) -> String {
     BASE64.encode(signature)
 }
 
+/// The bytes of an ML-DSA-65 signature `encode_pq_signature` spelt, as a contract's calldata takes them.
+/// Error cases:
+/// - `pq` is not 3,309 bytes in standard padded base64
+pub fn decode_pq_signature(pq: &str) -> Result<Vec<u8>, Error> {
+    Some(pq)
+        .filter(|text| text.len() == PQ_SIGNATURE_BASE64_CHARS)
+        .and_then(|text| BASE64.decode(text).ok())
+        .filter(|bytes| bytes.len() == PQ_SIGNATURE_BYTES)
+        .ok_or(Error::MalformedPqSignature)
+}
+
 /// Checks that `ecdsa` (`0x` hex) and `pq` (base64) are `signer`'s over `digest`: ECDSA first, then
 /// ML-DSA under the signer's key. A classical-only signer reads no `pq`.
 /// Error cases:
@@ -201,11 +212,7 @@ pub fn verify_pq(key: &PqPublicKey, digest: &[u8; 32], pq: &str) -> Result<(), E
 /// Error cases:
 /// - see `verify_pq`
 fn check_pq_with(verifier: &impl PqVerifier, key: &PqPublicKey, digest: &[u8; 32], pq: &str) -> Result<(), Error> {
-    let signature = Some(pq)
-        .filter(|text| text.len() == PQ_SIGNATURE_BASE64_CHARS)
-        .and_then(|text| BASE64.decode(text).ok())
-        .filter(|bytes| bytes.len() == PQ_SIGNATURE_BYTES)
-        .ok_or(Error::MalformedPqSignature)?;
+    let signature = decode_pq_signature(pq)?;
     if verifier.verify(key, &pq_message(digest), &signature) { Ok(()) } else { Err(Error::WrongPqSigner) }
 }
 

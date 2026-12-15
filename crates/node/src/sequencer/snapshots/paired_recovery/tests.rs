@@ -48,6 +48,7 @@ fn checkpoint(seq: u64, byte: u8, parent: Option<&Checkpoint>) -> Checkpoint {
         signature: format!("0x{}", "00".repeat(65)),
         signer: format!("0x{}", "11".repeat(20)),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     }
 }

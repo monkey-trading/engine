@@ -8,6 +8,7 @@ import {ParameterVote} from "../src/ParameterVote.sol";
 import {Vault} from "../src/Vault.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// The record a schedule creates of the vote and fault proof contracts its nodes mirror: created over the
 /// schedule and its vault, filled once and only by the registry's timelock, and only with a vote contract
@@ -80,7 +81,17 @@ contract GovernanceRecordTest is ScheduleTest {
     }
 
     function test_AFaultProofContractOverAnotherVaultIsRefused() public {
-        Vault other = new Vault(new MockUSDC(), vault.checkpointSigner(), governance, multisig, 7 days, 3 days, 1 days);
+        Vault other = new Vault(
+            new MockUSDC(),
+            vault.checkpointSigner(),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
         FaultProof elsewhere = new FaultProof(other);
         vm.expectRevert(GovernanceRecord.InvalidGovernanceContracts.selector);
         vm.prank(address(governance));

@@ -9,6 +9,7 @@ import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Vault} from "../src/Vault.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 
 /// `FaultProof.prove`: two heads of one signer epoch the assignment held office under, binding its turn,
 /// position and release, that disagree at one seq name the assignment's member once; every other pair, a
@@ -263,7 +264,7 @@ contract FaultProofTest is LivenessTest {
         vm.prank(alice);
         registry.setEnclave(enclave);
         vm.prank(address(governance));
-        vault.setSigner(enclave);
+        vault.setSigner(enclave, TEST_PQ_KEY);
         uint64 installed = vault.signerEpoch();
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         _expectRevert(abi.encodeWithSelector(FaultProof.EpochNotBound.selector, installed, turn, a.position), a, b);
@@ -277,7 +278,17 @@ contract FaultProofTest is LivenessTest {
 
     function test_AScheduleOverAnotherVaultProvesNothing() public {
         // A vault whose registry names a schedule over another vault, whose epochs share its numbers.
-        Vault other = new Vault(new MockUSDC(), vault.checkpointSigner(), governance, multisig, 7 days, 3 days, 1 days);
+        Vault other = new Vault(
+            new MockUSDC(),
+            vault.checkpointSigner(),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
         vm.prank(address(governance));
         other.setRegistry(address(registry));
         FaultProof unbound = new FaultProof(other);
@@ -292,7 +303,17 @@ contract FaultProofTest is LivenessTest {
 
     function test_NoScheduleProvesNothing() public {
         // A vault with no registry has no assignments to name.
-        Vault bare = new Vault(new MockUSDC(), vault.checkpointSigner(), governance, multisig, 7 days, 3 days, 1 days);
+        Vault bare = new Vault(
+            new MockUSDC(),
+            vault.checkpointSigner(),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            governance,
+            multisig,
+            7 days,
+            3 days,
+            1 days
+        );
         FaultProof unbound = new FaultProof(bare);
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         bytes memory sigA = _signAt(a, _signerKey(), 1, address(bare));

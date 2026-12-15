@@ -782,7 +782,13 @@ an index: load only the rule whose hint matches the current action.
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), checkpoint posting
-  and collateral reconciliation, distributions paid included (`checkpoints/`), at most one signed checkpoint on its way to
+  and collateral reconciliation, distributions paid included (`checkpoints/`), each checkpoint the vault takes and each
+  withdrawal authorization, issued or reissued, signed on both halves, the ML-DSA one the entry's and the payouts read's
+  `pq_signature` and the vault's `pqSignature` (#1600), a start refused, as `signer_unregistered`, under a vault whose
+  signer epoch names its address with another PQ key id (`checkpoints/setup/`), and `engine replay --custody-config`
+  with the signer's `--pq-key` checking each checkpoint's and typed payout's ML-DSA half against the vault's
+  `signerPqAtEpoch`, under that key and the keys the log's `signer` entries carry, and printing the newest
+  checkpoint's verdict (`replay_audit/pq.rs`), at most one signed checkpoint on its way to
   finality at a time (`sequencer/checkpoints/hold_back.rs`), with strict signature replay and startup checks
   against the vault's finalized commitment before history writes, plus authenticated withdrawal
   authorization replay, bounded finalized claim polling, immutable signer-epoch history independent
@@ -928,8 +934,29 @@ an index: load only the rule whose hint matches the current action.
   The vault stores increasing state checkpoints whose signed parents match its latest commitment,
   authorized by its attestation-verified enclave signer. Withdrawals require its current signer and
   epoch, an unused account nonce, a 24-hour authorization, and approval inclusion in an accepted root.
-  The constructor takes the token, the signer, an existing OpenZeppelin timelock with a nonzero
-  delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
+  Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
+  (`signerPqAtEpoch`, `checkpointSignerPq`): `postCheckpoint` and `withdraw` take both signatures over
+  the digest and check ECDSA first, then the ML-DSA one over `engine.hybrid.v1 ‖ digest` through
+  `src/PqVerifier.sol`, given all the gas left so the only cap is `PqVerifier`'s 2,000,000 on the
+  verifier, requiring one word holding its magic value, so an address with no code refuses (#1600). `PqVerifier` holds no state: it reads the key's blob from
+  `src/pq/PqKeyStore.sol`, which expands any 1,952-byte key on chain into SSTORE2 code under keccak256
+  of the key, for anyone, recording both halves' code hashes, and calls ZKNox's ML-DSA-65 verifier,
+  vendored unchanged at `4c370bb` in `src/pq/zknox/` with its Keccak-f[1600] helper (`src/pq/f1600/`,
+  bound by code hash) and its two dependencies at the project root (`sstore2/`, `InterfaceVerifier/`),
+  where its imports resolve with no remapping, since a remapping enters every contract's metadata and
+  would change the pinned sub-account code; `foundry.toml` compiles `src/pq/**`, those two and
+  `test/pq/**` apart under via-IR at 1,000,000 runs, and nothing else imports them. `setSigner` takes
+  the pair and refuses a zero id; `promoteSigner` takes the address alone and its epoch checks ECDSA
+  alone, until standby keys carry an ML-DSA half (#1602); only the timelock repoints the vault's
+  `PqVerifier` (`setPqVerifier`, to a contract with code); the contracts that are to check ML-DSA next
+  (#1601–#1603) are planned to read `vault.pqVerifier()`, so one repoint moves them all. `test/VaultPq.t.sol` holds the composition to accepting, refusing and
+  malformed verifiers, `test/PqVerifier.t.sol` and `test/PqKeyStore.t.sol` the wrapper and the store,
+  and `test/MlDsa65Verifier.t.sol` the verifier to RustCrypto, AWS-LC and libcrux on the vectors
+  `crates/wire/examples/ml_dsa_65_vectors/` writes into `test/fixtures/ml-dsa-65/`, whose `--blob` mode
+  prints a key's id and code hashes for the reviewer's check; `snapshots/` holds the gas, which the
+  contracts job holds the tests to (`FORGE_SNAPSHOT_CHECK`).
+  The constructor takes the token, the signer pair, its `PqVerifier`, an existing OpenZeppelin timelock
+  with a nonzero delay, the guardian and the exit timings below; `claimRoot` gives the root of any recorded
   checkpoint of the signer epoch in force while the signer is not retired. `src/MonkeyMinter.sol`,
   MONKEY's only minter for good, takes the timelock, the engine's initial MONKEY emission period
   budget, which caps `src/MonkeyToken.sol`, the ERC-20 it deploys, and the emission schedule's start in seconds:
@@ -1449,6 +1476,8 @@ an index: load only the rule whose hint matches the current action.
   left, which
   `engine-node`'s `tests/release_files.rs` runs; `release-gate.sh`, the release's gate, and `release-test.sh`, which
   tests it on a scratch repository and `release.yaml`'s draft-release step with `gh` stubbed;
+  `dev-pq-stack.sh`, sourced by the Anvil scenarios that deploy a vault, which deploys the ML-DSA-65 stack before it
+  (the node's scenario tests do so through `test_support::pq_stack`);
   `dev-vault-deposits.sh`, the vault deposit and RPC quorum dev scenarios on Anvil, with
   `dev-rpc-proxy.py` providing three local fault-injection endpoints and `dev-alert-audit.py`
   judging its node log's alerts (a provider Warning, or a missed Roughtime round's `trusted_time_no_sample`, that clears within a bounded window passes); `dev-metrics-alerts.sh`,
@@ -1654,12 +1683,13 @@ an index: load only the rule whose hint matches the current action.
   frames with their chain points at the times they arrived, and refused tampering, replay, gaps, points
   removed past their deadline, a swapped point and an ML-DSA signature stripped, altered or swapped; `dev-status-notice.sh`, the status notice scenario: set, replaced and cleared through `engine admin`, each answer and stream frame verified, refused text, a restart that keeps it, and a log replay; `dev-key-lifecycle.sh`,
   the enclave key lifecycle scenario on Anvil (keys only for the vault's current release,
-  registration of new keys, a restart with a withdrawal outstanding, a refused start without the
+  registration of new keys as the signer pair the timelock installs, a restart with a withdrawal outstanding, a refused start without the
   sealed file, an edited config, an upgrade, the superseded release refused, and named again, a second
   copy, the attested ML-DSA key the same throughout);
-  `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal,
+  `dev-withdrawals.sh`, the actual Anvil/TLS withdrawal, on both halves of each signature with an altered,
+  stripped or swapped ML-DSA half refused,
   pre-log crash, unpaid redelivery, FIFO liquidity, and guardian pause and signer retirement
-  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, a holder's senior notes included, from the stopped node's
+  scenario; `dev-exit.sh`, the exit against the last posted root on Anvil, which the vault took on both halves, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time
   through the signed API (`api/access_tests/sub_accounts/standing.rs`), an owner's main account and two sub-accounts

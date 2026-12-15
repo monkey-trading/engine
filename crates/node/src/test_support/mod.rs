@@ -10,6 +10,7 @@ mod guaranteed;
 mod journal;
 mod operator;
 mod ports;
+pub(crate) mod pq_stack;
 mod promoted;
 mod readers;
 mod rewrite;

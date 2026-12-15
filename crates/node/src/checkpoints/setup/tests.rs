@@ -110,6 +110,23 @@ impl CheckpointChain for LaggingChain {
     }
 }
 
+/// A vault whose every signer epoch holds the PQ key id it names.
+struct PqIds([u8; 32]);
+
+impl CheckpointChain for PqIds {
+    async fn state(&self, _: View) -> anyhow::Result<VaultState> {
+        panic!("the PQ key id check reads no state")
+    }
+
+    async fn epoch_pq_ids(&self, _: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        Ok(epochs.iter().map(|_| self.0).collect())
+    }
+
+    async fn post(&self, _: &crate::log::Checkpoint) -> anyhow::Result<()> {
+        panic!("the PQ key id check posts nothing")
+    }
+}
+
 fn evm(stall_critical_after: &str, finality_stalled_after: &str) -> EvmCustodySection {
     toml::from_str(&format!(
         r#"
@@ -194,6 +211,28 @@ async fn a_promoted_start_reads_historical_authority_at_finality() {
     for start in [Start::Quiescent, Start::Successor] {
         assert_eq!(authority(&chain, start, &finalized).await.unwrap().view, View::Finalized, "{start:?}");
     }
+}
+
+/// A start under this enclave's address refuses a vault whose signer epoch holds another ML-DSA key id, which
+/// would refuse every checkpoint and withdrawal it signs, as `signer_unregistered` naming both ids, and takes
+/// its own id or none, as an epoch a promotion began holds.
+#[tokio::test]
+async fn a_start_refuses_a_vault_holding_another_ml_dsa_key_for_its_address() {
+    let (signer, own) = (AccountId([0xaa; 20]), [7; 32]);
+    let finalized = LaggingChain::new(signer, 0).observe(View::Finalized, &[]).await.unwrap();
+    for held in [own, [0; 32]] {
+        check_pq_key(&PqIds(held), &finalized, signer, own).await.unwrap();
+    }
+    let refused = check_pq_key(&PqIds([8; 32]), &finalized, signer, own).await.unwrap_err();
+    let unregistered = refused.downcast::<Unregistered>().expect("refused as an unregistered key");
+    assert_eq!(
+        (unregistered.vault_signer, unregistered.pq, unregistered.superseded),
+        (signer, Some(([8; 32], own)), false)
+    );
+    let shown = unregistered.to_string();
+    assert!(shown.contains(&hex::encode([8; 32])) && shown.contains(&hex::encode(own)), "{shown}");
+    let unread = check_pq_key(&LaggingChain::new(signer, 0), &finalized, signer, own).await.unwrap_err();
+    assert!(unread.downcast_ref::<Unregistered>().is_none(), "an unread id read as another key: {unread:#}");
 }
 
 #[tokio::test(start_paused = true)]

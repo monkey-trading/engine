@@ -23,6 +23,25 @@ mod lifecycle;
 mod nonce_progress;
 use crate::checkpoints::rpc::submission::tests::fakes::Server;
 
+/// A post's call carries the ECDSA half as `signature` and the ML-DSA half's bytes as `pqSignature`, which read
+/// back as the checkpoint's; one that carries no ML-DSA half posts none, and a malformed one posts nothing.
+#[test]
+fn a_posts_call_carries_both_halves_and_reads_back_as_its_checkpoint() {
+    use alloy::sol_types::SolCall;
+
+    use crate::checkpoints::rpc::postCheckpointCall;
+    use crate::checkpoints::rpc::submission::posting::checkpoint_input;
+    let cp = checkpoint(10);
+    let call = postCheckpointCall::abi_decode(&checkpoint_input(&cp).unwrap()).unwrap();
+    assert_eq!(call.pqSignature.len(), engine_wire::PQ_SIGNATURE_BYTES);
+    assert_eq!(Some(engine_wire::encode_pq_signature(&call.pqSignature)), cp.pq_signature);
+    assert_eq!(format!("{:#x}", call.signature), cp.signature);
+    let classical = Checkpoint { pq_signature: None, ..cp.clone() };
+    assert!(postCheckpointCall::abi_decode(&checkpoint_input(&classical).unwrap()).unwrap().pqSignature.is_empty());
+    let malformed = Checkpoint { pq_signature: Some(cp.signature.clone()), ..cp };
+    assert!(checkpoint_input(&malformed).is_err(), "an ML-DSA half that is not 3,309 bytes of base64 posted");
+}
+
 #[tokio::test]
 async fn a_post_goes_out_with_a_quarter_more_gas_than_its_estimate() {
     let dir = scratch_dir("submission-gas-margin");
@@ -272,6 +291,21 @@ async fn locking_and_storage_failure_prevent_sends_and_leave_owned_record_intact
     assert_eq!(server.state.lock().unwrap().sent.len(), 2);
 }
 
+/// A reservation of a hybrid checkpoint stores and reads back within the record bound, with room for a second,
+/// as a reused nonce's provenance holds.
+#[test]
+fn a_hybrid_checkpoints_reservation_fits_twice_in_the_record_bound() {
+    let dir = scratch_dir("submission-hybrid-record");
+    fs::create_dir_all(&dir).unwrap();
+    let signer = AccountId(EnclaveKey::test_key().address());
+    let store = SubmissionStore::load(&dir, domain(), Address::repeat_byte(3), signer).unwrap();
+    let reserved = store.reserve(checkpoint(10), 7, None).unwrap();
+    assert!(reserved.checkpoint.pq_signature.is_some());
+    assert_eq!(store.read().unwrap().map(|read| read.checkpoint), Some(reserved.checkpoint));
+    let bytes = fs::read(dir.join("checkpoint-submission.json")).unwrap().len() as u64;
+    assert!(2 * bytes <= crate::checkpoints::rpc::submission::RECORD_LIMIT, "{bytes} bytes");
+}
+
 #[test]
 fn startup_and_unauthorized_checkpoint_validation_preserve_storage_bytes() {
     let dir = scratch_dir("submission-startup-read-only");
@@ -397,19 +431,29 @@ fn domain() -> CheckpointDomain {
     CheckpointDomain { chain_id: 31337, vault: AccountId([1; 20]) }
 }
 
-/// Signs one exact v2 checkpoint under the fixture's retained authority.
+/// Signs one exact v2 checkpoint, both halves, under the fixture's retained authority: once a seq, as a log
+/// holds it, since the ML-DSA half is hedged and a second signing gives other bytes.
 fn checkpoint(seq: u64) -> Checkpoint {
-    let key = EnclaveKey::test_key();
-    let parent = CheckpointParent::default();
-    Checkpoint {
-        parent: Some(parent),
-        seq,
-        root: format!("0x{}", "11".repeat(32)),
-        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &[0x11; 32], parent),
-        signer: key.address_hex(),
-        domain: Some(domain()),
-        deferred_withdrawals: true,
-    }
+    static SIGNED: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<u64, Checkpoint>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut signed = SIGNED.lock().unwrap();
+    let checkpoint = signed.entry(seq).or_insert_with(|| {
+        let key = EnclaveKey::test_key();
+        let parent = CheckpointParent::default();
+        let (signature, pq_signature) =
+            key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &[0x11; 32], parent).unwrap().fields();
+        Checkpoint {
+            parent: Some(parent),
+            seq,
+            root: format!("0x{}", "11".repeat(32)),
+            signature,
+            signer: key.address_hex(),
+            domain: Some(domain()),
+            pq_signature,
+            deferred_withdrawals: true,
+        }
+    });
+    checkpoint.clone()
 }
 
 /// Builds the actual RPC adapter, independently pinning its fixture authority.

@@ -23,7 +23,7 @@ fn chain_of(count: usize, key: &EnclaveKey, first: &Work) -> Vec<Work> {
         let link = CheckpointParent { has_checkpoint: true, seq: parent.seq, root: parent.root.parse().unwrap() };
         next.checkpoint.parent = Some(link);
         next.checkpoint.signature =
-            key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, next.checkpoint.seq, &root, link);
+            key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, next.checkpoint.seq, &root, link).unwrap().ecdsa;
         works.push(next);
     }
     works

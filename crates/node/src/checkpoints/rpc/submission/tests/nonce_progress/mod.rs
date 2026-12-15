@@ -124,7 +124,10 @@ fn existing_records_load_and_invalid_reuse_provenance_preserves_bytes() {
     let key = EnclaveKey::test_key();
     let mut other = a.clone();
     other.root = format!("0x{}", "44".repeat(32));
-    other.signature = key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, 10, &[0x44; 32], a.parent.unwrap());
+    (other.signature, other.pq_signature) = key
+        .sign_checkpoint_v2(domain().chain_id, &domain().vault.0, 10, &[0x44; 32], a.parent.unwrap())
+        .unwrap()
+        .fields();
     let mut conflicting = valid.clone();
     conflicting["reused_through"] = serde_json::to_value(other).unwrap();
     cases.push(conflicting);
@@ -148,9 +151,10 @@ pub(super) fn successor(previous: &Checkpoint, seq: u64) -> Checkpoint {
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &root, parent),
+        signature: key.sign_checkpoint_v2(domain().chain_id, &domain().vault.0, seq, &root, parent).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain()),
+        pq_signature: None,
         deferred_withdrawals: true,
     }
 }

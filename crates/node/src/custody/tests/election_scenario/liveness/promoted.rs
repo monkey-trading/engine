@@ -85,12 +85,13 @@ async fn run() -> anyhow::Result<()> {
         sleep(Duration::from_secs(boundary(turn + 1) + 30 - now)).await;
         turn += 1;
     }
-    let signing = Arc::new(EnclaveKey::generate());
+    // A's keys, as `KeySet::for_key` seals them: their ML-DSA key is the published development seed's, whose id
+    // the vault is built with.
+    let signing = Arc::new(EnclaveKey::from_secret(&crate::tee::random_secret()));
     let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32])?;
     // Each block final once two follow it, as the members' reads of the schedule and the vault wait for.
     let operator = address(&deployer);
-    let mut chain =
-        Chain::start_with_trailing_finality(Address::from(signing.address()), operator, DEPLOYER_DIGEST).await;
+    let mut chain = Chain::start_with_trailing_finality(&signing, operator, DEPLOYER_DIGEST).await;
     // Deposits before the chain moves on: the vault takes none once its checkpoints are stale.
     let trader = User::new(1)?;
     chain.fund(None, U256::from(HOUSE)).await;
@@ -494,5 +495,6 @@ fn claim_unchecked(signed: &SignedWithdrawal) -> anyhow::Result<withdrawCall> {
         checkpointSeq: auth.checkpoint_seq,
         siblings: auth.siblings.clone(),
         signature: hex::decode(signed.signature.trim_start_matches("0x"))?.into(),
+        pqSignature: crate::sequencer::withdrawal_scenario::rpc::pq_bytes(signed.pq_signature.as_deref())?.into(),
     })
 }

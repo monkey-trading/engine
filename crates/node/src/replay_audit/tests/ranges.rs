@@ -212,6 +212,7 @@ fn release((seq, amount): (u64, Fixed), key: &EnclaveKey, domain: CheckpointDoma
         chain_id: domain.chain_id,
         vault: domain.vault,
         signature: key.sign_withdrawal(domain.chain_id, &domain.vault.0, TRADER, amount, 1),
+        pq_signature: None,
         approved_seq: Some(seq),
         authorization: None,
     }
@@ -229,6 +230,7 @@ fn typed_payout(engine: &Engine, key: &EnclaveKey, domain: CheckpointDomain, abs
         chain_id: domain.chain_id,
         vault: domain.vault,
         signature: String::new(),
+        pq_signature: None,
         approved_seq: Some(proof.approval.approved_seq),
         authorization: Some(Authorization {
             signer: AccountId(key.address()),
@@ -240,7 +242,7 @@ fn typed_payout(engine: &Engine, key: &EnclaveKey, domain: CheckpointDomain, abs
             siblings: proof.siblings,
         }),
     };
-    withdrawal.signature = key.sign_payout(&withdrawal).unwrap();
+    (withdrawal.signature, withdrawal.pq_signature) = key.sign_payout(&withdrawal).unwrap().fields();
     withdrawal
 }
 

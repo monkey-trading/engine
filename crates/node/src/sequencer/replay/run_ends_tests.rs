@@ -254,6 +254,7 @@ fn ticks<'k>(
                 signature: key.sign_checkpoint(DOMAIN.chain_id, &DOMAIN.vault.0, seq, &root),
                 signer: key.address_hex(),
                 domain: Some(DOMAIN),
+                pq_signature: None,
                 deferred_withdrawals: false,
             };
             link = checkpoint_link(&checkpoint).unwrap();

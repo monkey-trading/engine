@@ -132,6 +132,7 @@ fn cache_context_requires_work_and_all_accounting_fields() {
         signature: key.sign_checkpoint(domain.chain_id, &domain.vault.0, 0, &root),
         domain: Some(domain),
         parent: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     let snapshot = Snapshot {

@@ -5,6 +5,8 @@
 use crate::checkpoints::Health;
 mod anvil;
 pub(crate) use anvil::Anvil;
+mod pq;
+pub(crate) use pq::deploy_pq;
 mod source;
 mod tasks;
 mod transact;
@@ -81,8 +83,10 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     )
     .await;
     let (exit_period, claim_window, stale_after) = crate::test_support::DEV_EXIT_SCHEDULE;
-    let args =
-        (token, Address::from(key.address()), governance, relayer, exit_period, claim_window, stale_after).abi_encode();
+    let (signer_pq, pq_verifier) = deploy_pq(&provider, relayer, key.pq_public_key()).await;
+    let signer = Address::from(key.address());
+    let args = (token, signer, signer_pq, pq_verifier, governance, relayer, exit_period, claim_window, stale_after)
+        .abi_encode_params();
     let vault = deploy(&provider, relayer, "Vault.sol/Vault.json", &args).await;
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(vault.into()) };
     let section: CheckpointSection = toml::from_str(&format!(
@@ -388,13 +392,16 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
     let parent =
         crate::log::CheckpointParent { has_checkpoint: true, seq: parent_seq, root: parent_root.parse().unwrap() };
     let seq = parent_seq + 100;
+    let (signature, pq_signature) =
+        key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &[0x99; 32], parent).unwrap().fields();
     let checkpoint = Checkpoint {
         parent: Some(parent),
         seq,
         root: format!("0x{}", "99".repeat(32)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &[0x99; 32], parent),
+        signature,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature,
         deferred_withdrawals: true,
     };
     let work = crate::checkpoints::Work {

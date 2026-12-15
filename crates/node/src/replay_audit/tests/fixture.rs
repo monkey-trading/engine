@@ -33,6 +33,8 @@ pub(super) struct Chain {
     pub(super) pages: Arc<Mutex<Vec<HistoryQuery>>>,
     pub(super) epochs: Arc<Mutex<BTreeMap<u64, AccountId>>>,
     pub(super) epoch_pages: Arc<Mutex<Vec<HistoryQuery>>>,
+    /// Each epoch's PQ key id, as `signerPqAtEpoch` records it.
+    pub(super) pq_ids: Arc<Mutex<BTreeMap<u64, [u8; 32]>>>,
 }
 
 impl CheckpointChain for Chain {
@@ -95,6 +97,14 @@ impl CheckpointChain for Chain {
                     .ok_or_else(|| anyhow::anyhow!("missing immutable signer epoch"))
             })
             .collect()
+    }
+
+    async fn epoch_pq_ids(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        assert_eq!(at.view, View::Finalized);
+        assert!(epochs.len() <= APPROVAL_PAGE_SIZE);
+        assert_eq!(at.lifecycle.as_ref().unwrap().block_hash, self.at.lifecycle.as_ref().unwrap().block_hash);
+        let ids = self.pq_ids.lock().unwrap();
+        epochs.iter().map(|epoch| ids.get(epoch).copied().ok_or_else(|| anyhow::anyhow!("missing PQ key id"))).collect()
     }
 }
 
@@ -171,6 +181,10 @@ impl Fixture {
                 (2, AccountId(current.address())),
             ]))),
             epoch_pages: Default::default(),
+            pq_ids: Arc::new(Mutex::new(BTreeMap::from([
+                (1, old.pq_public_key().key_id()),
+                (2, current.pq_public_key().key_id()),
+            ]))),
         };
         // The retired key sealed the commands up to its checkpoint, and the current one those after it.
         seal(&mut entries, domain, |seq| if seq <= first.seq { &old } else { &current });
@@ -251,13 +265,16 @@ pub(super) fn checkpoint(
 ) -> Checkpoint {
     let seq = engine.last_seq().unwrap();
     let root = engine.state_root();
+    let (signature, pq_signature) =
+        key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent).unwrap().fields();
     Checkpoint {
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent),
+        signature,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature,
         deferred_withdrawals: true,
     }
 }
@@ -279,6 +296,7 @@ fn payout(engine: &Engine, key: &EnclaveKey, domain: CheckpointDomain, signer_ep
         chain_id: domain.chain_id,
         vault: domain.vault,
         signature: String::new(),
+        pq_signature: None,
         approved_seq: Some(proof.approval.approved_seq),
         authorization: Some(Authorization {
             signer: AccountId(key.address()),
@@ -290,7 +308,7 @@ fn payout(engine: &Engine, key: &EnclaveKey, domain: CheckpointDomain, signer_ep
             siblings: proof.siblings,
         }),
     };
-    withdrawal.signature = key.sign_payout(&withdrawal).unwrap();
+    (withdrawal.signature, withdrawal.pq_signature) = key.sign_payout(&withdrawal).unwrap().fields();
     withdrawal
 }
 

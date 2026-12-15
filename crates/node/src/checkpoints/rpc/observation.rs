@@ -13,8 +13,8 @@ use crate::checkpoints::rpc::{
     CheckpointRpc, balanceOfCall, checkpointEpochAtCall, checkpointRootsCall, checkpointSignerAtCall,
     checkpointSignerCall, currentReleaseCall, depositCountCall, depositedThroughCall, distributionsPaidCall,
     hasCheckpointAtCall, hasCheckpointCall, latestRootCall, latestSeqCall, releaseGenerationCall, signerAtEpochCall,
-    signerEpochCall, syncedReleaseCall, totalDepositedCall, totalWithdrawnCall, usdcCall, usedNoncesCall,
-    withdrawalsPausedCall,
+    signerEpochCall, signerPqAtEpochCall, syncedReleaseCall, totalDepositedCall, totalWithdrawnCall, usdcCall,
+    usedNoncesCall, withdrawalsPausedCall,
 };
 use crate::checkpoints::{
     APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalId, ApprovalStatus, CurrentRelease, LifecycleEvidence, Observation,
@@ -289,5 +289,27 @@ impl CheckpointRpc {
             signers.push(engine_core::types::AccountId(signer.into()));
         }
         Ok(signers)
+    }
+
+    /// The PQ key id of each of `epochs` at `at`'s finalized block, in query order: zero for an epoch a
+    /// promotion began, which checks ECDSA alone.
+    /// Error cases:
+    /// - the page exceeds its bound, the observation is not finalized and pinned, an epoch is outside its
+    ///   history, or a read fails, as on a vault that predates the signer pair
+    pub(super) async fn read_epoch_pq_ids(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        ensure!(epochs.len() <= APPROVAL_PAGE_SIZE, "signer epoch query exceeds page size");
+        ensure!(at.view == View::Finalized, "signer history requires a finalized observation");
+        let evidence = at.lifecycle.as_ref().context("signer history requires a pinned canonical observation")?;
+        let block = BlockId::hash_canonical(evidence.block_hash);
+        let vault = Address::from(self.domain.vault.0);
+        let mut ids = Vec::with_capacity(epochs.len());
+        for epoch in epochs {
+            ensure!(*epoch > 0 && *epoch <= evidence.signer_epoch, "signer epoch is outside finalized history");
+            let call = signerPqAtEpochCall { epoch: *epoch }.abi_encode();
+            let id = signerPqAtEpochCall::abi_decode_returns(&self.call(vault, call, block).await?)
+                .context("the vault's signerPqAtEpoch, which a vault from before the signer pair lacks")?;
+            ids.push(id.0);
+        }
+        Ok(ids)
     }
 }

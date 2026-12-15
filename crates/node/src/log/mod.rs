@@ -112,6 +112,11 @@ pub struct Checkpoint {
     pub root: String,
     /// Enclave signature over the root; see `tee::EnclaveKey::sign_checkpoint`.
     pub signature: String,
+    /// The ML-DSA-65 half over `engine.hybrid.v1 ‖ digest`, in base64, which the vault checks under its
+    /// signer epoch's PQ key (`tee::EnclaveKey::sign_checkpoint_v2`); absent from a v1 checkpoint and from
+    /// logs written before the vault took the pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<String>,
     pub signer: String,
     /// Missing only in historical logs; recover the domain from their recorded operator or auth.
     #[serde(default, skip_serializing_if = "Option::is_none")]

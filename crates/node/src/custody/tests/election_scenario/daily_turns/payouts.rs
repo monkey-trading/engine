@@ -51,7 +51,13 @@ sol! {
         uint64 issuedAt;
         uint64 expiresAt;
     }
-    function withdraw(Withdrawal withdrawal, uint64 checkpointSeq, bytes32[] siblings, bytes signature) external;
+    function withdraw(
+        Withdrawal withdrawal,
+        uint64 checkpointSeq,
+        bytes32[] siblings,
+        bytes signature,
+        bytes pqSignature
+    ) external;
     function balanceOf(address account) external view returns (uint256);
     function latestSeq() external view returns (uint64);
 }
@@ -274,6 +280,9 @@ impl Leg {
             checkpointSeq: auth.checkpoint_seq,
             siblings: auth.siblings.clone(),
             signature: hex::decode(signed.signature.trim_start_matches("0x")).unwrap().into(),
+            pqSignature: crate::sequencer::withdrawal_scenario::rpc::pq_bytes(signed.pq_signature.as_deref())
+                .unwrap()
+                .into(),
         };
         let before = chain.view(chain.usdc, balanceOfCall { account }).await;
         chain.next_block_at((chain.latest_timestamp().await + 1).max(auth.issued_at)).await;

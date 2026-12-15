@@ -81,6 +81,7 @@ fn a_historical_staking_seal_needs_its_own_authorized_checkpoint_signer() {
         signature: historical.sign_checkpoint(domain.chain_id, &domain.vault.0, 0, &root),
         signer: historical.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     origin.checkpoint(&checkpoint, domain, true).unwrap();
@@ -108,6 +109,7 @@ fn a_copy_refuses_a_missing_or_foreign_seal_once_a_checkpoint_covers_it() {
         signature: String::new(),
         signer: writer.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: false,
     };
     for (case, key) in [("no seal", None), ("a foreign seal", Some(&foreign))] {

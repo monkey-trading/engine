@@ -183,6 +183,7 @@ fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
             signature: String::new(),
             signer: format!("0x{}", hex::encode(signer.0)),
             domain: None,
+            pq_signature: None,
             deferred_withdrawals: true,
         },
         liabilities: engine_core::Fixed::ZERO,

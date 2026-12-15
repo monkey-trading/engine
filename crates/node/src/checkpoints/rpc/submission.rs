@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use crate::checkpoints::{AcceptedCheckpoint, signature};
 use crate::log::{Checkpoint, CheckpointDomain};
 
-const RECORD_LIMIT: u64 = 4096;
+/// The most bytes a reservation file holds: two checkpoints, each with its ML-DSA half of 4,412 base64
+/// characters, and the rest.
+const RECORD_LIMIT: u64 = 16 * 1024;
 
 mod posting;
 mod progress;

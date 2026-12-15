@@ -135,6 +135,28 @@ mod tests {
         }
     }
 
+    /// A signed authorization is served with both halves, `signature` and `pq_signature`, as `docs/api.md`
+    /// documents it.
+    #[tokio::test]
+    async fn an_authorization_is_served_with_both_halves() {
+        let mut reply = page();
+        reply.payouts[0].withdrawal = Some(crate::sequencer::SignedWithdrawal {
+            account: ACCOUNT,
+            amount: Fixed::from_int(40),
+            nonce: 3,
+            chain_id: 31337,
+            vault: AccountId([2; 20]),
+            signature: "0xecdsa".to_owned(),
+            pq_signature: Some("bWxkc2E=".to_owned()),
+            approved_seq: Some(6),
+            authorization: None,
+        });
+        let (status, body, _) = get(&format!("/v1/accounts/{ACCOUNT}/payouts"), reply).await;
+        assert_eq!(status, StatusCode::OK);
+        let withdrawal = &body["payouts"][0]["withdrawal"];
+        assert_eq!((&withdrawal["signature"], &withdrawal["pq_signature"]), (&json!("0xecdsa"), &json!("bWxkc2E=")));
+    }
+
     #[tokio::test]
     async fn a_bad_address_or_page_never_reaches_the_sequencer() {
         for uri in [

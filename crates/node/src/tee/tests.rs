@@ -74,7 +74,30 @@ fn tee_withdrawal_signature_matches_the_vault_vector_byte_for_byte() {
     secret[30..].copy_from_slice(&0x1234u16.to_be_bytes());
     let key = EnclaveKey::from_secret(&secret);
     assert_eq!(key.address_hex().to_lowercase(), vector["signer"].as_str().unwrap().to_lowercase());
-    assert_eq!(key.sign_payout(&withdrawal).unwrap(), vector["signature"].as_str().unwrap());
+    let signed = key.sign_payout(&withdrawal).unwrap();
+    assert_eq!(signed.ecdsa, vector["signature"].as_str().unwrap());
+    let digest = crate::withdrawals::digest(&withdrawal).unwrap().0;
+    engine_wire::verify_hybrid(&key.signer(), &digest, &signed.ecdsa, Some(&signed.pq)).unwrap();
+}
+
+#[test]
+fn a_v2_checkpoint_and_a_payout_carry_both_halves_over_their_vault_digests() {
+    let key = EnclaveKey::generate();
+    let (vault, root) = ([9u8; 20], [7u8; 32]);
+    let parent = crate::log::CheckpointParent { has_checkpoint: true, seq: 41, root: B256::from([6; 32]) };
+    let digest = checkpoint_digest_v2(1, &vault, 42, &root, parent);
+    let signed = key.sign_checkpoint_v2(1, &vault, 42, &root, parent).unwrap();
+    engine_wire::verify_hybrid(&key.signer(), &digest, &signed.ecdsa, Some(&signed.pq)).unwrap();
+    let other = checkpoint_digest_v2(1, &vault, 43, &root, parent);
+    assert!(engine_wire::verify_hybrid(&key.signer(), &other, &signed.ecdsa, Some(&signed.pq)).is_err());
+    let (withdrawal, _) = crate::withdrawals::tests::vector();
+    let payout = key.sign_payout(&withdrawal).unwrap();
+    let digest = crate::withdrawals::digest(&withdrawal).unwrap().0;
+    engine_wire::verify_hybrid(&key.signer(), &digest, &payout.ecdsa, Some(&payout.pq)).unwrap();
+    assert!(
+        engine_wire::verify_hybrid(&key.signer(), &digest, &payout.ecdsa, Some(&signed.pq)).is_err(),
+        "a checkpoint's ML-DSA half is no payout's"
+    );
 }
 
 #[test]

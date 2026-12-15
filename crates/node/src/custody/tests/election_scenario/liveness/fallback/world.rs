@@ -58,7 +58,7 @@ impl World {
         let keys = KeySet::generate().unwrap();
         let signing = Arc::new(keys.enclave_key().unwrap());
         let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32]).unwrap();
-        let mut chain = Chain::start(Address::from(signing.address()), address(&deployer)).await;
+        let mut chain = Chain::start(&signing, address(&deployer)).await;
         etch_arb_sys(&chain).await;
         let clock = Arc::new(Shifted(AtomicI64::new(0)));
         let receiver = deploy(
@@ -368,7 +368,17 @@ impl World {
         packed.extend_from_slice(&0u64.to_be_bytes());
         packed.extend_from_slice(B256::ZERO.as_slice());
         let signature: alloy::primitives::Bytes = self.signing.sign_digest(keccak256(packed).0).parse().unwrap();
-        let call = postCheckpointCall { seq, root, hasParent: false, parentSeq: 0, parentRoot: B256::ZERO, signature };
+        // The ECDSA half refuses it before the ML-DSA half is read.
+        let pq_signature = alloy::primitives::Bytes::new();
+        let call = postCheckpointCall {
+            seq,
+            root,
+            hasParent: false,
+            parentSeq: 0,
+            parentRoot: B256::ZERO,
+            signature,
+            pqSignature: pq_signature,
+        };
         self.chain.reverted(self.chain.accounts[1], self.chain.vault, call.abi_encode()).await
     }
 

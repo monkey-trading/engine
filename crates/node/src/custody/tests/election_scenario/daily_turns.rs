@@ -113,7 +113,7 @@ async fn scenario() {
     let keys = KeySet::generate().unwrap();
     let enclave = Address::from(keys.enclave_key().unwrap().address());
     let a = address(&k256::ecdsa::SigningKey::from_slice(&KEYS[0]).unwrap());
-    let mut chain = Chain::start_with_trailing_finality(enclave, a, DIGEST_A).await;
+    let mut chain = Chain::start_with_trailing_finality(&keys.enclave_key().unwrap(), a, DIGEST_A).await;
     let members = [
         Member::new("A", a, (KEYS[0], DIGEST_A), chain.accounts[5]),
         Member::new("B", chain.accounts[3], (KEYS[1], DIGEST_B), chain.accounts[6]),

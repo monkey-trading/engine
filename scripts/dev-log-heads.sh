@@ -118,7 +118,7 @@ for _ in $(seq 1 50); do
 done
 [[ -n "$anvil_up" ]] || fail "anvil did not come up"
 
-step "Deploy the mock USDC, the vault (checkpoint signer: the mock enclave key), the MONKEY minter, and LogHeads"
+step "Deploy the mock USDC, the ML-DSA-65 stack, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
 cd "$root/contracts"
 # `--constructor-args` takes every argument after it, so the contract and its arguments go last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
@@ -129,11 +129,16 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
+# The ML-DSA stack, from a deployer of its own for the same reason, and the mock enclave's key blob, which
+# the vault checks each checkpoint's ML-DSA half against.
+source "$root/scripts/dev-pq-stack.sh"
+deploy_pq_stack "$(key 6)"
+mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deploying the mock enclave's key blob failed"
 # The guardian is the timelock's proposer. The exit timings are thirty days each, past anything
 # this waits for. Unlike dev-vault-deposits.sh, the checkpoint signer is the published mock enclave
-# identity, the key the node's mock TEE signs log heads with.
-vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$governance" \
-  0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
+# identity's pair, the key the node's mock TEE signs log heads and checkpoints with.
+vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" \
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 2592000 2592000 2592000)"
 # The node reads the emission period budget from the minter's cap. The MONKEY period budget, 1 MONKEY,
 # and the emission schedule's start, the chain's time now, are development values, not approved
 # production parameters.
@@ -150,6 +155,8 @@ grep -qi "minter = \"$minter\"" config/anvil.toml || fail "minter deployed at $m
 signer="$(cast call "$vault" "checkpointSigner()(address)" --rpc-url "$rpc" | tr '[:upper:]' '[:lower:]')"
 [[ "$signer" == "$(tr '[:upper:]' '[:lower:]' <<< "$mock_enclave")" ]] \
   || fail "the vault's checkpoint signer is $signer, not the mock enclave key"
+[[ "$(cast call "$vault" "checkpointSignerPq()(bytes32)" --rpc-url "$rpc")" == "$mock_pq_id" ]] \
+  || fail "the vault's PQ key id is not the mock enclave's $mock_pq_id"
 echo "vault $vault, log heads $logheads, checkpoint signer $signer"
 
 step "Start three local RPC proxies for the custody quorum"

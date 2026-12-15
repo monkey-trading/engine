@@ -1623,10 +1623,17 @@ with a default of 50.
 
 Each payout holds `nonce`, `amount` and `withdrawal`, the latest signed authorisation, or `null`
 until one is signed. A withdrawal authorisation holds `account`, `amount`, `nonce`, `chain_id`,
-`vault`, `signature`, `approved_seq` and `authorization`. The `authorization` object holds the
-`signer`, its `signer_epoch`, `issued_at` and `expires_at` in Unix seconds, and the
+`vault`, `signature`, `pq_signature`, `approved_seq` and `authorization`. The `authorization` object
+holds the `signer`, its `signer_epoch`, `issued_at` and `expires_at` in Unix seconds, and the
 `checkpoint_seq`, `checkpoint_root` and `siblings` that prove the approval against an accepted
 checkpoint. An authorisation is valid for 24 hours.
+
+`signature` is the signer's ECDSA signature over the vault's EIP-712 digest of the withdrawal, and
+`pq_signature` its ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same
+digest, as standard base64 with padding. The vault's `withdraw` takes both: `signature` as its
+`signature` and the 3,309 bytes `pq_signature` decodes to as its `pqSignature`, and pays only when
+both verify under the signer epoch's pair. Every authorisation, a reissued one included, carries
+both.
 
 While the server runs daily operator turns with more than one member, an approval whose next
 signature waits for the log check also carries `check`, which says what will cover it. Its `waits`
@@ -2190,7 +2197,7 @@ Each message carries its `offset` and a `type`:
 | `type` | Content |
 | --- | --- |
 | `command` | `seq`; `ts`, the time at which the command was processed; `cmd`, the command, tagged by its own `type`; `events`; and `seal`, the enclave's signature over the command, its events and the entry before it. |
-| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
+| `checkpoint` | `seq`; the state `root`; the enclave's `signature` and its `signer`; and `domain`, the chain and vault the checkpoint commits to. A server that posts its checkpoints to the vault also names `parent`, the vault's checkpoint that this one extends, and `pq_signature`, the enclave's ML-DSA-65 signature over the ASCII text `engine.hybrid.v1` followed by the same digest `signature` signs, as standard base64 with padding: the vault takes the checkpoint only when both verify under its signer epoch's pair, or the ECDSA one alone in an epoch with no ML-DSA key. `deferred_withdrawals` is present and true while withdrawal signatures wait for custody to confirm this checkpoint. |
 | `withdrawal` | A signed withdrawal authorisation, in the form the payouts route gives it. |
 | `pq` | The signer's ML-DSA-65 seal over the commands through `seq`: its `signer` and `domain`, the `link` of the command seal chain and the cumulative command `prefix` after that command, `previous`, the seq the signer's seal before it names, absent for its first, and the base64 `signature` over the text `engine.hybrid.v1` and the seal's digest. It may follow commands after the one it names. |
 | `mac` | The enclave's journal MAC at the end of a batch, `tag` in hex, over its place in the log, the command seal chain's link and the bytes of every line since the `mac` line before it: only the enclave can check it, and a client copies it, and every line, as it is. |

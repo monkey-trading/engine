@@ -98,6 +98,7 @@ fn recovering_a_completed_archive_waits_for_a_command_before_appending_a_checkpo
         signature: key.sign_checkpoint(31337, &[0; 20], 0, &root),
         signer: key.address_hex(),
         domain: Some(CheckpointDomain { chain_id: 31337, vault: AccountId([0; 20]) }),
+        pq_signature: None,
         deferred_withdrawals: true,
     }))
     .unwrap();
@@ -125,7 +126,7 @@ fn recovering_a_completed_archive_waits_for_a_command_before_appending_a_checkpo
 }
 
 #[test]
-fn gated_checkpoints_sign_the_previous_queued_root_and_coalesce_duplicate_requests() {
+fn gated_checkpoints_sign_both_halves_over_the_previous_queued_root_and_coalesce_duplicate_requests() {
     let dir = scratch_dir("checkpoint-parent-chain");
     let (work, mut queued) = mpsc::channel(64);
     let cfg = crate::sequencer::SequencerConfig {
@@ -159,6 +160,11 @@ fn gated_checkpoints_sign_the_previous_queued_root_and_coalesce_duplicate_reques
             assert_eq!(parent, Default::default());
         }
         crate::checkpoints::signature::verify_domain(&cp, cp.domain.unwrap()).unwrap();
+        // The vault takes it only with the ML-DSA half too.
+        let (domain, root) = (cp.domain.unwrap(), cp.root.parse::<engine_core::eip712::B256>().unwrap());
+        let digest = crate::tee::checkpoint_digest_v2(domain.chain_id, &domain.vault.0, cp.seq, &root.0, parent);
+        let signer = EnclaveKey::test_key().signer();
+        engine_wire::verify_hybrid(&signer, &digest, &cp.signature, cp.pq_signature.as_deref()).expect("both halves");
         prior = Some(cp);
         count += 1;
     }

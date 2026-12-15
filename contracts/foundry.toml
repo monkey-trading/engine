@@ -10,14 +10,29 @@ evm_version = "cancun"
 # The vault's exit keeps it within EIP-170's 24,576-byte runtime limit only when optimized.
 optimizer = true
 optimizer_runs = 200
-# Tests read the withdrawal vector and the engine's entitlement and exit proof vectors.
+# Tests read the withdrawal vector, the engine's entitlement and exit proof vectors, and the Keccak-f[1600]
+# helper's runtime.
 fs_permissions = [
     { access = "read", path = "./test/fixtures" },
     { access = "read", path = "../crates/core/tests/fixtures" },
+    { access = "read", path = "./src/pq/f1600" },
 ]
 remappings = [
     "@openzeppelin-contracts/=dependencies/@openzeppelin-contracts-5.7.0/",
     "forge-std/=dependencies/forge-std-1.17.0/src/",
+]
+# The ML-DSA-65 verifier, the key store and the gas probe, under the settings the verifier's gas figures
+# assume: the IR pipeline (its packed kernels need it) and enough optimizer runs to keep its lane constants
+# inline. Nothing else imports them: `PqVerifier` and the tests reach them by address. The verifier imports
+# `sstore2/` and `InterfaceVerifier/` by those names, and they sit at the project root, where the imports
+# resolve with no remapping: every remapping enters every contract's metadata, so adding one would change
+# the sub-account factory's code that the release configurations pin (`test/SubAccountCode.t.sol`).
+additional_compiler_profiles = [{ name = "pq", via_ir = true, optimizer_runs = 1000000 }]
+compilation_restrictions = [
+    { paths = "src/pq/**", via_ir = true, optimizer_runs = 1000000 },
+    { paths = "sstore2/**", via_ir = true, optimizer_runs = 1000000 },
+    { paths = "InterfaceVerifier/**", via_ir = true, optimizer_runs = 1000000 },
+    { paths = "test/pq/**", via_ir = true, optimizer_runs = 1000000 },
 ]
 
 [fuzz]
@@ -30,6 +45,8 @@ fail_on_revert = true
 
 [fmt]
 line_length = 120
+# The ML-DSA-65 verifier and its dependencies stay byte for byte as their upstream commits wrote them.
+ignore = ["src/pq/zknox/**", "sstore2/**", "InterfaceVerifier/**"]
 
 # Dependencies come from the Soldeer registry, pinned with checksums in soldeer.lock and
 # installed into the gitignored `dependencies/` by `forge soldeer install`.

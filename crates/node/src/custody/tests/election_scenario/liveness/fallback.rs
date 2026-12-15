@@ -45,7 +45,15 @@ sol! {
     function memberAt(uint32 setId, bytes32 seed, uint64 turn, uint16 position) external view returns (address);
     function skip() external returns (uint64 turn, uint16 position);
     function promote() external returns (uint64 turn, uint16 position);
-    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature) external;
+    function postCheckpoint(
+        uint64 seq,
+        bytes32 root,
+        bool hasParent,
+        uint64 parentSeq,
+        bytes32 parentRoot,
+        bytes signature,
+        bytes pqSignature
+    ) external;
     error InvalidCheckpointSigner();
     function seedReceiver() external view returns (address);
     function fallbackBlock(uint64 turn) external view returns (uint256);

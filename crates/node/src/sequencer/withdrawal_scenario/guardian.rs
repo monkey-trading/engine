@@ -12,7 +12,7 @@ use crate::sequencer::withdrawal_scenario::client::{Stream, User};
 use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq, pay, replay};
 use crate::sequencer::withdrawal_scenario::node::Node;
 use crate::sequencer::withdrawal_scenario::rpc::{
-    latestSeqCall, pauseWithdrawalsCall, retireSignerCall, setPausesCall, setSignerCall, withdrawalsPausedCall,
+    latestSeqCall, pauseWithdrawalsCall, retireSignerCall, setPausesCall, withdrawalsPausedCall,
 };
 use crate::test_support::LOADED_WAIT;
 
@@ -64,8 +64,7 @@ pub(super) async fn pause_and_retirement() -> anyhow::Result<()> {
     refused(&node, &trader).await?;
 
     let mut stream = node.client.stream().await?;
-    let signer = alloy::primitives::Address::from(node.chain.signer.0);
-    node.chain.govern(setSignerCall { signer }.abi_encode()).await?;
+    node.chain.install_signer(node.chain.signer, &node.chain.signer_pq).await?;
     node.chain.govern(setPausesCall { depositsPaused: false, withdrawalsPaused: false }.abi_encode()).await?;
     let reissued = payout_at_epoch(&mut stream, trader.account, 10, 2).await?;
     ensure!(

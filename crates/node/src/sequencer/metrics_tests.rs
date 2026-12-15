@@ -388,6 +388,7 @@ fn checkpoint(seq: u64, root: String) -> LogEntry {
         signature,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: false,
     })
 }

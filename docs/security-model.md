@@ -1289,10 +1289,12 @@ leaves. A release belongs to the first candidate that the timelock approves it f
 it. The deployment's release belongs to the deployment's operator. The registry refuses a release
 for any candidate but its own.
 
-The timelock installs the vault's signer. While rotation is on, it can install only the enclave
-address that the operator in effect registered. The vault also moves its signer, with no timelock,
-to a member's vouched standby key when the schedule promotes that member, as
-[liveness and promotion](#liveness-and-promotion) describes.
+The timelock installs the vault's signer, a pair of the enclave's address and its ML-DSA-65 key's id.
+While rotation is on, it can install only the enclave address that the operator in effect registered.
+The vault also moves its signer, with no timelock, to a member's vouched standby key when the schedule
+promotes that member, as [liveness and promotion](#liveness-and-promotion) describes. The timelock
+alone points the vault at another `PqVerifier`, the contract that checks the ML-DSA half of its
+signer's signatures.
 
 The timelock also names the vault that `MonkeyMinter` mints against, which must be a vault under the
 same timelock, and the vault and the schedule that the registry follows. It moves the minter to
@@ -1317,7 +1319,19 @@ Known limits:
 
 - The vault trusts the timelock's choice of signer. While rotation is off, the timelock can install
   any signer. While rotation is on, it can install the enclave address that the operator in effect
-  registered, which the chain does not check against an attestation.
+  registered, which the chain does not check against an attestation, with any ML-DSA key id: the
+  registry names no enclave's ML-DSA key.
+- The vault trusts the timelock's choice of `PqVerifier`. One that accepts every ML-DSA signature
+  leaves the ECDSA check alone in force, as before the vault took the pair.
+- An epoch that a promotion begins holds no ML-DSA key, and its checkpoints and withdrawals carry ECDSA
+  alone, until standby keys carry an ML-DSA half. A quantum computer that recovered a promoted standby key
+  could sign for that epoch.
+- The on-chain ML-DSA-65 verifier is ZKNox's, from a branch of theirs with no audit that its authors no
+  longer develop, vendored unchanged and maintained as this project's own. Its agreement with three Rust
+  implementations on every published and generated vector is its regression suite. Because the vault
+  requires the ECDSA signature too, a flaw that accepted a forged ML-DSA signature would leave the ECDSA
+  check, and one that refused valid signatures would stop checkpoints and withdrawals until the timelock
+  repointed the vault, within the exit period.
 - The trading server learns of a pause or a retirement from finalized evidence. For up to one
   finality delay after either, it can still sign authorizations, which the vault refuses.
 - The minter trusts the timelock's choice of vault. Once the guardian has retired the current
@@ -2067,6 +2081,16 @@ pair holds while either half holds.
     and refuses, before it stops, every request signed on ECDSA alone. The one exception is the
     upgrade into them: a successor takes the keys and the secrets once from an earlier holder, on
     ECDSA alone, under Warning `handover_classical_signatures`.
+- **Checkpoints and withdrawal authorizations.** The enclave signs each checkpoint it posts to the
+  vault, and each withdrawal authorization, issued or reissued, on both halves: ECDSA over the vault's
+  digest, and ML-DSA-65 over the text `engine.hybrid.v1` and the digest. The vault records each signer
+  epoch's pair, the enclave's address and its ML-DSA-65 key's id, and takes a checkpoint or pays a
+  withdrawal only when the ECDSA signature recovers the epoch's address and then the ML-DSA signature
+  verifies under the epoch's key, as [the vault's governance](#the-vaults-governance) describes. A
+  trading server whose vault names its address with another key id serves only its attestation, under
+  `signer_unregistered`, as it does for another address, until the timelock installs its pair. `engine replay --custody-config` with the signer's key from `--pq-key`
+  checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, refuses one that
+  fails or is missing, and reports the newest checkpoint's verdict.
 - **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every
   administrative instruction, every secrets bundle that the operator delivers, and every admission
   by the operator key that the log records carry an ML-DSA-65 signature beside the ECDSA one, and
@@ -2173,10 +2197,15 @@ pair holds while either half holds.
 
 Known limits:
 
-- Every other signature that the enclave makes is ECDSA alone: checkpoints, withdrawal
-  authorizations, log heads, daily snapshots and recovery caches, and standby keys' vouches and
+- Every other signature that the enclave makes is ECDSA alone: the checkpoints of a server with no vault
+  to post them to, log heads, daily snapshots and recovery caches, and standby keys' vouches and
   registrations. A quantum computer that recovered the enclave's secp256k1 key could
   forge each of them.
+- A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
+  withdrawals on ECDSA alone, and `engine replay` reports them so.
+- `engine replay --custody-config` holds the signer's key from `--pq-key` and the keys the log's
+  `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported unchecked, not
+  refused; the vault checked them when it took them.
 - On a log that records no ML-DSA-65 key id for the operator, such as the alpha deployment's, the
   operator signs administrative instructions, secrets bundles and admissions with ECDSA alone. The
   admin key of a daily turn, or of the operator that the registry names, carries no ML-DSA-65 key

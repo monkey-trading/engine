@@ -93,16 +93,20 @@ async fn dev_scenario_the_launch_values_deploy_and_the_nodes_initialisations_acc
     }
     let governance =
         deploy(&provider, accounts[0], "TimelockController.sol/TimelockController.json", &governance_args).await;
+    let (signer_pq, pq_verifier) =
+        crate::checkpoints::scenario::deploy_pq(&provider, accounts[0], signer.pq_public_key()).await;
     let vault_args = (
         usdc,
         Address::from(signer.address()),
+        signer_pq,
+        pq_verifier,
         governance,
         accounts[0],
         int("vault", "exit_period"),
         int("vault", "claim_window"),
         int("vault", "stale_after"),
     )
-        .abi_encode();
+        .abi_encode_params();
     let vault = deploy(&provider, accounts[0], "Vault.sol/Vault.json", &vault_args).await;
     let minter_args = (governance, U256::from(budget), U256::from(start_ms / 1000)).abi_encode();
     let minter = deploy(&provider, accounts[0], "MonkeyMinter.sol/MonkeyMinter.json", &minter_args).await;

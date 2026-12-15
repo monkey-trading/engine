@@ -121,7 +121,7 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
     );
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32]).unwrap();
-    let mut chain = Chain::start(Address::from(signing.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&signing, address(&deployer)).await;
     etch_arb_sys(&chain).await;
     let clock = Arc::new(Shifted(AtomicI64::new(0)));
     let receiver = deploy(

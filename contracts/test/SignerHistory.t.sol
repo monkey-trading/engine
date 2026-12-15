@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 import {Vault} from "../src/Vault.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 
 /// Reissues across repeated rotations, including epochs with no checkpoint and reused signer addresses.
 contract SignerHistoryTest is WithdrawalTest {
@@ -11,7 +12,7 @@ contract SignerHistoryTest is WithdrawalTest {
         Vault.Withdrawal memory approval = _approval(7, 10e6);
         _postApproval(approval);
         bytes32 approvalRoot = vault.checkpointRoots(10);
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1), TEST_PQ_KEY)));
 
         bytes memory rotation = _readyRotation(vm.addr(KEY + 2), bytes32("epoch three"));
         Vault.Withdrawal memory epochTwo = _approval(7, 10e6);
@@ -32,12 +33,12 @@ contract SignerHistoryTest is WithdrawalTest {
         assertEq(ECDSA.recover(vault.withdrawalDigest(epochTwo), epochTwoSignature), vault.signerAtEpoch(2));
         assertTrue(vault.signerAtEpoch(2) != vault.checkpointSignerAt(10));
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
-        vault.withdraw(epochTwo, 10, new bytes32[](0), epochTwoSignature);
+        vault.withdraw(epochTwo, 10, new bytes32[](0), epochTwoSignature, "");
 
         Vault.Withdrawal memory current = _approval(7, 10e6);
         bytes memory retiredKey = _sign(vault, current, KEY + 1);
         vm.expectRevert(Vault.InvalidWithdrawalSigner.selector);
-        vault.withdraw(current, 10, new bytes32[](0), retiredKey);
+        vault.withdraw(current, 10, new bytes32[](0), retiredKey, "");
         _rejectRetiredCheckpoints(approvalRoot);
         _post(vault, 11, bytes32(uint256(11)), KEY + 2);
         assertEq(vault.checkpointEpochAt(10), 1);
@@ -50,13 +51,13 @@ contract SignerHistoryTest is WithdrawalTest {
         bytes memory signature = _sign(vault, current, KEY + 2);
         vm.expectEmit(address(vault));
         emit Vault.WithdrawalPaid(trader, 10e6, 7, 10);
-        vault.withdraw(current, 10, new bytes32[](0), signature);
+        vault.withdraw(current, 10, new bytes32[](0), signature, "");
         assertEq(usdc.balanceOf(trader), 10e6);
         assertEq(usdc.balanceOf(address(vault)), before - 10e6);
         assertEq(vault.totalWithdrawn(), 10e6);
         assertTrue(vault.usedNonces(trader, 7));
         vm.expectRevert(Vault.WithdrawalAlreadyPaid.selector);
-        vault.withdraw(current, 10, new bytes32[](0), signature);
+        vault.withdraw(current, 10, new bytes32[](0), signature, "");
         assertEq(vault.totalWithdrawn(), 10e6);
         assertEq(usdc.balanceOf(trader), 10e6);
     }
@@ -73,23 +74,23 @@ contract SignerHistoryTest is WithdrawalTest {
         assertEq(vault.signerAtEpoch(1), vm.addr(KEY));
         assertEq(vault.signerAtEpoch(2), vm.addr(KEY));
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
-        vault.withdraw(epochOne, 10, new bytes32[](0), old);
+        vault.withdraw(epochOne, 10, new bytes32[](0), old, "");
 
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1))));
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY + 1), TEST_PQ_KEY)));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY), TEST_PQ_KEY)));
         assertEq(vault.signerAtEpoch(3), vm.addr(KEY + 1));
         assertEq(vault.signerAtEpoch(4), vm.addr(KEY));
         Vault.Withdrawal memory retired = _approval(9, 25e6);
         retired.signerEpoch = 2;
         old = _sign(vault, retired, KEY);
         vm.expectRevert(Vault.InvalidSignerEpoch.selector);
-        vault.withdraw(retired, 10, new bytes32[](0), old);
+        vault.withdraw(retired, 10, new bytes32[](0), old, "");
         Vault.Withdrawal memory current = _approval(9, 25e6);
-        vault.withdraw(current, 10, new bytes32[](0), _sign(vault, current, KEY));
+        vault.withdraw(current, 10, new bytes32[](0), _sign(vault, current, KEY), "");
         assertEq(usdc.balanceOf(trader), 25e6);
         assertTrue(vault.usedNonces(trader, 9));
 
-        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY))));
+        _govern(address(vault), abi.encodeCall(Vault.setSigner, (vm.addr(KEY), TEST_PQ_KEY)));
         for (uint64 epoch = 1; epoch <= 5; ++epoch) {
             assertEq(vault.signerAtEpoch(epoch), vm.addr(epoch == 3 ? KEY + 1 : KEY));
         }
@@ -101,7 +102,7 @@ contract SignerHistoryTest is WithdrawalTest {
         current = _approval(9, 25e6);
         bytes memory reissued = _sign(vault, current, KEY);
         vm.expectRevert(Vault.WithdrawalAlreadyPaid.selector);
-        vault.withdraw(current, 10, new bytes32[](0), reissued);
+        vault.withdraw(current, 10, new bytes32[](0), reissued, "");
         assertEq(vault.totalWithdrawn(), 25e6);
         assertEq(usdc.balanceOf(trader), 25e6);
     }
@@ -111,23 +112,23 @@ contract SignerHistoryTest is WithdrawalTest {
         _postApproval(approval);
         vm.prank(trader);
         vm.expectRevert(Vault.UnauthorizedGovernance.selector);
-        vault.setSigner(trader);
+        vault.setSigner(trader, TEST_PQ_KEY);
         vm.prank(address(governance));
         vm.expectRevert(Vault.ZeroAddress.selector);
-        vault.setSigner(address(0));
+        vault.setSigner(address(0), TEST_PQ_KEY);
         assertEq(vault.signerEpoch(), 1);
         assertEq(vault.checkpointSigner(), vm.addr(KEY));
         assertEq(vault.signerAtEpoch(1), vm.addr(KEY));
         assertEq(vault.signerAtEpoch(0), address(0));
         assertEq(vault.signerAtEpoch(2), address(0));
-        vault.withdraw(approval, 10, new bytes32[](0), _sign(vault, approval, KEY));
+        vault.withdraw(approval, 10, new bytes32[](0), _sign(vault, approval, KEY), "");
         assertTrue(vault.usedNonces(trader, 1));
         assertEq(usdc.balanceOf(trader), 1e6);
         assertEq(vault.totalWithdrawn(), 1e6);
     }
 
     function _readyRotation(address signer, bytes32 salt) private returns (bytes memory data) {
-        data = abi.encodeCall(Vault.setSigner, (signer));
+        data = abi.encodeCall(Vault.setSigner, (signer, TEST_PQ_KEY));
         uint256 delay = governance.getMinDelay();
         vm.prank(multisig);
         governance.schedule(address(vault), 0, data, bytes32(0), salt, delay);
@@ -151,7 +152,7 @@ contract SignerHistoryTest is WithdrawalTest {
             (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
             bytes memory signature = abi.encodePacked(r, s, v);
             vm.expectRevert(Vault.InvalidCheckpointSigner.selector);
-            vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, parentRoot, signature);
+            vault.postCheckpoint(11, bytes32(uint256(11)), true, 10, parentRoot, signature, "");
         }
         assertFalse(vault.hasCheckpointAt(11));
         assertEq(vault.checkpointSignerAt(11), address(0));

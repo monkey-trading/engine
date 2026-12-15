@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy::primitives::{Address, U64};
+use alloy::primitives::U64;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
 use engine_core::operator_faults::Penalty;
@@ -96,7 +96,7 @@ async fn dev_scenario_the_rotation_contracts_deploy_at_the_launch_values_and_the
     // 1. The vault, the MONKEY minter and the registry deploy, then the rotation contracts from the inputs.
     let operator = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(Address::from(enclave.address()), address(&operator)).await;
+    let mut chain = Chain::start(&enclave, address(&operator)).await;
     let from = chain.accounts[0];
     let log_heads =
         deploy(&chain.provider, from, "LogHeads.sol/LogHeads.json", &(chain.vault,).abi_encode_params()).await;

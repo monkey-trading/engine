@@ -212,9 +212,10 @@ fn checkpoint(engine: &mut Engine, key: &EnclaveKey, domain: CheckpointDomain, p
         parent: Some(parent),
         seq,
         root: format!("0x{}", hex::encode(root)),
-        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent),
+        signature: key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, seq, &root, parent).unwrap().ecdsa,
         signer: key.address_hex(),
         domain: Some(domain),
+        pq_signature: None,
         deferred_withdrawals: true,
     }
 }
@@ -237,6 +238,7 @@ fn payout(
         chain_id: domain.chain_id,
         vault: domain.vault,
         signature: String::new(),
+        pq_signature: None,
         approved_seq: Some(proof.approval.approved_seq),
         authorization: Some(Authorization {
             signer: AccountId(key.address()),
@@ -248,6 +250,6 @@ fn payout(
             siblings: proof.siblings,
         }),
     };
-    withdrawal.signature = key.sign_payout(&withdrawal)?;
+    (withdrawal.signature, withdrawal.pq_signature) = key.sign_payout(&withdrawal)?.fields();
     Ok(withdrawal)
 }

@@ -26,7 +26,8 @@ async fn newer_work_cannot_lend_receipt_coverage_to_an_older_finalized_checkpoin
     second.checkpoint = checkpoint(&key, 6, [4; 32]);
     second.checkpoint.parent = Some(parent);
     let domain = second.checkpoint.domain.unwrap();
-    second.checkpoint.signature = key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 6, &[4; 32], parent);
+    (second.checkpoint.signature, second.checkpoint.pq_signature) =
+        key.sign_checkpoint_v2(domain.chain_id, &domain.vault.0, 6, &[4; 32], parent).unwrap().fields();
     second.liabilities += Fixed::from_int(50);
     second.deposits = 2;
     second.coverage = DepositCoverage::Canonical;

@@ -41,6 +41,7 @@ sol! {
     function depositCount() external view returns (uint256);
     function signerEpoch() external view returns (uint64);
     function signerAtEpoch(uint64 epoch) external view returns (address);
+    function signerPqAtEpoch(uint64 epoch) external view returns (bytes32);
     function withdrawalsPaused() external view returns (bool);
     function totalWithdrawn() external view returns (uint256);
     function totalDeposited() external view returns (uint256);
@@ -54,7 +55,7 @@ sol! {
     function usdc() external view returns (address);
     function balanceOf(address account) external view returns (uint256);
     function exitStartedAt() external view returns (uint64);
-    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature) external;
+    function postCheckpoint(uint64 seq, bytes32 root, bool hasParent, uint64 parentSeq, bytes32 parentRoot, bytes signature, bytes pqSignature) external;
     function currentRelease() external view returns (bytes32);
     function releaseGeneration() external view returns (uint64);
     function syncedRelease() external view returns (bytes32);
@@ -325,6 +326,10 @@ impl CheckpointChain for CheckpointRpc {
         epochs: &[u64],
     ) -> anyhow::Result<Vec<engine_core::types::AccountId>> {
         self.read_epoch_signers(at, epochs).await
+    }
+
+    async fn epoch_pq_ids(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        self.read_epoch_pq_ids(at, epochs).await
     }
 
     async fn deposited_through(&self, at: &Observation, count: u64) -> anyhow::Result<engine_core::Fixed> {

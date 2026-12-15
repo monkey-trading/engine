@@ -403,6 +403,7 @@ fn withdrawal(nonce: u64) -> LogEntry {
         chain_id: 1,
         vault: AccountId([2; 20]),
         signature: "0x01".into(),
+        pq_signature: None,
         approved_seq: None,
         authorization: None,
     })
@@ -416,6 +417,7 @@ fn checkpoint(seq: u64) -> LogEntry {
         signature: "0x01".into(),
         signer: "0x02".into(),
         domain: None,
+        pq_signature: None,
         deferred_withdrawals: false,
     })
 }

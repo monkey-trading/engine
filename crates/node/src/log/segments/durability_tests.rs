@@ -31,6 +31,7 @@ fn failed_sync_does_not_advance_stream_publication() {
             chain_id: 31337,
             vault: AccountId([2; 20]),
             signature: "0x".into(),
+            pq_signature: None,
             approved_seq: None,
             authorization: None,
         }))

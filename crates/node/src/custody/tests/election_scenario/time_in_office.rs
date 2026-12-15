@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::U256;
 use alloy::sol_types::SolCall;
 use axum::http::StatusCode;
 use engine_core::command::Command;
@@ -41,7 +41,7 @@ async fn dev_scenario_a_handover_halfway_through_an_epoch_splits_the_operators_s
     let (key_a, key_b) = (SigningKey::from_slice(&[0x55; 32]).unwrap(), SigningKey::from_slice(&[0x56; 32]).unwrap());
     let trader_key = SigningKey::from_slice(&hex::decode(TRADER_KEY).unwrap()).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(Address::from(enclave.address()), address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, address(&deployer)).await;
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;
     let [a, b, c, trader] = [chain.accounts[2], chain.accounts[3], chain.accounts[4], chain.accounts[5]];
     let (incoming, outgoing, client) = (AccountId(a.into()), AccountId(b.into()), AccountId(trader.into()));
