@@ -69,6 +69,7 @@ prompt_file='<prompt-file>'
 agent_prompt="$(< "$prompt_file")"
 cd <worktree-under-review> || exit 1
 claude -p --model <model> --effort xhigh --output-format json --add-dir <main-checkout> \
+  --setting-sources user --strict-mcp-config \
   --tools "Read,Grep,Glob" --allowedTools "Read" "Grep" "Glob" --permission-prompts none \
   "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
 rc=$?
@@ -85,11 +86,13 @@ jq -r -e '.permission_denials | arrays | "claude permission denials: \(length)"'
 ```
 
 A Claude session runs from `<worktree-under-review>` with `<main-checkout>`, the checkout holding the
-run directory and the fix notes, added, so those files lie inside its reach, and only the tools above
-are allowed: a call outside them is refused, and counted. This is the review default; a caller that
-needs Bash or writes names its own `--tools` and `--allowedTools` in its plan. Write the run's files
-by absolute path, since the script has changed directory. `<status-file>` is the session's own file,
-replaced each time it runs.
+run directory and the fix notes, added (repeat `--add-dir` for any other directory it must read), so
+those files lie inside its reach, and only the tools above are allowed: a call outside them is
+refused, and counted. It loads only the user's settings and no project MCP config, so the reviewed
+tree's own hooks and servers do not start. This is the review default; a caller that needs Bash or
+writes names its own `--tools` and `--allowedTools` in its plan. Write the run's files by absolute
+path, since the script has changed directory. `<status-file>` is the session's own file, replaced
+each time it runs.
 
 ### Codex
 
@@ -123,6 +126,7 @@ agent_prompt="$(< "$prompt_file")"
 cd <worktree-under-review> || exit 1
 claude -p --resume "$(cat <session-id-file>)" --model <model> --effort xhigh \
   --output-format json --add-dir <main-checkout> \
+  --setting-sources user --strict-mcp-config \
   --tools "Read,Grep,Glob" --allowedTools "Read" "Grep" "Glob" --permission-prompts none \
   "$agent_prompt" < /dev/null > <response-json> 2> <stderr>
 rc=$?
