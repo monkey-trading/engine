@@ -105,6 +105,7 @@ impl Rig {
             retry: Duration::from_secs(1),
             freeze: Default::default(),
             confirmed: None,
+            confirmed_checked: true,
             anchored: None,
             trusted: Some(trusted.clone()),
             // The log's prefixes so far, as a start seeds them from its replay: a later holder's poster

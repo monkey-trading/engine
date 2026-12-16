@@ -239,6 +239,26 @@ fn startup_checks_the_newest_head_of_this_keys_epochs_and_parents_only_on_the_cu
 }
 
 #[test]
+fn a_forged_current_head_parents_the_first_post_but_is_no_head_startup_checked() {
+    // The current epoch's newest head is forged, so startup checks the log against the epoch's verified head at seq 1:
+    // the forged head still parents the first post, but the poster takes it as no head this log holds.
+    let (dir, _, last_prefix, _) = log_with_shutdown_checkpoint("log-head-forged-current");
+    let rpc_dir = crate::test_support::scratch_dir("log-head-forged-current-rpc");
+    std::fs::create_dir_all(&rpc_dir).unwrap();
+    let log = recover(&dir, 1);
+    let start = |current: Head, newest: Head| {
+        let heads = crate::log_heads::rpc::StartupHeads { epoch: 3, current: Some(current), newest: Some((3, newest)) };
+        let pending = crate::log_heads::setup::Pending::for_test_heads(heads, &rpc_dir);
+        crate::log_heads::setup::startup(Some(pending), &log).unwrap().expect("[log_heads] is configured")
+    };
+    let (verified, forged) = (Head { seq: 1, link: last_prefix }, Head { seq: 9, link: B256::from([9; 32]) });
+    let setup = start(forged, verified);
+    assert_eq!((setup.poster.confirmed, setup.poster.confirmed_checked), (Some((3, forged)), false));
+    let setup = start(verified, verified);
+    assert_eq!((setup.poster.confirmed, setup.poster.confirmed_checked), (Some((3, verified)), true));
+}
+
+#[test]
 fn startup_anchors_the_stall_alarm_on_the_head_or_with_none_posted_the_finalized_checkpoint() {
     // The checkpoint at seq 0 covers a command stamped at 0 ms. With no head of this key posted the
     // alarm counts from that stamp, with nothing finalized from nothing, and with this log's head at
