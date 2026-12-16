@@ -74,6 +74,12 @@ pub(crate) struct Carried {
     /// encoding while none waits, as `sealed_by`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pq_candidates: Vec<(AccountId, String)>,
+    /// Whether a journal MAC is the entry right before the checkpoint's, as a sequencer that writes the journal puts
+    /// one there: a start that goes on from the checkpoint then requires it, so its read knows from it the lines the
+    /// first MAC after the checkpoint binds (`daily_snapshots::start`). Absent from the encoding while false, as
+    /// before those MACs, so such a state encodes as it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mac_before: bool,
 }
 
 impl Carried {
@@ -217,6 +223,7 @@ impl Replay {
         let base = Some((B256::from(carried.command_prefix.0), engine.now()));
         self.origin.resume_cover(checkpoint.seq, base, carried.sealed_by.clone(), carried.decoded_keys()?)?;
         self.origin.resume_candidates(carried.decoded_candidates()?);
+        self.origin.resume_mac_before(carried.mac_before);
         let mut takings = carried.takings;
         // The replay verifies no range before the commands after the snapshot's.
         takings.set_applied_from(checkpoint.seq.saturating_add(1));

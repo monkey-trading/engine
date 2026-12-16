@@ -1,5 +1,7 @@
 //! The log's journal entries as the sequencer writes them (`log::journal`). Every batch that wrote an entry ends
-//! with a `mac`, as does a segment before the command that starts the next, so no listed segment ends past one. A
+//! with a `mac`, as does a segment before the command that starts the next, so no listed segment ends past one, and
+//! the entries before a checkpoint entry, so a read that goes on from the checkpoint, as a start from a snapshot of it
+//! does, knows from that `mac` the lines the next one binds, whatever segments before it the host holds. A
 //! `pq` seal over the last command follows a second or more after the last one was asked for, at the next second
 //! once the log goes quiet, before every checkpoint entry, and before a drain or stop ends the log, each after a
 //! `signer` entry carrying the key, the first time this sequencer seals in a segment. The seals are signed on a
@@ -248,9 +250,9 @@ impl Sequencer {
         if self.stopped() { Ok(()) } else { self.ask_checkpoint_seal().map(drop) }
     }
 
-    /// The state root after `seq`, the last command, with the seal over it appended first: the seal signs while the
-    /// root is computed and goes before the checkpoint entry. `None`, writing nothing, when the command needs a seal
-    /// and sequencing has stopped.
+    /// The state root after `seq`, the last command, with the seal over it appended first, and a `mac` after the seal:
+    /// the seal signs while the root is computed, and both go before the checkpoint entry. `None`, writing nothing,
+    /// when the command needs a seal and sequencing has stopped.
     /// Error cases:
     /// - the root cannot be computed, a seal failed to sign, or the log cannot be written
     pub(super) fn sealed_root(&mut self, seq: u64) -> anyhow::Result<Option<[u8; 32]>> {
@@ -260,6 +262,7 @@ impl Sequencer {
         }
         let root = self.checkpoint_root(seq)?.0;
         self.seal_checkpoint(seq)?;
+        self.append_mac()?;
         Ok(Some(root))
     }
 

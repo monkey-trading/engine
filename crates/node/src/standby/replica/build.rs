@@ -29,6 +29,9 @@ struct Building {
     replica: LiveReplay,
     /// The entries before it the snapshot stands for: the replica stands just past it.
     toward: Option<(Offset, Checkpoint)>,
+    /// Where the snapshot says a journal MAC is the entry right before its checkpoint (`Carried::mac_before`), whether
+    /// the entry the copy holds right before it is one.
+    mac_before: Option<bool>,
 }
 
 impl Building {
@@ -48,6 +51,7 @@ impl Building {
         (dir, workers): (&std::path::Path, ReplayWorkers),
     ) -> anyhow::Result<(Self, Offset)> {
         let toward = (snapshot.offset, snapshot.checkpoint.clone());
+        let mac_before = snapshot.carried.as_ref().is_some_and(|carried| carried.mac_before).then_some(false);
         let record = crate::daily_snapshots::History::read(snapshot.history.as_deref()).stats;
         let resumed = LiveReplay::resume(domain, signers, snapshot, keep)?;
         // A replica from a snapshot answers a boundary check only for a range that starts after the snapshot's
@@ -59,22 +63,33 @@ impl Building {
             replica.pin(seq, link);
         }
         let from = Offset::start_of(toward.0.seq);
-        Ok((Self { replica, toward: Some(toward) }, from))
+        Ok((Self { replica, toward: Some(toward), mac_before }, from))
     }
 
     /// Applies the copy's entry at `offset`: before a daily snapshot's checkpoint, nothing; at it, nothing, as the
     /// replica stands past it; after it, the replica applies it.
     /// Error cases:
     /// - the copy holds another entry at the snapshot's offset than its checkpoint
+    /// - the snapshot says a journal MAC is the entry right before its checkpoint, and the copy holds none there
     /// - the entry fails the replica (`LiveReplay::apply`)
     fn apply(&mut self, offset: Offset, entry: &LogEntry) -> anyhow::Result<()> {
         match &self.toward {
             None => self.replica.apply(entry),
-            Some((at, _)) if offset < *at => Ok(()),
+            Some((at, _)) if offset < *at => {
+                if let Some(seen) = &mut self.mac_before {
+                    *seen = matches!(entry, LogEntry::Mac(_));
+                }
+                Ok(())
+            }
             Some((at, checkpoint)) => {
                 ensure!(
                     offset == *at && matches!(entry, LogEntry::Checkpoint(held) if held == checkpoint),
                     "the copy holds another entry at {at} than the snapshot's checkpoint"
+                );
+                // Without the MAC its writer put there, the read would not know the lines the next MAC binds.
+                ensure!(
+                    self.mac_before != Some(false),
+                    "the copy holds no journal MAC right before the checkpoint at {at}"
                 );
                 self.replica.journal_at(offset, entry);
                 self.toward = None;
@@ -148,7 +163,7 @@ impl Follower {
         let mut prepare = || -> anyhow::Result<(Building, Option<Offset>)> {
             let mut replica = fresh()?;
             replica.check_seals_ahead(copy.0, copy.2);
-            Ok((Building { replica, toward: None }, None))
+            Ok((Building { replica, toward: None, mac_before: None }, None))
         };
         Self::open_with(copy, ids, &mut prepare, posted, observe)
     }

@@ -5,10 +5,11 @@
 //!   chain's link after that command, which restarts at each checkpoint, and over the cumulative command prefix
 //!   after it, which never does, so it covers every command before it in the log by keccak-256 and SHA-256 second
 //!   preimage resistance. Each names its signer's seal before it, so a seal the host strips breaks the next one.
-//! - A `mac` entry (`JournalMac`) ends every batch the enclave writes: a 128-bit HMAC-SHA256 under a key derived
-//!   from the journal key, over its own place in the log, the link after the entry before it and the SHA-256 of every
-//!   line's bytes since the `mac` line before it, that line included (`lines`). Only the enclave holds the key, so its
-//!   recovery can tell its own writes, every line of them, from a tail the host appended or a line it changed.
+//! - A `mac` entry (`JournalMac`) ends every batch the enclave writes, and stands right before each checkpoint entry: a
+//!   128-bit HMAC-SHA256 under a key derived from the journal key, over its own place in the log, the link after the
+//!   entry before it and the SHA-256 of every line's bytes since the `mac` line before it, that line included
+//!   (`lines`). Only the enclave holds the key, so its recovery can tell its own writes, every line of them, from a
+//!   tail the host appended or a line it changed.
 //! - A `signer` entry (`SignerKey`) carries a signer's ML-DSA-65 public key, before its first seal in each segment.
 //!   A verifier takes it only under the key id it expects from outside the log.
 
@@ -180,6 +181,8 @@ impl SignerKey {
     }
 }
 
+#[cfg(test)]
+mod checkpoint_tests;
 pub(crate) mod frontier;
 pub(crate) mod lines;
 #[cfg(test)]

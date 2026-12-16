@@ -2137,8 +2137,9 @@ pair holds while either half holds.
   a refusal, never a downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the
   cover is unchecked when it was given no identity, and checks only each signer's last seal in full unless
   `--every-seal` checks each, since the last covers every command before it.
-- **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, HMAC-SHA256 truncated to
-  128 bits under a key derived from the journal key, over the text `engine.journal.v1`, the chain id, the vault, the
+- **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, and a `mac` entry stands
+  right before each checkpoint entry: HMAC-SHA256 truncated to 128 bits under a key derived from the journal key,
+  over the text `engine.journal.v1`, the chain id, the vault, the
   entry's own place in the log, the seal chain's link before it, and the SHA-256 of the bytes of every line, its
   line break included, from the `mac` line before it, that line included, or from the log's start, through the line
   before it, whatever segment files they are in. A MAC that verifies therefore binds every line since the MAC before
@@ -2275,11 +2276,14 @@ Known limits:
   the enclave binds, an archive or mirror range or a backfill, and it is a refusal, never an acceptance: a standby
   expecting the operator by id refuses that backfill under `standby_backfill_refused` and falls back to the
   operator's own stream, and an audit that expects nothing takes those seals as unchecked.
-- A read of the log that begins at a daily snapshot's or a recovery cache's checkpoint, when no segment within three
-  before it on the host holds a MAC, as after the local window removed them or behind a batch longer than three
-  segments, cannot know the lines its first MAC binds: that MAC binds nothing the read checks, so a line the host puts
-  between the checkpoint and it stands. The enclave's first MAC after such a start on a log from before the journal
-  binds no lines either.
+- A read of the log that begins at the checkpoint of a daily snapshot or a recovery cache whose writer put no `mac`
+  right before it, as a release before those MACs, when no segment within three before it on the host holds a MAC,
+  as after the local window removed them or behind a batch longer than three segments, cannot know the lines its first
+  MAC binds: that MAC binds nothing the read checks, so a line the host puts between the checkpoint and it stands. The
+  enclave's first MAC after such a start on a log from before the journal binds no lines either. A checkpoint with a
+  `mac` right before it, in its segment, has none of this: a start from a daily snapshot whose replay state says its
+  writer put one there refuses a copy without it, and a recovery cache's signed catalog boundary pins the bytes of the
+  checkpoint's segment through it.
 - A promotion drops up to about 5 seconds of the failed operator's acknowledged commands under flow, and about a
   second when it is quiet: those after its last seal that no command separates from the command it names, which its
   successor could not show the operator's key covered.
