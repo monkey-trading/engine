@@ -1,14 +1,61 @@
-//! A posted head the copy does not hold whose ML-DSA half does not verify, paged as forged apart from the operator's
-//! own faults, against a scripted chain and a real follower's copy.
+//! A posted head's judgments, against a scripted chain and a real follower's copy: the newest head past the replica's
+//! window, and a head the copy does not hold whose ML-DSA half does not verify, paged as forged apart from the
+//! operator's own faults.
 
 use std::time::Duration;
 
-use super::copy::{open, signer};
-use super::poll::{FALSE_ROOT, Scripted, block, config, ticks, watcher};
+use alloy::primitives::B256;
+
+use super::copy::{checkpoints, open, signer};
+use super::poll::{FALSE_ROOT, Scripted, block, config, posted, ticks, watcher};
 use crate::custody::Observed;
 use crate::tee::EnclaveKey;
 use crate::test_support::{capture_alerts_and_resolutions, scratch_dir};
 use crate::watch::chain::HeadVerdict;
+use crate::watch::check::Held;
+
+#[tokio::test]
+async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_head_it_replaces_is_let_go() {
+    let (operator, dir) = (scratch_dir("watch-poll-head-operator"), scratch_dir("watch-poll-head-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let link = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq").link;
+    let mut observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((seq, root)),
+        head: Some((seq, link)),
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] },
+        0,
+    );
+
+    // The checkpoint at the head's seq matches and settles, which lets go of what the replica kept for it but not
+    // the head's link; the replica then goes far past both.
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    assert_eq!(watcher.scan.settled_through(), 20, "the checkpoint settled");
+    watcher.following.follower().unwrap().replica_mut().forget_retained();
+    watcher.judge(&observed).unwrap();
+    assert!(alerts.try_recv().is_err(), "the newest head is still judged against its link, and matches");
+
+    // A newer head replaces it, with the next pass past the checkpoint's block: the replaced head's link is let go.
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    assert!(watcher.scan.events().is_empty(), "the settled checkpoint is not read again");
+    let tip = watcher.following.follower().unwrap().last_seq().unwrap();
+    observed.head = Some((tip + 10, B256::ZERO));
+    watcher.judge(&observed).unwrap();
+    let replica = watcher.following.follower().unwrap().replica();
+    assert_eq!(replica.link_at(seq), None, "the replaced head's link is let go");
+}
 
 #[tokio::test]
 async fn a_posted_head_the_copy_does_not_hold_pages_as_forged_only_when_its_ml_dsa_half_fails() {

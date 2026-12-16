@@ -285,49 +285,6 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once
 }
 
 #[tokio::test]
-async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_head_it_replaces_is_let_go() {
-    let (operator, dir) = (scratch_dir("watch-poll-head-operator"), scratch_dir("watch-poll-head-data"));
-    ticks(&operator, 12).await;
-    let (seq, root) = checkpoints(&operator)[0];
-    let link = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq").link;
-    let mut observed = Observed {
-        at: block(20),
-        time: 0,
-        signer: signer(),
-        epoch: 1,
-        latest: Some((seq, root)),
-        head: Some((seq, link)),
-        finalized: Some(block(20)),
-    };
-    let cfg = config(&dir);
-    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let mut watcher = watcher(
-        &cfg,
-        &operator,
-        Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] },
-        0,
-    );
-
-    // The checkpoint at the head's seq matches and settles, which lets go of what the replica kept for it but not
-    // the head's link; the replica then goes far past both.
-    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
-    watcher.judge(&observed).unwrap();
-    assert_eq!(watcher.scan.settled_through(), 20, "the checkpoint settled");
-    watcher.following.follower().unwrap().replica_mut().forget_retained();
-    watcher.judge(&observed).unwrap();
-    assert!(alerts.try_recv().is_err(), "the newest head is still judged against its link, and matches");
-
-    // A newer head replaces it, with the next pass past the checkpoint's block: the replaced head's link is let go.
-    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
-    assert!(watcher.scan.events().is_empty(), "the settled checkpoint is not read again");
-    let tip = watcher.following.follower().unwrap().last_seq().unwrap();
-    observed.head = Some((tip + 10, B256::ZERO));
-    watcher.judge(&observed).unwrap();
-    let replica = watcher.following.follower().unwrap().replica();
-    assert_eq!(replica.link_at(seq), None, "the replaced head's link is let go");
-}
-
-#[tokio::test]
 async fn a_latest_posting_past_the_last_block_of_a_pass_is_held_until_a_pass_reaches_it() {
     let (operator, dir) = (scratch_dir("watch-poll-held-operator"), scratch_dir("watch-poll-held-data"));
     ticks(&operator, 12).await;
