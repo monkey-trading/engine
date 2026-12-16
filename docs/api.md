@@ -2132,17 +2132,23 @@ snapshot:
 
 `seq` and `index` are the offset of the checkpoint's entry in the log, which names the file, `ts` is
 its sequenced time and `root` its state root. `GET /v1/archive/snapshots/{file}` returns one listed
-snapshot as a JSON object: `schema` (3), `offset`, `checkpoint`, the checkpoint entry as the log
+snapshot as a JSON object: `schema` (4), `offset`, `checkpoint`, the checkpoint entry as the log
 holds it, `engine`, the engine's state, `state`, the SHA-256 of `engine`'s bytes as the file holds
 them, `carried`, what a replay of the log holds after the checkpoint besides the engine, `history`, the
 dashboard record and the chart history's anchors at the checkpoint with the root over its frozen copy's
-rows, and `signature`, the enclave key's
-65-byte signature over the keccak-256 of `engine.daily-snapshot.v2`, the chain id as 8 bytes and the
-vault's 20 bytes, `seq` as 8 bytes and `index` as 4, all big-endian, the root's 32 bytes, `state`'s, and
-the SHA-256s of `carried`'s and `history`'s bytes as the file holds them. A snapshot of schema 2 has
-neither `carried` nor `history`, and its signature covers the tag `engine.daily-snapshot.v1` and the
-fields to `state`; one of schema 1, written before snapshots were signed, has neither `state` nor
-`signature`. A file the manifest does not list
+rows, `signature`, `pq_public_key` and `pq_signature`. The digest the snapshot is signed over is the
+keccak-256 of `engine.daily-snapshot.v3`, the chain id as 8 bytes and the vault's 20 bytes, `seq` as 8
+bytes and `index` as 4, all big-endian, the root's 32 bytes, `state`'s, the SHA-256s of `carried`'s and
+`history`'s bytes as the file holds them, and the 32-byte PQ key id of the enclave's ML-DSA-65 key, the
+keccak-256 of `pq_public_key`'s 1,952 bytes. `signature` is the enclave key's 65-byte ECDSA signature
+over the digest, in hex, `pq_public_key` the ML-DSA-65 public key in base64, and `pq_signature` its
+ML-DSA-65 signature, in base64, over the text `engine.hybrid.v1` followed by the digest. A verifier
+takes `pq_public_key` only when its id is the one it expects of the signer, as the vault's signer epoch
+names it. A snapshot of schema 3 has neither `pq_public_key` nor `pq_signature`, and its ECDSA
+signature covers the tag `engine.daily-snapshot.v2` and the fields before the key id; one of schema 2
+has neither `carried` nor `history` either, and its signature covers the tag `engine.daily-snapshot.v1`
+and the fields to `state`; one of schema 1, written before snapshots were signed, has neither `state`
+nor `signature`. A file the manifest does not list
 answers 404, and so does every request to a server without `[daily_snapshots]`. The server checks
 each snapshot's length and hash against the manifest before serving it.
 

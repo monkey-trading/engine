@@ -226,9 +226,9 @@ fn a_release_config_with_every_value_set_passes_ci_and_a_tag() {
         if !fs::read_to_string(&path).unwrap().contains("rotation_enabled = false") {
             continue;
         }
-        let signer = format!("0x{:040x}", 0xa1 + n);
+        let (signer, pq_key_id) = (format!("0x{:040x}", 0xa1 + n), format!("0x{:064x}", 0xb1 + n));
         let section = format!(
-            "\n[snapshots]\ndir = \"/data/snapshots\"\nretain = 2\ninterval = \"5m\"\nmax_bytes = 2147483648\ntrusted_signers = [\"{signer}\"]\n"
+            "\n[snapshots]\ndir = \"/data/snapshots\"\nretain = 2\ninterval = \"5m\"\nmax_bytes = 2147483648\ntrusted_signers = [{{ address = \"{signer}\", pq_key_id = \"{pq_key_id}\" }}]\n"
         );
         fs::write(&path, format!("{}{section}", without_snapshots(&fs::read_to_string(&path).unwrap()))).unwrap();
     }

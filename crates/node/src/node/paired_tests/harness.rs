@@ -84,7 +84,7 @@ pub(crate) fn configuration(label: &str) -> NodeConfig {
         retain: 4.try_into().unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: (16 * 1024 * 1024).try_into().unwrap(),
-        trusted_signers: vec![AccountId(EnclaveKey::test_key().address())],
+        trusted_signers: vec![EnclaveKey::test_key().pair()],
     });
     cfg
 }

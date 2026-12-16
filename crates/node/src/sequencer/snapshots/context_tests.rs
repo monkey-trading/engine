@@ -27,7 +27,7 @@ fn cache_restores_each_outstanding_checkpoint_with_its_original_accounting() {
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![AccountId(key.address())],
+        trusted_signers: vec![key.pair()],
     };
     let clock = Arc::new(TestClock::at(1_792_504_800_000));
     let (sink, mut queued) = mpsc::channel(128);

@@ -100,7 +100,7 @@ async fn a_takeover_finalizes_a_copy_from_a_snapshot_without_its_segments_before
         trusted(),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, EnclaveKey::test_key().pair())].into()),
         chain(&dir, &listed),
     )
     .await
@@ -141,7 +141,7 @@ async fn a_pq_key_id_standby_takes_over_from_a_snapshot_in_the_middle_of_a_segme
         (DOMAIN, (signers(), key_id()), Default::default()),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, EnclaveKey::test_key().pair())].into()),
         chain(&dir, &listed),
     )
     .await
@@ -182,7 +182,7 @@ async fn a_takeover_refuses_from_a_snapshot_a_refreshed_segment_the_whole_replay
         trusted(),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, EnclaveKey::test_key().pair())].into()),
         chain(&dir, &listed),
     )
     .await
@@ -203,11 +203,11 @@ async fn a_copy_takes_a_snapshot_by_the_signer_the_vault_accepted_at_its_seq() {
     let (operator, snapshots, listed) = logged("backfill-snapshot-rotated").await;
     let dir = archive_of(&operator, "backfill-snapshot-rotated-copy");
     remove_segments_before(&dir, listed.seq);
-    let rotated = Finalized { signer: AccountId(EnclaveKey::generate().address()), ..finalized(&operator) };
+    let rotated = Finalized { signer: Some(EnclaveKey::generate().pair()), ..finalized(&operator) };
     let (signers, snapshots) = (signers(), Some(snapshots.as_path()));
     let refused = copy_start(snapshots, &dir, (DOMAIN, &signers), Some(&rotated)).await;
     assert!(refused.is_none(), "a snapshot by a key other than the finalized checkpoint's");
-    let accepted = Finalized { accepted: [(listed.seq, signer())].into(), ..rotated };
+    let accepted = Finalized { accepted: [(listed.seq, EnclaveKey::test_key().pair())].into(), ..rotated };
     let taken = copy_start(snapshots, &dir, (DOMAIN, &signers), Some(&accepted)).await;
     let taken = taken.map(|signed| signed.snapshot.offset.seq);
     assert_eq!(taken, Some(listed.seq), "the snapshot by the key the vault accepted at its seq");
@@ -257,7 +257,8 @@ fn finalized(operator: &Path) -> Finalized {
         _ => None,
     });
     let last = last.expect("the log holds a checkpoint");
-    let signer = last.signer.parse().expect("the checkpoint's signer");
+    let address = last.signer.parse().expect("the checkpoint's signer");
+    let signer = Some(crate::tee::SignerPair { address, ..EnclaveKey::test_key().pair() });
     Finalized { seq: last.seq, root: last.root, signer, accepted: Default::default() }
 }
 

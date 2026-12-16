@@ -126,7 +126,7 @@ pub(super) fn replay_refreshed(
     (signers, identities): (BTreeSet<AccountId>, &Identities),
     start: Option<Signed>,
 ) -> anyhow::Result<()> {
-    let again = start.as_ref().map(|start| start.path.clone());
+    let again = start.as_ref().map(|start| (start.path.clone(), start.signer));
     match replay_as_takeover(dir, (domain, workers), (signers.clone(), identities), start) {
         Ok(()) => {
             forget(dir, REFRESH)?;
@@ -139,7 +139,7 @@ pub(super) fn replay_refreshed(
                     "the takeover's replay refused the copy with the {dropped} segments the archive refresh \
                      added, which are dropped; replaying the copy as the operator's stream gave it: {refused:#}"
                 );
-                let start = again.and_then(|path| trust::reopen(&path, domain, &signers));
+                let start = again.and_then(|(path, signer)| trust::reopen(&path, domain, signer));
                 let again = (signers, identities);
                 replay_as_takeover(dir, (domain, workers), again, start).and_then(|()| mark(dir)).map_err(|stream| {
                     stream.context(format!(

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
-use engine_core::eip712::{self, B256, Signature};
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use engine_core::types::Millis;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ use crate::config::SnapshotSection;
 use crate::history::authenticated::{Head, Index};
 use crate::log::CheckpointDomain;
 use crate::snapshot::{Prune, reconcile_managed, sync_directory};
-use crate::tee::EnclaveKey;
+use crate::tee::{EnclaveKey, SignerPair, StoredSignature, verify_pinned};
 
 /// Two durable metadata pointers bound interrupted publication, independently of event retention.
 const RETAINED_HEADS: usize = 2;
@@ -45,6 +45,8 @@ pub(crate) struct HeadStatement {
 pub(crate) struct Envelope {
     payload: String,
     signature: String,
+    pq_public_key: String,
+    pq_signature: String,
 }
 
 impl HeadStatement {
@@ -226,7 +228,7 @@ fn stage_with(writer: Writer<'_>, head: Head, paths: &[PathBuf]) -> anyhow::Resu
     let _pin = store.lease(&head.root)?;
     Index::resume(store.clone(), head.clone()).context("proving complete history head")?;
     let mut signers = cfg.trusted_signers.clone();
-    signers.push(AccountId(key.address()));
+    signers.push(key.pair());
     let mut publication = 0;
     for path in paths {
         if let Ok(previous) = read_with_signers(cfg, path, domain, &signers) {
@@ -294,7 +296,7 @@ fn read_with_signers(
     cfg: &SnapshotSection,
     path: &Path,
     domain: CheckpointDomain,
-    signers: &[AccountId],
+    signers: &[SignerPair],
 ) -> anyhow::Result<HeadStatement> {
     let mut bytes = Vec::new();
     File::open(path)?.take((cfg.max_bytes.get() as u64).saturating_add(1)).read_to_end(&mut bytes)?;
@@ -314,7 +316,7 @@ fn read_with_signers(
 fn verify_envelope(
     envelope: &Envelope,
     domain: CheckpointDomain,
-    signers: &[AccountId],
+    signers: &[SignerPair],
 ) -> anyhow::Result<HeadStatement> {
     verify_signature(envelope, domain, signers)?;
     let statement: HeadStatement = serde_json::from_str(&envelope.payload).context("decoding history head")?;
@@ -340,26 +342,26 @@ pub(super) fn verified_payload(cfg: &SnapshotSection, path: &Path, domain: Check
     Ok(envelope.payload)
 }
 
-/// Recovers authority before any root or progress supplied by disk is decoded.
+/// Checks a pinned pair's hybrid signature before any root or progress supplied by disk is decoded.
 /// Error cases:
-/// - malformed or independently untrusted signature
-fn verify_signature(envelope: &Envelope, domain: CheckpointDomain, signers: &[AccountId]) -> anyhow::Result<()> {
-    let signature: Signature = envelope.signature.parse().context("history head signature")?;
-    let signer = eip712::recover(&B256::from(digest(domain, envelope.payload.as_bytes())), &signature)
-        .context("invalid history head signature")?;
-    ensure!(signers.contains(&signer), "history head signer is not independently trusted");
+/// - a malformed signature, or one no pair of `signers` made on both halves
+fn verify_signature(envelope: &Envelope, domain: CheckpointDomain, signers: &[SignerPair]) -> anyhow::Result<()> {
+    let Envelope { payload, signature, pq_public_key, pq_signature } = envelope.clone();
+    let signed = StoredSignature { signature, pq_public_key, pq_signature };
+    verify_pinned(signers, |pq_key_id| digest(domain, payload.as_bytes(), pq_key_id), &signed)
+        .context("history head signer is not independently trusted on both halves")?;
     Ok(())
 }
 
 /// Uses a separate signature domain while preserving the complete head's exact payload bytes.
 /// Error cases:
-/// - statement encoding fails
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
+/// - statement encoding or signing fails
 fn certificate(statement: &HeadStatement, key: &EnclaveKey) -> anyhow::Result<Envelope> {
     let payload = serde_json::to_string(statement).context("encoding history head")?;
     let domain = CheckpointDomain { chain_id: statement.chain_id, vault: statement.vault };
-    let signature = key.sign_digest(digest(domain, payload.as_bytes()));
-    Ok(Envelope { payload, signature })
+    let StoredSignature { signature, pq_public_key, pq_signature } =
+        key.sign_stored(|pq_key_id| digest(domain, payload.as_bytes(), pq_key_id))?;
+    Ok(Envelope { payload, signature, pq_public_key, pq_signature })
 }
 
 /// Identifies one rejected optional pointer without granting it engine or freshness authority.
@@ -377,12 +379,14 @@ fn namespace(role: &[u8], store: StoreId) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// Separates head signatures from checkpoints, snapshots, receipts, and other deployments.
-fn digest(domain: CheckpointDomain, payload: &[u8]) -> [u8; 32] {
+/// Separates head signatures from checkpoints, snapshots, receipts, and other deployments, naming the signer's PQ key
+/// id.
+fn digest(domain: CheckpointDomain, payload: &[u8], pq_key_id: B256) -> [u8; 32] {
     let mut hash = Keccak256::new();
-    hash.update(b"engine.history.head.v1");
+    hash.update(b"engine.history.head.v2");
     hash.update(domain.chain_id.to_be_bytes());
     hash.update(domain.vault.0);
+    hash.update(pq_key_id.0);
     hash.update(payload);
     hash.finalize().into()
 }

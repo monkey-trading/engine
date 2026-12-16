@@ -277,12 +277,12 @@ pub(crate) fn publish_now(dir: &Path, job: Job) -> anyhow::Result<Listed> {
     publish(dir, &mut listed, job)
 }
 
-/// Writes `job`'s snapshot in `dir` under its name, signed with its key over the SHA-256s of the engine's
-/// encoding as written, which is its state digest (`state_digest`), and of the replay state and history anchors
-/// as written, synced, then lists it in the manifest.
+/// Writes `job`'s snapshot in `dir` under its name, signed with both halves of its key over the SHA-256s of the
+/// engine's encoding as written, which is its state digest (`state_digest`), and of the replay state and history
+/// anchors as written, synced, then lists it in the manifest.
 /// Error cases:
 /// - an encoding failed or did not come within `ENCODE_WAIT`, or the checkpoint's root does not parse, or the
-///   file or the manifest cannot be written or synced
+///   signing fails, or the file or the manifest cannot be written or synced
 fn publish(dir: &Path, listed: &mut Vec<Listed>, job: Job) -> anyhow::Result<Listed> {
     // Bounded, so a job a failing sequencer never delivered cannot hold the writer's drop; nothing stops
     // the writer mid-job.
@@ -298,7 +298,7 @@ fn publish(dir: &Path, listed: &mut Vec<Listed>, job: Job) -> anyhow::Result<Lis
         history: sha256(history.get().as_bytes()),
     };
     let root = job.checkpoint.root.parse().context("the snapshot's checkpoint root")?;
-    let (state, signature) = (hex::encode(covered.state), job.signing.sign(job.offset, root, covered));
+    let (state, signed) = (hex::encode(covered.state), job.signing.sign(job.offset, root, covered)?);
     let file = crate::snapshot::name(job.offset);
     let staged = dir.join(format!("{file}.tmp"));
     let written = Written {
@@ -309,7 +309,9 @@ fn publish(dir: &Path, listed: &mut Vec<Listed>, job: Job) -> anyhow::Result<Lis
         state: &state,
         carried: &carried,
         history: &history,
-        signature: &signature,
+        signature: &signed.signature,
+        pq_public_key: &signed.pq_public_key,
+        pq_signature: &signed.pq_signature,
     };
     let (hash, bytes) = write_synced(&staged, |out| serde_json::to_writer(out, &written).map_err(Into::into))?;
     publish_staged(&staged, &dir.join(&file)).with_context(|| format!("publishing {file}"))?;

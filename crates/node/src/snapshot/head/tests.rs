@@ -109,7 +109,7 @@ fn fixture(label: &str) -> (SnapshotSection, CheckpointDomain, StoreId, Store, E
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(16 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![AccountId(key.address())],
+        trusted_signers: vec![key.pair()],
     };
     fs::create_dir_all(&cfg.dir).unwrap();
     let id = StoreId([0x7a; 32]);

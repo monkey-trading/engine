@@ -5,8 +5,8 @@
 //! fetches from it the newest snapshot its copy holds, and builds its replica from it with no whole replay, to the
 //! state, command prefix and last checkpoint a whole replay of the copy gives; it then takes the node's turn through
 //! the tail handover and stamps its first command; a member whose in-office member's turns began at midnight takes
-//! the snapshot before them; and a snapshot whose state its signer did not vouch for is passed over, paged as
-//! Warning `snapshot_start_refused`.
+//! the snapshot before them; and a snapshot whose state its signer did not vouch for, or whose ML-DSA signature was
+//! altered, is passed over, paged as Warning `snapshot_start_refused`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -80,8 +80,7 @@ fn dev_scenario_member_snapshot_start() {
         bootstrap_archive(&client, &origins, &copy).await.expect("the archive backfills the copy");
         let held = crate::log::last_checkpoint(&copy).expect("the copy reads").expect("a checkpoint").seq;
         let member_snapshots = run.join("member-snapshots");
-        let signers = [signer].into();
-        let signed = snapshot_start(&client, &origins, (&member_snapshots, &copy), DOMAIN, &signers, (held, None))
+        let signed = snapshot_start(&client, &origins, (&member_snapshots, &copy), DOMAIN, key.pair(), (held, None))
             .await
             .expect("the snapshot is usable");
         assert_eq!(signed.snapshot.offset.seq, midnight.seq, "the member took the snapshot past midnight");
@@ -128,13 +127,15 @@ fn dev_scenario_member_snapshot_start() {
         // those turns from its replica needs (`log_check::own_check`), and does not fetch the one past midnight.
         let (first, before_turns) = (published.remove(0), run.join("member-snapshots-before-turns"));
         let bounds = (held, Some(midnight.ts));
-        let earlier = snapshot_start(&client, &origins, (&before_turns, &copy), DOMAIN, &signers, bounds).await;
+        let earlier = snapshot_start(&client, &origins, (&before_turns, &copy), DOMAIN, key.pair(), bounds).await;
         assert_eq!(earlier.map(|signed| signed.snapshot.offset.seq), Some(first.seq), "the snapshot before midnight");
         assert_eq!(daily_snapshots::read_manifest(&before_turns).unwrap(), [first], "and only it is fetched");
 
-        // A snapshot whose state its signer did not vouch for is passed over, and paged.
+        // A snapshot whose state its signer did not vouch for is passed over, and paged; so is one whose ML-DSA
+        // signature was altered, which the start holds to the signer's pair.
         let path = member_snapshots.join(&midnight.file);
-        let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let mut written: serde_json::Value = serde_json::from_slice(&original).unwrap();
         let accounts = written["engine"]["accounts"].as_object_mut().expect("the accounts");
         accounts.values_mut().next().expect("an account")["balance"] = serde_json::json!("1");
         // Its format first, as the writer puts it, so the start reads it as one that carries the replay state.
@@ -142,10 +143,18 @@ fn dev_scenario_member_snapshot_start() {
         let rest = serde_json::to_string(&written).unwrap();
         std::fs::write(&path, format!("{{\"schema\":{schema},{}", &rest[1..])).unwrap();
         let (_guard, mut alerts) = capture_alerts();
-        let refused = snapshot_start(&client, &[], (&member_snapshots, &copy), DOMAIN, &signers, (held, None)).await;
+        let refused = snapshot_start(&client, &[], (&member_snapshots, &copy), DOMAIN, key.pair(), (held, None)).await;
         assert!(refused.is_none(), "an altered snapshot is not used");
         let alert = alerts.try_recv().expect("the refusal is paged");
         assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
+        std::fs::write(&path, &original).unwrap();
+        daily_snapshots::alter_pq_signature(&path, false);
+        let refused = snapshot_start(&client, &[], (&member_snapshots, &copy), DOMAIN, key.pair(), (held, None)).await;
+        assert!(refused.is_none(), "a snapshot whose ML-DSA signature was altered is used");
+        let alert = alerts.try_recv().expect("the refusal is paged");
+        assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
+        assert!(alert["message"].contains("ML-DSA"), "{alert:?}");
+        println!("MEMBER_SNAPSHOT refused a snapshot whose ML-DSA signature was altered: {}", alert["message"]);
     });
 }
 

@@ -211,8 +211,8 @@ fn checkpoint_candidates(
 /// `engine replay`'s replay of the log at `path` under the trust its flags give, `custody_config` with the
 /// pinned signer, else the attestations `verified`, else the pinned signer, or none, in `domain`: in ranges
 /// from a directory of daily snapshots, so many at once, or whole, its seals checked as `seals` says. With
-/// `custody_config` and a signer that names its ML-DSA key, the log's ML-DSA halves are then checked against the
-/// vault's signer epochs (`pq::check`).
+/// `custody_config` and a signer that names its ML-DSA key, the log's ML-DSA halves, and the hybrid signatures of
+/// the daily snapshots its ranges went on from, are then checked against the vault's signer epochs (`pq::check`).
 /// Error cases:
 /// - the custody config cannot be loaded, or names no signer, or the replay fails
 /// - the ML-DSA check fails (see `pq::check`)
@@ -244,7 +244,7 @@ pub fn audit(
         let pq = pq_key
             .map(|key| {
                 let (chain, domain) = custody_chain(&cfg)?;
-                runtime.block_on(pq::check(path, &chain, domain, (signer, &key)))
+                runtime.block_on(pq::check(path, &chain, domain, (signer, &key), &replayed.snapshots))
             })
             .transpose()?;
         return Ok((replayed, pq));

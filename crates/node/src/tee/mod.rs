@@ -13,12 +13,12 @@
 //! connections". Every signed digest carries a domain tag, the chain id and vault it is meant for,
 //! and a sequence number or nonce, so no signature can be replayed in another context.
 //!
-//! `sign_hybrid` signs an API answer, a stream frame at a chain point, a checkpoint the vault takes and a
-//! withdrawal authorization with both keys; `sign_chained` signs a frame between chain points with ECDSA
-//! alone, since the next point's ML-DSA half covers it, and `seal_command` a command, which the log's next
-//! `pq` seal covers (`sign_pq`). Every other signature here is ECDSA alone, for the reason or until the
-//! feature named at its site; `crates/node/clippy.toml` refuses any new caller of the classical primitives
-//! outside the hybrid signer.
+//! `sign_hybrid` signs an API answer, a stream frame at a chain point, a checkpoint the vault takes, a
+//! withdrawal authorization and what the enclave stores outside itself (`stored`) with both keys;
+//! `sign_chained` signs a frame between chain points with ECDSA alone, since the next point's ML-DSA half
+//! covers it, and `seal_command` a command, which the log's next `pq` seal covers (`sign_pq`). Every other
+//! signature here is ECDSA alone, for the reason or until the feature named at its site;
+//! `crates/node/clippy.toml` refuses any new caller of the classical primitives outside the hybrid signer.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,8 +46,11 @@ pub(crate) mod secrets;
 pub(crate) mod snp;
 
 mod digests;
+mod stored;
 
 pub(crate) use digests::*;
+pub use stored::SignerPair;
+pub(crate) use stored::{StoredSignature, verify_pinned, verify_stored};
 
 /// Mints each quote's report entry name.
 static NEXT_REPORT: AtomicU64 = AtomicU64::new(0);

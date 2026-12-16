@@ -248,6 +248,11 @@ impl CheckpointChain for Registry {
         Ok(Vec::new())
     }
 
+    /// The test sequencer's ML-DSA key id, for every epoch.
+    async fn epoch_pq_ids(&self, _at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        Ok(vec![EnclaveKey::test_key().pq_public_key().key_id(); epochs.len()])
+    }
+
     async fn scheduled_turn(&self, _at: &Observation, now_ms: Millis) -> anyhow::Result<Option<ScheduledTurn>> {
         let turns = self.turns();
         let reached = self.time.now_ms();

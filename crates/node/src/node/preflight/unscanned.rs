@@ -94,7 +94,7 @@ async fn reject_outstanding(cached: bool) {
             retain: std::num::NonZeroUsize::new(2).unwrap(),
             interval: std::time::Duration::ZERO,
             max_bytes: std::num::NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
-            trusted_signers: vec![signer],
+            trusted_signers: vec![key.pair()],
         };
         log = log.test_authenticated_snapshot(&cache, &cfg.node.log_dir, anchor);
         assert_eq!(log.snapshot_sequence(), Some(successor.seq));

@@ -316,7 +316,8 @@ async fn start_from_newest(snapshots: &Path, dir: &Path) -> Listed {
     let newest = read_manifest(snapshots).unwrap().pop().expect("a snapshot");
     let signers = [AccountId(EnclaveKey::test_key().address())].into();
     let bounds = Bounds { finalized: u64::MAX, before: None, keep_from: None };
-    let start = snapshot_start_against(None, (snapshots, dir), (DOMAIN, &signers), bounds, &NoRoots)
+    let roots = NoRoots(EnclaveKey::test_key().pair());
+    let start = snapshot_start_against(None, (snapshots, dir), (DOMAIN, &signers), bounds, &roots)
         .await
         .expect("the newest snapshot is usable");
     assert_eq!(start.snapshot.offset.seq, newest.seq, "the start takes the newest snapshot");
@@ -347,7 +348,8 @@ async fn member_replica(snapshots: &Path, copy: &Path, node: &Path) -> u64 {
     let signer = AccountId(EnclaveKey::test_key().address());
     let signers: std::collections::BTreeSet<AccountId> = [signer].into();
     let bounds = Bounds { finalized: u64::MAX, before: None, keep_from: None };
-    let signed = snapshot_start_against(None, (snapshots, copy), (DOMAIN, &signers), bounds, &NoRoots)
+    let roots = NoRoots(EnclaveKey::test_key().pair());
+    let signed = snapshot_start_against(None, (snapshots, copy), (DOMAIN, &signers), bounds, &roots)
         .await
         .expect("the member's snapshot is usable");
     let workers = ReplayWorkers::available();

@@ -254,7 +254,7 @@ impl Node {
             retain: NonZeroUsize::new(8).unwrap(),
             interval: std::time::Duration::ZERO,
             max_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
-            trusted_signers: vec![AccountId(self.seq.key.address())],
+            trusted_signers: vec![self.seq.key.pair()],
         }
     }
 

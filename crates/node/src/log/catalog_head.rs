@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
-use engine_core::eip712::{self, B256, Signature};
+use engine_core::eip712::B256;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::authenticated::{CODEC, Codec};
 use crate::log::catalog::CatalogRoot;
-use crate::tee::EnclaveKey;
+use crate::tee::{EnclaveKey, SignerPair, StoredSignature, verify_pinned};
 
 pub(crate) const HEAD_FORMAT: u32 = 3;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
@@ -41,13 +41,17 @@ pub struct CatalogHeadCertificate {
     pub body: CatalogHeadBody,
     pub signer: [u8; 20],
     pub signature: String,
+    /// The signer's ML-DSA-65 public key, base64.
+    pub pq_public_key: String,
+    /// The signature's ML-DSA-65 half, base64.
+    pub pq_signature: String,
 }
 
 #[derive(Clone)]
 pub struct CatalogTrust {
     pub domain: CatalogDomain,
     /// Loaded from existing independent attestation/signer pins, never from the certificate.
-    pub signers: BTreeSet<[u8; 20]>,
+    pub signers: BTreeSet<SignerPair>,
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +85,7 @@ pub struct CatalogHeadAuthority {
 }
 
 impl CatalogHeadCertificate {
-    /// Verifies exact format, nonce, domain and signature against independent signer pins.
+    /// Verifies exact format, nonce, domain and both halves of the signature against independent signer pins.
     /// Error cases:
     /// - any authority field, required root, signature or nonce is invalid
     pub fn verify(&self, trust: &CatalogTrust) -> anyhow::Result<VerifiedCatalogHead> {
@@ -90,11 +94,21 @@ impl CatalogHeadCertificate {
             "catalog head domain/format/codec mismatch"
         );
         ensure!(self.body.catalog.root.version == Some(self.body.nonce), "catalog head nonce/version mismatch");
-        ensure!(trust.signers.contains(&self.signer) && self.signer != [0; 20], "unknown catalog head signer");
-        let signature: Signature = self.signature.parse().context("catalog head signature")?;
-        let signer =
-            eip712::recover(&B256::from(head_digest(&self.body)?), &signature).context("catalog head recovery")?;
-        ensure!(signer.0 == self.signer, "catalog head signature mismatch");
+        ensure!(
+            trust.signers.iter().any(|pin| pin.address.0 == self.signer) && self.signer != [0; 20],
+            "unknown catalog head signer"
+        );
+        let signed = StoredSignature {
+            signature: self.signature.clone(),
+            pq_public_key: self.pq_public_key.clone(),
+            pq_signature: self.pq_signature.clone(),
+        };
+        let pins: Vec<SignerPair> = trust.signers.iter().copied().collect();
+        let encoded = serde_json::to_vec(&self.body)?;
+        ensure!(encoded.len() <= MAX_HEAD_BYTES, "catalog head payload too large");
+        let pin = verify_pinned(&pins, |pq_key_id| encoded_digest(&encoded, pq_key_id), &signed)
+            .context("catalog head signature")?;
+        ensure!(pin.address.0 == self.signer, "catalog head signature mismatch");
         Ok(VerifiedCatalogHead(self.clone()))
     }
 }
@@ -132,7 +146,7 @@ impl CatalogHeadAuthority {
         key: Arc<EnclaveKey>,
         publication: Arc<dyn CatalogHeadPublication>,
     ) -> anyhow::Result<Self> {
-        ensure!(trust.signers.contains(&key.address()), "catalog signing key is not pinned");
+        ensure!(trust.signers.contains(&key.pair()), "catalog signing key is not pinned");
         Ok(Self { trust, key, publication, stable: None })
     }
 
@@ -163,8 +177,9 @@ impl CatalogHeadAuthority {
         }
         let body =
             CatalogHeadBody { format: HEAD_FORMAT, codec: CODEC, domain: self.trust.domain.clone(), nonce, catalog };
+        let StoredSignature { signature, pq_public_key, pq_signature } = sign_head(&self.key, &body)?;
         let certificate =
-            CatalogHeadCertificate { signer: self.key.address(), signature: sign_head(&self.key, &body)?, body };
+            CatalogHeadCertificate { signer: self.key.address(), signature, pq_public_key, pq_signature, body };
         let verified = certificate.verify(&self.trust)?;
         self.publication.publish(self.stable.as_ref().map(|h| &h.0), &certificate)?;
         self.stable = Some(verified.clone());
@@ -184,23 +199,30 @@ pub fn read_catalog_head(
     serde_json::from_slice::<CatalogHeadCertificate>(&bytes)?.verify(trust)
 }
 
-/// The enclave key's signature over a catalog head's body.
+/// The enclave key's hybrid signature over a catalog head's body.
 /// Error cases:
-/// - the body does not encode (see `head_digest`)
-#[expect(clippy::disallowed_methods, reason = "ECDSA alone until hybrid recovery artefacts (#1604)")]
-fn sign_head(key: &EnclaveKey, body: &CatalogHeadBody) -> anyhow::Result<String> {
-    Ok(key.sign_digest(head_digest(body)?))
+/// - the body does not encode or exceeds its envelope (see `head_digest`), or the signing fails
+fn sign_head(key: &EnclaveKey, body: &CatalogHeadBody) -> anyhow::Result<StoredSignature> {
+    let encoded = serde_json::to_vec(body)?;
+    ensure!(encoded.len() <= MAX_HEAD_BYTES, "catalog head payload too large");
+    key.sign_stored(|pq_key_id| encoded_digest(&encoded, pq_key_id))
 }
 
-/// Hashes the canonical typed payload with a distinct catalog-head signature domain.
+/// Hashes the canonical typed payload with a distinct catalog-head signature domain, naming the signer's PQ key id.
 /// Error cases:
 /// - payload encoding fails or exceeds its envelope
-pub fn head_digest(body: &CatalogHeadBody) -> anyhow::Result<[u8; 32]> {
+pub fn head_digest(body: &CatalogHeadBody, pq_key_id: B256) -> anyhow::Result<[u8; 32]> {
     let bytes = serde_json::to_vec(body)?;
     ensure!(bytes.len() <= MAX_HEAD_BYTES, "catalog head payload too large");
+    Ok(encoded_digest(&bytes, pq_key_id))
+}
+
+/// The digest of a catalog head's encoded body, `bytes`, for the signer's PQ key id.
+fn encoded_digest(bytes: &[u8], pq_key_id: B256) -> [u8; 32] {
     let mut hash = Sha256::new();
-    hash.update(b"engine.catalog.head.v3\0");
+    hash.update(b"engine.catalog.head.v4\0");
+    hash.update(pq_key_id.0);
     hash.update((bytes.len() as u64).to_be_bytes());
     hash.update(bytes);
-    Ok(hash.finalize().into())
+    hash.finalize().into()
 }

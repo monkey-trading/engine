@@ -9,7 +9,7 @@ async fn a_snapshot_with_no_seal_after_it_confirms_at_its_checkpoint() {
     crate::sequencer::fixture_tests::write_funded_log_sealing(&dir, 4, 1);
     // The copy's last checkpoint, after which it holds no command.
     let seq = publish_at(&dir, &snapshots, &recorded(), |held| held - 1);
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     let mut follower = open(&dir, Some(signed));
     assert_eq!(follower.replica().last_seq(), Some(seq), "the copy holds a command past its last checkpoint");
     let copy = crate::liveness::link::Copy::default();

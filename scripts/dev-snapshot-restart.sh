@@ -2,8 +2,8 @@
 # Dev scenario for restarting from checkpoint snapshots, on a node with config/dev.toml's mocks, a
 # synthetic signed access source, checkpoints every 100 commands, and `[snapshots]` added, capturing
 # every checkpoint:
-#   1. run the node, take its enclave address from the attestation line, and pin it, and its ML-DSA key from
-#      `/v1/attestation`;
+#   1. run the node, take its enclave address and ML-DSA key id from the attestation line and pin the pair,
+#      and check its ML-DSA key from `/v1/attestation`;
 #   2. sequence 400 dev deposits and a withdrawal, which mock custody approves and signs, let history
 #      catch up and the snapshot writer store the newest checkpoint, stop the node, and restart it
 #      from its newest paired cache, taken after the approval;
@@ -281,17 +281,20 @@ wait_for_stored_checkpoint() {
   fail "$1: the snapshot writer never stored the newest checkpoint ($stored stored, $newest written)"
 }
 
-step "boot once to read the enclave address and pin it"
+step "boot once to read the enclave pair and pin it"
 start_node boot
 wait_for_log boot 'enclave, config, and TLS key attested'
 enclave="$(sed -n '/enclave=0x/{s/.*enclave=\(0x[0-9a-fA-F]\{40\}\).*/\1/p;q;}' "$work/boot.log")"
 [[ -n "$enclave" ]] || fail "no enclave address in the attestation line"
+pq_key_id="$(sed -n '/pq_key_id=0x/{s/.*pq_key_id=\(0x[0-9a-fA-F]\{64\}\).*/\1/p;q;}' "$work/boot.log")"
+[[ -n "$pq_key_id" ]] || fail "no ML-DSA key id in the attestation line"
 wait_for_log boot 'first trusted time sample: sequencing started'
 curl -sk --max-time 10 "https://127.0.0.1:$api_port/v1/attestation" | jq -r .pq_public_key > "$work/pq-key"
 [[ "$(tr -d '\n' < "$work/pq-key" | wc -c | tr -d ' ')" == 2604 ]] || fail "no ML-DSA-65 key in the attestation"
 stop_node
-sed -i.bak "s|^trusted_signers = \[\]|trusted_signers = [\"$enclave\"]|" "$work/node.toml"
-grep -qF "trusted_signers = [\"$enclave\"]" "$work/node.toml" || fail "pin not written"
+pin="trusted_signers = [{ address = \"$enclave\", pq_key_id = \"$pq_key_id\" }]"
+sed -i.bak "s|^trusted_signers = \[\]|$pin|" "$work/node.toml"
+grep -qF "$pin" "$work/node.toml" || fail "pin not written"
 
 # Fails unless the log holds the withdrawal's one authorization and history served its approval once,
 # after start `$1`, whose node log names no approval it found unsigned.

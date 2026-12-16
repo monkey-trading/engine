@@ -260,11 +260,12 @@ pub(crate) fn replay_ranges_from(
             Some(schema) => held.push((offset, file, schema)),
         }
     }
-    // Snapshots of the format that carries the replay state split the log alone when the directory holds any.
-    let whole = held.iter().any(|(_, _, schema)| *schema == daily_snapshots::SCHEMA);
+    // Snapshots of the formats that carry the replay state split the log alone when the directory holds any.
+    let whole = held.iter().any(|(_, _, schema)| daily_snapshots::carries_replay_state(*schema));
     let mut starts: Vec<(Offset, PathBuf)> = Vec::new();
     for (offset, file, schema) in held {
-        if (schema == daily_snapshots::SCHEMA || !whole) && starts.last().is_none_or(|(last, _)| offset.seq > last.seq)
+        if (daily_snapshots::carries_replay_state(schema) || !whole)
+            && starts.last().is_none_or(|(last, _)| offset.seq > last.seq)
         {
             starts.push((offset, file));
         }

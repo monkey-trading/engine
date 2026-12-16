@@ -154,7 +154,7 @@ fn dev_scenario_snapshot_archive() {
         let bounds = Bounds { finalized: u64::MAX, before: Some(before), keep_from: None };
         let dir = run.join(member);
         let dirs = (dir.as_path(), copy.as_path());
-        runtime.block_on(snapshot_start_against(Some(fetching), dirs, (DOMAIN, &signers), bounds, &NoRoots))
+        runtime.block_on(snapshot_start_against(Some(fetching), dirs, (DOMAIN, &signers), bounds, &NoRoots(key.pair())))
     };
     let signed = start("member-snapshots", &moved, listed[2].ts).expect("the member starts from a snapshot");
     assert_eq!(signed.snapshot.offset.seq, listed[1].seq, "the newest before the bound, from the bucket");

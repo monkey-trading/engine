@@ -125,7 +125,7 @@ fn from_cache(entries: &[LogEntry], at: usize, carried: Option<Carried>, name: &
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(64 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![signer()],
+        trusted_signers: vec![EnclaveKey::test_key().pair()],
     };
     snapshot::write(&cfg, &cache, &EnclaveKey::test_key()).unwrap();
     let path = snapshot::candidates_readonly(&cfg).unwrap().remove(0);

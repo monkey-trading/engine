@@ -182,7 +182,7 @@ fn trimmed(log: &Path, listed: &Listed, name: &str) -> PathBuf {
 
 /// The snapshot `listed` names in `snapshots`, opened as a start opens it.
 fn signed(snapshots: &Path, listed: &Listed) -> Signed {
-    open_signed(&snapshots.join(&listed.file), DOMAIN, &signers()).unwrap()
+    open_signed(&snapshots.join(&listed.file), DOMAIN, crate::tee::EnclaveKey::test_key().pair()).unwrap()
 }
 
 /// Adds an event to the first command of the last listed segment of the log in `dir`, which must start after

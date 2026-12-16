@@ -367,7 +367,7 @@ fn offset_at(entries: &[LogEntry], at: usize) -> Offset {
 fn snapshot_at(entries: &[LogEntry], at: usize, carried: Option<Carried>, engine: Option<Engine>) -> DailySnapshot {
     let LogEntry::Checkpoint(checkpoint) = entries[at].clone() else { panic!("no checkpoint at entry {at}") };
     DailySnapshot {
-        schema: 3,
+        schema: crate::daily_snapshots::SCHEMA,
         offset: offset_at(entries, at),
         checkpoint,
         engine: engine.unwrap_or_else(|| snapshot_engine(entries, at)),
@@ -375,6 +375,8 @@ fn snapshot_at(entries: &[LogEntry], at: usize, carried: Option<Carried>, engine
         carried: Some(carried.unwrap_or_else(|| whole_carried(entries).remove(&at).unwrap())),
         history: None,
         signature: None,
+        pq_public_key: None,
+        pq_signature: None,
     }
 }
 

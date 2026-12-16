@@ -36,7 +36,7 @@ fn a_gated_cache_restores_canonical_coverage_and_refuses_inherited_provenance() 
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![signer],
+        trusted_signers: vec![key.pair()],
     };
     let clock = Arc::new(TestClock::at(1_792_504_800_000));
     let (sink, mut queued) = mpsc::channel(128);
@@ -128,7 +128,7 @@ fn a_cache_holding_a_v22_approval_restores_its_payouts_as_full_replay_does() {
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![signer],
+        trusted_signers: vec![key.pair()],
     };
     let clock = Arc::new(TestClock::at(1_792_504_800_000));
     let (sink, mut queued) = mpsc::channel(128);

@@ -545,10 +545,16 @@ payout order with their latest authorizations, the approvals a checkpoint deferr
 seal through the checkpoint, which the encoding leaves out while no signer has sealed, so a state from
 before the seals encodes as it did. It also
 carries the dashboard record at the checkpoint and the chain anchors of the trading server's chart
-history there. The trading server's enclave key signs each snapshot over the deployment, the offset
-of the snapshot's checkpoint in the log, that checkpoint's root, and the SHA-256 of the state's
-encoding, of the replay state and of the anchors, each as written; a start requires the signature
-(below), and a replay in ranges does not read it. The replay splits the log at each snapshot's
+history there. The trading server's enclave signs each snapshot with both halves of its hybrid
+identity, ECDSA and ML-DSA-65, over the deployment, the offset of the snapshot's checkpoint in the log,
+that checkpoint's root, the SHA-256 of the state's encoding, of the replay state and of the anchors,
+each as written, and the PQ key id of its ML-DSA-65 key, and the snapshot carries that key; a start
+requires both halves (below). A replay in ranges does not rest on the signature, and with
+`--custody-config` it checks it against the vault's signer epochs
+([post-quantum cryptography](#post-quantum-cryptography)). Snapshots of the earlier formats still
+split the log: format 3, signed with ECDSA alone over the same parts but the key id, format 2,
+signed with ECDSA alone over the state and carrying no replay state, and format 1, unsigned. No start
+takes a snapshot of those formats. The replay splits the log at each snapshot's
 checkpoint, and starts a range from a snapshot only where the log holds a checkpoint at the
 snapshot's offset equal to the snapshot's, which it checks as it checks every checkpoint, and only
 once the root it computes over the snapshot's state, each market's index of resting orders rebuilt
@@ -604,13 +610,18 @@ head posting stalled for longer than the window, puts back every segment the win
 every whole replay of a copy, newest first, so the host's segments stay one run. With `[snapshots]`, whose
 history index rebuilds and repairs from the log's start, the window does not run. A usable
 snapshot is one
-that carries the replay state, whose checkpoint the log holds signed, its signature verified, by the
-key the vault names at its sequence number (the signer of the checkpoint the vault accepted there, or
-else of the checkpoint the vault finalized, which the snapshot rests on; under mock custody, the
-trading server's own key), whose own signature is
-by that key, so a key the vault has since retired vouches for none, whose checkpoint is at or before
-the checkpoint the vault finalized and, where the vault accepted one at that sequence number, has the
-root the vault accepted, and whose checkpoint the log on the host holds at the snapshot's offset. The
+of the current format, which carries the replay state and the hybrid signature, whose checkpoint the
+log holds signed, its signature verified, by the address the vault names at its sequence number (the
+signer of the checkpoint the vault accepted there, or else of the checkpoint the vault finalized,
+which the snapshot rests on; under mock custody, the trading server's own key), whose own signature
+is by the pair the vault records for that checkpoint: that address, whose ECDSA signature must
+recover, and the PQ key id of the signer epoch the vault took the checkpoint under, whose key, the one
+the snapshot carries, must verify the ML-DSA signature. So a key the vault has since retired vouches
+for none, nor does an address the timelock installed again under another ML-DSA key for a checkpoint
+of its later epoch, and a snapshot whose ML-DSA signature is stripped or altered is passed over, never
+read as classical. Its checkpoint must be at or before
+the checkpoint the vault finalized, have the root the vault accepted where it accepted one at that
+sequence number, and be the one the log on the host holds at the snapshot's offset. The
 signature is checked before the state or the replay state is decoded. The start then computes the
 root over the snapshot's state, which must be its checkpoint's, checks that the replay state stands
 for that state and checkpoint, and replays the log after the checkpoint as a whole replay does: each
@@ -618,7 +629,7 @@ instruction's seal from the checkpoint's link on, each later checkpoint's signat
 each later withdrawal authorization, whose checkpoint may be one the snapshot carries; for a recovery
 pinned to the vault's signer history, a checkpoint before the snapshot that such an authorization
 names is taken from the vault. What the start takes on trust is the state and the replay state at
-the snapshot's checkpoint, on the word of the key that signed that checkpoint; the log after it is
+the snapshot's checkpoint, on the word of the pair that signed that checkpoint; the log after it is
 checked as before, and a posted log head at or below the checkpoint is bound to the running digest
 the snapshot carries. A snapshot whose signature, root or checkpoint does not pass is passed over for
 the next newest, three at most; one whose state's root or replay state then does not check gives way
@@ -906,8 +917,13 @@ Known limits:
   the deposit quorum does not protect that endpoint. A checkpoint signature's named signer must be
   checked against a trusted attestation or the vault's authorized signer.
 - **Snapshots and local stores.** Optional recovery snapshots require attested signer pins
-  provisioned independently, and they authenticate the complete snapshot, its deployment and its
-  checkpoint. A snapshot also carries each withdrawal approval still unpaid at its checkpoint, with
+  provisioned independently, each an enclave's address and its ML-DSA-65 key's PQ key id, and they
+  authenticate the complete snapshot, its deployment and its checkpoint. A recovery cache, a history
+  head and a catalog head each count only when both halves of their signature verify under a pin: the
+  ECDSA signature recovers the pinned address over a digest that names the key id, and the ML-DSA-65
+  signature verifies under the key the file carries, whose id the pin names. One signed with ECDSA
+  alone, as an earlier release wrote them, is ignored under `snapshot_rejected` or
+  `history_head_rejected`, and the start replays the whole log. A snapshot also carries each withdrawal approval still unpaid at its checkpoint, with
   the latest authorization the log holds for it, and leaves out those custody's finalized evidence
   showed paid. A start from it checks each authorization logged after the checkpoint against the
   pinned signer and a checkpoint root that the snapshot or the log holds, not against the vault's
@@ -2099,6 +2115,18 @@ pair holds while either half holds.
   checks each checkpoint's and authorization's ML-DSA half against the vault's epochs, a checkpoint the
   vault took under the epoch it recorded it under, refuses one that fails or is missing, and reports the
   newest checkpoint's verdict.
+- **Daily snapshots and recovery files.** The enclave signs each daily snapshot, recovery cache,
+  history head and catalog head on both halves: ECDSA over a digest under the file's own tag, which
+  names the PQ key id of its ML-DSA-65 key, and ML-DSA-65 over the text `engine.hybrid.v1` and that
+  digest. Each file carries the ML-DSA-65 public key, which a verifier takes only as the key of an id it
+  fixed before reading the file. A start, a member's replica, a standby's copy and a handover
+  successor's copy take a daily snapshot only under the pair the vault records for its checkpoint, as
+  [the published log](#the-published-log) describes, and a node's start takes a recovery file only
+  under a `[snapshots]` pin, which names the pair. `engine replay --snapshots --custody-config` with the
+  signer's key from `--pq-key` checks each snapshot of the current format that a range went on from
+  against the epochs its checkpoint may be signed under, as it checks that checkpoint, refuses one whose
+  signature verifies under none of them, and reports how many it verified, how many fell in an epoch
+  with no ML-DSA key, and how many were of an earlier format, which it does not check.
 - **The operator's admin key.** Once the log records the id of the operator's ML-DSA-65 key, every
   administrative instruction, every secrets bundle that the operator delivers, and every admission
   by the operator key that the log records carry an ML-DSA-65 signature beside the ECDSA one, and
@@ -2231,12 +2259,16 @@ pair holds while either half holds.
 Known limits:
 
 - Every other signature that the enclave makes is ECDSA alone: the checkpoints of a server with no vault
-  to post them to, daily snapshots and recovery caches, and standby keys' vouches and
-  registrations. A quantum computer that recovered the enclave's secp256k1 key could
-  forge each of them.
+  to post them to, and standby keys' vouches and registrations. A quantum computer that recovered the
+  enclave's secp256k1 key could forge each of them.
 - A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
   withdrawals on ECDSA alone, and `engine replay` reports them so. Its log heads are checked by ECDSA
-  alone too, on chain and off.
+  alone too, on chain and off, and so is a daily snapshot of one of its checkpoints, by a start and by
+  `engine replay`.
+- A daily snapshot of format 3, which an earlier release wrote, carries ECDSA alone. A start passes it
+  over, so a trading server, a member or a copy that holds only such snapshots replays its whole log
+  until its first snapshot of the current format; a replay in ranges still reads it, as it checks each
+  range's state and replay state against the range before.
 - `engine replay --custody-config` holds the signer's key from `--pq-key` and the keys the log's
   `signer` entries carry. An epoch's ML-DSA halves whose key neither gives are reported unchecked, not
   refused; the vault checked them when it took them.

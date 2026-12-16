@@ -23,9 +23,75 @@ fn snapshot_configuration_refuses_zero_limits_and_unknown_keys() {
         format!("{text}retian = 3\n"),
         text.replace("trusted_signers = []", "trusted_signers = ['not an address']"),
         text.replace("trusted_signers = []", ""),
+        // A pin names the pair: an address alone, or a pair without its key id, is refused.
+        text.replace("trusted_signers = []", &format!("trusted_signers = ['{ADDRESS}']")),
+        text.replace("trusted_signers = []", &format!("trusted_signers = [{{ address = '{ADDRESS}' }}]")),
+        text.replace(
+            "trusted_signers = []",
+            &format!("trusted_signers = [{{ address = '{ADDRESS}', pq_key_id = '{ID}', x = 1 }}]"),
+        ),
     ] {
         assert!(toml::from_str::<SnapshotSection>(&bad).is_err(), "{bad}");
     }
+    let pinned = text.replace(
+        "trusted_signers = []",
+        &format!("trusted_signers = [{{ address = '{ADDRESS}', pq_key_id = '{ID}' }}]"),
+    );
+    let cfg: SnapshotSection = toml::from_str(&pinned).unwrap();
+    let pair = crate::tee::SignerPair { address: ADDRESS.parse().unwrap(), pq_key_id: ID.parse().unwrap() };
+    assert_eq!(cfg.trusted_signers, [pair]);
+}
+
+/// A pinned enclave's address and PQ key id.
+const ADDRESS: &str = "0x4343434343434343434343434343434343434343";
+const ID: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+/// A cache counts only when both halves of its signature verify under a pin: one whose ML-DSA half is stripped or
+/// altered, one carrying another key, one pinned under its address with another key id, and one an earlier release
+/// signed with ECDSA alone over the digest before the key id joined it are each rejected, so the start replays.
+#[test]
+fn a_cache_counts_only_under_a_pin_on_both_halves() {
+    let (cfg, key, snapshot) = fixture("snapshot-hybrid");
+    write(&cfg, &snapshot, &key).unwrap();
+    let path = candidates(&cfg).unwrap().remove(0);
+    let genuine = fs::read(&path).unwrap();
+    read(&cfg, &path, 31337, snapshot.vault).expect("the genuine cache verifies under its pin");
+    let other = EnclaveKey::generate();
+    let alterations: [(&str, Box<dyn Fn(&mut Envelope)>); 4] = [
+        ("a stripped ML-DSA half", Box::new(|envelope| envelope.pq_signature.clear())),
+        (
+            "an altered ML-DSA half",
+            Box::new(|envelope| {
+                let changed = if envelope.pq_signature.as_bytes()[10] == b'A' { "B" } else { "A" };
+                envelope.pq_signature.replace_range(10..11, changed);
+            }),
+        ),
+        ("another key carried", Box::new(|envelope| envelope.pq_public_key = other.pq_public_key().to_base64())),
+        (
+            "an ECDSA signature over the earlier digest",
+            Box::new(|envelope| {
+                use sha3::Digest as _;
+                let mut hash = sha3::Keccak256::new();
+                hash.update(b"engine.snapshot.v3");
+                hash.update(31337u64.to_be_bytes());
+                hash.update([0u8; 20]);
+                hash.update(envelope.payload.as_bytes());
+                let digest: [u8; 32] = hash.finalize().into();
+                envelope.signature = key.sign_digest(digest);
+            }),
+        ),
+    ];
+    for (case, alter) in alterations {
+        let mut envelope: Envelope = serde_json::from_slice(&genuine).unwrap();
+        alter(&mut envelope);
+        fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        let refused = read(&cfg, &path, 31337, snapshot.vault).err().unwrap_or_else(|| panic!("{case} verifies"));
+        assert!(format!("{refused:#}").contains("not independently trusted"), "{case}: {refused:#}");
+    }
+    fs::write(&path, &genuine).unwrap();
+    let elsewhere = crate::tee::SignerPair { pq_key_id: other.pair().pq_key_id, ..key.pair() };
+    let repinned = SnapshotSection { trusted_signers: vec![elsewhere], ..cfg.clone() };
+    assert!(read(&repinned, &path, 31337, snapshot.vault).is_err(), "its address pinned with another key id");
 }
 
 #[test]
@@ -293,7 +359,7 @@ pub(super) fn fixture(label: &str) -> (SnapshotSection, EnclaveKey, Snapshot) {
         retain: NonZeroUsize::new(2).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(16 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![AccountId(key.address())],
+        trusted_signers: vec![key.pair()],
     };
     let mut engine = Engine::new();
     let sequenced = Sequenced { seq: 0, ts: 0, cmd: Command::Tick };

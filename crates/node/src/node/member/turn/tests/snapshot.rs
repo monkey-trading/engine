@@ -161,7 +161,11 @@ async fn a_member_whose_snapshot_is_refused_replays_its_whole_copy() {
                 let listing = publish_one(log, daily, &recorded(), |_| {});
                 let path = daily.join(&listing.file);
                 let written = std::fs::read_to_string(&path).unwrap();
-                std::fs::write(&path, written.replacen("{\"schema\":3,", "{\"schema\":2,", 1)).unwrap();
+                // The format signed with ECDSA alone, which no start takes.
+                let current = format!("{{\"schema\":{},", crate::daily_snapshots::SCHEMA);
+                let earlier = written.replacen(&current, "{\"schema\":3,", 1);
+                assert_ne!(earlier, written, "the writer puts the format first");
+                std::fs::write(&path, earlier).unwrap();
                 listing
             },
             None,

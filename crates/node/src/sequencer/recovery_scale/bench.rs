@@ -184,7 +184,7 @@ fn member_start_bench() {
 
     let (started, cpu) = (Instant::now(), cpu_secs());
     let (_, newest) = crate::daily_snapshots::list(&snapshots).expect("the snapshots").pop().expect("a snapshot");
-    let signed = open_signed(&newest, DOMAIN, &[signer].into()).expect("a usable snapshot");
+    let signed = open_signed(&newest, DOMAIN, key.pair()).expect("a usable snapshot");
     let (at, loaded) = (signed.snapshot.offset, started.elapsed());
     let from = open(Some(signed));
     let (took, cpu) = (started.elapsed(), cpu_secs() - cpu);
@@ -210,8 +210,7 @@ pub(super) fn write(dir: &Path, key: Arc<EnclaveKey>) {
     let rates = rates(&engine);
     let traders = Traders::new(std::mem::take(&mut book.named.openers), &engine);
     drop((book, engine));
-    let signer = AccountId(key.address());
-    let cfg = node_config(dir, Duration::from_secs(2 * launch_secs), (signer, ReplayWorkers::available()));
+    let cfg = node_config(dir, Duration::from_secs(2 * launch_secs), (&key, ReplayWorkers::available()));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     runtime.block_on(async {
         let mut paired = Paired::start(base.engine(), &cfg, key).expect("the node takes over the book");

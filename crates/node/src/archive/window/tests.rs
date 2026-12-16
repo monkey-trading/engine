@@ -82,12 +82,13 @@ impl Fixture {
         commands(&self.dir).into_iter().find(|(_, ts)| *ts >= START + minutes * MINUTE_MS).expect("a command that late")
     }
 
-    /// Lists a daily snapshot at the command `minutes` into the log, of the format that carries the replay state, as
-    /// the node holds one; returns its seq.
+    /// Lists a daily snapshot at the command `minutes` into the log, of the format a start takes, as the node holds
+    /// one; returns its seq.
     pub(super) fn snapshot_at(&self, minutes: Millis) -> u64 {
         let (seq, ts) = self.at_minute(minutes);
         let file = format!("{seq:020}-{:010}.json", 1);
-        let body = b"{\"schema\":3,\"offset\":\"0:0\"}";
+        let body = format!("{{\"schema\":{},\"offset\":\"0:0\"}}", crate::daily_snapshots::SCHEMA).into_bytes();
+        let body = body.as_slice();
         std::fs::write(self.snapshots.join(&file), body).unwrap();
         let (root, bytes, sha256) = (format!("0x{seq:064x}"), body.len() as u64, hex::encode(Sha256::digest(body)));
         let listing = Listed { file, seq, index: 1, ts, root, bytes, sha256 };

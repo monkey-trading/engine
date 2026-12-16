@@ -168,11 +168,24 @@ fn catalog_tip_signature_domain_signer_nonce_and_prefix_are_independently_checke
     let other_key = k256::ecdsa::SigningKey::from_bytes((&[0x42; 32]).into()).expect("published development key");
     let mut disk_signer = good.clone();
     disk_signer.signer = engine_core::eip712::address(other_key.verifying_key()).0;
-    let digest = crate::log::catalog_head::head_digest(&disk_signer.body).expect("same genuine payload");
+    let pq_key_id = crate::tee::EnclaveKey::test_key().pair().pq_key_id;
+    let digest = crate::log::catalog_head::head_digest(&disk_signer.body, pq_key_id).expect("same genuine payload");
     disk_signer.signature =
         format!("0x{}", hex::encode(engine_core::eip712::sign(&other_key, &engine_core::eip712::B256::from(digest))));
     let error = disk_signer.verify(&trust()).expect_err("valid signature from an unpinned signer");
     assert!(format!("{error:#}").contains("unknown catalog head signer"));
+    // The pinned pair must sign both halves: an altered or stripped ML-DSA half, or another key carried, fails.
+    good.verify(&trust()).expect("the genuine head verifies on both halves");
+    let mut altered = good.clone();
+    let changed = if altered.pq_signature.as_bytes()[10] == b'A' { "B" } else { "A" };
+    altered.pq_signature.replace_range(10..11, changed);
+    let mut stripped = good.clone();
+    stripped.pq_signature.clear();
+    let mut swapped = good.clone();
+    swapped.pq_public_key = crate::tee::EnclaveKey::generate().pq_public_key().to_base64();
+    for (case, head) in [("altered", altered), ("stripped", stripped), ("another key", swapped)] {
+        assert!(head.verify(&trust()).is_err(), "a catalog head with {case} ML-DSA half verifies");
+    }
     let mut bad_nonce = good.clone();
     bad_nonce.body.nonce += 1;
     assert!(resign(bad_nonce).verify(&trust()).is_err(), "nonce must be the exact Store version");

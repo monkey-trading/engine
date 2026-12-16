@@ -16,7 +16,10 @@ async fn each_half_is_held_to_its_epochs_key_and_the_newest_checkpoint_is_report
     let report = check(&fixture).await.unwrap();
     let second = fixture.parent().seq;
     let newest = Newest { seq: second, epochs: vec![2], verdict: Verdict::Verified(key_id(&fixture.current)) };
-    assert_eq!(report, PqReport { verified: 2, unchecked: 2, classical: 0, newest: Some(newest) });
+    assert_eq!(
+        report,
+        PqReport { verified: 2, unchecked: 2, classical: 0, newest: Some(newest), snapshots: Default::default() }
+    );
     let shown = report.to_string();
     assert!(shown.contains("2 verified under the vault's keys, 2 unchecked, 0 in epochs with no PQ key"), "{shown}");
     let verdict = format!("seq {second}, signer epoch 2: both halves verify under ML-DSA key id 0x");
@@ -85,7 +88,10 @@ async fn an_epoch_with_no_pq_key_checks_ecdsa_alone() {
     write_file(&fixture.path, &entries);
     let report = check(&fixture).await.unwrap();
     let newest = Newest { seq: fixture.parent().seq, epochs: vec![2], verdict: Verdict::NoPqKey };
-    assert_eq!(report, PqReport { verified: 0, unchecked: 2, classical: 2, newest: Some(newest) });
+    assert_eq!(
+        report,
+        PqReport { verified: 0, unchecked: 2, classical: 2, newest: Some(newest), snapshots: Default::default() }
+    );
     assert!(report.to_string().ends_with("the epoch holds no PQ key; ECDSA alone"), "{report}");
 }
 
@@ -170,10 +176,10 @@ async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
     let key = (fixture.signer(), fixture.current.pq_public_key());
     for segment_commands in [1, 2, 100] {
         let dir = segmented(&format!("audit-pq-scan-{segment_commands}"), &fixture.entries, segment_commands);
-        let scanned = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap();
+        let scanned = pq::check(&dir, &fixture.chain, fixture.domain, key, &[]).await.unwrap();
         assert_eq!(scanned, report, "{segment_commands} a segment");
         let dir = segmented(&format!("audit-pq-scan-stripped-{segment_commands}"), &stripped, segment_commands);
-        let refused = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap_err();
+        let refused = pq::check(&dir, &fixture.chain, fixture.domain, key, &[]).await.unwrap_err();
         assert_eq!(refused.to_string(), refusal, "{segment_commands} a segment");
     }
 }
@@ -183,7 +189,7 @@ async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
 async fn a_key_no_epoch_of_the_signer_holds_is_refused() {
     let fixture = Fixture::new("audit-pq-other-key");
     let refused =
-        pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.old.pq_public_key()))
+        pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.old.pq_public_key()), &[])
             .await
             .unwrap_err();
     assert!(refused.to_string().contains("is not the PQ key id of any signer epoch of"), "{refused:#}");
@@ -204,13 +210,80 @@ fn a_checkpoint_past_the_vaults_is_held_to_the_epoch_in_force() {
     assert_eq!(fresh.of_checkpoint(1, a), vec![3], "with nothing taken, every checkpoint is the vault's next");
 }
 
+/// Each daily snapshot a replay in ranges went on from is held to the pair of its checkpoint's epoch: one by the
+/// epoch's key verifies, the retired epoch's under its own id, which the snapshot's carried key gives; one of the
+/// format before hybrid signatures is counted; one whose ML-DSA half was altered, or that another epoch's key signed,
+/// refuses the check, naming it.
+#[tokio::test]
+async fn each_daily_snapshot_is_held_to_its_checkpoints_epoch_pair() {
+    let fixture = Fixture::new("audit-pq-snapshots");
+    let (first, second) = (fixture.first(), last_checkpoint(&fixture.entries));
+    let domain = fixture.domain;
+    let current = snapshot_of("audit-pq-snapshot-current", &second, &fixture.current, domain);
+    let retired = snapshot_of("audit-pq-snapshot-retired", &first, &fixture.old, domain);
+    let earlier = snapshot_of("audit-pq-snapshot-earlier", &second, &fixture.current, domain);
+    let mut written: serde_json::Value = serde_json::from_slice(&std::fs::read(&earlier).unwrap()).unwrap();
+    for field in ["pq_public_key", "pq_signature"] {
+        written.as_object_mut().unwrap().remove(field);
+    }
+    written["schema"] = 3.into();
+    std::fs::write(&earlier, serde_json::to_vec(&written).unwrap()).unwrap();
+    let report = check_with(&fixture, &[retired, current.clone(), earlier]).await.unwrap();
+    assert_eq!(report.snapshots, pq::Snapshots { verified: 2, classical: 0, earlier: 1 });
+    assert!(report.to_string().contains("daily snapshots: 2 verified under the vault's keys"), "{report}");
+
+    let altered = snapshot_of("audit-pq-snapshot-altered", &second, &fixture.current, domain);
+    crate::daily_snapshots::alter_pq_signature(&altered, false);
+    let foreign = snapshot_of("audit-pq-snapshot-foreign", &second, &fixture.old, domain);
+    for (case, path) in [("an altered ML-DSA half", altered), ("another epoch's key", foreign)] {
+        let refused = check_with(&fixture, &[current.clone(), path.clone()]).await.unwrap_err();
+        let said = format!("daily snapshot {}'s signature verifies under none", path.display());
+        assert!(format!("{refused:#}").contains(&said), "{case}: {refused:#}");
+    }
+}
+
 // ── Helpers ──
+
+/// The last checkpoint of `entries`.
+fn last_checkpoint(entries: &[LogEntry]) -> Checkpoint {
+    entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            LogEntry::Checkpoint(cp) => Some(cp.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
 
 /// A change to a log's entries.
 type Tamper = fn(&mut [LogEntry]);
 
 async fn check(fixture: &Fixture) -> anyhow::Result<PqReport> {
-    pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.current.pq_public_key())).await
+    check_with(fixture, &[]).await
+}
+
+async fn check_with(fixture: &Fixture, snapshots: &[std::path::PathBuf]) -> anyhow::Result<PqReport> {
+    let key = (fixture.signer(), fixture.current.pq_public_key());
+    pq::check(&fixture.path, &fixture.chain, fixture.domain, key, snapshots).await
+}
+
+/// A daily snapshot of `checkpoint`, at offset index 1, in a directory named for `name`, signed by `key` in `domain`
+/// over an empty engine, which the check reads only as bytes.
+fn snapshot_of(
+    name: &str,
+    checkpoint: &Checkpoint,
+    key: &std::sync::Arc<EnclaveKey>,
+    domain: crate::log::CheckpointDomain,
+) -> std::path::PathBuf {
+    use crate::daily_snapshots::{Job, Signing, publish_now};
+    use crate::snapshot::sealing::Encoding;
+    let dir = scratch_dir(name);
+    let signing = Signing { key: key.clone(), domain };
+    let offset = crate::log::Offset { seq: checkpoint.seq, index: 1 };
+    let engine = Encoding::Encoded(serde_json::to_string(&engine_core::Engine::default()).unwrap());
+    let job = Job::bare(offset, checkpoint.clone(), 0, engine, signing);
+    dir.join(publish_now(&dir, job).unwrap().file)
 }
 
 /// A log directory holding `entries`, `segment_commands` commands a segment.

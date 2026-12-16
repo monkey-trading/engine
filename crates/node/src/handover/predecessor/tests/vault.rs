@@ -96,6 +96,12 @@ impl CheckpointChain for Vault {
         Ok(vec![AccountId(crate::tee::EnclaveKey::test_key().address())])
     }
 
+    /// The test sequencer's ML-DSA key id, for every epoch.
+    async fn epoch_pq_ids(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<[u8; 32]>> {
+        ensure!(at.view == View::Finalized, "signer history is read at finality");
+        Ok(vec![crate::tee::EnclaveKey::test_key().pq_public_key().key_id(); epochs.len()])
+    }
+
     fn reads_release_fold(&self) -> bool {
         self.synced.lock().unwrap().is_some()
     }

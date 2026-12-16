@@ -355,9 +355,12 @@ as it is published, and serves one the host no longer holds by a redirect to the
 snapshot, so an audit replays the log's days in parallel. A snapshot is not part of the books: a
 replay checks it against the log's checkpoint and the replay state the log before it folds to, and
 takes nothing that the snapshot alone says. Every start, and every rotation member's replica, goes on
-from the newest one that the enclave key signed and the vault has finalized, as
+from the newest one that the enclave signed on both halves, ECDSA and ML-DSA, under the pair the
+vault records for its checkpoint and that the vault has finalized, as
 [Standing as an operator candidate](operator-candidate.md) describes, and replays the whole log
-without one. A missing or damaged snapshot costs an audit or a start time, never correctness, and
+without one. A snapshot an earlier release wrote with ECDSA alone is not one, so after the upgrade to
+hybrid snapshots every start replays the whole log until the new release has written its first
+snapshot, by the first checkpoint of the next UTC day. A missing or damaged snapshot costs an audit or a start time, never correctness, and
 clients are not affected; but a start with no usable snapshot needs every segment of the log on the
 host.
 
