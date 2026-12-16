@@ -196,6 +196,8 @@ impl<R: HeadsChain> Poster<R> {
         // Transport failure episodes: each warns once and resolves on the next success, with the
         // changing seqs in the message so the episode key stays stable.
         let mut read_failed = false;
+        // Whether the read episode holds a failed turn read, which only a turn read that goes through ends.
+        let mut turn_failed = false;
         let mut post_failed = false;
         // The v2 heartbeat's state: the assignment whose keys this enclave holds, once a read shows
         // it, and the newest signing time of a head it signed.
@@ -268,7 +270,8 @@ impl<R: HeadsChain> Poster<R> {
                 // A head runs ahead of this log, or names another prefix below: only one this enclave's key signed,
                 // its ML-DSA half verified, freezes; a forged one is reported and acted on in no way.
                 let (ahead, key) = (posted.seq > head.seq, self.key.pq_public_key());
-                if ahead && !checks.freezes_on(&self.chain, key, (epoch, posted), &mut read_failed).await {
+                if ahead && !checks.freezes_on(&self.chain, key, (epoch, posted), (&mut read_failed, turn_failed)).await
+                {
                     continue;
                 }
                 if posted.seq > head.seq {
@@ -295,7 +298,11 @@ impl<R: HeadsChain> Poster<R> {
                         // (reads are at `latest`) restored an ancestor.
                         confirmed = Some(posted);
                     }
-                    Some(_) if !checks.freezes_on(&self.chain, key, (epoch, posted), &mut read_failed).await => {
+                    Some(_)
+                        if !checks
+                            .freezes_on(&self.chain, key, (epoch, posted), (&mut read_failed, turn_failed))
+                            .await =>
+                    {
                         continue;
                     }
                     Some(expected) => {
@@ -339,12 +346,13 @@ impl<R: HeadsChain> Poster<R> {
                 match self.chain.turn().await {
                     // A turn found anew waits for its first head; boundary reads leave the turn reads' cadence alone.
                     Ok(read) => {
+                        turn_failed = false;
                         first_head_due |= turn.is_none() && read.is_some();
                         (turn, turn_read) = (read, if at_boundary { turn_read } else { Some(tick) });
                     }
                     Err(cause) => {
                         warn!(alert = "log_head_read_failed", "reading the turn naming the operator failed: {cause:#}");
-                        read_failed = true;
+                        (read_failed, turn_failed) = (true, true);
                         continue;
                     }
                 }

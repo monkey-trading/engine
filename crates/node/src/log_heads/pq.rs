@@ -173,23 +173,28 @@ impl Checks {
     /// names another prefix at a seq it holds: only when `key` signed it. A forged head raises Critical
     /// `log_head_pq_invalid`, once while it stands, and a head the check could not read raises
     /// `log_head_read_failed` in the poster's read episode (`read_failed`); neither freezes. A head found forged stays
-    /// so while it stands, with no read again; one the check could not read is checked again at the next read.
+    /// so while it stands, with no read again; one the check could not read is checked again at the next read. A check
+    /// that reads, or a head already found forged, ends the read episode, as the poster skips the rest of its read on a
+    /// forged head, unless the turn read failed (`turn_failed`), which only a turn read that goes through ends.
     pub(super) async fn freezes_on(
         &mut self,
         chain: &impl HeadsChain,
         key: &PqPublicKey,
         (epoch, posted): (u64, Head),
-        read_failed: &mut bool,
+        (read_failed, turn_failed): (&mut bool, bool),
     ) -> bool {
         if self.forged == Some((epoch, posted)) {
+            read_again(read_failed, turn_failed);
             return false;
         }
         match chain.verdict(epoch, posted, Some(key)).await {
             Ok(Verdict::Signed) => {
+                read_again(read_failed, turn_failed);
                 self.stands(epoch);
                 true
             }
             Ok(Verdict::Forged(why)) => {
+                read_again(read_failed, turn_failed);
                 self.forged = Some((epoch, posted));
                 error!(
                     alert = "log_head_pq_invalid",
@@ -230,6 +235,14 @@ impl Checks {
         if self.forged.is_none() && !std::mem::replace(&mut self.reconciled, true) {
             info!(alert_resolved = "log_head_pq_invalid", "signer epoch {epoch}'s posted log head is not forged");
         }
+    }
+}
+
+/// The posted head and its check read: ends the poster's `log_head_read_failed` episode, if one is open and no turn
+/// read failed (`turn_failed`).
+fn read_again(read_failed: &mut bool, turn_failed: bool) {
+    if !turn_failed && std::mem::take(read_failed) {
+        info!(alert_resolved = "log_head_read_failed", "reading the posted log head recovered");
     }
 }
 
