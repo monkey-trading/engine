@@ -1869,7 +1869,7 @@ an index: load only the rule whose hint matches the current action.
   failing on main", or comments on the open one, naming the run, its commit and the failed jobs; its
   body lists the likely causes of a failure: a timing guard or race, a timeout, a cancelled run, or a path its area misses.
   Actions are pinned by commit SHA, and the contract jobs install Foundry through `.github/actions/install-foundry`:
-  v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `ci-passed` is the one CI check branch rules require: it passes
+  v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. `ci-passed` is the one CI check branch rules require: it passes
   only when every other job succeeded or was skipped because its area did not change, so each new
   job must be added to its `needs` and its area map, and every path it reads to `changes`. Each
   job but `changes`, `ci-passed` and `main-failure-issue` has a `cancel-<job>` companion that runs only on a pull
