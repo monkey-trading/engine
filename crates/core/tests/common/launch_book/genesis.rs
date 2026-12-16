@@ -135,6 +135,10 @@ pub fn production_harness_with(
     if let Some(rollover) = rollover {
         genesis.params.rollover = rollover;
     }
+    // A tier's margin discount needs `V106`.
+    if version < ProtocolVersion::V106 {
+        genesis.params.volume_tiers.iter_mut().for_each(|tier| tier.margin_discount_bps = 0);
+    }
     let mut h = Harness::empty();
     h.ts = at;
     h.admin(AdminCommand::SetClientAuth(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT }));
