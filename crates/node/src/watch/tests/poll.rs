@@ -383,7 +383,8 @@ async fn a_latest_only_posting_is_dropped_by_a_pass_that_reaches_the_block_it_wa
     assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
 }
 
-#[tokio::test]
+// The start replays the copy in `block_in_place`, which a multi-threaded runtime alone takes.
+#[tokio::test(flavor = "multi_thread")]
 async fn a_start_compares_the_posted_head_however_far_its_replay_goes_past_it() {
     let (operator, dir) = (scratch_dir("watch-poll-start-head-operator"), scratch_dir("watch-poll-start-head-data"));
     // More commands after the head than the replica retains links for.
