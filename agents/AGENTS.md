@@ -1651,7 +1651,9 @@ an index: load only the rule whose hint matches the current action.
   stand-in log (`dev-ct-log.py`), a webhook stand-in, a foreign-key certificate, a restart
   rotation, and a log outage;
   `dev-watch.sh`, `engine watch` on Anvil, a block a second, beside a dev node trading under a load of signed
-  orders from three funded accounts (market orders, limits through the book, and limits rested and cancelled): the
+  orders from three funded accounts (market orders, limits through the book, and limits rested and cancelled, each
+  trader's cancels and both kinds of fill checked in every leg by `dev-watch-load.sh`, which
+  `dev-watch-load-test.sh` holds to crafted logs): the
   watcher backfills its copy from the node's archive, follows its stream, matches every checkpoint the vault accepts
   and raises nothing, a restart that keeps nothing rebuilds the copy from the archive, a false checkpoint signed with
   the mock key, whose ML-DSA half the vault checks through a stand-in verifier that accepts every signature
