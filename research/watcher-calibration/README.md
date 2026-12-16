@@ -8,13 +8,15 @@ only from slashed collateral need, and the staker vote's rules. Its proposal is 
 - **The window and the cap.** Two independent watchers, each on its own host, reading and posting through three chain
   providers and taking market data by a path of its own, let a false checkpoint go unchallenged for a 60-minute window
   in 3 of 2,000,000 simulated proof or replay attacks and 4 of 2,000,000 price attacks, almost all with both hosts down
-  at once. The 60-minute window stands. Shared paths are what fail. Two watchers on one chain provider miss 24% of
-  attacks timed to its outage, and two that check prices against one shared market data path miss 13.7% of price
-  attacks timed to its outage. That is where the FX, index, commodity and equity watchers stand at launch, since they
-  take the trading server's own vendors, and there the tail take is the whole cap. The study keeps the interim cap of
-  10% of the vault's USDC a day until every class's watchers take market data apart from those vendors, then raises
-  it to 33%. At 10% the cap holds 64% of honest withdrawal dollars for a day on the reference venue's days, and at 33%
-  15%.
+  at once. The 60-minute window stands. Two things fail it. The first is shared paths. Two watchers on one chain
+  provider miss 24% of attacks timed to its outage, and two that check prices against one shared market data path miss
+  13.7% of price attacks timed to its outage. That is where the FX, index, commodity and equity watchers stand at
+  launch, since they take the trading server's own vendors, and there the tail take is the whole cap. The study keeps
+  the interim cap of 10% of the vault's USDC a day until every class's watchers take market data apart from those
+  vendors, then raises it to 33%. The second is a quote skewed during its own venue's outage, which the owner decided
+  stays inconclusive: its challenge lands but cannot strike, so no data path per watcher closes it, and the window's
+  price rows overstate the protection for such quotes. At 10% the cap holds 64% of honest withdrawal dollars for a day
+  on the reference venue's days, and at 33% 15%.
 - **Price tolerances.** A per-quote tolerance cannot bound what a signer writing its own quotes takes. At the interim 25
   bps on crypto it skims $43.9M a day from client fills at launch flow, and at the per-quote rule the recording
   supports, trades within 10 seconds and 7 bps, still $20.0M. A test that averages the index's distance signed against
