@@ -22,7 +22,7 @@ fn head(epoch: u64, seq: u64, link: u8) -> SignedHead {
         block_number: 0,
         block_hash: B256::ZERO,
     };
-    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)) }
+    SignedHead { epoch, head, signature: format!("0x{}", "11".repeat(65)), pq_signature: String::new() }
 }
 
 fn lines(dir: &std::path::Path) -> Vec<String> {
