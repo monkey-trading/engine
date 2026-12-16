@@ -37,6 +37,7 @@ sol! {
     // decodes it, a flat tuple does not.
     struct CandidateReturn {
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;

@@ -164,9 +164,6 @@ days remain, the owner decides whether to start the installation anyway or to le
    DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW_SIGNER $PQ_KEY_ID)
    ```
 
-   On the alpha vault, which predates the signer pair, deploy no blob and install the address alone:
-   `DATA=$(cast calldata 'setSigner(address)' $NEW_SIGNER)`.
-
    **Changes the live system.** The owner must approve this contract call. The vault accepts it from
    a retired state, and raises `signerEpoch`.
 
@@ -343,16 +340,18 @@ Use this section when no copy of the operator key remains. Keep two copies of th
 places, so that this does not happen. For a pair, that holds for each half, and for the ML-DSA-65
 key file's passphrase.
 
-Once the log activates V108 with the operator's ML-DSA-65 key id, neither path below can seat a new
-key. The engine refuses an installation or an election that names an admin key without an ML-DSA-65 key id,
-under `installation_refused` or `election_refused`, and on V108 every installation and election
-names none. Losing either half of the pair, or the ML-DSA-65 key file's passphrase, then leaves the
-log with no key that can sign an administrative instruction. The recovery is a backup, as
+Once the log activates V108 with the operator's ML-DSA-65 key id, the engine refuses an installation
+or an election that names an admin key without an ML-DSA-65 key id, under `installation_refused` or
+`election_refused`. From V111 the registry names every admin key as a pair, so the paths below seat
+a new pair: `installOperator` names the new admin key's ML-DSA-65 key id, and a candidate registers
+both halves. Before V111, every installation and election names none, so neither path can seat a
+new key, and losing either half of the pair, or the ML-DSA-65 key file's passphrase, leaves the log
+with no key that can sign an administrative instruction. The recovery there is a backup, as
 [Restore the key](operator-pq-key.md#restore-the-key) describes.
 [If the key or its passphrase is lost](operator-pq-key.md#if-the-key-or-its-passphrase-is-lost)
 describes what follows without one. Call the owner at once.
 
-On a log that records no ML-DSA-65 key id, the following paths apply.
+On a log that records no ML-DSA-65 key id, or that runs V111, the following paths apply.
 
 While rotation is off, no other key can sign an administrative instruction or a rotation. The
 governance fallback in [When no standby qualifies](standby.md#when-no-standby-qualifies) restores

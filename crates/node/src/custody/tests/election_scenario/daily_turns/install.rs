@@ -8,11 +8,12 @@ use engine_core::types::{AccountId, Millis};
 use super::super::chain::{Chain, setRotationCall};
 use super::super::{CONFIG_HASH, GOVERNANCE_DELAY_SECS};
 use super::seat::Member;
-use super::{FIRST_TURN, TURNS, boundary_secs, installOperatorCall};
+use super::{FIRST_TURN, TURNS, boundary_secs};
 use crate::checkpoints::{CheckpointChain, View};
 use crate::tee::sealing::Release;
 
 sol! {
+    function installOperator(address candidate, address adminKey, bytes32 adminPqKeyId, bytes calldata launchDigest, bytes32 configHash) external;
     function setCurrentRelease(bytes launchDigest, bytes32 configHash) external;
     function scheduleBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt, uint256 delay) external;
     function executeBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt) external payable;
@@ -38,6 +39,7 @@ pub(super) async fn installation_ends_the_turns(chain: &mut Chain, member: &Memb
     let install = installOperatorCall {
         candidate: member.candidate,
         adminKey: Address::from(member.operator().0),
+        adminPqKeyId: member.operator_pq_key_id(),
         launchDigest: FALLBACK_DIGEST.to_vec().into(),
         configHash: CONFIG_HASH.into(),
     };

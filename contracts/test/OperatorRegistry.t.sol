@@ -17,6 +17,7 @@ contract OperatorRegistryTest is RegistryTest {
 
     function setUp() public {
         _deployRegistry();
+        _followVault();
     }
 
     function test_DeploymentStartsWithTheDeployerInEffectAndRotationOff() public view {
@@ -24,7 +25,8 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(operator.candidate, deployerKey);
         assertEq(operator.adminKey, deployerKey);
         assertEq(operator.release, _release(0));
-        assertEq(operator.since, block.timestamp);
+        assertEq(operator.since, registry.openEpochStart(), "since the deployment");
+        assertEq(operator.adminPqKeyId, _pqKeyId(deployerKey));
         assertFalse(registry.rotationEnabled());
         assertEq(staking.registry(), address(registry));
         assertEq(address(staking.monkey()), address(monkey));
@@ -33,7 +35,7 @@ contract OperatorRegistryTest is RegistryTest {
 
     function test_ConstructorRefusesAnInvalidSetup() public {
         OperatorRegistry.InitialOperator memory initial =
-            OperatorRegistry.InitialOperator(deployerKey, _digest(0), CONFIG);
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG);
         vm.expectRevert(OperatorRegistry.InvalidGovernance.selector);
         new OperatorRegistry(
             monkey,
@@ -51,7 +53,7 @@ contract OperatorRegistryTest is RegistryTest {
             COOLDOWN,
             DISTRIBUTION_EPOCH,
             governance,
-            OperatorRegistry.InitialOperator(address(0), _digest(0), CONFIG),
+            OperatorRegistry.InitialOperator(address(0), _pqKeyId(address(0)), _digest(0), CONFIG),
             _parameters(),
             _minimums(),
             _maximums()
@@ -62,7 +64,7 @@ contract OperatorRegistryTest is RegistryTest {
             COOLDOWN,
             DISTRIBUTION_EPOCH,
             governance,
-            OperatorRegistry.InitialOperator(deployerKey, hex"01", CONFIG),
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), hex"01", CONFIG),
             _parameters(),
             _minimums(),
             _maximums()
@@ -110,7 +112,7 @@ contract OperatorRegistryTest is RegistryTest {
             registration.handoverEndpoint
         );
         vm.prank(alice);
-        registry.register(registration, authorization);
+        registry.register(registration, authorization, "");
         OperatorRegistry.Candidate memory candidate = registry.candidateOf(alice);
         assertEq(candidate.adminKey, _key(alice));
         assertEq(candidate.bond, 2_000e18);
@@ -136,36 +138,38 @@ contract OperatorRegistryTest is RegistryTest {
         bytes memory authorization = _authorization(alice);
         vm.startPrank(alice);
         vm.expectRevert(OperatorRegistry.ZeroAddress.selector);
-        registry.register(_registration(address(0), MIN_BOND, 1), "");
+        registry.register(_registration(address(0), MIN_BOND, 1), "", "");
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.BondBelowMinimum.selector, MIN_BOND - 1, MIN_BOND));
-        registry.register(_registration(_key(alice), MIN_BOND - 1, 1), authorization);
+        registry.register(_registration(_key(alice), MIN_BOND - 1, 1), authorization, "");
         vm.expectRevert(abi.encodeWithSelector(Staking.InsufficientStake.selector, 5_000e18, 5_001e18));
-        registry.register(_registration(_key(alice), 5_001e18, 1), authorization);
+        registry.register(_registration(_key(alice), 5_001e18, 1), authorization, "");
         OperatorRegistry.Registration memory bad = _registration(_key(alice), MIN_BOND, 1);
         bad.launchDigest = new bytes(47);
         vm.expectRevert(OperatorRegistry.InvalidLaunchDigest.selector);
-        registry.register(bad, authorization);
+        registry.register(bad, authorization, "");
         bad = _registration(_key(alice), MIN_BOND, 1);
         bad.apiHostname = "";
         vm.expectRevert(OperatorRegistry.InvalidEndpoint.selector);
-        registry.register(bad, authorization);
+        registry.register(bad, authorization, "");
         bad = _registration(_key(alice), MIN_BOND, 1);
         bad.handoverEndpoint = string(new bytes(513));
         vm.expectRevert(OperatorRegistry.InvalidEndpoint.selector);
-        registry.register(bad, authorization);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization);
+        registry.register(bad, authorization, "");
+        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization, "");
         vm.expectRevert(OperatorRegistry.AlreadyRegistered.selector);
-        registry.register(_registration(_key(bob), MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(bob), MIN_BOND, 1), authorization, "");
         vm.stopPrank();
 
         // Two candidates cannot share an admin key, even with the key's authorization: alice's key
         // authorizes bob's registration, and the reservation still refuses the second holder. The
         // signature is made before the expectRevert: the view call would otherwise satisfy it.
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(alice), registry.registrationDigest(bob, _key(alice)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            _adminKey(alice), registry.registrationCheck().registrationDigest(bob, _key(alice), _pqKeyId(_key(alice)))
+        );
         _stake(bob, 5_000e18);
         vm.expectRevert(abi.encodeWithSelector(OperatorRegistry.AdminKeyTaken.selector, alice));
         vm.prank(bob);
-        registry.register(_registration(_key(alice), MIN_BOND, 2), abi.encodePacked(r, s, v));
+        registry.register(_registration(_key(alice), MIN_BOND, 2), abi.encodePacked(r, s, v), "");
     }
 
     function test_RegistrationRefusesWithoutTheAdminKeysAuthorization() public {
@@ -173,10 +177,12 @@ contract OperatorRegistryTest is RegistryTest {
         // A staker front-running a candidate's advertised key with its own self-bond cannot register
         // it: the signature must be the admin key's own. The signature is made before the
         // expectRevert: the view call would otherwise satisfy it.
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(bob), registry.registrationDigest(bob, _key(alice)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            _adminKey(bob), registry.registrationCheck().registrationDigest(bob, _key(alice), _pqKeyId(_key(alice)))
+        );
         vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
         vm.prank(bob);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), abi.encodePacked(r, s, v));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), abi.encodePacked(r, s, v), "");
         assertEq(registry.candidateOf(bob).adminKey, address(0), "the refusal registers nothing");
     }
 
@@ -186,23 +192,25 @@ contract OperatorRegistryTest is RegistryTest {
         bytes memory authorization = _authorization(alice);
         vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
         vm.prank(bob);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization, "");
     }
 
     function test_TheAdminKeysAuthorizationBindsTheRegistryAndChain() public {
         assertEq(
-            registry.registrationDigest(alice, _key(alice)),
+            registry.registrationCheck().registrationDigest(alice, _key(alice), _pqKeyId(_key(alice))),
             _registrationDigest(registry, alice, _key(alice)),
             "the digest matches the hand-built typed data"
         );
         // A digest built for another chain or another registry does not authorize registration here.
         _stake(bob, 5_000e18);
         vm.chainId(block.chainid + 1);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(alice), registry.registrationDigest(bob, _key(alice)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            _adminKey(alice), registry.registrationCheck().registrationDigest(bob, _key(alice), _pqKeyId(_key(alice)))
+        );
         vm.chainId(block.chainid - 1);
         vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
         vm.prank(bob);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), abi.encodePacked(r, s, v));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), abi.encodePacked(r, s, v), "");
     }
 
     /// A registration consumes the admin key's authorization: the same signature registers nothing a
@@ -212,7 +220,7 @@ contract OperatorRegistryTest is RegistryTest {
         _stake(alice, 5_000e18);
         bytes memory used = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), used);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), used, "");
         assertEq(registry.authorizationNonce(_key(alice)), 1, "the registration consumed the nonce");
         vm.prank(alice);
         registry.deregister();
@@ -220,12 +228,12 @@ contract OperatorRegistryTest is RegistryTest {
 
         vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), used);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), used, "");
         assertEq(registry.candidateOf(alice).adminKey, address(0), "the refusal registers nothing");
 
         bytes memory fresh = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), fresh);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), fresh, "");
         assertEq(registry.authorizationNonce(_key(alice)), 2);
     }
 
@@ -235,20 +243,21 @@ contract OperatorRegistryTest is RegistryTest {
         _stake(alice, 5_000e18);
         _stake(bob, 5_000e18);
         address key = _key(alice);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(alice), registry.registrationDigest(alice, key));
+        (uint8 v, bytes32 r, bytes32 s) =
+            vm.sign(_adminKey(alice), registry.registrationCheck().registrationDigest(alice, key, _pqKeyId(key)));
         bytes memory forAlice = abi.encodePacked(r, s, v);
-        (v, r, s) = vm.sign(_adminKey(alice), registry.registrationDigest(bob, key));
+        (v, r, s) = vm.sign(_adminKey(alice), registry.registrationCheck().registrationDigest(bob, key, _pqKeyId(key)));
         bytes memory forBob = abi.encodePacked(r, s, v);
 
         vm.prank(bob);
-        registry.register(_registration(key, MIN_BOND, 2), forBob);
+        registry.register(_registration(key, MIN_BOND, 2), forBob, "");
         vm.prank(bob);
         registry.deregister();
         assertEq(registry.keyHolder(key), address(0), "the key is free again");
 
         vm.expectRevert(OperatorRegistry.UnauthorizedAdminKey.selector);
         vm.prank(alice);
-        registry.register(_registration(key, MIN_BOND, 1), forAlice);
+        registry.register(_registration(key, MIN_BOND, 1), forAlice, "");
         assertEq(registry.keyHolder(key), address(0));
     }
 
@@ -258,7 +267,7 @@ contract OperatorRegistryTest is RegistryTest {
             address candidate = makeAddr(string(abi.encode(i)));
             _stake(candidate, MIN_BOND);
             vm.prank(candidate);
-            registry.register(_registration(_key(candidate), MIN_BOND, i + 1), _authorization(candidate));
+            registry.register(_registration(_key(candidate), MIN_BOND, i + 1), _authorization(candidate), "");
             assertEq(registry.candidateCount(), 0);
         }
         // Approving fills the cap; one more approval reverts until an approval is withdrawn.
@@ -273,7 +282,7 @@ contract OperatorRegistryTest is RegistryTest {
         address extra = makeAddr(string(abi.encode(uint256(2 * MAX_CANDIDATES))));
         _stake(extra, MIN_BOND);
         vm.prank(extra);
-        registry.register(_registration(_key(extra), MIN_BOND, 99), _authorization(extra));
+        registry.register(_registration(_key(extra), MIN_BOND, 99), _authorization(extra), "");
         // The full cap refuses the approval; the timelock must schedule before the execute reverts.
         bytes memory approval = abi.encodeCall(OperatorRegistry.setReleaseApproval, (extra, _digest(99), CONFIG, true));
         vm.prank(multisig);
@@ -335,7 +344,7 @@ contract OperatorRegistryTest is RegistryTest {
     function test_AReregisteredCandidateWhoseReleaseIsStillApprovedRelistsAtOnce() public {
         _stake(alice, 2 * MIN_BOND);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice), "");
         _govern(
             address(registry), abi.encodeCall(OperatorRegistry.setReleaseApproval, (alice, _digest(1), CONFIG, true))
         );
@@ -343,7 +352,7 @@ contract OperatorRegistryTest is RegistryTest {
         registry.deregister();
         vm.warp(block.timestamp + COOLDOWN);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice), "");
         assertEq(registry.candidateCount(), 1);
         assertEq(registry.candidateList(0), alice);
     }
@@ -351,7 +360,7 @@ contract OperatorRegistryTest is RegistryTest {
     function test_ASelfBondCannotBeUnstakedWhileRegisteredNorForOneCooldownAfter() public {
         _stake(alice, 3_000e18);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), 2_000e18, 1), _authorization(alice));
+        registry.register(_registration(_key(alice), 2_000e18, 1), _authorization(alice), "");
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSelector(Staking.SelfBondLocked.selector, 2_000e18));
@@ -366,7 +375,7 @@ contract OperatorRegistryTest is RegistryTest {
         // Registering again waits for the released bond too.
         vm.expectRevert(abi.encodeWithSelector(Staking.SelfBondLocked.selector, 2_000e18));
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice), "");
 
         vm.warp(block.timestamp + COOLDOWN - 1);
         vm.expectRevert(abi.encodeWithSelector(Staking.SelfBondLocked.selector, 2_000e18));
@@ -418,7 +427,7 @@ contract OperatorRegistryTest is RegistryTest {
     function test_EligibilityNeedsTheCandidatesOwnApprovedReleaseBondAndShare() public {
         _stake(alice, 10_000e18);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice));
+        registry.register(_registration(_key(alice), MIN_BOND, 1), _authorization(alice), "");
         _delegate(alice, alice);
         // Approving the same release for another candidate does not make this one eligible, and makes
         // the release that candidate's: alice is eligible only on a release of her own.
@@ -502,7 +511,9 @@ contract OperatorRegistryTest is RegistryTest {
         uint256 closeAt = block.timestamp;
         uint64 epoch = uint64((closeAt - registry.openEpochStart()) / EPOCH) + registry.openEpoch() - 1;
         vm.expectEmit(address(registry));
-        emit OperatorRegistry.Elected(epoch, bob, _key(bob), _release(2), uint64(closeAt + 7 days + FINALITY_MARGIN));
+        emit OperatorRegistry.Elected(
+            epoch, bob, _key(bob), _pqKeyId(_key(bob)), _release(2), uint64(closeAt + 7 days + FINALITY_MARGIN)
+        );
         assertEq(registry.closeEpoch(), epoch);
         OperatorRegistry.Election memory pending = registry.pendingElection();
         assertEq(pending.candidate, bob);
@@ -575,7 +586,7 @@ contract OperatorRegistryTest is RegistryTest {
         _stake(alice, 10_000e18);
         bytes memory authorization = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), 2 * MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(alice), 2 * MIN_BOND, 1), authorization, "");
         _govern(
             address(registry), abi.encodeCall(OperatorRegistry.setReleaseApproval, (alice, _digest(1), CONFIG, true))
         );
@@ -675,22 +686,22 @@ contract OperatorRegistryTest is RegistryTest {
     function test_TheTimelockAloneInstallsAnOperatorWhileRotationIsOff() public {
         address adminKey = _key(carol);
         vm.expectRevert(OperatorRegistry.UnauthorizedGovernance.selector);
-        registry.installOperator(carol, adminKey, _digest(7), CONFIG);
+        registry.installOperator(carol, adminKey, _pqKeyId(adminKey), _digest(7), CONFIG);
         vm.expectRevert(OperatorRegistry.ZeroAddress.selector);
         vm.prank(address(governance));
-        registry.installOperator(address(0), adminKey, _digest(7), CONFIG);
+        registry.installOperator(address(0), adminKey, _pqKeyId(adminKey), _digest(7), CONFIG);
         vm.expectRevert(OperatorRegistry.ZeroAddress.selector);
         vm.prank(address(governance));
-        registry.installOperator(carol, address(0), _digest(7), CONFIG);
+        registry.installOperator(carol, address(0), _pqKeyId(address(0)), _digest(7), CONFIG);
         vm.expectRevert(OperatorRegistry.InvalidLaunchDigest.selector);
         vm.prank(address(governance));
-        registry.installOperator(carol, adminKey, hex"01", CONFIG);
+        registry.installOperator(carol, adminKey, _pqKeyId(adminKey), hex"01", CONFIG);
 
         uint256 since = block.timestamp;
         vm.expectEmit(address(registry));
-        emit OperatorRegistry.OperatorInstalled(carol, adminKey, _release(7));
+        emit OperatorRegistry.OperatorInstalled(carol, adminKey, _release(7), _pqKeyId(adminKey));
         vm.prank(address(governance));
-        registry.installOperator(carol, adminKey, _digest(7), CONFIG);
+        registry.installOperator(carol, adminKey, _pqKeyId(adminKey), _digest(7), CONFIG);
         OperatorRegistry.Operator memory installed = registry.operatorInEffect();
         assertEq(installed.candidate, carol);
         assertEq(installed.adminKey, adminKey);
@@ -701,7 +712,8 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(registry.pendingElection().effectiveAt, 0);
         // Reinstalling the same operator is governance's prerogative; it only re-stamps `since`.
         _govern(
-            address(registry), abi.encodeCall(OperatorRegistry.installOperator, (carol, adminKey, _digest(7), CONFIG))
+            address(registry),
+            abi.encodeCall(OperatorRegistry.installOperator, (carol, adminKey, _pqKeyId(adminKey), _digest(7), CONFIG))
         );
         assertEq(_inEffect(), carol);
     }
@@ -710,13 +722,13 @@ contract OperatorRegistryTest is RegistryTest {
         _elect(bob);
         vm.expectRevert(OperatorRegistry.RotationActive.selector);
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
         // Still refused once the election has taken effect: the timelock turns rotation off first.
         vm.warp(registry.pendingElection().effectiveAt);
         assertEq(_inEffect(), bob);
         vm.expectRevert(OperatorRegistry.RotationActive.selector);
         vm.prank(address(governance));
-        registry.installOperator(carol, _key(carol), _digest(7), CONFIG);
+        registry.installOperator(carol, _key(carol), _pqKeyId(_key(carol)), _digest(7), CONFIG);
     }
 
     function test_TheFallbackInstallsANewOperatorAfterAnElectionTookEffect() public {
@@ -729,7 +741,9 @@ contract OperatorRegistryTest is RegistryTest {
         // The old admin key signs nothing here: the timelock alone installs the fallback.
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (carol, _key(carol), _digest(8), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (carol, _key(carol), _pqKeyId(_key(carol)), _digest(8), CONFIG)
+            )
         );
         OperatorRegistry.Operator memory installed = registry.operatorInEffect();
         assertEq(installed.candidate, carol);
@@ -845,7 +859,9 @@ contract OperatorRegistryTest is RegistryTest {
         assertEq(registry.handoverSource().candidate, deployerKey);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (carol, _key(carol), _digest(8), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (carol, _key(carol), _pqKeyId(_key(carol)), _digest(8), CONFIG)
+            )
         );
         OperatorRegistry.HandoverSource memory source = registry.handoverSource();
         assertEq(source.candidate, address(0));

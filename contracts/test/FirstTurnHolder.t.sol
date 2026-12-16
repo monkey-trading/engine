@@ -41,7 +41,9 @@ abstract contract FirstTurnTest is SkipTest {
         }
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (alice, _key(alice), _pqKeyId(_key(alice)), _digest(1), CONFIG)
+            )
         );
         assertEq(registry.operatorInEffect().candidate, alice);
         _setRotation(true);
@@ -412,7 +414,7 @@ contract FirstTurnHolderTest is FirstTurnTest {
         for (uint256 i = 0; i < 300; ++i) {
             _moveRelease(bob, 200, i);
         }
-        (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, 0);
+        (, OperatorSchedule.Revision[] memory revisions) = _assignmentOf(turn, 0);
         assertGt(revisions.length, 300);
         _newSignerEpochWithNoHead();
         _marked(TAKE);
@@ -503,7 +505,9 @@ contract FirstTurnHolderTest is FirstTurnTest {
         _setRotation(false);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (alice, _key(alice), _pqKeyId(_key(alice)), _digest(1), CONFIG)
+            )
         );
         vm.prank(address(governance));
         vault.setSigner(makeAddr("installed enclave"), TEST_PQ_KEY);
@@ -545,7 +549,9 @@ contract FirstTurnHolderTest is FirstTurnTest {
         _setRotation(false);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (alice, _key(alice), _pqKeyId(_key(alice)), _digest(1), CONFIG)
+            )
         );
         _setRotation(true);
         address[] memory order = new address[](2);
@@ -624,7 +630,9 @@ contract FirstTurnHolderTest is FirstTurnTest {
         _setRotation(false);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (alice, _key(alice), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator, (alice, _key(alice), _pqKeyId(_key(alice)), _digest(1), CONFIG)
+            )
         );
         _setRotation(true);
         address[] memory order = new address[](2);

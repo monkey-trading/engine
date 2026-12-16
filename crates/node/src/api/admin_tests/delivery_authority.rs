@@ -98,6 +98,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
         epoch: 1,
         candidate: "0x00000000000000000000000000000000000000c1".parse().unwrap(),
         admin_key: elected,
+        admin_pq_key_id: None,
         effective_at: NOW + 3_600_000,
         block: 2,
         chain_ref: "0xelect:0".into(),
@@ -157,6 +158,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: elected(seed),
+            admin_pq_key_id: None,
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
@@ -194,6 +196,7 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: elected(seed),
+            admin_pq_key_id: None,
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
@@ -402,6 +405,7 @@ async fn an_installed_successor_takes_deliveries_from_its_own_key_and_not_the_fa
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: own,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };

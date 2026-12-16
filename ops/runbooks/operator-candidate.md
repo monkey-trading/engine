@@ -93,7 +93,7 @@ candidate account's key.
 | A seed relayer | Ethereum providers, a beacon node, and a funded relayer key that is separate from the checkpoint relayer's, as [Seed relay](seed-relay.md) describes. |
 | The log archive's keys | The deployment's bucket keys, `archive_access_key_id` and `archive_secret_access_key`, delivered with the candidate's other secrets. Every member uploads to the deployment's one bucket, as [Log archive](log-archive.md) describes. |
 | An alert receiver | `[alerts.critical]` is required with real attestation. |
-| An admin key | Made and kept offline, ideally on a hardware wallet. The admin key signs `engine admin` commands and the candidate's registration, and `engine admin --ledger` signs with it on a Ledger. Once the log records the operator's ML-DSA-65 key id, the operator in effect also signs every instruction with that key, which it keeps in a passphrase-encrypted file of its own, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. |
+| An admin key pair | An ECDSA key, made and kept offline, ideally on a hardware wallet, and an ML-DSA-65 key in a passphrase-encrypted file of its own, which `engine admin pq-keygen` writes, as [The operator's ML-DSA-65 key](operator-pq-key.md) describes. Both halves sign the candidate's registration, and the registry records the pair. An election, an installation or a turn names the pair, and from the turn or the effective time the operator in effect signs every instruction with both halves: `engine admin --ledger` signs the ECDSA half on a Ledger, and `--pq-key-file` gives the ML-DSA-65 half. |
 | A candidate account | An Arbitrum account that holds the self-bond in staked MONKEY, and ETH for gas. It may differ from the admin key. While its candidate is the operator in effect, the candidate account can also move the vault's release to any release that the timelock approved for it, and the operator in effect cannot deregister to revoke that power. Keep the candidate account like the admin key: offline, on a hardware wallet or behind a multisig. |
 | A Certificate Transparency watcher | Run on a host that is independent of the trading server's, and started before the first certificate is issued. |
 | An archive mirror | At least one store that does not share a failure with the trading server. A successor reads the log from the mirrors when the trading server is dead. |
@@ -114,10 +114,10 @@ trading server. A staging candidate's is in `release-staging.toml`, as
 | `node.auth = "eip712"`, `custody.chain_id` and `custody.vault` | The `[custody.evm]` providers and their credentials, and the `[checkpoints]` endpoint and relayer |
 | The `[custody.evm.staking]` contract and registry addresses, with its `deployment_block` when the launch log carried another log's state | The `[feeds]` venues, vendors and symbols, and the names of their secrets |
 | The `[access]` `source` and `max_age`, which the log records once | The `[time]` servers, `[metrics]`, `[alerts]`, and the `[access]` endpoint |
-| | `operator.public_key`, which is **the candidate's own admin key**, the `[tee.sealing]` directory, and the handover listener |
+| | `operator.public_key` and `operator.pq_public_key`, which are **the two halves of the candidate's own admin key pair**, the `[tee.sealing]` directory, and the handover listener |
 
-The log records the incumbent's key until the election takes effect. A configuration that names the
-admin key of a pending election, on the same chain and vault, is accepted.
+The log records the incumbent's pair until the election takes effect. A configuration that names the
+admin key pair of a pending election, on the same chain and vault, is accepted.
 
 A start whose configuration differs from what the log records is refused with `log_recovery_failed`.
 The timelock approves the configuration's hash, so every change after the approval needs a new
@@ -169,33 +169,60 @@ be elected or adopted into a rotation set.
    The first command prints a stake of at least the bond, and the bond must be at or above the
    minimum self-bond. The second command lists the delegations that the candidate account made.
 
-5. Have the admin key authorise the candidate. The admin key signs an EIP-712 authorisation of this
-   candidate, so that no one can register a key that the candidate did not choose. The registry
-   computes the digest, and the admin key signs the digest as a hash, without the Ethereum message
-   prefix.
+5. Deploy the admin key pair's ML-DSA-65 key into the key store of the vault's verifier. The registry
+   checks the registration's ML-DSA-65 half through the verifier the vault names, and the verifier reads
+   the key's expanded form from that store. Anyone may deploy a key, and a key already stored is left as it
+   is.
+
+   **Changes the live system.** The owner must approve this transaction. It costs about 19.4 million gas.
 
    ```shell
-   DIGEST_REG=$(cast call $REGISTRY 'registrationDigest(address,address)(bytes32)' \
-     $CANDIDATE <admin key address> --rpc-url $RPC)
-   SIG=$(cast wallet sign --no-hash $DIGEST_REG --ledger)
+   PQ_KEY=0x$(jq -r .public_key <admin pq key file> | base64 -d | xxd -p | tr -d '\n')
+   KEY_STORE=$(cast call $(cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC) 'keyStore()(address)' --rpc-url $RPC)
+   cast send $KEY_STORE 'deploy(bytes)' $PQ_KEY --gas-limit 25000000 --rpc-url $RPC --account <candidate>
+   cast call $KEY_STORE 'halves(bytes32)(address,address)' $(cast keccak $PQ_KEY) --rpc-url $RPC
    ```
 
-   `<admin key address>` is the admin key's address. For a keystore instead of a Ledger, replace
-   `--ledger` with `--account <keystore>`. `$SIG` then holds the signature.
+   `<admin pq key file>` is the file `engine admin pq-keygen` wrote. The last command prints two nonzero
+   addresses. If the vault's timelock has since pointed the vault at another verifier, deploy the key into
+   that verifier's store.
 
-   The digest includes the admin key's authorisation nonce, which `authorizationNonce(address)` reads,
-   so a signature registers once: each registration under the key moves the nonce, and a signature made
-   before it, for this or another candidate, is refused. Sign again after any registration under the
-   key, and register soon after signing.
+6. Have both halves of the admin key pair authorise the candidate. Both sign one EIP-712 authorisation,
+   which names this candidate, the admin key's address, its ML-DSA-65 key's id and the key's next
+   authorisation nonce, so that no one can register a key the candidate did not choose, and no ECDSA
+   authorisation can be paired with another ML-DSA-65 key. `engine admin sign-registration` computes
+   the digest for the registry that the configuration names, on its chain, and signs it with both
+   halves, offline:
 
-6. Register the candidacy from the candidate account.
+   ```shell
+   NONCE=$(cast call $REGISTRY 'authorizationNonce(address)(uint256)' <admin key address> --rpc-url $RPC)
+   engine admin --config <config> --ledger --pq-key-file <admin pq key file> \
+     sign-registration --candidate $CANDIDATE --nonce $NONCE
+   ```
+
+   It prints the digest, the admin key's address and ML-DSA-65 key id, `adminPqKey`, `signature` and
+   `pqSignature`. Set `PQ_KEY`, `SIG` and `PQ_SIG` to the last three. For a key file instead of a Ledger,
+   replace `--ledger` with `--key-file <admin key file>`. Check that the printed digest is the registry's:
+
+   ```shell
+   cast call $(cast call $REGISTRY 'registrationCheck()(address)' --rpc-url $RPC) \
+     'registrationDigest(address,address,bytes32)(bytes32)' \
+     $CANDIDATE <admin key address> $(cast keccak $PQ_KEY) --rpc-url $RPC
+   ```
+
+   The digest includes the admin key's authorisation nonce, so a signature registers once: each
+   registration under the key moves the nonce, and a signature made before it, for this or another
+   candidate, is refused. Sign again after any registration under the key, and register soon after
+   signing. A registration needs the registry to follow a vault (`setCustody`), whose verifier it reads.
+
+7. Register the candidacy from the candidate account.
 
    **Changes the live system.** The owner must approve this transaction. It locks the bond.
 
    ```shell
-   cast send $REGISTRY 'register((address,address,uint256,bytes,bytes32,string,string),bytes)' \
-     "(<admin key address>,<enclave>,$BOND,$DIGEST,$CONFIG_HASH,<api hostname>,<handover endpoint>)" \
-     $SIG \
+   cast send $REGISTRY 'register((address,bytes,address,uint256,bytes,bytes32,string,string),bytes,bytes)' \
+     "(<admin key address>,$PQ_KEY,<enclave>,$BOND,$DIGEST,$CONFIG_HASH,<api hostname>,<handover endpoint>)" \
+     $SIG $PQ_SIG \
      --rpc-url $RPC --account <candidate>
    ```
 
@@ -213,22 +240,24 @@ be elected or adopted into a rotation set.
    - `AlreadyRegistered`, when the candidate account already has a candidacy;
    - `BondBelowMinimum`, when the bond is below the minimum self-bond;
    - `AdminKeyTaken`, when another candidate registered the admin key;
-   - `UnauthorizedAdminKey`, when the signature is not the admin key's over this candidate and the key's
-     current nonce;
+   - `AdminPqKeyTaken`, when another candidate registered the ML-DSA-65 key;
+   - `UnauthorizedAdminKey`, when either signature is not the admin key pair's over this candidate, the
+     pair and the key's current nonce, which includes an ML-DSA-65 key the verifier's store does not hold;
+   - `VaultNotSet`, when the registry follows no vault yet;
    - `InvalidEndpoint`, when the hostname or the handover endpoint is not acceptable.
 
-7. Confirm the registration:
+8. Confirm the registration:
 
    ```shell
-   cast call $REGISTRY 'candidateOf(address)((address,address,uint256,bytes32,uint64,string,string))' \
+   cast call $REGISTRY 'candidateOf(address)((address,bytes32,address,uint256,bytes32,uint64,string,string))' \
      $CANDIDATE --rpc-url $RPC
    cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)
    ```
 
-   The first command prints the registration. Its fourth field, the release, equals the hash that
-   the second command prints.
+   The first command prints the registration. Its second field is the ML-DSA-65 key's id, `cast keccak
+   $PQ_KEY`, and its fifth, the release, equals the hash that the second command prints.
 
-8. Have the timelock approve the release for the candidacy, with the pattern in
+9. Have the timelock approve the release for the candidacy, with the pattern in
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
    and this target and data.
 
@@ -255,7 +284,7 @@ be elected or adopted into a rotation set.
 
    The command prints the zero address, or `$CANDIDATE` for a release already approved for it.
 
-9. Confirm that the candidate is eligible:
+10. Confirm that the candidate is eligible:
 
    ```shell
    cast call $REGISTRY 'isEligible(address)(bool)' $CANDIDATE --rpc-url $RPC
@@ -266,7 +295,7 @@ be elected or adopted into a rotation set.
    second command prints, reach the eligibility share of the votes of the listed candidates that a
    close may take by votes.
 
-10. Run a standby, as [Running as a standby](standby.md) describes, so that the candidate is ready
+11. Run a standby, as [Running as a standby](standby.md) describes, so that the candidate is ready
     for a promotion. A candidate that wins an election takes the keys by handover instead, as
     [Take over after an election](#take-over-after-an-election) describes.
 
@@ -345,7 +374,7 @@ installs the first one, and the vault names it once rotation is on. If the two r
 release, and the running trading server's keys no longer open on a restart, which raises
 `release_superseded`.
 
-1. Register the initial operator as a candidate, with steps 2 to 9 of
+1. Register the initial operator as a candidate, with steps 2 to 10 of
    [Stand for election](#stand-for-election). Use the admin key's own address as the candidate
    account, because the initial operator's candidate identity is its admin key. Register its real
    hostname and handover endpoint, and the release that the vault names now, which the timelock
@@ -362,11 +391,11 @@ release, and the running trading server's keys no longer open on a restart, whic
 3. Confirm that the registry and the vault name the same release:
 
    ```shell
-   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    ```
 
-   The third field of the first command's output equals the second command's output.
+   The fourth field of the first command's output, the release, equals the second command's output.
 
 4. Once an election exists, confirm that the registry records the incumbent's endpoint:
 
@@ -414,15 +443,15 @@ order of events.
 2. Read the pending election:
 
    ```shell
-   cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,uint64,bool))' \
+   cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,bytes32,uint64,bool))' \
      --rpc-url $RPC
    ```
 
-   The output gives the epoch, the candidate, its admin key, its release, `effectiveAt`, and whether
-   the election is a liveness promotion. The election takes effect after the seven-day notice plus
-   the finality margin of one day. When the engine mirrors the election, the incumbent's trading
-   server raises `operator_elected`, a Warning. The engine applies your admin key from
-   `effectiveAt`, and the vault names your release from then.
+   The output gives the epoch, the candidate, its admin key, its ML-DSA-65 key's id, its release,
+   `effectiveAt`, and whether the election is a liveness promotion. The election takes effect after the
+   seven-day notice plus the finality margin of one day. When the engine mirrors the election, the
+   incumbent's trading server raises `operator_elected`, a Warning. The engine applies your admin key
+   pair from `effectiveAt`, and the vault names your release from then.
 
 3. Prepare your trading server's data disk before `effectiveAt`. The disk holds `config.toml`, which
    is the approved release's configuration, byte for byte. In it, `mirrors` under
@@ -547,7 +576,7 @@ In these steps the running release is `A` and the new release is `B`.
    hostname and the handover endpoint you registered. The registry has no call that changes them
    while you are the operator, so `B` serves them once `A` has powered off.
 
-2. Have the timelock approve `B` for your candidacy, as step 8 of
+2. Have the timelock approve `B` for your candidacy, as step 9 of
    [Stand for election](#stand-for-election) does, with `B`'s digest and configuration hash.
 
    **Changes the live system.** The owner must approve this contract call.
@@ -578,12 +607,12 @@ In these steps the running release is `A` and the new release is `B`.
 4. Confirm that the registry and the vault name `B`:
 
    ```shell
-   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)
    ```
 
-   The third field of the first output and the second output both equal the third output.
+   The fourth field of the first output, the release, and the second output both equal the third output.
 
 5. Fold the change into the vault's generation. Anyone may send this transaction. `B` reads the fold
    at finality, waits up to a minute for it, and then refuses to start. `A` hands over no keys until

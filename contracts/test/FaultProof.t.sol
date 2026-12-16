@@ -116,7 +116,7 @@ contract FaultProofTest is LivenessTest {
         faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 1));
         // A release move adds a revision in a new generation; a head of the first names index 0, not 1.
         _moveRelease(alice, 200, 0);
-        (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, a.position);
+        (, OperatorSchedule.Revision[] memory revisions) = _assignmentOf(turn, a.position);
         assertEq(revisions.length, 2);
         vm.expectRevert(refused);
         faults.prove(epoch, _ev(a, sigA), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 1));
@@ -140,7 +140,7 @@ contract FaultProofTest is LivenessTest {
             _moveRelease(alice, 200, i);
         }
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
-        (, OperatorSchedule.Revision[] memory revisions) = schedule.assignmentOf(turn, a.position);
+        (, OperatorSchedule.Revision[] memory revisions) = _assignmentOf(turn, a.position);
         assertEq(revisions.length, 301);
         assertEq(revisions[300].generation, a.generation);
         bytes memory sigA = _sign(a, _signerKey());

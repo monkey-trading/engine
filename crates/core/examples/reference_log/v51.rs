@@ -31,6 +31,7 @@ pub(crate) fn session(h: &mut Harness) {
         .map(|(i, weight)| SetMember {
             candidate: MEMBERS[i],
             admin_key: Client::new(MEMBER_SEEDS[i]).account,
+            admin_pq_key_id: None,
             weight: TokenUnits(weight),
         })
         .collect();

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, B256};
 use alloy::sol;
 use anyhow::{Context, ensure};
 use engine_core::turns::TURN_MS;
@@ -30,10 +30,10 @@ sol! {
     function releaseGeneration() external view returns (uint64);
     function syncedRelease() external view returns (bytes32);
     function rotationEnabled() external view returns (bool);
-    function namedOperator() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+    function namedOperator() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
 }
 
-/// A turn the finalised schedule names, as an admission decides by it: its member, the admin key and
+/// A turn the finalised schedule names, as an admission decides by it: its member, the admin key pair and
 /// release the member's candidacy registers, and the generation and set the draw fixed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TurnFacts {
@@ -41,6 +41,8 @@ pub(crate) struct TurnFacts {
     pub boundary: Millis,
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key.
+    pub admin_pq_key_id: B256,
     pub release: [u8; 32],
     pub generation: u64,
     pub set: u32,
@@ -62,10 +64,12 @@ pub(crate) struct Held {
     pub named: Option<Named>,
 }
 
-/// The operator the registry names for the vault: the admin key that answers for its release.
+/// The operator the registry names for the vault: the admin key pair that answers for its release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
     pub admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key.
+    pub admin_pq_key_id: B256,
     pub release: [u8; 32],
 }
 
@@ -135,6 +139,7 @@ impl From<&ScheduledTurn> for TurnFacts {
             boundary: turn.boundary,
             candidate: turn.candidate,
             admin_key: turn.admin_key,
+            admin_pq_key_id: turn.admin_pq_key_id,
             release: turn.release,
             generation: turn.generation,
             set: turn.set,
@@ -244,7 +249,11 @@ pub(crate) async fn held_at(block: &impl AgreedBlock, vault: Address, now_ms: Op
         call(block, "handover_rotation", registry, rotationEnabledCall {}),
         call(block, "handover_named_operator", registry, namedOperatorCall {}),
     )?;
-    let named = Named { admin_key: AccountId(named.adminKey.0.0), release: named.release.0 };
+    let named = Named {
+        admin_key: AccountId(named.adminKey.0.0),
+        admin_pq_key_id: named.adminPqKeyId,
+        release: named.release.0,
+    };
     let current = CurrentRelease { id: current.0, generation };
     Ok(Held { current, synced: synced.0, turn, rotation, named: Some(named) })
 }
@@ -306,6 +315,7 @@ async fn turn_at(block: &impl AgreedBlock, registry: Address, now_ms: Millis) ->
         boundary,
         candidate: AccountId(drawn.candidate.0.0),
         admin_key: AccountId(member.adminKey.0.0),
+        admin_pq_key_id: member.adminPqKeyId,
         release: member.release.0,
         generation: drawn.generation,
         set: drawn.setId,

@@ -65,9 +65,9 @@ sol! {
     function pendingElection()
         external
         view
-        returns (uint64 epoch, address candidate, address adminKey, bytes32 release, uint64 effectiveAt);
-    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
-    function namedOperator() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+        returns (uint64 epoch, address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 effectiveAt);
+    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
+    function namedOperator() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
     function pendingPromotion() external view returns (bool);
     // A struct return with dynamic members is offset-prefixed on the wire; a named struct return
     // decodes it, a flat tuple does not.
@@ -80,6 +80,7 @@ sol! {
     function handoverSource() external view returns (HandoverSourceReturn memory source);
     struct CandidateReturn {
         address adminKey;
+        bytes32 adminPqKeyId;
         address enclave;
         uint256 bond;
         bytes32 release;

@@ -183,6 +183,7 @@ async fn the_run_loop_withdraws_a_check_once_the_turns_end() {
     let installation = engine_core::election::RegistryInstallation {
         candidate: AccountId([0xc9; 20]),
         admin_key: AccountId([0xd9; 20]),
+        admin_pq_key_id: None,
         block: 16,
         chain_ref: "0x06:0".into(),
     };

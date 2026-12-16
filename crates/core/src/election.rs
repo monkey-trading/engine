@@ -47,6 +47,11 @@
 //! operator was seated by no election, so the operator's share credits its key's address, as for
 //! any operator no election installed.
 //!
+//! From `V111` an election and an installation name the admin key's pair: its address and its ML-DSA-65 key's id,
+//! which the pending rotation carries and the operator in effect takes when it hands over
+//! (`operator_bounds::rotation`). An election naming the pair in effect moves no key, and one naming the address in
+//! effect with another id moves the ML-DSA-65 key alone. Before `V111` a mirror's id is set aside.
+//!
 //! #359 §8's registry path for the operator to change its own key is not built yet; the decision
 //! recorded for it: the change takes the same seven-day notice, each change waits the full notice,
 //! and it neither resets nor holds an open election — the mirrored election stands, and where the
@@ -55,12 +60,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Operator;
+use crate::eip712::B256;
 use crate::engine::Engine;
 use crate::event::Event;
 use crate::operator_bounds::{NOTICE_MS, PendingRotation};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 
+mod mirror;
+mod pairs;
 mod waiting;
 
 /// The registry as the engine mirrors it: whether rotation is on, the last election, the election a
@@ -103,6 +111,9 @@ pub struct OperatorElection {
 pub struct InstalledOperator {
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// From `V111`, the id of the admin key's ML-DSA-65 key; left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// When the key takes effect in sequenced time: seven days after the installation was logged.
     pub effective_at: Millis,
 }
@@ -126,6 +137,9 @@ pub struct Election {
     pub candidate: AccountId,
     /// The key that signs admin commands from `effective_at`.
     pub admin_key: AccountId,
+    /// From `V111`, the id of the admin key's ML-DSA-65 key; left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// When the key takes effect in sequenced time: the registry's effective time, or seven days
     /// after the election was logged when that is later.
     pub effective_at: Millis,
@@ -144,6 +158,10 @@ pub struct RegistryElection {
     pub epoch: u64,
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
+    /// set aside before `V111`, and left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// The registry's effective time, in milliseconds.
     pub effective_at: Millis,
     /// The finalised Ethereum block the event was mirrored from.
@@ -158,6 +176,10 @@ pub struct RegistryElection {
 pub struct RegistryInstallation {
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
+    /// set aside before `V111`, and left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// The finalised Ethereum block the event was mirrored from.
     pub block: u64,
     /// `<tx hash>:<log index>`, credited once.
@@ -217,7 +239,7 @@ impl Engine {
         if election_cancelled {
             let last = self.operator_election.last.as_mut().expect("checked above");
             last.cancelled = true;
-            let elected = PendingRotation { address: last.admin_key, effective_at: last.effective_at, pq_key_id: None };
+            let elected = last.pending_rotation();
             if self.operator_bounds.rotation == Some(elected) {
                 self.operator_bounds.rotation = None;
             }
@@ -225,12 +247,8 @@ impl Engine {
             // superseded is its operator again: restore the handover it interrupted.
             if let Some(prior) = self.operator_election.prior.take() {
                 self.operator_election.last = Some(prior);
-                let operator = self.operator.expect("checked above").address;
-                self.operator_bounds.rotation = (prior.admin_key != operator).then_some(PendingRotation {
-                    address: prior.admin_key,
-                    effective_at: prior.effective_at,
-                    pq_key_id: None,
-                });
+                self.operator_bounds.rotation =
+                    (!self.names_operator(prior.admin_key, prior.admin_pq_key_id)).then_some(prior.pending_rotation());
             } else if let Some(waited) = self.operator_election.waiting.pop() {
                 // From `V88` the election the cancelled one waited behind is the last again; the
                 // pending handover stays the first waiting election's, or this one's if it was alone.
@@ -248,7 +266,9 @@ impl Engine {
     /// (`settle_operator_candidate`). From `V51` an election is refused once the log holds a
     /// rotation set (`turns`).
     pub(crate) fn elect_operator(&mut self, election: &RegistryElection, events: &mut Vec<Event>) {
-        let RegistryElection { epoch, candidate, admin_key, effective_at, block, ref chain_ref } = *election;
+        let RegistryElection { epoch, candidate, admin_key, admin_pq_key_id, effective_at, block, ref chain_ref } =
+            *election;
+        let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
             if !self.operator_election.rotation_enabled {
@@ -257,7 +277,7 @@ impl Engine {
                 Some("no operator is recorded".into())
             } else if self.protocol_version >= ProtocolVersion::V51 && !self.daily_turns.sets.is_empty() {
                 Some("an election from a registry whose schedule adopts rotation sets".into())
-            } else if candidate == zero || admin_key == zero {
+            } else if candidate == zero || admin_key == zero || admin_pq_key_id == Some(B256::ZERO) {
                 Some("an election names a nonzero candidate and key".into())
             } else if self.operator_election.last.is_some_and(|last| epoch <= last.epoch) {
                 Some(format!("election epoch {epoch} is not after the last one"))
@@ -274,7 +294,15 @@ impl Engine {
         self.credit_registry_mirror(chain_ref, block);
         let registry_effective_at = effective_at;
         let effective_at = effective_at.max(self.now + NOTICE_MS);
-        let operator = self.operator.expect("checked above").address;
+        let elected = Election {
+            epoch,
+            candidate,
+            admin_key,
+            admin_pq_key_id,
+            effective_at,
+            registry_effective_at,
+            cancelled: false,
+        };
         // A successor a catch-up mirrors before this one took effect supersedes it; keep it so
         // cancelling the successor restores it, as the registry then names it again. Before `V47`
         // only a waiting handover counts; from it, so does an election naming the key in effect, which
@@ -294,15 +322,11 @@ impl Engine {
             self.operator_election.prior = None;
         } else {
             self.operator_election.prior = predecessor;
-            self.operator_bounds.rotation = (admin_key != operator).then_some(PendingRotation {
-                address: admin_key,
-                effective_at,
-                pq_key_id: None,
-            });
+            self.operator_bounds.rotation =
+                (!self.names_operator(admin_key, admin_pq_key_id)).then_some(elected.pending_rotation());
         }
-        self.operator_election.last =
-            Some(Election { epoch, candidate, admin_key, effective_at, registry_effective_at, cancelled: false });
-        events.push(Event::OperatorElected { epoch, candidate, admin_key, effective_at });
+        self.operator_election.last = Some(elected);
+        events.push(Event::OperatorElected { epoch, candidate, admin_key, admin_pq_key_id, effective_at });
     }
 
     /// Mirrors the registry's `OperatorInstalled` event: records the installation, and from `V48` a
@@ -310,7 +334,8 @@ impl Engine {
     /// rotation. The registry installs at once, behind the timelock's delay, so the handover takes
     /// effect seven days after it is logged and waits no finalised frontier.
     pub(crate) fn install_operator(&mut self, installation: &RegistryInstallation, events: &mut Vec<Event>) {
-        let RegistryInstallation { candidate, admin_key, block, ref chain_ref } = *installation;
+        let RegistryInstallation { candidate, admin_key, admin_pq_key_id, block, ref chain_ref } = *installation;
+        let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
             if self.protocol_version < ProtocolVersion::V48 {
@@ -319,7 +344,7 @@ impl Engine {
                 Some("an installation while rotation is on".into())
             } else if self.operator.is_none() {
                 Some("no operator is recorded".into())
-            } else if candidate == zero || admin_key == zero {
+            } else if candidate == zero || admin_key == zero || admin_pq_key_id == Some(B256::ZERO) {
                 Some("an installation names a nonzero candidate and key".into())
             } else {
                 None
@@ -331,7 +356,6 @@ impl Engine {
         }
         self.credit_registry_mirror(chain_ref, block);
         let effective_at = self.now + NOTICE_MS;
-        let operator = self.operator.expect("checked above").address;
         // The installation supersedes the elections the mirror retains. A later election's
         // cancellation restores only what the registry still names, so a superseded election's
         // handover must not come back, nor its candidate seat the operator's share once the
@@ -343,14 +367,15 @@ impl Engine {
         self.operator_election.prior = None;
         self.operator_election.waiting.clear();
         self.operator_election.seated = None;
-        self.operator_election.installed = Some(InstalledOperator { candidate, admin_key, effective_at });
+        self.operator_election.installed =
+            Some(InstalledOperator { candidate, admin_key, admin_pq_key_id, effective_at });
         // From `V51` the registry names the installed operator over the last turn.
         if self.protocol_version >= ProtocolVersion::V51 {
             self.end_turns();
         }
-        self.operator_bounds.rotation =
-            (admin_key != operator).then_some(PendingRotation { address: admin_key, effective_at, pq_key_id: None });
-        events.push(Event::OperatorInstalled { candidate, admin_key, effective_at });
+        let rotation = PendingRotation { address: admin_key, effective_at, pq_key_id: admin_pq_key_id };
+        self.operator_bounds.rotation = (!self.names_operator(admin_key, admin_pq_key_id)).then_some(rotation);
+        events.push(Event::OperatorInstalled { candidate, admin_key, admin_pq_key_id, effective_at });
     }
 
     /// The pending rotation that hands over before a command stamped `ts`: its time has come and,
@@ -374,7 +399,7 @@ impl Engine {
         let turn = self.due_turn(ts).map(|turn| PendingRotation {
             address: turn.admin_key,
             effective_at: turn.applies_at,
-            pq_key_id: None,
+            pq_key_id: turn.admin_pq_key_id,
         });
         turn.or_else(|| self.due_rotation(ts))
     }
@@ -399,10 +424,9 @@ impl Engine {
             return;
         }
         let Some(last) = self.operator_election.last.filter(|last| !last.cancelled) else { return };
-        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address is refused,
-        // and its candidate takes no seat.
-        let refused = self.refuses_address_only_handovers()
-            && self.operator.is_some_and(|operator| operator.address != last.admin_key);
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address alone is
+        // refused, and its candidate takes no seat.
+        let refused = self.refuses_handover_to(last.admin_key, last.admin_pq_key_id);
         if self.has_taken_effect(&last) && !refused {
             let seated = SeatedCandidate { candidate: last.candidate, admin_key: last.admin_key };
             self.operator_election.seated = Some(seated);
@@ -446,19 +470,13 @@ impl Engine {
 
     /// The election `rotation` hands over to: the last, not cancelled, or from `V88` a waiting one.
     pub(crate) fn election_of(&self, rotation: PendingRotation) -> Option<Election> {
-        let names = |election: &Election| {
-            !election.cancelled
-                && election.admin_key == rotation.address
-                && election.effective_at == rotation.effective_at
-        };
+        let names = |election: &Election| !election.cancelled && election.pending_rotation() == rotation;
         self.operator_election.waiting.iter().copied().find(names).or(self.operator_election.last.filter(names))
     }
 
     /// Whether `rotation` is the one the last installation recorded.
     pub(crate) fn is_installed(&self, rotation: PendingRotation) -> bool {
-        self.operator_election.installed.is_some_and(|installed| {
-            installed.admin_key == rotation.address && installed.effective_at == rotation.effective_at
-        })
+        self.operator_election.installed.is_some_and(|installed| installed.pending_rotation() == rotation)
     }
 
     /// Whether elections, or from `V51` daily turns, move the operator key, which refuses
@@ -466,33 +484,5 @@ impl Engine {
     /// turns off, as the registry's `rotationEnabled()` says, until an installation ends them.
     pub fn rotation_by_election(&self) -> bool {
         self.operator_election.rotation_enabled || self.turns_run()
-    }
-
-    /// Why a registry mirror under `chain_ref`, from `block`, cannot apply, if it cannot: from `V92` a block at
-    /// or below the carried frontier among the reasons, and from `V93` any block while a carried genesis's stakes
-    /// are mirrored again.
-    pub(crate) fn registry_mirror_refusal(&self, chain_ref: &str, block: u64) -> Option<String> {
-        if self.protocol_version < ProtocolVersion::V37 {
-            Some(format!("operator elections need protocol {:?}", ProtocolVersion::V37))
-        } else if self.staking.is_none() {
-            Some("staking is not initialised".into())
-        } else if self.staking_refs.contains(chain_ref) {
-            Some(format!("chain reference {chain_ref} is already mirrored"))
-        } else if self.remirroring() {
-            // From `V93` the blocks a carried genesis mirrors again are the source's, whose registry state it left.
-            Some("no registry event mirrors while the carried stakes are mirrored again".into())
-        } else {
-            self.carried_frontier_covering(block)
-                .map(|through| format!("block {block} is at or below the carried staking frontier at block {through}"))
-        }
-    }
-
-    /// Credits a registry mirror once under `chain_ref`, advancing the staking mirror's frontier to
-    /// `block`.
-    pub(crate) fn credit_registry_mirror(&mut self, chain_ref: &str, block: u64) {
-        self.staking_refs.insert(chain_ref.to_owned());
-        // Checked by `registry_mirror_refusal`.
-        let staking = self.staking.as_mut().expect("staking is initialised");
-        staking.mirrored_through = Some(staking.mirrored_through.map_or(block, |frontier| frontier.max(block)));
     }
 }

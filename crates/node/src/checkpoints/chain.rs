@@ -1,6 +1,6 @@
 //! Chain access the checkpoint worker reads and posts through.
 
-use alloy::primitives::U256;
+use alloy::primitives::{B256, U256};
 use anyhow::{Context, ensure};
 use engine_core::types::{AccountId, Millis};
 use engine_core::{Engine, Fixed};
@@ -53,6 +53,8 @@ pub(crate) struct ScheduledTurn {
     pub boundary: Millis,
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// The PQ key id of the admin key's ML-DSA-65 key, as the member's candidacy registers it beside the address.
+    pub admin_pq_key_id: B256,
     pub release: [u8; 32],
     pub generation: u64,
     /// The rotation set the turn was drawn from.

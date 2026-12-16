@@ -69,6 +69,7 @@ fn drawn(turn: u64, member: u8, source: Option<HandoverSource>) -> ScheduledTurn
         boundary: engine_core::turns::boundary(turn).unwrap(),
         candidate: AccountId([member; 20]),
         admin_key: AccountId([member + 0x10; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [member; 32],
         generation: turn,
         set: 1,

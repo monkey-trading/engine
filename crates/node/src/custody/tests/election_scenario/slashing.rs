@@ -31,6 +31,7 @@ use crate::tee::EnclaveKey;
 
 sol! {
     function setCustody(address vault_, address schedule_) external;
+    function pqVerifier() external view returns (address);
     function name(address account, bool named) external;
     function reserve(address account, uint256 amount) external returns (uint256);
     function release(address account, uint256 amount) external;
@@ -60,7 +61,7 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     let key_b = SigningKey::from_slice(&[0x56; 32]).unwrap();
     let trader_key = SigningKey::from_slice(&hex::decode(TRADER_KEY).unwrap()).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(&enclave, address(&deployer)).await;
+    let mut chain = Chain::start(&enclave, &deployer).await;
     chain.hybrid_operator = true;
     let mut node = Node::start_posting_checkpoints(&chain, enclave).await;
     assert_eq!(node.query(|e| e.protocol_version()).await, ProtocolVersion::LATEST);
@@ -80,8 +81,10 @@ async fn dev_scenario_a_dispute_contract_slashes_stake_and_the_engine_follows() 
     .await;
 
     // 2. The registry follows a stand-in vault, which names a test dispute contract: the alpha's vault names none.
-    let stand_in =
-        deploy(&chain.provider, owner, "DisputeVaultStandIn.sol/DisputeVaultStandIn.json", &owner.abi_encode()).await;
+    // It names the vault's ML-DSA-65 verifier, which a registration's second half is checked through.
+    let verifier: Address = chain.view(chain.vault, pqVerifierCall {}).await;
+    let args = (owner, verifier).abi_encode_params();
+    let stand_in = deploy(&chain.provider, owner, "DisputeVaultStandIn.sol/DisputeVaultStandIn.json", &args).await;
     let dispute = deploy(&chain.provider, owner, "TestDispute.sol/TestDispute.json", &chain.staking.abi_encode()).await;
     chain.govern(vec![setCustodyCall { vault_: stand_in, schedule_: Address::ZERO }.abi_encode()]).await;
     chain.send(owner, stand_in, nameCall { account: dispute, named: true }.abi_encode()).await;

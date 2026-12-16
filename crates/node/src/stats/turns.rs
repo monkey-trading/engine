@@ -24,6 +24,9 @@ pub(crate) struct TurnRecord {
     pub reason: TurnReason,
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// From `V111`, the PQ key id of the admin key's ML-DSA-65 key, as the turn's set named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// The seq and sequenced time of the command that mirrored it.
     pub assigned_seq: u64,
     pub assigned_ms: Millis,
@@ -56,6 +59,7 @@ impl TurnHistory {
                 reason,
                 candidate,
                 admin_key,
+                admin_pq_key_id: None,
                 assigned_seq: seq,
                 assigned_ms: ts,
                 applies_at,
@@ -65,8 +69,9 @@ impl TurnHistory {
                 release: None,
             };
             match event {
-                Event::TurnAssigned { turn, position, reason, candidate, admin_key, applies_at } => {
-                    self.push(record(*turn, *position, *reason, *candidate, *admin_key, Some(*applies_at), None))
+                Event::TurnAssigned { turn, position, reason, candidate, admin_key, admin_pq_key_id, applies_at } => {
+                    let assigned = record(*turn, *position, *reason, *candidate, *admin_key, Some(*applies_at), None);
+                    self.push(TurnRecord { admin_pq_key_id: *admin_pq_key_id, ..assigned })
                 }
                 // A turn refused when it comes due, from `V108`, was recorded as accepted at its mirror: that record
                 // is the one refused. One refused at its mirror is a record of its own.
@@ -170,6 +175,7 @@ mod tests {
             reason,
             candidate: MEMBER,
             admin_key: KEY,
+            admin_pq_key_id: None,
             applies_at: 1_000 * turn as i64,
         }
     }

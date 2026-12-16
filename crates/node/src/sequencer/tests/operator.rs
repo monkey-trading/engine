@@ -149,6 +149,7 @@ fn a_key_installed_again_is_a_new_seating() {
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };
@@ -185,6 +186,7 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                 epoch: 1,
                 candidate: AccountId([0xc1; 20]),
                 admin_key: next,
+                admin_pq_key_id: None,
                 effective_at: clock.now_ms() + NOTICE_MS,
                 block: 12,
                 chain_ref: "0x0b:0".into(),
@@ -235,6 +237,7 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: first,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };

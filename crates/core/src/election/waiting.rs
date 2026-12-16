@@ -1,8 +1,11 @@
 //! From `V88`, the elections waiting behind the last: each takes effect in turn at its own time, as the
 //! registry seated it on chain before it elected the next, and the pending handover is always the first
 //! one's. A command after several of their times takes the latest one's key at once, before any turn
-//! hands over, as a single pending rotation would.
+//! hands over, as a single pending rotation would. Once the operator's ML-DSA-65 key id is recorded (`V108`), they
+//! are taken in turn instead, each naming another address alone refused and each naming a pair (`V111`) handing
+//! over, so a command after several of their times takes the last pair that one of them hands over.
 
+use crate::auth::Operator;
 use crate::election::{Election, SeatedCandidate};
 use crate::engine::Engine;
 use crate::event::Event;
@@ -14,18 +17,22 @@ impl Engine {
     /// latest election in turn, the last included, whose time has come by `ts` and whose registry time
     /// the staking mirror's finalised frontier has reached, or `Some(None)` when that key is the one in
     /// effect. `None` while no waiting election's time has come, so `due_rotation` reads the pending
-    /// rotation as before `V88`.
+    /// rotation as before `V88`. Once the operator's ML-DSA-65 key id is recorded, the pair those elections
+    /// leave in effect taken in turn (`due_elections_in_turn`), at the latest one's time.
     pub(crate) fn due_waiting_key(&self, ts: Millis) -> Option<Option<PendingRotation>> {
         let due = |election: &&Election| self.taken_effect_by(election, ts);
         self.operator_election.waiting.first().filter(due)?;
         let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
         let latest = elections.filter(|election| !election.cancelled).take_while(due).last()?;
-        let operator = self.operator.map(|operator| operator.address);
-        Some((operator != Some(latest.admin_key)).then_some(PendingRotation {
-            address: latest.admin_key,
-            effective_at: latest.effective_at,
-            pq_key_id: None,
-        }))
+        if self.refuses_address_only_handovers() {
+            let operator = self.operator?;
+            let (left, _) = self.due_elections_in_turn(ts);
+            let moved = (left.address, left.pq_key_id) != (operator.address, operator.pq_key_id);
+            let rotation =
+                PendingRotation { address: left.address, effective_at: latest.effective_at, pq_key_id: left.pq_key_id };
+            return Some(moved.then_some(rotation));
+        }
+        Some((!self.names_operator(latest.admin_key, latest.admin_pq_key_id)).then_some(latest.pending_rotation()))
     }
 
     /// Seats each waiting election whose time has come by `ts`, in turn, once `apply_due_rotation` has
@@ -37,41 +44,56 @@ impl Engine {
         if taken == 0 {
             return;
         }
-        let operator = self.operator.expect("an election is recorded beside an operator");
-        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address was refused
-        // when its time came (`refused_due_elections`): its candidate takes no seat, and it is not handed over to again.
-        let refusing = self.refuses_address_only_handovers();
-        let refused = |election: &Election| refusing && election.admin_key != operator.address;
-        if let Some(seated) = waiting[..taken].iter().rev().find(|election| !refused(election)) {
+        // From `V108`, once the operator's ML-DSA-65 key id is recorded, an election naming another address alone was
+        // refused when its time came (`due_elections_in_turn`): its candidate takes no seat, and it is not handed over
+        // to again.
+        let refused = |election: &Election| self.refuses_handover_to(election.admin_key, election.admin_pq_key_id);
+        let seated = waiting[..taken].iter().rev().find(|election| !refused(election)).copied();
+        if let Some(seated) = seated {
             self.operator_election.seated =
                 Some(SeatedCandidate { candidate: seated.candidate, admin_key: seated.admin_key });
         }
         self.operator_election.waiting = self.operator_election.waiting.split_off(taken);
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
-        let refused = |next: &Election| refused(next) && self.taken_effect_by(next, ts);
+        let refused = |next: &Election| {
+            self.refuses_handover_to(next.admin_key, next.admin_pq_key_id) && self.taken_effect_by(next, ts)
+        };
         self.operator_bounds.rotation = next
-            .filter(|next| !next.cancelled && next.admin_key != operator.address && !refused(next))
-            .map(|next| PendingRotation { address: next.admin_key, effective_at: next.effective_at, pq_key_id: None });
+            .filter(|next| {
+                !next.cancelled && !self.names_operator(next.admin_key, next.admin_pq_key_id) && !refused(next)
+            })
+            .map(|next| next.pending_rotation());
     }
 
-    /// The refusals of the elections whose time has come by `ts`, the waiting ones in turn and the last behind them,
-    /// that name another address than the operator's: once its ML-DSA-65 key id is recorded none hands the key over.
-    pub(crate) fn refused_due_elections(&self, ts: Millis) -> Vec<Event> {
-        let operator = self.operator.map(|operator| operator.address);
+    /// The elections whose time has come by `ts`, the waiting ones and the last behind them, taken in turn once the
+    /// operator's ML-DSA-65 key id is recorded: the pair they leave in effect, and the refusals of those that name
+    /// another address than the pair in effect at their time and no ML-DSA-65 key id, which hand nothing over. One
+    /// naming a pair (`V111`) hands it over.
+    pub(crate) fn due_elections_in_turn(&self, ts: Millis) -> (Operator, Vec<Event>) {
+        let mut operator = self.operator.expect("an election is recorded beside an operator");
         let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
         let due =
             elections.filter(|election| !election.cancelled).take_while(|election| self.taken_effect_by(election, ts));
-        due.filter(|election| Some(election.admin_key) != operator).map(election_refused).collect()
+        let mut refusals = Vec::new();
+        for election in due {
+            match election.admin_pq_key_id {
+                Some(id) => (operator.address, operator.pq_key_id) = (election.admin_key, Some(id)),
+                None if election.admin_key != operator.address => refusals.push(election_refused(election)),
+                None => {}
+            }
+        }
+        (operator, refusals)
     }
 
     /// Whether an election governs the operator key: one handing it over, as the pending rotation is
     /// its, or, not cancelled, one whose key is the one in effect. From `V88` a waiting election
     /// counts as the last does.
     pub fn election_governs_key(&self) -> bool {
-        let operator = self.operator.map(|operator| operator.address);
         let elections = self.operator_election.waiting.iter().chain(self.operator_election.last.iter());
         self.operator_bounds.rotation.is_some_and(|rotation| self.is_elected(rotation))
-            || elections.filter(|election| !election.cancelled).any(|election| Some(election.admin_key) == operator)
+            || elections
+                .filter(|election| !election.cancelled)
+                .any(|election| self.names_operator(election.admin_key, election.admin_pq_key_id))
     }
 
     /// The keys of the elections still to take effect while any waits (`V88`): each waiting election's and

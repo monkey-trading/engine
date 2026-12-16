@@ -1,7 +1,7 @@
 //! Why a turn is refused: at its mirror, a key no set gave notice of or a turn already over; and when it comes due,
 //! once the log records the operator's ML-DSA-65 key id (`V108`), a turn naming another admin key, which carries no
-//! ML-DSA-65 key id, which keeps the key in effect and its id. Turns due together are each taken, or refused, in turn
-//! order.
+//! ML-DSA-65 key id, which keeps the key in effect and its id. From `V111` a turn carries its set's pair, which hands
+//! over. Turns due together are each taken, or refused, in turn order.
 
 use crate::engine::Engine;
 use crate::event::Event;
@@ -11,27 +11,33 @@ use crate::types::{AccountId, Millis};
 
 impl Engine {
     /// From `V108`, once the operator's ML-DSA-65 key id is recorded, takes each due turn up to `due`, the latest, in
-    /// turn order, as each would have been taken at its own time: one naming the operator's address takes effect, the
-    /// pair kept, and one naming another is refused (`refuse_due_turn`), each with its own event. The assignments up
-    /// to `due` are then dropped.
+    /// turn order, as each would have been taken at its own time: one naming the operator's address alone takes
+    /// effect, the pair kept, one naming another address alone is refused (`refuse_due_turn`), each with its own
+    /// event, and from `V111` one naming a pair takes effect with it. The assignments up to `due` are then dropped.
     pub(super) fn apply_due_turns_keeping_the_pair(
         &mut self,
         due: TurnAssignment,
         ts: Millis,
         events: &mut Vec<Event>,
     ) {
-        // `V8` on always records an operator, and `V51` is later.
-        let own = self.operator.expect("V51 records an operator").address;
         let assigned = self.daily_turns.assigned.range(..=due.turn).map(|(_, assigned)| *assigned);
         let due_turns: Vec<TurnAssignment> = assigned.filter(|assigned| assigned.applies_at <= ts).collect();
         for turn in due_turns {
-            if turn.admin_key == own {
-                self.daily_turns.in_effect = Some(turn);
-                // A turn in effect supersedes the refused ones before it.
-                self.daily_turns.refused.retain(|refused, _| *refused >= turn.turn);
-            } else {
+            if self.refuses_handover_to(turn.admin_key, turn.admin_pq_key_id) {
                 self.refuse_due_turn(turn, events);
+                continue;
             }
+            // `V8` on always records an operator, and `V51` is later.
+            let operator = self.operator.as_mut().expect("V51 records an operator");
+            if let Some(id) =
+                turn.admin_pq_key_id.filter(|id| (turn.admin_key, Some(*id)) != (operator.address, operator.pq_key_id))
+            {
+                (operator.address, operator.pq_key_id) = (turn.admin_key, Some(id));
+                self.operator_bounds.rotations += 1;
+            }
+            self.daily_turns.in_effect = Some(turn);
+            // A turn in effect supersedes the refused ones before it.
+            self.daily_turns.refused.retain(|refused, _| *refused >= turn.turn);
         }
         self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);
     }

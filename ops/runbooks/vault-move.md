@@ -88,6 +88,7 @@ export VOTE=0x...              # the launch ParameterVote: custody.evm.staking.r
 export FAULT_PROOF=0x...       # the launch FaultProof: custody.evm.staking.registry.fault_proof.contract
 export CANDIDATE=0x...         # the launch operator's candidate account
 export ADMIN_KEY=0x...         # the launch operator's admin key: operator.public_key's address
+export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
 export DIGEST=0x...            # the launch release's launch measurement
 export CONFIG_HASH=0x...       # the launch release's configuration hash
 ```
@@ -159,19 +160,9 @@ curl -sf $ALPHA_API/v1/benchmarks | jq -r .protocol_version
 
 The command prints `v90`, or a later version.
 
-The release must also be built from a commit before the vault's signer pair, one whose tree holds
-no `contracts/src/PqVerifier.sol`. The alpha vault predates the pair. A release with the pair reads
-the vault's `signerPqAtEpoch` at a start, which the alpha vault lacks, so the start fails. A release
-with the pair that takes the keys by a handover starts, but posts checkpoints with an ML-DSA
-signature, which the alpha vault refuses, so checkpoints and withdrawals stop. Check the release's
-commit from a checkout that holds it:
-
-```shell
-COMMIT=$(git rev-parse --verify '<release commit>^{commit}') && if git cat-file -e "${COMMIT}:contracts/src/PqVerifier.sol" 2>/dev/null; then echo has-the-pair; else echo before-the-pair; fi
-```
-
-The command prints `before-the-pair`. If it prints `has-the-pair`, or an error for a commit the
-checkout does not hold, do not move the alpha to that release.
+The alpha deploys and runs a release at or after the one that names the registry's admin key pairs
+(`V111`), with the hybrid vault, registry and schedule: the registry is kept for the launch, so the
+alpha's is the launch's.
 
 **Changes the live system.** The owner approves each release, and the multisig signs the timelock's
 approvals.
@@ -307,7 +298,7 @@ reverts with `SignerLive` until the alpha's signer is retired.
 ```shell
 TARGETS="[$REGISTRY,$VAULT,$MINTER,$REGISTRY]"
 VALUES="[0,0,0,0]"
-PAYLOADS="[$(cast calldata 'setCustody(address,address)' $VAULT $SCHEDULE),$(cast calldata 'setRegistry(address)' $REGISTRY),$(cast calldata 'setVault(address)' $VAULT),$(cast calldata 'installOperator(address,address,bytes,bytes32)' $CANDIDATE $ADMIN_KEY $DIGEST $CONFIG_HASH)]"
+PAYLOADS="[$(cast calldata 'setCustody(address,address)' $VAULT $SCHEDULE),$(cast calldata 'setRegistry(address)' $REGISTRY),$(cast calldata 'setVault(address)' $VAULT),$(cast calldata 'installOperator(address,address,bytes32,bytes,bytes32)' $CANDIDATE $ADMIN_KEY $ADMIN_PQ_KEY_ID $DIGEST $CONFIG_HASH)]"
 ```
 
 Batch C names the launch release on the launch vault, and records the launch `ParameterVote` and
@@ -520,7 +511,7 @@ The first value is no later than the second, and the third command prints the ze
 cast call $REGISTRY 'vault()(address)' --rpc-url $RPC
 cast call $REGISTRY 'schedule()(address)' --rpc-url $RPC
 cast call $MINTER 'vault()(address)' --rpc-url $RPC
-cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
 ```
 
 The commands print `$VAULT`, `$SCHEDULE`, `$VAULT`, and the launch operator with `$ADMIN_KEY`.
@@ -717,14 +708,13 @@ Once the alpha's drawn turns end, the alpha vault names no release, and the last
 named, until the timelock installs an operator and names a release, as
 [When no standby qualifies](standby.md#when-no-standby-qualifies) describes. Its trading servers can
 open no keys until then. `<alpha candidate>` and `<alpha admin key>` are the candidate and admin key
-of the release that the alpha ran in step 7.
+of the release that the alpha ran in step 7, and `<alpha admin pq key id>` the id of that admin key's
+ML-DSA-65 key.
 
 The restored alpha runs a release of its own configuration, prepared as
 [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes, with two constraints.
 Its configuration sets `operator.rotation_enabled = false`: once the installation has ended the
-drawn turns, a trading server whose configuration turns rotation on refuses to start. And it is
-built from a commit before the vault's signer pair, such as the one the alpha ran in step 7,
-checked as step 2 checks it: a release with the pair cannot run against the alpha vault.
+drawn turns, a trading server whose configuration turns rotation on refuses to start.
 `<alpha digest>` is that release's launch measurement, and `<alpha config hash>` its configuration
 hash.
 
@@ -745,8 +735,8 @@ hash.
    TARGETS="[$REGISTRY,$REGISTRY,$ALPHA_VAULT,$MINTER]"
    VALUES="[0,0,0,0]"
    PAYLOADS="[$(cast calldata 'setCustody(address,address)' $ALPHA_VAULT $ALPHA_SCHEDULE),$(cast calldata \
-     'installOperator(address,address,bytes,bytes32)' <alpha candidate> <alpha admin key> <alpha digest> \
-     <alpha config hash>),$(cast calldata 'setCurrentRelease(bytes,bytes32)' <alpha digest> <alpha config hash>),$(cast \
+     'installOperator(address,address,bytes32,bytes,bytes32)' <alpha candidate> <alpha admin key> \
+     <alpha admin pq key id> <alpha digest> <alpha config hash>),$(cast calldata 'setCurrentRelease(bytes,bytes32)' <alpha digest> <alpha config hash>),$(cast \
      calldata 'setVault(address)' $ALPHA_VAULT)]"
    ```
 
@@ -756,21 +746,20 @@ hash.
    **Changes the live system.** The owner approves the batch, and the multisig signs it.
 
    ```shell
-   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $ALPHA_VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    cast call $MINTER 'vault()(address)' --rpc-url $RPC
    ```
 
-   The first command names `<alpha admin key>`, and its third field equals the second command's
-   output. The third command prints `$ALPHA_VAULT`.
+   The first command names `<alpha admin key>`, and its fourth field, the release, equals the second
+   command's output. The third command prints `$ALPHA_VAULT`.
 
 3. The alpha's restored release runs in a new generation. Boot its trading server with `new-key`,
    verify its attestation, and have the timelock call `setSigner` on the alpha vault with its new
-   signer, as step 4 of [When no standby qualifies](standby.md#when-no-standby-qualifies) describes.
-   The alpha vault predates the signer pair: it takes the address alone, as
-   `cast calldata 'setSigner(address)' $NEW`, and no ML-DSA blob.
-   Its trading servers start without the `frozen` file, which undoes step 7. Checkpoints, withdrawals
-   and claims resume on the alpha vault in a new signer epoch.
+   signer pair, as step 4 of [When no standby qualifies](standby.md#when-no-standby-qualifies) describes,
+   with its ML-DSA-65 key's blob deployed first. Its trading servers start without the `frozen` file,
+   which undoes step 7. Checkpoints, withdrawals and claims resume on the alpha vault in a new signer
+   epoch.
 
    **Changes the live system.** The owner approves the boot and the contract call.
 

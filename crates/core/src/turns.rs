@@ -28,6 +28,13 @@
 //!   assignment stays too (`DailyTurns::refused`), and from `V73` a set is forgotten by the block time
 //!   the staking mirror has completed, so a lagging mirror keeps it until the draws from it arrive.
 //!
+//! From `V111` a set names each member's admin key as a pair, its address and its ML-DSA-65 key's id, and refuses a
+//! set naming one id twice or a zero id, as it does an address. A turn's assignment names its member's address as its
+//! set adopted it, so the turn takes the id that set named beside it, and the operator in effect follows the pair.
+//! The id comes from the set rather than the schedule's `TurnAssigned`, which names none: the set is where the
+//! assignment's address came from, so the two cannot disagree. A member's notice carries only across sets naming
+//! it with the same pair. Before `V111` a mirrored set's ids are set aside.
+//!
 //! A mirror that contradicts the log (before `V51` or staking, a reference already credited, a set
 //! out of order or malformed) is refused as `ElectionRejected`, as an election's is, and holds the
 //! watcher.
@@ -36,6 +43,7 @@ mod length;
 pub use length::*;
 mod office;
 mod refused;
+mod retention;
 
 use std::collections::BTreeMap;
 
@@ -98,6 +106,10 @@ pub struct RotationSet {
 pub struct SetMember {
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
+    /// set aside before `V111`, and left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// Its delegated stake when the set was adopted, the weight it is drawn by.
     pub weight: TokenUnits,
 }
@@ -125,6 +137,10 @@ pub struct TurnAssignment {
     pub set: u32,
     pub candidate: AccountId,
     pub admin_key: AccountId,
+    /// From `V111`, the id of the admin key's ML-DSA-65 key, as its set named it beside the address; left out of
+    /// the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
     /// When its key signs from: its boundary, or its mirror when that is later.
     pub applies_at: Millis,
 }
@@ -222,16 +238,23 @@ impl RotationSet {
         self.members.iter().any(|m| m.candidate == candidate && m.admin_key == admin_key)
     }
 
+    /// The ML-DSA-65 key id it names beside `candidate`'s admin key, none for a candidate it does not name or a set
+    /// mirrored before `V111`.
+    pub fn pq_key_id_of(&self, candidate: AccountId) -> Option<B256> {
+        self.members.iter().find(|m| m.candidate == candidate).and_then(|m| m.admin_pq_key_id)
+    }
+
     /// When the log's notice of the key it names for `candidate` began.
     pub(crate) fn noticed_at(&self, candidate: AccountId) -> Millis {
         self.noticed.get(&candidate).copied().unwrap_or(self.logged_at)
     }
 
-    /// The notice each of `members` that this set names with the same key carries from it.
+    /// The notice each of `members` that this set names with the same key pair carries from it. Before `V111` a
+    /// set names no ML-DSA-65 key id, so the address alone is the pair.
     fn carried_to(&self, members: &[SetMember]) -> BTreeMap<AccountId, Millis> {
         members
             .iter()
-            .filter(|m| self.names(m.candidate, m.admin_key))
+            .filter(|m| self.names(m.candidate, m.admin_key) && self.pq_key_id_of(m.candidate) == m.admin_pq_key_id)
             .map(|m| (m.candidate, self.noticed_at(m.candidate)))
             .collect()
     }
@@ -261,16 +284,27 @@ impl Engine {
     /// the turn in effect, and from `V72` those of refused turns (`prune_sets`).
     pub(crate) fn adopt_rotation_set(&mut self, adoption: &RegistryRotationSet, events: &mut Vec<Event>) {
         let RegistryRotationSet { set, epoch, effective_at, ref members, block, ref chain_ref, .. } = *adoption;
+        let members: Vec<SetMember> = members
+            .iter()
+            .map(|m| SetMember { admin_pq_key_id: self.mirrored_pq_key_id(m.admin_pq_key_id), ..*m })
+            .collect();
         let reason = self.turns_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
             let mut candidates = std::collections::BTreeSet::new();
             let mut keys = std::collections::BTreeSet::new();
-            let distinct = members.iter().all(|m| candidates.insert(m.candidate) && keys.insert(m.admin_key));
+            let mut pq_keys = std::collections::BTreeSet::new();
+            let distinct = members.iter().all(|m| {
+                candidates.insert(m.candidate)
+                    && keys.insert(m.admin_key)
+                    && m.admin_pq_key_id.is_none_or(|id| pq_keys.insert(id))
+            });
             if self.daily_turns.sets.last_key_value().is_some_and(|(last, _)| set <= *last) {
                 Some(format!("set {set} is not after the last mirrored"))
             } else if members.len() > MAX_SET_MEMBERS {
                 Some(format!("a set names at most {MAX_SET_MEMBERS} members, not {}", members.len()))
-            } else if members.iter().any(|m| m.candidate == zero || m.admin_key == zero || m.weight.0 == 0) {
+            } else if members.iter().any(|m| {
+                m.candidate == zero || m.admin_key == zero || m.admin_pq_key_id == Some(B256::ZERO) || m.weight.0 == 0
+            }) {
                 Some("a set names nonzero candidates and keys with positive weights".into())
             } else if !distinct {
                 Some("a set names each candidate and key once".into())
@@ -285,8 +319,8 @@ impl Engine {
             return;
         }
         self.credit_registry_mirror(chain_ref, block);
-        let noticed = self.carried_notice(members);
-        let recorded = RotationSet { epoch, effective_at, logged_at: self.now, members: members.clone(), noticed };
+        let noticed = self.carried_notice(&members);
+        let recorded = RotationSet { epoch, effective_at, logged_at: self.now, members, noticed };
         self.daily_turns.sets.insert(set, recorded);
         self.prune_sets();
         events.push(Event::RotationSetAdopted { set, epoch, effective_at });
@@ -314,50 +348,6 @@ impl Engine {
         for pair in kept.windows(2) {
             let carried = self.daily_turns.sets[&pair[0]].carried_to(&self.daily_turns.sets[&pair[1]].members);
             self.daily_turns.sets.get_mut(&pair[1]).expect("a kept set").noticed = carried;
-        }
-    }
-
-    /// Whether the oldest set kept may still be drawn from: a turn draws from the set in effect at its
-    /// deadline, `DRAW_LEAD_MS` before its boundary, and ends a turn after its boundary, so a turn
-    /// that has yet to end has its deadline less than that long ago, and the oldest set is past
-    /// drawing once the set after it took effect earlier still. The newest set always is.
-    fn still_drawable(&self) -> bool {
-        let mut sets = self.daily_turns.sets.values();
-        let (Some(_), Some(next)) = (sets.next(), sets.next()) else { return true };
-        next.effective_at > self.now.saturating_sub(DRAW_LEAD_MS + TURN_MS)
-    }
-
-    /// Forgets each set no turn that has yet to end can draw from, oldest first. From `V71` it keeps
-    /// the set that drew the turn in effect, whatever its age, and still forgets the others: the
-    /// schedule promotes in the last drawn turn from the set that drew it, even once its turn is over,
-    /// so that set stays until a later turn supersedes the turn.
-    /// From `V72` it keeps the sets of the refused turns too (`DailyTurns::refused`). From `V73` it
-    /// counts from the block time the staking mirror has completed, when that is earlier than the
-    /// sequenced time, since every schedule event stamped before it has been mirrored, and forgets
-    /// nothing before the mirror records one: a lagging mirror keeps a set until its draws arrive. A set
-    /// forgotten before one of these versions activated stays forgotten, so a promotion needing it is refused.
-    fn prune_sets(&mut self) {
-        if self.protocol_version < ProtocolVersion::V71 {
-            while !self.still_drawable() {
-                self.daily_turns.sets.pop_first();
-            }
-            return;
-        }
-        let reached = if self.protocol_version >= ProtocolVersion::V73 {
-            let frontier = self.staking.as_ref().and_then(|staking| staking.completed_through);
-            frontier.and_then(|frontier| frontier.time)
-        } else {
-            Some(self.now)
-        };
-        let Some(reached) = reached.map(|reached| reached.min(self.now)) else { return };
-        let cutoff = reached.saturating_sub(DRAW_LEAD_MS + TURN_MS);
-        let in_effect = self.daily_turns.in_effect.map(|in_effect| in_effect.set);
-        let kept = |set: u32| Some(set) == in_effect || self.daily_turns.refused.values().any(|kept| *kept == set);
-        let ids: Vec<u32> = self.daily_turns.sets.keys().copied().collect();
-        for pair in ids.windows(2) {
-            if self.daily_turns.sets[&pair[1]].effective_at <= cutoff && !kept(pair[0]) {
-                self.daily_turns.sets.remove(&pair[0]);
-            }
         }
     }
 
@@ -394,9 +384,12 @@ impl Engine {
             }
             return;
         }
-        let accepted = TurnAssignment { turn, position, reason, set, candidate, admin_key, applies_at };
+        // The set names the candidate with this key, as the refusal checked; from `V111` with the id beside it.
+        let admin_pq_key_id = self.daily_turns.sets[&set].pq_key_id_of(candidate);
+        let accepted =
+            TurnAssignment { turn, position, reason, set, candidate, admin_key, admin_pq_key_id, applies_at };
         self.daily_turns.assigned.insert(turn, accepted);
-        events.push(Event::TurnAssigned { turn, position, reason, candidate, admin_key, applies_at });
+        events.push(Event::TurnAssigned { turn, position, reason, candidate, admin_key, admin_pq_key_id, applies_at });
     }
 
     /// From `V51`, the latest accepted assignment whose key applies by `ts`, if it is not the one in
@@ -411,7 +404,8 @@ impl Engine {
     /// Hands the operator's role to the due turn's key (see `due_turn`), before the command stamped
     /// `ts` is authorised, so the previous turn's key signs nothing from then. Earlier assignments
     /// it supersedes are dropped. From `V108`, once the operator's ML-DSA-65 key id is recorded, each due turn is
-    /// taken in turn order instead, and each naming another address refused (`apply_due_turns_keeping_the_pair`).
+    /// taken in turn order instead, and each naming another address alone refused (`apply_due_turns_keeping_the_pair`).
+    /// From `V111` a turn names its set's pair, which hands over.
     pub(crate) fn apply_due_turn(&mut self, ts: Millis, events: &mut Vec<Event>) {
         let Some(due) = self.due_turn(ts) else { return };
         if self.refuses_address_only_handovers() {
@@ -420,9 +414,10 @@ impl Engine {
         }
         // `V8` on always records an operator, and `V51` is later.
         let operator = self.operator.as_mut().expect("V51 records an operator");
-        if operator.address != due.admin_key {
-            // Before `V108` a turn's address alone moves the key with no ML-DSA-65 key, as the pair it names.
-            (operator.address, operator.pq_key_id) = (due.admin_key, None);
+        // A turn's address alone moves the key with no ML-DSA-65 key, and from `V111` its set's pair moves both.
+        let pair = (due.admin_key, due.admin_pq_key_id);
+        if (operator.address, operator.pq_key_id) != pair {
+            (operator.address, operator.pq_key_id) = pair;
             self.operator_bounds.rotations += 1;
         }
         self.daily_turns.assigned.retain(|turn, _| *turn > due.turn);

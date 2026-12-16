@@ -130,8 +130,12 @@ pub fn stake(h: &mut Harness, account: AccountId, amount: u128, block: u64) -> V
 /// award to `RESEARCHER` seven days later.
 fn vote_award(h: &mut Harness) {
     h.admin(AdminCommand::SetGovernance(GovernanceConfig { vote: VOTE, restriction_ttl_ms: DAY_MS }));
-    let member =
-        SetMember { candidate: AccountId([0xc1; 20]), admin_key: Client::operator().account, weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: Client::operator().account,
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let adoption = RegistryRotationSet {
         set: 1,
         epoch: 1,

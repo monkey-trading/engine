@@ -186,6 +186,7 @@ pub(crate) fn skip(turn: u64, position: u16, candidate: u8, release: [u8; 32], g
         set: 1,
         candidate: AccountId([candidate; 20]),
         admin_key: AccountId([candidate + 1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release,
         head_release: None,
         revised: false,
@@ -369,6 +370,7 @@ async fn a_set_reads_each_member_with_its_registration_and_its_assignments_posit
     for (candidate, held, host) in [(a, true, "a.test"), (b, false, "b.test"), (c, true, "c.test")] {
         let registered = CandidateReturn {
             adminKey: Address::ZERO,
+            adminPqKeyId: alloy::primitives::B256::ZERO,
             enclave: Address::ZERO,
             bond: U256::ZERO,
             release: B256::repeat_byte(candidate.0[0]),
@@ -397,6 +399,7 @@ fn a_start_takes_the_skip_of_its_turn_naming_its_own_release_and_the_finalised_t
         boundary: engine_core::turns::boundary(TURN).unwrap(),
         candidate: AccountId([0xb0; 20]),
         admin_key: AccountId([0xb1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [0x66; 32],
         generation: 9,
         set: 2,

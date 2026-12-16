@@ -7,10 +7,21 @@ import {GovernanceTest} from "./GovernanceTest.sol";
 import {MonkeyMinter} from "../../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../../src/MonkeyToken.sol";
 import {OperatorRegistry} from "../../src/OperatorRegistry.sol";
+import {OperatorSchedule} from "../../src/OperatorSchedule.sol";
 import {Staking} from "../../src/Staking.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
-import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
+import {TEST_PQ_KEY, acceptingPqVerifier, pqSign} from "../mocks/MockPqVerifier.sol";
+
+/// @dev A stand-in for the ML-DSA-65 public key of `adminKey`'s pair: 1,952 bytes distinct per key, which the tests'
+/// verifiers (`acceptingPqVerifier`, `encodingPqVerifier`) take without a blob.
+function testPqKey(address adminKey) pure returns (bytes memory key) {
+    key = new bytes(1952);
+    bytes32 word = keccak256(abi.encode("admin ML-DSA-65 key", adminKey));
+    assembly ("memory-safe") {
+        mstore(add(key, 32), word)
+    }
+}
 
 /// @notice A vault, MONKEY and its minter, and an operator registry with the staking contract it deploys,
 /// under test parameters that are not proposed production values (#360 decides those).
@@ -61,7 +72,7 @@ abstract contract RegistryTest is GovernanceTest {
             COOLDOWN,
             DISTRIBUTION_EPOCH,
             governance,
-            OperatorRegistry.InitialOperator(deployerKey, _digest(0), CONFIG),
+            OperatorRegistry.InitialOperator(deployerKey, _pqKeyId(deployerKey), _digest(0), CONFIG),
             _parameters(),
             _minimums(),
             _maximums()
@@ -72,6 +83,15 @@ abstract contract RegistryTest is GovernanceTest {
         while (uint256(keccak256(abi.encode(address(1), nonceSlot))) != found) {
             require(++nonceSlot < 100, "authorizationNonce is not a mapping in the first slots");
         }
+    }
+
+    /// @dev Has the timelock name the vault for the registry to follow, with no schedule: a registration checks its
+    /// ML-DSA-65 half through the vault's verifier.
+    function _followVault() internal {
+        _govern(
+            address(registry),
+            abi.encodeCall(OperatorRegistry.setCustody, (address(vault), OperatorSchedule(address(0))))
+        );
     }
 
     function _parameters() internal pure returns (OperatorRegistry.Parameters memory) {
@@ -121,6 +141,7 @@ abstract contract RegistryTest is GovernanceTest {
     {
         return OperatorRegistry.Registration(
             adminKey,
+            _pqKey(adminKey),
             address(uint160(uint256(keccak256(abi.encode("enclave", seed))))),
             bond,
             _digest(seed),
@@ -136,6 +157,24 @@ abstract contract RegistryTest is GovernanceTest {
         return uint256(keccak256(abi.encode("admin key", candidate)));
     }
 
+    /// @dev A stand-in for the ML-DSA-65 public key of `adminKey`'s pair (`testPqKey`).
+    function _pqKey(address adminKey) internal pure returns (bytes memory) {
+        return testPqKey(adminKey);
+    }
+
+    /// @dev The PQ key id of `adminKey`'s pair: keccak256 of `_pqKey(adminKey)`.
+    function _pqKeyId(address adminKey) internal pure returns (bytes32) {
+        return keccak256(testPqKey(adminKey));
+    }
+
+    /// @dev The PQ key ids of each of `adminKeys`' pairs (`_pqKeyId`), as a set names them beside the addresses.
+    function _pqKeyIds(address[] memory adminKeys) internal pure returns (bytes32[] memory pqKeyIds) {
+        pqKeyIds = new bytes32[](adminKeys.length);
+        for (uint256 i = 0; i < adminKeys.length; ++i) {
+            pqKeyIds[i] = _pqKeyId(adminKeys[i]);
+        }
+    }
+
     /// @dev The admin key's EIP-712 authorization of `candidate`'s registration, as `register` checks,
     /// signed over the hand-built digest so computing it consumes no prank.
     function _authorization(address candidate) internal view returns (bytes memory) {
@@ -144,8 +183,25 @@ abstract contract RegistryTest is GovernanceTest {
         return abi.encodePacked(r, s, v);
     }
 
-    /// @dev The EIP-712 digest a registry's admin key signs, recomputed from the type and domain.
+    /// @dev The ML-DSA-65 half of `candidate`'s admin key's authorization, as `encodingPqVerifier` takes it; the
+    /// accepting verifier the registry's vault names by default takes anything.
+    function _pqAuthorization(address candidate) internal view returns (bytes memory) {
+        address adminKey = _key(candidate);
+        return pqSign(_pqKeyId(adminKey), _registrationDigest(registry, candidate, adminKey));
+    }
+
+    /// @dev The EIP-712 digest both halves of a registry's admin key pair sign, recomputed from the type and domain,
+    /// for `adminKey` paired with `_pqKey(adminKey)`.
     function _registrationDigest(OperatorRegistry target, address candidate, address adminKey)
+        internal
+        view
+        returns (bytes32)
+    {
+        return _registrationDigest(target, candidate, adminKey, _pqKeyId(adminKey));
+    }
+
+    /// @dev `_registrationDigest` for `adminKey` paired with the ML-DSA-65 key `pqKeyId`.
+    function _registrationDigest(OperatorRegistry target, address candidate, address adminKey, bytes32 pqKeyId)
         internal
         view
         returns (bytes32)
@@ -154,16 +210,19 @@ abstract contract RegistryTest is GovernanceTest {
             abi.encode(
                 keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
                 keccak256("EngineOperatorRegistry"),
-                keccak256("1"),
+                keccak256("2"),
                 block.chainid,
                 address(target)
             )
         );
         bytes32 structHash = keccak256(
             abi.encode(
-                keccak256("RegistrationAuthorization(address candidate,address adminKey,uint256 nonce)"),
+                keccak256(
+                    "RegistrationAuthorization(address candidate,address adminKey,bytes32 adminPqKeyId,uint256 nonce)"
+                ),
                 candidate,
                 adminKey,
+                pqKeyId,
                 uint256(vm.load(address(target), keccak256(abi.encode(adminKey, nonceSlot))))
             )
         );
@@ -187,8 +246,9 @@ abstract contract RegistryTest is GovernanceTest {
     function _candidate(address candidate, uint256 stake, uint256 seed) internal virtual {
         _stake(candidate, stake);
         bytes memory authorization = _authorization(candidate);
+        bytes memory pqAuthorization = _pqAuthorization(candidate);
         vm.prank(candidate);
-        registry.register(_registration(_key(candidate), MIN_BOND, seed), authorization);
+        registry.register(_registration(_key(candidate), MIN_BOND, seed), authorization, pqAuthorization);
         _govern(
             address(registry),
             abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed), CONFIG, true))
@@ -215,8 +275,10 @@ abstract contract RegistryTest is GovernanceTest {
             payloads[0] = abi.encodeCall(OperatorRegistry.setRotation, (false));
         }
         targets[first] = address(registry);
-        payloads[first] =
-            abi.encodeCall(OperatorRegistry.installOperator, (candidate, _key(candidate), _digest(seed), CONFIG));
+        payloads[first] = abi.encodeCall(
+            OperatorRegistry.installOperator,
+            (candidate, _key(candidate), _pqKeyId(_key(candidate)), _digest(seed), CONFIG)
+        );
         targets[first + 1] = address(vault);
         payloads[first + 1] = abi.encodeCall(Vault.setCurrentRelease, (_digest(seed), CONFIG));
     }

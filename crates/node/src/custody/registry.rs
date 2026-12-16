@@ -19,8 +19,17 @@ use crate::seed_relay::schedule::TURN_SECS;
 
 sol! {
     event RotationChanged(bool enabled, bool electionCancelled);
-    event Elected(uint64 indexed epoch, address indexed candidate, address adminKey, bytes32 release, uint64 effectiveAt);
-    event OperatorInstalled(address indexed candidate, address indexed adminKey, bytes32 indexed release);
+    event Elected(
+        uint64 indexed epoch,
+        address indexed candidate,
+        address adminKey,
+        bytes32 adminPqKeyId,
+        bytes32 release,
+        uint64 effectiveAt
+    );
+    event OperatorInstalled(
+        address indexed candidate, address indexed adminKey, bytes32 indexed release, bytes32 adminPqKeyId
+    );
     event RotationSetAdopted(
         uint32 indexed setId,
         uint64 indexed epoch,
@@ -28,6 +37,7 @@ sol! {
         bool quorum,
         address[] candidates,
         address[] adminKeys,
+        bytes32[] adminPqKeyIds,
         uint256[] weights
     );
     event TurnAssigned(
@@ -85,6 +95,7 @@ pub(super) fn decode(log: &Log) -> anyhow::Result<StakingEventKind> {
                 epoch: event.epoch,
                 candidate: AccountId(event.candidate.into()),
                 admin_key: AccountId(event.adminKey.into()),
+                admin_pq_key_id: event.adminPqKeyId,
                 effective_at,
             })
         }
@@ -93,6 +104,7 @@ pub(super) fn decode(log: &Log) -> anyhow::Result<StakingEventKind> {
             Ok(StakingEventKind::Installed {
                 candidate: AccountId(event.candidate.into()),
                 admin_key: AccountId(event.adminKey.into()),
+                admin_pq_key_id: event.adminPqKeyId,
             })
         }
         other => bail!("unexpected registry event {other:?}"),
@@ -111,17 +123,19 @@ pub(super) fn decode_schedule(log: &Log) -> anyhow::Result<StakingEventKind> {
     match log.topic0() {
         Some(&RotationSetAdopted::SIGNATURE_HASH) => {
             let event = RotationSetAdopted::decode_log(&log.inner).context("decoding RotationSetAdopted")?.data;
+            let count = event.candidates.len();
             ensure!(
-                event.candidates.len() == event.adminKeys.len() && event.candidates.len() == event.weights.len(),
+                event.adminKeys.len() == count && event.adminPqKeyIds.len() == count && event.weights.len() == count,
                 "a rotation set's member lists differ in length"
             );
-            let members = (event.candidates.iter().zip(&event.adminKeys).zip(&event.weights))
-                .map(|((candidate, admin_key), weight)| {
+            let members = (event.candidates.iter().zip(&event.adminKeys).zip(&event.adminPqKeyIds).zip(&event.weights))
+                .map(|(((candidate, admin_key), admin_pq_key_id), weight)| {
                     let weight =
                         u128::try_from(*weight).with_context(|| format!("set weight {weight} exceeds u128"))?;
                     Ok(SetMember {
                         candidate: AccountId(candidate.0.0),
                         admin_key: AccountId(admin_key.0.0),
+                        admin_pq_key_id: Some(*admin_pq_key_id),
                         weight: TokenUnits(weight),
                     })
                 })

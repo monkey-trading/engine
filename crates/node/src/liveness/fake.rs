@@ -271,6 +271,7 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
         let endpoint = chain.members.iter().find(|(member, ..)| *member == candidate).map(|(_, endpoint, _)| endpoint);
         candidateOfCall::abi_encode_returns(&CandidateReturn {
             adminKey: candidate,
+            adminPqKeyId: alloy::primitives::B256::ZERO,
             enclave: Address::ZERO,
             bond: U256::ZERO,
             release: chain.release,
@@ -282,7 +283,13 @@ pub(crate) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Re
         releaseApprovedCall::abi_encode_returns(&chain.approved)
     } else if to == REGISTRY && is::<namedOperatorCall>(data) {
         let (candidate, release) = (chain.named.0, chain.release);
-        let named = namedOperatorReturn { candidate, adminKey: Address::ZERO, release, since: 0 };
+        let named = namedOperatorReturn {
+            candidate,
+            adminKey: Address::ZERO,
+            adminPqKeyId: alloy::primitives::B256::ZERO,
+            release,
+            since: 0,
+        };
         namedOperatorCall::abi_encode_returns(&named)
     } else if to == REGISTRY && is::<releaseOwnerCall>(data) {
         let release = releaseOwnerCall::abi_decode(data)?.release;

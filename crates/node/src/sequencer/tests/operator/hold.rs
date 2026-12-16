@@ -24,6 +24,7 @@ fn install(key: AccountId) -> Command {
     Command::InstallOperator(RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     })
@@ -101,6 +102,7 @@ fn queue_elections(dir: &Path, clock: &Arc<TestClock>, seeds: [u8; 2]) {
             epoch,
             candidate: AccountId([seed; 20]),
             admin_key: address(seed),
+            admin_pq_key_id: None,
             effective_at: FRONTIER - i64::try_from(3 - epoch).unwrap() * 3_600_000,
             block: 11 + epoch,
             chain_ref: format!("0x0b:{epoch}"),
@@ -250,6 +252,7 @@ fn no_benchmark_hold_waits_on_a_key_an_installation_supersedes_until_the_install
     let install = RegistryInstallation {
         candidate: AccountId([0xc2; 20]),
         admin_key: key,
+        admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
     };

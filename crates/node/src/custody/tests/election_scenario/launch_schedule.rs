@@ -21,7 +21,7 @@ use k256::ecdsa::SigningKey;
 
 use super::chain::{Chain, Parameters, setParametersCall};
 use super::node::{Node, custody_section};
-use super::{address, completed_through, dev_parameters};
+use super::{completed_through, dev_parameters};
 use crate::checkpoints::scenario::deploy;
 use crate::config::NodeConfig;
 use crate::custody::StandbyReader;
@@ -96,7 +96,7 @@ async fn dev_scenario_the_rotation_contracts_deploy_at_the_launch_values_and_the
     // 1. The vault, the MONKEY minter and the registry deploy, then the rotation contracts from the inputs.
     let operator = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(&enclave, address(&operator)).await;
+    let mut chain = Chain::start(&enclave, &operator).await;
     let from = chain.accounts[0];
     let log_heads =
         deploy(&chain.provider, from, "LogHeads.sol/LogHeads.json", &(chain.vault,).abi_encode_params()).await;

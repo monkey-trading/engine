@@ -83,8 +83,9 @@ const DEPLOYMENT: [&str; 40] = [
     "archive.public_url",
 ];
 /// Values each deployment sets for itself when its config holds them: a later release's recovery caches
-/// pin the enclave its own running release attests.
-const DEPLOYMENT_IF_SET: [&str; 1] = ["snapshots.trusted_signers"];
+/// pin the enclave its own running release attests, and the operator's ML-DSA-65 key, which staging's members
+/// name once they have generated theirs.
+const DEPLOYMENT_IF_SET: [&str; 2] = ["snapshots.trusted_signers", "operator.pq_public_key"];
 /// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the SEV-SNP
 /// host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which a
 /// rotation-set member leaves out, the host's proxy in front of its guests' APIs, and its trusted clock's debug log.

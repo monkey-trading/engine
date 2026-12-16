@@ -64,8 +64,15 @@ fn switch(h: &mut Harness, enabled: bool) -> Vec<Event> {
 /// Mirrors an election of `candidate` under `admin_key`, taking effect at `effective_at` on chain.
 fn elect(h: &mut Harness, epoch: u64, candidate: AccountId, admin_key: AccountId, effective_at: Millis) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xelect:{}", h.log.len()));
-    let events =
-        h.cmd(Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref }));
+    let events = h.cmd(Command::ElectOperator(RegistryElection {
+        epoch,
+        candidate,
+        admin_key,
+        admin_pq_key_id: None,
+        effective_at,
+        block,
+        chain_ref,
+    }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }
 

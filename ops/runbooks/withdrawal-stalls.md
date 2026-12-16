@@ -113,8 +113,7 @@ keeps sequencing instructions.
 
 1. Have the timelock install a signer, as [New keys](key-recovery.md#new-keys) describes. To install
    the same trading server's key again, the timelock calls `setSigner(<address>, <PQ key id>)`, where
-   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds. On the alpha
-   vault, which predates the pair, it calls `setSigner(<address>)`.
+   `<address>` and `<PQ key id>` are that key's pair, whose blob the key store already holds.
 
    **Changes the live system.** The owner must approve this timelock call.
 

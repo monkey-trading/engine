@@ -276,7 +276,12 @@ fn refused_before_v56() -> (Harness, Millis) {
 /// The rotation set's one member, under the harness operator's key, so a turn naming it leaves the
 /// key in effect.
 pub(super) fn member() -> SetMember {
-    SetMember { candidate: AccountId([0xc1; 20]), admin_key: Client::operator().account, weight: TokenUnits(1) }
+    SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: Client::operator().account,
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    }
 }
 
 /// Mirrors set `set` of `member`, in effect from `effective_at`.
@@ -316,7 +321,13 @@ pub(super) fn draw(h: &mut Harness, turn: u64, set: u32) -> Vec<Event> {
 pub(super) fn install(h: &mut Harness) {
     let SetMember { candidate, admin_key, .. } = member();
     let (block, chain_ref) = (h.log.len() as u64, format!("0xinstall:{}", h.log.len()));
-    let events = h.cmd(Command::InstallOperator(RegistryInstallation { candidate, admin_key, block, chain_ref }));
+    let events = h.cmd(Command::InstallOperator(RegistryInstallation {
+        candidate,
+        admin_key,
+        admin_pq_key_id: None,
+        block,
+        chain_ref,
+    }));
     assert!(events.iter().any(|e| matches!(e, Event::OperatorInstalled { .. })), "{events:?}");
 }
 

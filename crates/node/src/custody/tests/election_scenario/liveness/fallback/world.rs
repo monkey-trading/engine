@@ -10,7 +10,7 @@ use alloy::sol_types::{SolCall, SolValue};
 use tokio::task::JoinHandle;
 
 use super::super::super::chain::{Chain, Parameters, delegateCall, setParametersCall, setRotationCall};
-use super::super::super::{CONFIG_HASH, address, monkey};
+use super::super::super::{CONFIG_HASH, monkey};
 use super::super::{
     DAY_SECS, Member, SET_CLOSE_SECS, Shifted, Turn, drawCall, etch_arb_sys, latchesCall, receiveSeedCall,
     relayAliasCall, seedEpochCall, setCustodyCall, setRegistryCall, signerEpochCall, turnOfCall,
@@ -58,7 +58,7 @@ impl World {
         let keys = KeySet::generate().unwrap();
         let signing = Arc::new(keys.enclave_key().unwrap());
         let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32]).unwrap();
-        let mut chain = Chain::start(&signing, address(&deployer)).await;
+        let mut chain = Chain::start(&signing, &deployer).await;
         etch_arb_sys(&chain).await;
         let clock = Arc::new(Shifted(AtomicI64::new(0)));
         let receiver = deploy(

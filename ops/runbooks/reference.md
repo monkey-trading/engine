@@ -196,8 +196,8 @@ cast call $VAULT 'withdrawalsPaused()(bool)'      --rpc-url $RPC
 cast call $VAULT 'depositsPaused()(bool)'         --rpc-url $RPC
 cast call $VAULT 'checkpointsStale()(bool)'       --rpc-url $RPC
 cast call $REGISTRY 'rotationEnabled()(bool)'     --rpc-url $RPC
-cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC   # candidate, admin key, release, since
-cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,uint64,bool))' --rpc-url $RPC
+cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC   # candidate, admin key, its ML-DSA-65 key id, release, since
+cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,bytes32,uint64,bool))' --rpc-url $RPC
 ```
 
 The trading server acts on the `finalized` block, not the latest one. A change that you have just
@@ -390,9 +390,6 @@ from the key itself, so a blob it holds is that key's and no other's.
 
 A promotion by the operator schedule installs a standby key's address alone, and its epoch checks ECDSA
 alone, until standby keys carry an ML-DSA half.
-
-The alpha vault predates the signer pair. On it, the timelock installs a signer with `setSigner(address)`
-and the address alone, `cast calldata 'setSigner(address)' $SIGNER`, and no blob is deployed.
 
 ## List the timelock's pending calls
 

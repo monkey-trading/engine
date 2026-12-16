@@ -169,6 +169,7 @@ fn an_installation_while_an_election_waits_takes_over_at_its_time() {
     let installation = RegistryInstallation {
         candidate: candidate(THIRD_SEED),
         admin_key: key(THIRD_SEED),
+        admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:0".into(),
     };
@@ -230,7 +231,12 @@ fn a_turn_due_with_caught_up_elections_keeps_its_key() {
     let logged = h.ts;
     elect(&mut h, 1, FIRST_SEED, key(FIRST_SEED), logged - 2 * DAY_MS);
     elect(&mut h, 2, SECOND_SEED, key(SECOND_SEED), logged - DAY_MS);
-    let member = SetMember { candidate: candidate(THIRD_SEED), admin_key: key(THIRD_SEED), weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: candidate(THIRD_SEED),
+        admin_key: key(THIRD_SEED),
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = logged + REGISTRY_NOTICE_MS;
     let set =
@@ -333,6 +339,7 @@ fn elect(h: &mut Harness, epoch: u64, seed: u8, admin_key: AccountId, effective_
         epoch,
         candidate: candidate(seed),
         admin_key,
+        admin_pq_key_id: None,
         effective_at,
         block,
         chain_ref: format!("0xelect:{epoch}"),

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::chain::{Chain, Parameters, delegateCall, setParametersCall, setRotationCall};
 use super::node::Node;
-use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, address, monkey};
+use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::sequencer::replay_path;
 use crate::tee::EnclaveKey;
@@ -172,7 +172,7 @@ pub(super) async fn adopted_set(posting: bool) -> (Chain, Node, [Address; 3], Si
     let operator = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let keys = [0x55, 0x56, 0x57].map(|byte| SigningKey::from_slice(&[byte; 32]).unwrap());
     let enclave = Arc::new(EnclaveKey::generate());
-    let mut chain = Chain::start(&enclave, address(&operator)).await;
+    let mut chain = Chain::start(&enclave, &operator).await;
     let members = [chain.accounts[2], chain.accounts[3], chain.accounts[4]];
     let receiver = deploy(
         &chain.provider,

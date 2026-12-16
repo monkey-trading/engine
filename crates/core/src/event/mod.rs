@@ -426,19 +426,24 @@ pub enum Event {
         election_cancelled: bool,
     },
     /// From `V37`, an election the operator registry made, mirrored: `admin_key` signs admin
-    /// commands from `effective_at`, when it is not the key in effect already.
+    /// commands from `effective_at`, when it is not the key in effect already; from `V111` with its ML-DSA-65 key
+    /// `admin_pq_key_id`.
     OperatorElected {
         epoch: u64,
         candidate: AccountId,
         admin_key: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admin_pq_key_id: Option<B256>,
         effective_at: Millis,
     },
     /// From `V48`, an operator the timelock installed, mirrored: `admin_key` signs admin commands
     /// from `effective_at`, seven days after the installation was logged, when it is not the key
-    /// in effect already.
+    /// in effect already; from `V111` with its ML-DSA-65 key `admin_pq_key_id`.
     OperatorInstalled {
         candidate: AccountId,
         admin_key: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admin_pq_key_id: Option<B256>,
         effective_at: Millis,
     },
     /// From `V37`, a registry mirror the engine refused: before `V37` or staking, a reference
@@ -468,13 +473,16 @@ pub enum Event {
         epoch: u64,
         effective_at: Millis,
     },
-    /// From `V51`, a turn the operator schedule assigned, mirrored: `admin_key` signs admin commands from `applies_at`.
+    /// From `V51`, a turn the operator schedule assigned, mirrored: `admin_key` signs admin commands from `applies_at`;
+    /// from `V111` with the ML-DSA-65 key `admin_pq_key_id` its set named beside it.
     TurnAssigned {
         turn: u64,
         position: u16,
         reason: TurnReason,
         candidate: AccountId,
         admin_key: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admin_pq_key_id: Option<B256>,
         applies_at: Millis,
     },
     /// From `V51`, a turn assignment credited but refused, so the key in effect stays: no set mirrored

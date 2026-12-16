@@ -38,8 +38,14 @@ fn with_set() -> Harness {
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V51 });
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
     h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
-    let members =
-        (0..2).map(|i| SetMember { candidate: CANDIDATES[i], admin_key: key(i), weight: TokenUnits(1) }).collect();
+    let members = (0..2)
+        .map(|i| SetMember {
+            candidate: CANDIDATES[i],
+            admin_key: key(i),
+            admin_pq_key_id: None,
+            weight: TokenUnits(1),
+        })
+        .collect();
     h.advance_to(boundary(next_turn(h.ts)).unwrap() + 60_000);
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = h.ts + 60_000;

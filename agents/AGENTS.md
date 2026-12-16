@@ -98,7 +98,13 @@ an index: load only the rule whose hint matches the current action.
   with a new ML-DSA-65 key included; from `V108` an election, waiting ones each in turn, an installation or a turn to
   another address naming no id is refused when it comes due, as `ElectionRefused`, `InstallationRefused` or
   `TurnRefused`, with the pair, the seated candidate and its time in office kept (`operator_bounds/rotation.rs`,
-  `election/waiting.rs`); `tests/operator_pq_key.rs` and `tests/operator_pq_key/`), signed client
+  `election/waiting.rs`); `tests/operator_pq_key.rs` and `tests/operator_pq_key/`; from `V111` the registry's
+  admin key pairs: an election, an installation and each rotation set member name the ML-DSA-65 key id beside the
+  address (`RegistryElection`, `RegistryInstallation`, `SetMember`, `admin_pq_key_id`, set aside before `V111`), a
+  turn takes the id its set named for its member, since the schedule's `TurnAssigned` names its member's address
+  alone, as its set adopted it, the operator in effect follows the pair, a set naming one id twice or a zero id is
+  refused, and waiting elections or turns due together are taken in turn, each pair handing over and each address
+  alone refused (`election/pairs.rs`, `tests/operator_pq_key/registry_pairs.rs`)), signed client
   requests (EIP-712, per-account
   nonces, and expiries, and from `V41` session keys: one account-signed registration authorises a
   short-lived in-browser key to place and cancel orders on its own nonce sequence, in
@@ -1015,11 +1021,18 @@ an index: load only the rule whose hint matches the current action.
   engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
   `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
   `src/OperatorRegistry.sol`
-  deploys the staking contract and `src/TurnHolding.sol` (which walks the turns for `holdsTurn`); the registry
-  qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a self-bond, admin
-  key, API hostname, handover endpoint and release — the registration carrying the admin key's
-  EIP-712 authorization of the candidate, so a key is registered only for a candidate it
-  authorized — and move to another release the timelock approved for them (`setRelease`, how the
+  deploys the staking contract, `src/TurnHolding.sol` (which walks the turns for `holdsTurn`) and
+  `src/RegistrationCheck.sol` (which checks a registration's two halves, apart from the registry for EIP-170); the
+  registry qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a
+  self-bond, an admin key pair (its address and ML-DSA-65 public key, whose keccak-256, the PQ key id, the registry
+  stores, `AdminPqKeyRegistered` emitting the key), API hostname, handover endpoint and release — the registration
+  carrying both halves' EIP-712 authorization of the candidate over a digest naming the candidate, the address, the PQ
+  key id and the key's nonce (`RegistrationCheck.registrationDigest`, domain version 2), the ECDSA half checked first
+  and the ML-DSA-65 half through the vault's verifier (`Vault.pqVerifier`, `PqCheck.accepts`), whose key store must
+  hold the key, so a key is registered only for a candidate it authorized and no authorization pairs with another
+  key, and an admin key or ML-DSA-65 key another candidate holds is refused (`AdminKeyTaken`, `AdminPqKeyTaken`);
+  `Elected`, `OperatorInstalled` (`installOperator` takes the pair), the deployment's initial operator and every
+  rotation set the registry adopts name the pair (`test/RegistryPq.t.sol`) — and move to another release the timelock approved for them (`setRelease`, how the
   operator in effect upgrades while rotation is on), the timelock approves releases, each release
   belonging for good to the first candidate it is approved for or installed on, or the deployment's
   operator, and refused for any other (`releaseOwner`, `ReleaseTaken`), switches rotation
@@ -1089,7 +1102,9 @@ an index: load only the rule whose hint matches the current action.
   `snapshots/LogHeads.json`. `OperatorSchedule` holds the heartbeat rule within deployment bounds, marks
   slots (`witness`), promotes the next qualified member's vouched standby key to the vault's signer in a
   new epoch with no timelock (`promote`, `Vault.promoteSigner`), keeps every assignment and its release
-  revisions (`assignmentOf`, and `assignmentHeadOf` for the assignment with its revision count and latest at a cost that does not grow with them), and registers standby keys from the candidate with a vouch from the vault's
+  revisions (`assignmentHeadOf` for the assignment with its revision count and latest at a cost that does not grow with
+  them, and `revisionOf` for each revision), reports each set member's PQ key id in `RotationSetAdopted` without keeping
+  it (a turn's assignment names the address its set adopted), and registers standby keys from the candidate with a vouch from the vault's
   signer or a promotable standby key, recovered by `LogHeads.recover` (`registerStandby`, `promotable`);
   `promotionDueAt` is the earliest time a promotion could pass. From #596 it skips a turn whose current
   assignment no head latched within `takeWindow` marked slots to the next member in its order, in a new
@@ -1161,8 +1176,9 @@ an index: load only the rule whose hint matches the current action.
   either needs a fresh log. The optional `operator.pq_public_key`, the operator's ML-DSA-65 key in base64, is recorded
   by its id when `V108` activates, which a node whose config names none never does; a start refuses a log recording
   another. `dev.toml` names the published dev key, whose encrypted file is `config/dev-operator-pq.json` under the
-  passphrase `test-keys.toml` gives (`operator_pq_key_ids`), and `anvil.toml` none, as its scenarios run elections and
-  turns, which `V108` alone refuses.
+  passphrase `test-keys.toml` gives (`operator_pq_key_ids`), `anvil.toml` none, as its scenarios run elections and
+  turns, which `V108` alone refuses, `release/production.toml` and the production template a `REPLACE` placeholder, and
+  staging's none until its members generate theirs (`DEPLOYMENT_IF_SET` in `tests/release_files.rs`).
   `[genesis.params.portfolio_grid]` names the offset groups, their members' loadings and shocks, each group's floor share
   and the bounds on each (from `V81` close-outs read it, and the launch grid fixes them); `dev.toml` carries a labelled
   BTC-USD/ETH-USD fixture group and, from `V104`, a labelled fixture of option bounds (`[genesis.params.options]`; production's
@@ -1547,7 +1563,8 @@ an index: load only the rule whose hint matches the current action.
   the heartbeat rule through the custody quorum and does not refuse it, and its custody watcher, checking
   the registry's schedule, the schedule's turn length, the vote's schedule and the fault proof's vault,
   mirrors past the deployment (`custody/tests/election_scenario/launch_schedule.rs`);
-  `dev-operator-election.sh`, the delegated operator election scenario on Anvil;
+  `dev-operator-election.sh`, the delegated operator election scenario on Anvil, the elected admin key pair signing
+  from its effective time and the deployer's refused;
   `dev-parameter-votes.sh`, the parameter votes scenario on Anvil: the operator's house cap change applies with
   rotation on until the three-member set takes effect and is refused after; the set of 40:30:30 votes on
   `ParameterVote`, a margin raise passing with 70% applies seven warped days after it is logged while one with
@@ -2344,13 +2361,19 @@ Run from the repo root:
   --out handover-admission.json`, signed offline by the key that answers for it, into the successor's sealing
   directory. Placing it for anything but a local
   dev node falls under [no-deploy](rules/no-deploy.md)
+- Sign a candidate's registration with both halves of its admin key pair: `cargo run -p engine-node -- admin
+  --config <config> --ledger --pq-key-file <file> sign-registration --candidate <address> --nonce <the registry's
+  authorizationNonce(<admin key>)>`, offline, printing the digest for the configuration's registry and chain, the
+  ML-DSA-65 public key and both signatures that `register` takes (`admin/registration.rs`,
+  `ops/runbooks/operator-candidate.md`)
 - Production secrets dev scenario: `./scripts/dev-production-secrets.sh` (the vault scenario's
   requirements; obviously fake values, private temporary data, and its own free ports)
 - Operator election dev scenario: `./scripts/dev-operator-election.sh` (starts Anvil, deploys the
   vault, the registry and its staking contract, delegates amounts to two candidates, moves and takes
   amounts back, unstakes past the undelegated stake, elects one by those tallies, and checks
-  through the real custody quorum, sequencer and API that the deployer's key is refused and the
-  elected key applies from the effective time; needs Anvil, Forge, Python 3, and installed Soldeer
+  through the real custody quorum, sequencer and API, on a log running the latest version, that the
+  deployer's pair is refused and the elected pair applies from the effective time, each candidate
+  registered with both halves of its admin key pair; needs Anvil, Forge, Python 3, and installed Soldeer
   dependencies)
 - Parameter votes dev scenario: `./scripts/dev-parameter-votes.sh` (the same requirements as the operator
   election scenario; one Anvil chain with warped time and the vote contract over the schedule; CI runs it in

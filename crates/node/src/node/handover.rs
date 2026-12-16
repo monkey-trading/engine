@@ -246,6 +246,7 @@ mod tests {
         let named = |epoch, admin_key| Election {
             epoch,
             candidate: admin_key,
+            admin_pq_key_id: None,
             admin_key,
             effective_at: 1_700_000_000_000 + epoch as Millis,
             registry_effective_at: 1_700_000_000_000,

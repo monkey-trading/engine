@@ -185,6 +185,7 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
     let installation = RegistryInstallation {
         candidate: AccountId([0xc9; 20]),
         admin_key: AccountId([0xd9; 20]),
+        admin_pq_key_id: None,
         block: 16,
         chain_ref: "0x06:0".into(),
     };
@@ -337,6 +338,7 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
         epoch: 1,
         candidate: AccountId([0xc1; 20]),
         admin_key: AccountId([0x66; 20]),
+        admin_pq_key_id: None,
         effective_at,
         block,
         chain_ref,

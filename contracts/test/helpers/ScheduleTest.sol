@@ -218,6 +218,21 @@ abstract contract ScheduleTest is RegistryTest {
         drawn = schedule.draw(turn);
     }
 
+    /// @dev Turn `turn`'s assignment at `position` and its revisions in order, read as the node reads them, through
+    /// `assignmentHeadOf` and `revisionOf`.
+    function _assignmentOf(uint64 turn, uint16 position)
+        internal
+        view
+        returns (OperatorSchedule.Assignment memory assignment, OperatorSchedule.Revision[] memory revisions)
+    {
+        uint256 count;
+        (assignment, count,) = schedule.assignmentHeadOf(turn, position);
+        revisions = new OperatorSchedule.Revision[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            (, revisions[i]) = schedule.revisionOf(turn, position, i);
+        }
+    }
+
     /// @dev Moves the `ArbSys` stand-in on one block.
     function _nextArbitrumBlock() internal {
         MockArbSys arbitrum = MockArbSys(address(0x64));

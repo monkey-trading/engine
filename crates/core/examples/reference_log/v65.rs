@@ -104,7 +104,13 @@ fn switch(h: &mut Harness, enabled: bool, n: u64) {
 fn install(h: &mut Harness, n: u64) {
     let (candidate, admin_key) = (MEMBERS[0], Client::new(MEMBER_SEEDS[0]).account);
     let (block, chain_ref) = (65_000_010 + n, format!("0xinstall:65:{n}"));
-    let events = h.cmd(Command::InstallOperator(RegistryInstallation { candidate, admin_key, block, chain_ref }));
+    let events = h.cmd(Command::InstallOperator(RegistryInstallation {
+        candidate,
+        admin_key,
+        admin_pq_key_id: None,
+        block,
+        chain_ref,
+    }));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");
 }
 

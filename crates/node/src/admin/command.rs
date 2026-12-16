@@ -44,7 +44,10 @@ impl AdminAction {
             AdminAction::DeliverSecrets(_)
             | AdminAction::SecretsStatus(_)
             | AdminAction::SignAdmission(_)
-            | AdminAction::PqKeygen { .. } => bail!("secrets, admissions and keys take no admin command"),
+            | AdminAction::SignRegistration(_)
+            | AdminAction::PqKeygen { .. } => {
+                bail!("secrets, admissions, registrations and keys take no admin command")
+            }
             AdminAction::SetNotice { text } => {
                 check_notice_text(&text).map_err(anyhow::Error::msg)?;
                 AdminCommand::SetNotice { text }

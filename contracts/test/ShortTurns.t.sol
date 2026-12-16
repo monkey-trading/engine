@@ -77,7 +77,7 @@ contract ShortTurnsTest is ScheduleTest {
         assertEq(schedule.turnsRunUntil(), schedule.boundary(turn) + 5 minutes);
         vm.warp(schedule.turnsRunUntil());
         vm.prank(address(governance));
-        registry.installOperator(alice, _key(alice), _digest(7), CONFIG);
+        registry.installOperator(alice, _key(alice), _pqKeyId(_key(alice)), _digest(7), CONFIG);
         vm.prank(address(governance));
         registry.setRotation(true);
         uint64 later = _nextTurn() + 1;

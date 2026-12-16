@@ -305,6 +305,7 @@ fn turn(release: &Release, generation: u64, source: Option<HandoverSource>) -> S
         boundary: boundary(),
         candidate: AccountId([0xb0; 20]),
         admin_key: AccountId([0xb1; 20]),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: release.id(),
         generation,
         set: 1,

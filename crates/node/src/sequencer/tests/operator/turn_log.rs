@@ -47,7 +47,7 @@ fn draw_turn(
     let candidate = AccountId([0xc1; 20]);
     let mut seq = recover_installed_under(dir, clock.clone(), recorded, None, policy).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let mut members = vec![SetMember { candidate, admin_key: member, weight: TokenUnits(1) }];
+    let mut members = vec![SetMember { candidate, admin_key: member, admin_pq_key_id: None, weight: TokenUnits(1) }];
     members.extend_from_slice(others);
     let effective_at = clock.now_ms() + NOTICE_MS;
     let (block, chain_ref) = (12, "0x02:0".to_owned());

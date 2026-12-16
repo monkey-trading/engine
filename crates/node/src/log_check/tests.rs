@@ -108,6 +108,7 @@ fn a_promotion_mirrored_past_the_range_names_its_member_from_the_turn_in_office_
         reason: TurnReason::Promotion,
         candidate: candidate(release),
         admin_key: candidate(release),
+        admin_pq_key_id: None,
         applies_at: 0,
     };
     // A takes turn 2 at 10. B, promoted in turn 2, sequences 21 to 25; turn 3's drawn member never takes
@@ -144,6 +145,7 @@ fn a_promotion_in_a_turn_that_began_after_the_range_names_no_member_of_it() {
         reason: TurnReason::Promotion,
         candidate: candidate(release),
         admin_key: candidate(release),
+        admin_pq_key_id: None,
         applies_at: 0,
     };
     let mut late = Takings::default();
@@ -455,7 +457,15 @@ fn promotion(release: B256, accepted: bool) -> Event {
 fn reassignment(release: B256, accepted: bool, cause: TurnReason) -> Event {
     let (candidate, admin_key) = (candidate(release), candidate(release));
     match accepted {
-        true => Event::TurnAssigned { turn: 1, position: 1, reason: cause, candidate, admin_key, applies_at: 0 },
+        true => Event::TurnAssigned {
+            turn: 1,
+            position: 1,
+            reason: cause,
+            candidate,
+            admin_key,
+            admin_pq_key_id: None,
+            applies_at: 0,
+        },
         false => Event::TurnRefused { turn: 1, position: 1, cause, candidate, admin_key, reason: "ended".into() },
     }
 }

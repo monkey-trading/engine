@@ -13,7 +13,10 @@ const SCHEDULE: Address = Address::repeat_byte(0x5c);
 
 /// An election of `admin_key` at `epoch`, taking effect at `effective_at` milliseconds.
 fn elected(block: u64, tx: u8, epoch: u64, admin_key: AccountId, effective_at: i64) -> StakingEvent {
-    event(block, tx, StakingEventKind::Elected { epoch, candidate: AccountId([0xc1; 20]), admin_key, effective_at })
+    let admin_pq_key_id = alloy::primitives::B256::repeat_byte(0x91);
+    let kind =
+        StakingEventKind::Elected { epoch, candidate: AccountId([0xc1; 20]), admin_key, admin_pq_key_id, effective_at };
+    event(block, tx, kind)
 }
 
 #[tokio::test]
@@ -53,7 +56,11 @@ async fn an_installation_mirrors_while_rotation_is_off() {
     let node = Node::start_confirmed(&dir);
     init_staking(&node).await;
     let installed = AccountId([0xa2; 20]);
-    let install = StakingEventKind::Installed { candidate: AccountId([0xc2; 20]), admin_key: installed };
+    let install = StakingEventKind::Installed {
+        candidate: AccountId([0xc2; 20]),
+        admin_key: installed,
+        admin_pq_key_id: alloy::primitives::B256::repeat_byte(0x92),
+    };
     let reader = StubReader(vec![event(2, 2, install)]);
     let mut cursor = cursor_at(1);
     mirror_range(&node, &reader, &mut cursor, &dir, 1, 2).await.unwrap();
@@ -291,8 +298,12 @@ async fn the_schedule_both_name_that_records_the_registry_mirrors_its_events() {
 
 /// The schedule's adoption of rotation set 1, of one member.
 fn adopted(block: u64, tx: u8) -> StakingEvent {
-    let members =
-        vec![SetMember { candidate: AccountId([0xc1; 20]), admin_key: AccountId([0xa1; 20]), weight: TokenUnits(1) }];
+    let members = vec![SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: AccountId([0xa1; 20]),
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    }];
     let effective_at = 1_793_000_000_000;
     event(block, tx, StakingEventKind::RotationSetAdopted { set: 1, epoch: 1, effective_at, quorum: true, members })
 }

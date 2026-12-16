@@ -38,7 +38,7 @@ use serde_json::json;
 use tokio::task::JoinHandle;
 
 use super::chain::{Chain, Parameters, delegateCall, setParametersCall, setRotationCall};
-use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, address, monkey};
+use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
 use crate::config::LivenessSection;
@@ -122,7 +122,7 @@ async fn dev_scenario_a_failed_operator_is_promoted_past_within_minutes() {
     );
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = k256::ecdsa::SigningKey::from_slice(&[0x41; 32]).unwrap();
-    let mut chain = Chain::start(&signing, address(&deployer)).await;
+    let mut chain = Chain::start(&signing, &deployer).await;
     etch_arb_sys(&chain).await;
     let clock = Arc::new(Shifted(AtomicI64::new(0)));
     let receiver = deploy(

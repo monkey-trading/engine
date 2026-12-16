@@ -58,7 +58,9 @@ pub(super) async fn standby_takes_over() -> anyhow::Result<()> {
     let operator_key =
         k256::ecdsa::VerifyingKey::from_sec1_bytes(&hex::decode(operator_key.trim_start_matches("0x"))?)?;
     let operator_address = Address::from(engine_core::eip712::address(&operator_key).0);
-    let staking = chain.deploy_registry(operator_address, [0x11; 48], [0x22; 32], LIVENESS_SECS, true).await?;
+    // No admission names the initial operator here, so its ML-DSA-65 key id is a stand-in.
+    let operator = (operator_address, alloy::primitives::B256::repeat_byte(0x0a));
+    let staking = chain.deploy_registry(operator, [0x11; 48], [0x22; 32], LIVENESS_SECS, true).await?;
     // A and B's genesis must match exactly, staking start included.
     let staking_start = now_ms() + 30_000;
 

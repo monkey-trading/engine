@@ -204,6 +204,7 @@ impl Registry {
             boundary,
             candidate: AccountId([turn as u8; 20]),
             admin_key: AccountId([turn as u8; 20]),
+            admin_pq_key_id: alloy::primitives::B256::ZERO,
             release,
             generation,
             set: 1,

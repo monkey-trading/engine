@@ -46,8 +46,12 @@ type Build = fn() -> Harness;
 /// contract, a one-member rotation set in effect and rotation on, so votes govern, and two stakers at 3:1.
 fn governed(version: ProtocolVersion, excess: i64) -> Harness {
     let mut h = voting(version, excess);
-    let member =
-        SetMember { candidate: AccountId([0xc1; 20]), admin_key: Client::operator().account, weight: TokenUnits(1) };
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: Client::operator().account,
+        admin_pq_key_id: None,
+        weight: TokenUnits(1),
+    };
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let adoption = RegistryRotationSet {
         set: 1,

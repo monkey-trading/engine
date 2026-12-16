@@ -191,6 +191,7 @@ mod tests {
                 boundary: BOUNDARY,
                 candidate: MEMBER,
                 admin_key: MEMBER,
+                admin_pq_key_id: alloy::primitives::B256::ZERO,
                 release: [0; 32],
                 generation: 1,
                 set: 1,

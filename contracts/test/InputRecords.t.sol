@@ -147,7 +147,10 @@ contract InputRecordsTest is SlashingTest {
         _fold(address(registry), kinds);
         _govern(
             address(registry),
-            abi.encodeCall(OperatorRegistry.installOperator, (candidate, _key(candidate), _digest(1), CONFIG))
+            abi.encodeCall(
+                OperatorRegistry.installOperator,
+                (candidate, _key(candidate), _pqKeyId(_key(candidate)), _digest(1), CONFIG)
+            )
         );
         _fold(address(registry), kinds);
         assertEq(expectedCount, 4);

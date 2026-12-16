@@ -44,7 +44,8 @@ pub fn harness_with(version: ProtocolVersion, epoch_ms: Millis) -> Harness {
 pub fn elect(h: &mut Harness, candidate: AccountId, key_seed: u8, effective_at: Millis) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xelect:{}", h.log.len()));
     let admin_key = Client::new(key_seed).account;
-    let election = RegistryElection { epoch: 1, candidate, admin_key, effective_at, block, chain_ref };
+    let election =
+        RegistryElection { epoch: 1, candidate, admin_key, admin_pq_key_id: None, effective_at, block, chain_ref };
     let events = h.cmd(Command::ElectOperator(election));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }

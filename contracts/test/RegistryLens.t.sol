@@ -17,6 +17,7 @@ contract RegistryLensTest is RegistryTest {
 
     function setUp() public {
         _deployRegistry();
+        _followVault();
         lens = new RegistryLens(registry);
     }
 
@@ -115,7 +116,7 @@ contract RegistryLensTest is RegistryTest {
         // Bob registers but the timelock never approves its release.
         _stake(bob, MIN_BOND);
         vm.prank(bob);
-        registry.register(_registration(_key(bob), MIN_BOND, 2), _authorization(bob));
+        registry.register(_registration(_key(bob), MIN_BOND, 2), _authorization(bob), "");
         RegistryLens.Row[] memory rows = lens.candidates(0, LIMIT);
         assertEq(rows.length, 1);
         assertEq(rows[0].candidate, alice);

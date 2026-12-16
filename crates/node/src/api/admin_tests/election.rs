@@ -10,8 +10,8 @@ const PUBLISHED_KEY: [u8; 32] = [0x77; 32];
 const CANDIDATE: &str = "0x00000000000000000000000000000000000000c1";
 
 impl Node {
-    /// `start_on` the latest protocol for the dev operator's ECDSA key alone, so `V107`: the registry's elections,
-    /// installations and turns name an admin address alone, which a log refuses once it records an ML-DSA-65 key id.
+    /// `start_on` the latest protocol for the dev operator's ECDSA key alone, so `V107`, where the registry's elections,
+    /// installations and turns hand over an admin address alone.
     pub(super) async fn classical(name: &str) -> Self {
         Node::start_as(name, true, &dev_config().genesis, Self::classical_operator()).await
     }
@@ -46,6 +46,7 @@ impl Node {
             epoch: 1,
             candidate: CANDIDATE.parse().unwrap(),
             admin_key,
+            admin_pq_key_id: None,
             effective_at,
             block: 2,
             chain_ref: "0xelect:0".into(),

@@ -644,4 +644,9 @@ pub enum ProtocolVersion {
     /// what is left, and a carried genesis's stakes, mirrored again, reach the source's total with slashes in it.
     /// Before it a slash is refused (`SlashUnsupported`); no vault before the launch's names a dispute contract.
     V110,
+    /// The registry's admin key pairs (`election`, `turns`): an election, an installation and each rotation set
+    /// member the registry mirrors name the admin key's ML-DSA-65 key id beside its address, a turn takes the id its
+    /// set named for its member, and the operator in effect follows the pair. A set naming one id twice, or a zero
+    /// id, is refused. Before it a mirror's id is set aside, and V108 refuses a handover to another address alone.
+    V111,
 }

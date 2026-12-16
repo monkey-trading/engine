@@ -56,6 +56,7 @@ impl Exchange {
             boundary,
             candidate: AccountId([0xb0; 20]),
             admin_key: key,
+            admin_pq_key_id: alloy::primitives::B256::ZERO,
             release: self.upgrade().id(),
             generation: TURN_GENERATION,
             set: 1,

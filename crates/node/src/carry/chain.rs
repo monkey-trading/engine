@@ -22,7 +22,7 @@ sol! {
     function monkey() external view returns (address);
     function staking() external view returns (address);
     function rotationSwitch() external view returns (bool);
-    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 release, uint64 since);
+    function operatorInEffect() external view returns (address candidate, address adminKey, bytes32 adminPqKeyId, bytes32 release, uint64 since);
 }
 
 /// The contracts a move's start reads, besides the custody vault the quorum is bound to.

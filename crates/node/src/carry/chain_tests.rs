@@ -67,6 +67,7 @@ impl Chain {
                 let operator = operatorInEffectReturn {
                     candidate: Address::repeat_byte(0xc1),
                     adminKey: OPERATOR,
+                    adminPqKeyId: alloy::primitives::B256::ZERO,
                     release: B256::ZERO,
                     since: 0,
                 };

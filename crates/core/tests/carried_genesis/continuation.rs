@@ -156,6 +156,7 @@ fn the_launch_operators_installation_past_the_carried_frontier_keeps_its_key_and
     let installation = engine_core::election::RegistryInstallation {
         candidate: AccountId([0xc1; 20]),
         admin_key: operator,
+        admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:launch".into(),
     };

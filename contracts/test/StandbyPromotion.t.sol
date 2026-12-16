@@ -82,7 +82,7 @@ contract StandbyPromotionTest is RegistryTest {
         _stake(alice, 30_000e18);
         bytes memory authorization = _authorization(alice);
         vm.prank(alice);
-        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization);
+        registry.register(_registration(_key(alice), MIN_BOND, 1), authorization, "");
         _delegate(alice, alice);
         vm.expectRevert(OperatorRegistry.NoQualifiedStandby.selector);
         registry.promote();
@@ -118,7 +118,7 @@ contract StandbyPromotionTest is RegistryTest {
         vm.expectEmit(address(registry));
         uint64 epoch = _nextEpoch();
         emit OperatorRegistry.Elected(
-            epoch, alice, _key(alice), _release(1), uint64(promotedAt + 7 days + FINALITY_MARGIN)
+            epoch, alice, _key(alice), _pqKeyId(_key(alice)), _release(1), uint64(promotedAt + 7 days + FINALITY_MARGIN)
         );
         assertEq(registry.promote(), epoch);
         OperatorRegistry.Election memory pending = registry.pendingElection();
@@ -215,7 +215,7 @@ contract StandbyPromotionTest is RegistryTest {
         bytes memory authorization = _authorization(alice);
         vm.prank(alice);
         vm.expectRevert(OperatorRegistry.ZeroAddress.selector);
-        registry.register(registration, authorization);
+        registry.register(registration, authorization, "");
     }
 
     function test_SetCustodyIsGovernanceAndNamesCode() public {

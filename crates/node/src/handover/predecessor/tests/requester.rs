@@ -225,7 +225,7 @@ async fn with_rotation_on_only_the_named_operators_admin_key_admits_a_successor_
     exchange.rotation.latest.store(true, Ordering::SeqCst);
     exchange.rotation.finalized.store(true, Ordering::SeqCst);
     let (admin, admin_key) = key(0x66);
-    let named = Named { admin_key, release: exchange.upgrade().id() };
+    let named = Named { admin_key, admin_pq_key_id: alloy::primitives::B256::ZERO, release: exchange.upgrade().id() };
     exchange.majority.reads.lock().unwrap().named = Some(Some(named));
     let cases = [
         ("the log operator's admission", Some(operator_key()), "is signed by"),
@@ -267,7 +267,11 @@ async fn a_registry_naming_the_log_operator_admits_only_with_both_halves_of_its_
     exchange.make_upgrade_current();
     exchange.rotation.latest.store(true, Ordering::SeqCst);
     exchange.rotation.finalized.store(true, Ordering::SeqCst);
-    let named = Named { admin_key: exchange.operator(), release: exchange.upgrade().id() };
+    let named = Named {
+        admin_key: exchange.operator(),
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
+        release: exchange.upgrade().id(),
+    };
     exchange.majority.reads.lock().unwrap().named = Some(Some(named));
     let hybrid = exchange.admission(&operator_key());
     let other_pq = Admission { pq: exchange.admission(&key(0x77).0).pq, ..hybrid.clone() };

@@ -2003,26 +2003,30 @@ that the engine enforces.
 | --- | --- |
 | `operator` | The key whose signed administrative commands apply now. |
 | `pq_key_id` | The id of the ML-DSA-65 key that the log records beside `operator`, which signs every administrative command with it, or `null` while the log records none. A command carries an ML-DSA-65 signature only while this is set. |
-| `pending_rotation` | A key that takes over at its `effective_at`, with its ML-DSA-65 key's id in `pq_key_id` when the rotation names one, or `null`. |
+| `pending_rotation` | A key that takes over at its `effective_at`, with its ML-DSA-65 key's id in `pq_key_id` when the rotation names one, as every election, installation and turn from the registry does, or `null`. |
 | `rotation_enabled` | Whether the operator registry's elections and daily turns choose the operator. |
-| `last_election` | The registry's last election, or `null`. |
+| `last_election` | The registry's last election, with the admin key pair it names in `admin_key` and `admin_pq_key_id`, or `null`. |
 | `waiting_elections` | The elections that take effect, each at its own time, before the last one, oldest first; `pending_rotation` is the first one's. Left out while none waits. |
-| `rotation_set`, `next_rotation_set` | The rotation set in effect and the next, with its members and `effective_at`. |
-| `turn`, `next_turn` | Today's and tomorrow's daily turns, each with `taken`, whether its member has taken it. |
+| `rotation_set`, `next_rotation_set` | The rotation set in effect and the next, with its members, each with its admin key pair in `admin_key` and `admin_pq_key_id`, and `effective_at`. |
+| `turn`, `next_turn` | Today's and tomorrow's daily turns, each with the admin key pair its set named for its member, `admin_key` and `admin_pq_key_id`, and `taken`, whether its member has taken it. |
 | `turns` | The turn history, newest first, as `records` with `next`, and `truncated` and `retained_from_seq` once older records have been dropped. |
 | `api_hostname` | The API hostname that the registry records for the operator in effect, with the finalised block it was read at. Clients reconnect there after a handover. Absent when it cannot be read. |
 | `enclave` | This server's enclave address, which signs every answer. |
 | `signer` | The vault's signer epoch and the key it names, where the server reads them. |
 
 The turn history takes `before`, a seq from a previous page's `next`, and `limit`, from 1 to 100,
-with a default of 20. Each record is one mirrored assignment. A turn that the engine refused when it
-came due keeps its record, with `refused` set and `applies_at` null.
+with a default of 20. Each record is one mirrored assignment, with the admin key pair its set named in
+`admin_key` and `admin_pq_key_id`. A turn that the engine refused when it came due keeps its record, with
+`refused` set and `applies_at` null.
 
 `GET /v1/operators` lists the operator registry's approved candidates, at most 100, in registration
-order. Each candidate gives its address, `admin_key`, `enclave`, `self_bond`, `release`,
+order. Each candidate gives its address, `admin_key`, `admin_pq_key_id`, the PQ key id of the admin key's
+ML-DSA-65 key that the candidate registered with both halves, `enclave`, `self_bond`, `release`,
 `registration`, `api_hostname`, `handover_endpoint`, `votes`, `eligible` and `role`, which is
-`candidate`, `elected` or `operator`. The answer also gives the registry's settings and totals, any
-open proposals of the parameter vote, and the finalised block at which the server read them. The
+`candidate`, `elected` or `operator`. The answer also gives the registry's settings and totals, the
+operator in effect, the named operator and any pending election, each with its `admin_key` and
+`admin_pq_key_id`, any open proposals of the parameter vote, and the finalised block at which the server
+read them. The
 server reads the registry every `api.operators_interval`, 60 seconds by default. The route answers
 404 on a server that does not read a registry, and 503 before the first read or once the last read
 is too old.

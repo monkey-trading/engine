@@ -32,14 +32,14 @@ pub enum StakingEventKind {
     Slashed { account: AccountId, amount: u128 },
     /// The registry turned rotation on or off, cancelling an election not yet in effect or not.
     RotationChanged { enabled: bool, election_cancelled: bool },
-    /// The registry elected `candidate`, whose `admin_key` takes effect at `effective_at`
-    /// milliseconds.
-    Elected { epoch: u64, candidate: AccountId, admin_key: AccountId, effective_at: Millis },
-    /// The timelock installed `candidate`, whose `admin_key` takes effect seven days after the
-    /// mirror is logged.
-    Installed { candidate: AccountId, admin_key: AccountId },
+    /// The registry elected `candidate`, whose admin key pair, `admin_key` and the ML-DSA-65 key `admin_pq_key_id`,
+    /// takes effect at `effective_at` milliseconds.
+    Elected { epoch: u64, candidate: AccountId, admin_key: AccountId, admin_pq_key_id: B256, effective_at: Millis },
+    /// The timelock installed `candidate`, whose admin key pair, `admin_key` and the ML-DSA-65 key
+    /// `admin_pq_key_id`, takes effect seven days after the mirror is logged.
+    Installed { candidate: AccountId, admin_key: AccountId, admin_pq_key_id: B256 },
     /// The schedule adopted rotation set `set` at `epoch`'s close, taking effect at `effective_at`
-    /// milliseconds.
+    /// milliseconds, each member with its admin key pair.
     RotationSetAdopted { set: u32, epoch: u64, effective_at: Millis, quorum: bool, members: Vec<SetMember> },
     /// The schedule named `candidate`, under `admin_key`, for `turn`.
     TurnAssigned { turn: u64, set: u32, position: u16, reason: TurnReason, candidate: AccountId, admin_key: AccountId },
@@ -74,11 +74,25 @@ impl StakingEvent {
             StakingEventKind::RotationChanged { enabled, election_cancelled } => {
                 Command::SwitchRotation { enabled, election_cancelled, block, chain_ref }
             }
-            StakingEventKind::Elected { epoch, candidate, admin_key, effective_at } => {
-                Command::ElectOperator(RegistryElection { epoch, candidate, admin_key, effective_at, block, chain_ref })
+            StakingEventKind::Elected { epoch, candidate, admin_key, admin_pq_key_id, effective_at } => {
+                Command::ElectOperator(RegistryElection {
+                    epoch,
+                    candidate,
+                    admin_key,
+                    admin_pq_key_id: Some(admin_pq_key_id),
+                    effective_at,
+                    block,
+                    chain_ref,
+                })
             }
-            StakingEventKind::Installed { candidate, admin_key } => {
-                Command::InstallOperator(RegistryInstallation { candidate, admin_key, block, chain_ref })
+            StakingEventKind::Installed { candidate, admin_key, admin_pq_key_id } => {
+                Command::InstallOperator(RegistryInstallation {
+                    candidate,
+                    admin_key,
+                    admin_pq_key_id: Some(admin_pq_key_id),
+                    block,
+                    chain_ref,
+                })
             }
             StakingEventKind::RotationSetAdopted { set, epoch, effective_at, quorum, members } => {
                 Command::AdoptRotationSet(RegistryRotationSet {

@@ -34,8 +34,8 @@ pub fn classical_operator(address: AccountId) -> Operator {
     Operator { address, pq_key_id: None, ..dev_config().operator().expect("the dev config names an operator") }
 }
 
-/// The dev config's operator on its ECDSA key alone, whose log stays at `V107`: the registry's elections, installations
-/// and turns name an admin address alone, which a log refuses once it records the operator's ML-DSA-65 key id.
+/// The dev config's operator on its ECDSA key alone, whose log stays at `V107`, where the registry's elections,
+/// installations and turns hand over an admin address alone.
 pub fn classical_dev_operator() -> Operator {
     classical_operator(dev_config().operator().expect("the dev config names an operator").address)
 }

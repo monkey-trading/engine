@@ -34,6 +34,7 @@ fn adopted(weights: Vec<U256>) -> RotationSetAdopted {
         quorum: true,
         candidates: vec![Address::repeat_byte(0xc1), Address::repeat_byte(0xc2)],
         adminKeys: vec![Address::repeat_byte(0xa1), Address::repeat_byte(0xa2)],
+        adminPqKeyIds: vec![B256::repeat_byte(0x91), B256::repeat_byte(0x92)],
         weights,
     }
 }
@@ -59,6 +60,7 @@ fn schedule_logs_decode_to_rotation_sets_and_turns() {
     let member = |byte: u8, weight: u128| SetMember {
         candidate: AccountId([0xc0 + byte; 20]),
         admin_key: AccountId([0xa0 + byte; 20]),
+        admin_pq_key_id: Some(B256::repeat_byte(0x90 + byte)),
         weight: TokenUnits(weight),
     };
     assert_eq!(

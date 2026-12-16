@@ -267,6 +267,7 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         let release = chain.releases.get(&candidateOfCall::abi_decode(data)?.candidate);
         candidateOfCall::abi_encode_returns(&CandidateReturn {
             adminKey: if release.is_some() { Address::repeat_byte(0xad) } else { Address::ZERO },
+            adminPqKeyId: B256::ZERO,
             enclave: Address::ZERO,
             bond: U256::ZERO,
             release: release.copied().unwrap_or_default(),

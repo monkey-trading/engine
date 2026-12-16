@@ -16,15 +16,15 @@ use crate::at_v107;
 use crate::common::close_spread::{ceilings, install_expect};
 use crate::common::{BTC, Client, Harness, OPERATOR_SEED, f, harness_pq_public, operator};
 
-const DAY_MS: Millis = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: Millis = 24 * 60 * 60 * 1000;
 /// The registry's notice: seven days and its finality margin.
-const REGISTRY_NOTICE_MS: Millis = NOTICE_MS + DAY_MS;
+pub(crate) const REGISTRY_NOTICE_MS: Millis = NOTICE_MS + DAY_MS;
 /// The seeds of the admin keys the handovers name.
 const FIRST_SEED: u8 = 0x66;
 const SECOND_SEED: u8 = 0x68;
 /// The candidate an election seats under the incumbent's key before the activation.
 const INCUMBENT: AccountId = AccountId([0x77; 20]);
-const REASON: &str = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded";
+pub(crate) const REASON: &str = "it names an admin key with no ML-DSA-65 key id, and the operator's is recorded";
 
 // No signed rotation naming an address alone is ever refused when due: `V108` cannot activate over one pending, as
 // the id it needs is not recorded while a rotation is pending, and once the id is recorded a rotation names a pair.
@@ -107,6 +107,7 @@ fn elections_due_together_are_each_refused_and_the_incumbents_candidate_keeps_it
         epoch: 1,
         candidate: INCUMBENT,
         admin_key: operator().address,
+        admin_pq_key_id: None,
         effective_at: seated_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),
@@ -148,6 +149,7 @@ fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
     let installation = RegistryInstallation {
         candidate: candidate(FIRST_SEED),
         admin_key: key(FIRST_SEED),
+        admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:0".into(),
     };
@@ -175,6 +177,7 @@ fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_c
         epoch: 1,
         candidate: INCUMBENT,
         admin_key: operator().address,
+        admin_pq_key_id: None,
         effective_at: seated_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),
@@ -199,6 +202,7 @@ fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_c
     let installation = RegistryInstallation {
         candidate: candidate(SECOND_SEED),
         admin_key: key(SECOND_SEED),
+        admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:2".into(),
     };
@@ -355,7 +359,7 @@ fn before_the_activation_a_turn_naming_another_address_moves_the_key_without_the
 // ── Helpers ──
 
 /// A staking harness at `V107` with rotation on and no set, so the operator activates the next version itself.
-fn rotating() -> Harness {
+pub(crate) fn rotating() -> Harness {
     let mut h = Harness::staking(f("1000000"), DAY_MS, 3 * DAY_MS);
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V107 });
@@ -385,7 +389,12 @@ fn refusal(epoch: u64, seed: u8) -> Event {
 fn adopt_set(h: &mut Harness) -> Millis {
     let members = [OPERATOR_SEED, FIRST_SEED, SECOND_SEED]
         .into_iter()
-        .map(|seed| SetMember { candidate: candidate(seed), admin_key: key(seed), weight: TokenUnits(50) })
+        .map(|seed| SetMember {
+            candidate: candidate(seed),
+            admin_key: key(seed),
+            admin_pq_key_id: None,
+            weight: TokenUnits(50),
+        })
         .collect();
     let set_at = h.ts + NOTICE_MS + 60_000;
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
@@ -417,8 +426,15 @@ fn kept(h: &mut Harness) {
 fn elect(h: &mut Harness, epoch: u64, seed: u8, effective_at: Millis) {
     let block = h.log.len() as u64;
     let chain_ref = format!("0xelect:{epoch}");
-    let election =
-        RegistryElection { epoch, candidate: candidate(seed), admin_key: key(seed), effective_at, block, chain_ref };
+    let election = RegistryElection {
+        epoch,
+        candidate: candidate(seed),
+        admin_key: key(seed),
+        admin_pq_key_id: None,
+        effective_at,
+        block,
+        chain_ref,
+    };
     let events = h.cmd(Command::ElectOperator(election));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }
@@ -440,7 +456,7 @@ fn assign(h: &mut Harness, turn: u64, seed: u8) -> Vec<Event> {
 }
 
 /// The staking mirror completes a chunk whose last block is stamped `time` on chain.
-fn finalised(h: &mut Harness, time: Millis) -> Vec<Event> {
+pub(crate) fn finalised(h: &mut Harness, time: Millis) -> Vec<Event> {
     let block = h.log.len() as u64;
     h.cmd(Command::StakingProgress {
         block,
@@ -451,14 +467,14 @@ fn finalised(h: &mut Harness, time: Millis) -> Vec<Event> {
 }
 
 /// The outcome of a reduce-only change in BTC signed by the key from `seed`, with the harness's ML-DSA-65 key.
-fn signed_by(h: &mut Harness, seed: u8) -> Option<Event> {
+pub(crate) fn signed_by(h: &mut Harness, seed: u8) -> Option<Event> {
     h.operate_as(seed, AdminCommand::SetReduceOnly { market: Some(BTC), reduce_only: true }).pop()
 }
 
-fn key(seed: u8) -> AccountId {
+pub(crate) fn key(seed: u8) -> AccountId {
     Client::new(seed).account
 }
 
-fn candidate(seed: u8) -> AccountId {
+pub(crate) fn candidate(seed: u8) -> AccountId {
     AccountId([seed; 20])
 }

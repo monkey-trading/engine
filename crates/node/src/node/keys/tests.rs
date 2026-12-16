@@ -115,16 +115,7 @@ async fn a_drawn_schedule_waits_for_trusted_time_before_the_vault_alone_decides(
     );
     let vault = Vault::naming(CurrentRelease { id: drawn.id(), generation: 3 });
     let boundary = 1_793_226_600_000;
-    *vault.scheduled.lock().unwrap() = Some(crate::checkpoints::ScheduledTurn {
-        turn: 20_754,
-        boundary,
-        candidate: AccountId([0xb0; 20]),
-        admin_key: AccountId([0xb1; 20]),
-        release: sealed.id(),
-        generation: 4,
-        set: 1,
-        source: None,
-    });
+    *vault.scheduled.lock().unwrap() = Some(scheduled_turn(boundary, sealed.id(), 4));
     let every = Duration::from_secs(60);
     let (samples, samples_rx) = tokio::sync::watch::channel(None);
     let trusted = crate::trusted_time::TrustedClock::new(Arc::new(crate::clock::SystemClock), samples_rx, every);
@@ -152,16 +143,7 @@ async fn from_a_turns_boundary_the_turn_alone_names_a_release() {
     // The finalised vault still names the incumbent; the turn trusted time has reached names this release.
     let vault = Vault::naming(CurrentRelease { id: incumbent.id(), generation: 3 });
     let boundary = 1_793_226_600_000;
-    *vault.scheduled.lock().unwrap() = Some(crate::checkpoints::ScheduledTurn {
-        turn: 20_754,
-        boundary,
-        candidate: AccountId([0xb0; 20]),
-        admin_key: AccountId([0xb1; 20]),
-        release: sealed.id(),
-        generation: 4,
-        set: 1,
-        source: None,
-    });
+    *vault.scheduled.lock().unwrap() = Some(scheduled_turn(boundary, sealed.id(), 4));
     let scheduled = vault.scheduled.clone();
     let every = Duration::from_secs(60);
     let clock = Arc::new(crate::clock::SystemClock);
@@ -194,16 +176,7 @@ async fn a_turn_naming_this_release_in_another_generation_pages_only_while_the_k
     // The finalised vault still names the turn's source; the turn names this release in a new generation.
     let vault = || {
         let vault = Vault::naming(CurrentRelease { id: [0x77; 32], generation: 9 });
-        *vault.scheduled.lock().unwrap() = Some(crate::checkpoints::ScheduledTurn {
-            turn: 20_754,
-            boundary,
-            candidate: AccountId([0xb0; 20]),
-            admin_key: AccountId([0xb1; 20]),
-            release: sealed.id(),
-            generation: 6,
-            set: 1,
-            source: None,
-        });
+        *vault.scheduled.lock().unwrap() = Some(scheduled_turn(boundary, sealed.id(), 6));
         vault
     };
     let (returning, stale) =
@@ -457,6 +430,7 @@ fn the_handover_episode_escalates_past_the_registry_effective_time_and_resolves(
         epoch: 7,
         candidate: other,
         admin_key: other,
+        admin_pq_key_id: None,
         effective_at: registry_effective_at + 86_400_000,
         registry_effective_at,
         cancelled,
@@ -491,6 +465,21 @@ fn untrusted() -> crate::trusted_time::TrustedClock {
 /// Trusted time that has reached `ms`, as a start's sample reads it once a turn is drawn.
 fn trusted_at(ms: Millis) -> std::future::Ready<anyhow::Result<Millis>> {
     std::future::ready(Ok(ms))
+}
+
+/// Turn 20,754 from `boundary`, naming the release `release` in `generation`.
+fn scheduled_turn(boundary: Millis, release: [u8; 32], generation: u64) -> crate::checkpoints::ScheduledTurn {
+    crate::checkpoints::ScheduledTurn {
+        turn: 20_754,
+        boundary,
+        candidate: AccountId([0xb0; 20]),
+        admin_key: AccountId([0xb1; 20]),
+        admin_pq_key_id: B256::ZERO,
+        release,
+        generation,
+        set: 1,
+        source: None,
+    }
 }
 
 mod promoted;

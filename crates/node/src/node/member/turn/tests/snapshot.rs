@@ -316,6 +316,7 @@ fn drawn(turn: u64, holder: u8) -> ScheduledTurn {
         boundary,
         candidate,
         admin_key: candidate,
+        admin_pq_key_id: alloy::primitives::B256::ZERO,
         release: [holder; 32],
         generation: 1,
         set: 1,

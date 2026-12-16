@@ -44,6 +44,7 @@ pub(crate) fn session(h: &mut Harness) {
         epoch: 1,
         candidate: CANDIDATE,
         admin_key: elected,
+        admin_pq_key_id: None,
         effective_at: h.ts + NOTICE_MS,
         block: 37_000_000,
         chain_ref: "0xelect:37:0".into(),

@@ -228,7 +228,8 @@ contract UndelegatedStakeTest is ScheduleTest {
             if (logs[i].emitter != address(schedule)) continue;
             if (logs[i].topics[0] != OperatorSchedule.RotationSetAdopted.selector) continue;
             address[] memory members;
-            (, quorum, members,,) = abi.decode(logs[i].data, (uint64, bool, address[], address[], uint256[]));
+            (, quorum, members,,,) =
+                abi.decode(logs[i].data, (uint64, bool, address[], address[], bytes32[], uint256[]));
             count = members.length;
         }
     }
@@ -323,7 +324,7 @@ contract UnderBondedVotesTest is ScheduleTest {
         _stake(candidate, stake);
         bytes memory authorization = _authorization(candidate);
         vm.prank(candidate);
-        registry.register(_registration(_key(candidate), 2 * MIN_BOND, seed), authorization);
+        registry.register(_registration(_key(candidate), 2 * MIN_BOND, seed), authorization, "");
         _govern(
             address(registry),
             abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed), CONFIG, true))

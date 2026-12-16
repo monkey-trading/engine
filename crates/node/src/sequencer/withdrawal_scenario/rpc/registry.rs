@@ -56,14 +56,15 @@ impl Chain {
         .context("the timelock never executed the call")?
     }
 
-    /// Deploys the operator registry with `admin_key` the initial operator in effect, names the
+    /// Deploys the operator registry with the pair `admin_key` and `admin_pq_key_id` the initial operator in effect,
+    /// names the
     /// vault to it and it to the vault, and turns rotation on when `rotation`; returns the staking
     /// contract the registry deployed. Test parameters only; #360 decides production values.
     /// Error cases:
     /// - a deployment or governance call fails
     pub(crate) async fn deploy_registry(
         &mut self,
-        admin_key: Address,
+        (admin_key, admin_pq_key_id): (Address, B256),
         launch_digest: [u8; 48],
         config_hash: [u8; 32],
         liveness: u64,
@@ -71,6 +72,7 @@ impl Chain {
     ) -> anyhow::Result<Address> {
         let initial = InitialOperator {
             adminKey: admin_key,
+            adminPqKeyId: admin_pq_key_id,
             launchDigest: launch_digest.to_vec().into(),
             configHash: config_hash.into(),
         };
@@ -192,25 +194,17 @@ impl Chain {
         let staking: Address = self.read(self.registry, stakingCall {}).await?;
         self.send(account, monkey, approveCall { spender: staking, amount: bond }.abi_encode()).await?;
         self.send(account, staking, stakeCall { amount: bond }.abi_encode()).await?;
-        let admin = Address::from(engine_core::eip712::address(admin_key.verifying_key()).0);
-        let registration = CandidateRegistration {
-            adminKey: admin,
-            enclave,
-            bond,
-            launchDigest: launch_digest.to_vec().into(),
-            configHash: config_hash.into(),
-            apiHostname: api_hostname.into(),
-            handoverEndpoint: handover_endpoint.into(),
-        };
-        let digest: B256 =
-            self.read(self.registry, registrationDigestCall { candidate: account, adminKey: admin }).await?;
-        let signature = engine_core::eip712::sign(admin_key, &digest);
-        self.send(
-            account,
-            self.registry,
-            registerCall { registration, signature: signature.to_vec().into() }.abi_encode(),
-        )
-        .await?;
+        let call = self
+            .registration_call(
+                account,
+                admin_key,
+                bond,
+                (launch_digest, config_hash),
+                enclave,
+                (api_hostname, handover_endpoint),
+            )
+            .await?;
+        self.send(account, self.registry, call).await?;
         self.govern_target(
             self.registry,
             setReleaseApprovalCall {
@@ -335,20 +329,16 @@ impl Chain {
         let _: Value = self.request("anvil_setBalance", json!([self.minter, "0xde0b6b3a7640000"])).await?;
         self.send(self.minter, monkey, mintCall { to: account, amount: bond }.abi_encode()).await?;
         let _: Value = self.request("anvil_stopImpersonatingAccount", json!([self.minter])).await?;
-        let admin = Address::from(engine_core::eip712::address(admin_key.verifying_key()).0);
-        let registration = CandidateRegistration {
-            adminKey: admin,
-            enclave,
-            bond,
-            launchDigest: launch_digest.to_vec().into(),
-            configHash: config_hash.into(),
-            apiHostname: api_hostname.into(),
-            handoverEndpoint: handover_endpoint.into(),
-        };
-        let digest: B256 =
-            self.read(self.registry, registrationDigestCall { candidate: account, adminKey: admin }).await?;
-        let signature = engine_core::eip712::sign(admin_key, &digest);
-        let register = registerCall { registration, signature: signature.to_vec().into() }.abi_encode();
+        let register = self
+            .registration_call(
+                account,
+                admin_key,
+                bond,
+                (launch_digest, config_hash),
+                enclave,
+                (api_hostname, handover_endpoint),
+            )
+            .await?;
         self.impersonate_send(account, monkey, approveCall { spender: staking, amount: bond }.abi_encode()).await?;
         self.impersonate_send(account, staking, stakeCall { amount: bond }.abi_encode()).await?;
         self.impersonate_send(account, self.registry, register).await?;
@@ -364,6 +354,52 @@ impl Chain {
         )
         .await?;
         Ok(())
+    }
+
+    /// The `register` call that registers `account` with both halves of `admin_key`'s pair's authorization, its
+    /// ML-DSA-65 half `admin_key`'s twin (`PqKey::twin`), whose blob it deploys into the vault's key store first, the
+    /// self-bond `bond`, the release, the enclave and the API hostname and handover endpoint.
+    /// Error cases:
+    /// - the blob's deployment or a read fails, or AWS-LC fails to sign
+    async fn registration_call(
+        &self,
+        account: Address,
+        admin_key: &k256::ecdsa::SigningKey,
+        bond: U256,
+        (launch_digest, config_hash): ([u8; 48], [u8; 32]),
+        enclave: Address,
+        (api_hostname, handover_endpoint): (&str, &str),
+    ) -> anyhow::Result<Vec<u8>> {
+        let admin = Address::from(engine_core::eip712::address(admin_key.verifying_key()).0);
+        let pq = crate::admin::PqKey::twin(admin_key);
+        let pq_key_id = self.store_key(&engine_wire::PqPublicKey::from_bytes(pq.public_key().as_bytes())?).await?;
+        let registration = CandidateRegistration {
+            adminKey: admin,
+            adminPqKey: pq.public_key().as_bytes().to_vec().into(),
+            enclave,
+            bond,
+            launchDigest: launch_digest.to_vec().into(),
+            configHash: config_hash.into(),
+            apiHostname: api_hostname.into(),
+            handoverEndpoint: handover_endpoint.into(),
+        };
+        let nonce: U256 = self.read(self.registry, authorizationNonceCall { adminKey: admin }).await?;
+        let (separator, struct_hash) = crate::admin::registration_typed_hashes(
+            31337,
+            self.registry,
+            account,
+            (admin, pq_key_id),
+            nonce.to::<u64>(),
+        );
+        let digest = crate::admin::ledger::typed_digest(separator, struct_hash);
+        let signature = engine_core::eip712::sign(admin_key, &digest);
+        let pq_signature = pq.sign(digest)?.signature;
+        let call = registerCall {
+            registration,
+            signature: signature.to_vec().into(),
+            pqSignature: pq_signature.as_bytes().to_vec().into(),
+        };
+        Ok(call.abi_encode())
     }
 
     /// Checks that a call to `to` from the payer reverts without sending any transaction.

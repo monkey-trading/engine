@@ -211,7 +211,7 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    another party's.
 
    ```shell
-   cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,uint64,bool))' \
+   cast call $REGISTRY 'pendingElection()((uint64,address,address,bytes32,bytes32,uint64,bool))' \
      --rpc-url $RPC
    cast call $REGISTRY 'pendingPromotion()(bool)' --rpc-url $RPC
    ```
@@ -300,9 +300,6 @@ in [How a takeover goes](#how-a-takeover-goes) is running.**
    TARGET=$VAULT
    DATA=$(cast calldata 'setSigner(address,bytes32)' $NEW $PQ_KEY_ID)
    ```
-
-   On the alpha vault, which predates the signer pair, deploy no blob and install the address alone:
-   `DATA=$(cast calldata 'setSigner(address)' $NEW)`.
 
    Any address other than the registered one reverts with
    `NotTheRegisteredEnclave(<given>, <registered>)`. Once the call executes, `checkpointSigner()`
@@ -421,12 +418,13 @@ operator's admin key, and the people who can sign the timelock calls.
    ```shell
    TARGETS="[$REGISTRY,$VAULT]"
    VALUES="[0,0]"
-   PAYLOADS="[$(cast calldata 'installOperator(address,address,bytes,bytes32)' \
-     <candidate> <admin key> <fallback digest> <fallback config hash>),$(cast calldata \
+   PAYLOADS="[$(cast calldata 'installOperator(address,address,bytes32,bytes,bytes32)' \
+     <candidate> <admin key> <admin pq key id> <fallback digest> <fallback config hash>),$(cast calldata \
      'setCurrentRelease(bytes,bytes32)' <fallback digest> <fallback config hash>)]"
    ```
 
-   `<candidate>` is the fallback's candidate address, and `<admin key>` is its admin key's address.
+   `<candidate>` is the fallback's candidate address, `<admin key>` is its admin key's address, and
+   `<admin pq key id>` is the id of its admin key's ML-DSA-65 key, `jq -r .key_id <its key file>`.
    `<fallback digest>` is the fallback release's launch measurement, and `<fallback config hash>` is
    its configuration's SHA-256.
 
@@ -467,13 +465,13 @@ operator's admin key, and the people who can sign the timelock calls.
    Once the batch executes, the vault names the fallback's release, folded into a new generation:
 
    ```shell
-   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,uint64))' --rpc-url $RPC
+   cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    cast call $VAULT 'syncedRelease()(bytes32)' --rpc-url $RPC
    ```
 
-   The first command names the new key, and its third field equals the output of the second and the
-   third. `curl -sf $API/v1/operator | jq .operator` shows the new key from the effective time.
+   The first command names the new key pair, and its fourth field, the release, equals the output of the
+   second and the third. `curl -sf $API/v1/operator | jq .operator` shows the new key from the effective time.
 
    The installation leaves the failed operator's candidacy listed and approved. To upgrade once
    rotation is on again, the installed operator needs a candidacy of its own, as

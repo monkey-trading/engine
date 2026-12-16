@@ -12,6 +12,7 @@ pub(super) fn row(index: usize, total: usize) -> Row {
     Row {
         candidate: Address::repeat_byte(byte),
         adminKey: Address::repeat_byte(byte.wrapping_add(100)),
+        adminPqKeyId: alloy::primitives::B256::repeat_byte(0x9c),
         enclave: Address::repeat_byte(byte.wrapping_add(50)),
         bond: U256::from(2_000u64) * U256::from(10).pow(U256::from(18)),
         release: B256::repeat_byte(byte),
@@ -43,12 +44,14 @@ pub(super) fn overview(count: usize) -> Overview {
         inEffect: Operator {
             candidate: Address::repeat_byte(2),
             adminKey: Address::repeat_byte(102),
+            adminPqKeyId: alloy::primitives::B256::repeat_byte(0x9c),
             release: B256::repeat_byte(2),
             since: FINAL_TIME - 86_400,
         },
         named: Operator {
             candidate: Address::repeat_byte(2),
             adminKey: Address::repeat_byte(102),
+            adminPqKeyId: alloy::primitives::B256::repeat_byte(0x9c),
             release: B256::repeat_byte(2),
             since: FINAL_TIME - 86_400,
         },
@@ -56,6 +59,7 @@ pub(super) fn overview(count: usize) -> Overview {
             epoch: 6,
             candidate: Address::repeat_byte(3),
             adminKey: Address::repeat_byte(103),
+            adminPqKeyId: alloy::primitives::B256::repeat_byte(0x9c),
             release: B256::repeat_byte(3),
             effectiveAt: FINAL_TIME + 604_800,
             promoted: false,

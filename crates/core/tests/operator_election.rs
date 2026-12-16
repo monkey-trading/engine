@@ -35,6 +35,7 @@ fn elect(h: &mut Harness, epoch: u64, admin_key: AccountId, effective_at: Millis
         epoch,
         candidate: CANDIDATE,
         admin_key,
+        admin_pq_key_id: None,
         effective_at,
         block,
         chain_ref: chain_ref.into(),
@@ -133,7 +134,13 @@ fn an_elected_key_takes_effect_at_the_elections_effective_time() {
     let events = elect(&mut h, 4, elected(), effective_at, "0xelect:0");
     assert_eq!(
         events.last(),
-        Some(&Event::OperatorElected { epoch: 4, candidate: CANDIDATE, admin_key: elected(), effective_at })
+        Some(&Event::OperatorElected {
+            epoch: 4,
+            candidate: CANDIDATE,
+            admin_key: elected(),
+            admin_pq_key_id: None,
+            effective_at
+        })
     );
     assert_eq!(
         h.engine.operator_bounds().rotation,
@@ -145,6 +152,7 @@ fn an_elected_key_takes_effect_at_the_elections_effective_time() {
             epoch: 4,
             candidate: CANDIDATE,
             admin_key: elected(),
+            admin_pq_key_id: None,
             effective_at,
             registry_effective_at: effective_at,
             cancelled: false
@@ -184,7 +192,13 @@ fn an_election_logged_late_takes_effect_seven_days_after_it_is_logged() {
     let effective_at = logged + NOTICE_MS;
     assert_eq!(
         events.last(),
-        Some(&Event::OperatorElected { epoch: 1, candidate: CANDIDATE, admin_key: elected(), effective_at })
+        Some(&Event::OperatorElected {
+            epoch: 1,
+            candidate: CANDIDATE,
+            admin_key: elected(),
+            admin_pq_key_id: None,
+            effective_at
+        })
     );
     h.advance_to(logged + DAY_MS);
     finalised(&mut h, logged + DAY_MS);
@@ -323,6 +337,7 @@ fn cancelling_a_successor_election_restores_the_handover_it_superseded() {
             epoch: 1,
             candidate: CANDIDATE,
             admin_key: elected(),
+            admin_pq_key_id: None,
             effective_at: first_at,
             registry_effective_at: first_at,
             cancelled: false

@@ -107,6 +107,7 @@ async fn answer(State(chain): State<Arc<Chain>>, Json(request): Json<Value>) -> 
             }
             candidateOfCall::abi_encode_returns(&CandidateReturn {
                 adminKey: Address::repeat_byte(byte + 1),
+                adminPqKeyId: alloy::primitives::B256::ZERO,
                 enclave: Address::ZERO,
                 bond: Default::default(),
                 release: B256::repeat_byte(byte),
