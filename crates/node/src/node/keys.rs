@@ -392,12 +392,12 @@ pub(crate) fn check_predecessor_head(
     last_checkpoint: Option<&Checkpoint>,
     check: impl FnOnce(Option<VerifiedHead>, &[crate::log_check::Holder], &Head) -> Option<VerifiedHead>,
 ) -> anyhow::Result<()> {
-    let Some(keys) = store.map(KeyStore::keys) else { return Ok(()) };
+    let Some(store) = store else { return Ok(()) };
+    let keys = store.keys();
     let Some(head) = keys.predecessor_head else {
         // A checkpoint after the handed one is this release's own, with the seal before it and the MAC after it.
         let past = |handed: &Head| last_checkpoint.is_some_and(|checkpoint| checkpoint.seq > handed.seq);
         if keys.handed_checkpoint.as_ref().is_some_and(past) {
-            let store = store.expect("keys come from a store");
             store.update(|keys| keys.handed_checkpoint = None).context("forgetting the handed checkpoint")?;
         }
         return Ok(());
@@ -411,7 +411,6 @@ pub(crate) fn check_predecessor_head(
         head.seq,
         head.root
     );
-    let store = store.expect("a head comes from a store");
     let update = |keys: &mut KeySet| {
         let checked = check(keys.log_check, &keys.holders, &head);
         crate::log_check::seal_verified(keys, checked);

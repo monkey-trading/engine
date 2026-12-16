@@ -372,29 +372,6 @@ pub(crate) async fn read_log_under(
     Ok(log)
 }
 
-/// Recovers `cfg`'s log as a start under the test key does from the sealed keys `store`, its tail anchored at the
-/// checkpoint the keys came with, if any (`keys::handed_anchor`).
-/// Error cases:
-/// - the log or history index cannot be read or verified
-pub(crate) async fn read_log_handed(
-    cfg: &NodeConfig,
-    store: &crate::tee::sealing::KeyStore,
-) -> anyhow::Result<ReplayedLog> {
-    let (key, marks) = (Arc::new(crate::tee::EnclaveKey::test_key()), marks_store(cfg)?);
-    let own = crate::checkpoints::SignerHistory { own_pq: Some(key.pq_public_key().clone()), ..Default::default() };
-    let (log, _plan, _pending) = super::read_log_and_history_authorities(
-        cfg,
-        (&key, super::keys::handed_anchor(Some(store))),
-        (None, std::future::ready(None)),
-        async |_| Ok(own.clone()),
-        &marks,
-        &crate::test_support::stats(),
-        |_| {},
-    )
-    .await?;
-    Ok(log)
-}
-
 /// Recovers `cfg`'s log as a start does, with a signer history whose read fails.
 /// Error cases:
 /// - the signer history is read, or the log or history index cannot be read or verified

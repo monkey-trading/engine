@@ -4,6 +4,7 @@
 //! the segments the walk reads; and commands forged ahead of a genuine seal are refused.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use engine_core::command::Command;
 use engine_core::eip712::B256;
@@ -11,7 +12,7 @@ use engine_core::eip712::B256;
 use crate::config::NodeConfig;
 use crate::log::journal::frontier::{EndUnauthenticated, TailUnauthenticated};
 use crate::log::{CheckpointParent, LogEntry};
-use crate::node::tests::{read_log_and_history_observe, read_log_handed};
+use crate::node::tests::read_log_and_history_observe;
 use crate::tee::EnclaveKey;
 use crate::tee::keys::{Head, KeySet};
 use crate::tee::sealing::{KeyStore, MockSealer};
@@ -301,8 +302,9 @@ async fn a_new_keys_first_start_keeps_the_outgoing_keys_mac_after_the_vaults_che
 }
 
 /// A successor that took a log from a release before the journal, and restarts once its first start has checked the log
-/// against the predecessor's final checkpoint but before it wrote a MAC of its own, recovers that log: the handed
-/// checkpoint still anchors the tail, which holds no MAC of the successor's, until a checkpoint of its own follows it.
+/// against the predecessor's final checkpoint but before a MAC of its own covers its first command, recovers that log as
+/// a start does (`recover`): the handed checkpoint still anchors the tail, so the command no MAC covers is cut back to
+/// it, until a checkpoint of the successor's own follows it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_successor_restarted_before_its_first_mac_recovers_the_log_it_took() {
     let cfg = config("recovery-tail-handed");
@@ -320,15 +322,23 @@ async fn a_successor_restarted_before_its_first_mac_recovers_the_log_it_took() {
     keys.predecessor_head = Some(Head { seq: handed.seq, root: handed.root.clone() });
     let sealer = MockSealer { launch_digest: [0x11; 48] };
     let store = KeyStore::create(&scratch_dir("recovery-tail-handed-keys"), &sealer, [0xc1; 32], 1, keys).unwrap();
-    let operator = engine_core::types::AccountId([0; 20]);
+    let (key, operator) = (Arc::new(EnclaveKey::test_key()), engine_core::types::AccountId([0; 20]));
+    let marks = crate::node::marks::startup(&cfg, key.marks_key(), false).unwrap();
+    let metrics = crate::metrics::Metrics::new();
 
     // The first start reads the log the keys came with and checks it against their checkpoint.
-    let first = read_log_handed(&cfg, &store).await.unwrap_or_else(|e| panic!("the first start reads the log: {e:#}"));
-    crate::node::log_check::after_handover(Some(&store), operator, &first, None).unwrap();
+    let first = super::recover(&cfg, (&key, Some(&store)), None, &marks, None, &metrics).await;
+    let first = first.unwrap_or_else(|e| panic!("the first start reads the log: {e:#}"));
+    crate::node::log_check::after_handover(Some(&store), operator, &first.log, None).unwrap();
     assert_eq!(store.keys().predecessor_head, None, "the first start checked the log against the checkpoint");
-    // Its restart, before a MAC of its own, reads the log again, which still ends at that checkpoint.
-    let again = read_log_handed(&cfg, &store).await.unwrap_or_else(|e| panic!("the restart reads the log: {e:#}"));
-    crate::node::log_check::after_handover(Some(&store), operator, &again, None).unwrap();
+    // Its first command is written, and the enclave restarts before the MAC that ends its batch.
+    let unmacced = forge_command(&cfg.node.log_dir);
+    assert!(unmacced > handed.seq, "the command follows the handed checkpoint");
+    let again = super::recover(&cfg, (&key, Some(&store)), None, &marks, None, &metrics).await;
+    let again = again.unwrap_or_else(|e| panic!("the restart reads the log: {e:#}"));
+    assert_eq!(again.log.replayed.engine.last_seq(), Some(handed.seq), "the command no MAC covers was not cut");
+    assert_eq!(last_command(&cfg.node.log_dir), handed.seq, "the log does not end at the handed checkpoint");
+    crate::node::log_check::after_handover(Some(&store), operator, &again.log, None).unwrap();
     let kept = store.keys().handed_checkpoint.map(|head| head.seq);
     assert_eq!(
         kept,
