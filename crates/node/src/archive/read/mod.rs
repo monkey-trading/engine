@@ -26,7 +26,7 @@ mod source;
 pub(crate) use source::download;
 pub use source::{LocalLog, PublishedLog};
 mod tail;
-pub(crate) use tail::read_through;
+pub(crate) use tail::{read_through, read_through_from};
 
 /// How long a reader waits for the bucket to answer a request, as a node fetch waits for an archive origin; half a
 /// second in tests.

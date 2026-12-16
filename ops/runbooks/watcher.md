@@ -187,7 +187,9 @@ Warning. No listed operator has served the stream for three polls and a whole ro
 operator in `follow.operators` in turn. Check that the operator's API answers (`curl $OPERATOR/v1/health`), that its
 attestation names the configured `pq_key_id`, and that the vault's signer is the enclave it serves
 (`cast call $VAULT 'checkpointSigner()(address)'`). The alert resolves when a poll follows again. For a
-turn's member that has not taken the keys yet, it clears once the member serves.
+turn's member that has not taken the keys yet, it clears once the member serves. Meanwhile, with `follow.bucket`
+set, a copy that trails the vault's checkpoints catches up from the archive's bucket, through the newest checkpoint
+the bucket holds the log through.
 
 ### `watch_chain_unreadable`
 
