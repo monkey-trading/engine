@@ -321,6 +321,14 @@ def test_the_size_test_bounds_skim_and_round_trips_together():
     assert r["skim"] == pytest.approx(r["client_skew_bps"] * 1e8 / 1e4)
     # With no client flow to hide among, the signer's own fills take nothing.
     assert skew.under_size_test(0.0, 0.5, 0.0, 1.0, 11.0, 2.0, 1e7)["total"] == 0.0
+    # Where the test binds a round trip does not pay at any volume: the headroom it uses costs more to buy back with
+    # diluting fills than the skew earns past the spread (without the buy-back it would pay, so dropping the term or
+    # adding it instead of subtracting it fails here).
+    assert not r["trips_pay"]
+    # A round trip pays only once the headroom comes free: at 0.8 bps the dilution costs something and it does not,
+    # at 0.9 bps the break-even fills dilute for nothing and it does.
+    assert not skew.under_size_test(1e7, 0.8, 0.0, 1.8, 11.0, 2.0, 5e6)["trips_pay"]
+    assert skew.under_size_test(1e7, 0.9, 0.0, 1.8, 11.0, 2.0, 5e6)["trips_pay"]
 
 
 def test_free_dilution_leaves_the_skim_at_the_room():
