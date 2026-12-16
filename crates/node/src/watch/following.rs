@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use engine_core::eip712::B256;
@@ -29,6 +29,8 @@ const SEGMENT_COMMANDS: u64 = 10_000;
 /// The steps in a row a stream may fail before `watch_follow_failed` pages: a step the chain read ends before
 /// the stream connects fails without the operator being at fault.
 const FAILED_STEPS: u32 = 3;
+/// How long a catch-up from the bucket alone waits before it tries the same newest posting again.
+const BUCKET_RETRY: Duration = Duration::from_secs(60);
 /// How much longer than a poll a step's stream may take to connect.
 const CONNECT_SLACK: Duration = Duration::from_secs(30);
 
@@ -63,8 +65,8 @@ pub(super) struct Following {
     bucket: Option<Bucket>,
     /// The client the archive's bucket is read with.
     archive: ArchiveClient,
-    /// The newest posting a catch-up from the bucket alone was last tried through.
-    bucket_tried: Option<(u64, B256)>,
+    /// The newest posting a catch-up from the bucket alone was last tried through, and when.
+    bucket_tried: Option<((u64, B256), Instant)>,
     link: Link,
     /// The operator tried next, and how many steps in a row failed.
     next: usize,
@@ -198,19 +200,18 @@ impl Following {
         }
     }
 
-    /// The same, reading `bucket` with `archive`, after a whole round of operators failed.
+    /// The same, reading `bucket` with `archive`, after a whole round of operators failed when `failed`.
     #[cfg(test)]
-    pub(super) fn reading(mut self, archive: ArchiveClient, bucket: Bucket) -> Self {
+    pub(super) fn reading(mut self, archive: ArchiveClient, bucket: Bucket, failed: bool) -> Self {
         (self.archive, self.bucket) = (archive, Some(bucket));
-        self.failures = self.follow.operators.len() as u32;
+        self.failures = if failed { self.follow.operators.len() as u32 } else { 0 };
         self
     }
 
-    /// Catches the copy up from the archive's bucket alone once a whole round of operators has failed: the log
-    /// through the newest of `posted`, the checkpoints the vault accepted, past the copy's tip that the bucket holds,
-    /// read from the range holding the tip on, and each entry after the copy's head taken as a tail's is
-    /// (`Follower::take_tail`), its seal and link checked and the replica applying it. A copy the bucket cannot move
-    /// is tried again only once a newer posting appears.
+    /// Catches the copy up from the archive's bucket alone once a whole round of operators has failed, through the
+    /// newest of `posted`, the checkpoints the vault accepted, past the copy's tip that the bucket holds
+    /// (`bucket::take_through`); the same newest posting is tried again only after `BUCKET_RETRY`. An entry the
+    /// replica refuses ends the following, as from the stream.
     pub(super) async fn catch_up_from_bucket(&mut self, posted: &[(u64, B256)]) {
         if self.failures < self.follow.operators.len() as u32 {
             return;
@@ -220,14 +221,24 @@ impl Following {
         let mut newest_first: Vec<(u64, B256)> = posted.iter().filter(|(seq, _)| *seq > head.seq).copied().collect();
         newest_first.sort_unstable_by(|a, b| b.cmp(a));
         newest_first.dedup();
-        if newest_first.first().is_none() || newest_first.first().copied() == self.bucket_tried {
+        let Some(newest) = newest_first.first().copied() else { return };
+        if self.bucket_tried.is_some_and(|(tried, at)| tried == newest && at.elapsed() < BUCKET_RETRY) {
             return;
         }
-        self.bucket_tried = newest_first.first().copied();
+        self.bucket_tried = Some((newest, Instant::now()));
         for (seq, root) in newest_first {
             match bucket::take_through(&self.archive, bucket, (seq, root), follower).await {
                 Ok(taken) => {
                     info!(seq, taken, "no operator serves, so the copy caught up from the archive's bucket");
+                    return;
+                }
+                Err(e) if e.downcast_ref::<ReplicaRefused>().is_some() => {
+                    let why = format!("{e:#}");
+                    error!(
+                        "the replay refused an entry the archive's bucket served, so the log does not replay to its own state: {why}"
+                    );
+                    self.refused = Some(why);
+                    self.follower = None;
                     return;
                 }
                 Err(e) => warn!(seq, "the archive's bucket does not take the copy through this checkpoint: {e:#}"),

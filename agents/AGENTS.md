@@ -931,7 +931,9 @@ an index: load only the rule whose hint matches the current action.
   vault's `CheckpointPosted` events and the LogHeads contract's head through the custody quorum
   (`custody/watch_reader.rs`, `VaultReader::checkpoints`), follows the operator in effect's signed stream
   and archive into a copy as a standby does (`standby::Follower` and `standby::backfill`, which take their
-  deployment from `standby/deployment.rs`'s `Deployed`, not from a node config), and judges each posted
+  deployment from `standby/deployment.rs`'s `Deployed`, not from a node config), with no operator serving reads the
+  archive's bucket alone, at a start with nothing kept and, once a whole round of operators has failed, to catch a
+  trailing copy up (`watch/bucket.rs`, `archive::read_through_from`), and judges each posted
   root against the replay at its seq (`watch/check.rs`: a checkpoint entry's root, or the root the replica
   takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
   Critical `watch_root_mismatch` and `watch_head_mismatch`, Warning `watch_log_missing`, with the signed

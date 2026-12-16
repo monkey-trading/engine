@@ -1,5 +1,6 @@
-//! A watcher that starts when no operator serves reads the log from the archive's bucket alone, through the newest
-//! posted checkpoint the bucket holds, and judges what the vault posted over what the bucket does not hold.
+//! A watcher reads the log from the archive's bucket alone when no operator serves, through the newest posted
+//! checkpoint the bucket holds: at a start with nothing kept, and to catch a trailing copy up; and judges what the vault
+//! posted over what the bucket does not hold.
 
 use std::time::{Duration, Instant};
 
@@ -8,9 +9,10 @@ use engine_core::eip712::B256;
 use super::copy::{checkpoints, open};
 use crate::archive::origin::{bucket_of, log_of, upload};
 use crate::archive::range_seqs;
-use crate::archive::stand_in::StandIn;
+use crate::archive::stand_in::{StandIn, test_log};
+use crate::archive::{compress, range_bytes, range_key};
 use crate::standby::archive::ArchiveClient;
-use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, scratch_path};
+use crate::test_support::{SEGMENT_COMMANDS, published_manifest, scratch_dir, scratch_path};
 use crate::watch::bucket::fill;
 use crate::watch::check::{Checks, Held, Judged, Verdict};
 use crate::watch::config::FollowSection;
@@ -110,19 +112,25 @@ async fn what_a_failed_backfill_left_is_set_aside_before_the_bucket_log_is_writt
     }
 }
 
-#[tokio::test]
-async fn a_copy_that_trails_catches_up_from_the_bucket_once_no_operator_serves() {
-    let (bucket, (operator, view)) = (StandIn::start().await, log_of("watch-bucket-catch-up", 2).await);
+/// A log of two ranges in a stand-in bucket, a copy filled from it through a checkpoint in the first range, and that
+/// checkpoint and the last in the second range.
+async fn trailing(name: &str) -> (StandIn, std::path::PathBuf, std::path::PathBuf, (u64, B256), (u64, B256)) {
+    let (bucket, (operator, view)) = (StandIn::start().await, log_of(name, 2).await);
     upload(&bucket, &operator, &view, 2);
     let held = checkpoints(&operator);
     let early = *held.iter().find(|(seq, _)| *seq < range_seqs()).expect("a checkpoint in the first range");
     let late = *held.iter().rev().find(|(seq, _)| *seq < 2 * range_seqs()).expect("a checkpoint in the ranges");
     assert!(late.0 > early.0);
+    let copy = scratch_dir(&format!("{name}-copy"));
     let archive = ArchiveClient::of(bucket.client.clone());
-    let copy = scratch_dir("watch-bucket-catch-up-copy");
     fill(&archive, &bucket_of(&bucket), &copy, &[early], SEGMENT_COMMANDS)
         .await
         .expect("the copy through the early one");
+    (bucket, operator, copy, early, late)
+}
+
+/// A `Following` over the copy in `copy`, reading `bucket`, after a whole round of operators failed when `failed`.
+fn following(copy: &std::path::Path, bucket: &StandIn, failed: bool) -> Following {
     let follow = FollowSection {
         operators: vec!["https://127.0.0.1:9".to_owned()],
         mirrors: Vec::new(),
@@ -131,22 +139,62 @@ async fn a_copy_that_trails_catches_up_from_the_bucket_once_no_operator_serves()
         alpha_classical: true,
         danger_accept_invalid_certs: true,
     };
-    let deployment = || Deployment { chain_id: 31_337, vault: engine_core::types::AccountId([0; 20]) };
+    let deployment = Deployment { chain_id: 31_337, vault: engine_core::types::AccountId([0; 20]) };
+    Following::over(open(copy), deployment, follow).reading(
+        ArchiveClient::of(bucket.client.clone()),
+        bucket_of(bucket),
+        failed,
+    )
+}
+
+#[tokio::test]
+async fn a_copy_that_trails_catches_up_from_the_bucket_once_no_operator_serves() {
+    let (bucket, _operator, copy, early, late) = trailing("watch-bucket-catch-up").await;
 
     // While the operators have not all failed, the bucket is not read.
-    let mut following = Following::over(open(&copy), deployment(), follow.clone());
-    following.catch_up_from_bucket(&[early, late]).await;
-    assert_eq!(following.follower().unwrap().last_seq(), Some(early.0));
-    drop(following);
+    let mut serving = following(&copy, &bucket, false);
+    serving.catch_up_from_bucket(&[early, late]).await;
+    assert_eq!(serving.follower().unwrap().last_seq(), Some(early.0));
+    drop(serving);
 
-    // Once a whole round of operators has failed, the copy takes the bucket's log through the newest checkpoint.
-    let mut following = Following::over(open(&copy), deployment(), follow).reading(archive.clone(), bucket_of(&bucket));
-    following.catch_up_from_bucket(&[early, late]).await;
-    let follower = following.follower().unwrap();
+    // Once a whole round has failed, the copy takes the bucket's log through the newest checkpoint the bucket holds,
+    // a forged one past its ranges skipped, a few KiB at a time.
+    let mut failed = following(&copy, &bucket, true);
+    let forged = (3 * range_seqs(), B256::from([0x66; 32]));
+    failed.catch_up_from_bucket(&[early, late, forged]).await;
+    let follower = failed.follower().unwrap();
     assert_eq!(follower.last_seq(), Some(late.0), "the copy caught up through the late checkpoint");
     let mut checks = Checks::new(Duration::from_secs(60));
     assert_eq!(checks.judge(Judged::Checkpoint(late.0, late.1), follower, Instant::now()), Verdict::Matches);
+    drop(failed);
     // The copy holds what it took: a reopening replays it to the same tip.
-    drop(following);
     assert_eq!(open(&copy).last_seq(), Some(late.0));
+}
+
+#[tokio::test]
+async fn a_checkpoint_the_bucket_does_not_hold_at_its_root_leaves_the_copy_as_it_was() {
+    let (bucket, _operator, copy, early, late) = trailing("watch-bucket-catch-up-root").await;
+    let mut failed = following(&copy, &bucket, true);
+    failed.catch_up_from_bucket(&[(late.0, B256::from([0x66; 32]))]).await;
+    assert_eq!(failed.follower().unwrap().last_seq(), Some(early.0), "nothing is taken");
+    assert_eq!(failed.refused(), None);
+}
+
+#[tokio::test]
+async fn an_entry_the_replay_refuses_ends_the_following() {
+    let (bucket, operator, copy, early, late) = trailing("watch-bucket-catch-up-refused").await;
+    // The bucket's second range holds a checkpoint before the late one whose root its replay does not reach.
+    let between = checkpoints(&operator)
+        .into_iter()
+        .find(|(seq, _)| *seq >= range_seqs() && *seq < late.0)
+        .expect("a checkpoint between the ranges' start and the late one");
+    let view = published_manifest(&operator).borrow().clone();
+    let raw = String::from_utf8(range_bytes(&operator, &view, 1).unwrap()).unwrap();
+    let altered = raw.replacen(&format!("{:#x}", between.1), &format!("{:#x}", B256::from([0x77; 32])), 1);
+    assert_ne!(altered, raw, "the checkpoint's root is in its range");
+    bucket.with(|b| b.objects.insert(range_key(&test_log(), 1), compress(altered.as_bytes()).unwrap()));
+    let mut failed = following(&copy, &bucket, true);
+    failed.catch_up_from_bucket(&[early, late]).await;
+    assert!(failed.refused().is_some(), "the replay refused the altered checkpoint");
+    assert!(failed.follower().is_none(), "the following ended");
 }
