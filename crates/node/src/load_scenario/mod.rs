@@ -12,7 +12,8 @@
 //! p99 and p999 and the sequencer's busy share beside its breaches, and each window and leg how long the
 //! host's tasks waited on storage and for a CPU and the I/O its disks completed, where the host
 //! reports them, so a window broken by a disk or a core stall says so. Each window also prints the
-//! storage probe's longest block and whether a stall of the runner's own storage excuses it. The
+//! storage probe's longest block, the median of its blocks and how many were stalls (reported only) and
+//! whether a stall of the runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -343,14 +344,8 @@ async fn drive(plan: &Plan, node: &Node) -> Vec<Run> {
                     );
                     probe_off_said = true;
                 }
-                // The probe's longest block and what its disks did over it and over the generator's window.
-                let probe = reading.map_or_else(
-                    || "n/a".to_owned(),
-                    |reading| {
-                        let (block, window) = (reading.block, reading.window);
-                        format!("[blocked_ms={} {}] window=[{window}]", block.blocked.as_millis(), block.host)
-                    },
-                );
+                // The probe's longest block, its median and slow blocks, and what its disks did.
+                let probe = storage::describe(reading.as_ref());
                 println!(
                     "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} excused={excused:?}",
                     window_figures(&delta)
