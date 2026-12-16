@@ -119,6 +119,10 @@ pub(crate) struct Poster<R> {
     /// The startup-quorum-authenticated posted head and the epoch it was read under: the seed for
     /// the poster's per-epoch confirmed head — the parent the first post after a restart names.
     pub confirmed: Option<(u64, Head)>,
+    /// Whether `confirmed` is the head startup checked the log against, which the poster then takes as
+    /// one this log holds. A forged current head, which startup passed over for the epoch's verified
+    /// head, is only the parent the first post names: it is no evidence, and no head to stand on.
+    pub confirmed_checked: bool,
     /// The seq of the head startup checked the log against (0 with none posted), and its command's
     /// stamp, or, with none posted, the vault-finalized checkpoint's: the stall alarm's starting
     /// point, so a restart neither counts that head as an advance nor resets the time since it.
@@ -185,7 +189,7 @@ impl<R: HeadsChain> Poster<R> {
         // seeded from the replay and extended with every released head, so it also covers a head
         // the previous process signed shortly before it stopped.
         let mut anchors = crate::log::PrefixRing::default();
-        if let Some(startup) = confirmed {
+        if let Some(startup) = confirmed.filter(|_| self.confirmed_checked) {
             anchors.record(startup.seq, startup.link);
         }
         let mut released_ring = self.prefix_ring;

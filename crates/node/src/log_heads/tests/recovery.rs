@@ -10,6 +10,7 @@ use std::time::Duration;
 use alloy::primitives::B256;
 use engine_core::types::AccountId;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 use super::fake_chain::FakeChain;
 use super::{spawn, spawn_with};
@@ -92,6 +93,7 @@ async fn a_head_signed_before_a_crash_is_adopted_after_restart() {
         retry: Duration::from_secs(1),
         freeze: crate::log_heads::FreezeLatch::default(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: None,
         prefix_ring: Default::default(),
@@ -116,6 +118,7 @@ async fn a_head_signed_before_a_crash_is_adopted_after_restart() {
         retry: Duration::from_secs(1),
         freeze: crate::log_heads::FreezeLatch::default(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: None,
         prefix_ring,
@@ -366,6 +369,7 @@ async fn a_foreign_head_at_a_retained_seq_freezes() {
         retry: Duration::from_secs(1),
         freeze: freeze.clone(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: None,
         prefix_ring,
@@ -404,6 +408,7 @@ async fn a_divergent_history_head_freezes_at_the_ancestor() {
         retry: Duration::from_secs(1),
         freeze: freeze.clone(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: None,
         prefix_ring,
@@ -441,6 +446,7 @@ async fn a_head_beyond_the_retained_evidence_is_not_adopted() {
         retry: Duration::from_secs(1),
         freeze: freeze.clone(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: None,
         prefix_ring,
@@ -468,10 +474,7 @@ async fn a_head_beyond_the_retained_evidence_is_not_adopted() {
 /// A poster restarted on a log released to seq 5, whose startup checked `held` at seq 1, or, with
 /// no head posted, anchored on the vault-finalized checkpoint, stamped four posting intervals before
 /// its trusted time.
-fn restarted(
-    chain: FakeChain,
-    held: Option<Head>,
-) -> (watch::Sender<Head>, tokio::task::JoinHandle<anyhow::Result<()>>) {
+fn restarted(chain: FakeChain, held: Option<Head>) -> (watch::Sender<Head>, JoinHandle<anyhow::Result<()>>) {
     let (sequencer, _from_poster) = tokio::sync::mpsc::channel(8);
     let (tx, rx) = watch::channel(Head { seq: 5, link: B256::from([5; 32]) });
     let interval = Duration::from_secs(60);
@@ -486,6 +489,7 @@ fn restarted(
         retry: Duration::from_secs(1),
         freeze: crate::log_heads::FreezeLatch::default(),
         confirmed: held.map(|held| (1, held)),
+        confirmed_checked: true,
         anchored: Some((held.map_or(0, |held| held.seq), Some(stamped))),
         trusted: Some(crate::trusted_time::TrustedClock::new(clock, samples, Duration::from_secs(1))),
         prefix_ring: Default::default(),

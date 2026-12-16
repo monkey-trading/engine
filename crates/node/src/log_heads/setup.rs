@@ -97,6 +97,9 @@ impl Pending {
     /// earlier epoch's head is no parent under its first-post rule.
     fn from_heads(mut poster: Poster<HeadsRpc>, heads: super::rpc::StartupHeads, freeze: super::FreezeLatch) -> Self {
         poster.confirmed = heads.current.map(|head| (heads.epoch, head));
+        // Startup checked the log against the current head only when its signer signed it: a forged one gave way to
+        // the epoch's verified head, or an earlier epoch's, whatever seq and link they name.
+        poster.confirmed_checked = poster.confirmed.is_some() && heads.current_checked;
         if let Some((epoch, head)) = heads.newest {
             info!(epoch, seq = head.seq, "startup checks the log against the head signer epoch {epoch} posted");
         }
@@ -130,6 +133,7 @@ impl Pending {
             retry: Duration::from_secs(1),
             freeze: freeze.clone(),
             confirmed: None,
+            confirmed_checked: false,
             anchored: None,
             trusted: None,
             prefix_ring: Default::default(),
@@ -189,6 +193,7 @@ pub(crate) fn pending(cfg: &NodeConfig, key: &Arc<EnclaveKey>, heads: StartupHea
         retry: log_heads.read_interval.min(log_heads.interval),
         freeze: freeze.clone(),
         confirmed: None,
+        confirmed_checked: false,
         anchored: None,
         trusted: None,
         prefix_ring: Default::default(),

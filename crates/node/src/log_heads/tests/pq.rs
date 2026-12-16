@@ -9,7 +9,7 @@ use alloy::primitives::B256;
 
 use super::fake_chain::FakeChain;
 use super::{spawn, spawn_with};
-use crate::log_heads::Head;
+use crate::log_heads::{Head, Poster};
 
 fn named(lines: &[crate::alerts::AlertLine], name: &str, resolved: bool) -> usize {
     lines.iter().filter(|line| line.name == name && line.severity.is_some() != resolved).count()
@@ -120,5 +120,42 @@ async fn a_forged_head_leaves_a_failed_turn_reads_episode_open() {
         assert!(!checks.freezes_on(&chain, key.pq_public_key(), (1, forged), (&mut read_failed, turn_failed)).await);
         assert_eq!(read_failed, turn_failed, "turn read failed: {turn_failed}");
         assert_eq!(named(&router.take(), "log_head_read_failed", true), resolved, "turn read failed: {turn_failed}");
+    }
+}
+
+/// A restarted poster whose startup head is a forged current head, which startup passed over, does not stand on it, so
+/// the start's `log_head_pq_invalid` page stays open while it is the posted head; a head startup checked ends it.
+#[tokio::test(start_paused = true)]
+async fn a_restarted_poster_does_not_stand_on_a_forged_startup_head() {
+    for (checked, resolutions) in [(false, 0), (true, 1)] {
+        let forged = Head { seq: 3, link: B256::from([9; 32]) };
+        let chain = FakeChain::new(Some(forged));
+        chain.forge(1, 3);
+        // The poster's own heads do not land, so the forged head stays the posted one.
+        chain.hold_posts();
+        let (_guard, mut router) = crate::alerts::capture_until_dropped();
+        let (tx, rx) = tokio::sync::watch::channel(Head::default());
+        let (sequencer, _from_poster) = tokio::sync::mpsc::channel(8);
+        let poster = Poster {
+            chain: chain.clone(),
+            key: std::sync::Arc::new(crate::tee::EnclaveKey::test_key()),
+            domain: crate::log::CheckpointDomain { chain_id: 1, vault: engine_core::types::AccountId([2; 20]) },
+            interval: Duration::from_secs(60),
+            retry: Duration::from_secs(1),
+            freeze: crate::log_heads::FreezeLatch::default(),
+            confirmed: Some((1, forged)),
+            confirmed_checked: checked,
+            anchored: None,
+            trusted: None,
+            prefix_ring: Default::default(),
+            stall_intervals: 3,
+            heartbeat: None,
+        };
+        let task = tokio::spawn(poster.run(rx, sequencer));
+        tx.send_replace(Head { seq: 5, link: B256::from([5; 32]) });
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(named(&router.take(), "log_head_pq_invalid", true), resolutions, "checked: {checked}");
+        drop(tx);
+        assert!(task.await.unwrap().is_ok());
     }
 }

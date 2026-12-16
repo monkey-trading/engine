@@ -117,7 +117,10 @@ async fn anchor(block: &Block) -> Option<(u64, Head)> {
     let (&current, last) = block.0.last_key_value().unwrap();
     let key = EnclaveKey::test_key();
     let current_head = last.newest.as_ref().map(|(head, _)| *head);
-    start_anchor(block, (LOG_HEADS, VAULT), (SIGNER, Some(key.pq_public_key())), (current, current_head)).await.unwrap()
+    start_anchor(block, (LOG_HEADS, VAULT), (SIGNER, Some(key.pq_public_key())), (current, current_head))
+        .await
+        .unwrap()
+        .0
 }
 
 /// The same pair reinstalled: epoch 2's newest head is forged and it holds no verified head, so the start binds to
@@ -180,4 +183,17 @@ async fn the_first_head_the_poster_stands_on_ends_the_pages_for_walked_epochs() 
     let keys: std::collections::BTreeSet<_> = lines.iter().map(crate::alerts::AlertLine::key).collect();
     assert_eq!(keys.len(), 1, "one episode: {keys:?}");
     assert_eq!(lines.iter().filter(|line| line.severity.is_none()).count(), 1, "which the poster's head ends");
+}
+
+/// The start says whether it binds the log to the current head because its signer signed it: not when a forged current
+/// head, here a held repeat of the verified head's seq and link, gives way to that verified head.
+#[tokio::test]
+async fn the_start_binds_to_the_current_head_as_signed_only_when_its_half_verifies() {
+    let key = EnclaveKey::test_key();
+    for (half, signed_current) in [(signed(), true), (forged(), false)] {
+        let block = Block(BTreeMap::from([(2, epoch(pair(), Some((head(7), half)), Some(head(7))))]));
+        let signer = (SIGNER, Some(key.pq_public_key()));
+        let started = start_anchor(&block, (LOG_HEADS, VAULT), signer, (2, Some(head(7)))).await.unwrap();
+        assert_eq!(started, (Some((2, head(7))), signed_current));
+    }
 }

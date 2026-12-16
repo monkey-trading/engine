@@ -57,6 +57,9 @@ pub(crate) struct StartupHeads {
     pub epoch: u64,
     /// The current epoch's posted head: the parent the poster's first post names.
     pub current: Option<Head>,
+    /// Whether startup binds the log to `current` because its signer signed it, its ML-DSA half verified: not when a
+    /// forged current head gave way to a verified head, even one naming the same seq and link.
+    pub current_checked: bool,
     /// The head the chain holds over this log for the starting key that startup binds to, with the
     /// epoch that posted it (`pq::start_anchor`): the current epoch's newest, its signer's, or else
     /// its verified head, or, while it holds neither, the same of the earlier epochs of that signer
@@ -82,8 +85,9 @@ pub(crate) async fn startup_heads<R: VaultReader + Send + Sync>(
     let (posted, at) = quorum.posted_head(contract).await?;
     let current = posted.head.map(|(seq, link)| Head { seq, link });
     let block = QuorumBlock::at(quorum, at).await?;
-    let newest = super::pq::start_anchor(&block, (contract, vault), (signer, key), (posted.epoch, current)).await?;
-    Ok(StartupHeads { epoch: posted.epoch, current, newest })
+    let (newest, current_checked) =
+        super::pq::start_anchor(&block, (contract, vault), (signer, key), (posted.epoch, current)).await?;
+    Ok(StartupHeads { epoch: posted.epoch, current, current_checked, newest })
 }
 
 /// What a post's gas limit adds to its estimate; an estimate is exact only for the state it ran on.

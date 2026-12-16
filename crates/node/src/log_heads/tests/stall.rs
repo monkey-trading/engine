@@ -39,6 +39,7 @@ async fn the_stall_alert_fires_after_the_configured_intervals_and_pages_once() {
             retry: Duration::from_secs(1),
             freeze: crate::log_heads::FreezeLatch::default(),
             confirmed: Some((1, held)),
+            confirmed_checked: true,
             anchored: None,
             trusted: None,
             prefix_ring: Default::default(),

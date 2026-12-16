@@ -80,7 +80,8 @@ pub(crate) async fn verdict(
 /// `LogHeads` checked. While the epoch holds neither, and `signer` signs it, the same of each earlier epoch of the same
 /// signer pair, newest first, back to the first another pair signed: a `setSigner` that reinstalls the pair starts an
 /// empty epoch whose earlier epochs' heads still bind this log. A forged head is never acted on, so no start is refused
-/// on it: it raises Critical `log_head_pq_invalid`, naming the head's epoch.
+/// on it: it raises Critical `log_head_pq_invalid`, naming the head's epoch. With the head, whether it is `current`
+/// because its signer signed it, which no fallback to a verified head is, even one naming the same seq and link.
 /// Error cases:
 /// - a read fails or does not decode, or as `verdict`
 pub(crate) async fn start_anchor(
@@ -88,18 +89,19 @@ pub(crate) async fn start_anchor(
     (contract, vault): (Address, Address),
     (signer, key): (Address, Option<&PqPublicKey>),
     (epoch, current): (u64, Option<Head>),
-) -> anyhow::Result<Option<(u64, Head)>> {
-    if let Some(head) = current
-        && let Some(anchor) = epoch_anchor(block, (contract, vault), (epoch, head), key).await?
-    {
-        return Ok(Some(anchor));
+) -> anyhow::Result<(Option<(u64, Head)>, bool)> {
+    if let Some(head) = current {
+        let (anchor, signed) = epoch_anchor(block, (contract, vault), (epoch, head), key).await?;
+        if anchor.is_some() {
+            return Ok((anchor, signed));
+        }
     }
     if epoch <= 1 {
-        return Ok(None);
+        return Ok((None, false));
     }
     let pair = pair_at(block, vault, epoch).await?;
     if pair.0 != signer {
-        return Ok(None);
+        return Ok((None, false));
     }
     for earlier in (1..epoch).rev() {
         if pair_at(block, vault, earlier).await? != pair {
@@ -112,15 +114,16 @@ pub(crate) async fn start_anchor(
             continue;
         }
         let head = Head { seq: held.seq, link: held.link };
-        if let Some(anchor) = epoch_anchor(block, (contract, vault), (earlier, head), key).await? {
-            return Ok(Some(anchor));
+        if let (Some(anchor), _) = epoch_anchor(block, (contract, vault), (earlier, head), key).await? {
+            return Ok((Some(anchor), false));
         }
     }
-    Ok(None)
+    Ok((None, false))
 }
 
-/// What signer epoch `epoch`'s newest head, `head`, binds a start to (`start_anchor`): the head, when its signer
-/// signed it, else, raising Critical `log_head_pq_invalid`, the epoch's verified head, or none.
+/// What signer epoch `epoch`'s newest head, `head`, binds a start to (`start_anchor`), and whether that is the head
+/// because its signer signed it: the head, when its signer signed it, else, raising Critical `log_head_pq_invalid`, the
+/// epoch's verified head, or none.
 /// Error cases:
 /// - a read fails or does not decode, or as `verdict`
 async fn epoch_anchor(
@@ -128,9 +131,9 @@ async fn epoch_anchor(
     (contract, vault): (Address, Address),
     (epoch, head): (u64, Head),
     key: Option<&PqPublicKey>,
-) -> anyhow::Result<Option<(u64, Head)>> {
+) -> anyhow::Result<(Option<(u64, Head)>, bool)> {
     let why = match verdict(block, (contract, vault), (epoch, head), key).await? {
-        Verdict::Signed => return Ok(Some((epoch, head))),
+        Verdict::Signed => return Ok((Some((epoch, head)), true)),
         Verdict::Forged(why) => why,
     };
     let verified = block.call("verified_log_head", contract, verifiedHeadsCall { epoch }.abi_encode().into()).await?;
@@ -147,7 +150,7 @@ async fn epoch_anchor(
         head.seq,
         head.link
     );
-    Ok(standing)
+    Ok((standing, false))
 }
 
 /// Signer epoch `epoch`'s pair as the vault records it: its address and its PQ key id.
@@ -271,7 +274,9 @@ mod tests {
         let state = ChainState { epoch: 1, head: (4, 1_000, 900), pq, verified: (verified, 0), ..Default::default() };
         let chain = std::sync::Arc::new(FakeChain::new(state));
         let block = chain.latest().await?;
-        start_anchor(&block, (LOG_HEADS, VAULT), (Address::ZERO, Some(key.pq_public_key())), (1, Some(head(4)))).await
+        let started =
+            start_anchor(&block, (LOG_HEADS, VAULT), (Address::ZERO, Some(key.pq_public_key())), (1, Some(head(4))));
+        Ok(started.await?.0)
     }
 
     fn signed_half() -> Vec<u8> {

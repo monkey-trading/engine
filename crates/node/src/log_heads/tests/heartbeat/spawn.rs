@@ -52,6 +52,7 @@ pub(super) fn spawn_sampled(
         retry,
         freeze: crate::log_heads::FreezeLatch::default(),
         confirmed: None,
+        confirmed_checked: true,
         anchored: None,
         trusted: Some(trusted.clone()),
         prefix_ring: Default::default(),
