@@ -160,9 +160,11 @@ fn dev_scenario_snapshot_start() {
             daily_snapshots::alter_pq_signature(&path, strip);
             let refused = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &roots).await;
             assert!(refused.is_none(), "a snapshot whose ML-DSA half was {case} is used");
-            let alert = alerts.try_recv().expect("the refusal is paged");
-            assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
-            let message = &alert["message"];
+            // Each candidate refused is paged, the older ones for their checkpoints the log no longer holds.
+            let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+            assert!(paged.iter().all(|alert| alert["alert"] == "snapshot_start_refused" && alert["level"] == "WARN"));
+            let newest_refused = paged.iter().find(|alert| alert["message"].contains(newest.file.as_str()));
+            let message = &newest_refused.expect("the newest snapshot's refusal is paged")["message"];
             assert!(message.contains("ML-DSA"), "{case}: {message}");
             println!("SNAPSHOT_START refused a snapshot whose ML-DSA half was {case}");
         }
@@ -174,8 +176,9 @@ fn dev_scenario_snapshot_start() {
         });
         let refused = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &roots).await;
         assert!(refused.is_none(), "an altered snapshot is not used");
-        let alert = alerts.try_recv().expect("the refusal is paged");
-        assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
+        let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+        assert!(paged.iter().any(|alert| alert["message"].contains(newest.file.as_str())), "{paged:?}");
+        assert!(paged.iter().all(|alert| alert["alert"] == "snapshot_start_refused" && alert["level"] == "WARN"));
 
         // The whole log replays in ranges from the snapshots to what it replays whole, each snapshot's carried
         // state checked against the fold of the range before it, and the altered one refused.
