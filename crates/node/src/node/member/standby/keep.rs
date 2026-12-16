@@ -61,14 +61,6 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                     {
                         opened.copy().seed(head, sealer);
                     }
-                    // The key this member handed over is its successor's, which it follows at once.
-                    if let Some(key) = self.handed.as_ref().and_then(|handed| handed.key.clone()) {
-                        match opened.seed_handed(&self.operator_keys, key).await {
-                            Ok(true) => info!("holding the operator key this member handed over"),
-                            Ok(false) => debug!("the vault's signer is no longer the enclave this member handed over"),
-                            Err(e) => warn!("holding the operator key this member handed over failed: {e:#}"),
-                        }
-                    }
                     // What a follower of this member checked before a restart holds again, as while the operator is down.
                     match opened.restore_held(&self.operator_keys).await {
                         Ok(true) => info!("holding the operator key a follower checked before this member restarted"),
@@ -86,6 +78,22 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         let Some(open) = standby.as_mut() else { return Ok(Kept::Follow) };
         if let Err(e) = open.supervise(self.cfg).await {
             warn!("restarting the member link and the liveness caller failed, trying again: {e:#}");
+        }
+        // The key this member handed over is its successor's, which it follows at once; a failed read is tried again at
+        // the next pass.
+        if let Some(key) = self.handed.as_ref().and_then(|handed| handed.key.clone()) {
+            match open.seed_handed(&self.operator_keys, key).await {
+                Ok(seeded) => {
+                    match seeded {
+                        true => info!("holding the operator key this member handed over"),
+                        false => debug!("the vault's signer is no longer the enclave this member handed over"),
+                    }
+                    if let Some(handed) = self.handed.as_mut() {
+                        handed.key = None;
+                    }
+                }
+                Err(e) => warn!("holding the operator key this member handed over failed, trying again: {e:#}"),
+            }
         }
         open.seal_held(&self.operator_keys);
         if let Some((replica, ..)) = follower.as_mut()

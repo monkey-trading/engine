@@ -312,8 +312,7 @@ impl Standby {
         held: &crate::standby::HeldKeys,
         handed: (AccountId, engine_wire::PqPublicKey),
     ) -> anyhow::Result<bool> {
-        let vault = crate::standby::operator_key::signer_and_epoch(&self.chain, self.domain.vault).await?;
-        Ok(crate::standby::operator_key::seed(held, vault, handed))
+        crate::standby::operator_key::seed_handed(&self.chain, self.domain.vault, held, handed).await
     }
 
     /// Restarts the member link and the liveness caller once either has ended or panicked, with

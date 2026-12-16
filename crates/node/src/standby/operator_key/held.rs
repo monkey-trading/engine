@@ -15,9 +15,9 @@ use crate::standby_key::chain::{StandbyChain, checkpointSignerCall, signerEpochC
 use crate::tee::keys::SealedOperatorKey;
 
 /// The ML-DSA-65 key `keys` holds for `enclave`, checked as a follower takes it or handed over by this member (`seed`),
-/// which the member verifies the enclave's other hybrid messages under, as its log-check questions (`log_check::answer`): `None` while it
-/// holds none for that enclave. A held key of an earlier signer epoch of the same address only refuses a
-/// message the new one signed, until the next stint takes the new key.
+/// which the member verifies the enclave's other hybrid messages under, as its log-check questions
+/// (`log_check::answer`): `None` while it holds none for that enclave. A held key of an earlier signer epoch of the
+/// same address only refuses a message the new one signed, until the next stint takes the new key.
 pub(crate) fn held_key(keys: &HeldKeys, enclave: AccountId) -> Option<PqPublicKey> {
     let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     keys.held.as_ref().filter(|held| held.enclave == enclave).map(|held| held.key.clone())
@@ -79,6 +79,19 @@ pub(crate) fn seed(keys: &HeldKeys, vault: (AccountId, u64), (enclave, key): (Ac
     true
 }
 
+/// Holds in `keys` the key this member handed over, `handed`, under the vault's signer and signer epoch at the latest
+/// block of `chain` a strict majority of the providers agrees on (`seed`). Whether the vault's signer let it.
+/// Error cases:
+/// - the providers have no quorum, or a read fails
+pub(crate) async fn seed_handed(
+    chain: &impl StandbyChain,
+    vault: Address,
+    keys: &HeldKeys,
+    handed: (AccountId, PqPublicKey),
+) -> anyhow::Result<bool> {
+    Ok(seed(keys, signer_and_epoch(chain, vault).await?, handed))
+}
+
 /// The vault's signer and signer epoch at the latest block of `chain` a strict majority of the providers agrees on.
 /// Error cases:
 /// - the providers have no quorum, or a read fails
@@ -97,7 +110,8 @@ pub(crate) fn held_for_test(enclave: AccountId, key: PqPublicKey) -> HeldKeys {
     std::sync::Arc::new(std::sync::Mutex::new(Keys { held: Some(held), ..Keys::default() }))
 }
 
-/// Keys holding `key` for `enclave`, the `operator_quote_unverified` episode of `origin` open: for tests of what ends it.
+/// Keys holding `key` for `enclave`, the `operator_quote_unverified` episode of `origin` open: for tests of what ends
+/// it.
 #[cfg(test)]
 pub(crate) fn unverified_for_test(enclave: AccountId, key: PqPublicKey, origin: &str) -> HeldKeys {
     let held = Held { enclave, epoch: 1, key, origin: "https://operator.test".into() };

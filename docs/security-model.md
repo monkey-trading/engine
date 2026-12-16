@@ -2054,7 +2054,7 @@ pair holds while either half holds.
   epoch it reads right after the handover while the vault's signer is still that enclave: its successor
   holds those keys, and its handover already checked the successor's quote, so the member follows it at
   once whether or not it held a key of that epoch before. When that read fails, or names another signer,
-  the member checks the successor's quote in full before following it, as before. At a new origin,
+  the member checks the successor's quote in full before following it. At a new origin,
   as at each turn, it follows at once when the origin presents that key under the same signer and
   epoch, and checks the origin's quote in the background, under Warning `operator_quote_unverified`
   when that fails, so a turn waits on no vendor collateral. A new epoch, as a promotion or a
@@ -2070,10 +2070,10 @@ pair holds while either half holds.
     it, for an admitted one.
   - The handed-over key signs the successor's confirmation and the holder's acknowledgement.
   - The operator's enclave key signs each log-check question. A member verifies it under the ML-DSA
-    key its followers checked, or it handed over itself, for the checkpoint's signer. The member's answer carries, beside its
-    quote, which binds its standby key, that key's signature. The operator holds that key to the
-    member's promotable standby key wherever the schedule lists one, as a strict majority of the
-    custody providers reads it at the vault's finalized block.
+    key its followers checked, or it handed over itself, for the checkpoint's signer. The member's
+    answer carries, beside its quote, which binds its standby key, that key's signature. The operator
+    holds that key to the member's promotable standby key wherever the schedule lists one, as a strict
+    majority of the custody providers reads it at the vault's finalized block.
   - A member's standby key signs its liveness statuses. The operator requires the ML-DSA half once
     its enclave has verified the attestation of that key, and from then on. Until then, as while the
     member's vendor collateral does not answer, it counts the status on the ECDSA key the schedule

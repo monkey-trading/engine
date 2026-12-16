@@ -204,87 +204,7 @@ async fn a_hardware_member_checks_a_new_epoch_or_another_key_in_full_first() {
     assert_eq!(member.take(&moved, &key).await.unwrap(), *other.pq_public_key());
 }
 
-/// An `operator_quote_unverified` episode ends once the member stops following, as for its own turn, and a check still
-/// running then is aborted and pages nothing (#1632).
-#[tokio::test]
-async fn a_member_that_stops_following_ends_its_episode_and_aborts_a_running_check() {
-    let (_guard, mut alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
-    let key = EnclaveKey::test_key();
-    let (chain, collateral, root, checks) = vendor();
-    let served = hardware(&chain, &key.attestation_bundle([0x33; 32], [0x44; 32])).to_string();
-    let keys = HeldKeys::default();
-    let mut member = Source::new(&checks, &root, keys.clone());
-    let (a, _) = serve_hardware(served.clone(), Some(collateral)).await;
-    member.take(&a, &key).await.unwrap();
-    let (b, _) = serve_hardware(served.clone(), None).await;
-    member.take(&b, &key).await.unwrap();
-    member.settled().await;
-    let raised = alerts.try_recv().expect("a failed check pages");
-    stop_following(&keys);
-    let resolution = resolved.try_recv().expect("stopping ends the episode");
-    assert!(crate::alerts::resolution::ends_episode(&raised, &resolution), "{resolution:?}");
-
-    // A check still running when the member stops following is aborted: once its answer would have come, it has not
-    // finished, and nothing paged.
-    let c = serve_late(served).await;
-    member.take(&c, &key).await.unwrap();
-    let finished = member.finished();
-    stop_following(&keys);
-    tokio::time::sleep(LATE * 3).await;
-    assert_eq!(member.finished(), finished, "the check was not aborted");
-    assert!(alerts.try_recv().is_err(), "a check of an origin no longer followed paged");
-}
-
-/// A full check that takes the key at an origin whose episode is open, as after a new signer epoch, ends that episode
-/// (#1632).
-#[tokio::test]
-async fn a_full_check_that_takes_the_key_ends_its_origins_episode() {
-    let (_guard, mut alerts, mut resolved) = crate::test_support::capture_alerts_and_resolutions();
-    let key = EnclaveKey::test_key();
-    let (chain, collateral, root, checks) = vendor();
-    let served = hardware(&chain, &key.attestation_bundle([0x33; 32], [0x44; 32])).to_string();
-    let mut member = Source::new(&checks, &root, HeldKeys::default());
-    let (a, _) = serve_hardware(served.clone(), Some(collateral.clone())).await;
-    member.take(&a, &key).await.unwrap();
-    let (b, relayed) = serve_hardware(served, None).await;
-    member.take(&b, &key).await.unwrap();
-    member.settled().await;
-    let raised = alerts.try_recv().expect("a failed check pages");
-
-    *relayed.lock().unwrap() = Some(collateral);
-    member.epoch.store(4, Ordering::SeqCst);
-    assert_eq!(member.take(&b, &key).await.unwrap(), *key.pq_public_key(), "the new epoch's full check takes it");
-    let resolution = resolved.try_recv().expect("the full check ends the episode");
-    assert!(crate::alerts::resolution::ends_episode(&raised, &resolution), "{resolution:?}");
-}
-
-/// A member that handed the signer's keys over holds the ML-DSA key they carry for that signer and epoch, while the
-/// vault's signer is still that enclave, so it follows its successor, which holds them, at once, while the successor's
-/// node has no collateral to check its quote by; a held key of another epoch does not stand for it, and one a check
-/// already took for that signer and epoch stays with the origin the check took it at (#1632).
-#[tokio::test]
-async fn a_member_seeded_with_the_key_it_handed_over_follows_its_successor_at_once() {
-    let key = EnclaveKey::test_key();
-    let (chain, collateral, root, checks) = vendor();
-    let served = hardware(&chain, &key.attestation_bundle([0x33; 32], [0x44; 32])).to_string();
-    let keys = HeldKeys::default();
-    let mut member = Source::new(&checks, &root, keys.clone());
-    let (successor, _) = serve_hardware(served.clone(), None).await;
-    let handed = (AccountId(key.address()), key.pq_public_key().clone());
-    assert!(!seed(&keys, (AccountId([0xee; 20]), 3), handed.clone()), "the vault's signer is another enclave");
-    assert!(member.take(&successor, &key).await.is_err(), "with nothing held, it waits for the collateral");
-
-    assert!(seed(&keys, (handed.0, 2), handed.clone()));
-    assert!(member.take(&successor, &key).await.is_err(), "the key of another epoch waits for the collateral");
-    assert!(seed(&keys, (handed.0, 3), handed.clone()));
-    assert_eq!(member.take(&successor, &key).await.unwrap(), *key.pq_public_key());
-
-    let (checked, _) = serve_hardware(served, Some(collateral)).await;
-    member.take(&checked, &key).await.unwrap();
-    member.settled().await;
-    assert!(seed(&keys, (handed.0, 3), handed));
-    assert_eq!(keys.lock().unwrap().held.as_ref().unwrap().origin, checked, "the origin a check took the key at");
-}
+mod episodes;
 
 // ── Helpers ──
 
@@ -389,25 +309,6 @@ async fn serve_hardware(attestation: String, collateral: Option<String>) -> (Str
     let origin = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     (origin, collateral)
-}
-
-/// How long `serve_late`'s collateral takes to answer.
-const LATE: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Serves `attestation`, and 503 for the collateral only after `LATE`, as a node still fetching its first does; returns
-/// its origin.
-async fn serve_late(attestation: String) -> String {
-    let late = || async {
-        tokio::time::sleep(LATE).await;
-        axum::http::StatusCode::SERVICE_UNAVAILABLE
-    };
-    let app = Router::new()
-        .route("/v1/attestation", get(move || std::future::ready(attestation.clone())))
-        .route("/v1/attestation/collateral", get(late));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    origin
 }
 
 /// The operator at `origin`, whose enclave is `key`'s.

@@ -435,9 +435,9 @@ async fn fetch(followed: &Followed, path: &str) -> anyhow::Result<Vec<u8>> {
 mod episode;
 mod held;
 pub(crate) use episode::stop_following;
-pub(crate) use held::{held_expect, held_key, restore, sealable, seed, signer_and_epoch};
+pub(crate) use held::{held_expect, held_key, restore, sealable, seed_handed, signer_and_epoch};
 #[cfg(test)]
-pub(crate) use held::{held_for_test, unverified_for_test};
+pub(crate) use held::{held_for_test, seed, unverified_for_test};
 
 #[cfg(test)]
 mod tests;

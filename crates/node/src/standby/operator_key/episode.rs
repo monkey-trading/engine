@@ -1,9 +1,9 @@
 //! The `operator_quote_unverified` episode of an origin a member follows under its held key while it checks that
-//! origin's quote in the background (`Attested::take`). The check pages when it fails, and the episode ends when a check
-//! takes the held key at that origin, when the member follows another origin, or when it stops following, as for its own
-//! turn; a check still running then is aborted. The page and its end are both logged under the keys' lock, by the check
-//! only while the member still waits for it, so a check whose origin the member left pages nothing after the episode
-//! ended.
+//! origin's quote in the background (`Attested::take`). The check pages when it fails, and the episode ends when a
+//! check takes the held key at that origin, when the member follows another origin, or when it stops following, as for
+//! its own turn; a check still running then is aborted. The page and its end are both logged under the keys' lock, by
+//! the check only while the member still waits for it, so a check whose origin the member left pages nothing after the
+//! episode ended.
 
 use anyhow::ensure;
 use engine_wire::PqPublicKey;
