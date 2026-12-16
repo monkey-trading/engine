@@ -362,6 +362,16 @@ load_moved() {
   load_alive "during $2"
   load_grew "$1" || fail "a trader did not cancel, fill a market order and fill a limit during $2: $(load_summary)"
 }
+# `load_moved`, once every trader has had up to a minute since the counts `$1` to go round its loop: one trader's
+# round of four signed requests, each waiting for its nonce, can outlast a short leg.
+load_through() {
+  local _
+  for _ in $(seq 1 120); do
+    load_grew "$1" && break
+    sleep 0.5
+  done
+  load_moved "$1" "$2"
+}
 loaded=""
 for _ in $(seq 1 120); do
   load_grew "$(load_counts | sed 's/[0-9][0-9]*/0/g')" && loaded=yes && break
@@ -452,7 +462,7 @@ done
 [[ -n "$matched" ]] || fail "the watcher matched fewer than three posted checkpoints"
 if grep -q 'alert=' "$work/watch.log"; then fail "the watcher raised an alert while the operator was honest: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
 [[ -n "$(find "$work/watch/evidence" -name heads.jsonl -size +0 2>/dev/null)" ]] || echo "note: no signed head arrived on the stream yet"
-load_moved "$leg_counts" "leg 1"
+load_through "$leg_counts" "leg 1"
 echo "PASS: leg 1 (follows): copy at seq $(copy_seq) of $(last_log_seq); $(grep -c 'the vault.s checkpoint matches the replay' "$work/watch.log") checkpoints matched; no alert; under load"
 
 step "Leg 2 (restart from the archive): a watcher that keeps nothing rebuilds its copy from the node's archive"
@@ -476,7 +486,7 @@ for _ in $(seq 1 120); do
 done
 [[ -n "$matched" ]] || fail "the rebuilt watcher matched fewer than two checkpoints"
 if tail -n +"$((before + 1))" "$work/watch.log" | grep -q 'alert='; then fail "the rebuilt watcher raised an alert: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
-load_moved "$leg_counts" "leg 2"
+load_through "$leg_counts" "leg 2"
 echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
@@ -497,11 +507,7 @@ PY_DIGEST
 before="$(log_lines)"
 # Posted while the load is filling and cancelling orders.
 leg_counts="$(load_counts)"
-for _ in $(seq 1 60); do
-  load_grew "$leg_counts" && break
-  sleep 0.5
-done
-load_moved "$leg_counts" "leg 3, before the post"
+load_through "$leg_counts" "leg 3, before the post"
 false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
