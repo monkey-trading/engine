@@ -345,8 +345,7 @@ fn main() -> anyhow::Result<()> {
             let snapshots = snapshots.map(|snapshots| snapshots.local(log.path())).transpose()?;
             let jobs = jobs.unwrap_or_else(engine_node::default_jobs);
             let ranges = snapshots.as_ref().map(|snapshots| (snapshots.path().to_owned(), jobs));
-            let (mut replayed, pq, snapshot_signatures) =
-                audit(log.path(), ranges, seals, custody_config, (signer, domain), &verified)?;
+            let (mut replayed, pq) = audit(log.path(), ranges, seals, custody_config, (signer, domain), &verified)?;
             if !verified.is_empty() {
                 ensure_signers_verified(&replayed.checkpoint_signers, &verified)?;
                 for attested in &verified {
@@ -382,8 +381,7 @@ fn main() -> anyhow::Result<()> {
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
             println!("{}", replayed.coverage);
-            pq.iter().for_each(|pq| println!("{pq}"));
-            snapshot_signatures.iter().for_each(|checked| println!("{checked}"));
+            print!("{pq}");
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);
             }
