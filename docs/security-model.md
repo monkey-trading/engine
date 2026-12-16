@@ -618,8 +618,8 @@ is by the pair the vault records for that checkpoint: that address, whose ECDSA 
 recover, and the PQ key id of the signer epoch the vault took the checkpoint under, whose key, the one
 the snapshot carries, must verify the ML-DSA signature. So a key the vault has since retired vouches
 for none, nor does an address the timelock installed again under another ML-DSA key for a checkpoint
-of its later epoch, and a snapshot whose ML-DSA signature is stripped or altered is passed over, never
-read as classical. Its checkpoint must be at or before
+of its later epoch, nor an epoch the vault records no ML-DSA key for, as a promotion begins, and a
+snapshot whose ML-DSA signature is stripped or altered is passed over, never read as classical. Its checkpoint must be at or before
 the checkpoint the vault finalized, have the root the vault accepted where it accepted one at that
 sequence number, and be the one the log on the host holds at the snapshot's offset. The
 signature is checked before the state or the replay state is decoded. The start then computes the
@@ -2263,8 +2263,9 @@ Known limits:
   enclave's secp256k1 key could forge each of them.
 - A signer epoch that a promotion begins holds no ML-DSA key, so the vault takes its checkpoints and
   withdrawals on ECDSA alone, and `engine replay` reports them so. Its log heads are checked by ECDSA
-  alone too, on chain and off, and so is a daily snapshot of one of its checkpoints, by a start and by
-  `engine replay`.
+  alone too, on chain and off. No start takes a daily snapshot of one of its checkpoints, so a trading
+  server, a member or a copy whose newest snapshots fall in such an epoch replays its whole log, and
+  `engine replay` checks such a snapshot's ECDSA signature alone and reports it so.
 - A daily snapshot of format 3, which an earlier release wrote, carries ECDSA alone. A start passes it
   over, so a trading server, a member or a copy that holds only such snapshots replays its whole log
   until its first snapshot of the current format; a replay in ranges still reads it, as it checks each

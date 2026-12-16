@@ -14,7 +14,7 @@ use crate::tee::EnclaveKey;
 
 /// A signer's hybrid identity as a verifier holds it before it reads an artefact: its address and its ML-DSA-65 key's
 /// PQ key id. A zero id, the vault's record of a signer epoch a promotion began, asks for ECDSA alone, as the vault
-/// checks that epoch's checkpoints.
+/// checks that epoch's checkpoints: an audit reports such an artefact so, and a start takes none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignerPair {

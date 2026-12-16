@@ -4,7 +4,7 @@ use super::*;
 
 use crate::log::authenticated_tests::head_support::{latest, maintenance_root, resign, trust, writable};
 use crate::log::catalog::{DenseSegmentInfo, ordinal_key};
-use crate::log::catalog_head::read_catalog_head;
+use crate::log::catalog_head::{CatalogHeadCertificate, read_catalog_head};
 use crate::log::catalog_prefix::extend_catalog_prefix;
 
 #[test]
@@ -186,6 +186,12 @@ fn catalog_tip_signature_domain_signer_nonce_and_prefix_are_independently_checke
     for (case, head) in [("altered", altered), ("stripped", stripped), ("another key", swapped)] {
         assert!(head.verify(&trust()).is_err(), "a catalog head with {case} ML-DSA half verifies");
     }
+    // A head an earlier release wrote, with ECDSA alone, does not decode as a certificate, so no reader takes it.
+    let mut earlier = serde_json::to_value(&good).unwrap();
+    for field in ["pq_public_key", "pq_signature"] {
+        earlier.as_object_mut().unwrap().remove(field);
+    }
+    assert!(serde_json::from_value::<CatalogHeadCertificate>(earlier).is_err(), "an ECDSA-only head decodes");
     let mut bad_nonce = good.clone();
     bad_nonce.body.nonce += 1;
     assert!(resign(bad_nonce).verify(&trust()).is_err(), "nonce must be the exact Store version");

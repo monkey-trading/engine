@@ -50,8 +50,9 @@ const ADDRESS: &str = "0x4343434343434343434343434343434343434343";
 const ID: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
 /// A cache counts only when both halves of its signature verify under a pin: one whose ML-DSA half is stripped or
-/// altered, one carrying another key, one pinned under its address with another key id, and one an earlier release
-/// signed with ECDSA alone over the digest before the key id joined it are each rejected, so the start replays.
+/// altered, one carrying another key, one whose ECDSA half signs the digest before the key id joined it, one pinned
+/// under its address with another key id, and one as an earlier release wrote it, with ECDSA alone, are each rejected
+/// as untrusted, never as an IO failure, so the start replays.
 #[test]
 fn a_cache_counts_only_under_a_pin_on_both_halves() {
     let (cfg, key, snapshot) = fixture("snapshot-hybrid");
@@ -91,6 +92,11 @@ fn a_cache_counts_only_under_a_pin_on_both_halves() {
         let refused = read(&cfg, &path, 31337, snapshot.vault).err().unwrap_or_else(|| panic!("{case} verifies"));
         assert!(format!("{refused:#}").contains("not independently trusted"), "{case}: {refused:#}");
     }
+    let envelope: Envelope = serde_json::from_slice(&genuine).unwrap();
+    let earlier = serde_json::json!({ "payload": envelope.payload, "signature": envelope.signature });
+    fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
+    let refused = read(&cfg, &path, 31337, snapshot.vault).err().expect("an earlier release's cache verifies");
+    assert!(!pins::is_io(&refused), "an earlier release's cache is rejected, not an IO failure: {refused:#}");
     fs::write(&path, &genuine).unwrap();
     let elsewhere = crate::tee::SignerPair { pq_key_id: other.pair().pq_key_id, ..key.pair() };
     let repinned = SnapshotSection { trusted_signers: vec![elsewhere], ..cfg.clone() };

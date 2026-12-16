@@ -64,9 +64,9 @@ async fn a_snapshot_another_recorded_key_signed_is_refused_before_it_is_fetched(
 }
 
 /// A snapshot signed by the address the vault names at its seq is held to the PQ key id the vault records for that
-/// epoch: under another id, as after the timelock installed the address with a new ML-DSA key, it is refused once
-/// fetched, paged, and the older one taken; under the signer's own id it is taken; under a zero id, as a promotion's
-/// epoch holds, only its ECDSA half is checked, so it is taken even with its ML-DSA half altered.
+/// epoch: under its own id it is taken, and with its ML-DSA half altered it is refused; under another id, as after the
+/// timelock installed the address with a new ML-DSA key, or a zero id, as a promotion's epoch holds, which vouches for
+/// no snapshot, it is refused. Each refusal is paged, and the older one taken.
 #[tokio::test]
 async fn a_snapshot_is_held_to_the_pq_key_id_the_vault_records_at_its_seq() {
     let (dir, origin) = (scratch_dir("build-snapshot-vault-pq"), scratch_dir("build-snapshot-vault-pq-origin"));
@@ -80,33 +80,33 @@ async fn a_snapshot_is_held_to_the_pq_key_id_the_vault_records_at_its_seq() {
     let reinstalled = SignerPair { pq_key_id: EnclaveKey::generate().pair().pq_key_id, ..own };
     let promoted = SignerPair { pq_key_id: B256::ZERO, ..own };
     let (_guard, mut alerts) = capture_alerts();
-    for (case, named, taken) in [("another ML-DSA key", reinstalled, older), ("its own", own, newer)] {
+    let start = async |case: &str, named: SignerPair| {
         let member = scratch_dir(&format!("build-snapshot-vault-pq-{}", case.replace(' ', "-")));
         let roots = Signers([(newer, named)].into());
         let bounds = crate::daily_snapshots::Bounds { finalized: u64::MAX, before: None, keep_from: None };
         let fetching = Some(Fetching { client: &client, origins: &origins, bucket: None });
         let signed = snapshot_start_against(fetching, (&member, &dir), (DOMAIN, &signers), bounds, &roots).await;
-        assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(taken), "{case}");
-        if taken == older {
+        (signed.map(|signed| signed.snapshot.offset.seq), member)
+    };
+    for (case, named, taken, said) in [
+        ("another ML-DSA key", reinstalled, older, Some("carries ML-DSA key id")),
+        ("a promotion's epoch", promoted, older, Some("no ML-DSA key for its checkpoint's signer epoch")),
+        ("its own", own, newer, None),
+    ] {
+        let (started, member) = start(case, named).await;
+        assert_eq!(started, Some(taken), "{case}");
+        if let Some(said) = said {
             let alert = alerts.try_recv().expect("the refusal is paged");
-            assert!(alert["message"].contains("carries ML-DSA key id"), "{alert:?}");
-            assert!(!member.join(&listing.file).exists(), "the refused snapshot's file is kept");
+            assert!(alert["message"].contains(said), "{case}: {alert:?}");
+            assert!(!member.join(&listing.file).exists(), "{case}: the refused snapshot's file is kept");
         }
     }
     crate::daily_snapshots::alter_pq_signature(&origin.join(&listing.file), false);
     rewrite_listing_of(&origin, &listing.file);
-    for (case, named, taken) in [("its own", own, older), ("a promotion's epoch", promoted, newer)] {
-        let member = scratch_dir(&format!("build-snapshot-vault-pq-altered-{}", case.replace(' ', "-")));
-        let roots = Signers([(newer, named)].into());
-        let bounds = crate::daily_snapshots::Bounds { finalized: u64::MAX, before: None, keep_from: None };
-        let fetching = Some(Fetching { client: &client, origins: &origins, bucket: None });
-        let signed = snapshot_start_against(fetching, (&member, &dir), (DOMAIN, &signers), bounds, &roots).await;
-        assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(taken), "an altered ML-DSA half under {case}");
-        if taken == older {
-            let alert = alerts.try_recv().expect("the refusal is paged");
-            assert!(alert["message"].contains("ML-DSA"), "{alert:?}");
-        }
-    }
+    let (started, _) = start("altered", own).await;
+    assert_eq!(started, Some(older), "an altered ML-DSA half under its own pair");
+    let alert = alerts.try_recv().expect("the refusal is paged");
+    assert!(alert["message"].contains("ML-DSA"), "{alert:?}");
 }
 
 // ── Helpers ──

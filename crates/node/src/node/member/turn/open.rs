@@ -190,9 +190,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// directory holds and those the origins list, when `fetching` names them, fetched with its client from their
     /// disk or the bucket a `308` names, the one `[archive]` names where it names one, whose checkpoint the copy
     /// holds and the vault has finalized, at `finalized`, from before the turns of the member in office began, at
-    /// `before` (`in_office_since`), and before `keep_from`, signed over its state by the
-    /// recorded signer of that checkpoint, one of `signers`, and of the root the vault accepted at its seq where
-    /// `roots` names one (`daily_snapshots::snapshot_start_against`). None when the section is absent, the vault
+    /// `before` (`in_office_since`), and before `keep_from`, signed over its state on both halves by the pair `roots`
+    /// names for that checkpoint, whose address is one of `signers`, and of the root the vault accepted at its seq
+    /// where `roots` names one (`daily_snapshots::snapshot_start_against`). None when the section is absent, the vault
     /// has finalized no checkpoint or the copy holds none, or no snapshot passes; a failure is paged as Warning
     /// `snapshot_start_refused`, and the replica replays the whole copy.
     async fn snapshot_start(

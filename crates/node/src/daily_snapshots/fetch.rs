@@ -87,14 +87,14 @@ pub(crate) async fn manifest(client: &ArchiveClient, origin: &str) -> anyhow::Re
 }
 
 /// Marks a fetch stopped at a snapshot's first bytes, which name a format before the one this build writes: it
-/// carries no replay state for a start.
+/// carries no hybrid signature for a start.
 #[derive(Debug)]
 pub(crate) struct EarlierFormat;
 
 impl std::fmt::Display for EarlierFormat {
     /// Says the snapshot is of an earlier format.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a daily snapshot of an earlier format carries no replay state")
+        f.write_str("a daily snapshot of an earlier format carries no hybrid signature")
     }
 }
 

@@ -218,7 +218,9 @@ fn publish_head(
     Ok(staged.statement)
 }
 
-/// Proves the head, numbers it after the newest of `paths` that verifies, and stages it signed.
+/// Proves the head, numbers it after the newest of `paths` by name, whether or not it verifies, and stages it signed.
+/// A head numbered below one retention keeps would be pruned as it is published, as below the heads an earlier
+/// release signed with ECDSA alone, which no longer verify.
 /// Error cases:
 /// - as `stage`
 fn stage_with(writer: Writer<'_>, head: Head, paths: &[PathBuf]) -> anyhow::Result<StagedHead> {
@@ -227,14 +229,8 @@ fn stage_with(writer: Writer<'_>, head: Head, paths: &[PathBuf]) -> anyhow::Resu
     ensure!(head.root.namespace == store_id.history_namespace(), "history head namespace mismatch");
     let _pin = store.lease(&head.root)?;
     Index::resume(store.clone(), head.clone()).context("proving complete history head")?;
-    let mut signers = cfg.trusted_signers.clone();
-    signers.push(key.pair());
-    let mut publication = 0;
-    for path in paths {
-        if let Ok(previous) = read_with_signers(cfg, path, domain, &signers) {
-            publication = publication.max(previous.publication);
-        }
-    }
+    let named = paths.iter().filter_map(|path| path.file_name()?.to_str().and_then(publication_named));
+    let publication = named.max().unwrap_or(0);
     let publication = publication.checked_add(1).context("history head publication counter overflow")?;
     let statement = HeadStatement {
         format: 2,
@@ -401,6 +397,11 @@ fn is_head_name(file: &str) -> bool {
     file.strip_prefix("history-head-")
         .and_then(|value| value.strip_suffix(".json"))
         .is_some_and(|digits| digits.len() == 20 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The publication counter a head's file name gives; none for a name that is not a head's, or past the counter.
+fn publication_named(file: &str) -> Option<u64> {
+    is_head_name(file).then(|| file["history-head-".len()..file.len() - ".json".len()].parse().ok()).flatten()
 }
 
 #[cfg(test)]

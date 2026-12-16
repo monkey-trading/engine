@@ -584,7 +584,7 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/recovery_scale/daily.rs` is its dev scenario), and the start from the newest usable daily snapshot
   and the log after it (`node/recovery/snapshot.rs`, `daily_snapshots/start.rs`, `Replay::replay_after` in
   `sequencer/replay/resumed.rs`: schema 4, signed on both halves by the pair the vault records for its checkpoint, its
-  signer and the PQ key id of the epoch it took it under, ECDSA alone for an epoch a promotion began, whose id is zero
+  signer and the PQ key id of the epoch it took it under, none taken in an epoch a promotion began, whose id is zero
   (`daily_snapshots/vault.rs`, `AcceptedRoots::signer_at`; the node's own pair under mock custody), at or before the vault's
   finalized checkpoint with the vault's root there, its checkpoint held by the local log; the three newest tried,
   Warning `snapshot_start_refused` for each refused, a whole replay with none, or once the chosen one's root or carried
@@ -729,7 +729,7 @@ an index: load only the rule whose hint matches the current action.
   began as the finalized schedule draws them at trusted time (`in_office_since`), the three newest tried in turn, a
   refused fetch removed and a refused held one giving way to an origin's (`daily_snapshots/fetch.rs`,
   `daily_snapshots/start.rs`, `node/member/turn/open.rs`), signed over its
-  state's bytes and the replay state it carries by that checkpoint's recorded signer, checked before either is decoded
+  state's bytes and the replay state it carries on both halves by the pair the vault records for that checkpoint, checked before either is decoded
   and before no `keep` seq: the replica goes on from the snapshot's engine and carried state (`LiveReplay::resume`,
   `Replay::resume`) with no read of the copy before the checkpoint, whose segments need not be on the host, its root
   checked at its checkpoint, counting no full replay, its dashboard record restored from the snapshot, its own boundary check

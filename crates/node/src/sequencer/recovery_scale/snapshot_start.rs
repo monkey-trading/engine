@@ -5,8 +5,9 @@
 //! log, it starts from that snapshot, reading only the log after it, to what a whole replay of the full log gives, and
 //! sequences; a member with an empty copy builds its replica from the snapshot with no whole replay and takes the
 //! node's turn through the tail handover; a snapshot whose ML-DSA signature was altered or stripped, or whose carried
-//! state was altered, is passed over with Warning `snapshot_start_refused`; and a replay of the whole log in ranges from the snapshots agrees with its whole replay,
-//! each snapshot's carried state checked against the fold of the range before it, and refuses the altered one.
+//! state was altered, is passed over with Warning `snapshot_start_refused`; and a replay of the whole log in ranges
+//! from the snapshots agrees with its whole replay, each snapshot's carried state checked against the fold of the
+//! range before it, and refuses the altered one.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;

@@ -113,8 +113,9 @@ pub(crate) async fn accepted_before(
 
 /// The daily snapshot a replay of the copy in `copy` goes on from (`sequencer::replay_copy_from`): the newest of
 /// those this node holds in `snapshots`, its `[daily_snapshots]` directory, whose checkpoint the copy holds at or
-/// before `finalized`, the vault's finalized checkpoint, signed over its state and what it carries by that
-/// checkpoint's signer, one of `signers`, in `domain` (`daily_snapshots::snapshot_start_against`). None without
+/// before `finalized`, the vault's finalized checkpoint, signed over its state and what it carries on both halves by
+/// the pair `finalized` names for that checkpoint, whose address is one of `signers`, in `domain`
+/// (`daily_snapshots::snapshot_start_against`). None without
 /// `[daily_snapshots]` or a finalized checkpoint, or when none passes, each refusal paged as Warning
 /// `snapshot_start_refused`: the whole copy then replays.
 pub(crate) async fn copy_start(
