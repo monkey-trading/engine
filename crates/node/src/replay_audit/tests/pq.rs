@@ -246,7 +246,7 @@ async fn a_snapshot_of_an_epoch_with_no_pq_key_is_checked_on_ecdsa_alone() {
     fixture.chain.pq_ids.lock().unwrap().insert(2, [0; 32]);
     let second = last_checkpoint(&fixture.entries);
     let promoted = snapshot_of("audit-pq-snapshot-promoted", &second, &fixture.current, fixture.domain);
-    let checked = pq::check_snapshots(&fixture.chain, fixture.domain, &[promoted.clone()]).await.unwrap();
+    let checked = pq::check_snapshots(&fixture.chain, fixture.domain, std::slice::from_ref(&promoted)).await.unwrap();
     assert_eq!(checked, pq::Snapshots { verified: 0, classical: 1, earlier: 0 });
     let text = std::fs::read_to_string(&promoted).unwrap();
     let written: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -264,7 +264,7 @@ async fn a_snapshot_of_an_epoch_with_no_pq_key_is_checked_on_ecdsa_alone() {
     let second = last_checkpoint(&mixed.entries);
     mixed.chain.accepted.lock().unwrap().get_mut(&second.seq).unwrap().signer_epoch = 3;
     let keyed = snapshot_of("audit-pq-snapshot-keyed", &second, &mixed.current, mixed.domain);
-    let checked = pq::check_snapshots(&mixed.chain, mixed.domain, &[keyed.clone()]).await.unwrap();
+    let checked = pq::check_snapshots(&mixed.chain, mixed.domain, std::slice::from_ref(&keyed)).await.unwrap();
     assert_eq!(checked, pq::Snapshots { verified: 1, classical: 0, earlier: 0 }, "held to the keyed epoch");
     crate::daily_snapshots::alter_pq_signature(&keyed, false);
     assert!(pq::check_snapshots(&mixed.chain, mixed.domain, &[keyed]).await.is_err(), "the keyed epoch needs ML-DSA");
