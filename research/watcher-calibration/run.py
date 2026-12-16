@@ -337,6 +337,9 @@ def stage_skew():
     write_csv("skew.csv", rows)
     if markets:
         write_csv("skew_size_test.csv", markets)
+    else:
+        # A table the stage cannot compute is removed, not left from an earlier run for the report to show.
+        (RESULTS / "skew_size_test.csv").unlink(missing_ok=True)
 
 
 def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> tuple[list[dict], list[dict]]:
