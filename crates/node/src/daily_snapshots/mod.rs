@@ -27,12 +27,13 @@ pub use published::{LocalSnapshots, PublishedSnapshots};
 mod history;
 pub(crate) use history::{History, Pending};
 mod signature;
-pub(crate) use signature::{Covered, Signed, Signing, covering, open_signed, sha256};
+pub(crate) use signature::{Covered, Covering, Signed, Signing, covering, open_signed, sha256};
 mod start;
 #[cfg(test)]
 pub(crate) use start::snapshot_start;
 pub(crate) use start::{
-    AcceptedRoots, Bounds, Fetching, NoRoots, entry_at, framed, newest_candidate, snapshot_start_against,
+    AcceptedRoots, Bounds, Fetching, NoRoots, entry_at, framed, newest_candidate, of_this_format,
+    snapshot_start_against,
 };
 mod upload;
 pub(crate) use upload::SnapshotUploader;

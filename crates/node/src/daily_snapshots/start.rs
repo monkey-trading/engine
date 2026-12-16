@@ -226,7 +226,7 @@ pub(crate) fn framed(snapshots: &Path, history: &Path) -> Option<u64> {
 /// Whether the held snapshot at `path` may be of the format a start takes: its first bytes, where every writer puts its
 /// format, name no earlier format (`earlier_format`); one that cannot be read, or names none, is left for its
 /// check to refuse. None when the host no longer holds the file, as once the bucket keeps it.
-fn of_this_format(path: &Path) -> Option<bool> {
+pub(crate) fn of_this_format(path: &Path) -> Option<bool> {
     let mut head = [0u8; FORMAT_BYTES];
     let read = match File::open(path) {
         Ok(mut file) => file.read(&mut head),

@@ -41,13 +41,13 @@ pub(super) async fn check(node: &Node) -> anyhow::Result<()> {
             let signer = (Some((signer, expected)), Some(domain));
             audit(path, None, SealChecks::default(), Some(config.clone()), signer, &[])
         };
-        let (_, report) = replay(&log, Expected::Key(key.clone()))?;
+        let (_, report, _) = replay(&log, Expected::Key(key.clone()))?;
         let report = report.context("a signer naming its ML-DSA key gets the ML-DSA check's report")?.to_string();
         ensure!(report.contains(&named) && report.contains(&verdict), "the newest checkpoint's verdict: {report}");
         let refused = replay(&stripped, Expected::Key(key)).err().context("a stripped half replayed")?;
         let refusal = format!("the checkpoint at seq {posted} carries no ML-DSA half");
         ensure!(format!("{refused:#}").contains(&refusal), "the stripped half's refusal: {refused:#}");
-        let (_, report) = replay(&log, Expected::Classical)?;
+        let (_, report, _) = replay(&log, Expected::Classical)?;
         ensure!(report.is_none(), "--classical-only checked the ML-DSA halves");
         println!("PASS: the custody replay's ML-DSA check against the vault: {verdict}, a stripped half refused");
         Ok(())

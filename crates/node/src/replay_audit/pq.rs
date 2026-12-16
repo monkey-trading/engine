@@ -10,7 +10,7 @@
 //! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
 //! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
 //! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone. The daily snapshots a replay in ranges
-//! went on from are checked against the same epochs (`snapshots`).
+//! went on from are checked against the same epochs, whatever key the replay holds (`snapshots`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,16 +30,16 @@ use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry};
 
 mod snapshots;
 pub use snapshots::Snapshots;
+pub(super) use snapshots::check_snapshots;
 
 /// What the check found: the entries whose halves verify, those whose key the replay does not hold, those
-/// in epochs with no PQ key, the newest checkpoint's verdict, and the daily snapshots' verdicts.
+/// in epochs with no PQ key, and the newest checkpoint's verdict.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PqReport {
     pub verified: usize,
     pub unchecked: usize,
     pub classical: usize,
     pub newest: Option<Newest>,
-    pub snapshots: Snapshots,
 }
 
 /// The newest checkpoint entry's verdict: its seq, the signer epochs it was checked under, and the verdict.
@@ -93,13 +93,12 @@ impl Tally {
         }
     }
 
-    fn report(self, snapshots: Snapshots) -> PqReport {
+    fn report(self) -> PqReport {
         PqReport {
             verified: self.verified.into_inner(),
             unchecked: self.unchecked.into_inner(),
             classical: self.classical.into_inner(),
             newest: self.newest.into_inner().expect("no thread panics holding the newest verdict"),
-            snapshots,
         }
     }
 }
@@ -113,16 +112,13 @@ pub(super) struct Epochs {
 }
 
 impl fmt::Display for PqReport {
-    /// The counts, the daily snapshots' where any were checked, then the newest checkpoint's verdict.
+    /// The counts, then the newest checkpoint's verdict.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "ML-DSA halves: {} verified under the vault's keys, {} unchecked, {} in epochs with no PQ key",
             self.verified, self.unchecked, self.classical
         )?;
-        if self.snapshots != Snapshots::default() {
-            write!(f, "\n{}", self.snapshots)?;
-        }
         let Some(newest) = &self.newest else { return Ok(()) };
         let epochs = newest.epochs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         write!(f, "\nnewest checkpoint: seq {}, signer epoch {epochs}: ", newest.seq)?;
@@ -211,20 +207,17 @@ fn checkpoint_epochs(epochs: &Epochs, recorded: &BTreeMap<u64, u64>, (seq, paren
 }
 
 /// Checks every v2 checkpoint entry and typed payout in the log at `path` against the vault's signer epochs at
-/// its finalized block, under `key`, the `signer`'s ML-DSA key, and the keys the log's `signer` entries carry, and
-/// each of `snapshots`, the daily snapshots a replay in ranges went on from, against the same epochs (`snapshots`).
+/// its finalized block, under `key`, the `signer`'s ML-DSA key, and the keys the log's `signer` entries carry.
 /// Error cases:
 /// - the vault cannot be read at a finalized block, or holds no PQ key ids, as a vault from before the pair
 /// - `key`'s id is the PQ key id of no epoch of `signer`, and each of its epochs holds one
 /// - the log cannot be read, or an entry's signer holds no epoch, or an entry lacks the ML-DSA half an epoch
 ///   requires, or its half verifies under none of the keys it may be signed under, all held
-/// - a snapshot is refused (`snapshots::check`)
 pub(super) async fn check(
     path: &Path,
     chain: &impl CheckpointChain,
     domain: CheckpointDomain,
     (signer, key): (AccountId, &PqPublicKey),
-    snapshots: &[std::path::PathBuf],
 ) -> anyhow::Result<PqReport> {
     let (at, epochs) = read_epochs(chain).await?;
     // An epoch a promotion began holds no key to hold `key` to.
@@ -249,8 +242,7 @@ pub(super) async fn check(
     // The second pass checks each entry as it reads it, keeping the sums; its first refusal in log order stops it.
     let tally = Tally::default();
     scan(path, |entry| check_entry(entry, (&epochs, &recorded, &keys), domain, &tally).map(|()| None::<()>))?;
-    let snapshots = snapshots::check(snapshots, (&epochs, &recorded), domain)?;
-    Ok(tally.report(snapshots))
+    Ok(tally.report())
 }
 
 /// What the first pass keeps of `entry`: a `signer` entry's key, which gives none when it does not parse, as the

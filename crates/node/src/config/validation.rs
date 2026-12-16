@@ -292,7 +292,7 @@ impl NodeConfig {
         }
         self.stats.validate()?;
         if let Some(snapshots) = &self.snapshots {
-            // A zero id would ask for ECDSA alone, as the vault's record of a promoted epoch does.
+            // A zero id is no key's, so the pin would match no cache and every start would replay the whole log.
             ensure!(
                 snapshots.trusted_signers.iter().all(|pin| !pin.pq_key_id.is_zero()),
                 "[snapshots] trusted_signers names a zero pq_key_id: each pin names its enclave's ML-DSA-65 key id \

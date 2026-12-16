@@ -377,7 +377,7 @@ async fn finalize(
     (domain, (signers, ids), workers): (CheckpointDomain, backfill::Trusted, ReplayWorkers),
     origins: &(impl crate::archive::ArchiveOrigins + ?Sized),
     (dir, snapshots): (&std::path::Path, Option<&std::path::Path>),
-    (takeover, accepted): (&Takeover, std::collections::BTreeMap<u64, crate::tee::SignerPair>),
+    (takeover, accepted): (&Takeover, std::collections::BTreeMap<u64, Option<crate::tee::SignerPair>>),
     mut copied: Chain,
 ) -> anyhow::Result<()> {
     // The snapshot is of the copy the stream gave, which the refresh only extends and its undo restores.

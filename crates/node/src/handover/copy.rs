@@ -30,8 +30,8 @@ pub(crate) struct Finalized {
     /// could not be read, which refuses such a snapshot.
     pub signer: Option<SignerPair>,
     /// The pair of the checkpoint the vault accepted at each seq a copy start may go on from, where it accepted one
-    /// there and its epoch's PQ key id reads (`daily_snapshots::accepted_signers`).
-    pub accepted: BTreeMap<u64, SignerPair>,
+    /// there, none where its epoch's PQ key id did not read (`daily_snapshots::accepted_signers`).
+    pub accepted: BTreeMap<u64, Option<SignerPair>>,
 }
 
 impl AcceptedRoots for Finalized {
@@ -45,9 +45,13 @@ impl AcceptedRoots for Finalized {
     /// that another key signed is passed over, after a signer change before the finalized checkpoint too, and the
     /// copy replays from an earlier one, or whole.
     /// Error cases:
-    /// - the vault accepted none at `seq` that reads, and the finalized checkpoint's pair is unread
+    /// - the vault accepted a checkpoint at `seq` whose epoch's PQ key id did not read
+    /// - it accepted none at `seq`, and the finalized checkpoint's pair is unread
     async fn signer_at(&self, seq: u64) -> anyhow::Result<SignerPair> {
-        self.accepted.get(&seq).copied().or(self.signer).context("the finalized checkpoint's PQ key id is unread")
+        match self.accepted.get(&seq) {
+            Some(pair) => pair.context("the PQ key id of the epoch the vault took its checkpoint under is unread"),
+            None => self.signer.context("the finalized checkpoint's PQ key id is unread"),
+        }
     }
 }
 
@@ -60,8 +64,8 @@ impl Finalized {
 
     /// The checkpoint a standby takes over at, `takeover`, the vault's latest at finality, with the pairs the vault
     /// `accepted` at it and at earlier seqs: its own pair is the one `accepted` holds there for the takeover's signer.
-    pub(crate) fn over(takeover: &crate::checkpoints::Takeover, accepted: BTreeMap<u64, SignerPair>) -> Self {
-        let signer = accepted.get(&takeover.seq).copied().filter(|pair| pair.address == takeover.signer);
+    pub(crate) fn over(takeover: &crate::checkpoints::Takeover, accepted: BTreeMap<u64, Option<SignerPair>>) -> Self {
+        let signer = accepted.get(&takeover.seq).copied().flatten().filter(|pair| pair.address == takeover.signer);
         Self { seq: takeover.seq, root: takeover.root.clone(), signer, accepted }
     }
 
@@ -94,13 +98,13 @@ impl Finalized {
 }
 
 /// The pair of the checkpoint `vault` accepted, at its finalized block, at each seq a copy start from the daily
-/// snapshots in `snapshots` may go on from at or before `finalized`, and at `finalized`; none when that block cannot
-/// be read, so no snapshot is taken.
+/// snapshots in `snapshots` may go on from at or before `finalized`, and at `finalized` (`accepted_signers`); none when
+/// that block cannot be read, so no snapshot is taken.
 pub(crate) async fn accepted_before(
     vault: &impl CheckpointChain,
     snapshots: Option<&Path>,
     finalized: u64,
-) -> BTreeMap<u64, SignerPair> {
+) -> BTreeMap<u64, Option<SignerPair>> {
     let Some(snapshots) = snapshots else { return BTreeMap::new() };
     match vault.observe(crate::checkpoints::View::Finalized, &[]).await {
         Ok(at) => crate::daily_snapshots::accepted_signers(vault, &at, (snapshots, finalized)).await,

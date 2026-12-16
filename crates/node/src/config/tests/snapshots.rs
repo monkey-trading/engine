@@ -4,7 +4,7 @@ use super::*;
 
 use crate::test_support::DEV_CONFIG as DEV;
 
-/// A pin with a zero PQ key id, which would ask for ECDSA alone as the vault's record of a promoted epoch does, is
+/// A pin with a zero PQ key id, which is no key's and would match no cache, so that every start replays the whole log, is
 /// refused; one naming its key id is taken.
 #[test]
 fn a_snapshot_pin_names_its_ml_dsa_key_id() {

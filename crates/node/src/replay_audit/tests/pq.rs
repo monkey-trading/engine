@@ -16,10 +16,7 @@ async fn each_half_is_held_to_its_epochs_key_and_the_newest_checkpoint_is_report
     let report = check(&fixture).await.unwrap();
     let second = fixture.parent().seq;
     let newest = Newest { seq: second, epochs: vec![2], verdict: Verdict::Verified(key_id(&fixture.current)) };
-    assert_eq!(
-        report,
-        PqReport { verified: 2, unchecked: 2, classical: 0, newest: Some(newest), snapshots: Default::default() }
-    );
+    assert_eq!(report, PqReport { verified: 2, unchecked: 2, classical: 0, newest: Some(newest) });
     let shown = report.to_string();
     assert!(shown.contains("2 verified under the vault's keys, 2 unchecked, 0 in epochs with no PQ key"), "{shown}");
     let verdict = format!("seq {second}, signer epoch 2: both halves verify under ML-DSA key id 0x");
@@ -88,10 +85,7 @@ async fn an_epoch_with_no_pq_key_checks_ecdsa_alone() {
     write_file(&fixture.path, &entries);
     let report = check(&fixture).await.unwrap();
     let newest = Newest { seq: fixture.parent().seq, epochs: vec![2], verdict: Verdict::NoPqKey };
-    assert_eq!(
-        report,
-        PqReport { verified: 0, unchecked: 2, classical: 2, newest: Some(newest), snapshots: Default::default() }
-    );
+    assert_eq!(report, PqReport { verified: 0, unchecked: 2, classical: 2, newest: Some(newest) });
     assert!(report.to_string().ends_with("the epoch holds no PQ key; ECDSA alone"), "{report}");
 }
 
@@ -176,10 +170,10 @@ async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
     let key = (fixture.signer(), fixture.current.pq_public_key());
     for segment_commands in [1, 2, 100] {
         let dir = segmented(&format!("audit-pq-scan-{segment_commands}"), &fixture.entries, segment_commands);
-        let scanned = pq::check(&dir, &fixture.chain, fixture.domain, key, &[]).await.unwrap();
+        let scanned = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap();
         assert_eq!(scanned, report, "{segment_commands} a segment");
         let dir = segmented(&format!("audit-pq-scan-stripped-{segment_commands}"), &stripped, segment_commands);
-        let refused = pq::check(&dir, &fixture.chain, fixture.domain, key, &[]).await.unwrap_err();
+        let refused = pq::check(&dir, &fixture.chain, fixture.domain, key).await.unwrap_err();
         assert_eq!(refused.to_string(), refusal, "{segment_commands} a segment");
     }
 }
@@ -189,7 +183,7 @@ async fn a_scanned_directory_gives_the_report_and_refusal_a_whole_read_gives() {
 async fn a_key_no_epoch_of_the_signer_holds_is_refused() {
     let fixture = Fixture::new("audit-pq-other-key");
     let refused =
-        pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.old.pq_public_key()), &[])
+        pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.old.pq_public_key()))
             .await
             .unwrap_err();
     assert!(refused.to_string().contains("is not the PQ key id of any signer epoch of"), "{refused:#}");
@@ -210,10 +204,10 @@ fn a_checkpoint_past_the_vaults_is_held_to_the_epoch_in_force() {
     assert_eq!(fresh.of_checkpoint(1, a), vec![3], "with nothing taken, every checkpoint is the vault's next");
 }
 
-/// Each daily snapshot a replay in ranges went on from is held to the pair of its checkpoint's epoch: one by the
-/// epoch's key verifies, the retired epoch's under its own id, which the snapshot's carried key gives; one of the
-/// format before hybrid signatures is counted; one whose ML-DSA half was altered, or that another epoch's key signed,
-/// refuses the check, naming it.
+/// Each daily snapshot a replay in ranges went on from is held to the pair of its checkpoint's epoch, whatever key the
+/// replay holds: one by the epoch's key verifies, the retired epoch's under its own id, which the snapshot's carried key
+/// gives; one of the format before hybrid signatures is counted; one whose ML-DSA half was altered, or that another
+/// epoch's key signed, refuses the check, naming it.
 #[tokio::test]
 async fn each_daily_snapshot_is_held_to_its_checkpoints_epoch_pair() {
     let fixture = Fixture::new("audit-pq-snapshots");
@@ -227,19 +221,53 @@ async fn each_daily_snapshot_is_held_to_its_checkpoints_epoch_pair() {
         written.as_object_mut().unwrap().remove(field);
     }
     written["schema"] = 3.into();
-    std::fs::write(&earlier, serde_json::to_vec(&written).unwrap()).unwrap();
-    let report = check_with(&fixture, &[retired, current.clone(), earlier]).await.unwrap();
-    assert_eq!(report.snapshots, pq::Snapshots { verified: 2, classical: 0, earlier: 1 });
-    assert!(report.to_string().contains("daily snapshots: 2 verified under the vault's keys"), "{report}");
+    let rest = serde_json::to_string(&written).unwrap();
+    std::fs::write(&earlier, format!("{{\"schema\":3,{}", &rest[1..])).unwrap();
+    let checked = pq::check_snapshots(&fixture.chain, domain, &[retired, current.clone(), earlier]).await.unwrap();
+    assert_eq!(checked, pq::Snapshots { verified: 2, classical: 0, earlier: 1 });
+    assert!(checked.to_string().contains("daily snapshots: 2 verified under the vault's keys"), "{checked}");
 
     let altered = snapshot_of("audit-pq-snapshot-altered", &second, &fixture.current, domain);
     crate::daily_snapshots::alter_pq_signature(&altered, false);
     let foreign = snapshot_of("audit-pq-snapshot-foreign", &second, &fixture.old, domain);
     for (case, path) in [("an altered ML-DSA half", altered), ("another epoch's key", foreign)] {
-        let refused = check_with(&fixture, &[current.clone(), path.clone()]).await.unwrap_err();
+        let refused = pq::check_snapshots(&fixture.chain, domain, &[current.clone(), path.clone()]).await.unwrap_err();
         let said = format!("daily snapshot {}'s signature verifies under none", path.display());
         assert!(format!("{refused:#}").contains(&said), "{case}: {refused:#}");
     }
+}
+
+/// A daily snapshot of a checkpoint in an epoch with no PQ key, as a promotion begins, is checked on its ECDSA half
+/// alone and counted so, its ECDSA half altered refusing the check; where its signer's address also holds a keyed
+/// epoch the vault recorded the checkpoint under, it is held to that epoch's key and counted verified.
+#[tokio::test]
+async fn a_snapshot_of_an_epoch_with_no_pq_key_is_checked_on_ecdsa_alone() {
+    let fixture = Fixture::new("audit-pq-snapshots-promoted");
+    fixture.chain.pq_ids.lock().unwrap().insert(2, [0; 32]);
+    let second = last_checkpoint(&fixture.entries);
+    let promoted = snapshot_of("audit-pq-snapshot-promoted", &second, &fixture.current, fixture.domain);
+    let checked = pq::check_snapshots(&fixture.chain, fixture.domain, &[promoted.clone()]).await.unwrap();
+    assert_eq!(checked, pq::Snapshots { verified: 0, classical: 1, earlier: 0 });
+    let text = std::fs::read_to_string(&promoted).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let ecdsa = written["signature"].as_str().unwrap();
+    let flipped = format!("{}{}{}", &ecdsa[..10], if &ecdsa[10..11] == "1" { "2" } else { "1" }, &ecdsa[11..]);
+    std::fs::write(&promoted, text.replacen(ecdsa, &flipped, 1)).unwrap();
+    assert!(pq::check_snapshots(&fixture.chain, fixture.domain, &[promoted]).await.is_err(), "an altered ECDSA half");
+
+    let mut mixed = Fixture::new("audit-pq-snapshots-mixed");
+    // The current key's address holds epoch 2, which a promotion began, and epoch 3, which installed its key and
+    // under which the vault took the checkpoint.
+    mixed.chain.epochs.lock().unwrap().insert(3, mixed.signer());
+    mixed.chain.pq_ids.lock().unwrap().extend([(2, [0; 32]), (3, key_id(&mixed.current))]);
+    mixed.chain.at.lifecycle.as_mut().unwrap().signer_epoch = 3;
+    let second = last_checkpoint(&mixed.entries);
+    mixed.chain.accepted.lock().unwrap().get_mut(&second.seq).unwrap().signer_epoch = 3;
+    let keyed = snapshot_of("audit-pq-snapshot-keyed", &second, &mixed.current, mixed.domain);
+    let checked = pq::check_snapshots(&mixed.chain, mixed.domain, &[keyed.clone()]).await.unwrap();
+    assert_eq!(checked, pq::Snapshots { verified: 1, classical: 0, earlier: 0 }, "held to the keyed epoch");
+    crate::daily_snapshots::alter_pq_signature(&keyed, false);
+    assert!(pq::check_snapshots(&mixed.chain, mixed.domain, &[keyed]).await.is_err(), "the keyed epoch needs ML-DSA");
 }
 
 // ── Helpers ──
@@ -260,12 +288,7 @@ fn last_checkpoint(entries: &[LogEntry]) -> Checkpoint {
 type Tamper = fn(&mut [LogEntry]);
 
 async fn check(fixture: &Fixture) -> anyhow::Result<PqReport> {
-    check_with(fixture, &[]).await
-}
-
-async fn check_with(fixture: &Fixture, snapshots: &[std::path::PathBuf]) -> anyhow::Result<PqReport> {
-    let key = (fixture.signer(), fixture.current.pq_public_key());
-    pq::check(&fixture.path, &fixture.chain, fixture.domain, key, snapshots).await
+    pq::check(&fixture.path, &fixture.chain, fixture.domain, (fixture.signer(), fixture.current.pq_public_key())).await
 }
 
 /// A daily snapshot of `checkpoint`, at offset index 1, in a directory named for `name`, signed by `key` in `domain`

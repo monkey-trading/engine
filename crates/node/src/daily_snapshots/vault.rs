@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::Context;
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
+use tracing::warn;
 
 use crate::checkpoints::{CheckpointChain, Observation};
 use crate::daily_snapshots::AcceptedRoots;
@@ -82,22 +83,24 @@ pub(crate) async fn anchor_pair(vault: &impl CheckpointChain, at: &Observation) 
 }
 
 /// The pair of the checkpoint the vault, read at `at`, accepted at each seq a start from the daily snapshots in
-/// `snapshots` may go on from at or before `finalized` (`start::candidate_seqs`), and at `finalized` itself; a seq it
-/// accepted none at, or whose checkpoint or PQ key id cannot be read, is left out.
+/// `snapshots` may go on from at or before `finalized` (`start::candidate_seqs`), and at `finalized` itself; none for a
+/// seq whose checkpoint the vault accepted but whose epoch's PQ key id cannot be read, which refuses a snapshot of it;
+/// a seq it accepted none at, or whose checkpoint cannot be read, is left out.
 pub(crate) async fn accepted_signers(
     vault: &impl CheckpointChain,
     at: &Observation,
     (snapshots, finalized): (&Path, u64),
-) -> BTreeMap<u64, SignerPair> {
+) -> BTreeMap<u64, Option<SignerPair>> {
     let mut accepted = BTreeMap::new();
     let mut seqs: BTreeSet<u64> = super::start::candidate_seqs(snapshots, finalized).into_iter().collect();
     seqs.insert(finalized);
     for seq in seqs {
-        if let Some(signed) = accepted_signer(vault, at, seq).await
-            && let Ok(pair) = epoch_pair(vault, at, signed).await
-        {
-            accepted.insert(seq, pair);
-        }
+        let Some(signed) = accepted_signer(vault, at, seq).await else { continue };
+        let pair = epoch_pair(vault, at, signed)
+            .await
+            .inspect_err(|e| warn!(seq, epoch = signed.1, "the pair of a snapshot's checkpoint cannot be read: {e:#}"))
+            .ok();
+        accepted.insert(seq, pair);
     }
     accepted
 }
@@ -189,8 +192,8 @@ mod tests {
         let roots = VaultRoots { vault: &unread, at: &at };
         assert_eq!(roots.signer_at(15).await.unwrap(), pair(now, [0x44; 32]), "the vault's signer once neither reads");
         let accepted = accepted_signers(&vault, &at, (Path::new("/nonexistent"), 30)).await;
-        assert!(accepted.is_empty(), "the finalized seq's epoch holds no PQ key id the vault reads: {accepted:?}");
+        assert_eq!(accepted, BTreeMap::from([(30, None)]), "an epoch whose PQ key id does not read names no pair");
         let accepted = accepted_signers(&vault, &at, (Path::new("/nonexistent"), 20)).await;
-        assert_eq!(accepted, BTreeMap::from([(20, pair(finalized, [0x33; 32]))]), "the finalized seq's own pair");
+        assert_eq!(accepted, BTreeMap::from([(20, Some(pair(finalized, [0x33; 32])))]), "the finalized seq's own pair");
     }
 }
