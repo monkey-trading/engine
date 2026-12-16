@@ -296,7 +296,8 @@ async fn an_incumbent_that_stalls_its_handshake_holds_the_catch_ups_to_their_bud
     holding.abort();
     assert!(waited < crate::standby::FETCH_TIMEOUT / 3, "the predecessor was asked after {waited:?}");
     // Each catch-up ends before the take connects, so its warning is logged before the predecessor is asked. Its work
-    // and its budget end together, so the warning names either as what ended it while it still connected (#1659).
+    // and its budget end together, and its stint's read of the key races the two: the warning says either that
+    // following ended before the incumbent connected or that the read took the stint's budget (#1659).
     let warnings: Vec<String> = std::iter::from_fn(|| logged.try_recv().ok())
         .filter(|event| event["level"] == "WARN")
         .map(|event| event["message"].clone())
@@ -306,7 +307,7 @@ async fn an_incumbent_that_stalls_its_handshake_holds_the_catch_ups_to_their_bud
     for catch_up in catch_ups {
         let warned = warnings.iter().any(|warning| {
             warning.starts_with(catch_up)
-                && (warning.contains("connected") || warning.contains("took the stint's budget"))
+                && (warning.contains("following ended before") || warning.contains("took the stint's budget"))
         });
         assert!(warned, "no warning {catch_up:?} before the predecessor was asked; warnings in order: {warnings:#?}");
     }
