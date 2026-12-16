@@ -63,12 +63,12 @@ reference venue held at the flow that study carries over; at 10x it holds $484M.
 Measured on Arbitrum Sepolia on 2026-12-14, by publishing real log lines through a probe contract that extends the
 command prefix as the trading server does (`chain/measure.py`), and by posting signed checkpoints to the repository's
 `Vault` deployed there (`chain/checkpoint.py`); priced at Arbitrum One's prices read the same hour. That run published
-each line with the log's `"entry":"command"` envelope, about 19 bytes a command more than the engine's command
-identity covers, and its prefix check compared the probe with this study's own hash. The probe now takes the bare
+each line with the log's `"entry":"command"` envelope, about 18 bytes a command more than the engine's command
+identity covers, and its prefix check compared the probe with this study's own hash. The probe takes the bare
 commands, and `tests/command_vector.json` holds `prefix_over` to the engine's own prefix over them. The figures below
-are the run's until the study's final run measures the publication again. The vector comes from `engine-node`'s
-`command_digest` and `extend_command_prefix` over `data/derived/log_entries.jsonl.gz`, each line parsed as a
-`CommandEntry`; a new sample needs it computed again the same way.
+are the run's, until the publication is measured again on the bare commands (the study's final run). The vector comes
+from `engine-node`'s `command_digest` and `extend_command_prefix` over `data/derived/log_entries.jsonl.gz`, each line
+parsed as a `CommandEntry`; a new sample needs it computed again the same way.
 
 - **Transaction size.** The sequencer included a transaction carrying 94,884 bytes of calldata and silently dropped
   ones of 95,972, 99,780 and 109,572 bytes. The RPC endpoint accepted each, and none was ever included. A publication
