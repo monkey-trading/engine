@@ -1,8 +1,10 @@
 """Measures on Arbitrum Sepolia what publishing a command range and storing a checkpoint's fields cost.
 
 Deploys `src/RangeProbe.sol` from a staging key and sends it, from the same key:
-- `publish` with real log entries (`data/derived/log_entries.jsonl.gz`, a dev node's commands) of growing total
-  size, each checked against the prefix computed here, until the chain refuses a transaction for its size;
+- `publish` with real commands (`data/derived/log_entries.jsonl.gz`, a dev node's, each as the `CommandEntry` bytes
+  the engine's command identity hashes, without the log line's `"entry":"command"` envelope: `fetch/log_sample.py`)
+  of growing total size, each checked against the prefix computed here, which `tests/command_vector.json` holds to
+  the one the engine computes over the same bytes, until the chain refuses a transaction for its size;
 - `store` of 1, 4 and 16 fresh slots.
 
 Each receipt's gas, the part Arbitrum charges for posting its data to Ethereum (`gasUsedForL1`) and the price it
@@ -43,6 +45,7 @@ def cast(*args, check=True) -> str:
 
 
 def prefix_over(start: bytes, entries: list[bytes]) -> bytes:
+    """The command prefix after `entries`, each the bytes of a `CommandEntry` (`crates/node/src/log/commitment.rs`)."""
     p = start
     for entry in entries:
         identity = hashlib.sha256(b"engine.log.command.v1" + entry).digest()
@@ -138,6 +141,8 @@ def main(out: Path, mnemonic: str, index: str, probe: str | None = None):
     key = ["--mnemonic", mnemonic, "--mnemonic-index", index]
     with gzip.open(ENTRIES, "rb") as fh:
         entries = [line.rstrip(b"\n") for line in fh]
+    if any(e.startswith(b'{"entry"') for e in entries):
+        raise ValueError("the sample's lines carry the log's envelope: write it with fetch/log_sample.py")
     result = {"sepolia": gas_info(SEPOLIA), "one": gas_info(ONE), "publish": [], "store": []}
     if probe:
         result["probe"] = probe

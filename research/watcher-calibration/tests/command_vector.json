@@ -1,0 +1,12 @@
+{
+ "source": "engine-node's command_digest and extend_command_prefix (crates/node/src/log/commitment.rs, commit 8205b94f9) over data/derived/log_entries.jsonl.gz, each line parsed as a CommandEntry and serialised again byte for byte, from the start prefix SHA-256('start'); identities are those of the first three commands, prefixes are after the first, the first three and all of them",
+ "count": 600,
+ "identities": [
+  "0x3f99dc4ae627f7e0316236ef63b1243d77c063b87491a0365b4d54b6da2e1868",
+  "0xed7468f6aee64183906f7af2f7ddbcacc209087afb84955c83f5171da35d7b80",
+  "0xd02c1732d03da7fedaf5d49c4cd9329f97ab9aaae27cb582956a4c2270f45bf8"
+ ],
+ "prefix_after_1": "0x95eb3da5d0a1c04490403d4674f519379b1bc5636dd3a57ff053a98b28d658b6",
+ "prefix_after_3": "0xd71372f7a6dfd1ea4b7e2beb5893fb4132d4d4657981707ea4d842d41a2acda9",
+ "prefix_after_all": "0xe946080eeec8ad104103ac6f700a67a4dda01e87fed38fb59cbe0f0784ad8781"
+}

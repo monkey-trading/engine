@@ -744,3 +744,33 @@ def test_gzip_members_after_a_whole_one_are_read_from_its_end(tmp_path):
     path.write_bytes(gzip.compress(first) + gzip.compress(second))
     lines = list(quotes.gzip_lines(path))
     assert len(gzip.compress(first)) > 4096 and len(lines) == 3001 and lines[-1] == second.decode().strip()
+
+
+# The publication probe.
+
+def test_the_probes_prefix_is_the_one_the_engine_computes_over_the_samples_commands():
+    import gzip
+    import hashlib
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("measure", root / "chain" / "measure.py")
+    measure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(measure)
+    from fetch import log_sample
+
+    vector = json.loads((Path(__file__).parent / "command_vector.json").read_text())
+    entries = [line.rstrip(b"\n") for line in gzip.open(root / "data" / "derived" / "log_entries.jsonl.gz", "rb")]
+    assert len(entries) == vector["count"]
+    # Each entry is the bytes of a `CommandEntry`, as the engine's identity hashes it: no log line envelope.
+    assert all(e.startswith(b'{"seq":') for e in entries)
+    assert log_sample.canonical(b'{"entry":"command","seq":7}\n') == b'{"seq":7}'
+    start = hashlib.sha256(b"start").digest()
+    for i in (1, 3, len(entries)):
+        key = "prefix_after_all" if i == len(entries) else f"prefix_after_{i}"
+        assert "0x" + measure.prefix_over(start, entries[:i]).hex() == vector[key]
+    identities = ["0x" + hashlib.sha256(b"engine.log.command.v1" + e).hexdigest() for e in entries[:3]]
+    assert identities == vector["identities"]
+    # A line with the envelope is not the engine's command.
+    with pytest.raises(ValueError):
+        log_sample.canonical(b'{"seq":7}')

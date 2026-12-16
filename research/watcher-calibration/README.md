@@ -62,8 +62,9 @@ reference venue held at the flow that study carries over; at 10x it holds $484M.
 
 Measured on Arbitrum Sepolia on 2026-12-14, by publishing real log entries through a probe contract that extends the
 command prefix as the trading server does (`chain/measure.py`), each publication's prefix checked against the one
-computed off chain, and by posting signed checkpoints to the repository's `Vault` deployed there
-(`chain/checkpoint.py`); priced at Arbitrum One's prices read the same hour:
+computed off chain, which `tests/command_vector.json` holds to the engine's own over the same commands, and by posting
+signed checkpoints to the repository's `Vault` deployed there (`chain/checkpoint.py`); priced at Arbitrum One's prices
+read the same hour:
 
 - **Transaction size.** The sequencer included a transaction carrying 94,884 bytes of calldata and silently dropped
   ones of 95,972, 99,780 and 109,572 bytes. The RPC endpoint accepted each, and none was ever included. A publication
@@ -632,7 +633,10 @@ python -I fetch/extract_segments.py data/raw/node/data/log data/raw/node/quotes 
 python -I fetch/history.py data/raw <first hour YYYYmmddHH> <last hour YYYYmmddHH>
 python -I derive/quotes.py data/raw/node/data/log data/derived local=data/raw/local ovh=data/raw/ovh
 python -I derive/references.py data/raw/node/data/log data/raw data/derived
-# The chain, from a funded Arbitrum Sepolia key, with staging's mock USDC and timelock for the vault:
+# The probe's commands, as the engine's command identity hashes them (a CommandEntry without the log line's envelope),
+# from consecutive commands of a segment; then the chain, from a funded Arbitrum Sepolia key, with staging's mock USDC
+# and timelock for the vault:
+python -I fetch/log_sample.py <segment> <first seq> 600 data/derived/log_entries.jsonl.gz
 python -I chain/measure.py data/raw/chain/measure.json <mnemonic file> <index>
 python -I chain/checkpoint.py data/derived/chain_checkpoint.json <mnemonic file> <index> <usdc> <timelock>
 python -I derive/chain.py data/raw/chain/measure.json data/raw/node/data/log data/derived/chain_measure.json
