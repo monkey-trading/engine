@@ -25,7 +25,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::AbortHandle;
-use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
+use tokio::time::{Instant, interval, sleep, sleep_until, timeout, timeout_at};
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -90,6 +90,9 @@ pub struct StandIn {
     pub keep_expired: bool,
     /// When the feed ended each session, by the token it logged in with.
     pub ended: Vec<(String, Instant)>,
+    /// Every session's end, in the order they ended: the token it logged in with, if it got that far, and
+    /// where it had got and how it ended.
+    pub ends: Vec<(String, String)>,
     /// Sends only a heartbeat this often in place of the tops of book.
     pub heartbeat_every: Option<Duration>,
 }
@@ -189,9 +192,34 @@ async fn serve_stream(listener: TcpListener, state: Arc<Mutex<StandIn>>, prices:
     }
 }
 
-/// One session: the login the handshake's token makes, the subscription, then a top of book every
-/// `EVERY` until the feed hangs up or the token expires.
+/// One session as `serve` runs it, its end recorded in `StandIn::ends`.
 async fn session(tcp: TcpStream, state: Arc<Mutex<StandIn>>, prices: Prices) {
+    let mut token = String::new();
+    let end = serve(tcp, &state, &prices, &mut token).await;
+    let mut state = state.lock().expect("stand-in");
+    let why = match end {
+        End::Feed(why) => {
+            state.ended.push((token.clone(), Instant::now()));
+            why
+        }
+        End::Stand(why) => why,
+    };
+    state.ends.push((token, why));
+}
+
+/// How a session ended.
+enum End {
+    /// The feed hung up or its connection failed after it subscribed, however the stand-in came to see it: a
+    /// read that ends, or a write that fails first, which a reset connection allows.
+    Feed(String),
+    /// The stand-in ended it, or it never began.
+    Stand(String),
+}
+
+/// One session: the login the handshake's token makes, the subscription, then a top of book every
+/// `EVERY` until the feed hangs up or the token expires. Sets `token_out` to the one it logged in with
+/// and returns where the session had got and how it ended.
+async fn serve(tcp: TcpStream, state: &Mutex<StandIn>, prices: &Prices, token_out: &mut String) -> End {
     let mut bearer = None;
     // tungstenite fixes the callback's error type.
     #[allow(clippy::result_large_err)]
@@ -199,8 +227,11 @@ async fn session(tcp: TcpStream, state: Arc<Mutex<StandIn>>, prices: Prices) {
         bearer = request.headers().get(AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
         Ok(response)
     };
-    let Ok(mut ws) = accept_hdr_async(tcp, read_bearer).await else { return };
+    let Ok(mut ws) = accept_hdr_async(tcp, read_bearer).await else {
+        return End::Stand("the handshake failed".to_owned());
+    };
     let token = bearer.and_then(|bearer| bearer.strip_prefix("Bearer ").map(str::to_owned)).unwrap_or_default();
+    token_out.clone_from(&token);
     let (expires, delay) = {
         let mut state = state.lock().expect("stand-in");
         let valid = state.issued.iter().find(|(issued, at)| *issued == token && *at > Instant::now());
@@ -217,13 +248,13 @@ async fn session(tcp: TcpStream, state: Arc<Mutex<StandIn>>, prices: Prices) {
     let Some(expires) = expires else {
         let refused = json!({ "header": header("LOGINERR"), "payload": { "token": token } });
         let _ = ws.send(Message::text(refused.to_string())).await;
-        return;
+        return End::Stand("login refused".to_owned());
     };
     let login = json!({ "header": header("LOGIN_STATUS"), "payload": { "status": "AUTHENTICATED" } });
     if ws.send(Message::text(login.to_string())).await.is_err() {
-        return;
+        return End::Stand("the feed was gone before the login answer".to_owned());
     }
-    let Some(subscription) = next_json(&mut ws).await else { return };
+    let Some(subscription) = next_json(&mut ws).await else { return End::Stand("no subscription came".to_owned()) };
     let listed = state.lock().expect("stand-in").listed.clone();
     let listed = listed.unwrap_or_else(|| LISTED.map(str::to_owned).to_vec());
     let symbols: Vec<(String, String)> = subscription["payload"]["subscriptions"]
@@ -244,20 +275,35 @@ async fn session(tcp: TcpStream, state: Arc<Mutex<StandIn>>, prices: Prices) {
         (later, state.subscribe_delay, state.keep_expired, state.binary_before_subscribing)
     };
     if binary && ws.send(Message::binary(vec![0, 1, 2])).await.is_err() {
-        return;
+        return End::Feed("the feed was gone before the binary message".to_owned());
     }
     if let Some(delay) = subscribe_delay.filter(|_| later) {
         let refused = json!({ "header": header("TRD"), "payload": [] });
         for message in [json!({ "header": header("HEARTBEAT") }), refused] {
             if ws.send(Message::text(message.to_string())).await.is_err() {
-                return;
+                return End::Feed("the feed was gone before the late subscription answer".to_owned());
             }
         }
-        sleep(delay).await;
+        // The wait reads, so a feed that hangs up during it is seen when it does, and its pings are answered.
+        let started = Instant::now();
+        let until = started + delay;
+        loop {
+            match timeout_at(until, ws.next()).await {
+                Err(_) => break,
+                // A text or binary message is not an end, and a ping is answered by reading it.
+                Ok(Some(Ok(Message::Text(_) | Message::Binary(_) | Message::Ping(_) | Message::Pong(_)))) => {}
+                Ok(read) => {
+                    let (how, waited) = (describe(read.as_ref()), started.elapsed());
+                    return End::Feed(format!(
+                        "the feed hung up {waited:?} into the {delay:?} wait for the subscription answer: {how}"
+                    ));
+                }
+            }
+        }
     }
     let subscribed = json!({ "header": header("SUBSCRIPTION_STATUS"), "payload": { "status": "SUBSCRIBED" } });
     if ws.send(Message::text(subscribed.to_string())).await.is_err() {
-        return;
+        return End::Feed("the feed was gone before the subscription answer".to_owned());
     }
     let (heartbeats, stall) = {
         let state = state.lock().expect("stand-in");
@@ -272,24 +318,33 @@ async fn session(tcp: TcpStream, state: Arc<Mutex<StandIn>>, prices: Prices) {
         tokio::select! {
             // Reading answers the feed's pings.
             read = ws.next() => if !matches!(read, Some(Ok(_))) {
-                state.lock().expect("stand-in").ended.push((token, Instant::now()));
-                return;
+                return End::Feed(format!("the feed hung up while streaming: {}", describe(read.as_ref())));
             },
             () = &mut expiry, if !keep_expired => {
                 state.lock().expect("stand-in").expired_sessions += 1;
                 let _ = ws.close(None).await;
-                return;
+                return End::Stand("the token expired while streaming".to_owned());
             }
             _ = every.tick() => {
                 let message = match heartbeats {
                     Some(_) => json!({ "header": header("HEARTBEAT") }).to_string(),
-                    None => top_of_book(&symbols, &prices),
+                    None => top_of_book(&symbols, prices),
                 };
                 if ws.send(Message::text(message)).await.is_err() {
-                    return;
+                    return End::Feed("the feed was gone while streaming".to_owned());
                 }
             }
         }
+    }
+}
+
+/// How a read of the feed's connection ended a session: its close, error or end of stream.
+fn describe(read: Option<&Result<Message, tokio_tungstenite::tungstenite::Error>>) -> String {
+    match read {
+        None => "the stream ended".to_owned(),
+        Some(Ok(Message::Close(frame))) => format!("closed by the feed: {frame:?}"),
+        Some(Ok(other)) => format!("an unexpected {other:?}"),
+        Some(Err(error)) => format!("{error}"),
     }
 }
 

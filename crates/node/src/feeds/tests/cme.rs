@@ -34,7 +34,7 @@ use crate::feeds::tests::vendors::{KEY, Prices, serve_massive};
 use crate::feeds::venue::{self, Credentials, Timing};
 use crate::replay_path;
 use crate::sequencer::Request;
-use crate::test_support::{capture_alerts, dev_config};
+use crate::test_support::{capture_alerts, capture_alerts_and_logs, dev_config};
 use crate::trusted_time::tests::logs::Logs;
 
 const US500: MarketId = 20;
@@ -152,7 +152,7 @@ async fn a_rollover_on_a_connection_that_quotes_nothing_switches_without_an_outa
 
 #[tokio::test]
 async fn a_replacement_waits_for_its_subscription_past_a_heartbeat_and_a_message_it_refuses() {
-    let (_guard, mut alerts) = capture_alerts();
+    let (_guard, mut alerts, logs) = capture_alerts_and_logs();
     let tls = TlsFront::new();
     let stand_in = CmeStandIn::start(&tls, LATE_LIFE_SECS, prices(Venue::Cme)).await;
     // The replacement's subscription is answered late, after a heartbeat and a message of a type the
@@ -162,7 +162,13 @@ async fn a_replacement_waits_for_its_subscription_past_a_heartbeat_and_a_message
     // (see `LATE_LIFE_SECS`).
     let timing = Timing { timeout: LATE_TIMEOUT, ..cme_timing() };
     assert_no_gap_across_a_rollover(&stand_in, &tls, timing).await;
-    assert_eq!(stand_in.seen(|seen| seen.sessions.len()), 2, "the replacement failed and the feed reconnected");
+    let (sessions, ends) = stand_in.seen(|seen| (seen.sessions.len(), seen.ends.clone()));
+    assert_eq!(
+        sessions,
+        2,
+        "the replacement failed and the feed reconnected; each session's end, in order: {ends:#?}\nthe feed's log:\n{}",
+        logs.text()
+    );
     // The message it passed over is refused once the feed switches, as on any connection.
     let refused = next_alert(&mut alerts).await;
     assert_eq!(refused["alert"], "venue_message_refused");
@@ -342,7 +348,9 @@ async fn assert_no_gap_across_a_rollover(stand_in: &CmeStandIn, tls: &TlsFront, 
     while switched.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(1)) {
         let received = timeout(LOADED_GAP, rx.recv()).await.expect("a quote within LOADED_GAP").expect("feed up");
         assert!(matches!(received, Request::Submit { cmd: Command::Prices { market: 1, .. }, .. }));
-        if switched.is_none() && stand_in.seen(|seen| !seen.ended.is_empty()) {
+        // Only the feed's switch ends the first session; a replacement it drops is another's end.
+        if switched.is_none() && stand_in.seen(|seen| seen.ended.iter().any(|(t, _)| seen.sessions.first() == Some(t)))
+        {
             switched = Some(Instant::now());
         }
         assert!(started.elapsed() < HANG, "no rollover within {HANG:?}");
