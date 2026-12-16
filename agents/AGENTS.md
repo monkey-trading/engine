@@ -1656,8 +1656,8 @@ an index: load only the rule whose hint matches the current action.
   `dev-watch-load-test.sh` holds to crafted logs): the
   watcher backfills its copy from the node's archive, follows its stream, matches every checkpoint the vault accepts
   and raises nothing, a restart that keeps nothing rebuilds the copy from the archive, a false checkpoint signed with
-  both halves of the mock enclave's key (the ML-DSA half by `mock_pq_sign`, which the vault checks through the
-  ML-DSA-65 stack), posted mid-load extending the vault's latest raises Critical `watch_root_mismatch` naming the
+  both halves of the mock enclave's key (its ML-DSA half signed by `mock_pq_sign` and checked by the vault through the
+  ML-DSA-65 stack, which refuses a junk half), posted mid-load extending the vault's latest raises Critical `watch_root_mismatch` naming the
   seq and the posted root, and the replay's, or that the copy holds no checkpoint at the seq it had passed, no later
   than the first block after the posting's plus the watcher's 250 ms poll, which it prints, the node stops on
   `checkpoint_conflict`, a restart that keeps its copy raises the page again, and a late start reads the bucket

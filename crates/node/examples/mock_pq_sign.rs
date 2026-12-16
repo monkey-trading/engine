@@ -1,5 +1,5 @@
 //! Signs a digest's ML-DSA-65 half as the published mock enclave signs it, for a scenario that posts that
-//! enclave's log heads by hand (`scripts/dev-log-heads.sh`): hedged, over `engine.hybrid.v1 ‖ <digest>`, under
+//! enclave's log heads (`scripts/dev-log-heads.sh`) or a checkpoint (`scripts/dev-watch.sh`) by hand: hedged, over `engine.hybrid.v1 ‖ <digest>`, under
 //! the development identity's published seed, 32 bytes of 0x43 (`config/test-keys.toml`), printed as `0x` hex.
 //!
 //! ```text

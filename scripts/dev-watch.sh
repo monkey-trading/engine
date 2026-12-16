@@ -140,7 +140,7 @@ for _ in $(seq 1 50); do
 done
 [[ -n "$anvil_up" ]] || fail "anvil did not come up"
 
-step "Deploy the mock USDC, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
+step "Deploy the mock USDC, the ML-DSA-65 stack, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
 cd "$root/contracts"
 # `--constructor-args` takes every argument after it, so the contract and its arguments go last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
@@ -510,6 +510,21 @@ before="$(log_lines)"
 # Posted while the load is filling and cancelling orders.
 leg_counts="$(load_counts)"
 load_through "$leg_counts" "leg 3, before the post"
+# Why `postCheckpoint` of the false root at seq `$1` over parent `$2`, `$3`, signed `$4` and `$5`, reverts now, as
+# `cast call` reports it; empty when it would not revert.
+post_reverts() {
+  cast call "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$1" "$false_root" true "$2" "$3" \
+    "$4" "$5" --gas-limit 3000000 --from "$(cast wallet address --private-key "$thief_relayer_key")" --rpc-url "$rpc" \
+    2>&1 >/dev/null || true
+}
+# Whether the revert `$1` is the vault's latest having moved: another post extended it first.
+stale_parent() {
+  local error
+  for error in 'CheckpointParentMismatch()' 'CheckpointNotExtended()'; do
+    [[ "$1" == *"$(cast sig "$error")"* || "$1" == *"${error%()}"* ]] && return 0
+  done
+  return 1
+}
 false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
@@ -521,6 +536,15 @@ for attempt in 1 2 3 4 5 6 7 8; do
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
   # Its ML-DSA half, over `engine.hybrid.v1 ‖ digest` as the enclave signs it.
   pq_signature="$("$mock_pq_sign" "$(cast keccak "$data")")" || fail "no ML-DSA half for the false checkpoint"
+  # The vault's ML-DSA check is real: the same checkpoint with a junk half is refused.
+  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" 0x00)"
+  if stale_parent "$why"; then
+    echo "the vault's latest moved (attempt $attempt); reading it again"
+    false_seq=""
+    continue
+  fi
+  [[ "$why" == *"$(cast sig 'InvalidPqSignature()')"* || "$why" == *InvalidPqSignature* ]] \
+    || fail "the vault did not refuse a junk ML-DSA half: ${why:-it took it}"
   # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed. The
   # vault's ML-DSA check costs about 1.6M gas.
   out="$(cast send "$vault" "postCheckpoint(uint64,bytes32,bool,uint64,bytes32,bytes,bytes)" "$false_seq" "$false_root" \
@@ -531,8 +555,10 @@ for attempt in 1 2 3 4 5 6 7 8; do
     received_ms="$(python3 -c 'import time; print(int(time.time() * 1000))')"
     break
   fi
-  # The node's own post landed between the read and the send (a stale parent): read it again.
-  echo "the false post reverted (attempt $attempt); reading the vault's latest again"
+  # Only the node's own post landing between the read and the send (a stale parent) is retried.
+  why="$(post_reverts "$false_seq" "$parent_seq" "$parent_root" "$signature" "$pq_signature")"
+  stale_parent "$why" || fail "the false post reverted: ${why:-and replays without a revert}"
+  echo "the false post reverted on a stale parent (attempt $attempt); reading the vault's latest again"
   false_seq=""
 done
 [[ -n "$false_seq" ]] || fail "the false checkpoint did not land in 8 attempts"
