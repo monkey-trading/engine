@@ -85,7 +85,12 @@ impl Heads {
             if let Err(e) = written {
                 let cut_back = began.is_some_and(|began| self.file.set_len(began).is_ok());
                 self.torn |= !cut_back;
-                warn!(alert = "watch_evidence_failed", "a signed head could not be written, and stays queued: {e}");
+                let left =
+                    if cut_back { "" } else { "; the file could not be cut back, so a partial line may stay in it" };
+                warn!(
+                    alert = "watch_evidence_failed",
+                    "a signed head could not be written, and stays queued: {e}{left}"
+                );
                 self.failing = true;
                 return;
             }
@@ -104,11 +109,18 @@ impl Heads {
         }
     }
 
-    /// Leaves the file as a failed write whose rollback failed too leaves it: part of a line, then the flag.
+    /// Makes the writes to the file at `path` fail as a failing disk does: `prefix` lands first, as a write that
+    /// fails part way leaves it, and the file is then open read-only, so a write and its cut-back both fail.
     #[cfg(test)]
-    pub(super) fn tear(&mut self, prefix: &str) {
+    pub(super) fn fail_writes(&mut self, path: &Path, prefix: &str) {
         self.file.write_all(prefix.as_bytes()).unwrap();
-        self.torn = true;
+        self.file = File::open(path).unwrap();
+    }
+
+    /// Opens the file at `path` for appending again.
+    #[cfg(test)]
+    pub(super) fn restore_writes(&mut self, path: &Path) {
+        self.file = OpenOptions::new().append(true).open(path).unwrap();
     }
 
     /// How many heads wait to be written.

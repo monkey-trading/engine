@@ -203,8 +203,9 @@ older than the window, and clears when the contract holds a newer head. Compare 
 ### `watch_evidence_failed`
 
 Warning. A signed head the stream carried could not be written to `<data_dir>/evidence/heads.jsonl`. It stays queued
-and is written at the next poll, and the alert resolves when it is. Check the data volume's free space and
-permissions.
+and is written at the next poll, and the alert resolves when it is. A write that fails part way and cannot be cut
+back leaves a partial line, kept as a line of its own, which no head is written onto. Check the data volume's free
+space and permissions.
 
 ### `watch_stopped`
 

@@ -61,11 +61,15 @@ fn a_last_line_a_crash_left_unterminated_is_kept_apart_from_the_next_head() {
 #[test]
 fn a_head_written_after_a_rollback_that_failed_starts_a_line_of_its_own() {
     let dir = scratch_dir("watch-evidence-rollback");
+    let path = dir.join("heads.jsonl");
     let mut heads = Heads::open(&dir).unwrap();
     heads.keep(head(1, 9, 4));
-    // A write failed part way and the file could not be cut back to where it began.
-    heads.tear("{\"epoch\":1,\"head\":{\"seq\":10");
+    // A write fails part way, and the file cannot be cut back to where it began.
+    heads.fail_writes(&path, "{\"epoch\":1,\"head\":{\"seq\":10");
     heads.keep(head(1, 10, 5));
+    assert_eq!(heads.waiting(), 1, "the head stays queued while writes fail");
+    heads.restore_writes(&path);
+    heads.retry();
     heads.keep(head(1, 11, 6));
     let held = lines(&dir);
     assert_eq!(held.len(), 4, "the first head, the prefix, and the two heads after it: {held:?}");
