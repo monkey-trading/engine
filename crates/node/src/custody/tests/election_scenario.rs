@@ -161,11 +161,12 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let block = chain.mine_at(EFFECTIVE_SECS + 60).await;
     node.wait("the mirror to pass the effective time", move |e| completed_through(e) >= Some(block)).await;
     let refused = json!({ "type": "admin_rejected", "reason": "invalid signature" });
-    assert_eq!(node.admin(&deployer, reduce_only(false)).await, (StatusCode::OK, refused.clone()));
+    assert_eq!(node.admin(&deployer, reduce_only(false)).await, (StatusCode::OK, refused));
     assert_eq!(node.admin(&key_b, reduce_only(false)).await, (StatusCode::OK, json!({ "type": "admin_applied" })));
-    // The elected address with the deployer's ML-DSA-65 key signs nothing either: the log follows the pair.
+    // The elected address with the deployer's ML-DSA-65 key signs nothing either: the log follows the pair, so the
+    // route refuses it before the log, as it refuses any request the pair in effect did not sign.
     let (status, mixed) = node.admin_paired(&key_b, &deployer, reduce_only(true)).await;
-    assert_eq!((status, mixed), (StatusCode::OK, refused));
+    assert_eq!((status, mixed), (StatusCode::UNAUTHORIZED, json!({ "error": "invalid signature" })));
     let (_, view) = node.get("/v1/operator").await;
     assert_eq!(
         (view["operator"].clone(), view["pq_key_id"].clone(), view["pending_rotation"].clone()),
