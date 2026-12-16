@@ -105,3 +105,20 @@ async fn a_forged_head_ends_the_read_episode_its_unreadable_check_opened() {
     drop(tx);
     assert!(task.await.unwrap().is_ok());
 }
+
+/// A check of a forged head that reads ends the read episode only when no turn read failed: the poster skips the turn
+/// read on a forged head, so a failed one stays open until a turn read goes through.
+#[tokio::test]
+async fn a_forged_head_leaves_a_failed_turn_reads_episode_open() {
+    let key = crate::tee::EnclaveKey::test_key();
+    let forged = Head { seq: 9, link: B256::from([9; 32]) };
+    for (turn_failed, resolved) in [(true, 0), (false, 1)] {
+        let chain = FakeChain::new(Some(forged));
+        chain.forge(1, 9);
+        let (_guard, mut router) = crate::alerts::capture_until_dropped();
+        let (mut checks, mut read_failed) = (crate::log_heads::pq::Checks::default(), true);
+        assert!(!checks.freezes_on(&chain, key.pq_public_key(), (1, forged), (&mut read_failed, turn_failed)).await);
+        assert_eq!(read_failed, turn_failed, "turn read failed: {turn_failed}");
+        assert_eq!(named(&router.take(), "log_head_read_failed", true), resolved, "turn read failed: {turn_failed}");
+    }
+}
