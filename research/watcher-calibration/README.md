@@ -374,7 +374,7 @@ and a single-source market has none to leave out. What a skew just inside each r
 |---|---|---|---|---|
 | Interim, per quote | 25 bps | $43.9M | $439M | $126M (crypto) and $13.7M (index) |
 | Proposed, per quote, trades within 10 s | 11.4 bps | $20.0M | $200M | $50.4M (crypto) and $13.7M (index) |
-| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $5.31M (crypto) and $41.9M (index) |
+| Hourly size test, weighted by notional | 1.5 (BTC), 1.75 (ETH), 11.4 (SOL) bps | $2.95M | $29.5M | $5.31M (crypto), $41.9M (index) and $2.50M (commodity) |
 
 - **A test of a signed average cannot bound a skim.** Averaging the index's distance signed against each client lets
   the signer's own fills, which sign in its favour, cancel its skim of clients in the same hour. Its own round trips
@@ -393,20 +393,23 @@ and a single-source market has none to leave out. What a skew just inside each r
   window, and a narrower bound would fail honest hours. The study leaves the rule for SOL-USD to the owner.
 - **The other classes escape it until their histories are measured.** At the interim index, commodity and equity
   tolerances of 10 bps, skimming those classes takes $5.3M a day at launch flow and $53M at 10x. The signer's own
-  round trips take what SOL-USD's positions leave of the $61M total cap in the index markets, $41.9M a day from one
-  book.
+  round trips take what SOL-USD's positions leave of the $61M total cap, $41.9M a day in the index markets and
+  $2.50M in commodity from one book.
 - **Round trips turn over as fast as the fee curve pays.** The profit fee takes 82% of a gain held 25 seconds and 10%
   of one held 15 minutes, but 36 times as many 25-second cycles fit in the time, so the signer keeps about seven times
   as much an hour by closing and reopening its positions every 25 seconds (`best_hold`). Every round-trip figure
   above is at that hold.
 - **One book stays under the utilisation trigger; offsetting books escape it.** The house's net exposure in a market,
   as a share of its cap, raises the market to level 1 at 80% and to level 2 at 95%, before the next fill and for at
-  least the 300 s cooldown. A one-sided book therefore earns most held below 80% of its cap at level 0's spreads,
-  which the figures above take. But the caps and the trigger read the house's net exposure, which long and short
-  positions in accounts of the signer's own leave near zero. Wherever a round trip pays at all, its take is then
-  bounded only by the signer's margin and request rates: under the interim and per-quote rules, on SOL-USD under the
-  size test and in the index markets at the interim tolerance. Under the size test round trips do not pay on BTC-USD
-  or ETH-USD at any volume, since the headroom one uses costs more to buy back with diluting fills than it earns
+  least the 300 s cooldown. A one-sided book therefore earns most held below 80% of its cap at level 0's spreads, which
+  the figures above take. But the caps and the trigger read the house's net exposure, which long and short positions in
+  accounts of the signer's own leave near zero. Wherever a round trip pays at all, its take is then bounded only by the
+  signer's margin and request rates. A round trip pays wherever a class's tolerance exceeds its first spread: FX, index,
+  commodity and equity, whose interim tolerances of 5, 10, 10 and 10 bps exceed first spreads of 0.4 to 0.5, 0.7 to 1.0,
+  2.0 and 2.0 to 3.0 bps, under the interim and per-quote rules and under the size test, and SOL-USD under the size
+  test. The one-book figures above count only what the $61M total cap leaves room for, so they show none for a class
+  that pays but finds the cap taken. Under the size test round trips do not pay on BTC-USD or
+  ETH-USD at any volume, since the headroom one uses costs more to buy back with diluting fills than it earns
   (`trips_pay` in `results/skew_size_test.csv`).
 - **Stress level 2 stops the round trips only once the house is behind.** Neither a skim nor a round trip is
   struck, since the checkpoints are honest about the quotes they log, so neither is bounded by the window or the
