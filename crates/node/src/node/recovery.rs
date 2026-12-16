@@ -103,7 +103,7 @@ pub(super) async fn recover(
             anchor = Some(cp.clone());
         }
     };
-    let (parent, handed) = (setup.map(|setup| setup.parent), store.and_then(|store| store.keys().predecessor_head));
+    let (parent, handed) = (setup.map(|setup| setup.parent), super::keys::handed_anchor(store));
     let (log, history, pending) =
         read_log_and_history_authorities(cfg, (key, handed), (parent, start), authorities, marks, &stats, observe)
             .await?;

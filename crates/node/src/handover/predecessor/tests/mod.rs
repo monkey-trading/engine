@@ -157,6 +157,9 @@ async fn the_current_release_takes_the_keys_seals_them_and_the_predecessor_ends(
     let holder =
         crate::log_check::Holder { through: 7, release: [0x77; 32].into(), candidates: [AccountId([0x77; 20])].into() };
     exchange.store.update(|keys| keys.holders.push(holder.clone())).unwrap();
+    // The checkpoint the predecessor was itself handed, which anchors its own log alone.
+    let handed = Head { seq: 2, root: format!("0x{}", "ee".repeat(32)) };
+    exchange.store.update(|keys| keys.handed_checkpoint = Some(handed)).unwrap();
     let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
     let answer = exchange.answer_drain(Ok(head.clone()));
     let store = exchange.take().await.unwrap();
@@ -166,6 +169,7 @@ async fn the_current_release_takes_the_keys_seals_them_and_the_predecessor_ends(
     assert_eq!(taken.enclave_key().unwrap().address(), exchange.old.enclave_key().unwrap().address());
     assert_eq!(taken.tls_key().unwrap().serialize_der(), exchange.old.tls_key().unwrap().serialize_der());
     assert_eq!(taken.predecessor_head, Some(head), "the final checkpoint did not come with the keys");
+    assert_eq!(taken.handed_checkpoint, None, "the checkpoint the predecessor was handed came with the keys");
     assert_eq!(taken.holders, [holder], "the holders did not come with the keys");
     assert_eq!((store.release(), store.generation()), (exchange.upgrade(), GENERATION), "sealed elsewhere");
     assert!(file_for(&exchange.successor_dir, &exchange.upgrade(), GENERATION).exists());

@@ -399,7 +399,7 @@ fn the_first_start_after_a_handover_needs_the_log_to_end_at_the_predecessors_che
         assert_eq!(refused.keys().holders, holders, "{what}: a refused start dropped a holder");
     }
 
-    // A log that ends there passes once, and the head is forgotten: later starts extend the log. The log
+    // A log that ends there passes once, the head kept as the handed checkpoint: later starts extend the log. The log
     // check becomes what the check makes of the keys' and the head, sealed dropping the holders it reaches.
     let passed = store("head-passed");
     let verified = VerifiedHead { seq: 5, link: B256::repeat_byte(7), root: root.parse().unwrap() };
@@ -408,11 +408,11 @@ fn the_first_start_after_a_handover_needs_the_log_to_end_at_the_predecessors_che
         Some(verified)
     };
     check_predecessor_head(Some(&passed), Some(5), Some(&checkpoint(5, &root)), check).unwrap();
-    assert_eq!((passed.keys().predecessor_head, passed.keys().log_check), (None, Some(verified)));
+    assert_eq!((passed.keys().predecessor_head, passed.keys().handed_checkpoint), (None, Some(head.clone())));
     assert_eq!(passed.keys().holders, [holder(9)], "the verified head did not drop the holder it reaches");
     check_predecessor_head(Some(&passed), Some(9), Some(&checkpoint(9, &other_root)), |_, _, _| panic!("checked"))
         .unwrap();
-    assert_eq!(passed.keys().log_check, Some(verified), "a start with no handover changed the log check");
+    assert_eq!((passed.keys().handed_checkpoint, passed.keys().log_check), (None, Some(verified)), "its own follows");
     // Keys nobody handed over, or no sealing, carry no head.
     check_predecessor_head(None, Some(1), None, |_, _, _| panic!("checked")).unwrap();
 }

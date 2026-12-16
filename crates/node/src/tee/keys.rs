@@ -62,6 +62,11 @@ pub(crate) struct KeySet {
     /// must contain before it serves.
     #[serde(default)]
     pub predecessor_head: Option<Head>,
+    /// That checkpoint once this release's first start found its log ending there: it anchors the log's tail at each
+    /// start (`node::keys::handed_anchor`) until a checkpoint of this release's own follows it, so a restart before
+    /// this release's first MAC still recovers the log it took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_checkpoint: Option<Head>,
     /// Every log segment past the successor's tip the handover carries, newest last, with the
     /// listings the predecessor sealed them under: inside the ciphertext, they bind the raw
     /// segment frames that follow the keys.
@@ -164,6 +169,7 @@ impl fmt::Debug for KeySet {
             .field("acme_account", &self.acme_account.as_ref().map(|account| &account.directory_url))
             .field("certificate", &self.certificate.as_ref().map(|certificate| &certificate.directory_url))
             .field("predecessor_head", &self.predecessor_head)
+            .field("handed_checkpoint", &self.handed_checkpoint)
             .field("log_check", &self.log_check)
             .field("holders", &self.holders)
             .field("promotion_end", &self.promotion_end)
@@ -188,6 +194,7 @@ impl KeySet {
             acme_account: None,
             certificate: None,
             predecessor_head: None,
+            handed_checkpoint: None,
             handover_tails: Vec::new(),
             handover_tail: None,
             log_check: None,

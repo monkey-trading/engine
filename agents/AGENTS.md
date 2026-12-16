@@ -354,7 +354,8 @@ an index: load only the rule whose hint matches the current action.
   and standby holds a signer to whose identity names an ML-DSA key, the seal-ahead workers checking the seals, and
   `engine replay`'s `--pq-key` and "PQ-covered through seq N; M commands after it"; `log/journal/frontier.rs` a
   start's cut of the tail past its last MAC before it replays, unless the posted head, the vault's checkpoint, a
-  handover's final checkpoint or, for a promoted member, the checkpoint and head its promotion fixed or the end of the
+  handover's final checkpoint (`KeySet::handed_checkpoint` once the first start checked the log against it, until a
+  checkpoint of the successor's own follows it) or, for a promoted member, the checkpoint and head its promotion fixed or the end of the
   copy its sealed keys name (`KeySet::promotion_end`, which the log must reach) names a later seq, and the replay's
   check of where its own read ended (`authenticate_end`), both Critical `log_tail_unauthenticated`, as is a promoted
   member's restart on a copy that does not stand under the outgoing signer's identity its keys seal
