@@ -579,8 +579,8 @@ an index: load only the rule whose hint matches the current action.
   past the log's last checkpoint, or of a checkpoint the log does not hold, starts no range, and with
   `--custody-config` none starts after the vault's finalized checkpoint, whose checkpoints to ask the vault about come
   from a scan of the log's segments, one per core at a time, that parses only what are not commands (`log/scan.rs`),
-  and with `--pq-key` each schema-4 snapshot a range went on from checked against the vault's epoch pairs for its
-  checkpoint, as the log's ML-DSA halves are (`replay_audit/pq/snapshots.rs`);
+  and each schema-4 snapshot a range went on from checked against the vault's epoch pairs for its checkpoint, whatever
+  key `--signer` names, as the log's ML-DSA halves are (`replay_audit/pq/snapshots.rs`);
   `sequencer/recovery_scale/daily.rs` is its dev scenario), and the start from the newest usable daily snapshot
   and the log after it (`node/recovery/snapshot.rs`, `daily_snapshots/start.rs`, `Replay::replay_after` in
   `sequencer/replay/resumed.rs`: schema 4, signed on both halves by the pair the vault records for its checkpoint, its

@@ -2122,8 +2122,8 @@ pair holds while either half holds.
   fixed before reading the file. A start, a member's replica, a standby's copy and a handover
   successor's copy take a daily snapshot only under the pair the vault records for its checkpoint, as
   [the published log](#the-published-log) describes, and a node's start takes a recovery file only
-  under a `[snapshots]` pin, which names the pair. `engine replay --snapshots --custody-config` with the
-  signer's key from `--pq-key` checks each snapshot of the current format that a range went on from
+  under a `[snapshots]` pin, which names the pair. `engine replay --snapshots --custody-config`, whatever
+  key `--signer` names, checks each snapshot of the current format that a range went on from
   against the epochs its checkpoint may be signed under, as it checks that checkpoint, refuses one whose
   signature verifies under none of them, and reports how many it verified, how many fell in an epoch
   with no ML-DSA key, and how many were of an earlier format, which it does not check.
