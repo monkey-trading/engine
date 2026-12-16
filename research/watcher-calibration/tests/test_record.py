@@ -124,3 +124,37 @@ def test_a_segment_is_kept_as_its_quotes(tmp_path):
     assert extract_segments.extract(segment, out) == 2
     with gzip.open(out, "rt") as fh:
         assert fh.read().splitlines() == ["1000\t1\tcoinbase\t990\t100.5", "1000\t1\tkraken\t995\t100.6"]
+
+
+def test_a_stopped_logs_newest_segments_are_taken_in_one_pass(tmp_path):
+    import gzip
+
+    from fetch import extract_segments
+
+    log, quotes = tmp_path / "log", tmp_path / "quotes"
+    log.mkdir()
+    quotes.mkdir()
+
+    def prices(ts, mid):
+        return json.dumps({"seq": 1, "ts": ts, "cmd": {"type": "prices", "market": 1,
+                                                       "quotes": [{"source": "kraken", "ts": ts - 5, "mid": mid}]}},
+                          separators=(",", ":"))
+
+    for i in range(extract_segments.KEEP + 2):
+        (log / f"{i:06}.jsonl").write_text(prices(1000 + i, "100.5") + "\n")
+    (log / "manifest.jsonl").write_text("{}\n")
+    # The segment the stopped node was writing ends mid-line.
+    last = log / f"{extract_segments.KEEP + 2:06}.jsonl"
+    last.write_text(prices(5000, "101.5") + "\n" + prices(5001, "101.6")[:30])
+
+    # The running loop's pass keeps the newest KEEP segments back and removes what it extracts.
+    assert extract_segments.sweep(log, quotes) == 3
+    assert len(list(log.glob("0*.jsonl"))) == extract_segments.KEEP
+    # The stopped pass takes every one that is left, the unfinished line left out, and removes none.
+    assert extract_segments.sweep(log, quotes, stopped=True) == extract_segments.KEEP
+    assert len(list(log.glob("0*.jsonl"))) == extract_segments.KEEP
+    assert len(list(quotes.glob("*.tsv.gz"))) == extract_segments.KEEP + 3
+    with gzip.open(quotes / f"5000-{last.stem}.tsv.gz", "rt") as fh:
+        assert fh.read().splitlines() == ["5000\t1\tkraken\t4995\t101.5"]
+    # A second stopped pass finds every segment already extracted.
+    assert extract_segments.sweep(log, quotes, stopped=True) == 0
