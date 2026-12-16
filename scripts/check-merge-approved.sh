@@ -4,12 +4,54 @@
 # $APPROVER. `.github/workflows/merge-approval.yaml` runs it on every merge group.
 #
 # Env: GH_TOKEN; REPO (owner/name); BASE_REF, HEAD_REF, and GROUP_SHA, the merge group's target
-# branch, ref, and head commit; APPROVER, the owner's GitHub login.
+# branch, ref, and head commit; APPROVER, the owner's GitHub login; optionally
+# MERGE_APPROVED_RETRY_DELAYS, the seconds to wait before each retry of a read (default "10 30").
 
 set -euo pipefail
 
 : "${REPO:?}" "${BASE_REF:?}" "${HEAD_REF:?}" "${GROUP_SHA:?}" "${APPROVER:?}"
 branch=${BASE_REF#refs/heads/}
+
+# Runs `gh api` and retries it, after each delay in MERGE_APPROVED_RETRY_DELAYS, only when it failed
+# on a 5xx answer or on a transport error before any answer came. A 4xx answer, a GraphQL error and
+# anything else fail at once, so a retry never changes the verdict. The delays of every read together
+# stay within MERGE_APPROVED_RETRY_BUDGET seconds (default 120), inside the job's timeout.
+slept=0
+gh_read() {
+  local out err status code attempt=0 delay transient
+  local -a delays
+  read -r -a delays <<<"${MERGE_APPROVED_RETRY_DELAYS:-10 30}"
+  err=$(mktemp)
+  while true; do
+    status=0
+    out=$(gh api "$@" 2>"$err") || status=$?
+    if [[ $status -eq 0 ]]; then
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    # gh prints "(HTTP 502)" after a JSON error message and a bare "HTTP 502" for any other body.
+    code=$(grep -oE 'HTTP [0-9]{3}' "$err" | head -n 1 | cut -d' ' -f2 || true)
+    transient=0
+    if [[ $code == 5?? ]]; then
+      transient=1
+    elif [[ -z $code ]] && grep -qE \
+      'dial tcp|i/o timeout|TLS handshake timeout|Client\.Timeout exceeded|context deadline exceeded|: EOF|unexpected EOF|GOAWAY|connection reset by peer|connection refused|no such host|error connecting|network is unreachable|no route to host|broken pipe' "$err"; then
+      transient=1
+    fi
+    delay=${delays[attempt]:-}
+    if (( transient == 0 )) || [[ -z $delay ]] || (( slept + delay > ${MERGE_APPROVED_RETRY_BUDGET:-120} )); then
+      cat "$err" >&2
+      (( attempt == 0 )) || echo "::error::gh api $1 failed after $((attempt + 1)) attempts." >&2
+      rm -f "$err"
+      return "$status"
+    fi
+    attempt=$((attempt + 1))
+    slept=$((slept + delay))
+    echo "::warning::gh api failed ($(head -n 1 "$err")); retry $attempt in ${delay}s." >&2
+    sleep "$delay"
+  done
+}
 
 # The queue names a group's ref after the pull request it was built for.
 if [[ ! $HEAD_REF =~ ^refs/heads/gh-readonly-queue/$branch/pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
@@ -19,7 +61,7 @@ fi
 group_pr=${BASH_REMATCH[1]}
 
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones.
-queue=$(gh api graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -f branch="$branch" -f query='
+queue=$(gh_read graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -f branch="$branch" -f query='
   query($owner: String!, $name: String!, $branch: String!) {
     repository(owner: $owner, name: $name) {
       mergeQueue(branch: $branch) {
@@ -46,7 +88,7 @@ fi
 
 # The group may hold nothing but its entries' commits on top of the branch.
 root=$(jq -r .root <<<"$chain")
-on_branch=$(gh api "repos/$REPO/compare/$branch...$root" | jq -r .status)
+on_branch=$(gh_read "repos/$REPO/compare/$branch...$root" | jq -r .status)
 if [[ $on_branch != identical && $on_branch != behind ]]; then
   echo "::error::$root, under the group's queue entries, is not on $branch (compare: $on_branch)."
   exit 1
@@ -56,7 +98,7 @@ failed=0
 for pr in $(jq -r '.prs[] | "\(.number):\(.headRefOid)"' <<<"$chain"); do
   number=${pr%%:*} head=${pr#*:}
   # Statuses list newest first; the latest one per context is the one branch rules read.
-  latest=$(gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" | jq -rs '
+  latest=$(gh_read --paginate "repos/$REPO/commits/$head/statuses?per_page=100" | jq -rs '
     add // [] | map(select(.context == "merge-approved")) | first
     | if . == null then "missing" else "\(.state) from \(.creator.login)" end')
   if [[ $latest == "success from $APPROVER" ]]; then

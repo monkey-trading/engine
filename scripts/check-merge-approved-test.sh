@@ -2,7 +2,8 @@
 # Checks check-merge-approved.sh against a stubbed GitHub API: one- and three-entry groups, a group
 # whose first entry already merged, a status from another account, a revoked approval, a missing
 # status, a group the queue does not hold, a ref naming another pull request or branch, and a base
-# off the branch or ahead of it. Prints one line per case and exits 1 if any case fails.
+# off the branch or ahead of it. It also checks the reads' retries: a 5xx answer or a network error
+# is retried up to a bound, with the default backoff, and a 4xx answer is not. Prints one line per case and exits 1 if any case fails.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/check-merge-approved.sh"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -10,9 +11,20 @@ export FIXTURES="$tmp/fixtures" PATH="$tmp/bin:$PATH"
 mkdir "$tmp/bin" "$FIXTURES"
 
 # Answers the gate's three reads: the queue, the compare status of a commit against the branch, and
-# a commit's statuses, newest first.
+# a commit's statuses, newest first. Every call is logged; a `fault` file of "<pattern> <count>
+# <message>" makes the next <count> calls whose arguments contain <pattern> fail with <message>.
 cat > "$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
+[[ $1 == api ]] || exit 1
+echo "${*//$'\n'/ }" >> "$FIXTURES/calls"
+if [[ -f $FIXTURES/fault ]]; then
+  read -r pattern count message < "$FIXTURES/fault"
+  if [[ $count -gt 0 && "$*" == *"$pattern"* ]]; then
+    echo "$pattern $((count - 1)) $message" > "$FIXTURES/fault"
+    echo "gh: $message" >&2
+    exit 1
+  fi
+fi
 for arg; do
   case $arg in
     graphql) exec cat "$FIXTURES/queue.json" ;;
@@ -23,6 +35,10 @@ done
 exit 1
 EOF
 chmod +x "$tmp/bin/gh"
+# The backoff's sleeps are logged, not taken.
+# shellcheck disable=SC2016 # The stub's own variables.
+printf '#!/usr/bin/env bash\necho "$1" >> "$FIXTURES/sleeps"\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/sleep"
 
 sha() { printf '%040x' "$1"; }
 ref() { echo "refs/heads/gh-readonly-queue/$1/pr-$2-$3"; } # branch pr base
@@ -43,6 +59,7 @@ statuses() { # sha state:creator..., newest first
 
 fail=0
 check() { # name want head-ref group-sha expected-output
+  : > "$FIXTURES/calls"; : > "$FIXTURES/sleeps"
   local out got=pass
   out=$(REPO=org/repo BASE_REF=refs/heads/main HEAD_REF=$3 GROUP_SHA=$4 APPROVER=owner "$script" 2>&1) || got=fail
   if [[ $got == "$2" ]] && grep -qF -- "$5" <<<"$out"; then
@@ -100,5 +117,37 @@ check "a group whose middle entry left the queue" fail "$(ref main 103 "$c2")" "
 queue "${everyone[@]}"
 compare "$main" diverged
 check "a base off the branch" fail "$(ref main 103 "$c2")" "$c3" "is not on main (compare: diverged)"
+
+# Reads retry only on a 5xx answer or a transport error, after 10 s and then 30 s.
+queue "${everyone[@]}"
+compare "$main" identical
+calls() { wc -l < "$FIXTURES/calls" | tr -d ' '; }
+sleeps() { tr '\n' ' ' < "$FIXTURES/sleeps"; }
+retry_case() { # name want fault calls sleeps output [retry delays]
+  : > "$FIXTURES/calls"; : > "$FIXTURES/sleeps"
+  echo "$3" > "$FIXTURES/fault"
+  local out got=pass
+  out=$(REPO=org/repo BASE_REF=refs/heads/main HEAD_REF=$(ref main 103 "$c2") GROUP_SHA=$c3 APPROVER=owner \
+    MERGE_APPROVED_RETRY_DELAYS=${7-10 30} "$script" 2>&1) || got=fail
+  if [[ $got == "$2" && $(calls) -eq $4 && $(sleeps) == "$5" ]] && grep -qF -- "$6" <<<"$out"; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1: $got, $(calls) calls, slept '$(sleeps)', wanted $2, $4 calls, '$5' with '$6'"
+    echo "     ${out//$'\n'/$'\n'     }"; fail=1
+  fi
+  rm -f "$FIXTURES/fault"
+}
+retry_case "a server error on the queue read, then success" pass "graphql 1 Server Error (HTTP 500)" 6 "10 " "#102 at $p2"
+retry_case "a server error on a statuses read, then two more" pass "statuses 2 Bad Gateway (HTTP 502)" 7 "10 30 " "#102 at $p2"
+retry_case "a non-JSON 504, then success" pass "compare 1 HTTP 504" 6 "10 " "#102 at $p2"
+retry_case "a network error, then success" pass "compare 1 Get \"https://api.github.com\": dial tcp: i/o timeout" 6 "10 " "#102 at $p2"
+retry_case "a server error that persists" fail "graphql 99 Server Error (HTTP 500)" 3 "10 30 " "failed after 3 attempts"
+retry_case "a persistent error keeps gh's message" fail "graphql 99 Server Error (HTTP 500)" 3 "10 30 " "gh: Server Error (HTTP 500)"
+retry_case "a delay override sets the bound" fail "graphql 99 Server Error (HTTP 500)" 4 "1 2 3 " "failed after 4 attempts" "1 2 3"
+retry_case "retries past the budget stop" fail "graphql 99 Server Error (HTTP 500)" 2 "10 " "failed after 2 attempts" "10 200"
+retry_case "a missing branch is not retried" fail "compare 99 Not Found (HTTP 404)" 2 "" "Not Found (HTTP 404)"
+retry_case "a 408 naming a timeout is not retried" fail "graphql 99 Request Timeout (HTTP 408)" 1 "" "HTTP 408"
+retry_case "a rate limit is not retried" fail "graphql 99 API rate limit exceeded (HTTP 403)" 1 "" "HTTP 403"
+retry_case "a GraphQL error naming a timeout is not retried" fail "graphql 99 This may be the result of a timeout" 1 "" "timeout"
 
 exit "$fail"
