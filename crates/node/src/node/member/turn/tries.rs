@@ -158,7 +158,8 @@ const CATCH_UP_STINTS: usize = 10;
 /// a failed stint ends it.
 pub(super) async fn catch_up(cfg: &crate::config::NodeConfig, follower: &mut Follower, operator: &Followed) {
     for _ in 0..CATCH_UP_STINTS {
-        if let Err(e) = follower.follow_during(cfg, operator, STINT, sleep(STINT)).await.1 {
+        // The pause runs from the follow's first poll, so each stint tries the incumbent at least once.
+        if let Err(e) = follower.follow_during(cfg, operator, STINT, async { sleep(STINT).await }).await.1 {
             warn!("catching the copy up before this member's turn failed: {e:#}");
             return;
         }

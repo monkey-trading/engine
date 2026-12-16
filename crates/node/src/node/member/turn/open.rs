@@ -265,7 +265,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // delays the take by no more than that. A replica that refuses an entry must be rebuilt; any
         // other failure leaves the tail to cover the gap.
         if let Some(operator) = operator {
-            let pause = tokio::time::sleep(CATCH_UP);
+            // The pause runs from the follow's first poll, so the incumbent is tried once however late that is.
+            let pause = async { tokio::time::sleep(CATCH_UP).await };
             match follower.follow_during(self.cfg, operator, CATCH_UP, pause).await.1 {
                 Ok(()) => {}
                 Err(e) if e.downcast_ref::<ReplicaRefused>().is_some() => return Err(e),
