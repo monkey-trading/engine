@@ -14,6 +14,7 @@ use std::sync::Arc;
 use anyhow::{Context, ensure};
 use engine_core::eip712::B256;
 use engine_core::types::{AccountId, Millis};
+use engine_wire::PqPublicKey;
 
 use crate::checkpoints::Work;
 use crate::history::derived::RowsStore;
@@ -307,6 +308,11 @@ impl LiveReplay {
     pub(crate) fn checkpoint_at(&self, seq: u64) -> Option<&Checkpoint> {
         let retained = self.checkpoints.get(&seq).map(|(work, _)| &work.checkpoint);
         retained.or_else(|| self.retained.kept_checkpoints.get(&seq))
+    }
+
+    /// The ML-DSA key the copy's seals by `signer` verified under, as the replay took it.
+    pub(crate) fn signer_pq_key(&self, signer: &AccountId) -> Option<&PqPublicKey> {
+        self.replay.origin.cover().keys().get(signer)
     }
 
     /// The cumulative prefix after the command at `seq`, with its stamp, while the replica retains

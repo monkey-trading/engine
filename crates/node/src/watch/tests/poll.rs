@@ -11,20 +11,25 @@ use super::copy::{DOMAIN, checkpoints, open, signer};
 use crate::custody::{BlockRef, Observed, PostedCheckpoint};
 use crate::test_support::{TestSequencer, capture_alerts_and_resolutions, scratch_dir};
 use crate::watch::WatchConfig;
-use crate::watch::chain::{Scan, WatchChain};
+use crate::watch::chain::{HeadVerdict, Scan, WatchChain};
 use crate::watch::check::{Checks, Held};
 use crate::watch::evidence::Heads;
 use crate::watch::following::{Deployment, Following};
 use crate::watch::judge::Seen;
 use crate::watch::state::StateFile;
 use crate::watch::{Watcher, note_readable, note_unreadable};
+use engine_wire::PqPublicKey;
 
-const FALSE_ROOT: B256 = B256::new([0x66; 32]);
+pub(super) const FALSE_ROOT: B256 = B256::new([0x66; 32]);
 
 /// A chain whose agreed block, vault state and events a test scripts.
 pub(super) struct Scripted {
     pub(super) observed: Observed,
     pub(super) events: Vec<PostedCheckpoint>,
+    /// What a check of the posted head's ML-DSA half finds; none for a half that cannot be checked.
+    pub(super) verdict: Option<HeadVerdict>,
+    /// The key each check of a head's half was asked under.
+    pub(super) asked: std::sync::Mutex<Vec<Option<PqPublicKey>>>,
 }
 
 impl WatchChain for Scripted {
@@ -47,6 +52,16 @@ impl WatchChain for Scripted {
 
     async fn signers(&self, _at: BlockRef, _epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
         Ok([signer()].into())
+    }
+
+    async fn head_verdict(
+        &self,
+        _at: BlockRef,
+        _head: (u64, (u64, B256)),
+        key: Option<&PqPublicKey>,
+    ) -> anyhow::Result<HeadVerdict> {
+        self.asked.lock().unwrap().push(key.cloned());
+        self.verdict.clone().ok_or_else(|| anyhow::anyhow!("the half is not read"))
     }
 }
 
@@ -75,7 +90,12 @@ pub(super) fn config(dir: &std::path::Path) -> WatchConfig {
 }
 
 /// A watcher over `copy`, a copy of the operator's log, and `chain`, whose walk starts after block `settled`.
-fn watcher<'a>(cfg: &'a WatchConfig, copy: &std::path::Path, chain: Scripted, settled: u64) -> Watcher<'a, Scripted> {
+pub(super) fn watcher<'a>(
+    cfg: &'a WatchConfig,
+    copy: &std::path::Path,
+    chain: Scripted,
+    settled: u64,
+) -> Watcher<'a, Scripted> {
     let follower = open(copy);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     let state = StateFile::in_dir(&cfg.data_dir);
@@ -94,13 +114,15 @@ fn watcher<'a>(cfg: &'a WatchConfig, copy: &std::path::Path, chain: Scripted, se
         open: BTreeSet::new(),
         signer: signer(),
         unreadable: None,
+        head_checked: None,
+        head_unread: None,
         head_rx: tokio::sync::mpsc::unbounded_channel().1,
         chain,
     }
 }
 
 /// Runs the test sequencer on `dir` for `count` ticks.
-async fn ticks(dir: &std::path::Path, count: usize) {
+pub(super) async fn ticks(dir: &std::path::Path, count: usize) {
     let node = TestSequencer::start(dir, 1024);
     for _ in 0..count {
         node.submit(Command::Tick).await;
@@ -129,7 +151,12 @@ async fn a_false_checkpoint_pages_every_poll_and_does_not_hold_the_walk_and_a_re
     let cfg = config(&dir);
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
 
-    let mut first = watcher(&cfg, &operator, Scripted { observed, events: events.clone() }, 0);
+    let mut first = watcher(
+        &cfg,
+        &operator,
+        Scripted { observed, verdict: None, asked: Default::default(), events: events.clone() },
+        0,
+    );
     for _ in 0..2 {
         let at = first.chain.observe().await.unwrap().at;
         first.scan.read(&first.chain, at, 1_000).await.unwrap();
@@ -148,7 +175,12 @@ async fn a_false_checkpoint_pages_every_poll_and_does_not_hold_the_walk_and_a_re
     assert!(resolved.try_recv().is_err(), "nothing resolved while the checkpoint is posted");
 
     // A restart: the walk starts past the false posting's block, and the open posting is judged again.
-    let mut restarted = watcher(&cfg, &operator, Scripted { observed, events }, kept.settled_through);
+    let mut restarted = watcher(
+        &cfg,
+        &operator,
+        Scripted { observed, verdict: None, asked: Default::default(), events },
+        kept.settled_through,
+    );
     restarted.judge(&observed).unwrap();
     let again = alerts.try_recv().expect("the restarted watcher pages the same checkpoint");
     assert_eq!(again["alert"], "watch_root_mismatch");
@@ -173,8 +205,17 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_dropped_once
     };
     let cfg = config(&dir);
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
-    let mut watcher =
-        watcher(&cfg, &operator, Scripted { observed, events: vec![posted(false_seq, FALSE_ROOT, 30)] }, 0);
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted {
+            observed,
+            verdict: None,
+            asked: Default::default(),
+            events: vec![posted(false_seq, FALSE_ROOT, 30)],
+        },
+        0,
+    );
 
     // The vault's latest is judged before the walk has read its block, and again once it has: block 30, past the
     // finalized block, where a reorganisation can still undo it.
@@ -214,8 +255,17 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once
     };
     let cfg = config(&dir);
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let mut watcher =
-        watcher(&cfg, &operator, Scripted { observed, events: vec![posted(false_seq, FALSE_ROOT, 30)] }, 0);
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted {
+            observed,
+            verdict: None,
+            asked: Default::default(),
+            events: vec![posted(false_seq, FALSE_ROOT, 30)],
+        },
+        0,
+    );
 
     // Judged as the vault's latest before the walk reads its block, then read at a block that is final.
     watcher.judge(&observed).unwrap();
@@ -232,44 +282,6 @@ async fn a_latest_posting_judged_before_the_walk_reads_its_block_is_carried_once
     let paged = alerts.try_recv().expect("the posting is still paged");
     assert_eq!(paged["alert"], "watch_root_mismatch");
     assert_eq!(paged["seq"], false_seq.to_string().as_str());
-}
-
-#[tokio::test]
-async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_head_it_replaces_is_let_go() {
-    let (operator, dir) = (scratch_dir("watch-poll-head-operator"), scratch_dir("watch-poll-head-data"));
-    ticks(&operator, 12).await;
-    let (seq, root) = checkpoints(&operator)[0];
-    let link = open(&operator).replica().link_at(seq).expect("the link at the checkpoint's seq").link;
-    let mut observed = Observed {
-        at: block(20),
-        time: 0,
-        signer: signer(),
-        epoch: 1,
-        latest: Some((seq, root)),
-        head: Some((seq, link)),
-        finalized: Some(block(20)),
-    };
-    let cfg = config(&dir);
-    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let mut watcher = watcher(&cfg, &operator, Scripted { observed, events: vec![posted(seq, root, 5)] }, 0);
-
-    // The checkpoint at the head's seq matches and settles, which lets go of what the replica kept for it but not
-    // the head's link; the replica then goes far past both.
-    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
-    watcher.judge(&observed).unwrap();
-    assert_eq!(watcher.scan.settled_through(), 20, "the checkpoint settled");
-    watcher.following.follower().unwrap().replica_mut().forget_retained();
-    watcher.judge(&observed).unwrap();
-    assert!(alerts.try_recv().is_err(), "the newest head is still judged against its link, and matches");
-
-    // A newer head replaces it, with the next pass past the checkpoint's block: the replaced head's link is let go.
-    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
-    assert!(watcher.scan.events().is_empty(), "the settled checkpoint is not read again");
-    let tip = watcher.following.follower().unwrap().last_seq().unwrap();
-    observed.head = Some((tip + 10, B256::ZERO));
-    watcher.judge(&observed).unwrap();
-    let replica = watcher.following.follower().unwrap().replica();
-    assert_eq!(replica.link_at(seq), None, "the replaced head's link is let go");
 }
 
 #[tokio::test]
@@ -290,8 +302,17 @@ async fn a_latest_posting_past_the_last_block_of_a_pass_is_held_until_a_pass_rea
     };
     let cfg = config(&dir);
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
-    let mut watcher =
-        watcher(&cfg, &operator, Scripted { observed, events: vec![posted(false_seq, FALSE_ROOT, 40)] }, 0);
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted {
+            observed,
+            verdict: None,
+            asked: Default::default(),
+            events: vec![posted(false_seq, FALSE_ROOT, 40)],
+        },
+        0,
+    );
 
     // A pass that set out, polls ago, to read through block 20 ends; the posting, in block 40, is paged as the latest.
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
@@ -332,8 +353,17 @@ async fn an_open_posting_is_dropped_only_by_a_pass_that_reaches_its_block_and_do
 
     // Read in block 40, then a poll whose agreed block, and so its pass, falls back to 35: still paged.
     let first = observed(45, Some((false_seq, FALSE_ROOT)));
-    let mut watcher =
-        watcher(&cfg, &operator, Scripted { observed: first, events: vec![posted(false_seq, FALSE_ROOT, 40)] }, 0);
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted {
+            observed: first,
+            verdict: None,
+            asked: Default::default(),
+            events: vec![posted(false_seq, FALSE_ROOT, 40)],
+        },
+        0,
+    );
     watcher.scan.read(&watcher.chain, block(45), 1_000).await.unwrap();
     watcher.judge(&first).unwrap();
     let fallen_back = observed(35, Some(held[0]));
@@ -371,7 +401,12 @@ async fn a_latest_only_posting_is_dropped_by_a_pass_that_reaches_the_block_it_wa
     let cfg = config(&dir);
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
     // The posting's block is never read: a reorganisation undid it.
-    let mut watcher = watcher(&cfg, &operator, Scripted { observed, events: Vec::new() }, 0);
+    let mut watcher = watcher(
+        &cfg,
+        &operator,
+        Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() },
+        0,
+    );
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
     watcher.judge(&observed).unwrap();
     assert_eq!(alerts.try_recv().expect("paged as the latest")["alert"], "watch_root_mismatch");
@@ -411,7 +446,10 @@ async fn a_start_compares_the_posted_head_however_far_its_replay_goes_past_it() 
         finalized: Some(block(20)),
     };
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let _watcher = Watcher::open(&cfg, Scripted { observed, events: Vec::new() }).await.unwrap();
+    let _watcher =
+        Watcher::open(&cfg, Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() })
+            .await
+            .unwrap();
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     let mismatch = paged.iter().find(|alert| alert["alert"] == "watch_head_mismatch").unwrap_or_else(|| {
         panic!("the start compares the head the contract holds against the link it kept: {paged:?}")

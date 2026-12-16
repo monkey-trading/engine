@@ -155,7 +155,15 @@ Critical. A log head that `LogHeads` holds, or that the operator's stream carrie
 cumulative command prefix that the copy does not hold at its seq. `source` is `log_heads` or `stream`.
 The operator signed two histories at one seq, or its log was cut back and extended differently. Follow
 `watch_root_mismatch`'s steps, and compare the head with the operator's published log
-(`engine replay --log $OPERATOR`).
+(`engine replay --log $OPERATOR`). A posted head whose ML-DSA half does not verify pages `watch_head_forged` instead.
+
+### `watch_head_forged`
+
+Critical. `LogHeads` holds a head the copy does not hold, inside the copy or past its tip, whose ML-DSA half, read
+from the log its post emitted, does not verify under the key the copy's seals by the vault's signer verify under.
+The enclave's ECDSA key signed the head without its ML-DSA key: the ECDSA key is exposed, and the operator did not
+sign the head. The trading server pages `log_head_pq_invalid` for the same head and acts on nothing; follow that
+alert's steps for an exposed signing key. The page resolves once the contract holds another head.
 
 ### `watch_log_missing`
 

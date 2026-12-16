@@ -46,6 +46,15 @@ impl WatchChain for Scripted {
     async fn signers(&self, _at: BlockRef, _epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
         unreachable!("the walk reads windows only")
     }
+
+    async fn head_verdict(
+        &self,
+        _at: BlockRef,
+        _head: (u64, (u64, B256)),
+        _key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::watch::chain::HeadVerdict> {
+        unreachable!("the walk reads windows only")
+    }
 }
 
 fn event(seq: u64, block: u64) -> PostedCheckpoint {
