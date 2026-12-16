@@ -10,6 +10,7 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/docker-mirror
     - name: Build the image
       shell: bash
       run: ./scripts/build-image.sh out/image

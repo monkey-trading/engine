@@ -1,0 +1,26 @@
+name: Pull Docker Hub images through a mirror
+description: >-
+  Points the runner's Docker daemon at mirror.gcr.io, Google's pull-through cache of Docker Hub, so the
+  shared runners' anonymous pulls do not hit Docker Hub's rate limit. The daemon falls back to Docker
+  Hub for an image the mirror cannot serve. Images stay pinned by digest in the Dockerfile, so the
+  bytes pulled are the same from either registry. Does nothing when the mirror is already set.
+runs:
+  using: composite
+  steps:
+    - name: Configure the daemon's registry mirror
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror=https://mirror.gcr.io
+        if docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}' | grep -qx "$mirror/"; then
+          echo "the daemon already pulls through $mirror"
+          exit 0
+        fi
+        # The default docker driver of `docker buildx build` pulls through the daemon, so its mirrors apply.
+        config=/etc/docker/daemon.json
+        [[ -s "$config" ]] || echo '{}' | sudo tee "$config" > /dev/null
+        sudo jq --arg mirror "$mirror" '."registry-mirrors" = ((."registry-mirrors" // []) + [$mirror] | unique)' "$config" \
+          | sudo tee "$config.new" > /dev/null
+        sudo mv "$config.new" "$config"
+        sudo systemctl restart docker
+        docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}' | grep -qx "$mirror/"
