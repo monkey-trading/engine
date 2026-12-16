@@ -24,3 +24,42 @@ async fn a_snapshot_is_refused_once_the_copy_lost_the_mac_before_its_checkpoint(
     assert_eq!(alert["alert"].as_str(), "snapshot_start_refused");
     assert!(alert["message"].contains("no journal MAC right before the checkpoint"), "{alert:?}");
 }
+
+/// A copy whose MAC before the snapshot's checkpoint the host replaces after the start chose the snapshot is refused by
+/// the replica's build that goes on from the snapshot, which then replays the whole copy, paged as Warning
+/// `snapshot_start_refused` (#1661).
+#[tokio::test]
+async fn a_replicas_build_refuses_a_copy_that_lost_the_mac_after_its_snapshot_was_chosen() {
+    let (dir, chosen) = chosen_then_mac_replaced("build-snapshot-mac-raced").await;
+    let (_guard, mut alerts) = capture_alerts();
+    assert_eq!(open(&dir, Some(chosen)).replays(), 1, "the build went on from the snapshot");
+    let alert = alerts.try_recv().expect("the refused build is paged");
+    assert_eq!(alert["alert"].as_str(), "snapshot_start_refused");
+    assert!(alert["message"].contains("no journal MAC right before"), "{alert:?}");
+}
+
+/// A copy whose MAC before the snapshot's checkpoint the host replaces after the start chose the snapshot is refused by
+/// a replay of the copy that goes on from the snapshot (#1661).
+#[tokio::test]
+async fn a_replay_from_a_snapshot_refuses_a_copy_that_lost_the_mac_after_the_snapshot_was_chosen() {
+    let (dir, chosen) = chosen_then_mac_replaced("replay-snapshot-mac-raced").await;
+    let (workers, identities) = (ReplayWorkers::available(), crate::sequencer::Identities::new());
+    let read =
+        crate::sequencer::replay_copy_from(Some(chosen), &dir, DOMAIN, [signer()].into(), (workers, &identities));
+    let refused = read.err().expect("the replay went on from the snapshot");
+    assert!(format!("{refused:#}").contains("no journal MAC right before"), "{refused:#}");
+}
+
+// ── Helpers ──
+
+/// A copy named `name` and the snapshot a start chose of it, the copy's MAC right before the snapshot's checkpoint then
+/// replaced by another entry, as a host that changes the copy after the choice does.
+async fn chosen_then_mac_replaced(name: &str) -> (std::path::PathBuf, Signed) {
+    let (dir, snapshots) = (scratch_dir(name), scratch_dir(&format!("{name}-daily")));
+    write_log(&dir).await;
+    let seq = publish_middle(&dir, &snapshots, &recorded());
+    let chosen = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let key = SignerKey::of(AccountId([0x77; 20]), EnclaveKey::generate().pq_public_key());
+    replace_before_checkpoint(&dir, seq, &LogEntry::Signer(key));
+    (dir, chosen)
+}

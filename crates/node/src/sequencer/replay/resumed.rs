@@ -12,7 +12,7 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 
 use crate::daily_snapshots::{DailySnapshot, Signed};
-use crate::log::{LogEntry, SealChecks, SegmentedLog};
+use crate::log::{LogEntry, Offset, SealChecks, SegmentedLog};
 use crate::sequencer::replay::Replay;
 use crate::sequencer::replay::live::Link;
 
@@ -38,6 +38,8 @@ impl Replay {
     /// - the snapshot carries no replay state, or it does not stand for the snapshot's engine and checkpoint, or
     ///   the engine's root is not the checkpoint's (`resume`), each under `SnapshotRefused`
     /// - the log holds another entry at the snapshot's offset than its checkpoint, or ends before it
+    /// - the snapshot's replay state says a journal MAC is the entry right before its checkpoint, and the log holds
+    ///   none there
     /// - the log cannot be read from there (`SegmentedLog::open_ahead_from`), an entry fails replay, or `observe`
     ///   fails
     pub(in crate::sequencer) fn replay_after(
@@ -48,13 +50,30 @@ impl Replay {
         mut observe: impl FnMut(&LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<(Self, SegmentedLog)> {
         let DailySnapshot { offset, checkpoint, engine, carried, .. } = signed.snapshot;
+        // The MAC its writer put right before the checkpoint, which this read requires and starts at: without it, the
+        // read would not know the lines the first MAC after the checkpoint binds.
+        let mut mac_due = carried.as_ref().is_some_and(|carried| carried.mac_before);
+        let from = match mac_due {
+            true => {
+                Offset { index: offset.index.checked_sub(1).context("a checkpoint at a command's offset")?, ..offset }
+            }
+            false => offset,
+        };
         let resumed = carried
             .context("the daily snapshot carries no replay state")
             .and_then(|carried| self.resume(engine, carried, checkpoint.clone(), offset));
         let mut replay = resumed.context(SnapshotRefused)?;
         replay.check_ahead(dir, seals);
         let mut at_checkpoint = None;
-        let read = SegmentedLog::open_ahead_from(dir, offset, |entry| {
+        let read = SegmentedLog::open_ahead_from(dir, from, |entry| {
+            if mac_due {
+                mac_due = false;
+                ensure!(
+                    matches!(entry, LogEntry::Mac(_)),
+                    "the log holds no journal MAC right before the daily snapshot's checkpoint at {offset}"
+                );
+                return Ok(());
+            }
             if at_checkpoint.is_none() {
                 let held = matches!(&entry, LogEntry::Checkpoint(held) if *held == checkpoint);
                 at_checkpoint = Some(held);

@@ -349,8 +349,8 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/journal.rs`, #1597: `pq` entries, each its signer's ML-DSA seal over a command's seal link, the
   cumulative prefix and its previous seal's seq, signed on a `pq-seal` thread and appended to the next batch, a second
   or more after the last, at the next second once the log goes quiet, before every checkpoint entry, and at a drain or
-  stop; a `mac` at the end of every batch and of every segment and right before every checkpoint entry, under a key derived from the journal key; a `signer`
-  entry with the key in each segment before its first seal; `sequencer/origin/pq.rs` the rule every replay, replica
+  stop; a `mac` at the end of every batch and of every segment and right before every checkpoint entry, under a key
+  derived from the journal key; a `signer` entry with the key in each segment before its first seal; `sequencer/origin/pq.rs` the rule every replay, replica
   and standby holds a signer to whose identity names an ML-DSA key, the seal-ahead workers checking the seals, and
   `engine replay`'s `--pq-key` and "PQ-covered through seq N; M commands after it"; `log/journal/frontier.rs` a
   start's cut of the tail past its last MAC before it replays, unless the posted head, the vault's checkpoint, a

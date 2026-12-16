@@ -2137,9 +2137,9 @@ pair holds while either half holds.
   a refusal, never a downgrade. `engine replay` prints "PQ-covered through seq N; M commands after it", or that the
   cover is unchecked when it was given no identity, and checks only each signer's last seal in full unless
   `--every-seal` checks each, since the last covers every command before it.
-- **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, as do the entries before
-  each checkpoint entry, HMAC-SHA256 truncated to
-  128 bits under a key derived from the journal key, over the text `engine.journal.v1`, the chain id, the vault, the
+- **The enclave's own recovery.** Each batch the enclave writes ends with a `mac` entry, and a `mac` entry stands
+  right before each checkpoint entry: HMAC-SHA256 truncated to 128 bits under a key derived from the journal key,
+  over the text `engine.journal.v1`, the chain id, the vault, the
   entry's own place in the log, the seal chain's link before it, and the SHA-256 of the bytes of every line, its
   line break included, from the `mac` line before it, that line included, or from the log's start, through the line
   before it, whatever segment files they are in. A MAC that verifies therefore binds every line since the MAC before
