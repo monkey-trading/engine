@@ -174,6 +174,7 @@ case_ pull_request "release" scripts/release-gate.sh scripts/release-test.sh
 case_ pull_request "rust release" scripts/release-files.py
 case_ pull_request "rust" config/release/production.toml config/release/staging.toml
 case_ pull_request "$every" .github/actions/build-image/action.yaml
+case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
 case_ pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
 case_ merge_group "rust contracts snp_host" scripts/snp-launch.sh
 case_ pull_request "$every" .github/workflows/ci.yaml

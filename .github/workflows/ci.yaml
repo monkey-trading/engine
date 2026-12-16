@@ -573,6 +573,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       # cargo-deny's release binary, in the version the EmbarkStudios action ran, with no container, so no
       # Docker Hub pull. The action's own arguments: `--log-level warn --manifest-path ./Cargo.toml --all-features check`.
       - name: Install cargo-deny
@@ -588,15 +589,14 @@ jobs:
           # shellcheck disable=SC2016 # The inner shell expands the variables.
           ./image/retry bash -c '
             set -euo pipefail
-            curl --fail --silent --show-error --location --output "$dir/cargo-deny.tar.gz" \
+            curl --fail --silent --show-error --location --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
+              --output "$dir/cargo-deny.tar.gz" \
               "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
             echo "${CARGO_DENY_SHA256}  $dir/cargo-deny.tar.gz" | sha256sum --check --status'
           tar -xzf "$dir/cargo-deny.tar.gz" -C "$dir" --strip-components=1
           echo "$dir" >> "$GITHUB_PATH"
           "$dir/cargo-deny" --version
       - run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --all-features check
-        env:
-          CARGO_TERM_COLOR: always
 
   contracts:
     needs: changes
@@ -1576,18 +1576,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before the retry check, which pulls a base too; the build-image action below then finds it set.
       - uses: ./.github/actions/docker-mirror
       - name: Check the build's download retries
         if: matrix.run == 'first'
         run: ./scripts/check-image-retry.sh
-      - name: DEBUG docker
-        if: always()
-        run: |
-          docker pull mirror.gcr.io/library/debian@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f 2>&1 | tail -5 || true
-          docker pull mirror.gcr.io/library/debian:trixie-slim 2>&1 | tail -5 || true
-          docker pull debian:trixie-slim 2>&1 | tail -5 || true
-          ls -la ~/.docker 2>&1; cat ~/.docker/config.json 2>&1 | sed 's/"auth": *"[^"]*"/"auth":"X"/' || true
-          sudo journalctl -u docker --no-pager | grep -i 'mirror' | tail -10 | cut -c60-600
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}

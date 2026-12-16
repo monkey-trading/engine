@@ -1,9 +1,11 @@
 name: Pull Docker Hub images through a mirror
 description: >-
-  Points the runner's Docker daemon at mirror.gcr.io, Google's pull-through cache of Docker Hub, so the
-  shared runners' anonymous pulls do not hit Docker Hub's rate limit. The daemon falls back to Docker
-  Hub for an image the mirror cannot serve. Images stay pinned by digest in the Dockerfile, so the
-  bytes pulled are the same from either registry. Does nothing when the mirror is already set.
+  Points the runner's Docker daemon at mirror.gcr.io, Google's pull-through cache of Docker Hub, and
+  logs the runner out of Docker Hub, so the shared runners' pulls do not meet Docker Hub's rate limit.
+  The runner image carries Docker Hub credentials that Docker Hub and the mirror both refuse, which
+  fails every pull; anonymous pulls work. The daemon falls back to Docker Hub, anonymously, for an
+  image the mirror cannot serve. Images stay pinned by digest in the Dockerfile, so the bytes pulled
+  are the same from either registry. Setting the mirror twice is harmless.
 runs:
   using: composite
   steps:
@@ -12,15 +14,19 @@ runs:
       run: |
         set -euo pipefail
         mirror=https://mirror.gcr.io
-        if docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}' | grep -qx "$mirror/"; then
+        # The default docker driver of `docker buildx build` pulls through the daemon, so its mirrors
+        # and the CLI's credentials apply to it.
+        docker logout > /dev/null
+        mirrors=$(docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}')
+        if grep -qx "$mirror/" <<< "$mirrors"; then
           echo "the daemon already pulls through $mirror"
           exit 0
         fi
-        # The default docker driver of `docker buildx build` pulls through the daemon, so its mirrors apply.
         config=/etc/docker/daemon.json
         [[ -s "$config" ]] || echo '{}' | sudo tee "$config" > /dev/null
-        sudo jq --arg mirror "$mirror" '."registry-mirrors" = ((."registry-mirrors" // []) + [$mirror] | unique)' "$config" \
+        sudo jq --arg mirror "$mirror" '."registry-mirrors" |= ((. // []) | if index($mirror) then . else . + [$mirror] end)' "$config" \
           | sudo tee "$config.new" > /dev/null
         sudo mv "$config.new" "$config"
         sudo systemctl restart docker
-        docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}' | grep -qx "$mirror/"
+        mirrors=$(docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}')
+        grep -qx "$mirror/" <<< "$mirrors"
