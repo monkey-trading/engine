@@ -5,6 +5,7 @@ use super::*;
 mod genesis;
 mod operator;
 mod registry;
+mod snapshots;
 
 use engine_core::types::MarketId;
 

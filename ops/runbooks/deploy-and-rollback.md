@@ -267,13 +267,17 @@ touches a live system, but a tag and a published release need the owner's approv
    production files.
 
    The release configurations leave `[snapshots]` out, because its `trusted_signers` names the
-   enclave address, which does not exist until a first release starts. Unpinned, every start would
-   replay the whole log and also rebuild the history index from it. In each later release while rotation is off
-   (`operator.rotation_enabled = false`), add the section from [production-node.toml](production-node.toml) to each configuration, with
-   `trusted_signers` set to `$SIGNER`, the enclave address that configuration's own running release
-   attests and the upgrade carries over, so that the new release restarts from its caches. Staging's
-   address differs from production's. A key that changes, by a promotion or new keys, needs a
-   release that pins the new address.
+   enclave's pair, its address and its ML-DSA-65 key id, which do not exist until a first release
+   starts. Unpinned, every start would replay the whole log and also rebuild the history index from it.
+   In each later release while rotation is off (`operator.rotation_enabled = false`), add the section
+   from [production-node.toml](production-node.toml) to each configuration, with `trusted_signers` set
+   to `[{ address = "$SIGNER", pq_key_id = "$PQ_KEY_ID" }]`, the pair that configuration's own running
+   release attests and the upgrade carries over, taken as
+   [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
+   describes, so that the new release restarts from its caches. A recovery cache, history head or
+   catalog head counts only when both halves of its signature verify under a pinned pair. Staging's
+   pair differs from production's. A key that changes, by a promotion or new keys, needs a release
+   that pins the new pair.
 
    A configuration with `operator.rotation_enabled = true` leaves `[snapshots]` out: a rotation-set member
    with it recovers from disk at its turn instead of starting from its replica

@@ -120,6 +120,7 @@ impl NodeConfig {
     ///   twice `time.max_drift` is not under 60s
     /// - `api.heartbeat_interval` is over `engine_wire::MAX_HEARTBEAT_INTERVAL_MS`
     /// - `[standby]` names both or neither of `pq_key_id` and `alpha_classical`
+    /// - `[snapshots]` pins a signer with a zero `pq_key_id`
     /// - `api.heartbeat_interval` or `api.operators_interval` is under one second, or the latter is not under
     ///   `custody.evm.finality_stalled_after` when a registry lens is set
     /// - `api.quote_interval` is under 100 ms
@@ -290,6 +291,14 @@ impl NodeConfig {
             marks.validate(PRODUCTION_BUILD).context("history.marks")?;
         }
         self.stats.validate()?;
+        if let Some(snapshots) = &self.snapshots {
+            // A zero id is no key's, so the pin would match no cache and every start would replay the whole log.
+            ensure!(
+                snapshots.trusted_signers.iter().all(|pin| !pin.pq_key_id.is_zero()),
+                "[snapshots] trusted_signers names a zero pq_key_id: each pin names its enclave's ML-DSA-65 key id \
+                 from its attestation"
+            );
+        }
         if let Some(daily) = &self.daily_snapshots {
             daily.validate(self.archive.is_some(), self.history.retention)?;
             // A start removes the files in it named as snapshots but unlisted, as recovery caches are named, and

@@ -1,12 +1,14 @@
 //! The daily snapshot a start takes: the newest, among those in the node's own directory of them whose file its host
 //! holds and, for a member whose copy is new, those its origins list, from their disk or the archive's bucket, whose
-//! checkpoint the log on this host holds and the vault has finalized, of the format that carries the replay state,
-//! signed over its state and what it carries by the vault-recorded signer that signed that checkpoint
-//! (`open_signed`). Offsets are tried newest first, and at
+//! checkpoint the log on this host holds and the vault has finalized, of the format that carries the hybrid
+//! signature, signed over its state and what it carries by the pair the vault records for that checkpoint: the
+//! address that signed it and the PQ key id of the signer epoch it was taken under (`open_signed`); a snapshot of a
+//! checkpoint in an epoch the vault records no ML-DSA key for, as a promotion begins, is refused. Offsets are tried
+//! newest first, and at
 //! each the sources that list it in turn: the node's own directory, then each origin's in order. A fetched one
 //! is used only once its file is whole, and one that is refused is passed over, a fetched one's file removed,
 //! since only its signature and root make it usable. A snapshot of a format before that is passed over without
-//! a warning: it carries no replay state, and a replay in ranges still reads it. One the vault has not yet
+//! a warning: it carries no hybrid signature, and a replay in ranges still reads it. One the vault has not yet
 //! finalized is not a candidate, so the checkpoint the vault finalizes next, which a start anchors at, is one the
 //! start replays; nor, for a member, is one from the turns of the member in office, whose commands the member's
 //! own log check at its first take must have replayed (`log_check::own_check`); nor one after a seq the start
@@ -30,6 +32,7 @@ use crate::daily_snapshots::{
 };
 use crate::log::{self, CheckpointDomain, LogEntry, Offset, SegmentedLog, Stop};
 use crate::standby::archive::ArchiveClient;
+use crate::tee::SignerPair;
 
 /// How many of the newest offsets are tried, each from every source that lists it, before the start replays the
 /// whole log.
@@ -41,21 +44,27 @@ pub(crate) trait AcceptedRoots {
     /// fails, which leaves the candidate to the checks after it.
     async fn root_at(&self, seq: u64) -> Option<B256>;
 
-    /// The key the checkpoint at `seq`, and so its snapshot, must be signed by: the signer of the checkpoint the vault
-    /// accepted there, or, where it accepted none, of the one it finalized, which the snapshot rests on; none where the
-    /// start reads no vault, which leaves the snapshot to the signers it is given.
-    async fn signer_at(&self, _seq: u64) -> Option<AccountId> {
-        None
-    }
+    /// The pair the checkpoint at `seq`, and so its snapshot, must be signed by: the signer of the checkpoint the vault
+    /// accepted there with the PQ key id of the signer epoch it took it under, or, where it accepted none, those of the
+    /// one it finalized, which the snapshot rests on.
+    /// Error cases:
+    /// - the vault's record of the pair cannot be read, which refuses the candidate
+    async fn signer_at(&self, seq: u64) -> anyhow::Result<SignerPair>;
 }
 
-/// No vault read: each candidate rests on the checks after it.
-pub(crate) struct NoRoots;
+/// No vault read: each candidate must be signed by this pair, as the node's own key under mock custody, and rests on
+/// the checks after it.
+pub(crate) struct NoRoots(pub SignerPair);
 
 impl AcceptedRoots for NoRoots {
     /// None.
     async fn root_at(&self, _seq: u64) -> Option<B256> {
         None
+    }
+
+    /// The pair it holds.
+    async fn signer_at(&self, _seq: u64) -> anyhow::Result<SignerPair> {
+        Ok(self.0)
     }
 }
 
@@ -88,8 +97,8 @@ pub(crate) struct Bounds {
 /// The daily snapshot the replica of the copy in `copy` starts from, from the member's directory of them at `dir`
 /// or fetched with `client` from `origins` into it and listed there once it passes: of a checkpoint at or before
 /// seq `bound`, the vault's finalized checkpoint, and stamped before `before`, when the turns of the member in
-/// office began, that the copy holds at the snapshot's offset, and signed over its state by its checkpoint's
-/// signer, one of `signers`, in `domain`. Each candidate refused, and no origin answering, is paged as Warning
+/// office began, that the copy holds at the snapshot's offset, and signed over its state by `signer`, which signed
+/// its checkpoint, in `domain`. Each candidate refused, and no origin answering, is paged as Warning
 /// `snapshot_start_refused`; none passing gives none.
 #[cfg(test)]
 pub(crate) async fn snapshot_start(
@@ -97,18 +106,20 @@ pub(crate) async fn snapshot_start(
     origins: &[String],
     (dir, copy): (&Path, &Path),
     domain: CheckpointDomain,
-    signers: &BTreeSet<AccountId>,
+    signer: SignerPair,
     (finalized, before): (u64, Option<Millis>),
 ) -> Option<Signed> {
     let bounds = Bounds { finalized, before, keep_from: None };
     let fetching = Fetching { client, origins, bucket: None };
-    snapshot_start_against(Some(fetching), (dir, copy), (domain, signers), bounds, &NoRoots).await
+    let signers = BTreeSet::from([signer.address]);
+    snapshot_start_against(Some(fetching), (dir, copy), (domain, &signers), bounds, &NoRoots(signer)).await
 }
 
 /// `snapshot_start`, from the node's own directory alone when `fetching` names no origins, refusing a candidate
-/// whose root is not the one the vault accepted at its seq, where `roots` names one, before fetching or decoding
-/// it, and passing over one after `bounds.keep_from`. A snapshot the directory lists whose file its host no longer
-/// holds, which the bucket keeps, is a candidate only where an origin lists it.
+/// whose root is not the one the vault accepted at its seq, where `roots` names one, or whose checkpoint is not signed
+/// by the pair `roots` names at its seq, one of `signers`, before fetching or decoding it, and passing over one after
+/// `bounds.keep_from`. A snapshot the directory lists whose file its host no longer holds, which the bucket keeps, is
+/// a candidate only where an origin lists it.
 pub(crate) async fn snapshot_start_against(
     fetching: Option<Fetching<'_>>,
     (dir, copy): (&Path, &Path),
@@ -139,7 +150,7 @@ pub(crate) async fn snapshot_start_against(
             && bounds.keep_from.is_none_or(|keep| listing.seq < keep)
     };
     let mut candidates: BTreeMap<(u64, u32), Vec<(Source, Listed)>> = BTreeMap::new();
-    let holds = |listing: &&Listed| canonical(listing) && carries_state(&dir.join(&listing.file)) == Some(true);
+    let holds = |listing: &&Listed| canonical(listing) && of_this_format(&dir.join(&listing.file)) == Some(true);
     for listing in held.iter().filter(|listing| fits(listing) && holds(listing)) {
         candidates.entry((listing.seq, listing.index)).or_default().push((Source::Held, listing.clone()));
     }
@@ -167,7 +178,7 @@ pub(crate) async fn snapshot_start_against(
                 }
                 return Some(signed);
             }
-            // As one this node holds, a snapshot of an earlier format carries no replay state, and is passed over.
+            // As one this node holds, a snapshot of an earlier format carries no hybrid signature, and is passed over.
             Err(e) if e.is::<EarlierFormat>() => {
                 debug!(seq = listing.seq, "daily snapshot {} offered: {e:#}", listing.file);
             }
@@ -187,7 +198,7 @@ pub(crate) async fn snapshot_start_against(
 pub(super) fn candidate_seqs(dir: &Path, finalized: u64) -> Vec<u64> {
     let held = read_manifest(dir).unwrap_or_default();
     let fits = |listing: &&Listed| {
-        listing.seq <= finalized && canonical(listing) && carries_state(&dir.join(&listing.file)) == Some(true)
+        listing.seq <= finalized && canonical(listing) && of_this_format(&dir.join(&listing.file)) == Some(true)
     };
     let seqs: BTreeSet<u64> = held.iter().filter(fits).map(|listing| listing.seq).collect();
     seqs.into_iter().rev().take(ATTEMPTS).collect()
@@ -212,10 +223,10 @@ pub(crate) fn framed(snapshots: &Path, history: &Path) -> Option<u64> {
     listed.iter().rev().find(copied).map(|listing| listing.seq)
 }
 
-/// Whether the held snapshot at `path` may carry the replay state: its first bytes, where every writer puts its
+/// Whether the held snapshot at `path` may be of the format a start takes: its first bytes, where every writer puts its
 /// format, name no earlier format (`earlier_format`); one that cannot be read, or names none, is left for its
 /// check to refuse. None when the host no longer holds the file, as once the bucket keeps it.
-fn carries_state(path: &Path) -> Option<bool> {
+pub(crate) fn of_this_format(path: &Path) -> Option<bool> {
     let mut head = [0u8; FORMAT_BYTES];
     let read = match File::open(path) {
         Ok(mut file) => file.read(&mut head),
@@ -225,7 +236,8 @@ fn carries_state(path: &Path) -> Option<bool> {
     let Ok(read) = read else { return Some(true) };
     let carries = !earlier_format(&head[..read]);
     if !carries {
-        debug!(snapshot = %path.display(), "a daily snapshot of an earlier format carries no replay state for a start");
+        let snapshot = path.display();
+        debug!(%snapshot, "a daily snapshot of an earlier format carries no hybrid signature for a start");
     }
     Some(carries)
 }
@@ -234,8 +246,9 @@ fn carries_state(path: &Path) -> Option<bool> {
 /// `dir` first, and its file removed when it is refused.
 /// Error cases:
 /// - the copy at `copy` holds no checkpoint at its offset with the listed root
-/// - `roots` names another root at its seq, or the checkpoint's signature does not verify, or it is signed by another
-///   key than the one `roots` names at its seq
+/// - `roots` names another root at its seq, or cannot read the pair at its seq, or names a pair with no ML-DSA key
+///   there, or the checkpoint's signature does not verify, or it is signed by another key than the pair `roots` names
+///   at its seq, or by one `signers` does not hold
 /// - the fetch fails (`download`), or the snapshot is refused (`open_signed`)
 /// - its checkpoint is not the one the copy holds, or its state is stamped at or after `before`
 /// - its replay state says a journal MAC is the entry right before its checkpoint, and the copy holds none there
@@ -263,16 +276,23 @@ async fn candidate(
             listing.seq
         );
     }
-    // Only the key the vault names at the checkpoint's seq vouches for the state a snapshot of it carries, and the
-    // snapshot is signed by the key its checkpoint names (`open_signed`): that checkpoint must be one it signed.
+    // Only the pair the vault names at the checkpoint's seq vouches for the state a snapshot of it carries, and the
+    // snapshot is signed by that pair (`open_signed`): its checkpoint must be one that pair's address signed.
     crate::checkpoints::signature::verify_domain(&held, domain).context("the checkpoint the copy holds there")?;
-    if let Some(required) = roots.signer_at(listing.seq).await {
-        let named: AccountId = held.signer.parse().context("the checkpoint's signer")?;
-        ensure!(
-            named == required,
-            "its checkpoint is signed by {named}, not {required}, the vault's signer at its seq"
-        );
-    }
+    let required = roots.signer_at(listing.seq).await.context("the pair the vault names at its seq")?;
+    // A start takes a snapshot only on both halves: an epoch with no ML-DSA key, as a promotion begins, vouches for
+    // none.
+    ensure!(
+        !required.pq_key_id.is_zero(),
+        "the vault records no ML-DSA key for its checkpoint's signer epoch, so it carries no post-quantum guarantee"
+    );
+    let named: AccountId = held.signer.parse().context("the checkpoint's signer")?;
+    ensure!(
+        named == required.address,
+        "its checkpoint is signed by {named}, not {}, the vault's signer at its seq",
+        required.address
+    );
+    ensure!(signers.contains(&named), "its checkpoint is signed by {named}, which the vault has not recorded");
     let path = match source {
         Source::Held => dir.join(&listing.file),
         Source::Offered(origin) => {
@@ -281,7 +301,7 @@ async fn candidate(
             download(fetching.client, origin, dir, listing, takes).await?
         }
     };
-    let checked = open_signed(&path, domain, signers).and_then(|signed| {
+    let checked = open_signed(&path, domain, required).and_then(|signed| {
         ensure!(signed.snapshot.checkpoint == held, "its checkpoint is not the one the copy holds at {offset}");
         // Without the MAC its writer put there, the read from the checkpoint would not know the lines the first MAC
         // after it binds when the host holds no segment before it, so lines put after the checkpoint would stand.

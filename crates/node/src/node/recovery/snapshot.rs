@@ -1,11 +1,10 @@
 //! The daily snapshot a node's own start takes, under `[daily_snapshots]`: the newest of those it holds whose
 //! checkpoint its log holds, which the vault has finalized (with checkpoints), signed over its state and the
-//! replay state it carries by the vault-recorded signer of its checkpoint, or, under mock custody, which has no
-//! vault, by this node's own key, as a recovery cache is (`daily_snapshots::snapshot_start_against`).
+//! replay state it carries by the pair the vault records for its checkpoint, or, under mock custody, which has no
+//! vault, by this node's own pair, its address and ML-DSA key (`daily_snapshots::snapshot_start_against`).
 
 use std::collections::BTreeSet;
 
-use engine_core::types::AccountId;
 use tracing::warn;
 
 use crate::checkpoints::setup::Setup;
@@ -45,9 +44,10 @@ pub(super) async fn chosen(cfg: &NodeConfig, key: &EnclaveKey, setup: Option<&Se
             snapshot_start_against(None, (snapshots, log), (domain, &signers), bounds, &roots).await
         }
         None => {
-            let signers = BTreeSet::from([AccountId(key.address())]);
+            let own = key.pair();
+            let signers = BTreeSet::from([own.address]);
             let bounds = Bounds { finalized: u64::MAX, before: None, keep_from };
-            snapshot_start_against(None, (snapshots, log), (domain, &signers), bounds, &NoRoots).await
+            snapshot_start_against(None, (snapshots, log), (domain, &signers), bounds, &NoRoots(own)).await
         }
     }
 }

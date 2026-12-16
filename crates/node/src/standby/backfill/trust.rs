@@ -14,6 +14,7 @@ use crate::handover::{Finalized, copy_start};
 use crate::log::CheckpointDomain;
 use crate::sequencer::{Expected, Identities};
 use crate::standby::operator::{Followed, copy_signers};
+use crate::tee::SignerPair;
 
 /// What a check of the copy trusts.
 pub(crate) struct Trust {
@@ -66,10 +67,11 @@ pub(in crate::standby) async fn read_trust(
     Ok(Trust { signers, start, identities: identities(cfg, operator.enclave) })
 }
 
-/// The daily snapshot at `path`, which a replay already went on from, opened again for another replay, as
-/// `copy_start` opened it; none, paged as Warning `snapshot_start_refused`, when it no longer opens.
-pub(super) fn reopen(path: &Path, domain: CheckpointDomain, signers: &BTreeSet<AccountId>) -> Option<Signed> {
-    open_signed(path, domain, signers)
+/// The daily snapshot at `path`, which a replay already went on from, opened again for another replay under the pair
+/// `signer` that `copy_start` opened it under; none, paged as Warning `snapshot_start_refused`, when it no longer
+/// opens.
+pub(super) fn reopen(path: &Path, domain: CheckpointDomain, signer: SignerPair) -> Option<Signed> {
+    open_signed(path, domain, signer)
         .inspect_err(|e| {
             warn!(alert = "snapshot_start_refused", "daily snapshot {} no longer opens: {e:#}", path.display())
         })

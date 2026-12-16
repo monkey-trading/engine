@@ -58,38 +58,45 @@ fn a_restart_keeps_only_listed_snapshots_of_checkpoints_the_log_holds() {
 }
 
 /// A published snapshot carries the SHA-256 of its engine's encoding, which is that engine's state digest, the
-/// replay state and history anchors it was handed, and the writer's signature over its deployment, offset, root
-/// and the SHA-256s of the engine, the replay state and the anchors as written, which recovers to the writer's key
-/// there and to no key in another deployment, nor over other anchors; its manifest line is the format before
-/// signatures, which an earlier release reads.
+/// replay state and history anchors it was handed, the writer's ML-DSA-65 key, and the writer's hybrid signature over
+/// its deployment, offset, root, the SHA-256s of the engine, the replay state and the anchors as written and its PQ
+/// key id, which verifies under the writer's pair there and under no other deployment, anchors or pair; its manifest
+/// line is the format before signatures, which an earlier release reads.
 #[test]
 fn a_published_snapshot_is_signed_over_its_state_and_what_it_carries() {
     let dir = scratch_dir("daily-signed");
     let job = job(Offset { seq: 5, index: 1 }, 0);
-    let (domain, key) = (job.signing.domain, job.signing.key.address());
+    let (domain, key) = (job.signing.domain, job.signing.key.clone());
     let listing = publish_now(&dir, job).unwrap();
     let text = std::fs::read_to_string(dir.join(&listing.file)).unwrap();
+    assert!(text.starts_with("{\"schema\":4,"), "the format leads the file");
     let written: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(written["schema"], 3);
     let engine: Engine = serde_json::from_value(written["engine"].clone()).unwrap();
     let state = state_digest(&engine).unwrap();
     assert_eq!(written["state"].as_str(), Some(hex::encode(state).as_str()));
     let carried: crate::sequencer::replay::Carried = serde_json::from_value(written["carried"].clone()).unwrap();
     assert_eq!(carried.digest().unwrap(), Carried::default().digest().unwrap(), "the replay state it was handed");
     assert_eq!(written["history"], serde_json::json!({}), "the anchors it was handed");
-    let signature: engine_core::eip712::Signature = written["signature"].as_str().unwrap().parse().unwrap();
+    assert_eq!(written["pq_public_key"].as_str(), Some(key.pq_public_key().to_base64().as_str()), "the writer's key");
+    let signed = crate::tee::StoredSignature {
+        signature: written["signature"].as_str().unwrap().to_owned(),
+        pq_public_key: written["pq_public_key"].as_str().unwrap().to_owned(),
+        pq_signature: written["pq_signature"].as_str().unwrap().to_owned(),
+    };
     let root: engine_core::eip712::B256 = listing.root.parse().unwrap();
     let offset = Offset { seq: listing.seq, index: listing.index };
     let carried = sha256(serde_json::to_string(&Carried::default()).unwrap().as_bytes());
     let covered = Covered { state, carried, history: sha256(b"{}") };
-    let recovered = |domain, covered| {
-        engine_core::eip712::recover(&signature::digest(domain, offset, root, covered).into(), &signature)
+    let verifies = |domain, covered, pair| {
+        crate::tee::verify_stored(pair, |id| signature::digest(domain, offset, root, covered, id), &signed).is_ok()
     };
-    assert_eq!(recovered(domain, covered), Some(engine_core::types::AccountId(key)));
+    assert!(verifies(domain, covered, key.pair()), "the writer's pair");
     let other = crate::log::CheckpointDomain { chain_id: domain.chain_id + 1, ..domain };
-    assert_ne!(recovered(other, covered), Some(engine_core::types::AccountId(key)), "another deployment");
+    assert!(!verifies(other, covered, key.pair()), "another deployment");
     let altered = Covered { history: sha256(b"{\"stats\":null}"), ..covered };
-    assert_ne!(recovered(domain, altered), Some(engine_core::types::AccountId(key)), "other anchors");
+    assert!(!verifies(domain, altered, key.pair()), "other anchors");
+    let another = crate::tee::EnclaveKey::generate().pair();
+    assert!(!verifies(domain, covered, another), "another pair");
     let line: serde_json::Value =
         serde_json::from_str(std::fs::read_to_string(dir.join(MANIFEST)).unwrap().trim()).unwrap();
     let fields: Vec<&str> = line.as_object().unwrap().keys().map(String::as_str).collect();
@@ -107,7 +114,7 @@ fn load_refuses_a_snapshot_it_cannot_start_a_range_from() {
     let error = format!("{:#}", load(&path).err().expect("an engine at V0 is refused"));
     assert!(error.contains("predates V27"), "{error}");
     let cases: [(&str, Alter); 3] = [
-        ("of format 4", |snapshot| snapshot["schema"] = 4.into()),
+        ("of format 5", |snapshot| snapshot["schema"] = 5.into()),
         ("names offset", |snapshot| snapshot["offset"] = "5:2".into()),
         ("stands at seq", |snapshot| snapshot["checkpoint"]["seq"] = 6.into()),
     ];
@@ -120,9 +127,10 @@ fn load_refuses_a_snapshot_it_cannot_start_a_range_from() {
     }
 }
 
-/// A snapshot of format 1, which carries no state digest or signature, and one of format 2, which carries no
-/// replay state, load as the start of a range; one of format 2 or 3 lacking either signed field is refused, and
-/// one of format 3 must carry the replay state and history anchors, and one of format 2 must not.
+/// A snapshot of format 1, which carries no state digest or signature, one of format 2, which carries no replay
+/// state, and one of format 3, signed with ECDSA alone, load as the start of a range; one of format 2 to 4 lacking
+/// either signed field is refused, one of format 3 or 4 must carry the replay state and history anchors, and one of
+/// format 2 must not, and only one of format 4 carries, and must carry, the ML-DSA key and signature.
 #[test]
 fn load_reads_the_formats_before_and_refuses_one_without_its_fields() {
     let dir = scratch_dir("daily-formats");
@@ -133,48 +141,52 @@ fn load_reads_the_formats_before_and_refuses_one_without_its_fields() {
     let path = dir.join(&listing.file);
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let write = |snapshot: &serde_json::Value| std::fs::write(&path, serde_json::to_vec(snapshot).unwrap()).unwrap();
+    let without = |snapshot: &serde_json::Value, schema: u32, fields: &[&str]| {
+        let mut lacking = snapshot.clone();
+        lacking["schema"] = schema.into();
+        for field in fields {
+            lacking.as_object_mut().unwrap().remove(*field);
+        }
+        lacking
+    };
     let loaded = load(&path).expect("a signed snapshot of a state with custody finality loads");
-    assert_eq!((loaded.schema, loaded.offset), (3, offset));
+    assert_eq!((loaded.schema, loaded.offset), (4, offset));
     assert!(loaded.carried.is_some() && loaded.history.is_some(), "it carries the replay state and history anchors");
+    assert!(loaded.pq_public_key.is_some() && loaded.pq_signature.is_some(), "it carries the ML-DSA key and half");
 
-    let mut state_only = written.clone();
-    state_only["schema"] = 2.into();
-    for field in ["carried", "history"] {
-        state_only.as_object_mut().unwrap().remove(field);
+    let classical = without(&written, 3, &["pq_public_key", "pq_signature"]);
+    write(&classical);
+    let loaded = load(&path).expect("a snapshot of format 3 loads with its replay state");
+    assert_eq!((loaded.schema, loaded.carried.is_some(), loaded.pq_signature.is_none()), (3, true, true));
+    for (schema, fields, said) in [
+        (3, &["pq_signature"][..], "carries an ML-DSA key and signature only in format 4"),
+        (4, &["pq_public_key"][..], "carries an ML-DSA key and signature only in format 4"),
+        (4, &["pq_signature"][..], "carries an ML-DSA key and signature only in format 4"),
+        (3, &["pq_public_key", "pq_signature", "carried"][..], "carries replay state and history anchors only"),
+        (4, &["history"][..], "carries replay state and history anchors only"),
+    ] {
+        write(&without(&written, schema, fields));
+        let error = format!("{:#}", load(&path).err().expect("refused"));
+        assert!(error.contains(said), "format {schema} without {fields:?}: {error}");
     }
-    write(&state_only);
+
+    write(&without(&written, 2, &["carried", "history", "pq_public_key", "pq_signature"]));
     let loaded = load(&path).expect("a snapshot of format 2 loads with no replay state");
     assert_eq!((loaded.schema, loaded.carried.is_none()), (2, true));
-    for (schema, field) in [(3, "carried"), (3, "history")] {
-        let mut lacking = written.clone();
-        lacking["schema"] = schema.into();
-        lacking.as_object_mut().unwrap().remove(field);
-        write(&lacking);
-        let error = format!("{:#}", load(&path).err().expect("refused"));
-        assert!(error.contains("carries replay state and history anchors only"), "without {field}: {error}");
-    }
-    let mut extra = written.clone();
-    extra["schema"] = 2.into();
-    write(&extra);
+    write(&without(&written, 2, &["pq_public_key", "pq_signature"]));
     let error = format!("{:#}", load(&path).err().expect("a format 2 snapshot carrying replay state is refused"));
     assert!(error.contains("carries replay state and history anchors only"), "{error}");
 
-    let mut unsigned = written.clone();
-    unsigned["schema"] = 1.into();
-    for field in ["state", "signature", "carried", "history"] {
-        unsigned.as_object_mut().unwrap().remove(field);
-    }
-    write(&unsigned);
+    let unsigned = ["state", "signature", "carried", "history", "pq_public_key", "pq_signature"];
+    write(&without(&written, 1, &unsigned));
     let loaded = load(&path).expect("a snapshot of format 1 loads with no state digest or signature");
     assert_eq!((loaded.schema, loaded.offset, loaded.engine.last_seq()), (1, offset, Some(offset.seq)));
     assert_eq!(list(&dir).unwrap(), [(offset, path.clone())], "it starts a range at its offset");
 
-    for field in ["state", "signature"] {
-        let mut signed = written.clone();
-        signed.as_object_mut().unwrap().remove(field);
-        write(&signed);
+    for (schema, field) in [(4, "state"), (4, "signature"), (3, "signature")] {
+        write(&without(&written, schema, &[field]));
         let error = format!("{:#}", load(&path).err().expect("refused"));
-        assert!(error.contains("carries no state digest or signature"), "without {field}: {error}");
+        assert!(error.contains("carries no state digest or signature"), "format {schema} without {field}: {error}");
     }
 }
 
@@ -199,8 +211,7 @@ fn a_start_refuses_an_encoding_changed_by_one_byte_under_the_same_root() {
     job.checkpoint.signer = signing.key.address_hex();
     let dir = scratch_dir("daily-one-byte");
     let path = dir.join(publish_now(&dir, job).unwrap().file);
-    let signers: std::collections::BTreeSet<AccountId> = [AccountId(signing.key.address())].into();
-    open_signed(&path, signing.domain, &signers).expect("the snapshot as written opens");
+    open_signed(&path, signing.domain, signing.key.pair()).expect("the snapshot as written opens");
 
     // The last byte of the reference the pending deposit's record names.
     let mut bytes = std::fs::read(&path).unwrap();
@@ -216,7 +227,7 @@ fn a_start_refuses_an_encoding_changed_by_one_byte_under_the_same_root() {
     changed.rebuild_resting();
     changed.restore_indexes();
     assert_eq!(changed.state_root(), engine.state_root(), "the engine decoded has the same root");
-    let refused = open_signed(&path, signing.domain, &signers).err().expect("the changed snapshot opened");
+    let refused = open_signed(&path, signing.domain, signing.key.pair()).err().expect("the changed snapshot opened");
     assert!(format!("{refused:#}").contains("is not the state its signature covers"), "{refused:#}");
 }
 

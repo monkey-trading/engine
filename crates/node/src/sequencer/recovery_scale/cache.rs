@@ -132,8 +132,7 @@ pub(super) async fn restart(
     (interval, end_ts): (Duration, Millis),
     run: &Path,
 ) -> anyhow::Result<Restarted> {
-    let signer = AccountId(key.address());
-    let copy = node_config(run, interval, (signer, cfg.node.replay_workers));
+    let copy = node_config(run, interval, (&key, cfg.node.replay_workers));
     copy_log(&cfg.node.log_dir, &copy.node.log_dir)?;
     copy_dir(
         &cfg.snapshots.as_ref().context("[snapshots]")?.dir,
@@ -154,6 +153,7 @@ pub(super) async fn restart(
     }
     let posted_check = started.elapsed();
     let started = Instant::now();
+    let signer = AccountId(key.address());
     prefix::verify(dir, DOMAIN, signer, cache_seq, cache_seq, certified, copy.node.replay_workers)?;
     let full_prefix_pass = started.elapsed();
     let started = Instant::now();

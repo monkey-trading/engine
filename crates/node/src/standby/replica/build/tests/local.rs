@@ -15,7 +15,7 @@ async fn a_copy_without_the_segments_before_its_snapshot_builds_its_replica_from
     let dir = scratch_dir("build-snapshot-local-copy");
     crate::test_support::copy_dir(&full, &dir);
     assert!(drop_segments_before(&dir, seq) > 1, "the copy held segments before the snapshot's");
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     let (_guard, mut alerts) = capture_alerts();
     let from = open_marking(&dir, Some(signed));
     assert_eq!(from.replays(), 0, "the replica replayed nothing whole");

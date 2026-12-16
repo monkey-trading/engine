@@ -4,9 +4,10 @@
 //! replay state its stats worker folded; with the segments before the newest snapshot's checkpoint moved out of its
 //! log, it starts from that snapshot, reading only the log after it, to what a whole replay of the full log gives, and
 //! sequences; a member with an empty copy builds its replica from the snapshot with no whole replay and takes the
-//! node's turn through the tail handover; a snapshot whose carried state was altered is passed over with Warning
-//! `snapshot_start_refused`; and a replay of the whole log in ranges from the snapshots agrees with its whole replay,
-//! each snapshot's carried state checked against the fold of the range before it, and refuses the altered one.
+//! node's turn through the tail handover; a snapshot whose ML-DSA signature was altered or stripped, or whose carried
+//! state was altered, is passed over with Warning `snapshot_start_refused`; and a replay of the whole log in ranges
+//! from the snapshots agrees with its whole replay, each snapshot's carried state checked against the fold of the
+//! range before it, and refuses the altered one.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -100,7 +101,8 @@ fn dev_scenario_snapshot_start() {
         // The node starts from the newest snapshot, reading only the entries after its checkpoint, to the whole
         // replay's state, and sequences.
         let bounds = Bounds { finalized: u64::MAX, before: None, keep_from: None };
-        let start = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &NoRoots)
+        let roots = NoRoots(key.pair());
+        let start = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &roots)
             .await
             .expect("the newest snapshot is usable");
         assert_eq!(start.snapshot.offset, at, "the start takes the newest snapshot");
@@ -132,7 +134,7 @@ fn dev_scenario_snapshot_start() {
         bootstrap_archive(&client, &origins, &copy).await.expect("the archive backfills the copy");
         let held = crate::log::last_checkpoint(&copy).expect("the copy reads").expect("a checkpoint").seq;
         let member_snapshots = run.join("member-snapshots");
-        let signed = snapshot_start(&client, &origins, (&member_snapshots, &copy), DOMAIN, &signers, (held, None))
+        let signed = snapshot_start(&client, &origins, (&member_snapshots, &copy), DOMAIN, key.pair(), (held, None))
             .await
             .expect("the snapshot is usable");
         assert_eq!(signed.snapshot.offset, at, "the member took the newest snapshot");
@@ -147,19 +149,36 @@ fn dev_scenario_snapshot_start() {
         let (member, _) = start_from_replica(follower, stats, &copy, key.clone());
         assert!(member.seq.last_seq() > Some(held), "the member sequences past the node's head");
 
-        // A snapshot whose carried state was altered is passed over, and paged: the older ones are of checkpoints
-        // the node's log no longer holds, so no snapshot starts it.
+        // A snapshot whose ML-DSA signature was altered, or stripped, is passed over, and paged: the start holds the
+        // pair to both halves, and the older snapshots are of checkpoints the node's log no longer holds, so no
+        // snapshot starts it.
         let path = snapshots.join(&newest.file);
         let written = std::fs::read(&path).expect("the snapshot");
+        let (_guard, mut alerts) = capture_alerts();
+        for (case, strip) in [("altered", false), ("stripped", true)] {
+            std::fs::write(&path, &written).expect("the snapshot restored");
+            daily_snapshots::alter_pq_signature(&path, strip);
+            let refused = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &roots).await;
+            assert!(refused.is_none(), "a snapshot whose ML-DSA half was {case} is used");
+            // Each candidate refused is paged, the older ones for their checkpoints the log no longer holds.
+            let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+            assert!(paged.iter().all(|alert| alert["alert"] == "snapshot_start_refused" && alert["level"] == "WARN"));
+            let newest_refused = paged.iter().find(|alert| alert["message"].contains(newest.file.as_str()));
+            let message = &newest_refused.expect("the newest snapshot's refusal is paged")["message"];
+            assert!(message.contains("ML-DSA"), "{case}: {message}");
+            println!("SNAPSHOT_START refused a snapshot whose ML-DSA half was {case}");
+        }
+
+        // So is one whose carried state was altered.
         edit(&path, &written, |snapshot| {
             let commands = snapshot["carried"]["commands"].as_u64().expect("the carried command count");
             snapshot["carried"]["commands"] = (commands + 1).into();
         });
-        let (_guard, mut alerts) = capture_alerts();
-        let refused = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &NoRoots).await;
+        let refused = snapshot_start_against(None, (&snapshots, &log), (DOMAIN, &signers), bounds, &roots).await;
         assert!(refused.is_none(), "an altered snapshot is not used");
-        let alert = alerts.try_recv().expect("the refusal is paged");
-        assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
+        let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+        assert!(paged.iter().any(|alert| alert["message"].contains(newest.file.as_str())), "{paged:?}");
+        assert!(paged.iter().all(|alert| alert["alert"] == "snapshot_start_refused" && alert["level"] == "WARN"));
 
         // The whole log replays in ranges from the snapshots to what it replays whole, each snapshot's carried
         // state checked against the fold of the range before it, and the altered one refused.

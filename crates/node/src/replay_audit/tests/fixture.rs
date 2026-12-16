@@ -125,16 +125,16 @@ pub(super) struct Fixture {
     pub(super) entries: Vec<LogEntry>,
     pub(super) path: PathBuf,
     pub(super) domain: CheckpointDomain,
-    pub(super) old: EnclaveKey,
-    pub(super) current: EnclaveKey,
+    pub(super) old: Arc<EnclaveKey>,
+    pub(super) current: Arc<EnclaveKey>,
     pub(super) chain: Chain,
 }
 
 impl Fixture {
     pub(super) fn new(name: &str) -> Self {
         let domain = CheckpointDomain { chain_id: 31337, vault: AccountId([9; 20]) };
-        let old = EnclaveKey::test_key();
-        let current = EnclaveKey::generate();
+        let old = Arc::new(EnclaveKey::test_key());
+        let current = Arc::new(EnclaveKey::generate());
         let mut entries = Vec::new();
         let mut engine = Engine::new();
         for cmd in [

@@ -112,7 +112,7 @@ impl CatalogHeadPublication for HeadFiles {
 pub(super) fn trust() -> CatalogTrust {
     CatalogTrust {
         domain: CatalogDomain { chain_id: 31337, vault: [2; 20], log_id: [3; 32] },
-        signers: [EnclaveKey::test_key().address()].into(),
+        signers: [EnclaveKey::test_key().pair()].into(),
     }
 }
 
@@ -159,9 +159,15 @@ pub(super) fn writable(
     log.bind_catalog_owner(owner).expect("bind proven continuation")
 }
 
-/// Signs a deliberately altered fixture body using the existing pinned test signer.
+/// Signs a deliberately altered fixture body with both halves using the existing pinned test signer.
 pub(super) fn resign(mut certificate: CatalogHeadCertificate) -> CatalogHeadCertificate {
-    certificate.signature = EnclaveKey::test_key().sign_digest(head_digest(&certificate.body).expect("fixture digest"));
+    let body = certificate.body.clone();
+    let signed = EnclaveKey::test_key()
+        .sign_stored(|pq_key_id| head_digest(&body, pq_key_id).expect("fixture digest"))
+        .expect("the fixture signs");
+    certificate.signature = signed.signature;
+    certificate.pq_public_key = signed.pq_public_key;
+    certificate.pq_signature = signed.pq_signature;
     certificate
 }
 

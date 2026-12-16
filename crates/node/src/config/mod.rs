@@ -301,10 +301,12 @@ pub struct SnapshotSection {
     pub interval: Duration,
     /// The largest signed cache file written or read.
     pub max_bytes: NonZeroUsize,
-    /// Enclave addresses verified through their attestation; recovery uses only a cache one of them
-    /// signed. Empty, caches are written but every start replays the whole log. Snapshots never
-    /// permit deleting a segment, and `engine replay` still audits the whole log.
-    pub trusted_signers: Vec<AccountId>,
+    /// Enclave identities verified through their attestation, each its address and its ML-DSA-65 key's
+    /// PQ key id (`{ address = "0x…", pq_key_id = "0x…" }`); recovery uses only a cache, history head
+    /// or catalog head one of them signed with both halves. Empty, caches are written but every start
+    /// replays the whole log. Snapshots never permit deleting a segment, and `engine replay` still
+    /// audits the whole log.
+    pub trusted_signers: Vec<crate::tee::SignerPair>,
 }
 
 impl NodeConfig {

@@ -176,7 +176,7 @@ fn scan(cfg: &SnapshotSection, domain: CheckpointDomain, payloads: &Payloads) ->
             .get("signature")
             .and_then(|value| value.as_str())
             .and_then(|value| value.parse::<engine_core::eip712::Signature>().ok());
-        if named.is_none_or(|signer| !cfg.trusted_signers.iter().any(|trusted| trusted.0 == signer))
+        if named.is_none_or(|signer| !cfg.trusted_signers.iter().any(|trusted| trusted.address.0 == signer))
             || signature.is_none()
         {
             continue;

@@ -196,7 +196,7 @@ async fn run() {
     let workers = env("RECOVERY_REPLAY_WORKERS", cores);
     println!("RECOVERY replay_workers={workers}");
     let workers = ReplayWorkers::from(workers);
-    let cfg = node_config(&run, interval, (signer, workers));
+    let cfg = node_config(&run, interval, (&key, workers));
     let log = cfg.node.log_dir.clone();
     let mut paired = Paired::start(base.engine(), &cfg, key.clone()).expect("the node takes over the book");
     let node = &mut paired.node;

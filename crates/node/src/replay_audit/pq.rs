@@ -9,7 +9,8 @@
 //! need, then checking each entry as it reads it, so it holds no entry past its check. An entry an
 //! epoch with a key requires a half of fails without one, and one whose half fails under every key it may be
 //! signed under, all held, fails, naming its seq; one whose key the replay does not hold is counted unchecked,
-//! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone.
+//! and one in an epoch with no PQ key, as a promotion begins, is ECDSA alone. The daily snapshots a replay in ranges
+//! went on from are checked against the same epochs, whatever key the replay holds (`snapshots`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -26,6 +27,10 @@ use tracing::debug;
 
 use crate::checkpoints::{APPROVAL_PAGE_SIZE, CheckpointChain, Observation, View};
 use crate::log::{self, Checkpoint, CheckpointDomain, LogEntry};
+
+mod snapshots;
+pub use snapshots::Snapshots;
+pub(super) use snapshots::check_snapshots;
 
 /// What the check found: the entries whose halves verify, those whose key the replay does not hold, those
 /// in epochs with no PQ key, and the newest checkpoint's verdict.

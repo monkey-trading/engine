@@ -30,6 +30,8 @@ pub struct Audited {
     pub ranges: usize,
     /// The daily snapshots that started no range, since the log does not hold the checkpoint each names.
     pub skipped: Vec<PathBuf>,
+    /// The daily snapshots the ranges started from, in log order.
+    pub snapshots: Vec<PathBuf>,
     /// The commands' cover by their signers' ML-DSA seals; a replay in ranges checks each range's seals apart and
     /// reports the last range's cover unchecked.
     pub coverage: crate::sequencer::Coverage,
@@ -47,6 +49,7 @@ impl From<Replayed> for Audited {
             pending: replayed.unsigned.len() + replayed.deferred.len(),
             ranges: 1,
             skipped: Vec::new(),
+            snapshots: Vec::new(),
             coverage: replayed.origin.coverage(),
         }
     }
@@ -73,7 +76,7 @@ pub(super) fn stitch(
     let mut deferred: Vec<(u64, AccountId, Fixed, u64)> = Vec::new();
     let (mut commands, mut checkpoints, mut anchored) = (0, 0, false);
     let (mut activations, mut checkpoint_signers) = (Vec::new(), BTreeSet::new());
-    let (mut last, mut ended, mut ledger) = (None, None, Vec::new());
+    let (mut last, mut ended, mut ledger, mut snapshots) = (None, None, Vec::new(), Vec::new());
     for (at, result) in results.into_iter().enumerate() {
         let RangeReplayed { replayed, refs, anchored: held, start, file, end } = match result {
             Ok(replayed) => replayed,
@@ -101,6 +104,7 @@ pub(super) fn stitch(
                 .map_or(String::new(), |file| format!(": daily snapshot {} does not match the log", file.display()))
         );
         ended = end;
+        snapshots.extend(file);
         if at == 0 {
             ledger = replayed.legacy_deposits.values().cloned().collect();
         }
@@ -148,6 +152,7 @@ pub(super) fn stitch(
         checkpoint_signers,
         ranges,
         skipped: Vec::new(),
+        snapshots,
     })
 }
 

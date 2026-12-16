@@ -1,6 +1,7 @@
 //! Read-only public-log audits using the vault's canonical finalized signer history.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -16,13 +17,29 @@ use crate::sequencer::replay::ranges::{Trust, replay_ranges};
 use crate::sequencer::{Identities, Replayed};
 
 mod pq;
-use pq::PqReport;
+use pq::{PqReport, Snapshots};
+
+/// What an audit checked of the ML-DSA halves against the vault's signer epochs, as `engine replay` prints it: the log's
+/// with a signer that names its ML-DSA key, and the daily snapshots' its ranges went on from, under custody.
+#[derive(Debug, Default)]
+pub struct PqChecks {
+    pub log: Option<PqReport>,
+    pub snapshots: Option<Snapshots>,
+}
 
 /// The independently authenticated finalized prefix used by one complete replay pass.
 #[derive(Debug)]
 struct AuditTrust {
     parent: CheckpointParent,
     authorities: SignerHistory,
+}
+
+impl fmt::Display for PqChecks {
+    /// Each report there is, a line each.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.log.iter().try_for_each(|log| writeln!(f, "{log}"))?;
+        self.snapshots.iter().try_for_each(|snapshots| writeln!(f, "{snapshots}"))
+    }
 }
 
 /// Verifies a public log against configured custody and an independently trusted current signer, its
@@ -211,11 +228,12 @@ fn checkpoint_candidates(
 /// `engine replay`'s replay of the log at `path` under the trust its flags give, `custody_config` with the
 /// pinned signer, else the attestations `verified`, else the pinned signer, or none, in `domain`: in ranges
 /// from a directory of daily snapshots, so many at once, or whole, its seals checked as `seals` says. With
-/// `custody_config` and a signer that names its ML-DSA key, the log's ML-DSA halves are then checked against the
-/// vault's signer epochs (`pq::check`).
+/// `custody_config`, the hybrid signatures of the daily snapshots its ranges went on from are then checked against the
+/// vault's signer epochs (`pq::check_snapshots`), and with a signer that names its ML-DSA key, the log's ML-DSA halves
+/// too (`pq::check`).
 /// Error cases:
 /// - the custody config cannot be loaded, or names no signer, or the replay fails
-/// - the ML-DSA check fails (see `pq::check`)
+/// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)
 pub fn audit(
     path: &Path,
     ranges: Option<(std::path::PathBuf, NonZeroUsize)>,
@@ -223,7 +241,7 @@ pub fn audit(
     custody_config: Option<std::path::PathBuf>,
     (signer, domain): (Option<(AccountId, crate::sequencer::Expected)>, Option<CheckpointDomain>),
     verified: &[crate::VerifiedAttestation],
-) -> anyhow::Result<(Audited, Option<PqReport>)> {
+) -> anyhow::Result<(Audited, PqChecks)> {
     let identities = identities(signer.clone(), verified);
     let pq_key = signer.as_ref().and_then(|(_, expected)| match expected {
         crate::sequencer::Expected::Key(key) => Some(key.clone()),
@@ -240,14 +258,13 @@ pub fn audit(
                 .block_on(replay_path_with_custody(path, &cfg, (signer, &identities), seals))
                 .map(Audited::from)?,
         };
+        let (chain, custody) = custody_chain(&cfg)?;
         // The alpha's classical signer, whose vault predates the pair, has no ML-DSA halves to check.
-        let pq = pq_key
-            .map(|key| {
-                let (chain, domain) = custody_chain(&cfg)?;
-                runtime.block_on(pq::check(path, &chain, domain, (signer, &key)))
-            })
+        let log = pq_key.map(|key| runtime.block_on(pq::check(path, &chain, custody, (signer, &key)))).transpose()?;
+        let snapshots = (!replayed.snapshots.is_empty())
+            .then(|| runtime.block_on(pq::check_snapshots(&chain, custody, &replayed.snapshots)))
             .transpose()?;
-        return Ok((replayed, pq));
+        return Ok((replayed, PqChecks { log, snapshots }));
     }
     if verified.len() > 1 {
         let attested = verified.iter().map(|v| v.enclave_address).collect();
@@ -262,14 +279,14 @@ pub fn audit(
             )
             .map(Audited::from),
         }
-        .map(|audited| (audited, None));
+        .map(|audited| (audited, PqChecks::default()));
     }
     let trusted = crate::reconcile_signer(signer, verified.first())?;
     match ranges {
         Some((dir, jobs)) => crate::replay_ranges_with_trust(path, &dir, domain, trusted, jobs),
         None => crate::sequencer::replay_path_expecting(path, domain, trusted, seals, &identities).map(Audited::from),
     }
-    .map(|audited| (audited, None))
+    .map(|audited| (audited, PqChecks::default()))
 }
 
 /// `engine replay`'s `--signer`, with the ML-DSA key its flags name: `--pq-key`'s, none with `--classical-only`, or,

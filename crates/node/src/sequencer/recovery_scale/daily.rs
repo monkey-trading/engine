@@ -1,8 +1,10 @@
 //! Daily snapshots on a log of launch flow across a UTC midnight, published by the node that writes the log,
-//! and the log's replay in ranges from them, which `scripts/dev-daily-snapshots.sh` runs: the ranges replay
-//! to what the whole log replays to, under a pinned and an attested signer, a snapshot past the log's last
-//! checkpoint or of a checkpoint the log does not hold starts no range, a snapshot whose resting-order index
-//! lost an order replays the same, and one whose state the log's signed root does not vouch for is refused.
+//! and the log's replay in ranges from them, which `scripts/dev-daily-snapshots.sh` runs: each snapshot verifies on
+//! both halves under the node's pair, and a start passes over one whose ML-DSA signature was altered, paged as Warning
+//! `snapshot_start_refused`; the ranges replay to what the whole log replays to, under a pinned and an attested
+//! signer, a snapshot past the log's last checkpoint or of a checkpoint the log does not hold starts no range, a
+//! snapshot whose resting-order index lost an order replays the same, and one whose state the log's signed root does
+//! not vouch for is refused.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -14,15 +16,16 @@ use engine_core::types::AccountId;
 
 use crate::clock::Clock;
 use crate::common::launch_book::{NamedCounts, build};
-use crate::daily_snapshots;
+use crate::daily_snapshots::{self, Bounds, NoRoots, snapshot_start_against};
 use crate::log::SealChecks;
 use crate::sequencer::recovery_scale::flow::{Flow, Node};
 use crate::sequencer::recovery_scale::orders::Traders;
+use crate::sequencer::recovery_scale::restart::DOMAIN;
 use crate::sequencer::recovery_scale::{Base, mix};
 use crate::sequencer::replay::ranges::{Trust, replay_ranges_from};
 use crate::sequencer::replay::{Audited, replay_path_from};
-use crate::tee::EnclaveKey;
-use crate::test_support::scratch_dir;
+use crate::tee::{EnclaveKey, SignerPair};
+use crate::test_support::{capture_alerts, scratch_dir};
 
 /// A UTC day, and how long before midnight the flow starts and how long it runs.
 const DAY_MS: i64 = 86_400_000;
@@ -40,7 +43,7 @@ fn dev_scenario_daily_snapshots() {
     let run = scratch_dir("daily-snapshots");
     let (log, snapshots) = (run.join("log"), run.join("snapshots"));
     let key = Arc::new(EnclaveKey::generate());
-    let signer = AccountId(key.address());
+    let (signer, pair) = (AccountId(key.address()), key.pair());
 
     // The node publishes a snapshot at its first checkpoint, and at its first after midnight.
     let mut node = Node::publishing(base.engine(), &log, key, Some(&snapshots));
@@ -56,6 +59,26 @@ fn dev_scenario_daily_snapshots() {
     let days: Vec<i64> = listed.iter().map(|listing| daily_snapshots::day(listing.ts)).collect();
     assert_eq!(days[1], days[0] + 1, "the second snapshot is the next day's");
     assert!(listed[1].ts.rem_euclid(DAY_MS) < 60_000, "the second is at the first checkpoint past midnight");
+
+    // Each verifies on both halves under the node's pair, and a start takes the newest; with its ML-DSA signature
+    // altered, the start passes over it, paged, and takes the older one.
+    for listing in &listed {
+        let path = snapshots.join(&listing.file);
+        daily_snapshots::open_signed(&path, DOMAIN, pair).expect("each snapshot verifies under the node's pair");
+        println!("DAILY_SNAPSHOTS {} verifies on both halves under the node's pair", listing.file);
+    }
+    assert_eq!(start(&snapshots, &log, pair), Some(listed[1].seq), "a start takes the newest");
+    let later = snapshots.join(&listed[1].file);
+    let written = std::fs::read(&later).unwrap();
+    daily_snapshots::alter_pq_signature(&later, false);
+    let (guard, mut alerts) = capture_alerts();
+    assert_eq!(start(&snapshots, &log, pair), Some(listed[0].seq), "a start passes over the altered one");
+    let alert = alerts.try_recv().expect("the refusal is paged");
+    assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("snapshot_start_refused", "WARN"));
+    assert!(alert["message"].contains("ML-DSA"), "{alert:?}");
+    println!("DAILY_SNAPSHOTS a start passed over {} with its ML-DSA signature altered", listed[1].file);
+    drop(guard);
+    std::fs::write(&later, &written).unwrap();
 
     // The ranges replay to what the whole log replays to.
     let whole = Audited::from(replay_path_from(base.engine(), &log, signer, SealChecks::RunEnds).expect("whole"));
@@ -76,8 +99,6 @@ fn dev_scenario_daily_snapshots() {
 
     // A snapshot whose index of resting orders lost an order still replays the same: the order's leaf
     // holds it, and the index is rebuilt from the orders.
-    let later = snapshots.join(&listed[1].file);
-    let written = std::fs::read(&later).unwrap();
     edit(&later, &written, |snapshot| {
         let markets = snapshot["engine"]["markets"].as_object_mut().unwrap();
         let resting = markets.values_mut().find_map(|market| {
@@ -109,6 +130,16 @@ fn dev_scenario_daily_snapshots() {
 }
 
 // ── Helpers ──
+
+/// The seq of the daily snapshot in `snapshots` a start of the log in `log` takes under `pair`, with no vault.
+fn start(snapshots: &Path, log: &Path, pair: SignerPair) -> Option<u64> {
+    let bounds = Bounds { finalized: u64::MAX, before: None, keep_from: None };
+    let signers = [pair.address].into();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let started =
+        runtime.block_on(snapshot_start_against(None, (snapshots, log), (DOMAIN, &signers), bounds, &NoRoots(pair)));
+    started.map(|signed| signed.snapshot.offset.seq)
+}
 
 /// The log in `log`, written from `base`, replayed in ranges from the daily snapshots in `snapshots`, two
 /// at once, under `signer`.

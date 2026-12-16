@@ -100,7 +100,7 @@ async fn a_takeover_finalizes_a_copy_from_a_snapshot_without_its_segments_before
         trusted(),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, Some(EnclaveKey::test_key().pair()))].into()),
         chain(&dir, &listed),
     )
     .await
@@ -141,7 +141,7 @@ async fn a_pq_key_id_standby_takes_over_from_a_snapshot_in_the_middle_of_a_segme
         (DOMAIN, (signers(), key_id()), Default::default()),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, Some(EnclaveKey::test_key().pair()))].into()),
         chain(&dir, &listed),
     )
     .await
@@ -182,7 +182,7 @@ async fn a_takeover_refuses_from_a_snapshot_a_refreshed_segment_the_whole_replay
         trusted(),
         &origins,
         copy,
-        (&takeover, Default::default()),
+        (&takeover, [(takeover.seq, Some(EnclaveKey::test_key().pair()))].into()),
         chain(&dir, &listed),
     )
     .await
@@ -203,14 +203,42 @@ async fn a_copy_takes_a_snapshot_by_the_signer_the_vault_accepted_at_its_seq() {
     let (operator, snapshots, listed) = logged("backfill-snapshot-rotated").await;
     let dir = archive_of(&operator, "backfill-snapshot-rotated-copy");
     remove_segments_before(&dir, listed.seq);
-    let rotated = Finalized { signer: AccountId(EnclaveKey::generate().address()), ..finalized(&operator) };
+    let rotated = Finalized { signer: Some(EnclaveKey::generate().pair()), ..finalized(&operator) };
     let (signers, snapshots) = (signers(), Some(snapshots.as_path()));
     let refused = copy_start(snapshots, &dir, (DOMAIN, &signers), Some(&rotated)).await;
     assert!(refused.is_none(), "a snapshot by a key other than the finalized checkpoint's");
-    let accepted = Finalized { accepted: [(listed.seq, signer())].into(), ..rotated };
+    let accepted = Finalized { accepted: [(listed.seq, Some(EnclaveKey::test_key().pair()))].into(), ..rotated };
     let taken = copy_start(snapshots, &dir, (DOMAIN, &signers), Some(&accepted)).await;
     let taken = taken.map(|signed| signed.snapshot.offset.seq);
     assert_eq!(taken, Some(listed.seq), "the snapshot by the key the vault accepted at its seq");
+}
+
+/// A copy start whose pair the vault's reads left unknown takes no snapshot, paged: with the finalized checkpoint's pair
+/// unread and none accepted at the snapshot's seq, with the PQ key id of the epoch the vault took the snapshot's
+/// checkpoint under unread, and at a takeover whose own seq the vault's reads left out.
+#[tokio::test]
+async fn a_copy_takes_no_snapshot_whose_pair_the_vault_reads_leave_unknown() {
+    let (operator, snapshots, listed) = logged("backfill-snapshot-unread").await;
+    let dir = archive_of(&operator, "backfill-snapshot-unread-copy");
+    remove_segments_before(&dir, listed.seq);
+    let (signers, snapshots) = (signers(), Some(snapshots.as_path()));
+    let unread = Finalized { signer: None, ..finalized(&operator) };
+    let epoch_unread = Finalized { accepted: [(listed.seq, None)].into(), ..finalized(&operator) };
+    let last = finalized(&operator);
+    let takeover = Takeover { seq: last.seq, root: last.root.clone(), signer: signer() };
+    let over = Finalized::over(&takeover, [(listed.seq - 1, Some(EnclaveKey::test_key().pair()))].into());
+    assert_eq!(over.signer, None, "a takeover whose own seq the reads left out has no pair");
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    for (case, finalized, said) in [
+        ("the finalized pair unread", unread, "the finalized checkpoint's PQ key id is unread"),
+        ("its epoch's id unread", epoch_unread, "the epoch the vault took its checkpoint under is unread"),
+        ("a takeover's pair unread", over, "the finalized checkpoint's PQ key id is unread"),
+    ] {
+        assert!(copy_start(snapshots, &dir, (DOMAIN, &signers), Some(&finalized)).await.is_none(), "{case}");
+        let alert = alerts.try_recv().unwrap_or_else(|_| panic!("{case}: nothing paged"));
+        assert_eq!(alert["alert"].as_str(), "snapshot_start_refused", "{case}");
+        assert!(alert["message"].contains(said), "{case}: {alert:?}");
+    }
 }
 
 // ── Helpers ──
@@ -257,7 +285,8 @@ fn finalized(operator: &Path) -> Finalized {
         _ => None,
     });
     let last = last.expect("the log holds a checkpoint");
-    let signer = last.signer.parse().expect("the checkpoint's signer");
+    let address = last.signer.parse().expect("the checkpoint's signer");
+    let signer = Some(crate::tee::SignerPair { address, ..EnclaveKey::test_key().pair() });
     Finalized { seq: last.seq, root: last.root, signer, accepted: Default::default() }
 }
 

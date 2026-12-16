@@ -266,12 +266,13 @@ fn resign(path: &std::path::Path, cfg: &NodeConfig, alter: impl FnOnce(&mut serd
     let domain =
         crate::log::CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse().unwrap() };
     let signing = Signing { key: Arc::new(EnclaveKey::test_key()), domain };
-    let signature = signing.sign(parts.offset, parts.checkpoint.root.parse().unwrap(), covered);
+    let signed = signing.sign(parts.offset, parts.checkpoint.root.parse().unwrap(), covered).unwrap();
+    let (signature, pq_public_key, pq_signature) = (signed.signature, signed.pq_public_key, signed.pq_signature);
     let (offset, checkpoint) =
         (serde_json::to_string(&parts.offset).unwrap(), serde_json::to_string(&parts.checkpoint).unwrap());
     let state = hex::encode(covered.state);
     let text = format!(
-        r#"{{"schema":{},"offset":{offset},"checkpoint":{checkpoint},"engine":{engine},"state":"{state}","carried":{carried},"history":{history},"signature":"{signature}"}}"#,
+        r#"{{"schema":{},"offset":{offset},"checkpoint":{checkpoint},"engine":{engine},"state":"{state}","carried":{carried},"history":{history},"signature":"{signature}","pq_public_key":"{pq_public_key}","pq_signature":"{pq_signature}"}}"#,
         crate::daily_snapshots::SCHEMA
     );
     std::fs::write(path, text).unwrap();

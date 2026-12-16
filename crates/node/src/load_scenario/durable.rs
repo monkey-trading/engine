@@ -56,7 +56,7 @@ impl Durable {
     /// in `run/log`, its caches, with the history index they pair with, in `run/snapshots`.
     pub(super) fn new(run: &Path, interval: Duration) -> Self {
         let key = Arc::new(EnclaveKey::generate());
-        let cfg = node_config(run, interval, (AccountId(key.address()), ReplayWorkers::available()));
+        let cfg = node_config(run, interval, (&key, ReplayWorkers::available()));
         Durable { cfg, key, finalized: Arc::default(), archived: None }
     }
 
@@ -289,7 +289,8 @@ async fn read_launch_log(
     let daily = durable.daily_snapshots().context("[daily_snapshots]")?;
     let bounds = Bounds { finalized: parent.seq, before: None, keep_from: None };
     let signers = BTreeSet::from([signer]);
-    let mut start = snapshot_start_against(None, (daily, log_dir), (domain, &signers), bounds, &NoRoots)
+    let roots = NoRoots(durable.key.pair());
+    let mut start = snapshot_start_against(None, (daily, log_dir), (domain, &signers), bounds, &roots)
         .await
         .context("no daily snapshot serves the start")?;
     match crate::daily_snapshots::History::read(start.snapshot.history.take().as_deref()).stats {

@@ -63,7 +63,7 @@ impl Plan {
     /// - verified allocation, same-prefix migration, retained pins or catalog owner activation fails
     pub(crate) fn activate(self, mut log: ReplayedLog, key: Arc<EnclaveKey>) -> Result<(ReplayedLog, super::History)> {
         let mut producer = self.snapshots.clone();
-        let current_signer = engine_core::types::AccountId(key.address());
+        let current_signer = key.pair();
         if !producer.trusted_signers.contains(&current_signer) {
             producer.trusted_signers.push(current_signer);
         }

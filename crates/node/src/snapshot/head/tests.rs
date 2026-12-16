@@ -93,6 +93,35 @@ fn head_preflight_is_readonly_and_other_publication_groups_are_preserved() {
     assert_eq!(fs::read(&foreign).unwrap(), before[&foreign]);
 }
 
+/// A node upgraded over the heads an earlier release signed with ECDSA alone, which no longer verify, numbers its first
+/// head past them, so retention keeps it and a start finds it; each earlier head is rejected, not read.
+#[test]
+fn a_head_after_an_upgrade_is_numbered_past_the_earlier_releases_heads_and_kept() {
+    let (cfg, domain, id, store, key) = fixture("history-head-upgrade");
+    let mut index = Index::empty(store.clone(), id.history_namespace(), 1000).unwrap();
+    index.ingest(tick(0)).unwrap();
+    let first = write(&cfg, domain, id, &store, index.head(), &key).unwrap();
+    let genuine: serde_json::Value =
+        serde_json::from_slice(&fs::read(cfg.dir.join(name(first.publication))).unwrap()).unwrap();
+    let payload = genuine["payload"].as_str().unwrap().to_owned();
+    for publication in [499, 500] {
+        let mut hash = Keccak256::new();
+        hash.update(b"engine.history.head.v1");
+        hash.update(domain.chain_id.to_be_bytes());
+        hash.update(domain.vault.0);
+        hash.update(payload.as_bytes());
+        let earlier = serde_json::json!({ "payload": payload, "signature": key.sign_digest(hash.finalize().into()) });
+        fs::write(cfg.dir.join(name(publication)), serde_json::to_vec(&earlier).unwrap()).unwrap();
+    }
+    index.ingest(tick(1)).unwrap();
+    let next = write(&cfg, domain, id, &store, index.head(), &key).unwrap();
+    assert_eq!(next.publication, 501, "numbered past the earlier release's heads");
+    let newest = candidates_readonly(&cfg).unwrap().remove(0);
+    assert_eq!(newest, cfg.dir.join(name(501)), "retention keeps it");
+    assert_eq!(read(&cfg, &newest, domain).unwrap().head, next.head, "a start finds it");
+    assert!(read(&cfg, &cfg.dir.join(name(500)), domain).is_err(), "an earlier release's head is rejected");
+}
+
 /// The source carries no account events; the real engine and index still consume every command.
 fn tick(seq: u64) -> CommandEntry {
     CommandEntry {
@@ -109,7 +138,7 @@ fn fixture(label: &str) -> (SnapshotSection, CheckpointDomain, StoreId, Store, E
         retain: NonZeroUsize::new(3).unwrap(),
         interval: std::time::Duration::ZERO,
         max_bytes: NonZeroUsize::new(16 * 1024 * 1024).unwrap(),
-        trusted_signers: vec![AccountId(key.address())],
+        trusted_signers: vec![key.pair()],
     };
     fs::create_dir_all(&cfg.dir).unwrap();
     let id = StoreId([0x7a; 32]);

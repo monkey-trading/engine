@@ -381,7 +381,7 @@ fn main() -> anyhow::Result<()> {
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
             println!("{}", replayed.coverage);
-            pq.iter().for_each(|pq| println!("{pq}"));
+            print!("{pq}");
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);
             }

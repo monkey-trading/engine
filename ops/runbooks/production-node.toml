@@ -510,7 +510,7 @@ interval = "5m" # OWNER: keep [snapshots] once the authenticated history index k
 max_bytes = 2147483648
 # Unpinned, every start replays the whole log and also rebuilds the history index from it, so a
 # first release, which creates the enclave key, leaves [snapshots] out (deploy-and-rollback.md).
-trusted_signers = [] # REPLACE: the enclave address the running release attests
+trusted_signers = [] # REPLACE: [{ address = "0x…", pq_key_id = "0x…" }], the enclave address and ML-DSA key id the running release attests
 
 # The engine's state at the first checkpoint the node writes on each UTC day, served beside the archive at
 # /v1/archive/snapshots/, from which `engine replay --snapshots` replays the log's days in parallel.

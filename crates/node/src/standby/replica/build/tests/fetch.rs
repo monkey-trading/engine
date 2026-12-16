@@ -26,7 +26,8 @@ async fn the_newest_snapshot_that_passes_is_fetched_and_a_refused_one_removed() 
     let client = crate::standby::archive::archive_client(false).unwrap();
     let (_guard, mut alerts) = capture_alerts();
     let origins = [serve(&origin).await];
-    let signed = snapshot_start(&client, &origins, (&member, &dir), DOMAIN, &[signer()].into(), (u64::MAX, None)).await;
+    let signed =
+        snapshot_start(&client, &origins, (&member, &dir), DOMAIN, recorded().key.pair(), (u64::MAX, None)).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(older));
     let alert = alerts.try_recv().expect("the refusal is paged");
     assert_eq!(
@@ -39,9 +40,9 @@ async fn the_newest_snapshot_that_passes_is_fetched_and_a_refused_one_removed() 
         std::fs::read_dir(&member).unwrap().filter(|file| file.as_ref().unwrap().path() != member.join(MANIFEST));
     assert_eq!(files.count(), 1, "the refused one's file is removed");
 
-    let (unreachable, empty, signers) =
-        (["http://127.0.0.1:1".to_owned()], scratch_dir("build-none"), [signer()].into());
-    let none = snapshot_start(&client, &unreachable, (&empty, &dir), DOMAIN, &signers, (u64::MAX, None));
+    let (unreachable, empty, signer) =
+        (["http://127.0.0.1:1".to_owned()], scratch_dir("build-none"), recorded().key.pair());
+    let none = snapshot_start(&client, &unreachable, (&empty, &dir), DOMAIN, signer, (u64::MAX, None));
     assert!(none.await.is_none());
     let alert = alerts.try_recv().expect("the silence is paged");
     assert!(alert["message"].contains("no origin's daily snapshot manifest could be read"), "{alert:?}");
@@ -71,11 +72,11 @@ async fn a_snapshot_from_the_in_office_members_turns_is_not_taken() {
     let offset = Offset { seq: newer.seq, index: newer.index };
     publish_now(&origin, Job::bare(offset, checkpoint, newer.ts, engine, recorded())).unwrap();
     let (client, origins) = (crate::standby::archive::archive_client(false).unwrap(), [serve(&origin).await]);
-    let (signers, bounds) = ([signer()].into(), (u64::MAX, Some(turns_began)));
+    let (signer, bounds) = (recorded().key.pair(), (u64::MAX, Some(turns_began)));
     let (_guard, mut alerts) = capture_alerts();
 
     let member = scratch_dir("build-snapshot-turns-member");
-    let signed = snapshot_start(&client, &origins, (&member, &dir), DOMAIN, &signers, bounds).await;
+    let signed = snapshot_start(&client, &origins, (&member, &dir), DOMAIN, signer, bounds).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(older), "the one before the turns");
     let alert = alerts.try_recv().expect("the refusal is paged");
     assert!(alert["message"].contains("from the turns of the member in office"), "{alert:?}");
@@ -93,7 +94,7 @@ async fn a_snapshot_from_the_in_office_members_turns_is_not_taken() {
     damaged["engine"]["accounts"].as_object_mut().unwrap().clear();
     write_snapshot(&held.join(&kept.file), &damaged);
     write_listings(&held, std::slice::from_ref(&kept));
-    let signed = snapshot_start(&client, &origins, (&held, &dir), DOMAIN, &signers, bounds).await;
+    let signed = snapshot_start(&client, &origins, (&held, &dir), DOMAIN, signer, bounds).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(older), "the origin's copy of the older one");
     let alert = alerts.try_recv().expect("the held one's refusal is paged");
     assert!(alert["message"].contains("signature"), "{alert:?}");
@@ -120,7 +121,8 @@ async fn a_refused_origins_snapshot_gives_way_to_the_next_origins_at_its_offset(
     let client = crate::standby::archive::archive_client(false).unwrap();
     let origins = [serve(&mirror).await, serve(&origin).await];
     let (_guard, mut alerts) = capture_alerts();
-    let signed = snapshot_start(&client, &origins, (&member, &dir), DOMAIN, &[signer()].into(), (u64::MAX, None)).await;
+    let signed =
+        snapshot_start(&client, &origins, (&member, &dir), DOMAIN, recorded().key.pair(), (u64::MAX, None)).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(newer), "the newest, from the operator");
     let alert = alerts.try_recv().expect("the mirror's refusal is paged");
     assert_eq!(
@@ -146,12 +148,12 @@ async fn a_listed_snapshot_the_host_no_longer_holds_is_passed_over_unpaged() {
     let listed = read_manifest(&origin).unwrap();
     std::fs::copy(origin.join(&listed[0].file), held.join(&listed[0].file)).unwrap();
     write_listings(&held, &listed);
-    let (client, signers) = (crate::standby::archive::archive_client(false).unwrap(), [signer()].into());
+    let (client, signer) = (crate::standby::archive::archive_client(false).unwrap(), recorded().key.pair());
     let (_guard, mut alerts) = capture_alerts();
-    let signed = snapshot_start(&client, &[], (&held, &dir), DOMAIN, &signers, (u64::MAX, None)).await;
+    let signed = snapshot_start(&client, &[], (&held, &dir), DOMAIN, signer, (u64::MAX, None)).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(older), "the newest the host holds");
     assert!(alerts.try_recv().is_err(), "the one it no longer holds is not paged");
     let origins = [serve(&origin).await];
-    let signed = snapshot_start(&client, &origins, (&held, &dir), DOMAIN, &signers, (u64::MAX, None)).await;
+    let signed = snapshot_start(&client, &origins, (&held, &dir), DOMAIN, signer, (u64::MAX, None)).await;
     assert_eq!(signed.map(|signed| signed.snapshot.offset.seq), Some(newer), "an origin's copy of it");
 }

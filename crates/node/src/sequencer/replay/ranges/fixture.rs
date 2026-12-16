@@ -65,7 +65,8 @@ pub(crate) fn without_carried(file: &Path) {
     let mut snapshot: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let object = snapshot.as_object_mut().unwrap();
     object.insert("schema".into(), 2.into());
-    object.remove("carried");
-    object.remove("history");
+    for field in ["carried", "history", "pq_public_key", "pq_signature"] {
+        object.remove(field);
+    }
     std::fs::write(file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
 }

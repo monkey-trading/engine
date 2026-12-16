@@ -182,7 +182,7 @@ pub(super) fn retained_roots(cfg: &SnapshotSection, id: StoreId, domain: Checkpo
 }
 
 pub(crate) fn trust(cfg: &SnapshotSection, domain: CatalogDomain) -> CatalogTrust {
-    CatalogTrust { domain, signers: cfg.trusted_signers.iter().map(|signer| signer.0).collect::<BTreeSet<_>>() }
+    CatalogTrust { domain, signers: cfg.trusted_signers.iter().copied().collect::<BTreeSet<_>>() }
 }
 
 pub(super) fn read_one(

@@ -90,7 +90,7 @@ async fn a_posted_head_older_than_the_snapshots_links_reads_its_segments_back_fr
     let domain = crate::log::CheckpointDomain { chain_id: written.cfg.custody.chain_id, vault };
     let signers = [engine_core::types::AccountId(written.key.address())].into();
     let bounds = crate::daily_snapshots::Bounds { finalized: u64::MAX, before: None, keep_from: None };
-    let roots = &crate::daily_snapshots::NoRoots;
+    let roots = &crate::daily_snapshots::NoRoots(written.key.pair());
     let mut start =
         crate::daily_snapshots::snapshot_start_against(None, (&daily, &dir), (domain, &signers), bounds, roots)
             .await

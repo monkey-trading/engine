@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine_core::types::AccountId;
 use tokio::time::timeout;
 
 use crate::common::launch_book::{NamedCounts, build};
@@ -41,7 +40,7 @@ fn final_capture_bench() {
     let traders = Traders::new(std::mem::take(&mut book.named.openers), &engine);
     drop((book, engine));
     let key = Arc::new(EnclaveKey::test_key());
-    let cfg = node_config(&dir, interval, (AccountId(key.address()), ReplayWorkers::available()));
+    let cfg = node_config(&dir, interval, (&key, ReplayWorkers::available()));
     let section = cfg.snapshots.clone().expect("[snapshots]");
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     runtime.block_on(async {

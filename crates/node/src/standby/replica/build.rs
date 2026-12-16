@@ -137,7 +137,7 @@ impl Follower {
                 let snapshot = match first.take() {
                     Some(snapshot) => snapshot,
                     // A build after a cut reads the snapshot again, as it reads the copy again.
-                    None => open_signed(&path, domain, &signers)?.snapshot,
+                    None => open_signed(&path, domain, signer)?.snapshot,
                 };
                 let trust = (domain, signers.clone());
                 let (building, from) = Building::resume(snapshot, trust, records, (keep, posted), (dir, workers))?;
@@ -145,7 +145,8 @@ impl Follower {
             };
             match Self::open_with(copy, ids.clone(), &mut prepare, posted, observing) {
                 Ok(mut follower) => {
-                    info!(seq, snapshot = %path.display(), %signer, "built the replica from a daily snapshot");
+                    let (snapshot, address) = (path.display(), signer.address);
+                    info!(seq, %snapshot, signer = %address, "built the replica from a daily snapshot");
                     let (_, _, _, rows, ..) = records;
                     let now = follower.replica().engine().now();
                     follower.rows_before = rows.clone().and_then(|store| RowsBefore::start(dir, (seq, now), store));

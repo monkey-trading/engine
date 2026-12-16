@@ -16,7 +16,7 @@ pub(crate) mod pins;
 mod references;
 pub(crate) mod sealing;
 mod signature;
-use signature::{digest, sign};
+use signature::sign;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
 use engine_core::Engine;
-use engine_core::eip712::{self, B256, Signature};
 use engine_core::types::AccountId;
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::warn;
@@ -32,7 +31,7 @@ use tracing::warn;
 use crate::config::SnapshotSection;
 use crate::log::{Checkpoint, Offset};
 use crate::paced::Paced;
-use crate::tee::EnclaveKey;
+use crate::tee::{EnclaveKey, StoredSignature};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +58,8 @@ pub(crate) struct Snapshot {
 struct Envelope {
     payload: String,
     signature: String,
+    pq_public_key: String,
+    pq_signature: String,
 }
 
 /// Atomically publishes a synced cache after its checkpoint is synced, then prunes older caches.
@@ -81,11 +82,13 @@ pub(crate) fn prepare(cfg: &SnapshotSection, prune: &mut impl Prune) -> anyhow::
 /// Encodes, signs and syncs a cache's staging file. Inventory ignores staging names and only this
 /// owner stages caches, so this runs outside the lifecycle lock; `prepare` runs first.
 /// Error cases:
-/// - encoding, the size limit, or the staging write or sync fails
+/// - encoding, signing, the size limit, or the staging write or sync fails
 pub(crate) fn stage(cfg: &SnapshotSection, snapshot: &Snapshot, key: &EnclaveKey) -> anyhow::Result<Staged> {
     let payload = serde_json::to_string(snapshot).context("encoding snapshot")?;
-    let signature = sign(key, snapshot.chain_id, snapshot.vault, &payload);
-    let bytes = serde_json::to_vec(&Envelope { payload, signature }).context("encoding snapshot envelope")?;
+    let StoredSignature { signature, pq_public_key, pq_signature } =
+        sign(key, snapshot.chain_id, snapshot.vault, &payload)?;
+    let envelope = Envelope { payload, signature, pq_public_key, pq_signature };
+    let bytes = serde_json::to_vec(&envelope).context("encoding snapshot envelope")?;
     ensure!(bytes.len() <= cfg.max_bytes.get(), "snapshot exceeds snapshots.max_bytes");
     fs::create_dir_all(&cfg.dir).context("creating snapshot directory")?;
     Staged::create(cfg.dir.join(name(snapshot.offset)), cfg.retain.get(), is_snapshot_name, |file| {
@@ -435,12 +438,12 @@ pub(super) fn verified_payload(
     let mut bytes = Vec::new();
     File::open(path)?.take((cfg.max_bytes.get() as u64).saturating_add(1)).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= cfg.max_bytes.get(), "snapshot exceeds snapshots.max_bytes");
-    let envelope: Envelope = serde_json::from_slice(&bytes).context("decoding snapshot envelope")?;
-    let signature: Signature = envelope.signature.parse().context("snapshot signature")?;
-    let signer = eip712::recover(&B256::from(digest(chain_id, vault, envelope.payload.as_bytes())), &signature)
-        .context("invalid snapshot signature")?;
-    ensure!(cfg.trusted_signers.contains(&signer), "snapshot signer is not independently trusted");
-    Ok((envelope.payload, signer))
+    let Envelope { payload, signature, pq_public_key, pq_signature } =
+        serde_json::from_slice(&bytes).context("decoding snapshot envelope")?;
+    let signed = StoredSignature { signature, pq_public_key, pq_signature };
+    let pin = signature::verify(&cfg.trusted_signers, (chain_id, vault), &payload, &signed)
+        .context("snapshot signer is not independently trusted on both halves")?;
+    Ok((payload, pin.address))
 }
 
 /// Checks authenticated metadata without interpreting engine bytes as recovered state.

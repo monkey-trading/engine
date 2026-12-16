@@ -28,7 +28,9 @@ tick = "250ms"
 # stopped), from which the node rebuilds the history index.
 auth = "none"
 
-# Recovery caches are optional. Pin an enclave address only after verifying its attestation.
+# Recovery caches are optional. Pin an enclave's pair, `{ address = "0x…", pq_key_id = "0x…" }`, only
+# after verifying its attestation, which names both; a cache counts only when both halves of its
+# signature verify under a pin.
 # Only caches the current attested key signed are used; a start under a new key fails closed until
 # the key persists across restarts. Empty pins use full replay. A cache is captured every interval
 # of sequenced time ("0s" takes every checkpoint), and at shutdown.

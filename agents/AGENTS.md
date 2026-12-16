@@ -521,7 +521,11 @@ an index: load only the rule whose hint matches the current action.
   `/v1/stats/series` (with, from the rollover's derived rows, each market's net `financing` by bucket, `stats/record.rs`), each stating where its data begins (`stats::bench` measures the scan at 100k accounts),
   dated benchmark ingestion (`benchmarks/` and the separate `admin/benchmark_feed.rs` signing worker
   with bounded durable schedule watches in `admin/benchmark_watch.rs` and `api/benchmark_schedule.rs`),
-  optional checkpoint snapshots authenticated by pinned attested signers for suffix recovery, one due
+  optional checkpoint snapshots authenticated by pinned attested signers for suffix recovery (`[snapshots]
+  trusted_signers`, each an enclave's `{ address, pq_key_id }`: each cache, history head and catalog head signed on
+  both halves under a tag naming the signer's PQ key id, `engine.snapshot.v4`, `engine.history.head.v2` and
+  `engine.catalog.head.v4`, carrying its ML-DSA key, and taken only under a pin, `tee/stored.rs`'s `verify_pinned`,
+  so one signed with ECDSA alone is rejected and the start replays whole), one due
   every `[snapshots] interval` of sequenced time and at shutdown, the sequencer sealing the catalog and
   staging the stats worker's encode of its copy (`sequencer/snapshots.rs`), each paired with the newest
   history head the history owner has indexed at or before its checkpoint, which it signs as it stores the
@@ -545,10 +549,11 @@ an index: load only the rule whose hint matches the current action.
   seeded from the replay a start ends with), and the history
   anchors (`daily_snapshots/history.rs`: the dashboard record at the checkpoint, and the marks cache's chain anchors, as
   the marks task's frozen copy of the cache at the checkpoint holds them, with a Merkle-Patricia root over the copy's
-  rows, read back under the key that wrote them, `history/marks/store/frozen/`); each signed by
-  the enclave key over the deployment, its checkpoint's offset and root and the SHA-256s of the engine's encoding, the
-  replay state and the anchors as written (`daily_snapshots/signature.rs`, schema 3 in the file, the manifest line
-  unchanged, schemas 1 and 2 still read by ranges and passed over by starts); served at
+  rows, read back under the key that wrote them, `history/marks/store/frozen/`); each signed on both halves of the
+  enclave's hybrid identity over the deployment, its checkpoint's offset and root, the SHA-256s of the engine's encoding,
+  the replay state and the anchors as written and its ML-DSA key's PQ key id, `engine.daily-snapshot.v3`, carrying the
+  key (`daily_snapshots/signature.rs` over `tee/stored.rs`, schema 4 in the file, the manifest line unchanged, schema 3,
+  ECDSA alone, and schemas 1 and 2 still read by ranges and passed over by starts); served at
   `/v1/archive/snapshots/{file}`, two checks at once apart from the stream's backfills, Warning
   `daily_snapshot_unreadable`, `api/archive.rs`; with `[archive]`, `daily_snapshots/upload.rs` puts each into the bucket
   as it is published, create-only, the file as written at `snapshots/<chain id>/<vault>/<file>` (`daily_snapshots/bucket.rs`),
@@ -566,17 +571,21 @@ an index: load only the rule whose hint matches the current action.
   (`Engine::rebuild_resting`) and whose root, computed over every key, must be the checkpoint's, through the
   checkpoint the next starts from; a pass over their results in log order requires each range to start at the
   checkpoint entry and from the state, by the SHA-256 of its whole encoding, the one before ends in; when the
-  directory holds a schema-3 snapshot, only those split the log, and each such range goes on from its snapshot's replay
+  directory holds a snapshot of schema 3 or 4, only those split the log, and each such range goes on from its snapshot's replay
   state as an ordinary replay, the pass requiring that state to be the one the range before ends with
   (`Carried::digest`), and otherwise it resolves the typed payouts' checkpoints, deferred approvals and custody
   finality activations' legacy credits an entry names before its range, and adds up the counts, signers and
   activations; only the last range keeps its engine, a snapshot
   past the log's last checkpoint, or of a checkpoint the log does not hold, starts no range, and with
   `--custody-config` none starts after the vault's finalized checkpoint, whose checkpoints to ask the vault about come
-  from a scan of the log's segments, one per core at a time, that parses only what are not commands (`log/scan.rs`);
+  from a scan of the log's segments, one per core at a time, that parses only what are not commands (`log/scan.rs`),
+  and each schema-4 snapshot a range went on from checked against the vault's epoch pairs for its checkpoint, whatever
+  key `--signer` names, as the log's ML-DSA halves are (`replay_audit/pq/snapshots.rs`);
   `sequencer/recovery_scale/daily.rs` is its dev scenario), and the start from the newest usable daily snapshot
   and the log after it (`node/recovery/snapshot.rs`, `daily_snapshots/start.rs`, `Replay::replay_after` in
-  `sequencer/replay/resumed.rs`: schema 3, signed by its checkpoint's vault-recorded signer, at or before the vault's
+  `sequencer/replay/resumed.rs`: schema 4, signed on both halves by the pair the vault records for its checkpoint, its
+  signer and the PQ key id of the epoch it took it under, none taken in an epoch a promotion began, whose id is zero
+  (`daily_snapshots/vault.rs`, `AcceptedRoots::signer_at`; the node's own pair under mock custody), at or before the vault's
   finalized checkpoint with the vault's root there, its checkpoint held by the local log; the three newest tried,
   Warning `snapshot_start_refused` for each refused, a whole replay with none, or once the chosen one's root or carried
   state does not check, `SnapshotRefused`), which a node's start, a member's
@@ -617,8 +626,9 @@ an index: load only the rule whose hint matches the current action.
   pair on aws-lc-rs from its seed, and the journal key, from which the marks cache's key derives;
   `sign_hybrid` signs both halves, the ML-DSA one hedged, and is the only caller of the classical
   primitives `crates/node/clippy.toml` allows, each other site's `#[expect]` naming the feature that
-  makes it hybrid and the crate's tests exempt; `tee/ml_dsa_tests.rs` holds AWS-LC, RustCrypto and
-  libcrux to one key per seed and one verdict per signature), the enclave key lifecycle (`tee/keys.rs` and `tee/sealing.rs`: the signing
+  makes it hybrid and the crate's tests exempt; `tee/stored.rs` the hybrid signature over what the enclave stores
+  outside itself, `SignerPair`, `sign_stored`, `verify_stored` and `verify_pinned`; `tee/ml_dsa_tests.rs` holds AWS-LC,
+  RustCrypto and libcrux to one key per seed and one verdict per signature), the enclave key lifecycle (`tee/keys.rs` and `tee/sealing.rs`: the signing
   key, the ML-DSA-65 seed and journal key (`KeySet`, sealed as `engine.sealed-keys.v2`, format 2; keys a
   release from before them hands over are completed once as they arrive, `KeySet::complete_post_quantum`;
   `handover/key_set.rs`: a holder's challenge names key-set format 2, a request for the keys that names
@@ -721,7 +731,7 @@ an index: load only the rule whose hint matches the current action.
   began as the finalized schedule draws them at trusted time (`in_office_since`), the three newest tried in turn, a
   refused fetch removed and a refused held one giving way to an origin's (`daily_snapshots/fetch.rs`,
   `daily_snapshots/start.rs`, `node/member/turn/open.rs`), signed over its
-  state's bytes and the replay state it carries by that checkpoint's recorded signer, checked before either is decoded
+  state's bytes and the replay state it carries on both halves by the pair the vault records for that checkpoint, checked before either is decoded
   and before no `keep` seq: the replica goes on from the snapshot's engine and carried state (`LiveReplay::resume`,
   `Replay::resume`) with no read of the copy before the checkpoint, whose segments need not be on the host, its root
   checked at its checkpoint, counting no full replay, its dashboard record restored from the snapshot, its own boundary check

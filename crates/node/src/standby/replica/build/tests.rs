@@ -6,11 +6,13 @@ use std::sync::Arc;
 use engine_core::Engine;
 
 use super::*;
-use crate::daily_snapshots::{Job, Listed, MANIFEST, Signing, publish_now, read_manifest, snapshot_start};
+use crate::daily_snapshots::{
+    Job, Listed, MANIFEST, Signing, publish_now, read_manifest, snapshot_start, snapshot_start_against,
+};
 use crate::log_check::answer::CheckedHeads;
 use crate::sequencer::replay::Carried;
 use crate::snapshot::sealing::Encoding;
-use crate::tee::EnclaveKey;
+use crate::tee::{EnclaveKey, SignerPair};
 use crate::test_support::capture_alerts;
 use crate::test_support::{SEGMENT_COMMANDS, log_entries, scratch_dir};
 
@@ -34,7 +36,7 @@ async fn a_follower_builds_its_replica_from_a_signed_snapshot() {
     write_log(&dir).await;
     let seq = publish_middle(&dir, &snapshots, &recorded());
     let (_guard, mut alerts) = capture_alerts();
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     assert_eq!(signed.snapshot.offset.seq, seq);
     let from = open(&dir, Some(signed));
     let whole = open(&dir, None);
@@ -57,7 +59,8 @@ async fn a_build_and_a_start_from_a_snapshot_read_many_seals_past_it() {
     let seq = publish_middle(&dir, &snapshots, &recorded());
     let past = log_entries(&dir).iter().filter(|entry| matches!(entry, LogEntry::Pq(seal) if seal.seq > seq)).count();
     assert!(past > 64, "{past} seals past the snapshot's checkpoint");
-    let signed = || async { usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot") };
+    let signed =
+        || async { usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot") };
     let (from, whole) = (open(&dir, Some(signed().await)), open(&dir, None));
     assert_eq!(from.replica().head_link(), whole.replica().head_link());
     let trust = (Some(DOMAIN), Some(signer()), None);
@@ -112,7 +115,7 @@ async fn a_snapshot_that_does_not_stand_for_its_checkpoint_falls_back_to_a_whole
         // The last checkpoint, whose state holds approvals.
         publish_altered(&dir, &snapshots, &recorded(), |held| held - 1, |_, engine, carried| alter(engine, carried));
         let (_guard, mut alerts) = capture_alerts();
-        let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect(case);
+        let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect(case);
         let follower = open(&dir, Some(signed));
         assert_eq!(follower.replays(), 1, "{case}: the replica replayed the whole copy");
         assert_eq!(engine_json(&follower), whole, "{case}");
@@ -182,22 +185,29 @@ async fn a_snapshot_a_replica_cannot_start_from_is_passed_over() {
             rewrite_listing(&snapshots, |listing| listing.root = unheld_root());
         }
         let (guard, mut alerts) = capture_alerts();
-        assert!(usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.is_none(), "{case}");
+        assert!(usable(&snapshots, &dir, recorded.key.pair(), u64::MAX).await.is_none(), "{case}");
         let alert = alerts.try_recv().unwrap_or_else(|_| panic!("{case}: nothing paged"));
         assert_eq!(alert["alert"].as_str(), "snapshot_start_refused", "{case}");
         assert_eq!(alert["seq"], seq.to_string(), "{case}");
         assert!(alert["message"].contains(said), "{case}: {alert:?}");
         drop(guard);
         let (_guard, mut alerts) = capture_alerts();
-        assert!(usable(&snapshots, &dir, &[signer()].into(), seq - 1).await.is_none(), "{case}: past the bound");
+        assert!(usable(&snapshots, &dir, recorded.key.pair(), seq - 1).await.is_none(), "{case}: past the bound");
         assert!(alerts.try_recv().is_err(), "{case}: a snapshot past the bound is not tried");
     }
-    // Signed by its checkpoint's signer, which the vault has not recorded.
+    // Signed by its checkpoint's signer, whom the vault does not name at its seq, or names but has not recorded.
     let snapshots = scratch_dir("build-snapshot-refused-daily");
     publish_middle(&dir, &snapshots, &recorded);
     let (_guard, mut alerts) = capture_alerts();
-    let other = AccountId(EnclaveKey::generate().address());
-    assert!(usable(&snapshots, &dir, &[other].into(), u64::MAX).await.is_none());
+    let other = EnclaveKey::generate().pair();
+    assert!(usable(&snapshots, &dir, other, u64::MAX).await.is_none());
+    let alert = alerts.try_recv().expect("the refusal is paged");
+    assert!(alert["message"].contains("the vault's signer at its seq"), "{alert:?}");
+    let bounds = crate::daily_snapshots::Bounds { finalized: u64::MAX, before: None, keep_from: None };
+    let roots = crate::daily_snapshots::NoRoots(recorded.key.pair());
+    let unrecorded = [other.address].into();
+    let refused = snapshot_start_against(None, (&snapshots, &dir), (DOMAIN, &unrecorded), bounds, &roots).await;
+    assert!(refused.is_none());
     let alert = alerts.try_recv().expect("the refusal is paged");
     assert!(alert["message"].contains("which the vault has not recorded"), "{alert:?}");
 }
@@ -221,10 +231,10 @@ async fn a_snapshot_of_another_signers_checkpoint_falls_back_to_a_whole_replay()
     let listing = read_manifest(&snapshots).unwrap().pop().unwrap();
     let signers: BTreeSet<AccountId> = [signer(), AccountId(other.key.address())].into();
     let (_guard, mut alerts) = capture_alerts();
-    assert!(usable(&snapshots, &dir, &signers, u64::MAX).await.is_none(), "the start passes it over");
+    assert!(usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.is_none(), "the start passes it over");
     let alert = alerts.try_recv().expect("the start's refusal is paged");
-    assert!(alert["message"].contains("its checkpoint is not the one the copy holds"), "{alert:?}");
-    let signed = crate::daily_snapshots::open_signed(&snapshots.join(&listing.file), DOMAIN, &signers)
+    assert!(alert["message"].contains("'s checkpoint is signed by"), "{alert:?}");
+    let signed = crate::daily_snapshots::open_signed(&snapshots.join(&listing.file), DOMAIN, other.key.pair())
         .expect("signed by its checkpoint's recorded signer");
     let follower = open_under(&dir, Some(signed), signers);
     assert_eq!(follower.replays(), 1, "the replica replayed the whole copy");
@@ -256,7 +266,7 @@ async fn a_replica_from_a_snapshot_is_rebuilt_after_an_unaccepted_tail_is_cut() 
         _ => None,
     });
     assert!(last > Some(seq), "the snapshot's checkpoint precedes the tail's");
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     let (_guard, mut alerts) = capture_alerts();
     let follower = open(&dir, Some(signed));
     assert_eq!(follower.replays(), 0, "the rebuild after the cut replays nothing whole");
@@ -285,7 +295,7 @@ async fn a_replica_from_a_snapshot_answers_a_log_check_only_after_its_snapshot()
     let (dir, snapshots) = (scratch_dir("build-snapshot-checked"), scratch_dir("build-snapshot-checked-daily"));
     write_log(&dir).await;
     publish_middle(&dir, &snapshots, &recorded());
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     let snapshot_seq = signed.snapshot.offset.seq;
     let (from, whole) = (CheckedHeads::default(), CheckedHeads::default());
     let follower = open_with(&dir, Some(signed), [signer()].into(), Some(from.clone()));
@@ -379,11 +389,11 @@ fn publish_altered(
     offset.seq
 }
 
-/// The snapshot in `snapshots` a replica of the copy in `dir` starts from, under `signers` and below `bound`, with no
-/// origin to fetch from (`snapshot_start`).
-async fn usable(snapshots: &Path, dir: &Path, signers: &BTreeSet<AccountId>, bound: u64) -> Option<Signed> {
+/// The snapshot in `snapshots` a replica of the copy in `dir` starts from, signed by `signer` and below `bound`, with
+/// no origin to fetch from (`snapshot_start`).
+async fn usable(snapshots: &Path, dir: &Path, signer: SignerPair, bound: u64) -> Option<Signed> {
     let client = crate::standby::archive::archive_client(false).unwrap();
-    snapshot_start(&client, &[], (snapshots, dir), DOMAIN, signers, (bound, None)).await
+    snapshot_start(&client, &[], (snapshots, dir), DOMAIN, signer, (bound, None)).await
 }
 
 /// The signing the test sequencer's own enclave does.

@@ -155,7 +155,7 @@ async fn a_retired_vault_signer_is_audited_against_its_epoch_signer() {
 async fn reissues_on_an_old_root_survive_two_rotations_without_an_intermediate_checkpoint() {
     for seals in seal_modes() {
         let mut fixture = Fixture::new("audit-reissue-epochs");
-        let middle = std::mem::replace(&mut fixture.current, crate::tee::EnclaveKey::generate());
+        let middle = std::mem::replace(&mut fixture.current, std::sync::Arc::new(crate::tee::EnclaveKey::generate()));
         fixture.entries.retain(|entry| match entry {
             LogEntry::Command(command) => command.sequenced.seq <= 4,
             LogEntry::Checkpoint(cp) => cp.seq == 4,

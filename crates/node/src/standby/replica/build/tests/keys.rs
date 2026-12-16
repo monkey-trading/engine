@@ -10,7 +10,7 @@ async fn a_snapshot_built_replica_refuses_a_suffix_under_a_substituted_key() {
     crate::sequencer::fixture_tests::write_funded_log_sealing(&dir, 4, 100);
     let seq = publish_middle(&dir, &snapshots, &recorded());
     crate::test_support::substitute_pq_key(&dir, &EnclaveKey::generate());
-    let signed = usable(&snapshots, &dir, &[signer()].into(), u64::MAX).await.expect("a usable snapshot");
+    let signed = usable(&snapshots, &dir, recorded().key.pair(), u64::MAX).await.expect("a usable snapshot");
     let checked = EnclaveKey::test_key().pq_public_key().clone();
     let records = (None, None, None, None, vec![(signer(), Some(checked))], None);
     let built = Follower::open_pinned(

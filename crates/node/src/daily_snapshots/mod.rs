@@ -4,8 +4,9 @@
 //! the snapshot's and signed by a signer the replay trusts, once the root of the decoded state, its
 //! resting-order index rebuilt from the accounts' orders, is that checkpoint's, and accepts the range only
 //! once the range before it ends in that state, by the digest of its whole encoding (`state_digest`,
-//! `sequencer::replay::ranges`). The node's enclave key signs each snapshot over that digest (`signature`),
-//! which a member that starts its replica from one requires, since nothing before it is replayed. Each is
+//! `sequencer::replay::ranges`). The node's enclave key signs each snapshot over that digest with both halves of
+//! its hybrid identity (`signature`), which a start, a member's replica and a copy's replay from one require under
+//! the pair the vault records for its checkpoint, since nothing before it is replayed. Each is
 //! `<seq>-<index>.json` after its checkpoint's offset in the log, as recovery caches are named, and
 //! `manifest.jsonl` lists one line per snapshot. With `[archive]`, each goes to the bucket as it is published, and
 //! the host keeps its copy for `local_window` (`upload`); the manifest lists it still, and a reader of one the host
@@ -26,17 +27,18 @@ pub use published::{LocalSnapshots, PublishedSnapshots};
 mod history;
 pub(crate) use history::{History, Pending};
 mod signature;
-pub(crate) use signature::{Covered, Signed, Signing, open_signed, sha256};
+pub(crate) use signature::{Covered, Covering, Signed, Signing, covering, open_signed, sha256};
 mod start;
 #[cfg(test)]
 pub(crate) use start::snapshot_start;
 pub(crate) use start::{
-    AcceptedRoots, Bounds, Fetching, NoRoots, entry_at, framed, newest_candidate, snapshot_start_against,
+    AcceptedRoots, Bounds, Fetching, NoRoots, entry_at, framed, newest_candidate, of_this_format,
+    snapshot_start_against,
 };
 mod upload;
 pub(crate) use upload::SnapshotUploader;
 mod vault;
-pub(crate) use vault::{VaultRoots, accepted_signers, anchor_signer};
+pub(crate) use vault::{VaultRoots, accepted_signers, anchor_pair};
 mod writer;
 #[cfg(test)]
 pub(crate) use writer::publish_now;
@@ -61,19 +63,22 @@ use crate::sequencer::replay::Carried;
 
 /// The manifest's file name.
 pub(crate) const MANIFEST: &str = "manifest.jsonl";
-/// The snapshot format this build writes: signed over its state, the replay state it carries and its history
-/// anchors. A start takes only this format; a replay in ranges reads the two before it too.
-pub(crate) const SCHEMA: u32 = 3;
+/// The snapshot format this build writes: signed with both halves of the enclave's hybrid identity over its state,
+/// the replay state it carries, its history anchors and its signer's PQ key id. A start takes only this format; a
+/// replay in ranges reads the three before it too.
+pub(crate) const SCHEMA: u32 = 4;
 
 /// How many of a snapshot's first bytes name its format, as every writer puts it first (`{"schema":N,`).
 const FORMAT_BYTES: usize = 12;
 
 /// Whether `head`, a snapshot's first bytes, names a format before the one this build writes, which carries no
-/// replay state: what a start reads to pass over such a snapshot before it decodes or fetches the rest. Any other
+/// hybrid signature: what a start reads to pass over such a snapshot before it decodes or fetches the rest. Any other
 /// head is left for the snapshot's checks to refuse.
 fn earlier_format(head: &[u8]) -> bool {
     (UNSIGNED_SCHEMA..SCHEMA).any(|schema| head.starts_with(format!("{{\"schema\":{schema},").as_bytes()))
 }
+/// The format signed with ECDSA alone over its state, the replay state it carries and its history anchors.
+const CARRIED_SCHEMA: u32 = 3;
 /// The format signed over its state alone, which carries no replay state.
 const STATE_SCHEMA: u32 = 2;
 /// The format before signatures.
@@ -124,9 +129,21 @@ pub(crate) struct DailySnapshot {
     /// replay state on.
     #[serde(default)]
     pub history: Option<Box<RawValue>>,
-    /// The enclave key's signature over the snapshot (`signature::digest`), from the signed format on.
+    /// The enclave key's signature over the snapshot (`signature::digest`), ECDSA alone before the format this build
+    /// writes, from the signed format on.
     #[serde(default)]
     pub signature: Option<String>,
+    /// The signer's ML-DSA-65 public key, base64, in the format this build writes.
+    #[serde(default)]
+    pub pq_public_key: Option<String>,
+    /// The signature's ML-DSA-65 half, base64, in the format this build writes.
+    #[serde(default)]
+    pub pq_signature: Option<String>,
+}
+
+/// Whether a snapshot of format `schema` carries the replay state and history anchors.
+pub(crate) fn carries_replay_state(schema: u32) -> bool {
+    [CARRIED_SCHEMA, SCHEMA].contains(&schema)
 }
 
 /// A daily snapshot as the node writes it, with the engine's encoding as it was given.
@@ -140,6 +157,8 @@ struct Written<'a> {
     carried: &'a RawValue,
     history: &'a RawValue,
     signature: &'a str,
+    pq_public_key: &'a str,
+    pq_signature: &'a str,
 }
 
 /// A snapshot's line in the manifest.
@@ -225,8 +244,8 @@ pub(crate) fn load(path: &Path) -> anyhow::Result<DailySnapshot> {
 
 /// The daily snapshot at `path` as it was written, its indexes not yet rebuilt.
 /// Error cases:
-/// - the file cannot be read or decoded, or is of another format, or of the signed format without its state
-///   digest and signature
+/// - the file cannot be read or decoded, or is of another format, or of a signed format without its state digest and
+///   signature, or of the format this build writes without both halves of its signature
 /// - its name, offset, checkpoint and engine name different seqs
 /// - its engine predates `V27`, before which the staking references were not leaves, or custody finality,
 ///   before which legacy credits are replay state outside the engine
@@ -234,20 +253,38 @@ fn read(path: &Path) -> anyhow::Result<DailySnapshot> {
     let file = File::open(path).with_context(|| format!("opening daily snapshot {}", path.display()))?;
     let snapshot: DailySnapshot = serde_json::from_reader(BufReader::new(file))
         .with_context(|| format!("decoding daily snapshot {}", path.display()))?;
-    let DailySnapshot { schema, offset, checkpoint, state, signature, carried, history, .. } = &snapshot;
+    let DailySnapshot {
+        schema,
+        offset,
+        checkpoint,
+        state,
+        signature,
+        carried,
+        history,
+        pq_public_key,
+        pq_signature,
+        ..
+    } = &snapshot;
     ensure!(
-        [UNSIGNED_SCHEMA, STATE_SCHEMA, SCHEMA].contains(schema),
+        [UNSIGNED_SCHEMA, STATE_SCHEMA, CARRIED_SCHEMA, SCHEMA].contains(schema),
         "daily snapshot {} is of format {schema}, not {UNSIGNED_SCHEMA} to {SCHEMA}",
         path.display()
     );
     ensure!(
         *schema == UNSIGNED_SCHEMA || (state.is_some() && signature.is_some()),
-        "daily snapshot {} is of the signed format but carries no state digest or signature",
+        "daily snapshot {} is of a signed format but carries no state digest or signature",
         path.display()
     );
     ensure!(
-        (*schema == SCHEMA) == (carried.is_some() && history.is_some()),
-        "daily snapshot {} of format {schema} carries replay state and history anchors only in format {SCHEMA}",
+        carries_replay_state(*schema) == (carried.is_some() && history.is_some()),
+        "daily snapshot {} of format {schema} carries replay state and history anchors only from format \
+         {CARRIED_SCHEMA} on",
+        path.display()
+    );
+    let hybrid = [pq_public_key, pq_signature].map(Option::is_some);
+    ensure!(
+        hybrid == [*schema == SCHEMA; 2],
+        "daily snapshot {} of format {schema} carries an ML-DSA key and signature only in format {SCHEMA}",
         path.display()
     );
     ensure_named(path, *offset, checkpoint)?;
@@ -341,6 +378,23 @@ pub(crate) fn publish_ticks(dir: &Path, seq: u64, ts: Millis) -> Listed {
     let engine = crate::snapshot::sealing::Encoding::Encoded(serde_json::to_string(&engine).expect("it encodes"));
     let job = Job::bare(Offset { seq, index: 1 }, checkpoint, ts, engine, Signing::for_tests());
     publish_now(dir, job).expect("the snapshot publishes")
+}
+
+/// Alters the ML-DSA half of the daily snapshot at `path` in place, changing its tenth character, or strips it to an
+/// empty string, leaving every other byte as written: for a test of a refusal that only the ML-DSA check makes.
+#[cfg(test)]
+pub(crate) fn alter_pq_signature(path: &Path, strip: bool) {
+    let text = std::fs::read_to_string(path).expect("the snapshot");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("the snapshot's JSON");
+    let pq = value["pq_signature"].as_str().expect("its ML-DSA half").to_owned();
+    let changed = if strip {
+        String::new()
+    } else {
+        format!("{}{}{}", &pq[..10], if &pq[10..11] == "A" { "B" } else { "A" }, &pq[11..])
+    };
+    let altered = text.replacen(&format!("\"{pq}\""), &format!("\"{changed}\""), 1);
+    assert_ne!(altered, text, "the ML-DSA half is altered");
+    std::fs::write(path, altered).expect("the snapshot rewritten");
 }
 
 /// No replay state and no history anchors, as a daily snapshot carries them: for a test of the writer or of a read
