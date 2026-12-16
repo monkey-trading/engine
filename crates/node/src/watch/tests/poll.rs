@@ -64,6 +64,10 @@ pub(super) fn config(dir: &std::path::Path) -> WatchConfig {
     let text =
         std::fs::read_to_string(source).unwrap().replace("data/watch-alerts", &format!("{}/alerts", dir.display()));
     let text = text.replace("data/watch", &dir.display().to_string());
+    // No operator answers: a test's start reads nothing from a node that happens to run on the template's port. The
+    // vault is the test sequencer's domain's, whose checkpoints the copy holds.
+    let text = text.replace("https://127.0.0.1:8080", "https://127.0.0.1:9");
+    let text = text.replace("0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512", &format!("{}", DOMAIN.vault));
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join("watch.toml");
     std::fs::write(&path, text).unwrap();
@@ -377,6 +381,43 @@ async fn a_latest_only_posting_is_dropped_by_a_pass_that_reaches_the_block_it_wa
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "not paged again");
     assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
+}
+
+// The start replays the copy in `block_in_place`, which a multi-threaded runtime alone takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_compares_the_posted_head_however_far_its_replay_goes_past_it() {
+    let (operator, dir) = (scratch_dir("watch-poll-start-head-operator"), scratch_dir("watch-poll-start-head-data"));
+    // More commands after the head than the replica retains links for.
+    ticks(&operator, crate::sequencer::replay::RETAINED_LINKS + 40).await;
+    let seq = 10;
+    let held = super::copy::open_keeping(&operator, &[seq]).replica().link_at(seq).expect("the kept link").link;
+    assert_ne!(held, FALSE_ROOT);
+    let cfg = config(&dir);
+    // The watcher's copy is the operator's log, already checked, so its start fetches nothing.
+    let copy = cfg.data_dir.join("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    for entry in std::fs::read_dir(&operator).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
+    }
+    std::fs::write(copy.join("backfill.checked"), b"").unwrap();
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: Some((seq, FALSE_ROOT)),
+        finalized: Some(block(20)),
+    };
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let _watcher = Watcher::open(&cfg, Scripted { observed, events: Vec::new() }).await.unwrap();
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    let mismatch = paged.iter().find(|alert| alert["alert"] == "watch_head_mismatch").unwrap_or_else(|| {
+        panic!("the start compares the head the contract holds against the link it kept: {paged:?}")
+    });
+    assert_eq!(mismatch["seq"], seq.to_string().as_str());
+    assert!(!paged.iter().any(|alert| alert["alert"] == "watch_head_unchecked"), "{paged:?}");
 }
 
 #[test]

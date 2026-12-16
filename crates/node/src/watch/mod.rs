@@ -179,8 +179,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         };
         note_readable(&mut unreadable);
         let deployment = Deployment { chain_id: cfg.custody.chain_id, vault };
-        // The replay of the copy keeps the checkpoint and link at each seq the vault has posted, which it would drop
-        // once past its retention windows: a seq it has passed with no entry holds no root.
+        // The replay of the copy keeps the checkpoint and link at each seq the vault has posted, and the link at the
+        // posted head's, which it would drop once past its retention windows: a seq it has passed with no entry holds
+        // no root, and a head whose link it dropped is never compared.
         let posted: Vec<(u64, B256)> = scan
             .events()
             .iter()
@@ -188,8 +189,14 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             .chain(observed.latest)
             .chain(carried.iter().copied())
             .collect();
-        let (following, head_rx) =
-            Following::open(&dir.join("copy"), deployment, &cfg.follow, (observed.signer, &signers), &posted).await?;
+        let (following, head_rx) = Following::open(
+            &dir.join("copy"),
+            deployment,
+            &cfg.follow,
+            (observed.signer, &signers),
+            (&posted, observed.head.map(|(seq, _)| seq)),
+        )
+        .await?;
         let mut watcher = Self {
             cfg,
             chain,

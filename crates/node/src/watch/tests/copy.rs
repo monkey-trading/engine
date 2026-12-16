@@ -215,3 +215,24 @@ async fn a_checkpoints_root_and_a_kept_link_outlast_the_replicas_windows() {
     assert_eq!(replica.link_at(tip).map(|link| link.link), Some(kept_link), "a link kept while in the window stays");
     assert_eq!(replica.link_at(tip - 1), None, "one that was not kept left with the window");
 }
+
+#[tokio::test]
+async fn the_posted_head_kept_at_the_start_is_compared_however_far_the_replay_goes_past_it() {
+    let operator = scratch_dir("watch-copy-start-head");
+    ticks(&operator, 14).await;
+    let seq = open(&operator).last_seq().unwrap() - 2;
+    let link = open(&operator).replica().link_at(seq).expect("the head's link").link;
+    let false_link = B256::from([0x66; 32]);
+    let mut checks = Checks::new(Duration::from_secs(60));
+    let now = Instant::now();
+    for (posted, verdict) in [(link, Verdict::Matches), (false_link, Verdict::Differs { held: Some(link) })] {
+        let mut follower = open_keeping(&operator, &crate::watch::following::kept_at_start(&[], Some(seq)));
+        // A replay far past the head: the retained links are gone.
+        follower.replica_mut().forget_retained();
+        assert_eq!(checks.judge(Judged::Head(seq, posted), &mut follower, now), verdict);
+    }
+    // Without the head kept at the start, the link is gone and the head goes unchecked.
+    let mut follower = open_keeping(&operator, &crate::watch::following::kept_at_start(&[], None));
+    follower.replica_mut().forget_retained();
+    assert_eq!(checks.judge(Judged::Head(seq, false_link), &mut follower, now), Verdict::Unretained);
+}

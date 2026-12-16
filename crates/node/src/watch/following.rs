@@ -80,7 +80,7 @@ impl Following {
     /// Opens the copy in `dir` for the vault `deployment`, whose seals and checkpoints must be signed by one of
     /// `signers`, the vault's recorded keys, `enclave` the one in effect: a cold copy is fetched from the first
     /// operator's archive that serves it and replayed as a takeover would replay it, and the replica is built
-    /// from the copy.
+    /// from the copy, keeping the seqs `kept_at_start` names for `posted` and the posted head's seq `head`.
     /// Error cases:
     /// - no operator's archive serves the copy, the copy does not replay, or the files cannot be opened
     pub(super) async fn open(
@@ -88,7 +88,7 @@ impl Following {
         deployment: Deployment,
         follow: &FollowSection,
         (enclave, signers): (AccountId, &BTreeSet<AccountId>),
-        posted: &[(u64, B256)],
+        (posted, head): (&[(u64, B256)], Option<u64>),
     ) -> anyhow::Result<(Self, tokio::sync::mpsc::UnboundedReceiver<SignedHead>)> {
         let domain = CheckpointDomain { chain_id: deployment.chain_id, vault: deployment.vault };
         let workers = ReplayWorkers::available();
@@ -132,7 +132,7 @@ impl Following {
         if let Some(e) = failure {
             return Err(e.context("no operator's archive gave the copy"));
         }
-        let keep: Vec<u64> = posted.iter().map(|(seq, _)| *seq).collect();
+        let keep = kept_at_start(posted, head);
         // The operator's ML-DSA key, from its attestation held to the configured id, which the replica holds the
         // copy's seals to; with no operator serving, the check of the copy (`Trust`) held them to the id alone.
         let mut keys = keys(follow);
@@ -308,6 +308,12 @@ impl Following {
         }
         output
     }
+}
+
+/// The seqs the start's replay keeps past its windows: each posted checkpoint's, and the posted head's, whose link
+/// the first judgment compares however far the copy is past it.
+pub(super) fn kept_at_start(posted: &[(u64, B256)], head: Option<u64>) -> Vec<u64> {
+    posted.iter().map(|(seq, _)| *seq).chain(head).collect()
 }
 
 /// The operator at `origin` serving `enclave`'s log.
