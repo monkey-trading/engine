@@ -1198,7 +1198,9 @@ With `[liveness]`, the trading server also does all of these from the caller acc
 - It witnesses each slot.
 - It skips a turn once `skipDueAt()` passes, and promotes once `promotionDueAt()` passes. Before a
   promotion it sends `LogHeads.verifyHead` with the newest head's ML-DSA signature, about 1.7 million
-  gas, unless that head is verified already, so the promotion starts from the newest head.
+  gas, unless that head is verified already, so the promotion starts from the newest head. If the chain
+  refuses that signature, or the call fails for a heartbeat interval, the promotion starts from the
+  epoch's verified head, which can be older.
 - It relays the operator's signed heads from its stream when the chain's head is older than five
   sixths of an interval. The operator's own heads are due every half interval, so the caller relays a
   head only when the operator's posts fail or are slow to land. A head the stream brings after that
@@ -1241,8 +1243,9 @@ cost.
    **Changes the live system.** The owner must approve the transfer.
 
 **How to tell it is resolved.** `liveness_caller_unfunded` pages while the caller holds less than
-`liveness.min_balance`, whether the trading server is following or holding a turn. It resolves once
-the balance is back above the minimum.
+`liveness.min_balance`, whether the trading server is following or holding a turn, and after a
+liveness call fails for lack of funds. It resolves once the balance is back above the minimum and, after
+such a failure, once a call has gone out since.
 
 ### Your standby key's certificate
 

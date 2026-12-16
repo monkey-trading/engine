@@ -56,6 +56,7 @@ use crate::log_heads::{HEAD_GAS_FLOOR, Head, SignedHead, is_v2_head_call};
 use crate::standby_key::chain::StandbyChain;
 
 mod heads;
+mod promotion;
 use heads::{ChainHeads, Checked};
 
 /// How often the caller reads until a read shows the heartbeat interval: a failed first read must not
@@ -276,11 +277,19 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                 info!(alert_resolved = "liveness_key_holder_unknown", "no skip or promotion is due");
             }
             for call in decided {
-                if matches!(call, Call::Promote) && !self.verified_before_promotion(&view, now, &mut verifying).await {
+                // A promotion's `verifyHead` is read before the hold, so no chain read holds the fixer's sends back,
+                // and goes out under the same hold as the promotion, so no other send of the account comes between.
+                let verify =
+                    if matches!(call, Call::Promote) { Some(self.verify_call(view.epoch).await) } else { None };
+                let mut account = self.sends.lock().await;
+                if let Some(verify) = verify
+                    && !self
+                        .verified_before_promotion((&view, now), &mut verifying, verify, (&mut account, &mut failing))
+                        .await
+                {
                     continue;
                 }
-                let mut account = self.sends.lock().await;
-                self.send(&call, view.epoch, (&mut account.unfunded, &mut failing, &mut unowned)).await;
+                self.send(&call, view.epoch, (&mut account, &mut failing, &mut unowned)).await;
             }
             // An unreadable balance is part of the `liveness_caller_send_failed` episode.
             if let Err(e) = check_balance(&self.sending, self.min_balance, &mut *self.sends.lock().await).await
@@ -291,11 +300,9 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         }
     }
 
-    /// Sends `call`, logging what happened: a send that fails for funds pages `liveness_caller_unfunded`,
-    /// and any other failure `liveness_caller_send_failed`, once per episode, which a call the endpoint
-    /// estimates resolves. A skip or promotion refused with `KeyHolderUnknown` pages
+    /// Sends `call`, logging what happened (`report`). A skip or promotion refused with `KeyHolderUnknown` pages
     /// `liveness_key_holder_unknown` for `epoch`'s newest head's release, until one is not refused.
-    async fn send(&self, call: &Call, epoch: u64, (unfunded, failing, unowned): (&mut bool, &mut bool, &mut bool)) {
+    async fn send(&self, call: &Call, epoch: u64, (account, failing, unowned): (&mut Account, &mut bool, &mut bool)) {
         let (to, data) = match call {
             Call::Witness => (self.domain.standby.schedule, witnessCall {}.abi_encode()),
             Call::Promote => (self.domain.standby.schedule, promoteCall {}.abi_encode()),
@@ -328,96 +335,47 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
         if schedule_call && sent.is_ok() && std::mem::take(unowned) {
             info!(alert_resolved = "liveness_key_holder_unknown", "the schedule no longer refuses {call:?}");
         }
-        if sent.is_ok() && std::mem::take(failing) {
-            info!(alert_resolved = "liveness_caller_send_failed", "the liveness caller's endpoint answers again");
-        }
-        match sent {
-            Ok(Some(hash)) => info!(?call, %hash, "liveness call sent"),
-            Ok(None) => debug!(?call, "the chain would refuse the liveness call: not sent"),
-            Err(e) => {
-                let message = format!("{e:#}");
-                if message.contains("insufficient funds") {
-                    if !std::mem::replace(unfunded, true) {
-                        warn!(
-                            alert = "liveness_caller_unfunded",
-                            "the liveness caller cannot pay for its calls: {message}"
-                        );
-                    }
-                } else if !std::mem::replace(failing, true) {
-                    warn!(
-                        alert = "liveness_caller_send_failed",
-                        "the liveness caller cannot estimate or send its calls ({call:?}): {message}"
-                    );
-                }
-            }
-        }
+        report(format_args!("{call:?}"), sent, (account, failing));
     }
 }
 
-impl<C: StandbyChain, S: Sending> Caller<C, S> {
-    /// Whether a promotion due in `view`'s epoch goes now: once the epoch's newest head is its verified head, or the
-    /// chain refused the head's half (`verify_newest`), so the verified head stands; after a read or send failure, only
-    /// once the failures have lasted a heartbeat interval of chain time from the first, so that a head whose half no
-    /// provider shows holds no promotion off for longer. `failing` holds the epoch and time of the first failure in a
-    /// row for the promotion due now, which `run` clears on a poll that decides none.
-    async fn verified_before_promotion(&self, view: &View, now: u64, failing: &mut Option<(u64, u64)>) -> bool {
-        let time = view.time.max(now);
-        if self.verify_newest(view.epoch).await {
-            *failing = None;
-            return true;
-        }
-        let since = match *failing {
-            Some((epoch, since)) if epoch == view.epoch => since,
-            _ => failing.insert((view.epoch, time)).1,
-        };
-        let waited = time.saturating_sub(since) >= view.rule.interval;
-        if waited {
-            warn!(
-                epoch = view.epoch,
-                "verifying the epoch's newest head failed for a heartbeat interval: the promotion goes on from the \
-                 epoch's verified head"
-            );
-        }
-        waited
+/// Logs what a send of `call` did: one that fails for funds pages `liveness_caller_unfunded`, which a balance read
+/// ends only once a call has gone out since (`check_balance`), and any other failure `liveness_caller_send_failed`,
+/// once per episode, which a call the endpoint estimates resolves.
+fn report(call: std::fmt::Arguments<'_>, sent: anyhow::Result<Option<B256>>, episodes: (&mut Account, &mut bool)) {
+    let (account, failing) = episodes;
+    if sent.is_ok() && std::mem::take(failing) {
+        info!(alert_resolved = "liveness_caller_send_failed", "the liveness caller's endpoint answers again");
     }
-
-    /// Makes signer epoch `epoch`'s newest head on chain its verified head before a promotion fixes the verified
-    /// head (`heads::verify_newest`), when it is not, and says whether that is settled: the head is the verified one,
-    /// `verifyHead` went out, or the chain's estimate refused the head's half, so the verified head stands. A read or
-    /// send that failed settles nothing.
-    async fn verify_newest(&self, epoch: u64) -> bool {
-        let signed = self.copy.signed();
-        let read = async {
-            let block = self.chain.latest().await?;
-            heads::verify_newest(&block, &self.domain, epoch, signed.as_ref()).await
-        };
-        let read: BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> = Box::pin(read);
-        match read.await {
-            Ok(Some(data)) => match self.sending.send(self.domain.log_heads, data).await {
-                Ok(Some(hash)) => {
-                    info!(epoch, %hash, "verifying the epoch's newest head before the promotion");
-                    true
+    if matches!(sent, Ok(Some(_))) {
+        account.short = false;
+    }
+    match sent {
+        Ok(Some(hash)) => info!(%call, %hash, "liveness call sent"),
+        Ok(None) => debug!(%call, "the chain would refuse the liveness call: not sent"),
+        Err(e) => {
+            let message = format!("{e:#}");
+            if message.contains("insufficient funds") {
+                account.short = true;
+                if !std::mem::replace(&mut account.unfunded, true) {
+                    warn!(
+                        alert = "liveness_caller_unfunded",
+                        "the liveness caller cannot pay for its calls: {message}"
+                    );
                 }
-                Ok(None) => {
-                    debug!(epoch, "the chain refuses the newest head's ML-DSA half: the verified head stands");
-                    true
-                }
-                Err(e) => {
-                    debug!(epoch, "verifying the newest head before the promotion failed: {e:#}");
-                    false
-                }
-            },
-            Ok(None) => true,
-            Err(e) => {
-                debug!(epoch, "reading the newest head before the promotion failed: {e:#}");
-                false
+            } else if !std::mem::replace(failing, true) {
+                warn!(
+                    alert = "liveness_caller_send_failed",
+                    "the liveness caller cannot estimate or send its calls ({call}): {message}"
+                );
             }
         }
     }
 }
 
 /// Reads the liveness caller's balance through `sending` and warns while it is below `min_balance`, once
-/// per episode `account` holds, which the member's caller and fallback fixer share.
+/// per episode `account` holds, which the member's caller and fallback fixer share; a balance at the minimum ends the
+/// episode unless a call failed for funds and none has gone out since (`Account::short`).
 /// Error cases:
 /// - the read fails or outruns its bound
 pub(crate) async fn check_balance<S: Sending>(
@@ -436,7 +394,7 @@ pub(crate) async fn check_balance<S: Sending>(
                 format_ether(min_balance)
             );
         }
-    } else if std::mem::take(&mut account.unfunded) {
+    } else if !account.short && std::mem::take(&mut account.unfunded) {
         info!(alert_resolved = "liveness_caller_unfunded", "the liveness caller holds {} ETH", format_ether(balance));
     }
     Ok(())
