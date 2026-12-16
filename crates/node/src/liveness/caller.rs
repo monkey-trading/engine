@@ -277,11 +277,15 @@ impl<C: StandbyChain, S: Sending> Caller<C, S> {
                 info!(alert_resolved = "liveness_key_holder_unknown", "no skip or promotion is due");
             }
             for call in decided {
-                // A promotion's `verifyHead` goes out under the same hold, so no other send of the account comes
-                // between it and the promotion.
+                // A promotion's `verifyHead` is read before the hold, so no chain read holds the fixer's sends back,
+                // and goes out under the same hold as the promotion, so no other send of the account comes between.
+                let verify =
+                    if matches!(call, Call::Promote) { Some(self.verify_call(view.epoch).await) } else { None };
                 let mut account = self.sends.lock().await;
-                if matches!(call, Call::Promote)
-                    && !self.verified_before_promotion((&view, now), &mut verifying, (&mut account, &mut failing)).await
+                if let Some(verify) = verify
+                    && !self
+                        .verified_before_promotion((&view, now), &mut verifying, verify, (&mut account, &mut failing))
+                        .await
                 {
                     continue;
                 }

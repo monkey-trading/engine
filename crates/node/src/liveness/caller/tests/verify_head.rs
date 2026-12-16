@@ -1,6 +1,6 @@
-//! A promotion's `verifyHead` is a call of the caller's account like any other: sent under the account's send lock,
-//! which the member's fallback fixer shares, so no other send of the account comes between it and the promotion, and
-//! its failures raise `liveness_caller_unfunded` or `liveness_caller_send_failed`.
+//! A promotion's `verifyHead` is a call of the caller's account like any other: read before the account's send lock,
+//! which the member's fallback fixer shares, and sent under it, so no other send of the account comes between it and
+//! the promotion, and its failures raise `liveness_caller_unfunded` or `liveness_caller_send_failed`.
 
 use std::sync::Arc;
 
@@ -73,6 +73,24 @@ async fn verify_head_waits_for_the_accounts_send_lock() {
     tokio::time::sleep(POLLS).await;
     task.abort();
     assert_eq!(sent_calls(&sent)[..2], ["verifyHead", "promote"]);
+}
+
+/// The `verifyHead` call is read before the account's send lock is taken, so slow chain reads hold no send of the
+/// fallback fixer back.
+#[tokio::test(start_paused = true)]
+async fn reading_the_verify_head_call_holds_no_send_lock() {
+    let caller = caller();
+    caller.chain.set(|state| state.latency = std::time::Duration::from_secs(5));
+    let (sent, sends) = (caller.sending.clone(), caller.sends.clone());
+    let task = tokio::spawn(caller.run());
+    let mut held = 0;
+    for _ in 0..120 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        held += usize::from(sends.try_lock().is_err());
+    }
+    task.abort();
+    assert!(sent_calls(&sent).contains(&"verifyHead"), "verifyHead goes out");
+    assert_eq!(held, 0, "no chain read held the lock");
 }
 
 /// A `verifyHead` that fails for funds raises `liveness_caller_unfunded` once, which a balance at the minimum does not
