@@ -14,6 +14,17 @@ use crate::watch::chain::WatchChain;
 use crate::watch::check::{Judged, Verdict};
 use crate::watch::state::State;
 
+/// Where an open posting was seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// Read by the walk in this block.
+    At(u64),
+    /// Only as the vault's latest, in the agreed block of this number: its own block is at or before it.
+    Latest(u64),
+    /// In the progress file, at a block the progress had passed.
+    Carried,
+}
+
 /// An alert a poll found open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Open {
@@ -41,22 +52,22 @@ impl<C: WatchChain> Watcher<'_, C> {
         let mut postings: BTreeSet<(u64, B256)> = blocks.keys().copied().collect();
         postings.extend(observed.latest);
         // An open posting first seen as the latest, before its block was read, gets its block once it is read.
-        for (posting, block) in &mut self.open_postings {
-            if block.is_none()
-                && let Some(read) = blocks.get(posting)
-            {
-                *block = Some(*read);
+        for (posting, seen) in &mut self.open_postings {
+            if let (Seen::Latest(_), Some(read)) = (*seen, blocks.get(posting)) {
+                *seen = Seen::At(*read);
             }
         }
         // A posting seen past the progress that a whole pass over the chain no longer shows was undone by a
         // reorganisation: it is no longer posted, so it is not judged, and its alert resolves. One the progress file
-        // holds, or at a block the progress has passed, was final when it was kept.
+        // holds, or at a block the progress has passed, was final when it was kept; one seen only as the latest, at a
+        // block past the pass's last, is one the pass could not show.
         if self.scan.pass_done() {
-            let settled = self.scan.settled_through();
+            let (settled, target) = (self.scan.settled_through(), self.scan.target());
             let (latest, saved) = (observed.latest, &self.saved_open);
-            self.open_postings.retain(|posting, block| {
+            self.open_postings.retain(|posting, seen| {
                 saved.contains(posting)
-                    || block.is_some_and(|block| block <= settled)
+                    || matches!(seen, Seen::At(block) if *block <= settled)
+                    || matches!(seen, Seen::Latest(at) if *at > target)
                     || blocks.contains_key(posting)
                     || latest == Some(*posting)
             });
@@ -92,7 +103,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_root_mismatch", seq, posted_root = %root,
                             "the vault accepted a checkpoint whose root the replay does not reach: posted {root}, replay {replay}"
                         );
-                        self.open_postings.entry(*posting).or_insert(blocks.get(posting).copied());
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Differs(what));
                     }
                     Verdict::Missing { from, to } => {
@@ -100,7 +111,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint",
                             "the copy cannot get commands {from} to {to}, which a posted checkpoint covers"
                         );
-                        self.open_postings.entry(*posting).or_insert(blocks.get(posting).copied());
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
                     }
                     Verdict::Waiting | Verdict::Unretained => {}
@@ -225,7 +236,7 @@ impl<C: WatchChain> Watcher<'_, C> {
         let kept: Vec<(u64, B256)> = self
             .open_postings
             .iter()
-            .filter(|(posting, block)| saved.contains(posting) || block.is_some_and(|block| block <= settled))
+            .filter(|(posting, seen)| saved.contains(posting) || matches!(seen, Seen::At(block) if *block <= settled))
             .map(|(posting, _)| *posting)
             .collect();
         if moved || kept != self.saved_open {
@@ -240,6 +251,12 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         Ok(())
     }
+}
+
+/// Where `posting`, judged at the poll that read `observed`, was seen: in the block the walk read it in, or else as
+/// the vault's latest in the poll's agreed block.
+fn seen_at(blocks: &BTreeMap<(u64, B256), u64>, posting: &(u64, B256), observed: &Observed) -> Seen {
+    blocks.get(posting).map_or(Seen::Latest(observed.at.number), |block| Seen::At(*block))
 }
 
 /// The postings the scan holds, with the block each was read at.

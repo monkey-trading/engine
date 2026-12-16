@@ -135,9 +135,9 @@ pub(super) struct Watcher<'a, C> {
     /// The checkpoints judged to match that this pass or the open postings still hold, so a pass over the same
     /// events asks nothing of the copy again.
     matched: BTreeSet<(u64, B256)>,
-    /// The postings that differed from the replay or named commands the copy could not get, with the block each was
-    /// read at, none for one a previous run kept: judged at every poll until they match, whatever the walk has passed.
-    open_postings: BTreeMap<(u64, B256), Option<u64>>,
+    /// The postings that differed from the replay or named commands the copy could not get, with where each was seen:
+    /// judged at every poll until they match, whatever the walk has passed.
+    open_postings: BTreeMap<(u64, B256), judge::Seen>,
     /// The open postings the progress file holds.
     saved_open: Vec<(u64, B256)>,
     /// The seq of the head `LogHeads` held at the last poll, whose link the replica keeps while it is the newest.
@@ -200,7 +200,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_rx,
             state,
             matched: BTreeSet::new(),
-            open_postings: carried.iter().map(|posting| (*posting, None)).collect(),
+            open_postings: carried.iter().map(|posting| (*posting, judge::Seen::Carried)).collect(),
             saved_open: carried,
             last_head: None,
             open: BTreeSet::new(),
