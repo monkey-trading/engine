@@ -15,6 +15,7 @@ use crate::watch::chain::{Scan, WatchChain};
 use crate::watch::check::{Checks, Held};
 use crate::watch::evidence::Heads;
 use crate::watch::following::{Deployment, Following};
+use crate::watch::judge::Seen;
 use crate::watch::state::StateFile;
 use crate::watch::{Watcher, note_readable, note_unreadable};
 
@@ -83,7 +84,7 @@ fn watcher<'a>(cfg: &'a WatchConfig, copy: &std::path::Path, chain: Scripted, se
         heads: Heads::open(&cfg.data_dir.join("evidence")).unwrap(),
         state,
         matched: BTreeSet::new(),
-        open_postings: carried.iter().map(|posting| (*posting, crate::watch::judge::Seen::Carried)).collect(),
+        open_postings: carried.iter().map(|posting| (*posting, Seen::Carried)).collect(),
         saved_open: carried,
         last_head: None,
         open: BTreeSet::new(),
@@ -268,7 +269,7 @@ async fn the_newest_head_is_judged_past_the_replicas_window_and_the_link_of_a_he
 }
 
 #[tokio::test]
-async fn a_latest_posting_past_a_passs_last_block_is_held_until_a_pass_reaches_it() {
+async fn a_latest_posting_past_the_last_block_of_a_pass_is_held_until_a_pass_reaches_it() {
     let (operator, dir) = (scratch_dir("watch-poll-held-operator"), scratch_dir("watch-poll-held-data"));
     ticks(&operator, 12).await;
     let held = checkpoints(&operator);
@@ -304,6 +305,78 @@ async fn a_latest_posting_past_a_passs_last_block_is_held_until_a_pass_reaches_i
     watcher.judge(&observed).unwrap();
     assert_eq!(alerts.try_recv().expect("paged again")["alert"], "watch_root_mismatch");
     assert!(resolved.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_open_posting_is_dropped_only_by_a_pass_that_reaches_its_block_and_does_not_show_it() {
+    let (operator, dir) = (scratch_dir("watch-poll-drop-operator"), scratch_dir("watch-poll-drop-data"));
+    ticks(&operator, 12).await;
+    let held = checkpoints(&operator);
+    let tip = open(&operator).last_seq().unwrap();
+    let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
+    let cfg = config(&dir);
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let observed = |at, latest| Observed {
+        at: block(at),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest,
+        head: None,
+        finalized: Some(block(10)),
+    };
+
+    // Read in block 40, then a poll whose agreed block, and so its pass, falls back to 35: still paged.
+    let first = observed(45, Some((false_seq, FALSE_ROOT)));
+    let mut watcher =
+        watcher(&cfg, &operator, Scripted { observed: first, events: vec![posted(false_seq, FALSE_ROOT, 40)] }, 0);
+    watcher.scan.read(&watcher.chain, block(45), 1_000).await.unwrap();
+    watcher.judge(&first).unwrap();
+    let fallen_back = observed(35, Some(held[0]));
+    watcher.scan.read(&watcher.chain, block(35), 1_000).await.unwrap();
+    watcher.judge(&fallen_back).unwrap();
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert_eq!(paged.len(), 2, "paged at both polls: {paged:?}");
+    assert!(resolved.try_recv().is_err(), "nothing resolved before a pass reaches block 40");
+
+    // A reorganisation undoes it, and a pass through block 45 no longer shows it: it resolves.
+    watcher.chain.events.clear();
+    let after = observed(45, Some(held[0]));
+    watcher.scan.read(&watcher.chain, block(45), 1_000).await.unwrap();
+    watcher.judge(&after).unwrap();
+    assert!(alerts.try_recv().is_err(), "the undone posting is not paged again");
+    assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
+}
+
+#[tokio::test]
+async fn a_latest_only_posting_is_dropped_by_a_pass_that_reaches_the_block_it_was_seen_in() {
+    let (operator, dir) = (scratch_dir("watch-poll-latest-drop-operator"), scratch_dir("watch-poll-latest-drop-data"));
+    ticks(&operator, 12).await;
+    let held = checkpoints(&operator);
+    let tip = open(&operator).last_seq().unwrap();
+    let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
+    let mut observed = Observed {
+        at: block(30),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((false_seq, FALSE_ROOT)),
+        head: None,
+        finalized: Some(block(10)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    // The posting's block is never read: a reorganisation undid it.
+    let mut watcher = watcher(&cfg, &operator, Scripted { observed, events: Vec::new() }, 0);
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    assert_eq!(alerts.try_recv().expect("paged as the latest")["alert"], "watch_root_mismatch");
+    // A pass through block 30, the block it was seen in, does not show it, and it is no longer the latest.
+    observed.latest = Some(held[0]);
+    watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
+    watcher.judge(&observed).unwrap();
+    assert!(alerts.try_recv().is_err(), "not paged again");
+    assert_eq!(resolved.try_recv().expect("the resolution")["alert_resolved"], "watch_root_mismatch");
 }
 
 #[test]

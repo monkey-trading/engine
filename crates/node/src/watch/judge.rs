@@ -59,14 +59,14 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         // A posting seen past the progress that a whole pass over the chain no longer shows was undone by a
         // reorganisation: it is no longer posted, so it is not judged, and its alert resolves. One the progress file
-        // holds, or at a block the progress has passed, was final when it was kept; one seen only as the latest, at a
-        // block past the pass's last, is one the pass could not show.
+        // holds, or at a block the progress has passed, was final when it was kept; one read, or seen as the latest,
+        // at a block past the pass's last is one the pass could not show.
         if self.scan.pass_done() {
             let (settled, target) = (self.scan.settled_through(), self.scan.target());
             let (latest, saved) = (observed.latest, &self.saved_open);
             self.open_postings.retain(|posting, seen| {
                 saved.contains(posting)
-                    || matches!(seen, Seen::At(block) if *block <= settled)
+                    || matches!(seen, Seen::At(block) if *block <= settled || *block > target)
                     || matches!(seen, Seen::Latest(at) if *at > target)
                     || blocks.contains_key(posting)
                     || latest == Some(*posting)
