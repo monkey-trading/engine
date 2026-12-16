@@ -1583,10 +1583,12 @@ jobs:
       - name: DEBUG docker
         if: always()
         run: |
-          docker info | head -60
-          cat /etc/docker/daemon.json
-          sudo journalctl -u docker --no-pager | tail -40
-          docker pull debian@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f || true
+          curl -si 'https://mirror.gcr.io/v2/token?scope=repository:library/debian:pull&service=mirror.gcr.io' | head -c 1200 || true
+          echo
+          t=$(curl -s 'https://mirror.gcr.io/v2/token?scope=repository:library/debian:pull&service=mirror.gcr.io' | jq -r .token)
+          curl -si -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json' https://mirror.gcr.io/v2/library/debian/manifests/sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f | head -c 800 || true
+          echo
+          curl -si -H 'Accept: application/vnd.oci.image.index.v1+json' https://mirror.gcr.io/v2/library/debian/manifests/sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f | head -c 600 || true
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
