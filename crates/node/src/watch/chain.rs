@@ -99,6 +99,11 @@ impl Scan {
         &self.events
     }
 
+    /// The block the pass reads through.
+    pub(super) fn target(&self) -> u64 {
+        self.target
+    }
+
     /// Whether the pass has read every block it set out to.
     pub(super) fn pass_done(&self) -> bool {
         self.walked >= self.target
