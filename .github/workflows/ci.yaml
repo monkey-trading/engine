@@ -1583,12 +1583,11 @@ jobs:
       - name: DEBUG docker
         if: always()
         run: |
-          curl -si 'https://mirror.gcr.io/v2/token?scope=repository:library/debian:pull&service=mirror.gcr.io' | head -c 1200 || true
-          echo
-          t=$(curl -s 'https://mirror.gcr.io/v2/token?scope=repository:library/debian:pull&service=mirror.gcr.io' | jq -r .token)
-          curl -si -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json' https://mirror.gcr.io/v2/library/debian/manifests/sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f | head -c 800 || true
-          echo
-          curl -si -H 'Accept: application/vnd.oci.image.index.v1+json' https://mirror.gcr.io/v2/library/debian/manifests/sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f | head -c 600 || true
+          docker pull mirror.gcr.io/library/debian@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f 2>&1 | tail -5 || true
+          docker pull mirror.gcr.io/library/debian:trixie-slim 2>&1 | tail -5 || true
+          docker pull debian:trixie-slim 2>&1 | tail -5 || true
+          ls -la ~/.docker 2>&1; cat ~/.docker/config.json 2>&1 | sed 's/"auth": *"[^"]*"/"auth":"X"/' || true
+          sudo journalctl -u docker --no-pager | grep -i 'mirror' | tail -10 | cut -c60-600
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
