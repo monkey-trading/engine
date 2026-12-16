@@ -1210,8 +1210,9 @@ cost.
    **Changes the live system.** The owner must approve the transfer.
 
 **How to tell it is resolved.** `liveness_caller_unfunded` pages while the caller holds less than
-`liveness.min_balance`, whether the trading server is following or holding a turn. It resolves once
-the balance is back above the minimum.
+`liveness.min_balance`, whether the trading server is following or holding a turn, and after a
+liveness call fails for lack of funds. It resolves once the balance is back above the minimum and, after
+such a failure, once a call has gone out since.
 
 ### Your standby key's certificate
 

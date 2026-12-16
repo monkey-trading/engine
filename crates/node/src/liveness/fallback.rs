@@ -57,6 +57,9 @@ pub(crate) const FOLLOW_UP: Duration = Duration::from_secs(5);
 pub(crate) struct Account {
     /// Whether `liveness_caller_unfunded` is raised, so the two raise and resolve it as one episode.
     pub unfunded: bool,
+    /// Whether a liveness call failed for funds and none has gone out since: a balance at the minimum then ends no
+    /// `liveness_caller_unfunded` episode, as the calls cost more than it.
+    pub short: bool,
 }
 
 /// Held for each send from the liveness caller's account and each read of its balance, so its fixer and
