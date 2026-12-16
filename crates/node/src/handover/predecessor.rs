@@ -93,8 +93,8 @@ pub(crate) struct Predecessor<C = CheckpointRpc> {
 /// How one connection ended.
 enum Served {
     /// The successor confirmed: the node ends. With a reader, the turn's assignment the successor bound,
-    /// as this release read it last before the keys went.
-    Confirmed(Option<Assigned>),
+    /// as this release read it last before the keys went, boxed as the larger variant.
+    Confirmed(Option<Box<Assigned>>),
     /// The keys stayed here, or went out unconfirmed.
     Unconfirmed,
 }
@@ -312,7 +312,7 @@ impl<C: CheckpointChain> Predecessor<C> {
         match self.hand_over(stream, &public_key, &report_data, head.clone(), tails, after).await {
             Ok(()) => {
                 info!(alert_resolved = "handover_unconfirmed", "the successor holds the keys; this release exits");
-                Ok(Served::Confirmed(bound))
+                Ok(Served::Confirmed(bound.map(Box::new)))
             }
             Err(e) => Ok(unconfirmed(&format!("{e:#}"))),
         }

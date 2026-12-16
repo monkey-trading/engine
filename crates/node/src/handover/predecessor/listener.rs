@@ -87,7 +87,7 @@ impl<C: CheckpointChain> Predecessor<C> {
                 Some(served) = serving.next(), if !serving.is_empty() => served,
             };
             if let Served::Confirmed(bound) = served? {
-                return Ok(bound);
+                return Ok(bound.map(|bound| *bound));
             }
         }
     }
