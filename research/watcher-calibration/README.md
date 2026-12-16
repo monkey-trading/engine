@@ -402,10 +402,11 @@ and a single-source market has none to leave out. What a skew just inside each r
   least the 300 s cooldown. A one-sided book therefore earns most held below 80% of its cap at level 0's spreads, which
   the figures above take. But the caps and the trigger read the house's net exposure, which long and short positions in
   accounts of the signer's own leave near zero. Wherever a round trip pays at all, its take is then bounded only by the
-  signer's margin and request rates. A round trip pays wherever the tolerance exceeds the class's first spread: every
-  class under the interim and per-quote rules, whose interim tolerances (5 bps for FX, 10 for index, commodity and equity)
-  exceed first spreads of 0.4 to 0.5, 0.7 to 1.0, 2.0 and 2.0 to 3.0 bps, SOL-USD under the size test, and FX, index,
-  commodity and equity under it at their interim tolerances. Under the size test round trips do not pay on BTC-USD or
+  signer's margin and request rates. A round trip pays wherever a class's tolerance exceeds its first spread: FX, index,
+  commodity and equity, whose interim tolerances of 5, 10, 10 and 10 bps exceed first spreads of 0.4 to 0.5, 0.7 to 1.0,
+  2.0 and 2.0 to 3.0 bps, under the interim and per-quote rules and under the size test, and SOL-USD under the size
+  test. The one-book figures above count only what the $61M total cap leaves room for, so they show none for a class
+  that pays but finds the cap taken. Under the size test round trips do not pay on BTC-USD or
   ETH-USD at any volume, since the headroom one uses costs more to buy back with diluting fills than it earns
   (`trips_pay` in `results/skew_size_test.csv`).
 - **Stress level 2 stops the round trips only once the house is behind.** Neither a skim nor a round trip is
