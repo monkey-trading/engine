@@ -395,6 +395,11 @@ def test_strata_by_volatility():
     assert tolerance.stratum_of(float("nan"), edges) is None
 
 
+def test_the_supported_rules_are_the_fill_tests_windows():
+    assert all(tolerance.supported(f"trades±{w // 1000}s") for w in references.FILL_WINDOWS_MS)
+    assert not any(tolerance.supported(r) for r in ("candle 1m", "Kraken's published candle 1m"))
+
+
 def _rule_row(rule, empty_share, largest, room, symbol="BTC", source="coinbase"):
     return {"symbol": symbol, "source": source, "rule": rule, "hours": "all", "quotes": 100,
             "empty_share": empty_share, "largest_outside": largest, "median_room": room}
@@ -420,7 +425,7 @@ def test_the_proposal_takes_the_rule_leaving_the_least_room():
     assert tolerance.propose(partial) == {}
 
 
-def test_a_candle_that_would_win_leaves_no_stale_size_test_table(tmp_path, monkeypatch):
+def test_a_skew_stage_without_size_test_statistics_removes_the_stale_table(tmp_path, monkeypatch):
     import run
     from model import report
 
