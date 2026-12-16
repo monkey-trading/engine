@@ -13,11 +13,12 @@ use crate::archive::{Bucket, read_through};
 use crate::log::{LogEntry, Manifest, SegmentedLog};
 use crate::standby::archive::ArchiveClient;
 
-/// Writes into the empty directory `dir` the log in `bucket` through the newest of `posted`, the checkpoints the
-/// vault accepted as `(seq, root)`, that the bucket holds; returns that checkpoint's seq. A checkpoint the bucket
-/// lacks, as one posted over commands the operator never published is, is skipped for the one before it.
+/// Writes into the directory `dir` the log in `bucket` through the newest of `posted`, the checkpoints the vault
+/// accepted as `(seq, root)`, that the bucket holds; returns that checkpoint's seq. A checkpoint the bucket lacks, as
+/// one posted over commands the operator never published is, is skipped for the one before it. What `dir` held, as
+/// the segments a backfill that failed part way leaves unlisted, is set aside to `<dir>.partial` first.
 /// Error cases:
-/// - the bucket holds the log through none of them, or the copy cannot be written
+/// - the bucket holds the log through none of them, or the copy cannot be set aside or written
 pub(super) async fn fill(
     archive: &ArchiveClient,
     bucket: &Bucket,
@@ -36,6 +37,7 @@ pub(super) async fn fill(
         match read_through(archive.public(), bucket, (seq, root), &mut out).await {
             Ok(()) => {
                 std::io::Write::flush(&mut out).context("flushing the log read from the bucket")?;
+                set_aside(dir)?;
                 write(&staged, dir, segment_commands)?;
                 std::fs::remove_file(&staged).ok();
                 return Ok(seq);
@@ -48,6 +50,28 @@ pub(super) async fn fill(
     }
     std::fs::remove_file(&staged).ok();
     Err(last_error.unwrap_or_else(|| anyhow::anyhow!("the vault has accepted no checkpoint to read the log through")))
+}
+
+/// Moves what `dir` holds to `<dir>.partial`, replacing an earlier one, so the bucket's log is written into an empty
+/// directory: a log opened over another's unlisted segments refuses them, or appends after one of them.
+/// Error cases:
+/// - the directory cannot be read, or the earlier `<dir>.partial` removed, or `dir` moved
+fn set_aside(dir: &Path) -> anyhow::Result<()> {
+    let holds = match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    if !holds {
+        return Ok(());
+    }
+    let aside = dir.with_extension("partial");
+    if aside.exists() {
+        std::fs::remove_dir_all(&aside).with_context(|| format!("removing {}", aside.display()))?;
+    }
+    std::fs::rename(dir, &aside).with_context(|| format!("setting {} aside", dir.display()))?;
+    warn!(aside = %aside.display(), "what a failed backfill left in the copy is set aside before the bucket's log is written");
+    Ok(())
 }
 
 /// Appends the entries of the JSON lines file `staged` to the log in `dir`, and lists its last segment.
