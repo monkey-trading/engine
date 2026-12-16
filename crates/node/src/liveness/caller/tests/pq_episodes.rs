@@ -1,8 +1,8 @@
 //! A member's caller around the chain head's ML-DSA half: a promotion waits for the newest head's verification within
-//! a heartbeat interval from its own first failure, the stream's half goes to `verifyHead` only when it is the posted
-//! one, a check that stays unreadable pages Warning `liveness_head_unchecked` until one reads or finds its head
-//! checked, or the epoch holds no head, and the first head it stands on after a start ends the episodes of both an
-//! earlier process left open.
+//! a heartbeat interval from its own first failure, the stream's half goes to `verifyHead`, or stands for the chain's
+//! head, only when it is the posted one, each post of a held head is checked, a check that stays unreadable pages
+//! Warning `liveness_head_unchecked` until one reads or finds its head checked, or the epoch holds no head, and the
+//! first head it stands on after a start ends the episodes of both an earlier process left open.
 
 use std::sync::Arc;
 
@@ -199,4 +199,60 @@ async fn a_head_checked_before_ends_the_unchecked_episode() {
     task.abort();
     let lines = router.take();
     assert_eq!((unchecked(&lines, false), unchecked(&lines, true)), (0, 1), "{lines:?}");
+}
+
+/// The `log_head_pq_invalid` lines in `lines`: those raised and those resolved.
+fn invalid(lines: &[crate::alerts::AlertLine]) -> (usize, usize) {
+    let named = |resolved: bool| {
+        lines.iter().filter(|l| l.name == "log_head_pq_invalid" && l.severity.is_some() != resolved).count()
+    };
+    (named(false), named(true))
+}
+
+/// A held head can repeat the seq, link and signing time of the head before it with another half, in the same second,
+/// binding a newer block, so each post is checked: a forged repeat of a head that verified pages, a second forged
+/// repeat keeps the episode open, and a repeat whose half verifies ends it.
+#[tokio::test(start_paused = true)]
+async fn each_post_of_a_held_head_is_checked() {
+    let (_guard, mut router) = crate::alerts::capture_until_dropped();
+    let chain = chain(Some(signed_half()));
+    let task = tokio::spawn(caller(chain.clone(), Copy::default()).run());
+    tokio::time::sleep(POLLS).await;
+    assert_eq!(invalid(&router.take()), (0, 1), "the first post verifies and ends any earlier episode");
+    let repost = |half: Vec<u8>| {
+        chain.set(move |state| {
+            state.head_bound += 1;
+            state.pq.2 = alloy::primitives::keccak256(&half);
+            state.pq.3 = Some(half);
+        });
+    };
+    repost(vec![0x5a; engine_wire::PQ_SIGNATURE_BYTES]);
+    tokio::time::sleep(POLLS).await;
+    assert_eq!(invalid(&router.take()), (1, 0), "a forged repeat of the same head pages");
+    repost(vec![0x5c; engine_wire::PQ_SIGNATURE_BYTES]);
+    tokio::time::sleep(POLLS).await;
+    assert_eq!(invalid(&router.take()).1, 0, "a second forged repeat keeps the episode open");
+    repost(signed_half());
+    tokio::time::sleep(POLLS).await;
+    task.abort();
+    assert_eq!(invalid(&router.take()), (0, 1), "and a repeat whose half verifies ends it");
+}
+
+/// The stream's head stands for the chain's only when the post is the stream's, by the stored digest and hash: a post
+/// of the same seq and link with a forged half, or with the stream's half over another digest, is checked, and pages.
+#[tokio::test(start_paused = true)]
+async fn the_streams_head_stands_for_the_chains_only_as_posted() {
+    let streams_half = crate::log_heads::pq_bytes(&super::pq_signature()).unwrap();
+    for half in [vec![0x5a; engine_wire::PQ_SIGNATURE_BYTES], streams_half] {
+        let (_guard, mut router) = crate::alerts::capture_until_dropped();
+        let chain = chain(Some(half));
+        let copy = Copy::default();
+        let mut streamed = signed(1, 4);
+        streamed.head.head.link = B256::from(U256::from(4));
+        copy.signed_head(streamed);
+        let task = tokio::spawn(caller(chain, copy).run());
+        tokio::time::sleep(POLLS).await;
+        task.abort();
+        assert_eq!(invalid(&router.take()), (1, 0), "the forged post pages though the stream's head verified");
+    }
 }
