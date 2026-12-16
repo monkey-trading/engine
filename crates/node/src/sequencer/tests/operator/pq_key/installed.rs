@@ -57,3 +57,27 @@ fn a_turns_member_starts_only_under_the_pair_its_set_named() {
     let paired = Operator { pq_key_id: Some(named), ..other };
     drop(recover_installed(&dir, clock, paired, None).expect("the pair the set named"));
 }
+
+// An installation seating the recorded pair again, before the log's scan reaches it, supersedes a due rotation of the
+// address to another ML-DSA-65 key, whose half is lost: a benchmark hold waits for no snapshot only that pair could sign.
+#[test]
+fn re_seating_the_recorded_pair_supersedes_a_due_rotation_to_another_ml_dsa_key() {
+    let recorded = dev_config().operator().unwrap();
+    let (dir, clock) = staked_log_recording("pq-key-reseat-pair", (Some(FRONTIER), None), recorded, |_| {});
+    let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    let rotation = AdminCommand::RotateOperator { address: recorded.address, pq_key_id: Some(B256::repeat_byte(0x5e)) };
+    let events = seq.sequence(signed_by(&seq, &clock, RECORDED_SEED, rotation)).unwrap().expect("admitted");
+    assert!(events.contains(&Event::AdminApplied), "{events:?}");
+    seq.flush().unwrap();
+    drop(seq);
+    clock.advance(Duration::from_millis(NOTICE_MS as u64 + 1_000));
+    let reseated =
+        RegistryOperator { admin_key: recorded.address, admin_pq_key_id: recorded.pq_key_id, since: FRONTIER + 1_000 };
+    let mut seq = recover_installed(&dir, clock.clone(), recorded, Some(reseated)).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    assert_eq!(reseated.unscanned(&seq.engine), Some(recorded.address));
+    seq.benchmark_sync = true;
+    seq.lift_unsigned_hold(clock.now_ms());
+    assert!(!seq.benchmark_sync, "a hold waits for a snapshot only the superseded pair could sign");
+}

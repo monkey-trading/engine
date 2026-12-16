@@ -83,12 +83,14 @@ impl RegistryOperator {
     /// supersedes. The log may already hold the installation, whose handover then waits out its
     /// notice; an earlier installation of the same key tells nothing, since the timelock may install
     /// a key again. A log whose scan records no frontier time cannot tell, and reads as scanned. A log recording
-    /// the address with another ML-DSA-65 key records another key (`seats`).
+    /// the address with another ML-DSA-65 key records another key, and a rotation or an election to the address with
+    /// another ML-DSA-65 key is to another key (`seats`).
     pub(crate) fn unscanned(self, engine: &Engine) -> Option<AccountId> {
         let frontier = engine.staking().and_then(|staking| staking.completed_through).and_then(|through| through.time);
         let recorded = engine.operator().is_some_and(|operator| self.seats(operator.address, operator.pq_key_id));
-        let superseded = engine.operator_bounds().rotation.is_some_and(|rotation| rotation.address != self.admin_key)
-            || engine.awaited_election_keys().any(|key| key != self.admin_key);
+        let superseded =
+            engine.operator_bounds().rotation.is_some_and(|rotation| !self.seats(rotation.address, rotation.pq_key_id))
+                || engine.awaited_election_pairs().any(|(key, pq_key_id)| !self.seats(key, pq_key_id));
         (frontier.is_some_and(|time| self.since >= time) && (!recorded || superseded)).then_some(self.admin_key)
     }
 

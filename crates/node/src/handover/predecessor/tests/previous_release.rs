@@ -108,16 +108,29 @@ mod previous {
 }
 
 /// A holder whose config names no ML-DSA-65 key sends a challenge the release before's successor reads, so a rollback
-/// with `--predecessor`, or a turn's member on the release before, can take the keys; one whose config names the key
-/// asks for an admission's ML-DSA-65 half, which that successor cannot read.
+/// with `--predecessor`, or a turn's member on the release before, can take the keys; one whose config names the key,
+/// or an operator registry, which names one beside every admin key, asks for an admission's ML-DSA-65 half, which that
+/// successor cannot read.
 #[tokio::test]
 async fn a_holder_whose_config_names_no_ml_dsa_key_sends_a_challenge_the_release_before_reads() {
     let exchange = Exchange::start("previous-release-challenge").await;
     let mut classical = dev_config();
     classical.operator.pq_public_key = None;
-    for (what, cfg, read) in
-        [("no ML-DSA-65 key", classical, true), ("the operator's ML-DSA-65 key", dev_config(), false)]
-    {
+    let anvil = std::fs::read_to_string(crate::test_support::ANVIL_CONFIG).unwrap();
+    let registry: crate::config::NodeConfig = toml::from_str(&format!(
+        "{anvil}\n[custody.evm.staking]\ncontract = '0x{}'\ncursor_path = 'staking.json'\n[custody.evm.staking.registry]\n\
+         contract = '0x{}'\n",
+        "33".repeat(20),
+        "44".repeat(20)
+    ))
+    .unwrap();
+    assert_eq!(registry.operator().unwrap().pq_key_id, None, "anvil.toml names no ML-DSA-65 key");
+    let cases = [
+        ("no ML-DSA-65 key", classical, true),
+        ("the operator's ML-DSA-65 key", dev_config(), false),
+        ("an operator registry", registry, false),
+    ];
+    for (what, cfg, read) in cases {
         let (mut listener, _drains) = listener_over(&exchange, exchange.store.clone(), None).await;
         listener.admission_pq = asks_admission_pq(&cfg).unwrap();
         let address = listener.listener.local_addr().unwrap();

@@ -16,7 +16,7 @@ use crate::handover::assigned::tests::skip;
 use crate::handover::assigned::{Assigned, Reason};
 use crate::secrets::tests::operator_key;
 use crate::sequencer::Request;
-use crate::sequencer::tests::operator::{hybrid_turn_log, recover_turns, turn_log};
+use crate::sequencer::tests::operator::{hybrid_pair_turn_log, hybrid_turn_log, recover_turns, turn_log};
 use crate::tee::keys::AcmeAccount;
 use crate::trusted_time::Sample;
 
@@ -340,6 +340,54 @@ async fn an_own_turns_member_on_a_log_recording_the_operators_ml_dsa_key_needs_b
         let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
         let answer = exchange.answer_drain(Ok(head));
         let hybrid = exchange.admission(&operator_key());
+        let other_pq = exchange.admission(&k256::ecdsa::SigningKey::from_slice(&[0x77; 32]).unwrap()).pq;
+        let cases = [
+            ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),
+            ("another key's ML-DSA-65 half", Admission { pq: other_pq, ..hybrid.clone() }, "is not key"),
+        ];
+        for (what, admission, refusal) in cases {
+            exchange.send_admission(Some(admission));
+            let err = exchange.take_signed(Some(&exchange.requester())).await.err();
+            let err = err.unwrap_or_else(|| panic!("{name}, {what}: the keys moved"));
+            assert!(format!("{err:#}").contains(refusal), "{name}, {what}: {err:#}");
+            exchange.assert_kept(what);
+        }
+        exchange.send_admission(Some(hybrid));
+        let store = exchange.take_signed(Some(&exchange.requester())).await.expect("both halves admit the member");
+        assert_eq!((store.release(), store.generation()), (exchange.upgrade(), TURN_GENERATION), "{name}");
+        assert_eq!(answer.await.unwrap(), 1, "{name}: sequencing stopped once");
+    }
+}
+
+/// From `V111` a turn names its member's pair, and the registry names the member's ML-DSA-65 key id beside its admin
+/// key: the member of a turn naming another address than the log's operator is admitted only by both halves under that
+/// id, whether the finalised schedule or the latest agreed block's assignment names the turn.
+#[tokio::test]
+async fn another_members_turn_admits_only_with_the_ml_dsa_key_the_registry_names_beside_its_admin_key() {
+    let member = k256::ecdsa::SigningKey::from_slice(&[0x66; 32]).unwrap();
+    let key = engine_core::eip712::address(member.verifying_key());
+    let pq_key_id = crate::admin::PqKey::twin(&member).public_key().key_id();
+    for latest in [false, true] {
+        let name = format!("handover-turn-pair-{latest}");
+        let (dir, clock, turn) = hybrid_pair_turn_log(&format!("{name}-log"), (key, Some(pq_key_id)));
+        let boundary = engine_core::turns::boundary(turn).unwrap();
+        clock.advance(Duration::from_millis((boundary + 1_000 - clock.now_ms()) as u64));
+        let sequencer = recover_turns(&dir, clock, dev_config().operator().unwrap(), B256::repeat_byte(1));
+        let (engine, requests) = mpsc::channel(16);
+        let _run = tokio::spawn(sequencer.run(requests));
+        let mut exchange = Exchange::start_logged(&name, Some(engine.clone())).await;
+        exchange.schedule_successor(turn, key, boundary);
+        exchange.scheduled.lock().unwrap().as_mut().expect("the turn is drawn").admin_pq_key_id = pq_key_id;
+        exchange.reach(boundary);
+        *exchange.assignments.standby.lock().unwrap() = None;
+        if latest {
+            let drawn = skip(turn, 0, 0xc1, exchange.upgrade().id(), TURN_GENERATION);
+            let assigned = Assigned { reason: Reason::Draw, admin_key: key, admin_pq_key_id: pq_key_id, ..drawn };
+            exchange.assignments.set(Some(assigned));
+        }
+        let head = write_log_tail(&exchange.successor_log, 9, &exchange.old.enclave_key().unwrap());
+        let answer = exchange.answer_drain(Ok(head));
+        let hybrid = exchange.admission(&member);
         let other_pq = exchange.admission(&k256::ecdsa::SigningKey::from_slice(&[0x77; 32]).unwrap()).pq;
         let cases = [
             ("the ECDSA half alone", Admission { pq: None, ..hybrid.clone() }, "carries no ML-DSA-65 signature"),

@@ -376,3 +376,32 @@ fn an_unscanned_installation_moving_the_recorded_address_takes_deliveries_from_i
     let third = Operator { pq_key_id: Some(B256::repeat_byte(0x5f)), ..recorded };
     assert_eq!(log_admits(&h.engine, recorded.address, third, Some(seated), Some(h.ts)), [recorded]);
 }
+
+// An installation seating the recorded pair again, which the log's scan has yet to reach, supersedes a pending rotation
+// of the address to another ML-DSA-65 key: once due, the rotation's pair delivers nothing.
+#[test]
+fn an_unscanned_reseating_of_the_recorded_pair_supersedes_a_rotation_to_another_ml_dsa_key() {
+    let day = 86_400_000;
+    let mut h = crate::common::Harness::staking("1000000".parse().unwrap(), day, 3 * day);
+    crate::common::close_spread::install_expect(&mut h, crate::common::close_spread::ceilings());
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let recorded = *h.engine.operator().expect("an operator");
+    let next = Operator { pq_key_id: Some(B256::repeat_byte(0x52)), ..recorded };
+    let rotation = AdminCommand::RotateOperator { address: recorded.address, pq_key_id: next.pq_key_id };
+    assert!(h.operate(rotation).contains(&Event::AdminApplied));
+    let due = h.engine.operator_bounds().rotation.expect("the rotation is pending").effective_at;
+    let progress = Command::StakingProgress {
+        block: h.log.len() as u64,
+        block_hash: B256::repeat_byte(9),
+        block_time: Some(h.ts),
+        named_turn: None,
+    };
+    assert!(!h.cmd(progress).iter().any(|event| matches!(event, Event::AdminRejected { .. })));
+    assert_eq!(log_admits(&h.engine, recorded.address, recorded, None, Some(due)), [recorded, next]);
+    let reseated = crate::checkpoints::RegistryOperator {
+        admin_key: recorded.address,
+        admin_pq_key_id: recorded.pq_key_id,
+        since: h.ts,
+    };
+    assert_eq!(log_admits(&h.engine, recorded.address, recorded, Some(reseated), Some(due)), [recorded]);
+}
