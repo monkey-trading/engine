@@ -51,7 +51,8 @@ is replayed before the copy takes it. An operator whose log stops extending the 
   16 windows a poll.
 - **Disk for the copy of the log.** At the projected launch flow, about 87 commands a second of 715 to
   800 bytes, that is about 5.6 GB a day and 170 GB over the 30 days the node keeps. A watcher does not
-  prune its copy.
+  prune its copy. A start that falls back to the archive's bucket moves what a failed backfill fetched to
+  `<data_dir>/copy.partial`, which may be deleted once the copy is open.
 - **Memory and CPU for the replay.** The replay holds the whole engine state, as a node does. A
   recorded replay ran at about 6,300 commands a second on six threads
   ([Restart and recovery](restart-and-recovery.md)), against a projected 87 a second, so a watcher

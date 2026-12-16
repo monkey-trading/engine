@@ -10,7 +10,7 @@ use crate::archive::origin::{bucket_of, log_of, upload};
 use crate::archive::range_seqs;
 use crate::archive::stand_in::StandIn;
 use crate::standby::archive::ArchiveClient;
-use crate::test_support::{SEGMENT_COMMANDS, scratch_dir};
+use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, scratch_path};
 use crate::watch::bucket::fill;
 use crate::watch::check::{Checks, Held, Judged, Verdict};
 
@@ -64,7 +64,7 @@ async fn a_bucket_that_holds_the_log_through_none_of_the_checkpoints_fills_nothi
 }
 
 #[tokio::test]
-async fn segments_a_failed_backfill_left_are_set_aside_before_the_log_is_read_from_the_bucket() {
+async fn what_a_failed_backfill_left_is_set_aside_before_the_bucket_log_is_written() {
     let (bucket, (operator, view)) = (StandIn::start().await, log_of("watch-bucket-leftovers", 2).await);
     upload(&bucket, &operator, &view, 2);
     let held = checkpoints(&operator);
@@ -72,26 +72,38 @@ async fn segments_a_failed_backfill_left_are_set_aside_before_the_log_is_read_fr
     let mut segments: Vec<_> = std::fs::read_dir(&operator)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem.bytes().all(|b| b.is_ascii_digit()))
-        })
+        .filter(|path| path.file_name().and_then(|name| name.to_str()).and_then(crate::log::segment_seq).is_some())
         .collect();
     segments.sort();
     assert!(segments.len() >= 2, "the operator's log has several segments");
     let archive = ArchiveClient::of(bucket.client.clone());
-    // One leftover segment would take the bucket's log after it; two or more, unlisted, refuse the open.
-    for (case, leftovers) in [(1, &segments[..1]), (2, &segments[..2])] {
+    // One leftover segment would take the bucket's log after it, and two or more, unlisted, refuse the open; an
+    // earlier start's aside is replaced; an empty directory, as a backfill that fetched nothing leaves, sets nothing
+    // aside.
+    let cases: [(&str, &[std::path::PathBuf], bool); 3] =
+        [("one", &segments[..1], false), ("two-over-an-earlier-aside", &segments[..2], true), ("empty", &[], false)];
+    for (case, leftovers, earlier) in cases {
         let copy = scratch_dir(&format!("watch-bucket-leftovers-copy-{case}"));
+        let aside = scratch_path(&format!("watch-bucket-leftovers-copy-{case}.partial"));
         std::fs::create_dir_all(&copy).unwrap();
         for segment in leftovers {
             std::fs::copy(segment, copy.join(segment.file_name().unwrap())).unwrap();
         }
+        if earlier {
+            std::fs::create_dir_all(&aside).unwrap();
+            std::fs::write(aside.join("earlier"), b"an earlier start's leftovers").unwrap();
+        }
         let read = fill(&archive, &bucket_of(&bucket), &copy, &[posted], SEGMENT_COMMANDS)
             .await
-            .expect("the bucket's log is written over the leftovers");
-        assert_eq!(read, posted.0);
-        assert_eq!(open(&copy).last_seq(), Some(posted.0), "the copy is the bucket's log alone");
-        let aside = copy.with_extension("partial");
-        assert_eq!(std::fs::read_dir(&aside).unwrap().count(), leftovers.len(), "the leftovers are kept aside");
+            .unwrap_or_else(|e| panic!("{case}: the bucket's log is written over the leftovers: {e:#}"));
+        assert_eq!(read, posted.0, "{case}");
+        assert_eq!(open(&copy).last_seq(), Some(posted.0), "{case}: the copy is the bucket's log alone");
+        match leftovers.len() {
+            0 => assert!(!aside.exists(), "{case}: nothing is set aside"),
+            count => {
+                let kept: Vec<_> = std::fs::read_dir(&aside).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+                assert_eq!(kept.len(), count, "{case}: the leftovers alone are kept aside: {kept:?}");
+            }
+        }
     }
 }
