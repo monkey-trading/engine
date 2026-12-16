@@ -2,6 +2,7 @@
 //! checkpoint the bucket holds: at a start with nothing kept, and to catch a trailing copy up; and judges what the vault
 //! posted over what the bucket does not hold.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use engine_core::eip712::B256;
@@ -11,9 +12,13 @@ use crate::archive::origin::{bucket_of, log_of, upload};
 use crate::archive::range_seqs;
 use crate::archive::stand_in::{StandIn, test_log};
 use crate::archive::{compress, range_bytes, range_key};
+use crate::log::LogEntry;
+use crate::log::command_seal::{checkpoint_link, command_link};
+use crate::standby::ReplicaRefused;
 use crate::standby::archive::ArchiveClient;
+use crate::tee::EnclaveKey;
 use crate::test_support::{SEGMENT_COMMANDS, published_manifest, scratch_dir, scratch_path};
-use crate::watch::bucket::fill;
+use crate::watch::bucket::{fill, take_through};
 use crate::watch::check::{Checks, Held, Judged, Verdict};
 use crate::watch::config::FollowSection;
 use crate::watch::following::{Deployment, Following};
@@ -120,7 +125,7 @@ async fn trailing(name: &str) -> (StandIn, std::path::PathBuf, std::path::PathBu
     let held = checkpoints(&operator);
     let early = *held.iter().find(|(seq, _)| *seq < range_seqs()).expect("a checkpoint in the first range");
     let late = *held.iter().rev().find(|(seq, _)| *seq < 2 * range_seqs()).expect("a checkpoint in the ranges");
-    assert!(late.0 > early.0);
+    assert!(late.0 >= range_seqs() && late.0 > early.0, "the late checkpoint is in the second range");
     let copy = scratch_dir(&format!("{name}-copy"));
     let archive = ArchiveClient::of(bucket.client.clone());
     fill(&archive, &bucket_of(&bucket), &copy, &[early], SEGMENT_COMMANDS)
@@ -172,29 +177,76 @@ async fn a_copy_that_trails_catches_up_from_the_bucket_once_no_operator_serves()
 }
 
 #[tokio::test]
-async fn a_checkpoint_the_bucket_does_not_hold_at_its_root_leaves_the_copy_as_it_was() {
-    let (bucket, _operator, copy, early, late) = trailing("watch-bucket-catch-up-root").await;
+async fn a_checkpoint_the_bucket_does_not_hold_at_its_root_refuses_nothing_and_takes_nothing_of_its_range() {
+    let (bucket, _operator, copy, _early, late) = trailing("watch-bucket-catch-up-root").await;
     let mut failed = following(&copy, &bucket, true);
     failed.catch_up_from_bucket(&[(late.0, B256::from([0x66; 32]))]).await;
-    assert_eq!(failed.follower().unwrap().last_seq(), Some(early.0), "nothing is taken");
     assert_eq!(failed.refused(), None);
+    // The root is checked before the checkpoint's own range is written: only the log before that range, honest
+    // entries the copy checks as it takes them, may have gone in.
+    let start = late.0 / range_seqs() * range_seqs();
+    assert!(failed.follower().unwrap().last_seq() < Some(start), "nothing of the checkpoint's range is taken");
+}
+
+/// Range 1 of the log in `operator`, with its first command stamped before the time the replay stands at and sealed
+/// again, so that the copy's checks take it and its replay refuses it; and that command's seq.
+fn refusing(operator: &Path) -> (Vec<u8>, u64) {
+    let view = published_manifest(operator).borrow().clone();
+    let entries = |index| range_bytes(operator, &view, index).unwrap();
+    // The seal chain's link where range 1 starts, from range 0's last checkpoint on.
+    let link = entries(0).split(|byte| *byte == b'\n').filter(|line| !line.trim_ascii().is_empty()).fold(
+        None,
+        |link, line| match serde_json::from_slice::<LogEntry>(line).unwrap() {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint_link(&checkpoint).unwrap()),
+            LogEntry::Command(command) => link.map(|link| command_link(link, &command).unwrap()),
+            _ => link,
+        },
+    );
+    let mut link = link.expect("a checkpoint in range 0");
+    let (mut range, mut refused) = (Vec::new(), None);
+    for line in entries(1).split_inclusive(|byte| *byte == b'\n') {
+        if refused.is_some() || line.trim_ascii().is_empty() {
+            range.extend_from_slice(line);
+            continue;
+        }
+        match serde_json::from_slice::<LogEntry>(line).unwrap() {
+            LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(&checkpoint).unwrap(),
+            LogEntry::Command(mut command) => {
+                command.sequenced.ts = 0;
+                let domain = command.seal.as_ref().expect("a sealed command").domain;
+                command.seal = Some(EnclaveKey::test_key().seal_command(domain, command_link(link, &command).unwrap()));
+                refused = Some(command.sequenced.seq);
+                range.extend_from_slice(&serde_json::to_vec(&LogEntry::Command(command)).unwrap());
+                range.push(b'\n');
+                continue;
+            }
+            _ => {}
+        }
+        range.extend_from_slice(line);
+    }
+    (range, refused.expect("a command in range 1"))
+}
+
+#[tokio::test]
+async fn an_entry_the_copy_refuses_is_returned_as_refused_from_a_batch_before_the_read_ends() {
+    let (bucket, operator, copy, _early, late) = trailing("watch-bucket-take-refused").await;
+    let (range, refused) = refusing(&operator);
+    bucket.with(|b| b.objects.insert(range_key(&test_log(), 1), compress(&range).unwrap()));
+    let archive = ArchiveClient::of(bucket.client.clone());
+    let mut follower = open(&copy);
+    // Batches of a line: the command is taken as it is read, with the late checkpoint's entry still to come.
+    let error = take_through(&archive, &bucket_of(&bucket), late, &mut follower, 1).await.expect_err("a refusal");
+    assert!(error.downcast_ref::<ReplicaRefused>().is_some(), "{error:#}");
+    assert!(follower.last_seq() < Some(refused), "the copy holds nothing from the refused command on");
 }
 
 #[tokio::test]
 async fn an_entry_the_replay_refuses_ends_the_following() {
     let (bucket, operator, copy, early, late) = trailing("watch-bucket-catch-up-refused").await;
-    // The bucket's second range holds a checkpoint before the late one whose root its replay does not reach.
-    let between = checkpoints(&operator)
-        .into_iter()
-        .find(|(seq, _)| *seq >= range_seqs() && *seq < late.0)
-        .expect("a checkpoint between the ranges' start and the late one");
-    let view = published_manifest(&operator).borrow().clone();
-    let raw = String::from_utf8(range_bytes(&operator, &view, 1).unwrap()).unwrap();
-    let altered = raw.replacen(&format!("{:#x}", between.1), &format!("{:#x}", B256::from([0x77; 32])), 1);
-    assert_ne!(altered, raw, "the checkpoint's root is in its range");
-    bucket.with(|b| b.objects.insert(range_key(&test_log(), 1), compress(altered.as_bytes()).unwrap()));
+    let (range, _) = refusing(&operator);
+    bucket.with(|b| b.objects.insert(range_key(&test_log(), 1), compress(&range).unwrap()));
     let mut failed = following(&copy, &bucket, true);
     failed.catch_up_from_bucket(&[early, late]).await;
-    assert!(failed.refused().is_some(), "the replay refused the altered checkpoint");
+    assert!(failed.refused().is_some(), "the replay refused the command");
     assert!(failed.follower().is_none(), "the following ended");
 }

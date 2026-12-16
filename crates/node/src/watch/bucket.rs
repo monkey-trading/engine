@@ -17,7 +17,7 @@ use crate::standby::archive::ArchiveClient;
 
 /// How many bytes of entries a catch-up hands the copy at a time: a few MiB, and a few KiB in tests, so a test's take
 /// spans several.
-const TAKE_BYTES: usize = if cfg!(test) { 4 << 10 } else { 4 << 20 };
+pub(super) const TAKE_BYTES: usize = if cfg!(test) { 4 << 10 } else { 4 << 20 };
 
 /// Writes into the directory `dir` the log in `bucket` through the newest of `posted`, the checkpoints the vault
 /// accepted as `(seq, root)`, that the bucket holds; returns that checkpoint's seq. A checkpoint the bucket lacks, as
@@ -106,10 +106,14 @@ struct Taker<'a> {
     /// The copy's head, and the offset of the last entry read.
     head: Offset,
     previous: Option<Offset>,
-    /// The partial last line, and the whole lines after the head not yet taken.
+    /// The partial last line, and the whole lines after the head not yet taken, which the copy takes once they come to
+    /// `batch` bytes.
     line: Vec<u8>,
     pending: Vec<u8>,
+    batch: usize,
     taken: u64,
+    /// What failed in a write, whole: the read that wrote it keeps only its text.
+    failure: Option<anyhow::Error>,
 }
 
 impl Taker<'_> {
@@ -144,12 +148,12 @@ impl Taker<'_> {
         }
         Ok(())
     }
-}
 
-impl std::io::Write for Taker<'_> {
-    /// Reads the whole lines `bytes` completes, keeping a partial last one for the next write.
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let fail = |e: anyhow::Error| std::io::Error::other(format!("{e:#}"));
+    /// Reads the whole lines `bytes` completes, keeping a partial last one for the next write, and takes the pending
+    /// lines each time they come to a batch.
+    /// Error cases:
+    /// - as `line` and `take`
+    fn lines(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
             if piece.last() != Some(&b'\n') {
                 self.line.extend_from_slice(piece);
@@ -162,12 +166,23 @@ impl std::io::Write for Taker<'_> {
                 joined.extend_from_slice(&piece[..piece.len() - 1]);
                 joined
             };
-            self.line(&whole).map_err(fail)?;
-            if self.pending.len() >= TAKE_BYTES {
-                self.take().map_err(fail)?;
+            self.line(&whole)?;
+            if self.pending.len() >= self.batch {
+                self.take()?;
             }
         }
-        Ok(bytes.len())
+        Ok(())
+    }
+}
+
+impl std::io::Write for Taker<'_> {
+    /// `lines`, its failure kept whole (`failure`) for `take_through` to return.
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.lines(bytes).map(|()| bytes.len()).map_err(|e| {
+            let text = std::io::Error::other(format!("{e:#}"));
+            self.failure = Some(e);
+            text
+        })
     }
 
     /// Nothing is buffered past what `write` handles.
@@ -186,21 +201,25 @@ fn blocking<T>(work: impl FnOnce() -> T) -> T {
 }
 
 /// Takes into `follower`'s copy, as a tail (`Follower::take_tail`), the entries after its head of the log in `bucket`
-/// through the vault's checkpoint `(seq, root)`, read from the range holding the copy's head on, a few MiB at a
-/// time; returns how many entries the copy took.
+/// through the vault's checkpoint `(seq, root)`, read from the range holding the copy's head on, `batch` bytes of
+/// entries at a time (`TAKE_BYTES`); returns how many entries the copy took.
 /// Error cases:
 /// - the copy holds no entry, the bucket holds the log through none of the checkpoint, a line does not parse, or the
-///   copy refuses an entry (see `Follower::take_tail`)
+///   copy refuses an entry (`ReplicaRefused`, see `Follower::take_tail`), in whichever batch it is
 pub(super) async fn take_through(
     archive: &ArchiveClient,
     bucket: &Bucket,
     (seq, root): (u64, B256),
     follower: &mut Follower,
+    batch: usize,
 ) -> anyhow::Result<u64> {
     let head = follower.head().context("the copy holds no entry")?;
-    let mut taker = Taker { follower, head, previous: None, line: Vec::new(), pending: Vec::new(), taken: 0 };
+    let (line, pending) = (Vec::new(), Vec::new());
+    let mut taker = Taker { follower, head, previous: None, line, pending, batch, taken: 0, failure: None };
     // From the head's own range: entries after the head at its seq may be in the range before the next seq's.
-    read_through_from(archive.public(), bucket, (seq, root), head.seq, &mut taker).await?;
+    if let Err(read) = read_through_from(archive.public(), bucket, (seq, root), head.seq, &mut taker).await {
+        return Err(taker.failure.take().unwrap_or(read));
+    }
     let last = std::mem::take(&mut taker.line);
     taker.line(&last)?;
     taker.take()?;

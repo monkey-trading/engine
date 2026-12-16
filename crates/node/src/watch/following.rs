@@ -227,7 +227,7 @@ impl Following {
         }
         self.bucket_tried = Some((newest, Instant::now()));
         for (seq, root) in newest_first {
-            match bucket::take_through(&self.archive, bucket, (seq, root), follower).await {
+            match bucket::take_through(&self.archive, bucket, (seq, root), follower, bucket::TAKE_BYTES).await {
                 Ok(taken) => {
                     info!(seq, taken, "no operator serves, so the copy caught up from the archive's bucket");
                     return;
