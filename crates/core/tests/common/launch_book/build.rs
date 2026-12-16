@@ -353,7 +353,7 @@ pub fn build(mix: &Mix, counts: NamedCounts) -> Book {
             held.1 += position.cost();
         }
         if let Some(weak) = weak {
-            account.balance = weak_cash(&h.engine, &account, weak.market, &weak.kind);
+            account.balance = weak_cash(&h.engine, &account, weak.market, &weak.kind, tiers[tier].margin_discount_bps);
             weak_accounts += 1;
         }
         // A draw of its own, so a book with no such accounts is the one before the share was added.

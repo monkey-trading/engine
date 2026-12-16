@@ -381,9 +381,9 @@ divided by that number of days.
 | Tier | Volume over 30 days | Days of trading | First spread band | Maximum leverage | Working orders | Requests per second | Profit fee base | Markup reduction | MONKEY weighting |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | None | None | 25% of the tier 2 band | The market's own | 25 | 2 | 10% | None | Standard |
-| 1 | $1M | 2 | 50% of the tier 2 band | The market's own | 50 | 5 | 10% | None | 1.1 times |
-| 2 | $25M | 5 | The tier 2 band | The market's own | 100 | 10 | 9% | 10% | 1.25 times |
-| 3 | $250M | 10 | 250% of the tier 2 band, up to the second band's bound | The market's own | 250 | 20 | 8% | 20% | 1.5 times |
+| 1 | $1M | 2 | 50% of the tier 2 band | The market's own, with 5% off each margin band | 50 | 5 | 10% | None | 1.1 times |
+| 2 | $25M | 5 | The tier 2 band | The market's own, with 10% off each margin band | 100 | 10 | 9% | 10% | 1.25 times |
+| 3 | $250M | 10 | 250% of the tier 2 band, up to the second band's bound | The market's own, with 15% off each margin band | 250 | 20 | 8% | 20% | 1.5 times |
 
 The volume from opening a position counts once you have held the position for 60 seconds, so a
 position opened and closed within a minute adds nothing. The volume from closing a position counts
@@ -392,7 +392,10 @@ seconds. A close-out counts at once.
 
 A tier can also take a share off every margin band of the initial requirement, so that a higher tier
 opens at more than the market's own leverage, as [Margin and close-out](#margin-and-close-out)
-describes. The launch tiers take none.
+describes. Tier 1 takes 5% off each band, tier 2 takes 10% and tier 3 takes 15%, and tier 0 takes none. Each
+discounted band rounds up to the basis point, so the first band of EUR-USD, 0.5% and 200x at tier 0, is 0.48%
+(208x), 0.45% (222x) and 0.43% (232x) at tiers 1 to 3, and the first band of BTC-USD, 1% and 100x, is 0.95% (105x),
+0.9% (111x) and 0.85% (117x).
 
 If your tier falls, no working order is cancelled and no position is closed. Only new orders beyond
 the lower tier's limits are refused.

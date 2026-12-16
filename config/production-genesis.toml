@@ -267,10 +267,9 @@ profit_fee_curve = [
 # From protocol V64 a tier's margin_floor_bps is the least rate each margin
 # band charges in its accounts' initial requirement, which new risk and
 # withdrawals must leave; close-outs read the market's bands alone. The owner set every
-# tier's floor to none on 2026-12-04 (#1589): every tier trades at each market's own
-# bands, as EUR-USD's 0.5% (200x), and a later margin discount for the higher tiers is
-# separate work. A floor stays at or above its launch value, so a table that names one
-# later cannot go below it.
+# tier's floor to none on 2026-12-04 (#1589): no tier's floor raises a band above the market's
+# own, as EUR-USD's 0.5% (200x), and the higher tiers take the margin discount below. A floor
+# stays at or above its launch value, so a table that names one later cannot go below it.
 # From protocol V66 a tier's max_resting_orders is the orders an account rests at once, in place of
 # max_resting_orders above (D11), and its requests_per_second the signed requests a second the node
 # admits from it (D1); the node's bursts are set in [api.request_bursts].
@@ -279,15 +278,15 @@ profit_fee_curve = [
 # position's financing markup, and emissions_boost_bps the share added to an account's emission weight
 # (#614, D1): 10% and 20% at tiers 2 and 3, and 10%, 25% and 50% at tiers 1 to 3.
 # From protocol V106 a tier's margin_discount_bps is the share it takes off every margin band of its
-# accounts' initial requirement, before the floor, rounded up to the basis point, and none is named here:
-# the launch discounts wait on the study the owner reviews (#1589), and a table names one only once the
-# owner confirms it. Bound by launch's, a discount named later could never rise above it.
+# accounts' initial requirement, before the floor, rounded up to the basis point. The owner confirmed 5%, 10%
+# and 15% at tiers 1 to 3 on 2026-12-16 from the launch-cap study (#1589, `research/launch-caps`), and tier 0
+# names none. A launch discount bounds every later one, so a discount named later can never rise above these.
 # The table moves only after a seven-day notice, never more generously (D7).
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500, margin_floor_bps = 0, max_resting_orders = 25, requests_per_second = 2 },
-  { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000, margin_floor_bps = 0, max_resting_orders = 50, requests_per_second = 5, emissions_boost_bps = 1000 },
-  { threshold = "25000000", day_divisor = 5, best_price_share_bps = 10000, max_resting_orders = 100, requests_per_second = 10, fee_discount_bps = 1000, financing_discount_bps = 1000, emissions_boost_bps = 2500 },
-  { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000, max_resting_orders = 250, requests_per_second = 20, fee_discount_bps = 2000, financing_discount_bps = 2000, emissions_boost_bps = 5000 },
+  { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000, margin_floor_bps = 0, max_resting_orders = 50, requests_per_second = 5, emissions_boost_bps = 1000, margin_discount_bps = 500 },
+  { threshold = "25000000", day_divisor = 5, best_price_share_bps = 10000, max_resting_orders = 100, requests_per_second = 10, fee_discount_bps = 1000, financing_discount_bps = 1000, emissions_boost_bps = 2500, margin_discount_bps = 1000 },
+  { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000, max_resting_orders = 250, requests_per_second = 20, fee_discount_bps = 2000, financing_discount_bps = 2000, emissions_boost_bps = 5000, margin_discount_bps = 1500 },
 ]
 
 # From protocol V107 (#1487) the terms binary options are listed and priced under (`binaries`): per underlying the

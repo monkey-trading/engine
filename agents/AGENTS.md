@@ -1251,7 +1251,8 @@ an index: load only the rule whose hint matches the current action.
   `anvil.toml` name none, so a log started from them keeps resuming, and fresh dev nodes keep the parameters' cap
   and `api.per_account` until a notice names them), and from `V68` their fee and financing discounts and emissions
   boosts (#614, D1; `dev.toml` and `anvil.toml` name none, so a log started from them has none, as no notice can
-  raise a benefit above launch's), and from `V79` each market's minimum level distance at its close-spread ceiling
+  raise a benefit above launch's), from `V106` their margin discounts of 5%, 10% and 15% at tiers 1 to 3 (#1589, the
+  owner's decision of 2026-12-16; `dev.toml`'s are labelled fixtures), and from `V79` each market's minimum level distance at its close-spread ceiling
   (#633, D6, confirmed by the owner on 2026-11-18; `dev.toml` and `anvil.toml` the same), and from `V81` #914's offset
   grid with its bounds (the values confirmed on #913; `anvil.toml` names none), and from `V103` knock-out markets listed from their underlyings by `[genesis] knock_outs` (`config/knock_outs.rs`: a bull and a bear on the next free ids, one 1 bp margin band, the underlying's terms and ceiling, refused at load when a written one differs or a feed names one, since the engine prices them from the underlying's quotes), and from `V97` each market's guaranteed-stop spec and the total cap (`dev.toml` and `anvil.toml` labelled fixtures, so a dev log started before them needs a fresh start, and here #1442's proposal as the owner decided it on #1508, with from `V102` each market's maximum distance and its asset class's stress multiples); a deployment's node sections complete it
   into a config. `release/production.toml` (Arbitrum One, the alpha's mock-USDC vault) and

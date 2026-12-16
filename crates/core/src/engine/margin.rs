@@ -46,6 +46,14 @@ impl Engine {
         self.equity_and_initial_margin(acct, TierMargin::NONE, mark_override)
     }
 
+    /// The margin requirement of `acct` at current marks with each band charging the rate a tier's margin
+    /// discount of `discount_bps` leaves it (`TierMargin`), as its initial requirement reads it, without any
+    /// weekend margin or portfolio credit: `equity_and_margin` for an account whose tier takes none.
+    pub fn margin_at_discount(&self, acct: &Account, discount_bps: i64) -> Fixed {
+        let tier_margin = TierMargin { discount_bps, ..TierMargin::NONE };
+        self.equity_and_initial_margin(acct, tier_margin, None).1
+    }
+
     /// (equity, initial requirement) in USD at current marks, optionally overriding one market's mark
     /// and FX index: each margin band charges the rate `tier_margin`, the margin of the account's tier,
     /// sets (`Engine::tier_margin`). With none, the margin requirement.
