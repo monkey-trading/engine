@@ -348,7 +348,9 @@ async fn assert_no_gap_across_a_rollover(stand_in: &CmeStandIn, tls: &TlsFront, 
     while switched.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(1)) {
         let received = timeout(LOADED_GAP, rx.recv()).await.expect("a quote within LOADED_GAP").expect("feed up");
         assert!(matches!(received, Request::Submit { cmd: Command::Prices { market: 1, .. }, .. }));
-        if switched.is_none() && stand_in.seen(|seen| !seen.ended.is_empty()) {
+        // Only the feed's switch ends the first session; a replacement it drops is another's end.
+        if switched.is_none() && stand_in.seen(|seen| seen.ended.iter().any(|(t, _)| seen.sessions.first() == Some(t)))
+        {
             switched = Some(Instant::now());
         }
         assert!(started.elapsed() < HANG, "no rollover within {HANG:?}");

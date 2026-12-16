@@ -217,7 +217,7 @@ enum End {
 }
 
 /// One session: the login the handshake's token makes, the subscription, then a top of book every
-/// `EVERY` until the feed hangs up or the token expires. Sets `token` to the one it logged in with
+/// `EVERY` until the feed hangs up or the token expires. Sets `token_out` to the one it logged in with
 /// and returns where the session had got and how it ended.
 async fn serve(tcp: TcpStream, state: &Mutex<StandIn>, prices: &Prices, token_out: &mut String) -> End {
     let mut bearer = None;
@@ -275,7 +275,7 @@ async fn serve(tcp: TcpStream, state: &Mutex<StandIn>, prices: &Prices, token_ou
         (later, state.subscribe_delay, state.keep_expired, state.binary_before_subscribing)
     };
     if binary && ws.send(Message::binary(vec![0, 1, 2])).await.is_err() {
-        return End::Stand("the feed was gone before the binary message".to_owned());
+        return End::Feed("the feed was gone before the binary message".to_owned());
     }
     if let Some(delay) = subscribe_delay.filter(|_| later) {
         let refused = json!({ "header": header("TRD"), "payload": [] });
@@ -285,14 +285,15 @@ async fn serve(tcp: TcpStream, state: &Mutex<StandIn>, prices: &Prices, token_ou
             }
         }
         // The wait reads, so a feed that hangs up during it is seen when it does, and its pings are answered.
-        let (waited, until) = (Instant::now(), Instant::now() + delay);
+        let started = Instant::now();
+        let until = started + delay;
         loop {
             match timeout_at(until, ws.next()).await {
                 Err(_) => break,
-                Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+                // A text or binary message is not an end, and a ping is answered by reading it.
+                Ok(Some(Ok(Message::Text(_) | Message::Binary(_) | Message::Ping(_) | Message::Pong(_)))) => {}
                 Ok(read) => {
-                    let how = describe(read.as_ref());
-                    let waited = waited.elapsed();
+                    let (how, waited) = (describe(read.as_ref()), started.elapsed());
                     return End::Feed(format!(
                         "the feed hung up {waited:?} into the {delay:?} wait for the subscription answer: {how}"
                     ));
